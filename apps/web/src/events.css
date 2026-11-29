@@ -108,6 +108,8 @@
 .event-tag-filter fieldset{display:grid;gap:4px;max-height:180px;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:6px}
 .event-tag-filter fieldset label{display:flex;align-items:center;gap:6px;margin:0}
 .event-tag-filter input[type=checkbox]{margin:0}
+.worship-song-actions,.worship-song-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.worship-song-actions{justify-content:flex-end}
 .worship-files{margin-top:4px}
 .worship-files summary{cursor:pointer}
 .worship-files .stack{padding:8px 0}
