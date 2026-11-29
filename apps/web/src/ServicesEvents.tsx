@@ -16,6 +16,7 @@ import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEdit
 import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { EventAgendaGroupNotes } from "./EventAgendaGroupNotes";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
+import { EventCalendarFilter, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
 import { ServiceStaffEmail } from "./ServiceStaffEmail";
 import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
@@ -658,6 +659,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [attendanceTo, setAttendanceTo] = useState("");
   useEffect(() => { setAttendanceFrom(""); setAttendanceTo(""); }, [departmentId]);
   const [roleCategoryFilter, setRoleCategoryFilter] = useState("");
+  const [calendarFilter, setCalendarFilter] = useState("");
+  const { index: calendarIndex, failed: calendarIndexFailed } = useEventCalendarIndex(departmentId, Boolean(onOpenCalendarAppointment));
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
   const [responsibleFilter, setResponsibleFilter] = useState("");
   const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "unfilled">("all");
@@ -827,10 +830,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       const matchesFilter = scheduleView === "attendance" || filter === "all" || (filter === "upcoming" ? event.eventDate >= today : event.eventDate < today);
       const matchesQuery = !normalizedQuery || [event.title, event.location, eventKindLabel(event.kind), event.description]
         .some((value) => value?.toLocaleLowerCase().includes(normalizedQuery));
-      return matchesFilter && matchesQuery;
+      return matchesFilter && matchesQuery && eventMatchesCalendar(calendarIndex, calendarFilter, event.id);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [events, filter, query, scheduleView, today]);
+  }, [events, filter, query, scheduleView, today, calendarIndex, calendarFilter]);
   const roleCategoryOptions = useMemo(() => [...new Set(events.flatMap((event) => (event.positions ?? []).map((position) => position.category?.trim()).filter((category): category is string => Boolean(category))))].sort((a, b) => a.localeCompare(b)), [events]);
   const hasUncategorizedRoles = useMemo(() => events.some((event) => (event.positions ?? []).some((position) => !position.category?.trim())), [events]);
   const roleCategoryMatches = (position: ServicePosition) => roleCategoryFilter === ""
@@ -1490,6 +1493,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         <div className="directory-heading"><div><h2>{translate("events.schedule")}</h2><p>{translate("events.scheduleDescription")}</p></div></div>
         <div className="directory-toolbar event-toolbar">
           <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{canManage && (scheduleView === "list" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => setRoleCategoryFilter(event.target.value)}><option value="">All role categories</option>{roleCategoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
+          <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
+          {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
           {scheduleView !== "attendance" && <div className="filter-tabs" role="tablist" aria-label={translate("events.filterSchedule")}>
             <button className={filter === "upcoming" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "upcoming"} onClick={() => setFilter("upcoming")}>{translate("events.upcomingTab")} <span>{upcomingEvents.length}</span></button>
             <button className={filter === "all" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "all"} onClick={() => setFilter("all")}>{translate("events.allTab")} <span>{events.length}</span></button>
@@ -1573,7 +1578,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       <footer className="page-footer"><span>{translate("events.footer")}</span><span>© 2026 Smart Church</span></footer>
       {staffingRoleCatalogOpen && canManage && <StaffingRoleCatalog key={departmentId} departmentId={departmentId} csrfToken={csrfToken} catalog={staffingRoleCatalog} groups={groupDirectory} t={translateEventText} onDeclinePolicyChanged={() => void loadEvents()} onClose={() => setStaffingRoleCatalogOpen(false)} />}
       {qualificationManagerOpen && canManage && <VolunteerQualificationSettings departmentId={departmentId} csrfToken={csrfToken} today={today} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning key={departmentId} csrfToken={csrfToken} today={today} agenda={worshipAgenda} worshipFileAccess={worshipFileAccess}
-        usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
+        calendarIndex={calendarIndex} usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
         onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
 
       {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>{!detailsEvent.cancelledAt && (detailsEvent.churchToolsSavedAttachmentSource ||

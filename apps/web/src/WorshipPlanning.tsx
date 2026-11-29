@@ -4,6 +4,7 @@ import type { Contact, ServiceEvent, ServicePlanItem, ServicePlanTemplate, Worsh
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { WorshipFiles } from "./WorshipFiles";
+import { EventCalendarFilter, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { effectiveServicePlanRoles, servicePlanContactNames } from "./service-plan-responsibility-ui";
 import { getActiveLanguage, translate } from "./i18n";
@@ -74,7 +75,7 @@ function SongArrangementDetails({ song, arrangements, files }: {
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, today, onOpenUsageEvent, agenda, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
   const filePermissions = worshipFileAccess ? {
     departmentId, csrfToken, canManage, canUpload: canManage && worshipFileAccess.canUpload,
   } : undefined;
@@ -95,6 +96,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
   const [usagePeriod, setUsagePeriod] = useState("all");
   const [usageFrom, setUsageFrom] = useState("");
   const [usageTo, setUsageTo] = useState("");
+  const [usageCalendar, setUsageCalendar] = useState("");
   const [usageFilter, setUsageFilter] = useState("all");
   const [usageOrder, setUsageOrder] = useState("name");
   const [expandedUsage, setExpandedUsage] = useState<string>();
@@ -103,8 +105,9 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
   const usage = useMemo(() => {
     if (!usageEvents || usageRangeInvalid) return undefined;
     const period = customUsage ? { from: usageFrom, to: usageTo } : usagePeriod === "all" ? null : Number(usagePeriod);
-    return buildWorshipSongUsage(usageEvents, today, period);
-  }, [usageEvents, today, usagePeriod, customUsage, usageFrom, usageTo, usageRangeInvalid]);
+    const events = usageCalendar ? usageEvents.filter(event => eventMatchesCalendar(calendarIndex, usageCalendar, event.id)) : usageEvents;
+    return buildWorshipSongUsage(events, today, period);
+  }, [usageEvents, today, usagePeriod, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -141,7 +144,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     if (song) {
       setTab("songs");
       setSearch(song.title);
-      setCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all");
+      setCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
       setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false);
       setSongStatus(song.active ? "active" : "archived");
       setLinkedSongId(song.id);
@@ -154,7 +157,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     if (!directorySearch) return;
     setTab("songs");
     setSearch(directorySearch.query);
-    setCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all");
+    setCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
     setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false);
     setSongStatus("active");
     setLinkedSongId("");
@@ -374,6 +377,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
           </select></label>}
         </div>}
         {!songDraft && usageEvents && <div className="form-row">
+          <EventCalendarFilter index={calendarIndex} value={usageCalendar} onChange={setUsageCalendar} songUsage />
           <label>{translate("events.songUsagePeriod")}<select value={usagePeriod} onChange={event => setUsagePeriod(event.target.value)}>
             <option value="all">{translate("events.songUsageAllPast")}</option><option value="90">{translate("events.songUsage90")}</option>
             <option value="365">{translate("events.songUsage365")}</option>

@@ -1,3 +1,4 @@
+import { buildServiceEventCalendarIndex, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
 import { registerCalendarGroupAttendance } from "./calendar-group-attendance.js";
 import { registerSignupAssignment } from "./signup-assignment.js";
 import { registerSignupAppointmentLinks } from "./signup-appointment-links.js";
@@ -691,46 +692,22 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     });
   });
 
+  app.get("/api/modules/church-calendar/service-events/calendar-index", async (request, reply) => {
+    if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
+    const departmentId = await context.resolveDepartmentId(request, reply);
+    if (!departmentId) return reply;
+    const rows = await loadServiceEventCalendarLinks(context.pool, departmentId, null, userId(request), hasGroupVisibility(request));
+    return reply.header("Cache-Control", "private, no-store").send(buildServiceEventCalendarIndex(rows));
+  });
+
   app.get<{ Params: { id: string } }>("/api/modules/church-calendar/service-events/:id/calendar-links", {
     schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
   }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const { rows } = await context.pool.query<{
-      appointmentId: string; title: string; originalStartAt: string; starts_at: string;
-      recurrence: Recurrence | null; overrideStart: string | null; extra: boolean;
-    }>(`
-      WITH candidates AS (
-        SELECT appointment_id,occurrence_start FROM church_calendar_event_generations
-         WHERE department_id=$1 AND service_event_id=$2
-        UNION
-        SELECT id,starts_at FROM church_calendar_appointments WHERE department_id=$1 AND linked_event_id=$2
-        UNION
-        SELECT exception.appointment_id,exception.original_start FROM church_calendar_appointment_exceptions exception
-        JOIN church_calendar_appointments appointment ON appointment.id=exception.appointment_id AND appointment.department_id=$1
-        WHERE exception.overrides->>'linkedEventId'=$2::uuid::text
-      )
-      SELECT appointment.id AS "appointmentId",COALESCE(exception.overrides->>'title',appointment.title) AS title,
-             to_char(candidate.occurrence_start,'YYYY-MM-DD"T"HH24:MI:SS') AS "originalStartAt",
-             to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,appointment.recurrence,
-             exception.overrides->>'startsAt' AS "overrideStart", extra.starts_at IS NOT NULL AS extra
-        FROM candidates candidate
-        JOIN service_events event ON event.id=$2 AND event.department_id=$1
-        JOIN church_calendar_appointments appointment ON appointment.id=candidate.appointment_id AND appointment.department_id=event.department_id
-        JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
-        LEFT JOIN church_calendar_appointment_exceptions exception ON exception.appointment_id=appointment.id AND exception.original_start=candidate.occurrence_start
-        LEFT JOIN church_calendar_extra_dates extra ON extra.appointment_id=appointment.id AND extra.starts_at=candidate.occurrence_start
-       WHERE appointment.archived_at IS NULL AND calendar.archived_at IS NULL
-         AND (CASE WHEN exception.overrides ? 'linkedEventId' THEN exception.overrides->>'linkedEventId'
-                   ELSE appointment.linked_event_id::text END)=event.id::text
-         AND NOT COALESCE(exception.cancelled,false)
-         AND (calendar.scope='community' OR calendar.owner_user_id=$3 OR (calendar.scope='group' AND ($4 OR EXISTS (
-           SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
-            WHERE membership.user_id=$3 AND membership.department_id=$1 AND member.group_id=calendar.group_id AND member.status='active'
-         ))))
-       ORDER BY candidate.occurrence_start,appointment.id`, [departmentId, request.params.id, userId(request), hasGroupVisibility(request)]);
-    const links = rows.filter(row => row.extra || calendarOccurrenceExists(row, row.originalStartAt)).map(row => ({
+    const rows = await loadServiceEventCalendarLinks(context.pool, departmentId, request.params.id, userId(request), hasGroupVisibility(request));
+    const links = rows.map(row => ({
       appointmentId: row.appointmentId, title: row.title, originalStartAt: row.originalStartAt,
       date: (cleanLocalDateTime(row.overrideStart) ?? row.originalStartAt).slice(0, 10),
     }));
