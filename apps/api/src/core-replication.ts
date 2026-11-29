@@ -33,7 +33,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 58 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 59 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -183,12 +183,16 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   }
   if (snapshot.version >= 41 && (
     !Array.isArray(snapshot.tables.worship_songs) || !Array.isArray(snapshot.tables.worship_song_arrangements)
-    || snapshot.tables.worship_songs.some(row => !row || !validWorshipSongMetadata(row))
+    || snapshot.tables.worship_songs.some(row => !row || !validWorshipSongMetadata(row)
+      || (snapshot.version >= 59 && (typeof row.copyright !== "string" || Array.from(row.copyright).length > 500
+        || typeof row.copyright_edited !== "boolean")))
     || snapshot.tables.worship_song_arrangements.some(row => !row || !validWorshipArrangementMetadata(row))
   )) return null;
   tables.worship_songs = (tables.worship_songs ?? []).map(row => ({
     ...row, bpm: row.bpm ?? null, time_signature: row.time_signature ?? null,
     ccli_number: snapshot.version >= 41 ? row.ccli_number : null, categories: snapshot.version >= 41 ? row.categories : [], tags: snapshot.version >= 41 ? row.tags : [],
+    copyright: snapshot.version >= 59 ? row.copyright : "",
+    copyright_edited: snapshot.version >= 59 ? row.copyright_edited : false,
   }));
   tables.worship_song_arrangements = (tables.worship_song_arrangements ?? []).map(row => ({
     ...row, bpm: snapshot.version >= 41 ? row.bpm : null, time_signature: snapshot.version >= 41 ? row.time_signature : null, source: snapshot.version >= 41 ? row.source : "",
@@ -344,7 +348,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 58, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 59, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -426,7 +430,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "49",
+    schemaVersion: "50",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -543,6 +547,9 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 58 && (await client.query(
         "SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND live_run_sheet_allowed LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's live run-sheet role permissions.");
+      if (snapshot.version < 59 && (await client.query(
+        "SELECT 1 FROM worship_songs WHERE department_id=$1 AND (copyright<>'' OR copyright_edited) LIMIT 1", [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's song copyright information.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))
@@ -554,8 +561,8 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         // Worship library rows are soft-deleted and referenced by the
         // ChurchTools/Elvanto integration module. Updating them in place keeps
         // those module-owned foreign keys valid across repeated snapshots.
-        worship_songs: `INSERT INTO worship_songs(id,department_id,title,authors,default_key,notes,active,created_at,updated_at,bpm,time_signature,ccli_number,categories,tags)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(id) DO UPDATE SET bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,ccli_number=EXCLUDED.ccli_number,categories=EXCLUDED.categories,tags=EXCLUDED.tags,department_id=EXCLUDED.department_id,title=EXCLUDED.title,authors=EXCLUDED.authors,default_key=EXCLUDED.default_key,notes=EXCLUDED.notes,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
+        worship_songs: `INSERT INTO worship_songs(id,department_id,title,authors,default_key,notes,active,created_at,updated_at,bpm,time_signature,ccli_number,categories,tags,copyright,copyright_edited)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT(id) DO UPDATE SET copyright=EXCLUDED.copyright,copyright_edited=EXCLUDED.copyright_edited,bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,ccli_number=EXCLUDED.ccli_number,categories=EXCLUDED.categories,tags=EXCLUDED.tags,department_id=EXCLUDED.department_id,title=EXCLUDED.title,authors=EXCLUDED.authors,default_key=EXCLUDED.default_key,notes=EXCLUDED.notes,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
         worship_song_arrangements: `INSERT INTO worship_song_arrangements(id,song_id,name,musical_key,chart_url,audio_url,active,created_at,updated_at,bpm,time_signature,source)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,source=EXCLUDED.source,song_id=EXCLUDED.song_id,name=EXCLUDED.name,musical_key=EXCLUDED.musical_key,chart_url=EXCLUDED.chart_url,audio_url=EXCLUDED.audio_url,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
       };
@@ -600,7 +607,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
             row.ends_on ??= null;
           }
           const columns = table === "worship_songs"
-            ? ["id", "department_id", "title", "authors", "default_key", "notes", "active", "created_at", "updated_at", "bpm", "time_signature", "ccli_number", "categories", "tags"]
+            ? ["id", "department_id", "title", "authors", "default_key", "notes", "active", "created_at", "updated_at", "bpm", "time_signature", "ccli_number", "categories", "tags", "copyright", "copyright_edited"]
             : table === "worship_song_arrangements"
               ? ["id", "song_id", "name", "musical_key", "chart_url", "audio_url", "active", "created_at", "updated_at", "bpm", "time_signature", "source"]
               : Object.keys(row);

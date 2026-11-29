@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 type SourceObject = Record<string, unknown>;
 const object = (value: unknown): SourceObject | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as SourceObject : undefined;
 const string = (value: unknown, limit: number) => typeof value === "string" ? value.trim().slice(0, limit) : "";
+const copyrightText = (value: unknown) => typeof value === "string" ? string(value.replace(/\0/g, ""), 500) : "";
 const positiveId = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? String(value) : null;
 const musicalKey = (value: unknown) => typeof value === "string" && /^[A-G][#b]?m?$/.test(value) ? value : "";
 
@@ -34,7 +35,7 @@ export function normalizeChurchToolsSong(value: unknown) {
   const preferences = arrangements.filter((item) => item.isDefault);
   const defaultArrangement = preferences.length === 1 ? preferences[0] : arrangements.length === 1 ? arrangements[0] : undefined;
   return {
-    sourceId, title, authors: string(row.author, 500), arrangements,
+    sourceId, title, authors: string(row.author, 500), copyright: copyrightText(row.copyright), arrangements,
     defaultKey: defaultArrangement?.key ?? "", bpm: defaultArrangement?.bpm ?? null,
     timeSignature: defaultArrangement?.timeSignature ?? null,
   };
@@ -90,16 +91,17 @@ export async function importChurchToolsSong(db: Pick<PoolClient, "query">, depar
     WHERE link.department_id=$1 AND link.area='song' AND link.source_id=$2 FOR UPDATE OF local`, [departmentId, crosswalk]);
   const match = existing.rows[0];
   let songId = match?.id;
-  const fields = [song.title, song.authors, song.defaultKey, song.bpm, song.timeSignature];
+  const fields = [song.title, song.authors, song.defaultKey, song.bpm, song.timeSignature, copyrightText(song.copyright)];
   if (songId) {
-    await db.query("UPDATE worship_songs SET title=$2,authors=$3,default_key=$4,bpm=$5,time_signature=$6,updated_at=now() WHERE id=$1", [songId, ...fields]);
+    await db.query(`UPDATE worship_songs SET title=$2,authors=$3,default_key=$4,bpm=$5,time_signature=$6,
+      copyright=CASE WHEN copyright='' AND NOT copyright_edited THEN $7 ELSE copyright END,updated_at=now() WHERE id=$1`, [songId, ...fields]);
   } else {
     const collision = await db.query(`SELECT 1 FROM worship_songs local
       WHERE local.department_id=$1 AND lower(local.title)=lower($2) AND lower(local.authors)=lower($3)
         AND NOT EXISTS (SELECT 1 FROM churchtools_migration_links link WHERE link.department_id=$1 AND link.area='song' AND link.local_record_id=local.id AND starts_with(link.source_id,$4))
       LIMIT 1`, [departmentId, song.title, song.authors, `${instanceUrl}#`]);
     if (collision.rowCount) return "skipped";
-    const inserted = await db.query<{ id: string }>("INSERT INTO worship_songs (id,department_id,title,authors,default_key,bpm,time_signature) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6) RETURNING id", [departmentId, ...fields]);
+    const inserted = await db.query<{ id: string }>("INSERT INTO worship_songs (id,department_id,title,authors,default_key,bpm,time_signature,copyright) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7) RETURNING id", [departmentId, ...fields]);
     songId = inserted.rows[0].id;
     await db.query(`INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'song',$2,$3)
       ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id`, [departmentId, crosswalk, songId]);

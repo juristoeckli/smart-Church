@@ -1,6 +1,7 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.songCopyright": "Copyright",
   "events.eventCalendarFilter": "Calendar", "events.songUsageCalendar": "Usage calendar", "events.calendarFilterAll": "All calendars", "events.calendarFilterUnlinked": "No visible linked calendar", "events.calendarFilterUnavailable": "Calendar filters are unavailable.",
   "events.worshipPreviewAudio": "Preview audio", "events.worshipCloseAudioPreview": "Close audio preview", "events.worshipAudioPreviewLoading": "Loading audio preview…", "events.worshipAudioPreviewFailed": "Could not play this audio file.",
   "events.worshipChooseLocalFile": "Choose a file to upload", "events.worshipUploadHelp": "Drop a file here or choose one to upload to this location’s File Storage.", "events.worshipUploadAttach": "Upload and attach", "events.worshipUploadEmpty": "Choose a file that contains data.", "events.worshipUploadTooLarge": "Files must be 25 MiB or smaller.", "events.worshipUploadOneFile": "Drop one file at a time.", "events.worshipUploadFailed": "Could not upload and attach the file.",
@@ -34,6 +35,7 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.songCopyright": "Urheberrecht",
   "events.eventCalendarFilter": "Kalender", "events.songUsageCalendar": "Kalender für Liedverwendung", "events.calendarFilterAll": "Alle Kalender", "events.calendarFilterUnlinked": "Kein sichtbarer verknüpfter Kalender", "events.calendarFilterUnavailable": "Kalenderfilter sind nicht verfügbar.",
   "events.worshipPreviewAudio": "Audio anhören", "events.worshipCloseAudioPreview": "Audiovorschau schliessen", "events.worshipAudioPreviewLoading": "Audiovorschau wird geladen…", "events.worshipAudioPreviewFailed": "Die Audiodatei konnte nicht abgespielt werden.",
   "events.worshipChooseLocalFile": "Datei zum Hochladen auswählen", "events.worshipUploadHelp": "Ziehe eine Datei hierher oder wähle sie für die Dateiablage dieses Standorts aus.", "events.worshipUploadAttach": "Hochladen und anhängen", "events.worshipUploadEmpty": "Wähle eine Datei mit Inhalt aus.", "events.worshipUploadTooLarge": "Dateien dürfen höchstens 25 MiB gross sein.", "events.worshipUploadOneFile": "Lege jeweils eine Datei ab.", "events.worshipUploadFailed": "Die Datei konnte nicht hochgeladen und angehängt werden.",
@@ -67,6 +69,7 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.songCopyright": "Droits d’auteur",
   "events.eventCalendarFilter": "Calendrier", "events.songUsageCalendar": "Calendrier d’utilisation", "events.calendarFilterAll": "Tous les calendriers", "events.calendarFilterUnlinked": "Aucun calendrier lié visible", "events.calendarFilterUnavailable": "Les filtres de calendrier sont indisponibles.",
   "events.worshipPreviewAudio": "Écouter l’audio", "events.worshipCloseAudioPreview": "Fermer l’écoute", "events.worshipAudioPreviewLoading": "Chargement de l’audio…", "events.worshipAudioPreviewFailed": "Impossible de lire ce fichier audio.",
   "events.worshipChooseLocalFile": "Choisir un fichier à téléverser", "events.worshipUploadHelp": "Déposez un fichier ici ou choisissez-en un pour le stockage de ce site.", "events.worshipUploadAttach": "Téléverser et joindre", "events.worshipUploadEmpty": "Choisissez un fichier qui contient des données.", "events.worshipUploadTooLarge": "Les fichiers doivent faire au plus 25 Mio.", "events.worshipUploadOneFile": "Déposez un seul fichier à la fois.", "events.worshipUploadFailed": "Impossible de téléverser et de joindre le fichier.",
@@ -100,6 +103,7 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.songCopyright": "Diritto d’autore",
   "events.eventCalendarFilter": "Calendario", "events.songUsageCalendar": "Calendario di utilizzo", "events.calendarFilterAll": "Tutti i calendari", "events.calendarFilterUnlinked": "Nessun calendario collegato visibile", "events.calendarFilterUnavailable": "I filtri del calendario non sono disponibili.",
   "events.worshipPreviewAudio": "Ascolta l’audio", "events.worshipCloseAudioPreview": "Chiudi l’anteprima audio", "events.worshipAudioPreviewLoading": "Caricamento dell’audio…", "events.worshipAudioPreviewFailed": "Impossibile riprodurre questo file audio.",
   "events.worshipChooseLocalFile": "Scegli un file da caricare", "events.worshipUploadHelp": "Trascina un file qui o scegline uno da caricare nell’archivio di questa sede.", "events.worshipUploadAttach": "Carica e allega", "events.worshipUploadEmpty": "Scegli un file che contenga dati.", "events.worshipUploadTooLarge": "I file devono essere al massimo di 25 MiB.", "events.worshipUploadOneFile": "Trascina un file alla volta.", "events.worshipUploadFailed": "Impossibile caricare e allegare il file.",

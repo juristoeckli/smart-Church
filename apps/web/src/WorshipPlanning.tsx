@@ -203,7 +203,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
       if (tagFilter && !song.tags?.some(label => labelKey(label) === tagFilter)) return false;
       if (!songMatchesArrangementFilters(song, keyFilter, sourceFilter, planned?.get(song.id))) return false;
       if (usage && usageFilter !== "all" && usage.has(song.id) !== (usageFilter === "used")) return false;
-      return !value || [song.title, song.authors, song.defaultKey, song.ccliNumber, ...(song.categories ?? []), ...(song.tags ?? []),
+      return !value || [song.title, song.authors, song.copyright, song.defaultKey, song.ccliNumber, ...(song.categories ?? []), ...(song.tags ?? []),
         ...availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).flatMap(arrangement => [arrangement.name, arrangement.key, arrangement.source]),
       ].some(field => field && labelKey(field).includes(value));
     });
@@ -417,6 +417,11 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
               onChange={event => setSongDraft(current => current && { ...current, tagsText: event.target.value })} /></label>
           </div>
           <p className="worship-license-notice">{translate("events.songLabelHelp")}</p>
+          <label>{translate("events.songCopyright")}<input maxLength={500} value={songDraft.copyright ?? ""}
+            onChange={event => {
+              const copyright = event.currentTarget.value;
+              setSongDraft(current => current ? { ...current, copyright } : current);
+            }} /></label>
           <label>{translate("events.songNotes")}<textarea rows={2} maxLength={2000} value={songDraft.notes ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, notes: event.target.value } : current)} /></label>
           <div className="worship-section-heading"><strong>{translate("events.arrangements")}</strong><button className="button button-secondary" type="button" disabled={songDraft.arrangements.length >= 40} onClick={() => setSongDraft((current) => current ? { ...current, arrangements: [...current.arrangements, { name: "", active: true }] } : current)}><Plus size={14} />{translate("events.addArrangement")}</button></div>
           {songDraft.arrangements.map((arrangement, index) => <fieldset className="worship-editor" key={arrangement.id ?? index}>
@@ -444,6 +449,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
         </form> : usageRangeInvalid ? null : <div className="worship-list">{filteredSongs.map((song) => {
           const history = usage?.get(song.id) ?? [];
           return <article id={`worship-song-${song.id}`} tabIndex={-1} className="worship-list-item" key={song.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{song.title}</strong>{!song.active && <small>{translate("events.songArchivedStatus")}</small>}{(song.authors || song.ccliNumber) && <small>{[song.authors, song.ccliNumber && `CCLI #${song.ccliNumber}`].filter(Boolean).join(" · ")}</small>}
+          {song.copyright && <small>{translate("events.songCopyright")} · {song.copyright}</small>}
           {usage && (history.length ? <details onToggle={event => {
             if (event.currentTarget.open) setExpandedUsage(song.id);
             else setExpandedUsage(current => current === song.id ? undefined : current);

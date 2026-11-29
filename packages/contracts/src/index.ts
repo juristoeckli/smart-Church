@@ -206,6 +206,7 @@ export interface WorshipSong {
   id: string;
   title: string;
   authors?: string;
+  copyright?: string;
   defaultKey?: string;
   ccliNumber?: string;
   categories?: string[];

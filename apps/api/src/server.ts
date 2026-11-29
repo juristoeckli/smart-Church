@@ -679,7 +679,7 @@ const serviceEventProperties = {
 };
 
 const songArrangementSchema = { type: "object", additionalProperties: false, required: ["name"], properties: { id: { type: "string", format: "uuid" }, name: { type: "string", minLength: 1, maxLength: 160 }, key: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, source: { type: "string", maxLength: 160 }, chartUrl: { type: "string", maxLength: 2048 }, audioUrl: { type: "string", maxLength: 2048 }, active: { type: "boolean" } } };
-const worshipSongBodySchema = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string", minLength: 1, maxLength: 200 }, authors: { type: "string", maxLength: 500 }, defaultKey: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, ccliNumber: worshipCcliSchema, categories: worshipLabelsSchema, tags: worshipLabelsSchema, notes: { type: "string", maxLength: 2000 }, active: { type: "boolean" }, arrangements: { type: "array", maxItems: 40, items: songArrangementSchema } } };
+const worshipSongBodySchema = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string", minLength: 1, maxLength: 200 }, authors: { type: "string", maxLength: 500 }, copyright: { type: "string", maxLength: 500 }, defaultKey: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, ccliNumber: worshipCcliSchema, categories: worshipLabelsSchema, tags: worshipLabelsSchema, notes: { type: "string", maxLength: 2000 }, active: { type: "boolean" }, arrangements: { type: "array", maxItems: 40, items: songArrangementSchema } } };
 const servicePlanTemplateBodySchema = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 160 }, description: { type: "string", maxLength: 1000 }, active: { type: "boolean" }, positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } }, items: { type: "array", maxItems: 100, items: serviceEventProperties.timePlan.items } } };
 const serviceEventBodySchema = {
   type: "object",
@@ -688,7 +688,7 @@ const serviceEventBodySchema = {
   properties: serviceEventProperties,
 };
 
-type WorshipSongInput = { title: string; authors?: string; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; source?: string; chartUrl?: string; audioUrl?: string }> };
+type WorshipSongInput = { title: string; authors?: string; copyright?: string; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; source?: string; chartUrl?: string; audioUrl?: string }> };
 type ServicePlanTemplateInput = { name: string; description?: string; positions?: ServicePlanTemplate["positions"]; items?: NonNullable<CreateServiceEvent["timePlan"]> };
 
 function validHttpsLink(value: string | undefined) {
@@ -950,8 +950,8 @@ async function syncEventPositionResponses(
 }
 
 async function listWorshipSongs(departmentId: string, includeArchived = false): Promise<WorshipSong[]> {
-  const result = await pool!.query<{ id: string; title: string; authors: string; default_key: string; bpm: number | null; time_signature: string | null; ccli_number: string | null; categories: string[]; tags: string[]; notes: string; active: boolean; arrangements: WorshipSong["arrangements"] }>(
-    `SELECT song.id,song.title,song.authors,song.default_key,song.bpm,song.time_signature,song.ccli_number,song.categories,song.tags,song.notes,song.active,
+  const result = await pool!.query<{ id: string; title: string; authors: string; copyright: string; default_key: string; bpm: number | null; time_signature: string | null; ccli_number: string | null; categories: string[]; tags: string[]; notes: string; active: boolean; arrangements: WorshipSong["arrangements"] }>(
+    `SELECT song.id,song.title,song.authors,song.copyright,song.default_key,song.bpm,song.time_signature,song.ccli_number,song.categories,song.tags,song.notes,song.active,
             COALESCE(json_agg(json_build_object('id',arrangement.id,'name',arrangement.name,'key',arrangement.musical_key,'chartUrl',arrangement.chart_url,'audioUrl',arrangement.audio_url,'bpm',arrangement.bpm,'timeSignature',arrangement.time_signature,'source',arrangement.source,'active',arrangement.active) ORDER BY lower(arrangement.name),arrangement.id) FILTER (WHERE arrangement.id IS NOT NULL),'[]'::json) AS arrangements
        FROM worship_songs song
        LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id
@@ -960,13 +960,14 @@ async function listWorshipSongs(departmentId: string, includeArchived = false): 
       ORDER BY lower(song.title),song.id`,
     [departmentId, includeArchived],
   );
-  return result.rows.map((row) => ({ id: row.id, title: row.title, ...(row.authors ? { authors: row.authors } : {}), ...(row.default_key ? { defaultKey: row.default_key } : {}), ...(row.bpm !== null ? { bpm: row.bpm } : {}), ...(row.time_signature ? { timeSignature: row.time_signature } : {}), ...(row.ccli_number ? { ccliNumber: row.ccli_number } : {}), categories: row.categories, tags: row.tags, ...(row.notes ? { notes: row.notes } : {}), arrangements: row.arrangements.filter((arrangement) => includeArchived || arrangement.active), active: row.active }));
+  return result.rows.map((row) => ({ id: row.id, title: row.title, ...(row.authors ? { authors: row.authors } : {}), ...(row.copyright ? { copyright: row.copyright } : {}), ...(row.default_key ? { defaultKey: row.default_key } : {}), ...(row.bpm !== null ? { bpm: row.bpm } : {}), ...(row.time_signature ? { timeSignature: row.time_signature } : {}), ...(row.ccli_number ? { ccliNumber: row.ccli_number } : {}), categories: row.categories, tags: row.tags, ...(row.notes ? { notes: row.notes } : {}), arrangements: row.arrangements.filter((arrangement) => includeArchived || arrangement.active), active: row.active }));
 }
 
 async function persistWorshipSong(departmentId: string, id: string, input: WorshipSongInput) {
   const clean = {
     title: input.title.trim(), authors: input.authors?.trim() ?? "", defaultKey: input.defaultKey?.trim() ?? "", notes: input.notes?.trim() ?? "",
     categories: normalizedWorshipLabels(input.categories ?? []), tags: normalizedWorshipLabels(input.tags ?? []),
+    copyright: input.copyright?.trim(),
     arrangements: input.arrangements ?? [],
   };
   const client = await pool!.connect();
@@ -976,14 +977,14 @@ async function persistWorshipSong(departmentId: string, id: string, input: Worsh
       throw new Error("This location is read-only.");
     }
     if (id) {
-      const updated = await client.query("UPDATE worship_songs SET title=$3,authors=$4,default_key=$5,notes=$6,bpm=CASE WHEN $7 THEN $8 ELSE bpm END,time_signature=CASE WHEN $9 THEN $10 ELSE time_signature END,ccli_number=CASE WHEN $11 THEN $12 ELSE ccli_number END,categories=COALESCE($13,categories),tags=COALESCE($14,tags),updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id",
+      const updated = await client.query("UPDATE worship_songs SET title=$3,authors=$4,default_key=$5,notes=$6,bpm=CASE WHEN $7 THEN $8 ELSE bpm END,time_signature=CASE WHEN $9 THEN $10 ELSE time_signature END,ccli_number=CASE WHEN $11 THEN $12 ELSE ccli_number END,categories=COALESCE($13,categories),tags=COALESCE($14,tags),copyright=COALESCE($15,copyright),copyright_edited=copyright_edited OR $15::TEXT IS NOT NULL,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id",
         [id, departmentId, clean.title, clean.authors, clean.defaultKey, clean.notes, input.bpm !== undefined, input.bpm ?? null,
           input.timeSignature !== undefined, input.timeSignature ?? null, input.ccliNumber !== undefined, input.ccliNumber ?? null,
-          input.categories === undefined ? null : clean.categories, input.tags === undefined ? null : clean.tags]);
+          input.categories === undefined ? null : clean.categories, input.tags === undefined ? null : clean.tags, clean.copyright ?? null]);
       if (!updated.rowCount) { await client.query("ROLLBACK"); return false; }
     } else {
-      const created = await client.query<{ id: string }>("INSERT INTO worship_songs (id,department_id,title,authors,default_key,notes,bpm,time_signature,ccli_number,categories,tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
-        [randomUUID(), departmentId, clean.title, clean.authors, clean.defaultKey, clean.notes, input.bpm ?? null, input.timeSignature ?? null, input.ccliNumber ?? null, clean.categories, clean.tags]);
+      const created = await client.query<{ id: string }>("INSERT INTO worship_songs (id,department_id,title,authors,default_key,notes,bpm,time_signature,ccli_number,categories,tags,copyright,copyright_edited) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id",
+        [randomUUID(), departmentId, clean.title, clean.authors, clean.defaultKey, clean.notes, input.bpm ?? null, input.timeSignature ?? null, input.ccliNumber ?? null, clean.categories, clean.tags, clean.copyright ?? "", clean.copyright !== undefined]);
       id = created.rows[0].id;
     }
     const retainedIds: string[] = [];
