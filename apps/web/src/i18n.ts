@@ -1,6 +1,7 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.liveOnSchedule": "On schedule", "events.liveAheadOfSchedule": "{duration} ahead of schedule", "events.liveBehindSchedule": "{duration} behind schedule",
   "events.localNotice": "Local workspace · Services and events are saved for {location}", "events.unavailable": "Events unavailable · {error}", "events.tryAgain": "Try again",
   "events.eyebrow": "GATHER AND CONNECT", "events.title": "Services & events", "events.subtitle": "Keep your church gatherings and community moments in one shared schedule.", "events.visitorFollowups": "Visitor follow-ups", "events.addEvent": "Add event",
   "events.summaryLabel": "Schedule summary", "events.upcoming": "Upcoming events", "events.fromToday": "From today onwards", "events.thisMonth": "This month", "events.stillToCome": "Still to come", "events.nextGathering": "Next gathering", "events.nothingPlanned": "Nothing planned yet", "events.addFirst": "Add your first service or event", "events.planningAhead": "Planning ahead", "events.scheduleGathering": "Schedule a gathering", "events.forCommunity": "Add it for your community",
@@ -27,6 +28,7 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.liveOnSchedule": "Im Zeitplan", "events.liveAheadOfSchedule": "{duration} vor dem Zeitplan", "events.liveBehindSchedule": "{duration} hinter dem Zeitplan",
   "events.localNotice": "Lokaler Arbeitsbereich · Gottesdienste und Anlässe werden für {location} gespeichert", "events.unavailable": "Anlässe nicht verfügbar · {error}", "events.tryAgain": "Erneut versuchen",
   "events.eyebrow": "ZUSAMMENKOMMEN", "events.title": "Gottesdienste & Anlässe", "events.subtitle": "Gottesdienste und gemeinsame Momente an einem Ort planen.", "events.visitorFollowups": "Gäste nachfassen", "events.addEvent": "Anlass hinzufügen",
   "events.summaryLabel": "Terminübersicht", "events.upcoming": "Bevorstehende Anlässe", "events.fromToday": "Ab heute", "events.thisMonth": "Diesen Monat", "events.stillToCome": "Noch bevorstehend", "events.nextGathering": "Nächster Anlass", "events.nothingPlanned": "Noch nichts geplant", "events.addFirst": "Ersten Gottesdienst oder Anlass hinzufügen", "events.planningAhead": "Vorausplanen", "events.scheduleGathering": "Anlass planen", "events.forCommunity": "Für die Gemeinde einplanen",
@@ -53,6 +55,7 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.liveOnSchedule": "À l’heure", "events.liveAheadOfSchedule": "{duration} d’avance", "events.liveBehindSchedule": "{duration} de retard",
   "events.localNotice": "Espace local · les cultes et événements sont enregistrés pour {location}", "events.unavailable": "Événements indisponibles · {error}", "events.tryAgain": "Réessayer",
   "events.eyebrow": "SE RASSEMBLER", "events.title": "Cultes et événements", "events.subtitle": "Retrouvez les rencontres de l’église et de la communauté dans un calendrier commun.", "events.visitorFollowups": "Suivi des visiteurs", "events.addEvent": "Ajouter un événement",
   "events.summaryLabel": "Résumé du calendrier", "events.upcoming": "Événements à venir", "events.fromToday": "À partir d’aujourd’hui", "events.thisMonth": "Ce mois-ci", "events.stillToCome": "À venir", "events.nextGathering": "Prochaine rencontre", "events.nothingPlanned": "Rien de prévu pour le moment", "events.addFirst": "Ajoutez votre premier culte ou événement", "events.planningAhead": "Planifier à l’avance", "events.scheduleGathering": "Planifier une rencontre", "events.forCommunity": "À ajouter pour la communauté",
@@ -79,6 +82,7 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.liveOnSchedule": "In orario", "events.liveAheadOfSchedule": "{duration} di anticipo", "events.liveBehindSchedule": "{duration} di ritardo",
   "events.localNotice": "Area di lavoro locale · celebrazioni ed eventi vengono salvati per {location}", "events.unavailable": "Eventi non disponibili · {error}", "events.tryAgain": "Riprova",
   "events.eyebrow": "INCONTRARSI E CONDIVIDERE", "events.title": "Celebrazioni ed eventi", "events.subtitle": "Raccogli gli incontri della chiesa e della comunità in un unico calendario.", "events.visitorFollowups": "Ricontattare i visitatori", "events.addEvent": "Aggiungi evento",
   "events.summaryLabel": "Riepilogo calendario", "events.upcoming": "Prossimi eventi", "events.fromToday": "Da oggi in poi", "events.thisMonth": "Questo mese", "events.stillToCome": "Ancora in programma", "events.nextGathering": "Prossimo incontro", "events.nothingPlanned": "Nessun evento in programma", "events.addFirst": "Aggiungi la prima celebrazione o il primo evento", "events.planningAhead": "Pianifica in anticipo", "events.scheduleGathering": "Pianifica un incontro", "events.forCommunity": "Aggiungilo per la comunità",

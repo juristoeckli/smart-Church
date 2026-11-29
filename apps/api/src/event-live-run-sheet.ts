@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import type { LiveRunSheetAction, LiveRunSheetStatus, ServicePlanItem } from "@smart-church/contracts";
+import { timedRunSheet, type LiveRunSheetAction, type LiveRunSheetStatus, type ServicePlanItem } from "@smart-church/contracts";
+import { canonicalTimeZone, resolveAppointmentWallTime } from "./calendar-time.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -14,9 +15,19 @@ type Dependencies = {
 type StoredState = {
   revision: string;
   planHash: string;
-  active: { mode: "running" | "paused"; index: number; remainingMs: number | null; startedAt: number } | null;
+  active: { mode: "running" | "paused"; index: number; remainingMs: number | null; startedAt: number; itemStartedAt?: number } | null;
 };
-type EventRow = { time_plan: ServicePlanItem[] | null; live_run_sheet: StoredState | null; source_system: string | null; cancelled_at: Date | null };
+type EventRow = {
+  time_plan: ServicePlanItem[] | null;
+  live_run_sheet: StoredState | null;
+  source_system: string | null;
+  cancelled_at: Date | null;
+  event_date: string;
+  start_time: string;
+  end_time: string | null;
+  is_all_day: boolean;
+  time_zone: string;
+};
 type Params = { id: string };
 type Command = { action: LiveRunSheetAction; expectedRevision: string | null };
 const path = "/api/events/:id/live-run-sheet";
@@ -26,7 +37,11 @@ const body = { type: "object", additionalProperties: false, required: ["action",
   action: { type: "string", enum: ["start", "previous", "next", "pause", "resume", "stop"] },
   expectedRevision: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] },
 } } as const;
-const eventQuery = "SELECT time_plan, live_run_sheet, source_system, cancelled_at FROM service_events WHERE department_id=$1 AND id=$2";
+const eventQuery = `SELECT event.time_plan, event.live_run_sheet, event.source_system, event.cancelled_at,
+  event.event_date::text, to_char(event.start_time, 'HH24:MI') AS start_time,
+  to_char(event.end_time, 'HH24:MI') AS end_time, event.is_all_day, department.time_zone
+  FROM service_events event JOIN departments department ON department.id=event.department_id
+  WHERE event.department_id=$1 AND event.id=$2`;
 
 function agenda(row: EventRow) {
   const plan = !row.source_system && !row.cancelled_at && Array.isArray(row.time_plan) && row.time_plan.length <= 100
@@ -39,6 +54,7 @@ function agenda(row: EventRow) {
   const state = saved && (saved.planHash === planHash || saved.planHash === previousPlanHash()) && typeof saved.revision === "string" && (!active
     || ((active.mode === "running" || active.mode === "paused") && Number.isInteger(active.index)
     && Boolean(plan[active.index]) && Number.isFinite(active.startedAt)
+    && (active.itemStartedAt === undefined || Number.isFinite(active.itemStartedAt))
     && (active.remainingMs === null || (Number.isFinite(active.remainingMs) && Math.abs(active.remainingMs) <= maxDurationMs))))
     ? saved : null;
   return { plan, planHash, state };
@@ -50,18 +66,31 @@ function remainingTime(active: NonNullable<StoredState["active"]>, now: number) 
   return Math.max(-maxDurationMs, active.remainingMs - elapsed);
 }
 
-function status(plan: ServicePlanItem[], state: StoredState | null, now: number): LiveRunSheetStatus {
+function scheduleOffset(row: EventRow, plan: ServicePlanItem[], active: NonNullable<StoredState["active"]>) {
+  if (active.itemStartedAt === undefined) return null;
+  const scheduled = timedRunSheet({ timePlan: plan, startTime: row.start_time, endTime: row.end_time ?? undefined, isAllDay: row.is_all_day })
+    .find(entry => entry.item === plan[active.index]);
+  if (!scheduled) return null;
+  const day = Date.parse(row.event_date + "T00:00:00Z");
+  if (!Number.isFinite(day)) return null;
+  const wallClock = new Date(day + scheduled.start * 60_000).toISOString().slice(0, 19);
+  const zone = canonicalTimeZone(row.time_zone) ?? "UTC";
+  const plannedStart = resolveAppointmentWallTime(wallClock, zone);
+  return plannedStart ? active.itemStartedAt - plannedStart.instant : null;
+}
+
+function status(row: EventRow, plan: ServicePlanItem[], state: StoredState | null, now: number): LiveRunSheetStatus {
   const active = state?.active;
   return { revision: state?.revision ?? null, active: active ? {
     mode: active.mode, index: active.index, title: plan[active.index].title,
     previous: active.index > 0, nextTitle: plan[active.index + 1]?.title ?? null,
-    remainingMs: remainingTime(active, now),
+    remainingMs: remainingTime(active, now), scheduleOffsetMs: scheduleOffset(row, plan, active),
   } : null };
 }
 
 function startItem(plan: ServicePlanItem[], index: number, now: number): NonNullable<StoredState["active"]> {
   const minutes = plan[index].durationMinutes;
-  return { mode: "running", index, startedAt: now,
+  return { mode: "running", index, startedAt: now, itemStartedAt: now,
     remainingMs: typeof minutes === "number" && Number.isInteger(minutes) && minutes > 0 && minutes <= 1440 ? minutes * 60_000 : null };
 }
 
@@ -98,7 +127,7 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
     const { rows: [row] } = await pool!.query<EventRow>(eventQuery, [departmentId, request.params.id]);
     if (!row) return reply.code(404).send({ error: "Event not found." });
     const { plan, state } = agenda(row);
-    return status(plan, state, now());
+    return status(row, plan, state, now());
   });
 
   app.put<{ Params: Params; Body: Command }>(path, { schema: { params, body } }, async (request, reply) => {
@@ -111,7 +140,7 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
       }
-      const { rows: [row] } = await client.query<EventRow>(eventQuery + " FOR UPDATE", [departmentId, request.params.id]);
+      const { rows: [row] } = await client.query<EventRow>(eventQuery + " FOR UPDATE OF event", [departmentId, request.params.id]);
       if (!row) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Event not found." });
@@ -128,7 +157,7 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
       await client.query("UPDATE service_events SET live_run_sheet=$3::jsonb WHERE department_id=$1 AND id=$2",
         [departmentId, request.params.id, JSON.stringify(next)]);
       await client.query("COMMIT");
-      return status(plan, next, timestamp);
+      return status(row, plan, next, timestamp);
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

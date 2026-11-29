@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { LiveRunSheetAction, LiveRunSheetStatus } from "@smart-church/contracts";
+import { translate } from "./i18n";
 
 type LiveSample = { status: LiveRunSheetStatus; receivedAt: number };
 
@@ -99,12 +100,21 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
   }
 
   const active = sample?.status.active;
+  const offset = active?.scheduleOffsetMs;
+  let scheduleStatus: string | undefined;
+  if (offset != null) {
+    const seconds = Math.floor(Math.abs(offset) / 1000);
+    const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    scheduleStatus = seconds === 0 ? translate("events.liveOnSchedule")
+      : translate(offset < 0 ? "events.liveAheadOfSchedule" : "events.liveBehindSchedule").replace("{duration}", duration);
+  }
   return <>
     {connectionError && <p role="status">{connectionError}</p>}
     {actionError && <p role="alert">{actionError}</p>}
     {active && sample ? <>
       <p role="status">{active.mode === "paused" ? "Paused" : "Live"} · <strong>{active.title}</strong></p>
       <Countdown sample={sample} />
+      {scheduleStatus && <p role="status">{scheduleStatus}</p>}
       <p>{active.nextTitle ? <>Next · <strong>{active.nextTitle}</strong></> : "Last run-sheet item."}</p>
       {canManage && <div className="button-row" role="group" aria-label="Live run sheet controls">
         <button type="button" disabled={busy || !active.previous} onClick={() => void command("previous")}>Previous</button>
