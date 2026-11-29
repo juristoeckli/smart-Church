@@ -2589,6 +2589,10 @@ const coreStaticAuditTranslations: ModuleLocales = {
     "Presenter rights": "Presenter-Berechtigungen",
     "Email delivery ·": "E-Mail-Versand ·",
     "Apply these changes to all": "Diese Änderungen auf alle anwenden",
+    "Apply changes to": "Änderungen anwenden auf",
+    "This gathering": "Diese Veranstaltung",
+    "This and following gatherings": "Diese und folgende Veranstaltungen",
+    "All gatherings in this series": "Alle Veranstaltungen dieser Serie",
     "gatherings in this series": "Veranstaltungen dieser Serie",
     "e.g. Welcome and opening song": "z. B. Begrüßung und Eröffnungslied"
   },
@@ -2631,6 +2635,10 @@ const coreStaticAuditTranslations: ModuleLocales = {
     "Presenter rights": "Droits Presenter",
     "Email delivery ·": "Envoi d’e-mails ·",
     "Apply these changes to all": "Appliquer ces modifications à toutes les",
+    "Apply changes to": "Appliquer les modifications à",
+    "This gathering": "Cette rencontre",
+    "This and following gatherings": "Cette rencontre et les suivantes",
+    "All gatherings in this series": "Toutes les rencontres de cette série",
     "gatherings in this series": "rencontres de cette série",
     "e.g. Welcome and opening song": "p. ex. accueil et chant d’ouverture"
   },
@@ -2673,6 +2681,10 @@ const coreStaticAuditTranslations: ModuleLocales = {
     "Presenter rights": "Diritti Presenter",
     "Email delivery ·": "Invio e-mail ·",
     "Apply these changes to all": "Applica queste modifiche a tutte le",
+    "Apply changes to": "Applica le modifiche a",
+    "This gathering": "Questo incontro",
+    "This and following gatherings": "Questo incontro e i successivi",
+    "All gatherings in this series": "Tutti gli incontri della serie",
     "gatherings in this series": "le riunioni di questa serie",
     "e.g. Welcome and opening song": "ad es. benvenuto e canto iniziale"
   }

@@ -709,7 +709,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     return legacy ? [legacy] : [];
   }
   const [recurrenceInterval, setRecurrenceInterval] = useState<"" | "weekly" | "biweekly" | "monthly">("");
-  const [applyToSeries, setApplyToSeries] = useState(false);
+  const [seriesEditScope, setSeriesEditScope] = useState<"single" | "following" | "all">("single");
 
   async function loadVolunteerQualifications(signal?: AbortSignal) {
     if (!canManage) return;
@@ -861,7 +861,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setEditingEvent(null);
     setSelectedPlanTemplateId("");
     setIsAllDay(false);
-    setRecurrenceInterval(""); setApplyToSeries(false);
+    setRecurrenceInterval(""); setSeriesEditScope("single");
     setRoom(""); setAssetIds([]); setLocalResponsibleContactIds([]); setInitialLocalResponsibleContactIds([]); setResponsibleSearch(""); setPositions([{ name: "Tech" }, { name: "Band" }, { name: "Preacher" }, { name: "Moderation" }]); setTimePlanRaw([]);
     setIsModalOpen(true);
   }
@@ -871,7 +871,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setDraftEventDate(event.eventDate);
     setSelectedPlanTemplateId("");
     setIsAllDay(Boolean(event.isAllDay));
-    setRecurrenceInterval(""); setApplyToSeries(false);
+    setRecurrenceInterval(""); setSeriesEditScope("single");
     const savedResponsibles = localResponsibleIdsForEdit(event);
     setRoom(event.room ?? ""); setAssetIds(event.assetIds ?? []); setLocalResponsibleContactIds(savedResponsibles); setInitialLocalResponsibleContactIds(savedResponsibles); setResponsibleSearch(""); setPositions(event.positions ?? []); setTimePlanRaw(event.timePlan ?? []);
     setIsModalOpen(true);
@@ -934,8 +934,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       ...(!editingEvent?.agendaStatus?.locked ? { timePlan: timePlan.filter((item) => item.title.trim()).map((item) => ({ ...item, section: item.section?.trim() || undefined, durationMinutes: item.durationMinutes ? Number(item.durationMinutes) : undefined })) } : {}) };
     setIsSaving(true);
     try {
-      const updatingSeries = Boolean(editingEvent?.seriesId && applyToSeries);
-      const response = await fetch(editingEvent ? `/api/events/${editingEvent.id}${updatingSeries ? "/series" : ""}` : "/api/events", {
+      const seriesPath = editingEvent?.seriesId && seriesEditScope !== "single" ? `/series?scope=${seriesEditScope}` : "";
+      const response = await fetch(editingEvent ? `/api/events/${editingEvent.id}${seriesPath}` : "/api/events", {
         method: editingEvent ? "PUT" : "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId },
         body: JSON.stringify(payload),
@@ -945,6 +945,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       if (Array.isArray(result)) {
         const updated = new Map(result.map((item) => [item.id, item]));
         setEvents((current) => current.map((item) => { const next = updated.get(item.id); return next ? preservePositionResponses(next, item) : item; }).sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)));
+        setScheduleRevision((current) => current + 1);
         onNotice(`Updated ${result.length} gatherings in the recurring series.`);
       } else if ("events" in result) {
         setEvents((current) => [...current, ...result.events].sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)));
@@ -1518,7 +1519,14 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         <label>{translate("events.descriptionField")} <span className="optional-label">{translate("events.optional")}</span><textarea name="description" maxLength={2000} rows={3} defaultValue={editingEvent?.description ?? ""} placeholder={translate("events.descriptionPlaceholder")} /></label>
         <section className="service-planning-section event-registration-settings"><div className="service-planning-heading"><div><h3>{translate("events.publicRegistrationTitle")}</h3><p>{translate("events.publicRegistrationHelp")}</p></div></div><label className="event-registration-toggle"><input type="checkbox" name="registrationEnabled" defaultChecked={editingEvent?.registrationEnabled ?? false} /><span>{translate("events.allowRegistration")}</span></label><label>{translate("events.capacity")} <span className="optional-label">{translate("events.capacityOptional")}</span><input type="number" name="registrationCapacity" min="1" max="100000" step="1" defaultValue={editingEvent?.registrationCapacity ?? ""} placeholder={translate("events.noLimit")} /></label>{editingEvent?.registrationToken && <p className="event-registration-existing-link">{translate("events.currentRegistrationLink")}: <code>{window.location.origin}/register/{editingEvent.registrationToken}</code></p>}</section>
         {!editingEvent && <section className="event-recurrence-controls"><label>{translate("events.repeat")}<select name="recurrence" value={recurrenceInterval} onChange={(event) => setRecurrenceInterval(event.target.value as typeof recurrenceInterval)}><option value="">{translate("events.doesNotRepeat")}</option><option value="weekly">{translate("events.everyWeek")}</option><option value="biweekly">{translate("events.everyTwoWeeks")}</option><option value="monthly">{translate("events.everyMonth")}</option></select></label>{recurrenceInterval && <label>{translate("events.repeatUntil")}<input type="date" name="recurrenceEndDate" required min={departmentDateString(departmentTimeZone)} defaultValue={new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10)} /></label>}<p>{translate("events.recurrenceHelp")}</p></section>}
-        {editingEvent?.seriesId && <label className="event-series-update"><input type="checkbox" checked={applyToSeries} onChange={(event) => setApplyToSeries(event.target.checked)} /><span>Apply these changes to all {events.filter((item) => item.seriesId === editingEvent.seriesId).length} gatherings in this series</span></label>}
+        {editingEvent?.seriesId && <label className="event-series-update">
+          <span>{translateModuleText("Apply changes to", eventTranslations, getActiveLanguage())}</span>
+          <select value={seriesEditScope} onChange={(event) => setSeriesEditScope(event.target.value as typeof seriesEditScope)}>
+            <option value="single">{translateModuleText("This gathering", eventTranslations, getActiveLanguage())}</option>
+            <option value="following">{translateModuleText("This and following gatherings", eventTranslations, getActiveLanguage())}</option>
+            <option value="all">{translateModuleText("All gatherings in this series", eventTranslations, getActiveLanguage())}</option>
+          </select>
+        </label>}
         <section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.assetsHeading")}</h3><p>{translate("events.assetsDescription")}</p></div></div>{resources.length ? <div className="service-asset-list">{resources.map((resource) => <label key={resource.id}><input type="checkbox" checked={assetIds.includes(resource.id)} onChange={(event) => setAssetIds((current) => event.target.checked ? [...current, resource.id] : current.filter((id) => id !== resource.id))} /><span>{resource.name}<small>{resource.category}{resource.location ? " · " + resource.location : ""}</small></span></label>)}</div> : <p className="service-planning-empty">{translate("events.noAssets")}</p>}</section>
         <section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.positionsHeading")}</h3><p>{translate("events.positionsDescription")}</p></div><button className="button button-secondary" type="button" onClick={() => setPositions((current) => [...current, { name: "" }])}><Plus size={14} />{translate("events.addPosition")}</button></div>{positions.length ? <div className="service-position-list">{positions.map((position, index) => <div className="service-position-row" key={index}><StaffingRolePicker roles={staffingRoleCatalog.roles} selectedId={position.staffingRoleId} onChange={(role) => updateEventPosition(index, role?.name ?? position.name, role)} /><input aria-label={translate("events.positionNamePlaceholder")} required placeholder={translate("events.positionNamePlaceholder")} value={position.name} onChange={(event) => updateEventPosition(index, event.target.value)} /><input aria-label="Role category" maxLength={80} placeholder="Optional category" value={position.category ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} />{volunteerQualifications.filter((item) => item.active).length > 0 && <select aria-label={`Required qualifications for ${position.name || "this role"}`} multiple value={position.qualificationIds ?? []} onChange={(event) => { const qualificationIds = Array.from(event.currentTarget.selectedOptions, (option) => option.value); setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, qualificationIds } : item)); }}>{volunteerQualifications.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.category} · {item.name}</option>)}</select>}<select aria-label={translate("events.assignedPerson")} value={position.contactId ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, contactId: event.target.value || undefined } : item))}><option value="">{translate("events.unassignedPerson")}</option>{contacts.filter((person) => person.id === position.contactId || hasQualifications(person.id, position.qualificationIds ?? [], volunteerQualifications, draftEventDate)).map((person) => <option key={person.id} value={person.id}>{person.firstName} {person.lastName}{position.contactId === person.id && !hasQualifications(person.id, position.qualificationIds ?? [], volunteerQualifications, draftEventDate) ? " · missing or expired qualification" : ""}</option>)}</select><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removeEventPosition(index)}><Trash2 size={15} /></button>
         <label className="service-role-swap"><input type="checkbox" checked={position.swapAllowed !== false}

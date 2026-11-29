@@ -3153,37 +3153,58 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
   finally { client.release(); }
 });
 
-app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id/series", {
+app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; Body: CreateServiceEvent }>("/api/events/:id/series", {
   schema: {
     params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
+    querystring: { type: "object", properties: { scope: { type: "string", enum: ["all", "following"] } } },
     body: { ...serviceEventBodySchema, properties: Object.fromEntries(Object.entries(serviceEventProperties).filter(([key]) => key !== "recurrence")) },
   },
 }, async (request, reply): Promise<ServiceEvent[] | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Configure DATABASE_URL to enable saved services and events." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  const source = await pool.query<{ recurrence_id: string | null; source_system: string | null; event_date: string }>("SELECT recurrence_id,source_system,event_date::text FROM service_events WHERE id=$1 AND department_id=$2", [request.params.id, selectedDepartmentId]);
-  if (!source.rowCount) return reply.code(404).send({ error: "This event could not be found." });
-  if (source.rows[0].source_system === "churchtools" || source.rows[0].source_system === "elvanto") return reply.code(403).send({ error: `This service is managed by ${source.rows[0].source_system === "churchtools" ? "ChurchTools" : "Elvanto"}. Edit it there and sync again.` });
-  if (!source.rows[0].recurrence_id) return reply.code(400).send({ error: "This gathering is not part of a recurring series." });
   const event = { ...request.body, title: request.body.title.trim(), location: request.body.location.trim(), endTime: request.body.endTime?.trim() || undefined, description: request.body.description?.trim() || undefined };
   const validationError = validateServiceEvent({ ...event, recurrence: undefined });
   if (validationError) return reply.code(400).send({ error: validationError });
   const assignmentError = await validateServiceAssignments(selectedDepartmentId, event, request);
   if (assignmentError) return reply.code(400).send({ error: assignmentError });
-  const dayDelta = Math.round((Date.parse(`${event.eventDate}T00:00:00Z`) - Date.parse(`${source.rows[0].event_date}T00:00:00Z`)) / 86400000);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const previousSeries = await client.query<{ id: string; positions: ServiceEvent["positions"]; cancelled_at: Date | null; new_date: string }>(
-      "SELECT id,positions,cancelled_at,(event_date + $3::integer)::text AS new_date FROM service_events WHERE department_id=$1 AND recurrence_id=$2 ORDER BY event_date,id FOR UPDATE",
-      [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta],
-    );
-    if (previousSeries.rows.some((row) => row.cancelled_at)) {
+    if (!await lockDepartmentForWrite(client, selectedDepartmentId)) {
       await client.query("ROLLBACK");
-      return reply.code(409).send({ error: "This recurring series contains cancelled gatherings. Restore all cancelled gatherings before editing the series." });
+      return reply.code(423).send({ error: "This location is read-only." });
     }
-    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, previousSeries.rows.at(-1)?.new_date);
+    const source = (await client.query<{ recurrence_id: string | null; source_system: string | null }>(
+      "SELECT recurrence_id,source_system FROM service_events WHERE id=$1 AND department_id=$2", [request.params.id, selectedDepartmentId],
+    )).rows[0];
+    if (!source || source.source_system || !source.recurrence_id) {
+      await client.query("ROLLBACK");
+      if (!source) return reply.code(404).send({ error: "This event could not be found." });
+      if (source.source_system) return reply.code(403).send({ error: "Imported gatherings are read-only. Edit them in the source system and sync again." });
+      return reply.code(400).send({ error: "This gathering is not part of a recurring series." });
+    }
+    const series = (await client.query<{ id: string; event_date: string; start_time: string; source_system: string | null; positions: ServiceEvent["positions"]; cancelled_at: Date | null }>(
+      "SELECT id,event_date::text,start_time::text,source_system,positions,cancelled_at FROM service_events WHERE department_id=$1 AND recurrence_id=$2 ORDER BY id FOR UPDATE",
+      [selectedDepartmentId, source.recurrence_id],
+    )).rows;
+    series.sort((a, b) => a.event_date.localeCompare(b.event_date) || a.start_time.localeCompare(b.start_time) || a.id.localeCompare(b.id));
+    const selectedIndex = series.findIndex((row) => row.id === request.params.id.toLowerCase());
+    if (selectedIndex < 0) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "This series changed while you were editing it. Refresh the schedule and try again." });
+    }
+    const following = request.query.scope === "following";
+    const affected = following ? series.slice(selectedIndex) : series;
+    if (affected.some((row) => row.cancelled_at || row.source_system)) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "The selected gatherings include cancelled or imported events. Restore cancelled gatherings or choose a different scope." });
+    }
+    const utcDate = (date: string) => Date.parse(`${date}T00:00:00Z`);
+    const dateShift = utcDate(event.eventDate) - utcDate(series[selectedIndex].event_date);
+    const dayDelta = dateShift / 86400000;
+    const lastDate = new Date(utcDate(affected.at(-1)!.event_date) + dateShift).toISOString().slice(0, 10);
+    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, lastDate);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
     const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
@@ -3198,16 +3219,16 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id/s
        registration_token=CASE WHEN $15 THEN COALESCE(registration_token, gen_random_uuid()) ELSE NULL END,
        responsible_contact_id=CASE WHEN $18::boolean THEN $17::uuid ELSE responsible_contact_id END,
        additional_responsible_contact_ids=COALESCE($21::uuid[],additional_responsible_contact_ids),
-       delegate_staffing=COALESCE($22::boolean,delegate_staffing), updated_at=now()
-     WHERE department_id=$1 AND recurrence_id=$2
+       delegate_staffing=COALESCE($22::boolean,delegate_staffing), recurrence_id=$23, updated_at=now()
+     WHERE department_id=$1 AND id=ANY($2::uuid[])
      RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
        CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
        location,description,room,asset_ids,positions,time_plan,agenda_locked,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
        registration_enabled,registration_capacity,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
+    [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id],
   );
-    const previousPositionsByEvent = new Map(previousSeries.rows.map((row) => [row.id, row.positions]));
+    const previousPositionsByEvent = new Map(affected.map((row) => [row.id, row.positions]));
     for (const row of result.rows) await syncEventPositionResponses(client, row.id, event.positions, previousPositionsByEvent.get(row.id));
     await client.query("COMMIT");
     return result.rows.map((row) => mapServiceEvent({ ...row, asset_ids: event.assetIds ?? [] }));
