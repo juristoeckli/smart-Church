@@ -46,20 +46,21 @@ const emailCopy: Record<UserLanguage, { open: string; footer: string }> = {
   it: { open: "Apri Smart Church", footer: "Questa notifica è stata inviata da Smart Church." },
 };
 
-export function renderNotificationEmail(title: string, body: string, webOrigin?: string, language: UserLanguage = "en", template?: NotificationEmailTemplate, actions: readonly NotificationEmailAction[] = []): NotificationEmailContent {
+export function renderNotificationEmail(title: string, body: string, webOrigin?: string, language: UserLanguage = "en", template?: NotificationEmailTemplate, actions: readonly NotificationEmailAction[] = [], supplementalText = ""): NotificationEmailContent {
   const url = applicationUrl(webOrigin);
   const copy = emailCopy[language];
   const interpolate = (value: string) => value.replace(/\{(title|body|open_url)\}/g, (_match, key: "title" | "body" | "open_url") => key === "title" ? title : key === "body" ? body : url ?? "");
   const configuredSubject = template?.subjectTemplate?.trim() ? interpolate(template.subjectTemplate.trim()) : title;
   const configuredBody = template?.bodyTemplate?.trim() ? interpolate(template.bodyTemplate.trim()) : body;
   const safeTitle = escapeHtml(title);
-  const safeBody = escapeHtml(configuredBody).replace(/\r?\n/g, "<br>");
+  const renderBody = supplementalText ? [configuredBody.trim(), supplementalText].filter(Boolean).join("\n\n") : configuredBody;
+  const safeBody = escapeHtml(renderBody).replace(/\r?\n/g, "<br>");
   // Email providers use the subject as a header; strip line breaks even when a
   // template is restored from an older or manually edited database snapshot.
   const subject = configuredSubject.replace(/[\r\n]+/g, " ").trim().slice(0, 160) || title;
   const links = serviceEventEmailActions(actions, url);
   const actionText = links.map(({ label, url }) => `\n\n${label}: ${url}`).join("");
-  const text = `${configuredBody.trim()}${actionText}${url ? `\n\n${copy.open}: ${url}` : ""}\n\n${copy.footer}`;
+  const text = `${renderBody.trim()}${actionText}${url ? `\n\n${copy.open}: ${url}` : ""}\n\n${copy.footer}`;
   const actionLinks = links.map(({ label, url }) =>
     `<p style="margin:20px 0 8px"><a href="${escapeHtml(url)}" style="color:#2456a6;font-weight:600">${escapeHtml(label)}</a></p>`).join("");
   const action = url

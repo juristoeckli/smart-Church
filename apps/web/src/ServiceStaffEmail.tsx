@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
+import { translate } from "./i18n";
 
 type Preview = {
   emailEligibleCount: number;
@@ -8,6 +9,7 @@ type Preview = {
   previewToken: string;
   agendaLinkCount?: number;
   attachmentLinkCount?: number;
+  songListCount?: number;
 };
 
 function assignedStaffIds(events: ServiceEvent[]) {
@@ -26,6 +28,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const [selected, setSelected] = useState<string[]>([]);
   const [includeAgendaLinks, setIncludeAgendaLinks] = useState(false);
   const [includeAttachmentLinks, setIncludeAttachmentLinks] = useState(false);
+  const [includeSongList, setIncludeSongList] = useState(false);
   const [title, setTitle] = useState(() => event.title.slice(0, 120));
   const [body, setBody] = useState("");
   const [preview, setPreview] = useState<(Preview & { requestKey: string })>();
@@ -50,9 +53,11 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     personIds,
     eventIds: selectedEventIds,
     eventData: selectedEvents.map((selectedEvent) => [selectedEvent.id, selectedEvent.title, selectedEvent.eventDate, selectedEvent.startTime,
-      (selectedEvent.positions ?? []).map((role) => [role.contactId, role.responseStatus])]),
+      (selectedEvent.positions ?? []).map((role) => [role.contactId, role.responseStatus]),
+      includeSongList ? selectedEvent.timePlan?.map(item => [item.songId, item.arrangementId]) : undefined]),
     includeAttachmentLinks,
     includeAgendaLinks,
+    includeSongList,
     title: title.trim(),
     body: body.trim(),
   });
@@ -87,6 +92,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
             eventIds: selectedEventIds,
             includeAgendaLinks,
             includeAttachmentLinks,
+            ...(includeSongList ? { includeSongList: true } : {}),
             ...(send && confirmedPreview ? { previewToken: confirmedPreview.previewToken } : {}),
           },
         }),
@@ -137,6 +143,9 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         <label>Message<textarea required maxLength={2000} value={body} onChange={(change) => { setBody(change.target.value); setPreview(undefined); }} /></label>
         <label><input type="checkbox" checked={includeAgendaLinks} onChange={(change) => { setIncludeAgendaLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in run-sheet links</label>
         <label><input type="checkbox" checked={includeAttachmentLinks} onChange={(change) => { setIncludeAttachmentLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in event attachment links</label>
+        <label><input type="checkbox" checked={includeSongList} onChange={change => {
+          setIncludeSongList(change.currentTarget.checked); setPreview(undefined);
+        }} /> {translate("events.staffMailIncludeSongList")}</label>
       </fieldset>
       <button className="button button-secondary" type="submit" disabled={busy || !personIds.length || !title.trim() || !body.trim()}>Preview email</button>
       {confirmedPreview && <section aria-label="Email preview">
@@ -145,6 +154,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           : "Email delivery is unavailable for this location."}</p>
         {includeAgendaLinks && <p>{confirmedPreview.agendaLinkCount ?? 0} run-sheet links per recipient at most. Each recipient gets links for their own assignments. Signing in is required.</p>}
         {includeAttachmentLinks && <p>{confirmedPreview.attachmentLinkCount ?? 0} event attachment links per recipient at most, only for files they can view. Signing in is required.</p>}
+        {includeSongList && <p>{translate("events.staffMailSongListCount").replace("{count}", String(confirmedPreview.songListCount ?? 0))}</p>}
         <strong>{confirmedPreview.sampleEmail.subject}</strong>
         <p style={{ whiteSpace: "pre-wrap" }}>{confirmedPreview.sampleEmail.text}</p>
         <button className="button button-primary" type="button" disabled={busy || !confirmedPreview.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken}

@@ -11,11 +11,13 @@ export function normalizeStaffEmailScope(value: unknown): EventStaffMailScope | 
   const scope = value as Partial<EventStaffMailScope>;
   if (!Array.isArray(scope.eventIds) || !scope.eventIds.length || scope.eventIds.length > maxEvents
     || scope.eventIds.some(id => typeof id !== "string" || !uuid.test(id)) || typeof scope.includeAgendaLinks !== "boolean"
-    || (scope.includeAttachmentLinks !== undefined && typeof scope.includeAttachmentLinks !== "boolean")) return null;
+    || (scope.includeAttachmentLinks !== undefined && typeof scope.includeAttachmentLinks !== "boolean")
+    || (scope.includeSongList !== undefined && typeof scope.includeSongList !== "boolean")) return null;
   const eventIds = [...new Set(scope.eventIds.map(id => id.toLowerCase()))];
   return eventIds.length === scope.eventIds.length ? {
     eventIds, includeAgendaLinks: scope.includeAgendaLinks,
     ...(scope.includeAttachmentLinks ? { includeAttachmentLinks: true } : {}),
+    ...(scope.includeSongList ? { includeSongList: true } : {}),
   } : null;
 }
 

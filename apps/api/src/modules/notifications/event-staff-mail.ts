@@ -1,8 +1,9 @@
 import type { PoolClient } from "pg";
+import type { UserLanguage } from "@smart-church/contracts";
 
 import { storedFileWikiAudienceFor, wikiFileAudienceSchema } from "../../stored-file-wiki-access.js";
 
-export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean };
+export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean };
 
 type EventStaffMail = { id: string; title: string; hasAgenda: boolean; staffIds: Set<string> };
 
@@ -66,6 +67,82 @@ export async function loadStaffAttachmentEvents(
        )
      GROUP BY viewer.user_id`, [departmentId, eventIds, userIds]);
   return new Map(rows.map(row => [row.user_id, new Set(row.event_ids)]));
+}
+
+const maximumSongLines = 40;
+type StaffSongSection = { eventTitle: string; songs: string[] };
+
+function songListText(value: string | null | undefined, limit: number) {
+  return value?.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, limit) ?? "";
+}
+
+export async function loadStaffSongLists(
+  db: Pick<PoolClient, "query">,
+  departmentId: string,
+  eventIds: readonly string[],
+) {
+  const lists = new Map<string, string[]>();
+  if (!eventIds.length) return lists;
+  const { rows } = await db.query<{ event_id: string; title: string; arrangement: string | null; key: string | null }>(`
+    SELECT event.id AS event_id, song_item.title, song_item.arrangement, song_item.key
+    FROM service_events event
+    CROSS JOIN LATERAL (
+      SELECT song.title, arrangement.name AS arrangement,
+             COALESCE(NULLIF(arrangement.musical_key,''),song.default_key) AS key, item.ordinal
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END)
+           WITH ORDINALITY item(value,ordinal)
+      JOIN worship_songs song ON song.department_id=event.department_id AND song.active
+        AND song.id=CASE WHEN item.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          THEN (item.value->>'songId')::uuid END
+      LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id AND arrangement.active
+        AND arrangement.id=CASE WHEN item.value->>'arrangementId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          THEN (item.value->>'arrangementId')::uuid END
+      ORDER BY item.ordinal
+      LIMIT ${maximumSongLines}
+    ) song_item
+    WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
+    ORDER BY event.id, song_item.ordinal`, [departmentId, eventIds]);
+  for (const row of rows) {
+    const title = songListText(row.title, 160);
+    if (!title) continue;
+    const list = lists.get(row.event_id) ?? [];
+    list.push([title, songListText(row.arrangement, 100), songListText(row.key, 16)].filter(Boolean).join(" · "));
+    lists.set(row.event_id, list);
+  }
+  return lists;
+}
+
+export function staffSongSections(
+  events: ReadonlyMap<string, EventStaffMail>,
+  eventIds: readonly string[],
+  contactId: string,
+  songLists: ReadonlyMap<string, string[]>,
+): StaffSongSection[] {
+  const sections: StaffSongSection[] = [];
+  let remaining = maximumSongLines;
+  for (const id of eventIds) {
+    const event = events.get(id);
+    if (!event?.staffIds.has(contactId.toLowerCase())) continue;
+    const songs = songLists.get(id)?.slice(0, remaining);
+    if (!songs?.length) continue;
+    sections.push({ eventTitle: songListText(event.title, 120), songs });
+    remaining -= songs.length;
+    if (!remaining) break;
+  }
+  return sections;
+}
+
+const songListHeadings: Record<UserLanguage, string> = {
+  en: "Songs by event",
+  de: "Lieder pro Anlass",
+  fr: "Chants par événement",
+  it: "Canti per evento",
+};
+
+export function staffSongListText(sections: readonly StaffSongSection[], language: UserLanguage) {
+  if (!sections.length) return "";
+  return [songListHeadings[language], ...sections.map(({ eventTitle, songs }) =>
+    [eventTitle, ...songs.map(song => "• " + song)].join("\n"))].join("\n\n");
 }
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
