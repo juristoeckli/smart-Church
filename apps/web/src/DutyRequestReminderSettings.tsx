@@ -1,15 +1,42 @@
 import { useEffect, useState, type FormEvent } from "react";
 
-const settingsPath = "/api/modules/notifications/duty-request-reminder-settings";
-type ReminderSettings = { delayHours: number | null };
+const reminderSettings = {
+  unanswered: {
+    path: "/api/modules/notifications/duty-request-reminder-settings",
+    field: "delayHours",
+    maxHours: 720,
+    title: "Unanswered duty request email",
+    help: "Send volunteers one email reminder if their duty request is still unanswered after the selected delay.",
+    hoursLabel: "Wait time in hours",
+  },
+  confirmed: {
+    path: "/api/modules/notifications/confirmed-duty-reminder-settings",
+    field: "leadHours",
+    maxHours: 168,
+    title: "Confirmed duty reminder email",
+    help: "Set how far ahead of the event to email volunteers who confirmed their duty and enabled reminders.",
+    hoursLabel: "Hours before the event",
+  },
+} as const;
 
-export function DutyRequestReminderSettings({ departmentId, csrfToken, t }: {
+async function readReminderHours(response: Response, settings: (typeof reminderSettings)[keyof typeof reminderSettings]) {
+  if (!response.ok) throw new Error();
+  const value: unknown = (await response.json())[settings.field];
+  if (value === null && settings.field === "delayHours") return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > settings.maxHours) throw new Error();
+  return value;
+}
+
+export function DutyRequestReminderSettings({ departmentId, csrfToken, t, kind = "unanswered" }: {
   departmentId: string;
   csrfToken: string;
   t: (key: string) => string;
+  kind?: keyof typeof reminderSettings;
 }) {
+  const settings = reminderSettings[kind];
+  const canDisable = kind === "unanswered";
   const [open, setOpen] = useState(false);
-  const [settings, setSettings] = useState<ReminderSettings>();
+  const [savedHours, setSavedHours] = useState<number | null>();
   const [enabled, setEnabled] = useState(false);
   const [hours, setHours] = useState("");
   const [retry, setRetry] = useState(0);
@@ -18,26 +45,26 @@ export function DutyRequestReminderSettings({ departmentId, csrfToken, t }: {
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    if (!open || settings) return;
+    if (!open || savedHours !== undefined) return;
     const controller = new AbortController();
     setError("");
-    void fetch(settingsPath, { headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal })
+    void fetch(settings.path, { headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal })
       .then(async response => {
-        if (!response.ok) throw new Error();
-        const data = await response.json() as ReminderSettings;
+        const value = await readReminderHours(response, settings);
         if (controller.signal.aborted) return;
-        setSettings(data);
-        setEnabled(data.delayHours !== null);
-        setHours(data.delayHours === null ? "" : String(data.delayHours));
+        setSavedHours(value);
+        setEnabled(value !== null);
+        setHours(value === null ? "" : String(value));
       }).catch(() => {
         if (!controller.signal.aborted) setError("Could not load duty request reminder settings.");
       });
     return () => controller.abort();
-  }, [departmentId, open, retry, settings]);
+  }, [departmentId, open, retry, savedHours, settings]);
 
-  const delayHours = enabled ? Number(hours) : null;
-  const valid = delayHours === null || Number.isInteger(delayHours) && delayHours >= 1 && delayHours <= 720;
-  const changed = Boolean(settings && delayHours !== settings.delayHours);
+  const loaded = savedHours !== undefined;
+  const selectedHours = canDisable && !enabled ? null : Number(hours);
+  const valid = selectedHours === null || Number.isInteger(selectedHours) && selectedHours >= 1 && selectedHours <= settings.maxHours;
+  const changed = loaded && selectedHours !== savedHours;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,13 +73,12 @@ export function DutyRequestReminderSettings({ departmentId, csrfToken, t }: {
     setError("");
     setSaved(false);
     try {
-      const response = await fetch(settingsPath, {
+      const response = await fetch(settings.path, {
         method: "PUT",
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
-        body: JSON.stringify({ delayHours }),
+        body: JSON.stringify({ [settings.field]: selectedHours }),
       });
-      if (!response.ok) throw new Error();
-      setSettings(await response.json() as ReminderSettings);
+      setSavedHours(await readReminderHours(response, settings));
       setSaved(true);
     } catch {
       setError("Could not save duty request reminder settings.");
@@ -62,18 +88,18 @@ export function DutyRequestReminderSettings({ departmentId, csrfToken, t }: {
   }
 
   return <details className="directory-card" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{t("Unanswered duty request email")}</summary>
+    <summary>{t(settings.title)}</summary>
     {open && <div className="stack" aria-busy={busy}>
-      <p>{t("Send volunteers one email reminder if their duty request is still unanswered after the selected delay.")}</p>
-      {!settings && !error && <p role="status">{t("Loading…")}</p>}
-      {!settings && error && <button type="button" className="button button-secondary" onClick={() => setRetry(value => value + 1)}>{t("Retry")}</button>}
-      {settings && <form className="stack" onSubmit={save}>
-        <label className="system-notification-toggle">
+      <p>{t(settings.help)}</p>
+      {!loaded && !error && <p role="status">{t("Loading…")}</p>}
+      {!loaded && error && <button type="button" className="button button-secondary" onClick={() => setRetry(value => value + 1)}>{t("Retry")}</button>}
+      {loaded && <form className="stack" onSubmit={save}>
+        {canDisable && <label className="system-notification-toggle">
           <input type="checkbox" checked={enabled} disabled={busy} onChange={event => { setEnabled(event.target.checked); setSaved(false); }} />
           <span>{t("Send a reminder email")}</span>
-        </label>
-        {enabled && <label>{t("Wait time in hours")}
-          <input type="number" min={1} max={720} step={1} required value={hours} disabled={busy}
+        </label>}
+        {(!canDisable || enabled) && <label>{t(settings.hoursLabel)}
+          <input type="number" min={1} max={settings.maxHours} step={1} required value={hours} disabled={busy}
             onChange={event => { setHours(event.target.value); setSaved(false); }} />
         </label>}
         <div className="event-heading-actions"><button type="submit" className="button button-primary"

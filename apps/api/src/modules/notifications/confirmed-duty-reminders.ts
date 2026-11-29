@@ -1,6 +1,42 @@
 import type { Pool, PoolClient } from "pg";
 import type { UserLanguage } from "@smart-church/contracts";
 
+export const defaultConfirmedDutyReminderHours = 24;
+export const maxConfirmedDutyReminderHours = 168;
+export const confirmedDutyReminderSettingsTableSql = `
+  CREATE TABLE IF NOT EXISTS module_notification_confirmed_duty_settings (
+    department_id uuid PRIMARY KEY REFERENCES departments(id) ON DELETE CASCADE,
+    lead_hours integer NOT NULL CHECK (lead_hours BETWEEN 1 AND ${maxConfirmedDutyReminderHours})
+  )`;
+const maxCalendarDays = Math.ceil(maxConfirmedDutyReminderHours / 24) + 2;
+
+type Database = Pick<Pool, "query">;
+
+export function validConfirmedDutyReminderLead(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= maxConfirmedDutyReminderHours;
+}
+
+export async function readConfirmedDutyReminderLead(db: Database, departmentId: string) {
+  const { rows: [row] } = await db.query<{ lead_hours: number }>(
+    "SELECT lead_hours FROM module_notification_confirmed_duty_settings WHERE department_id=$1", [departmentId],
+  );
+  return row?.lead_hours ?? defaultConfirmedDutyReminderHours;
+}
+
+export async function lockConfirmedDutyReminderSettings(client: Pick<PoolClient, "query">, departmentId: string, write = false) {
+  const lock = write ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared";
+  await client.query(`SELECT ${lock}(hashtextextended('confirmed-duty-reminder:' || $1::uuid::text,0))`, [departmentId]);
+}
+
+export async function writeConfirmedDutyReminderLead(db: Database, departmentId: string, leadHours: number) {
+  if (leadHours === defaultConfirmedDutyReminderHours) {
+    await db.query("DELETE FROM module_notification_confirmed_duty_settings WHERE department_id=$1", [departmentId]);
+  } else {
+    await db.query(`INSERT INTO module_notification_confirmed_duty_settings(department_id,lead_hours) VALUES($1,$2)
+      ON CONFLICT(department_id) DO UPDATE SET lead_hours=EXCLUDED.lead_hours`, [departmentId, leadHours]);
+  }
+}
+
 const confirmedAssignments = `
   SELECT event.id,event.department_id,member.user_id,event.title,event.event_date::text AS date,
     CASE WHEN event.is_all_day THEN NULL ELSE to_char(event.start_time,'HH24:MI') END AS time,
@@ -8,6 +44,7 @@ const confirmedAssignments = `
     string_agg(DISTINCT btrim(position.item->>'name'),', ' ORDER BY btrim(position.item->>'name')) AS roles
   FROM service_events event
   JOIN departments department ON department.id=event.department_id
+  LEFT JOIN module_notification_confirmed_duty_settings settings ON settings.department_id=event.department_id
   LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
   CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
     WITH ORDINALITY position(item,ordinal)
@@ -24,8 +61,9 @@ const confirmedAssignments = `
   WHERE event.cancelled_at IS NULL AND NULLIF(btrim(position.item->>'name'),'') IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM module_notification_email_suppressions WHERE email=lower(btrim(account.email)))
     AND COALESCE(response.status,position.item->>'sourceResponseStatus')='accepted'
-    AND (event.event_date+event.start_time) AT TIME ZONE COALESCE(zone.name,'UTC') > now()
-    AND (event.event_date+event.start_time) AT TIME ZONE COALESCE(zone.name,'UTC') <= now()+interval '24 hours'`;
+    AND (event.event_date+event.start_time) AT TIME ZONE COALESCE(zone.name,'UTC') > statement_timestamp()
+    AND (event.event_date+event.start_time) AT TIME ZONE COALESCE(zone.name,'UTC')
+      <= statement_timestamp()+make_interval(hours => COALESCE(settings.lead_hours,${defaultConfirmedDutyReminderHours}))`;
 const groupAssignments = "GROUP BY event.id,member.user_id";
 
 export async function queueConfirmedDutyReminders(pool: Pick<Pool, "query">, departmentIds: string[]) {
@@ -36,7 +74,7 @@ export async function queueConfirmedDutyReminders(pool: Pick<Pool, "query">, dep
       left(duty.roles || ' · ' || duty.date || COALESCE(' · ' || duty.time,'') || ' · ' || duty.title,2000),
       duty.id,false
     FROM (${confirmedAssignments} AND event.department_id=ANY($1::uuid[])
-          AND event.event_date BETWEEN CURRENT_DATE-1 AND CURRENT_DATE+2 ${groupAssignments}) duty
+          AND event.event_date BETWEEN CURRENT_DATE-2 AND CURRENT_DATE+${maxCalendarDays} ${groupAssignments}) duty
     ON CONFLICT DO NOTHING`, [departmentIds],
   );
 }
@@ -50,6 +88,7 @@ const copy: Record<UserLanguage, { reminder: string; allDay: string; action: str
 };
 
 export async function loadConfirmedDutyReminder(client: Pick<PoolClient, "query">, departmentId: string, eventId: string, userId: string, language: UserLanguage) {
+  await lockConfirmedDutyReminderSettings(client, departmentId);
   const lock = await client.query("SELECT id FROM service_events WHERE department_id=$1 AND id=$2 FOR SHARE", [departmentId,eventId]);
   if (!lock.rowCount) return null;
   const { rows: [duty] } = await client.query<ConfirmedDuty>(

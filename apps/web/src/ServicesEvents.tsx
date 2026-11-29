@@ -1650,8 +1650,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         t={translateEventText} />
       {canManage && <OpenDutyDigestSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         groups={groupDirectory} t={translateEventText} />}
-      {canConfigureDutyReminders && <DutyRequestReminderSettings key={departmentId} departmentId={departmentId}
-        csrfToken={csrfToken} t={translateEventText} />}
+      {canConfigureDutyReminders && <>
+        <DutyRequestReminderSettings key={departmentId + ":pending"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} />
+        <DutyRequestReminderSettings key={departmentId + ":confirmed"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="confirmed" />
+      </>}
 
       <section className="stat-grid event-stat-grid" aria-label={translate("events.summaryLabel")}>
         <article className="stat-card"><div className="stat-icon stat-icon-green"><CalendarDays size={19} /></div><div className="stat-content"><span>{translate("events.upcoming")}</span><strong>{upcomingEvents.length}</strong><small>{translate("events.fromToday")}</small></div></article>
