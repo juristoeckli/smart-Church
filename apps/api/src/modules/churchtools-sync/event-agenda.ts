@@ -1,5 +1,6 @@
 import type { ServicePlanItem } from "@smart-church/contracts";
 import type { PoolClient } from "pg";
+import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { parseChurchToolsEventDateTime } from "./event-time.js";
 import { churchToolsSongCrosswalkId } from "./song-catalog.js";
 
@@ -11,7 +12,7 @@ const text = (value: unknown, max: number) => typeof value === "string" ? value.
 type AgendaItem = { plan: ServicePlanItem; sourceSongId: string | null; sourceArrangementId: string | null };
 type AgendaSourceItem = { sourceAgendaId: string; sourceItemId: string };
 type AgendaGroupNote = AgendaSourceItem & { sourceGroupId: string; note: string };
-type AgendaSnapshot = { locked: boolean; items: AgendaItem[]; groupNotes: Array<AgendaGroupNote & { planIndex: number }>; sourceItemIds: Array<AgendaSourceItem & { planIndex: number }>; groupNotesSkipped: number; hidden: number; unsupported: number; unmappedFields: string[] };
+type AgendaSnapshot = { locked: boolean; title?: string; items: AgendaItem[]; groupNotes: Array<AgendaGroupNote & { planIndex: number }>; sourceItemIds: Array<AgendaSourceItem & { planIndex: number }>; groupNotesSkipped: number; hidden: number; unsupported: number; unmappedFields: string[] };
 
 function agendaServiceBoundary(items: unknown[], declared: unknown, unmapped: Set<string>) {
   const flags = items.map(item => object(item)?.isBeforeEvent);
@@ -175,6 +176,7 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     }
     const sourceSongId = churchToolsAgendaSourceId(song?.songId);
     const sourceArrangementId = churchToolsAgendaSourceId(song?.arrangementId);
+    if (sourceSongId && item.duration === 0) plan.durationMinutes = 0;
     const entry = { plan, sourceSongId, sourceArrangementId };
     if (groupNotes.length) notesByItem.set(entry, groupNotes);
     const sourceItemId = churchToolsAgendaSourceId(item.id);
@@ -207,7 +209,10 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     return identity ? [{ ...identity, planIndex }] : [];
   });
   const locked = typeof data.isLocked === "boolean" ? data.isLocked : data.isFinal === true;
-  return { locked, items, groupNotes, sourceItemIds, groupNotesSkipped, hidden, unsupported, unmappedFields: [...unmappedFields] };
+  const title = typeof data.name === "string" ? data.name.trim() : undefined;
+  const verifiedTitle = title && validStoredAgendaTitle(title) ? title : undefined;
+  if (data.name != null && data.name !== "" && !verifiedTitle) unmappedFields.add("agenda.name");
+  return { locked, ...(verifiedTitle ? { title: verifiedTitle } : {}), items, groupNotes, sourceItemIds, groupNotesSkipped, hidden, unsupported, unmappedFields: [...unmappedFields] };
 }
 
 export async function resolveChurchToolsAgendaSongs(db: Pick<PoolClient, "query">, departmentId: string, instanceUrl: string, items: AgendaItem[]): Promise<ServicePlanItem[]> {
@@ -233,7 +238,11 @@ export async function resolveChurchToolsAgendaSongs(db: Pick<PoolClient, "query"
   return items.map(({ plan, sourceSongId, sourceArrangementId }) => {
     const key = sourceSongId ? churchToolsSongCrosswalkId(instanceUrl, sourceSongId) : null;
     const songId = key ? songs.get(key) : undefined;
-    if (!songId) return plan;
+    if (!songId) {
+      if (plan.durationMinutes !== 0) return plan;
+      const { durationMinutes: _unlinkedZero, ...unlinked } = plan;
+      return unlinked;
+    }
     const arrangement = sourceArrangementId ? arrangements.get(`${key}/${sourceArrangementId}`) : undefined;
     return { ...plan, songId, ...(arrangement?.song_id === songId ? { arrangementId: arrangement.id } : {}) };
   });

@@ -7,6 +7,13 @@ export const projectionExtensions: Record<ProjectionFormat, string> = {
 
 const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
 
+export async function projectionCategoryNames(departmentId: string) {
+  const response = await fetch("/api/worship/song-categories", { headers: { "x-department-id": departmentId }, cache: "no-store" });
+  if (!response.ok) throw new Error("Could not load song categories for projection export.");
+  const { categories } = await response.json() as { categories: Array<{ id: string; name: string }> };
+  return new Map(categories.map(category => [category.id, category.name]));
+}
+
 export async function savedProjectionFiles(event: Pick<ServiceEvent, "timePlan">, songs: readonly WorshipSong[], departmentId: string,
   format: ProjectionFormat, includeArrangementNames: boolean, supplied: readonly File[]) {
   const files = [...supplied];

@@ -118,6 +118,10 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
     {sample?.status.requiresFinalization && <p role="status">{translate("events.liveRequiresFinalization")}</p>}
     {active && sample ? <>
       <p role="status">{active.mode === "paused" ? "Paused" : "Live"} · <strong>{active.title}</strong></p>
+      {Boolean(active.includedSongs?.length) && <div>
+        <p>{translate("events.liveIncludedSongs")}</p>
+        <ul>{active.includedSongs?.map((title, index) => <li key={index}>{title}</li>)}</ul>
+      </div>}
       <Countdown sample={sample} />
       {scheduleStatus && <p role="status">{scheduleStatus}</p>}
       <p>{active.nextTitle ? <>Next · <strong>{active.nextTitle}</strong></> : "Last run-sheet item."}</p>

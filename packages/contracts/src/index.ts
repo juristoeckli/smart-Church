@@ -90,6 +90,7 @@ export type LiveRunSheetStatus = {
     mode: "running" | "paused";
     index: number;
     title: string;
+    includedSongs?: string[];
     previous: boolean;
     nextTitle: string | null;
     remainingMs: number | null;
@@ -103,6 +104,7 @@ export interface ServicePlanItem {
   section?: string;
   title: string;
   startTime?: string;
+  /** Zero on a linked song keeps it in the current live segment. */
   durationMinutes?: number;
   notes?: string;
   songId?: string;
@@ -116,6 +118,18 @@ export interface ServicePlanItem {
 }
 
 const maxServicePlanOffsetMinutes = 144_000;
+
+type ServicePlanDuration = { durationMinutes?: unknown; songId?: unknown; songRestricted?: unknown };
+
+export function isZeroDurationSong(item: ServicePlanDuration) {
+  return item.durationMinutes === 0 && (typeof item.songId === "string" && Boolean(item.songId) || item.songRestricted === true);
+}
+
+export function validServicePlanDuration(item: ServicePlanDuration) {
+  const { durationMinutes } = item;
+  return durationMinutes === undefined || isZeroDurationSong(item)
+    || (typeof durationMinutes === "number" && Number.isInteger(durationMinutes) && durationMinutes >= 1 && durationMinutes <= 1440);
+}
 
 export function validServicePlanTiming(items: readonly ServicePlanItem[]): boolean {
   if (!items.some(item => item.timing !== undefined || item.sourceOffsetMinutes !== undefined)) return true;
@@ -155,6 +169,11 @@ function timeInMinutes(value?: string) {
 }
 
 export type TimedRunSheetItem = { item: ServicePlanItem; start: number; end: number; derived?: boolean; scheduledTime?: string; dayOffset?: number; relativeMinutes?: number };
+
+function nextTimedStart(rows: readonly { item: ServicePlanItem; start: number }[], index: number) {
+  return rows.find((entry, position) => position > index && !isZeroDurationSong(entry.item))?.start;
+}
+
 export function timedRunSheet(event: Pick<ServiceEvent, "timePlan" | "startTime" | "endTime" | "isAllDay">): TimedRunSheetItem[] {
   const plan = event.timePlan ?? [];
   const phased = plan.some((item) => item.timing !== undefined || item.sourceOffsetMinutes !== undefined);
@@ -171,7 +190,7 @@ export function timedRunSheet(event: Pick<ServiceEvent, "timePlan" | "startTime"
       return timing ? [{ item, start: timing.startMinute, scheduledTime: timing.startTime, dayOffset: timing.dayOffset, derived: true as const }] : [];
     }).sort((left, right) => left.start - right.start);
     return scheduled.map((entry, index) => {
-      const following = scheduled[index + 1]?.start;
+      const following = nextTimedStart(scheduled, index);
       const duration = typeof entry.item.durationMinutes === "number" && entry.item.durationMinutes > 0 ? entry.item.durationMinutes : 0;
       const end = entry.start + duration;
       return {
@@ -188,7 +207,8 @@ export function timedRunSheet(event: Pick<ServiceEvent, "timePlan" | "startTime"
     return [{ item, start }];
   }).sort((left, right) => left.start - right.start);
   return scheduled.map(({ item, start }, index) => {
-    const following = scheduled[index + 1]?.start;
+    if (isZeroDurationSong(item)) return { item, start, end: start };
+    const following = nextTimedStart(scheduled, index);
     const end = typeof item.durationMinutes === "number" && item.durationMinutes > 0 ? start + item.durationMinutes
       : following ?? (eventEnd !== null && eventEnd > start ? eventEnd : start);
     return { item, start, end: following === undefined ? end : Math.min(end, following) };
@@ -274,6 +294,7 @@ export interface ServiceEvent {
   timePlan?: ServicePlanItem[];
   sharedAgendaSourceId?: string;
   agendaStatus?: { locked: boolean };
+  agendaTitle?: string;
   attendanceAdults?: number;
   attendanceChildren?: number;
   attendanceRecordedAt?: string;

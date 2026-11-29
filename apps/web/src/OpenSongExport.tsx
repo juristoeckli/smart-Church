@@ -2,7 +2,7 @@ import { Download } from "lucide-react";
 import { useState } from "react";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { downloadOpenSongBundle } from "./open-song-set";
-import { savedProjectionFiles } from "./worship-projection-files";
+import { projectionCategoryNames, savedProjectionFiles } from "./worship-projection-files";
 
 export function OpenSongExport({ event, songs, departmentId }: {
   event: Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
@@ -22,13 +22,7 @@ export function OpenSongExport({ event, songs, departmentId }: {
     setError("");
     setResult(undefined);
     try {
-      let categoryNames: ReadonlyMap<string, string> | undefined;
-      if (useCategories) {
-        const response = await fetch("/api/worship/song-categories", { headers: { "x-department-id": departmentId }, cache: "no-store" });
-        if (!response.ok) throw new Error("Could not load song categories for OpenSong.");
-        const { categories } = await response.json() as { categories: Array<{ id: string; name: string }> };
-        categoryNames = new Map(categories.map(category => [category.id, category.name]));
-      }
+      const categoryNames = useCategories ? await projectionCategoryNames(departmentId) : undefined;
       const available = await savedProjectionFiles(event, songs, departmentId, "opensong", arrangementNames, files);
       setResult(await downloadOpenSongBundle(event, songs, available, { arrangementNames, categoryNames }));
     } catch (cause) {

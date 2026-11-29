@@ -5,7 +5,8 @@ type Bytes = Uint8Array<ArrayBuffer>;
 type PlanEvent = Pick<ServiceEvent, "title" | "timePlan">;
 type LibrarySong = Pick<WorshipSong, "id" | "title" | "arrangements" | "defaultArrangementId">;
 type Presentation = { bytes: Bytes; selectedArrangementId: string };
-type DocumentCue = { title: string; filename: string; selectedArrangementId: string };
+type PlaylistCue = { kind: "header"; title: string }
+  | { kind: "document"; title: string; filename: string; selectedArrangementId: string };
 
 const manifestName = "data.pro6pl";
 const maxBundleBytes = 100 * 1024 * 1024;
@@ -39,7 +40,7 @@ async function readPresentation(file: File): Promise<Presentation> {
 
 const xmlText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu, "");
 
-function playlistManifest(title: string, documentCues: readonly DocumentCue[]) {
+function playlistManifest(title: string, cues: readonly PlaylistCue[]) {
   // ProPresenter 6 playlist XML layout is corroborated by reference writer pp6create.
   const xml = new DOMParser().parseFromString('<RVPlaylistDocument versionNumber="600" os="1" buildNumber="100991749"/>', "application/xml");
   const root = xml.documentElement;
@@ -59,11 +60,20 @@ function playlistManifest(title: string, documentCues: readonly DocumentCue[]) {
     ...commonNode, displayName: title, UUID: freshUuid(), type: "3",
   });
   const children = array(playlist, "children");
-  for (const cue of documentCues) {
-    append(children, "RVDocumentCue", {
-      UUID: freshUuid(), displayName: cue.title, filePath: cue.filename, selectedArrangementID: cue.selectedArrangementId,
-      actionType: "0", enabled: "false", timeStamp: "0.000000", delayTime: "0.000000",
-    });
+  for (const cue of cues) {
+    const common = { UUID: freshUuid(), displayName: cue.title, actionType: "0", timeStamp: "0.000000", delayTime: "0.000000" };
+    if (cue.kind === "header") {
+      // The PP6 playlist header has no file reference or timer.
+      append(children, "RVHeaderCue", {
+        ...common, enabled: "1", color: "0.894117647058824 0.894117647058824 0.894117647058824 1",
+        timerType: "0", countDownToTimeFormat: "0", allowOverrun: "false",
+        timerUUID: "00000000-0000-0000-0000-000000000000", endTime: "No Limit", duration: "00:00:00",
+      });
+    } else {
+      append(children, "RVDocumentCue", {
+        ...common, filePath: cue.filename, selectedArrangementID: cue.selectedArrangementId, enabled: "false",
+      });
+    }
   }
   array(playlist, "events");
   array(rootNode, "events");
@@ -85,15 +95,27 @@ export async function proPresenter6Playlist(event: PlanEvent, songs: readonly Li
   }
   const library = new Map(songs.map(song => [song.id, song]));
   const embedded = new Map<string, Presentation>();
-  const cues: DocumentCue[] = [];
+  const cues: PlaylistCue[] = [];
   const missingSongs = new Set<string>();
-  const omittedTextItems: string[] = [];
-  const omittedSections = new Set<string>();
+  let lastSection = "";
+  let pendingSection = "";
+  function addCue(cue: PlaylistCue) {
+    if (pendingSection && (cue.kind !== "header" || cue.title !== pendingSection)) {
+      cues.push({ kind: "header", title: pendingSection });
+    }
+    pendingSection = "";
+    cues.push(cue);
+  }
   for (const entry of event.timePlan ?? []) {
-    const section = entry.section?.trim();
-    if (section) omittedSections.add(section);
-    if (!entry.songId || entry.songRestricted) {
-      omittedTextItems.push(entry.title);
+    const section = xmlText(entry.section ?? "").trim();
+    if (section !== lastSection) {
+      pendingSection = section;
+      lastSection = section;
+    }
+    if (entry.songRestricted) continue;
+    if (!entry.songId) {
+      const title = xmlText(entry.title).trim();
+      if (title) addCue({ kind: "header", title });
       continue;
     }
     const song = library.get(entry.songId);
@@ -115,7 +137,7 @@ export async function proPresenter6Playlist(event: PlanEvent, songs: readonly Li
       presentation = await readPresentation(file);
       embedded.set(file.name, presentation);
     }
-    cues.push({ title: entry.title, filename: file.name, selectedArrangementId: presentation.selectedArrangementId });
+    addCue({ kind: "document", title: entry.title, filename: file.name, selectedArrangementId: presentation.selectedArrangementId });
   }
   let blob: Blob | null = null;
   if (cues.length) {
@@ -128,8 +150,7 @@ export async function proPresenter6Playlist(event: PlanEvent, songs: readonly Li
     blob,
     embeddedCount: embedded.size,
     playlistItemCount: cues.length,
+    headerCount: cues.filter(cue => cue.kind === "header").length,
     missingSongs: [...missingSongs],
-    omittedTextItems,
-    omittedSections: [...omittedSections],
   };
 }

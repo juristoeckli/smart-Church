@@ -27,7 +27,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { serviceStaffingRolesBelongToDepartment } from "../../event-staffing-roles.js";
 import type { ServicePlanItem, ServicePlanTemplate } from "@smart-church/contracts";
-import { validServicePlanTiming } from "@smart-church/contracts";
+import { validServicePlanDuration, validServicePlanTiming } from "@smart-church/contracts";
 import { registerCalendarReplication } from "./replication.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { calendarReminderOccurrence, calendarReminderWindow, type CalendarReminderSchedule } from "../../calendar-reminders.js";
@@ -121,7 +121,7 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
     return typeof value.title === "string" && value.title.trim().length > 0 && value.title.length <= 160
       && (value.agendaItemId === undefined || (typeof value.agendaItemId === "string" && uuid.test(value.agendaItemId)))
       && (value.startTime === undefined || (typeof value.startTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.startTime)))
-      && (value.durationMinutes === undefined || (Number.isInteger(value.durationMinutes) && Number(value.durationMinutes) >= 1 && Number(value.durationMinutes) <= 1440))
+      && validServicePlanDuration({ durationMinutes: value.durationMinutes, songId: value.songId })
       && (value.notes === undefined || (typeof value.notes === "string" && value.notes.length <= 500))
       && (value.songId === undefined || (typeof value.songId === "string" && uuid.test(value.songId)))
       && (value.section === undefined || (typeof value.section === "string" && value.section.length <= 80))

@@ -2,7 +2,8 @@ export const worshipCcliPattern = "^[1-9][0-9]{0,11}$";
 export const worshipMeterPattern = "^(?:[1-9]|[1-5][0-9]|6[0-4])/(?:1|2|4|8|16|32|64)$";
 export const worshipLabelsSchema = { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 60 } } as const;
 export const worshipTempoSchema = { anyOf: [{ type: "integer", minimum: 1, maximum: 400 }, { type: "null" }] } as const;
-export const worshipDurationSchema = { type: ["integer", "null"], minimum: 1, maximum: 86400 } as const;
+// Validate this value without allowing Ajv to coerce false or a blank string into zero.
+export const worshipDurationSchema = { description: "Whole seconds from 0 to 86400, or null." } as const;
 export const worshipMeterSchema = { anyOf: [{ type: "string", pattern: worshipMeterPattern }, { type: "null" }] } as const;
 export const worshipCcliSchema = { anyOf: [{ type: "string", pattern: worshipCcliPattern }, { type: "null" }] } as const;
 
@@ -37,7 +38,7 @@ export function validWorshipSongMetadata(row: Record<string, unknown>) {
 
 export function validWorshipArrangementDuration(value: unknown) {
   return value === null || (typeof value === "number" && Number.isInteger(value)
-    && value >= worshipDurationSchema.minimum && value <= worshipDurationSchema.maximum);
+    && value >= 0 && value <= 86_400);
 }
 
 export function validWorshipArrangementMetadata(row: Record<string, unknown>) {

@@ -50,11 +50,11 @@ export function ProPresenter6Export({ event, songs, departmentId }: {
       </button>
       {error && <p role="alert">{error}</p>}
       {result && <div role="status">
-        <p>{result.embeddedCount ? `Downloaded ${result.playlistItemCount} playlist ${result.playlistItemCount === 1 ? "item" : "items"} using ${result.embeddedCount} presentation ${result.embeddedCount === 1 ? "file" : "files"}.`
-          : "No native presentations matched this agenda."}</p>
+        <p>{result.playlistItemCount ? `Downloaded ${result.playlistItemCount} playlist ${result.playlistItemCount === 1 ? "item" : "items"}.`
+          : "There are no exportable items in this agenda."}</p>
         {result.missingSongs.length > 0 && <p>Missing presentation files: {result.missingSongs.join(", ")}</p>}
-        {result.omittedTextItems.length > 0 && <p>Text items omitted: {result.omittedTextItems.join(", ")}</p>}
-        {result.omittedSections.length > 0 && <p>Section headings omitted: {result.omittedSections.join(", ")}</p>}
+        {result.embeddedCount > 0 && <p>Presentation files included ({result.embeddedCount})</p>}
+        {result.headerCount > 0 && <p>Agenda headings and text items included ({result.headerCount})</p>}
       </div>}
     </form>
   </details>;

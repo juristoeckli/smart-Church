@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "./worship-agenda-song-access.js";
-import { timedRunSheet, type LiveRunSheetAction, type LiveRunSheetStatus, type ServicePlanItem } from "@smart-church/contracts";
+import { isZeroDurationSong, timedRunSheet, type LiveRunSheetAction, type LiveRunSheetStatus, type ServicePlanItem } from "@smart-church/contracts";
 import { canonicalTimeZone, resolveAppointmentWallTime } from "./calendar-time.js";
 import { hasLocationPermission } from "./location-grants.js";
 
@@ -86,6 +86,25 @@ function agenda(row: EventRow) {
   return { plan, planHash, state };
 }
 
+type LiveSegment = { start: number; anchor: number; end: number };
+
+function liveSegments(plan: ServicePlanItem[]): LiveSegment[] {
+  const segments: LiveSegment[] = [];
+  for (const [index, item] of plan.entries()) {
+    if (isZeroDurationSong(item)) continue;
+    const previous = segments.at(-1);
+    if (previous) previous.end = index;
+    segments.push({ start: previous ? index : 0, anchor: index, end: plan.length });
+  }
+  // An all-zero agenda still has one untimed live segment.
+  if (plan.length && !segments.length) segments.push({ start: 0, anchor: 0, end: plan.length });
+  return segments;
+}
+
+function segmentPosition(segments: LiveSegment[], itemIndex: number) {
+  return segments.findIndex(segment => itemIndex >= segment.start && itemIndex < segment.end);
+}
+
 function remainingTime(active: NonNullable<StoredState["active"]>, now: number) {
   if (active.remainingMs === null) return null;
   const elapsed = active.mode === "running" ? Math.max(0, now - active.startedAt) : 0;
@@ -110,14 +129,22 @@ function canControlAgenda(row: EventRow, canManage: boolean, active: StoredState
   return row.agenda_locked || (canManage && Boolean(active));
 }
 
-function status(row: EventRow, plan: ServicePlanItem[], state: StoredState | null, now: number, canManage: boolean): LiveRunSheetStatus {
+function status(row: EventRow, plan: ServicePlanItem[], segments: LiveSegment[], state: StoredState | null, now: number, canManage: boolean): LiveRunSheetStatus {
   const active = state?.active ?? null;
-  const eligible = row.can_control && plan.length > 0;
+  const eligible = row.can_control && segments.length > 0;
   const canControl = eligible && canControlAgenda(row, canManage, active);
-  return { revision: state?.revision ?? null, canControl, requiresFinalization: eligible && !canControl, active: active ? {
-    mode: active.mode, index: active.index, title: plan[active.index].title,
-    previous: active.index > 0, nextTitle: plan[active.index + 1]?.title ?? null,
-    remainingMs: remainingTime(active, now), scheduleOffsetMs: scheduleOffset(row, plan, active),
+  const position = active ? segmentPosition(segments, active.index) : -1;
+  const segment = segments[position];
+  const next = segments[position + 1];
+  const includedSongs = segment
+    ? plan.slice(segment.start, segment.anchor).concat(plan.slice(segment.anchor + 1, segment.end)).map(item => item.title)
+    : [];
+  return { revision: state?.revision ?? null, canControl, requiresFinalization: eligible && !canControl, active: active && segment ? {
+    mode: active.mode, index: segment.anchor, title: plan[segment.anchor].title,
+    ...(includedSongs.length ? { includedSongs } : {}),
+    previous: position > 0, nextTitle: next ? plan[next.anchor].title : null,
+    remainingMs: remainingTime(active, now),
+    scheduleOffsetMs: active.index === segment.anchor ? scheduleOffset(row, plan, active) : null,
   } : null };
 }
 
@@ -127,9 +154,9 @@ function startItem(plan: ServicePlanItem[], index: number, now: number): NonNull
     remainingMs: typeof minutes === "number" && Number.isInteger(minutes) && minutes > 0 && minutes <= 1440 ? minutes * 60_000 : null };
 }
 
-function transition(plan: ServicePlanItem[], active: StoredState["active"], action: LiveRunSheetAction, now: number) {
-  if (!plan.length) return undefined;
-  if (action === "start") return active ? undefined : startItem(plan, 0, now);
+function transition(plan: ServicePlanItem[], segments: LiveSegment[], active: StoredState["active"], action: LiveRunSheetAction, now: number) {
+  if (!segments.length) return undefined;
+  if (action === "start") return active ? undefined : startItem(plan, segments[0].anchor, now);
   if (!active) return undefined;
   if (action === "stop") return null;
   if (action === "pause" && active.mode === "running") {
@@ -137,9 +164,10 @@ function transition(plan: ServicePlanItem[], active: StoredState["active"], acti
   }
   if (action === "resume" && active.mode === "paused") return { ...active, mode: "running" as const, startedAt: now };
   if (action === "previous" || action === "next") {
-    const index = active.index + (action === "previous" ? -1 : 1);
-    if (!plan[index]) return undefined;
-    return { ...startItem(plan, index, now), mode: active.mode };
+    const position = segmentPosition(segments, active.index);
+    const segment = segments[position + (action === "previous" ? -1 : 1)];
+    if (!segment) return undefined;
+    return { ...startItem(plan, segment.anchor, now), mode: active.mode };
   }
   return undefined;
 }
@@ -167,7 +195,7 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
     if (!row) return reply.code(404).send({ error: "Event not found." });
     const { plan, state } = agenda(row);
     const access = await readWorshipAgendaSongAccess(pool!, departmentId, request.authenticatedUser!.id, [plan]);
-    return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), state, now(), values[3]);
+    return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), liveSegments(plan), state, now(), values[3]);
   });
 
   app.put<{ Params: Params; Body: Command }>(path, { schema: { params, body } }, async (request, reply) => {
@@ -209,7 +237,8 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
         return reply.code(409).send({ error: "Finalize the agenda before controlling the live run sheet." });
       }
       const timestamp = now();
-      const active = transition(plan, state?.active ?? null, request.body.action, timestamp);
+      const segments = liveSegments(plan);
+      const active = transition(plan, segments, state?.active ?? null, request.body.action, timestamp);
       if (row.cancelled_at || row.source_system || active === undefined
         || request.body.expectedRevision !== (state?.revision ?? null)) {
         await client.query("ROLLBACK");
@@ -220,7 +249,7 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
         [departmentId, request.params.id, JSON.stringify(next)]);
       const access = await readWorshipAgendaSongAccess(client, departmentId, request.authenticatedUser!.id, [plan]);
       await client.query("COMMIT");
-      return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), next, timestamp, values[3]);
+      return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), segments, next, timestamp, values[3]);
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

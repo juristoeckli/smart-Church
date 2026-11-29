@@ -10,6 +10,7 @@ type Dependencies = {
 };
 
 type Body = { expectedSourceId: string | null; expectedLocked: boolean; locked: boolean };
+type TitleBody = { title: string | null; expectedTitle: string | null };
 type AgendaEvent = {
   locked: boolean;
   has_items: boolean;
@@ -33,9 +34,74 @@ const schema = {
   },
 } as const;
 
+const titleSchema = {
+  params: schema.params,
+  body: {
+    type: "object", required: ["title", "expectedTitle"], additionalProperties: false,
+    // Validate the values without Ajv coercing numbers or booleans to text.
+    properties: { title: {}, expectedTitle: {} },
+  },
+} as const;
+
+const invalidTitleCharacters = /[\p{Cc}\p{Cs}]/u;
+
+export function validStoredAgendaTitle(value: unknown): value is string | null {
+  return value === null || (typeof value === "string" && value.length > 0 && value === value.trim()
+    && !invalidTitleCharacters.test(value) && Array.from(value).length <= 160);
+}
+
 export function registerEventAgendaStatus(app: FastifyInstance, {
   pool, available, resolveScope, validateMutation, lockDepartmentForWrite,
 }: Dependencies) {
+  app.put<{ Params: { id: string }; Body: TitleBody }>("/api/events/:id/agenda-title", { schema: titleSchema }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    if (!pool || !available()) return reply.code(503).send({ error: "Agenda title is unavailable." });
+    const departmentId = await resolveScope(request, reply);
+    if (!departmentId || !validateMutation(request, reply)) return reply;
+    const { title: submittedTitle, expectedTitle } = request.body;
+    const title = typeof submittedTitle === "string" && !invalidTitleCharacters.test(submittedTitle) ? submittedTitle.trim() : submittedTitle;
+    if (!validStoredAgendaTitle(title) || !validStoredAgendaTitle(expectedTitle)) {
+      return reply.code(400).send({ error: "Enter an agenda title of 1 to 160 characters without control characters, or clear it." });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (!await lockDepartmentForWrite(client, departmentId)) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "This location is read-only." });
+      }
+      const { rows: [event] } = await client.query<Omit<AgendaEvent, "has_items"> & { agenda_title: string | null }>(
+        "SELECT source_system,cancelled_at,shared_agenda_source_id,agenda_locked AS locked,agenda_title"
+        + " FROM service_events WHERE department_id=$1 AND id=$2 FOR UPDATE",
+        [departmentId, request.params.id],
+      );
+      if (!event) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Event not found." });
+      }
+      if (event.shared_agenda_source_id || event.source_system || event.cancelled_at || event.locked || event.agenda_title !== expectedTitle) {
+        await client.query("ROLLBACK");
+        const error = event.shared_agenda_source_id ? "Rename the agenda on the source event."
+          : event.source_system || event.cancelled_at ? "Only active local agendas can be renamed."
+          : event.locked ? "Unlock the agenda before renaming it."
+          : "The agenda title changed. Reload the event and try again.";
+        return reply.code(409).send({ error });
+      }
+      if (event.agenda_title !== title) {
+        await client.query("UPDATE service_events SET agenda_title=$3,updated_at=now() WHERE department_id=$1 AND id=$2",
+          [departmentId, request.params.id, title]);
+      }
+      await client.query("COMMIT");
+      return { title };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
   app.put<{ Params: { id: string }; Body: Body }>("/api/events/:id/agenda-status", { schema }, async (request, reply) => {
     reply.header("Cache-Control", "private, no-store");
     if (!pool || !available()) return reply.code(503).send({ error: "Agenda status is unavailable." });

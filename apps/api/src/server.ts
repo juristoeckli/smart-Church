@@ -1,15 +1,16 @@
-import { isPastorServiceRole, validServicePlanTiming } from "@smart-church/contracts";
+import { isPastorServiceRole, validServicePlanDuration, validServicePlanTiming } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { captureSignupAnswers, prepareSignupQuestions, signupAnswerFields, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
 import { isResourceBookingManager } from "./resource-booking-policy.js";
 import { servicePlanContactsBelongToLocation, servicePlanPositionsMatch } from "./service-plan-responsibility.js";
 import { registerServiceAgendaGroupNotes } from "./service-agenda-group-notes.js";
 import { registerEventAgendaStatus } from "./event-agenda-status.js";
+import { registerEventAgendaDeleteRoutes } from "./event-agenda-delete.js";
 import { registerSharedEventAgenda } from "./event-shared-agenda.js";
 import { registerLiveRunSheetRoutes } from "./event-live-run-sheet.js";
 import { findServiceVerificationConflict, registerServiceQualificationVerification } from "./service-qualification-verification.js";
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
-import { normalizedWorshipLabels, validWorshipArrangementSource, worshipCcliSchema, worshipDurationSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
+import { normalizedWorshipLabels, validWorshipArrangementDuration, validWorshipArrangementSource, worshipCcliSchema, worshipDurationSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
 import { activeChurchToolsAttachmentLinkSql } from "./modules/churchtools-sync/event-attachments.js";
 import { churchToolsSavedAttachmentEvents } from "./modules/churchtools-sync/event-attachment-copies.js";
@@ -620,6 +621,7 @@ type ServiceEventRow = {
   time_plan: CreateServiceEvent["timePlan"];
   shared_agenda_source_id?: string | null;
   agenda_locked?: boolean;
+  agenda_title?: string | null;
   attendance_adults?: number;
   attendance_children?: number;
   attendance_recorded_at?: string | null;
@@ -647,6 +649,10 @@ function serviceResponsibleIdsSql(extraIds: string) {
 
 const serviceEventResponsiblesSql = `${serviceResponsibleIdsSql("")} AS local_responsible_contact_ids,
   ${serviceResponsibleIdsSql("||service_events.churchtools_responsible_contact_ids")} AS responsible_contact_ids`;
+
+const serviceEventAgendaTitleSql = "CASE WHEN service_events.shared_agenda_source_id IS NULL THEN service_events.agenda_title" +
+  " ELSE (SELECT owner.agenda_title FROM service_events owner" +
+  " WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id) END AS agenda_title";
 
 function isLocalRoleAssignment(position: StoredServicePosition | undefined) {
   return Boolean(position?.contactId && !position.churchToolsManaged && !position.churchToolsAgendaGroup
@@ -681,7 +687,8 @@ const serviceEventProperties = {
   room: { type: "string", maxLength: 160 },
   assetIds: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", format: "uuid" } },
   positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, contactId: { type: "string", format: "uuid" }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } },
-  timePlan: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: { agendaItemId: { type: "string", format: "uuid" }, section: { type: "string", maxLength: 80 }, title: { type: "string", minLength: 1, maxLength: 160 }, startTime: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }, durationMinutes: { type: "integer", minimum: 1, maximum: 1440 }, notes: { type: "string", maxLength: 500 }, songId: { type: "string", format: "uuid" }, arrangementId: { type: "string", format: "uuid" }, position: { type: "string", maxLength: 80 },
+  // Keep null and booleans intact so domain validation can reject them without coercing to zero.
+  timePlan: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: { agendaItemId: { type: "string", format: "uuid" }, section: { type: "string", maxLength: 80 }, title: { type: "string", minLength: 1, maxLength: 160 }, startTime: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }, durationMinutes: { type: ["integer", "null", "boolean"], minimum: 0, maximum: 1440 }, notes: { type: "string", maxLength: 500 }, songId: { type: "string", format: "uuid" }, arrangementId: { type: "string", format: "uuid" }, position: { type: "string", maxLength: 80 },
     responsiblePositions: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 80 } },
     songRestricted: { type: "boolean", const: true },
     responsibleContactIds: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", format: "uuid" } },
@@ -724,6 +731,9 @@ function validateWorshipSongInput(input: WorshipSongInput) {
     return "Enter an arrangement source without control characters.";
   }
   if ((input.arrangements ?? []).some((arrangement) => !arrangement.name.trim())) return "Enter a name for each arrangement.";
+  if (input.arrangements?.some(arrangement => arrangement.durationSeconds !== undefined && !validWorshipArrangementDuration(arrangement.durationSeconds))) {
+    return "Enter an arrangement duration between 0 and 86400 seconds, or clear it.";
+  }
   const arrangementIds = (input.arrangements ?? []).flatMap((arrangement) => arrangement.id ? [arrangement.id.toLowerCase()] : []);
   if (new Set(arrangementIds).size !== arrangementIds.length) return "Each arrangement can only appear once.";
   if ((input.arrangements ?? []).filter((arrangement) => arrangement.isDefault).length > 1) return "Choose just one default arrangement.";
@@ -760,6 +770,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     timePlan: row.time_plan ?? [],
     ...(row.shared_agenda_source_id ? { sharedAgendaSourceId: row.shared_agenda_source_id } : {}),
     agendaStatus: { locked: row.agenda_locked === true },
+    ...(row.agenda_title != null ? { agendaTitle: row.agenda_title } : {}),
     attendanceAdults: row.attendance_adults ?? 0,
     attendanceChildren: row.attendance_children ?? 0,
     registrationEnabled: row.registration_enabled ?? false,
@@ -825,6 +836,7 @@ function recurrenceDates(startDate: string, endDate: string, interval: "weekly" 
 
 async function validateServicePlanItems(departmentId: string, items: NonNullable<CreateServiceEvent["timePlan"]>, client?: PoolClient) {
   if (!validServicePlanTiming(items)) return "Place every before-service item before the service items, or use manual timing for the whole run sheet.";
+  if (items.some(item => !validServicePlanDuration(item))) return "Enter a positive duration or leave it blank. Only linked songs can use zero minutes.";
   const db = client ?? pool!;
   if (!await servicePlanContactsBelongToLocation(db, departmentId, items, Boolean(client))) {
     return "One or more people responsible for plan items do not belong to this site.";
@@ -3124,7 +3136,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const result = await pool.query<ServiceEventRow>(
     `SELECT id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
             CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
-            location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id,
+            location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, ${serviceEventAgendaTitleSql},
             ($2::boolean AND ${activeChurchToolsAttachmentLinkSql}) AS churchtools_attachment_source,
             COALESCE((SELECT owner.agenda_locked FROM service_events owner
               WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
@@ -3459,7 +3471,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
       WHERE id = $1 AND department_id = $2
       RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                 CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
-                location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
+                location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, agenda_title, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
                  registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
     [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), timePlan ? JSON.stringify(timePlan) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
@@ -3468,14 +3480,16 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
     await syncEventPositionResponses(client, selectedDepartmentId, request.params.id, event.positions, previousPositionsResult.rows[0].positions);
     const updatedEvent = result.rows[0];
     if (updatedEvent.shared_agenda_source_id) {
-      const { rows: [agenda] } = await client.query<{ shared_agenda_source_id: string | null; agenda_locked: boolean }>(
-        `SELECT event.shared_agenda_source_id,COALESCE(owner.agenda_locked,event.agenda_locked) AS agenda_locked
+      const { rows: [agenda] } = await client.query<{ shared_agenda_source_id: string | null; agenda_locked: boolean; agenda_title: string | null }>(
+        `SELECT event.shared_agenda_source_id,COALESCE(owner.agenda_locked,event.agenda_locked) AS agenda_locked,
+                CASE WHEN event.shared_agenda_source_id IS NULL THEN event.agenda_title ELSE owner.agenda_title END AS agenda_title
           FROM service_events event LEFT JOIN service_events owner
             ON owner.id=event.shared_agenda_source_id AND owner.department_id=event.department_id
          WHERE event.id=$1 AND event.department_id=$2`, [request.params.id, selectedDepartmentId],
       );
       updatedEvent.shared_agenda_source_id = agenda.shared_agenda_source_id;
       updatedEvent.agenda_locked = agenda.agenda_locked;
+      updatedEvent.agenda_title = agenda.agenda_title;
     }
     const access = await readWorshipAgendaSongAccess(client, selectedDepartmentId, request.authenticatedUser!.id, [updatedEvent.time_plan ?? []]);
     await client.query("COMMIT");
@@ -3561,7 +3575,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
      WHERE department_id=$1 AND id=ANY($2::uuid[])
      RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
        CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
-       location,description,room,asset_ids,positions,time_plan,agenda_locked,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
+       location,description,room,asset_ids,positions,time_plan,agenda_locked,agenda_title,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
        registration_enabled,registration_capacity,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
     [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), plansByEvent ? JSON.stringify(plansByEvent) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id],
@@ -3961,7 +3975,7 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
                  CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
                  location,description,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
                  attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,
-                 shared_agenda_source_id,COALESCE((SELECT owner.agenda_locked FROM service_events owner
+                 shared_agenda_source_id,${serviceEventAgendaTitleSql},COALESCE((SELECT owner.agenda_locked FROM service_events owner
                    WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked,
                  registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,
                  (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
@@ -4519,6 +4533,10 @@ registerSharedEventAgenda(app, { pool: pool ?? null, available: () => databaseRe
 
 registerServiceAgendaGroupNotes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerEventAgendaDeleteRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerEventAgendaStatus(app, { pool: pool ?? null, available: () => databaseReady,
