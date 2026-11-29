@@ -55,6 +55,12 @@
 .public-registration-details { display: grid; gap: 0.65rem; padding: 1rem; border-radius: 12px; background: var(--surface-muted, #f5f7f5); }
 .public-registration-details > span { display: flex; align-items: center; gap: 0.65rem; color: var(--muted-foreground, #66716a); }
 .public-registration-description { margin: 1rem 0; white-space: pre-wrap; }
+.community-upcoming-card.imported-facts-comparison-card { overflow-x: auto; }
+.imported-facts-comparison { width: 100%; border-collapse: collapse; }
+.imported-facts-comparison caption { margin-bottom: 0.65rem; text-align: left; font-weight: 650; }
+.imported-facts-comparison th, .imported-facts-comparison td { padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--line); }
+.imported-facts-comparison th:first-child { text-align: left; overflow-wrap: anywhere; }
+.imported-facts-comparison td, .imported-facts-comparison th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .public-registration-capacity { margin: 1.1rem 0 0.6rem; font-size: 0.9rem; font-weight: 600; }
 .public-registration-form { display: grid; gap: 0.9rem; }
 .public-registration-form .form-row { margin: 0; }

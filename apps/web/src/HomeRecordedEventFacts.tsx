@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ServiceEventFactsPeriod } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
+import { ImportedEventFactsComparison } from "./modules/churchtools-sync/ImportedEventFactsComparison";
 
 function hasRecordedValues(row: ServiceEventFactsPeriod) {
   return row.visitors !== null || row.firstTimeVisitors !== null || row.collections.length > 0;
@@ -53,7 +54,8 @@ export function HomeRecordedEventFacts({ departmentId, period }: { departmentId:
     return () => controller.abort();
   }, [departmentId, period]);
 
-  return snapshot?.departmentId === departmentId && snapshot.period === period
-    ? <RecordedEventFactsSummary periods={snapshot.rows} />
-    : null;
+  return <>
+    {snapshot?.departmentId === departmentId && snapshot.period === period && <RecordedEventFactsSummary periods={snapshot.rows} />}
+    {departmentId && period && <ImportedEventFactsComparison key={`${departmentId}:${period}`} departmentId={departmentId} period={period} compact />}
+  </>;
 }
