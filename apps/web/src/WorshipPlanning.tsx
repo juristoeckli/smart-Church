@@ -272,20 +272,32 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     if (!tags.some(([key]) => key === tagFilter)) setTagFilter("");
   }, [categories, tags, categoryFilter, tagFilter]);
 
-  const filteredSongs = useMemo(() => {
+  const songsMatchingOtherFilters = useMemo(() => {
     const value = labelKey(search.trim());
-    const matches = activeSongs.filter(song => {
+    return activeSongs.filter(song => {
       if (practiceOnly && !song.practiceRequested) return false;
       if (markedOnly && markedSongs && !markedSongs.has(song.id)) return false;
       if (categoryFilter && !song.categories?.some(label => labelKey(label) === categoryFilter)) return false;
       if (songCategoryFilter && !song.categoryIds?.includes(songCategoryFilter)) return false;
-      if (tagFilter && !song.tags?.some(label => labelKey(label) === tagFilter)) return false;
       if (!songMatchesArrangementFilters(song, keyFilter, sourceFilter, planned?.get(song.id))) return false;
       if (usage && usageFilter !== "all" && usage.has(song.id) !== (usageFilter === "used")) return false;
       return !value || [song.title, song.authors, song.copyright, song.defaultKey, song.ccliNumber, ...(song.categories ?? []), ...(song.tags ?? []),
         ...availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).flatMap(arrangement => [arrangement.name, arrangement.key, arrangement.source]),
       ].some(field => field && labelKey(field).includes(value));
     });
+  }, [activeSongs, search, categoryFilter, songCategoryFilter, keyFilter, sourceFilter, planned, usage, usageFilter, practiceOnly, markedOnly, markedSongs]);
+
+  const tagCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const song of songsMatchingOtherFilters) {
+      for (const key of new Set(song.tags?.map(labelKey))) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [songsMatchingOtherFilters]);
+  const visibleTags = tags.filter(([key]) => tagCounts.has(key) || key === tagFilter);
+  const songCountFormat = new Intl.NumberFormat(getActiveLanguage());
+  const filteredSongs = useMemo(() => {
+    const matches = songsMatchingOtherFilters.filter(song => !tagFilter || song.tags?.some(label => labelKey(label) === tagFilter));
     if (usage && !planned && usageOrder !== "name") matches.sort((left, right) => {
       const a = usage.get(left.id);
       const b = usage.get(right.id);
@@ -293,7 +305,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
         || left.title.localeCompare(right.title);
     });
     return matches;
-  }, [activeSongs, search, categoryFilter, songCategoryFilter, tagFilter, keyFilter, sourceFilter, planned, usage, usageFilter, usageOrder, practiceOnly, markedOnly, markedSongs]);
+  }, [songsMatchingOtherFilters, tagFilter, planned, usage, usageOrder]);
 
   const songPageScope = JSON.stringify([
     departmentId, agendaOnly, songStatus, search, categoryFilter, songCategoryFilter, tagFilter, keyFilter, sourceFilter,
@@ -526,10 +538,10 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
           }}><option value="">{translate("events.allSongCategories")}</option>
             {categories.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>}
-          {tags.length > 0 && <label>{translate("events.songTags")}<select value={tagFilter} onChange={event => {
+          {visibleTags.length > 0 && <label>{translate("events.songTags")}<select value={tagFilter} onChange={event => {
             setTagFilter(event.target.value); setLinkedSongId("");
           }}><option value="">{translate("events.allSongTags")}</option>
-            {tags.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            {visibleTags.map(([key, label]) => <option key={key} value={key}>{label} ({songCountFormat.format(tagCounts.get(key) ?? 0)})</option>)}
           </select></label>}
           {arrangementFilters.keys.length > 0 && <label>{translate("events.songKeyFilter")}<select value={keyFilter} onChange={event => setKeyFilter(event.target.value)}>
             <option value="">{translate("events.allSongKeys")}</option>

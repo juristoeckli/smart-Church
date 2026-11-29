@@ -14,8 +14,9 @@ type SongRow = {
 type CatalogStatus = "active" | "archived" | "all";
 type CatalogQuery = {
   page?: number; limit?: number; q?: string; name?: string; category?: string; tag?: string; key?: string; source?: string;
-  status?: CatalogStatus; practice?: boolean; marked?: boolean; songId?: string; categoryId?: string;
+  status?: CatalogStatus; practice?: boolean; marked?: boolean; songId?: string; categoryId?: string; includeTagCounts?: boolean;
 };
+type CatalogTagCount = { key: string; label: string; count: number };
 type Dependencies = {
   pool: Pool | null;
   available: () => boolean;
@@ -24,6 +25,11 @@ type Dependencies = {
 const textFilter = (maxLength: number) => ({ type: "string", maxLength }) as const;
 const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/;
 const searchValue = (value: string | undefined) => value?.normalize("NFC").trim() ?? "";
+const tagLabelSql = (value: string) => `normalize(btrim(${value}),NFC)`;
+const tagKeySql = (value: string) => `normalize(lower(${tagLabelSql(value)} COLLATE "pg_unicode_fast"),NFC)`;
+const tagMatches = (alias: string) => `($6='' OR EXISTS (
+  SELECT 1 FROM unnest(${alias}.tags) AS tag(label) WHERE ${tagKeySql("tag.label")}=${tagKeySql("$6")}
+))`;
 const arrangementMatches = `arrangement.active
   AND ($7='' OR lower(normalize(COALESCE(NULLIF(btrim(arrangement.musical_key),''),btrim(song.default_key)),NFC))=lower($7))
   AND ($8='' OR lower(normalize(btrim(arrangement.source),NFC))=lower($8))`;
@@ -76,14 +82,14 @@ export function registerWorshipSongCatalogRoutes(app: FastifyInstance, deps: Dep
       q: textFilter(200), name: textFilter(200), category: textFilter(60), tag: textFilter(60),
       key: textFilter(16), source: textFilter(160),
       status: { type: "string", enum: ["active", "archived", "all"] },
-      practice: { type: "boolean" }, marked: { type: "boolean" },
+      practice: { type: "boolean" }, marked: { type: "boolean" }, includeTagCounts: { type: "boolean" },
       songId: { type: "string", format: "uuid" }, categoryId: { type: "string", format: "uuid" },
     } } },
   }, async (request, reply) => {
     reply.header("Cache-Control", "private, no-store");
     const { pool } = deps;
     if (!pool || !deps.available()) return reply.code(503).send({ error: "The worship library is unavailable." });
-    const { page = 1, limit = 30, status = "active", practice, marked, songId, categoryId } = request.query;
+    const { page = 1, limit = 30, status = "active", practice, marked, songId, categoryId, includeTagCounts = false } = request.query;
     const departmentId = await deps.resolveScope(request, reply, status !== "active");
     if (!departmentId) return reply;
     const user = request.authenticatedUser;
@@ -93,9 +99,19 @@ export function registerWorshipSongCatalogRoutes(app: FastifyInstance, deps: Dep
     const searchTerms = [request.query.q, request.query.name, request.query.category, request.query.tag, request.query.key, request.query.source];
     if (searchTerms.some(term => term && controlCharacters.test(term))) return reply.code(400).send({ error: "Song filters cannot contain control characters." });
     const terms = searchTerms.map(searchValue);
-    const { rows: [result] } = await pool.query<{ songs: SongRow[]; total: number }>(`
-      WITH matching AS MATERIALIZED (
-        SELECT song.id,song.title FROM worship_songs song
+    const tagCountsCtes = includeTagCounts ? `
+      matching AS MATERIALIZED (
+        SELECT id,title FROM candidates candidate WHERE ${tagMatches("candidate")}
+      ), tag_counts AS (
+        SELECT ${tagKeySql("tag.label")} AS key, min(${tagLabelSql("tag.label")} COLLATE "C") AS label,
+          count(DISTINCT candidate.id)::int AS count
+        FROM candidates candidate CROSS JOIN LATERAL unnest(candidate.tags) AS tag(label)
+        WHERE btrim(tag.label)<>''
+        GROUP BY 1
+      ),` : "";
+    const { rows: [result] } = await pool.query<{ songs: SongRow[]; total: number; tag_counts?: CatalogTagCount[] }>(`
+      WITH ${includeTagCounts ? "candidates" : "matching"} AS MATERIALIZED (
+        SELECT song.id,song.title${includeTagCounts ? ",song.tags" : ""} FROM worship_songs song
         WHERE song.department_id=$1 AND ($2::text='all' OR song.active=($2='active'))
           AND ($12::uuid IS NULL OR song.id=$12)
           AND ${worshipSongCategoryAccessSql("song", "$1", "$11", "view")}
@@ -105,7 +121,7 @@ export function registerWorshipSongCatalogRoutes(app: FastifyInstance, deps: Dep
           )))
           AND ($4='' OR strpos(lower(normalize(song.title,NFC)),lower($4))>0)
           AND ($5='' OR EXISTS (SELECT 1 FROM unnest(song.categories) label WHERE lower(normalize(btrim(label),NFC))=lower($5)))
-          AND ($6='' OR EXISTS (SELECT 1 FROM unnest(song.tags) label WHERE lower(normalize(btrim(label),NFC))=lower($6)))
+          ${includeTagCounts ? "" : `AND ${tagMatches("song")}`}
           AND ($9::boolean IS NULL OR song.practice_requested=$9)
           AND ($10::boolean IS NULL OR $10=EXISTS (
             SELECT 1 FROM worship_song_marks mark WHERE mark.department_id=$1 AND mark.user_id=$11 AND mark.song_id=song.id
@@ -126,7 +142,7 @@ export function registerWorshipSongCatalogRoutes(app: FastifyInstance, deps: Dep
               OR strpos(lower(normalize(arrangement.source,NFC)),lower($3))>0
             )
           ))
-      ), selected AS (
+      ), ${tagCountsCtes} selected AS (
         SELECT id FROM matching ORDER BY lower(title),id LIMIT $13 OFFSET $14
       ), song_rows AS (
         SELECT ${songColumns}, ${categoryColumns("$11")}
@@ -135,8 +151,10 @@ export function registerWorshipSongCatalogRoutes(app: FastifyInstance, deps: Dep
         GROUP BY song.id
       )
       SELECT COALESCE((SELECT jsonb_agg(to_jsonb(song_rows) ORDER BY lower(title),id) FROM song_rows),'[]'::jsonb) AS songs,
-        (SELECT count(*)::int FROM matching) AS total`,
+        (SELECT count(*)::int FROM matching) AS total
+        ${includeTagCounts ? `, COALESCE((SELECT jsonb_agg(to_jsonb(tag_counts) ORDER BY key COLLATE "C") FROM tag_counts),'[]'::jsonb) AS tag_counts` : ""}`,
     [departmentId, status, ...terms, practice ?? null, marked ?? null, user?.id ?? null, songId ?? null, limit, (page - 1) * limit, categoryId ?? null]);
-    return { songs: result.songs.map(mapSong), page, limit, total: result.total, hasMore: page * limit < result.total };
+    return { songs: result.songs.map(mapSong), page, limit, total: result.total, hasMore: page * limit < result.total,
+      ...(includeTagCounts ? { tagCounts: result.tag_counts ?? [] } : {}) };
   });
 }
