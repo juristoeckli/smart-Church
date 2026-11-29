@@ -46,6 +46,7 @@ export interface ServicePosition {
   qualificationIds?: string[];
   responseStatus?: "pending" | "accepted" | "declined";
   canRespond?: boolean;
+  canDecline?: boolean;
 }
 
 export interface ServiceEventFactDefinition {

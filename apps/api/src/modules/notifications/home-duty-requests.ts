@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 
-type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string };
+type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline: boolean };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle: string; sourceDate: string; fromPositionName: string; toPositionName: string; canAccept: boolean };
 
 const myUpcomingEvents = `SELECT event.*, person.id AS my_contact_id
@@ -14,11 +14,13 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
   const [assignments, swaps] = await Promise.all([
     pool.query<Assignment>(
       `SELECT event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,
-              (position.number - 1)::integer AS "positionIndex", position.item->>'name' AS "positionName"
+              (position.number - 1)::integer AS "positionIndex", position.item->>'name' AS "positionName",
+              COALESCE(role.self_decline_allowed,true) AS "canDecline"
          FROM (${myUpcomingEvents}) event
          CROSS JOIN LATERAL jsonb_array_elements(
            CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END
          ) WITH ORDINALITY position(item, number)
+         LEFT JOIN service_staffing_roles role ON role.department_id=event.department_id AND role.id::text=lower(position.item->>'staffingRoleId')
          LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=position.number - 1 AND response.contact_id=event.my_contact_id
         WHERE position.item->>'contactId'=event.my_contact_id::text
           AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending'

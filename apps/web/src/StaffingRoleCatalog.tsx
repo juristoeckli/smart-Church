@@ -8,6 +8,7 @@ export type ServiceStaffingRole = {
   category?: string;
   eventChatAllowed: boolean;
   dutyReminderEmailEnabled?: boolean;
+  selfDeclineAllowed?: boolean;
   candidateGroupIds?: string[];
   archivedAt?: string | null;
 };
@@ -16,8 +17,9 @@ type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & {
   category: string;
   candidateGroupIds: string[];
   dutyReminderEmailEnabled: boolean;
+  selfDeclineAllowed: boolean;
 };
-const emptyDraft: RoleDraft = { name: "", category: "", eventChatAllowed: true, candidateGroupIds: [], dutyReminderEmailEnabled: false };
+const emptyDraft: RoleDraft = { name: "", category: "", eventChatAllowed: true, candidateGroupIds: [], dutyReminderEmailEnabled: false, selfDeclineAllowed: true };
 const endpoint = "/api/events/staffing-roles";
 
 function roleDraft(role: ServiceStaffingRole): RoleDraft {
@@ -27,6 +29,7 @@ function roleDraft(role: ServiceStaffingRole): RoleDraft {
     eventChatAllowed: role.eventChatAllowed,
     candidateGroupIds: role.candidateGroupIds ?? [],
     dutyReminderEmailEnabled: role.dutyReminderEmailEnabled ?? false,
+    selfDeclineAllowed: role.selfDeclineAllowed ?? true,
   };
 }
 
@@ -88,12 +91,13 @@ export function StaffingRolePicker({ roles, selectedId, onChange }: {
   </select></label>;
 }
 
-export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, t, onClose }: {
+export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, t, onDeclinePolicyChanged, onClose }: {
   departmentId: string;
   csrfToken: string;
   catalog: ReturnType<typeof useServiceStaffingRoles>;
   groups?: readonly StaffingGroupChoice[];
   t: (message: string) => string;
+  onDeclinePolicyChanged?: () => void;
   onClose: () => void;
 }) {
   const [selectedId, setSelectedId] = useState("");
@@ -134,13 +138,17 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
           name: (restore ? selected?.name ?? "" : draft.name).trim(),
           category: (restore ? selected?.category ?? "" : draft.category).trim(),
           eventChatAllowed: restore ? selected?.eventChatAllowed : draft.eventChatAllowed,
-          ...(restore ? {} : { dutyReminderEmailEnabled: draft.dutyReminderEmailEnabled }),
+          ...(restore ? {} : {
+            dutyReminderEmailEnabled: draft.dutyReminderEmailEnabled,
+            selfDeclineAllowed: draft.selfDeclineAllowed,
+          }),
           ...(restore ? { archived: false } : candidateGroupsChanged ? { candidateGroupIds: draft.candidateGroupIds } : {}),
         }) }),
       });
       const result = await response.json() as ServiceStaffingRole | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? "Could not save staffing role." : "Could not save staffing role.");
       catalog.onSaved(result);
+      if ((selected?.selfDeclineAllowed ?? true) !== (result.selfDeclineAllowed ?? true)) onDeclinePolicyChanged?.();
       setSelectedId(result.id);
       setDraft(roleDraft(result));
       setNotice(method === "DELETE" ? "Staffing role archived." : restore ? "Staffing role restored." : "Staffing role saved.");
@@ -180,6 +188,10 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
         onChange={(event) => setDraft((current) => ({ ...current, dutyReminderEmailEnabled: event.target.checked }))} />
         {t("Send confirmed duty reminder emails")}</label>
       <p>{t("Volunteers who have confirmed this role can receive reminder emails when they opt in.")}</p>
+      <label className="qualification-manager-active"><input type="checkbox" checked={draft.selfDeclineAllowed} disabled={busy}
+        onChange={(event) => setDraft((current) => ({ ...current, selfDeclineAllowed: event.target.checked }))} />
+        {t("Allow volunteers to decline this role")}</label>
+      <p>{t("Turn this off if volunteers must contact an event manager to decline. They can still accept assignments.")}</p>
       <StaffingGroupChecklist groups={groups} selectedIds={draft.candidateGroupIds} savedIds={savedGroupIds}
         disabled={busy} legend={t("Candidate groups")}
         explanation={t("Suggest eligible active group members when scheduling this role. Other eligible volunteers remain available.")}

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { formatUserDate } from "./date-format";
-import { translate } from "./i18n";
+import { translate, translateFor } from "./i18n";
 import { serviceDutyLinkUrl } from "./service-plan-link";
 
-type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string };
+type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline?: boolean };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle?: string; sourceDate?: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
 type DutyRequests = { assignments: Assignment[]; swaps: Swap[]; hasMore: boolean };
 
@@ -47,7 +47,9 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
       });
       if (!response.ok) {
         const problem = await response.json().catch(() => null) as { error?: string } | null;
-        throw new Error(problem?.error ?? translate("overview.dutyResponseFailed"));
+        throw new Error(!swap && problem?.error === translateFor("en", "events.contactManagerToDecline")
+          ? translate("events.contactManagerToDecline")
+          : problem?.error ?? translate("overview.dutyResponseFailed"));
       }
       setRequests((current) => current && (swap
         ? { ...current, swaps: current.swaps.filter((item) => item.id !== request.id) }
@@ -87,7 +89,8 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
             <button className="button button-primary" type="button" disabled={busy || (swap && item.canAccept === false)}
               title={swap && item.canAccept === false ? translate("events.swapDisabledForRole") : undefined}
               onClick={() => void respond(item, "accepted")}>{translate(swap ? "overview.acceptSwap" : "overview.acceptDuty")}</button>
-            <button className="button button-secondary" type="button" disabled={busy} onClick={() => void respond(item, "declined")}>{translate(swap ? "overview.declineSwap" : "overview.declineDuty")}</button>
+            {!swap && item.canDecline === false ? <small>{translate("events.contactManagerToDecline")}</small>
+              : <button className="button button-secondary" type="button" disabled={busy} onClick={() => void respond(item, "declined")}>{translate(swap ? "overview.declineSwap" : "overview.declineDuty")}</button>}
           </div>
         </li>;
       })}

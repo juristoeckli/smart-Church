@@ -2878,11 +2878,15 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const responseRows = result.rows.length ? await pool.query<{ event_id: string; position_index: number; contact_id: string; status: "pending" | "accepted" | "declined" }>(
     "SELECT event_id,position_index,contact_id,status FROM event_position_responses WHERE event_id=ANY($1::uuid[])", [result.rows.map((row) => row.id)],
   ) : { rows: [] };
-  const linkedContact = await pool.query<{ contact_id: string | null; active_contact: boolean }>(`
-    SELECT membership.contact_id,person.id IS NOT NULL AS active_contact FROM department_memberships membership
+  const linkedContact = await pool.query<{ contact_id: string | null; active_contact: boolean; restricted_roles: string[] }>(`
+    SELECT membership.contact_id,person.id IS NOT NULL AS active_contact,
+      ARRAY(SELECT role.id FROM service_staffing_roles role
+        WHERE role.department_id=membership.department_id AND NOT role.self_decline_allowed) AS restricted_roles
+    FROM department_memberships membership
     LEFT JOIN contacts person ON person.id=membership.contact_id AND person.department_id=membership.department_id AND person.archived_at IS NULL
     WHERE membership.user_id=$1 AND membership.department_id=$2`, [request.authenticatedUser?.id, selectedDepartmentId]);
   const currentContactId = linkedContact.rows[0]?.contact_id ?? null;
+  const restrictedRoles = new Set(linkedContact.rows[0]?.restricted_roles ?? []);
   const visibleAssets = await visibleServiceResourceIds(selectedDepartmentId, [...new Set(result.rows.flatMap((row) => row.asset_ids ?? []))], request, pool);
   const assigneeIds = [...new Set(result.rows.flatMap((row) =>
     (row.positions ?? []).flatMap((position) => position.contactId ? [position.contactId] : [])))];
@@ -2901,13 +2905,14 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
       && !request.headers.authorization && !request.authenticatedUser?.isServiceUser
       && row.local_responsible_contact_ids?.includes(currentContactId);
     const positions = (visibleEvent.positions ?? []).map((position, index) => {
-      const { sourceAssigneeName, sourcePastorName, sourceResponseStatus, ...role } = position;
+      const { sourceAssigneeName, sourcePastorName, sourceResponseStatus, canDecline: _canDecline, ...role } = position;
       const response = responsesByPosition.get(`${event.id}:${index}`);
       const assignedToCurrentUser = Boolean(currentContactId && position.contactId === currentContactId);
       const assigneeName = (position.contactId && assigneesById.get(position.contactId)) || sourceAssigneeName || sourcePastorName;
       const canEditAssignment = openLocalEvent && (canManageRegistrations || canFillEventRoles)
         && isLocalRoleAssignment(row.positions?.[index]);
       return { ...role, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
+        ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),
         ...(canEditAssignment ? { canEditAssignment: true } : {}) };
     });
     const pastorNames = [...new Set(positions.flatMap((position) =>
@@ -3317,6 +3322,16 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
     if (request.body.expectedPositionName !== undefined && request.body.expectedPositionName !== position.name) {
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "This role changed. Refresh the event and try again." });
+    }
+    if (request.body.status !== "accepted" && position.staffingRoleId) {
+      const rule = await client.query<{ self_decline_allowed: boolean }>(
+        "SELECT self_decline_allowed FROM service_staffing_roles WHERE department_id=$1 AND id=$2 FOR SHARE",
+        [selectedDepartmentId, position.staffingRoleId],
+      );
+      if (rule.rows[0]?.self_decline_allowed === false) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ error: "Contact an event manager to decline this role." });
+      }
     }
     const result = await client.query<{ status: string }>(
       `INSERT INTO event_position_responses (event_id,position_index,contact_id,status,responded_at)

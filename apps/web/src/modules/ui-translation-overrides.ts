@@ -273,6 +273,8 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
   },
   "core-events": {
     de: {
+      "Allow volunteers to decline this role": "Freiwilligen erlauben, diesen Dienst abzusagen",
+      "Turn this off if volunteers must contact an event manager to decline. They can still accept assignments.": "Deaktiviere diese Option, wenn Freiwillige für eine Absage die Veranstaltungsleitung kontaktieren müssen. Sie können Dienste weiterhin annehmen.",
       "Send confirmed duty reminder emails": "Erinnerungs-E-Mails für bestätigte Dienste senden",
       "Volunteers who have confirmed this role can receive reminder emails when they opt in.": "Freiwillige, die diesen Dienst bestätigt haben, können sich für Erinnerungs-E-Mails anmelden.",
       "Weekly open-duty email": "Wöchentliche E-Mail zu offenen Diensten",
@@ -329,6 +331,8 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
       "No eligible volunteers match this group and the selected roles.": "In dieser Gruppe gibt es keine geeigneten Freiwilligen für die ausgewählten Dienste.",
     },
     fr: {
+      "Allow volunteers to decline this role": "Autoriser les bénévoles à refuser ce rôle",
+      "Turn this off if volunteers must contact an event manager to decline. They can still accept assignments.": "Désactivez cette option si les bénévoles doivent contacter un responsable pour refuser le rôle. Ils peuvent toujours accepter les affectations.",
       "Send confirmed duty reminder emails": "Envoyer des rappels par e-mail pour les services confirmés",
       "Volunteers who have confirmed this role can receive reminder emails when they opt in.": "Les bénévoles ayant confirmé ce rôle peuvent choisir de recevoir des rappels par e-mail.",
       "Weekly open-duty email": "E-mail hebdomadaire des services ouverts",
@@ -385,6 +389,8 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
       "No eligible volunteers match this group and the selected roles.": "Aucun bénévole de ce groupe ne répond aux critères des rôles sélectionnés.",
     },
     it: {
+      "Allow volunteers to decline this role": "Consenti ai volontari di rifiutare questo ruolo",
+      "Turn this off if volunteers must contact an event manager to decline. They can still accept assignments.": "Disattiva se i volontari devono contattare chi gestisce l’evento per rifiutare il ruolo. Possono comunque accettare gli incarichi.",
       "Send confirmed duty reminder emails": "Invia promemoria via e-mail per i servizi confermati",
       "Volunteers who have confirmed this role can receive reminder emails when they opt in.": "I volontari che hanno confermato questo ruolo possono scegliere di ricevere promemoria via e-mail.",
       "Weekly open-duty email": "E-mail settimanale dei servizi scoperti",
