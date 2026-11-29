@@ -12,6 +12,7 @@ import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
 import { normalizedWorshipLabels, validWorshipArrangementSource, worshipCcliSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
+import { registerOpenDutyDigest } from "./open-duty-digest.js";
 import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
@@ -4122,6 +4123,11 @@ app.post<{ Body: { cancellationToken: string } }>("/api/public/event-registratio
 registerServiceEventFilesRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerOpenDutyDigest(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
+  validateMutation: validModuleMutation, lockDepartmentForWrite,
+  emailAvailable: async (siteId) => isServerModuleEnabled("notifications") && await emailConnector.isConfigured(siteId) });
 
 registerPersonalDutyCalendar(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: activeDepartmentId, validateMutation: validModuleMutation, lockDepartmentForWrite });

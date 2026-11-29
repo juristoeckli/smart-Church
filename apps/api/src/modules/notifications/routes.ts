@@ -6,6 +6,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { UserLanguage } from "@smart-church/contracts";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { deliverEventRegistrationEmails } from "../../event-registration-emails.js";
+import { deliverOpenDutyDigests } from "../../open-duty-digest.js";
 import { deliverCalendarReminders } from "../../calendar-reminders.js";
 import type { PoolClient } from "pg";
 import { renderNotificationEmail, type NotificationEmailTemplate } from "./email-templates.js";
@@ -511,6 +512,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       } finally { client.release(); }
     }
     await processPendingWebhookEvents(writableIds);
+    try {
+      await deliverOpenDutyDigests(pool, configuredIds, context.email, context.lockDepartmentForWrite, process.env.SMART_CHURCH_WEB_ORIGIN);
+    } catch (error) { app.log.error({ err: error }, "Could not deliver weekly open duty emails."); }
   }
 
   async function processPendingWebhookEvents(writableIds?: string[]) {

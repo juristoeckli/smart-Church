@@ -38,6 +38,7 @@ import { servicePlanLinkUrl } from "./service-plan-link";
 import { subscribeRealtime } from "./realtime";
 import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
 import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
+import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
 
 import { templateFromServiceAgenda } from "./service-plan-template";
 
@@ -1452,7 +1453,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />
 
       <DutyCalendarSubscription key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
-        t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />
+        t={translateEventText} />
+      {canManage && <OpenDutyDigestSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
+        groups={groupDirectory} t={translateEventText} />}
 
       <section className="stat-grid event-stat-grid" aria-label={translate("events.summaryLabel")}>
         <article className="stat-card"><div className="stat-icon stat-icon-green"><CalendarDays size={19} /></div><div className="stat-content"><span>{translate("events.upcoming")}</span><strong>{upcomingEvents.length}</strong><small>{translate("events.fromToday")}</small></div></article>

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
-import type { ChurchGroup } from "@smart-church/contracts";
+import { StaffingGroupChecklist, type StaffingGroupChoice } from "./StaffingGroupChecklist";
 
 export type ServiceStaffingRole = {
   id: string;
@@ -13,7 +13,6 @@ export type ServiceStaffingRole = {
 
 type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & { category: string; candidateGroupIds: string[] };
 const emptyDraft: RoleDraft = { name: "", category: "", eventChatAllowed: true, candidateGroupIds: [] };
-const maxCandidateGroups = 20;
 const endpoint = "/api/events/staffing-roles";
 
 export function useServiceStaffingRoles(departmentId: string, enabled: boolean) {
@@ -78,7 +77,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
   departmentId: string;
   csrfToken: string;
   catalog: ReturnType<typeof useServiceStaffingRoles>;
-  groups?: readonly Pick<ChurchGroup, "id" | "name" | "status">[];
+  groups?: readonly StaffingGroupChoice[];
   t: (message: string) => string;
   onClose: () => void;
 }) {
@@ -91,8 +90,6 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
   const savedGroupIds = selected?.candidateGroupIds ?? [];
   const candidateGroupsChanged = draft.candidateGroupIds.length !== savedGroupIds.length
     || draft.candidateGroupIds.some((id) => !savedGroupIds.includes(id));
-  const activeGroups = (groups ?? []).filter((group) => group.status === "active");
-  const unavailableGroupIds = draft.candidateGroupIds.filter((id) => !activeGroups.some((group) => group.id === id));
 
   function selectRole(id: string) {
     const role = catalog.roles.find(item => item.id === id);
@@ -100,11 +97,6 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
     setDraft(role ? { name: role.name, category: role.category ?? "", eventChatAllowed: role.eventChatAllowed, candidateGroupIds: role.candidateGroupIds ?? [] } : emptyDraft);
     setNotice("");
     setError("");
-  }
-
-  function selectGroup(id: string, checked: boolean) {
-    setDraft((current) => ({ ...current, candidateGroupIds: checked
-      ? [...current.candidateGroupIds, id] : current.candidateGroupIds.filter((item) => item !== id) }));
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -165,24 +157,10 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
         <label className="qualification-manager-active"><input type="checkbox" checked={draft.eventChatAllowed} disabled={busy}
           onChange={event => setDraft(current => ({ ...current, eventChatAllowed: event.target.checked }))} />Allow access to event chat</label>
       </div>
-      <fieldset disabled={busy}>
-        <legend>{t("Candidate groups")}</legend>
-        <p>{t("Suggest eligible active group members when scheduling this role. Other eligible volunteers remain available.")}</p>
-        {!groups && <p>{t("Candidate groups are unavailable. Existing links are kept.")}</p>}
-        {groups && !activeGroups.length && <p>{t("No active groups are available.")}</p>}
-        <div className="service-asset-list">
-          {activeGroups.map((group) => {
-            const checked = draft.candidateGroupIds.includes(group.id);
-            return <label key={group.id}><input type="checkbox" checked={checked}
-              disabled={!checked && draft.candidateGroupIds.length >= maxCandidateGroups}
-              onChange={(event) => selectGroup(group.id, event.target.checked)} />{group.name}</label>;
-          })}
-          {unavailableGroupIds.map((id) => <label key={id}><input type="checkbox" checked disabled={!groups}
-            onChange={() => selectGroup(id, false)} />{groups?.find((group) => group.id === id)?.name ?? t("Unavailable group")}
-            {groups && <small>{t("Inactive or unavailable. Uncheck to remove the link.")}</small>}</label>)}
-        </div>
-        {draft.candidateGroupIds.length >= maxCandidateGroups && <p role="status">{t("This role has reached the 20-group limit.")}</p>}
-      </fieldset>
+      <StaffingGroupChecklist groups={groups} selectedIds={draft.candidateGroupIds} savedIds={savedGroupIds}
+        disabled={busy} legend={t("Candidate groups")}
+        explanation={t("Suggest eligible active group members when scheduling this role. Other eligible volunteers remain available.")}
+        onChange={(candidateGroupIds) => setDraft((current) => ({ ...current, candidateGroupIds }))} t={t} />
       <p>Chat eligibility changes apply to existing event assignments linked to this role.</p>
       {selected?.archivedAt && <p>This role is archived. Existing links and chat settings are kept.</p>}
       {notice && <p role="status">{notice}</p>}
