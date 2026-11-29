@@ -7,6 +7,7 @@ import { registerServiceAgendaGroupNotes } from "./service-agenda-group-notes.js
 import { registerEventAgendaStatus } from "./event-agenda-status.js";
 import { registerSharedEventAgenda } from "./event-shared-agenda.js";
 import { registerLiveRunSheetRoutes } from "./event-live-run-sheet.js";
+import { registerServiceQualificationVerification } from "./service-qualification-verification.js";
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
 import { normalizedWorshipLabels, validWorshipArrangementSource, worshipCcliSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
@@ -4095,6 +4096,10 @@ app.post<{ Body: { cancellationToken: string } }>("/api/public/event-registratio
 
 registerServiceEventFilesRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerServiceQualificationVerification(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerServiceEventFactsRoutes(app, { pool: pool ?? null, available: () => databaseReady,

@@ -56,6 +56,9 @@
 .public-registration-details > span { display: flex; align-items: center; gap: 0.65rem; color: var(--muted-foreground, #66716a); }
 .public-registration-description { margin: 1rem 0; white-space: pre-wrap; }
 .community-upcoming-card.imported-facts-comparison-card { overflow-x: auto; }
+.qualification-verification { padding: 0.7rem; border: 1px solid var(--line); border-radius: 8px; }
+.qualification-verification summary { cursor: pointer; }
+.qualification-verification form { margin-top: 0.75rem; }
 .imported-facts-comparison { width: 100%; border-collapse: collapse; }
 .imported-facts-comparison caption { margin-bottom: 0.65rem; text-align: left; font-weight: 650; }
 .imported-facts-comparison th, .imported-facts-comparison td { padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--line); }

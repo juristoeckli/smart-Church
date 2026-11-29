@@ -289,6 +289,13 @@ export interface PublicRegistrationReceiptStatus extends Pick<PublicRegistration
   waitlistEmailEnabled: boolean;
 }
 
+export interface ServiceQualificationVerification {
+  verifiedAt: string;
+  reviewer: string;
+  issuer: string;
+  reference: string;
+}
+
 export interface ChurchGroup {
   id: string;
   name: string;

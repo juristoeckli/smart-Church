@@ -33,7 +33,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 50 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 51 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -80,7 +80,11 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   const credentialRows = tables.contact_service_qualifications ?? [];
   if (credentialRows.some(row => !row || (snapshot.version >= 49 && !("expires_on" in row))
     || (row.expires_on != null && (typeof row.expires_on !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.expires_on))))) return null;
-  tables.contact_service_qualifications = credentialRows.map(row => ({ ...row, expires_on: row.expires_on ?? null }));
+  const verificationFields = ["verified_at", "verified_by", "verification_reviewer", "verification_issuer", "verification_reference"] as const;
+  if (snapshot.version >= 51 && credentialRows.some(row => verificationFields.some(field => !(field in row)))) return null;
+  tables.contact_service_qualifications = credentialRows.map(row => ({
+    ...row, expires_on: row.expires_on ?? null, ...Object.fromEntries(verificationFields.map(field => [field, row[field] ?? null])),
+  }));
   tables.event_volunteer_absences = (tables.event_volunteer_absences ?? []).map((row) => ({ ...row, starts_at: row.starts_at ?? null, ends_at: row.ends_at ?? null }));
   tables.contacts = (tables.contacts ?? []).map((row) => ({ ...row, postal_address: row.postal_address ?? {}, archived_at: row.archived_at ?? null }));
   if (snapshot.version >= 43 && snapshot.tables.service_events.some(row => !row || typeof row.agenda_locked !== "boolean")) return null;
@@ -208,7 +212,7 @@ const exportQueries: Record<SnapshotTable, string> = {
   worship_song_arrangements: "SELECT arrangement.* FROM worship_song_arrangements arrangement JOIN worship_songs song ON song.id=arrangement.song_id WHERE song.department_id=$1 ORDER BY arrangement.id",
   service_plan_templates: "SELECT * FROM service_plan_templates WHERE department_id=$1 ORDER BY id",
   service_volunteer_qualifications: "SELECT * FROM service_volunteer_qualifications WHERE department_id=$1 ORDER BY id",
-  contact_service_qualifications: "SELECT department_id,contact_id,qualification_id,granted_by,granted_at,expires_on::text FROM contact_service_qualifications WHERE department_id=$1 ORDER BY contact_id,qualification_id",
+  contact_service_qualifications: "SELECT department_id,contact_id,qualification_id,granted_by,granted_at,expires_on::text,verified_at,verified_by,verification_reviewer,verification_issuer,verification_reference FROM contact_service_qualifications WHERE department_id=$1 ORDER BY contact_id,qualification_id",
   department_memberships: "SELECT * FROM department_memberships WHERE department_id=$1 ORDER BY user_id",
   user_phone_numbers: "SELECT phone.* FROM user_phone_numbers phone JOIN department_memberships member ON member.user_id=phone.user_id WHERE member.department_id=$1 ORDER BY phone.user_id,phone.position",
   user_relationships: "SELECT relation.* FROM user_relationships relation WHERE relation.user_id IN (SELECT user_id FROM department_memberships WHERE department_id=$1) AND relation.related_user_id IN (SELECT user_id FROM department_memberships WHERE department_id=$1) ORDER BY relation.user_id,relation.related_user_id",
@@ -290,7 +294,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 50, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 51, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -372,7 +376,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "41",
+    schemaVersion: "42",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -519,7 +523,10 @@ export function registerCoreReplicationAdapter(pool: Pool) {
             if (row.released_by != null) row.released_by = userIdMap.get(String(row.released_by)) ?? null;
           }
           if (table === "service_volunteer_qualifications") row.created_by = userIdMap.get(String(row.created_by)) ?? row.created_by;
-          if (table === "contact_service_qualifications") row.granted_by = userIdMap.get(String(row.granted_by)) ?? row.granted_by;
+          if (table === "contact_service_qualifications") {
+            row.granted_by = userIdMap.get(String(row.granted_by)) ?? row.granted_by;
+            if (row.verified_by != null) row.verified_by = userIdMap.get(String(row.verified_by)) ?? null;
+          }
           if (table === "service_events" && row.cancelled_by != null) row.cancelled_by = userIdMap.get(String(row.cancelled_by)) ?? null;
           if (table === "service_event_lifecycle_audit" && row.actor_user_id != null) row.actor_user_id = userIdMap.get(String(row.actor_user_id)) ?? null;
           if (table === "church_groups") {
@@ -583,6 +590,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           if (table === "resource_bookings") row.requested_by = userIdMap.get(String(source.requested_by)) ?? null;
           if (table === "bookable_resources" && source.responsible_user_id != null) row.responsible_user_id = userIdMap.get(String(source.responsible_user_id)) ?? null;
           if (table === "check_in_sessions" && source.completed_by != null) row.completed_by = userIdMap.get(String(source.completed_by)) ?? null;
+          if (table === "contact_service_qualifications" && source.verified_by != null) row.verified_by = userIdMap.get(String(source.verified_by)) ?? null;
           if ("department_id" in row) row.department_id = departmentId;
           return canonical(row);
         }).sort();

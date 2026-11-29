@@ -17,6 +17,7 @@ import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { ServiceStaffEmail } from "./ServiceStaffEmail";
 import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
+import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./VolunteerAvailability";
 import { buildStaffingMatrix, StaffingRosterMatrix } from "./StaffingRosterMatrix";
 import { csvCell, printHtml } from "./service-exports";
@@ -52,7 +53,7 @@ function hasQualifications(contactId: string, requiredIds: string[], qualificati
   });
 }
 
-function VolunteerQualificationSettings({ departmentId, contacts, qualifications, onChanged, onClose }: { departmentId: string; contacts: Contact[]; qualifications: VolunteerQualification[]; onChanged: () => void; onClose: () => void }) {
+function VolunteerQualificationSettings({ departmentId, csrfToken, contacts, qualifications, onChanged, onClose }: { departmentId: string; csrfToken: string; contacts: Contact[]; qualifications: VolunteerQualification[]; onChanged: () => void; onClose: () => void }) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("General");
   const [drafts, setDrafts] = useState<Record<string, QualificationDraft>>({});
@@ -101,7 +102,10 @@ function VolunteerQualificationSettings({ departmentId, contacts, qualifications
             }} />
           </label>;
         })}
-      </fieldset>}<button className="button button-secondary" type="button" disabled={busyId === item.id} onClick={() => void save(item)}>{busyId === item.id ? "Saving…" : "Save"}</button></article>; })}{!qualifications.length && <p className="empty-state">No volunteer qualifications have been defined yet.</p>}</div>
+      </fieldset>}
+      <VolunteerQualificationVerification departmentId={departmentId} csrfToken={csrfToken} qualificationId={item.id}
+        active={item.active} contacts={contacts} contactIds={item.contactIds} />
+      <button className="button button-secondary" type="button" disabled={busyId === item.id} onClick={() => void save(item)}>{busyId === item.id ? "Saving…" : "Save"}</button></article>; })}{!qualifications.length && <p className="empty-state">No volunteer qualifications have been defined yet.</p>}</div>
     </section></div>;
 }
 
@@ -1480,7 +1484,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
 
       <footer className="page-footer"><span>{translate("events.footer")}</span><span>© 2026 Smart Church</span></footer>
       {staffingRoleCatalogOpen && canManage && <StaffingRoleCatalog departmentId={departmentId} csrfToken={csrfToken} catalog={staffingRoleCatalog} onClose={() => setStaffingRoleCatalogOpen(false)} />}
-      {qualificationManagerOpen && canManage && <VolunteerQualificationSettings departmentId={departmentId} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning csrfToken={csrfToken} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
+      {qualificationManagerOpen && canManage && <VolunteerQualificationSettings departmentId={departmentId} csrfToken={csrfToken} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning csrfToken={csrfToken} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
 
       {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>{!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd>{responsibleName(detailsEvent)}</dd></div>}</dl>{onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} />}{canEmailStaff && !detailsEvent.cancelledAt && <ServiceStaffEmail key={detailsEvent.id} event={detailsEvent} events={events} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} />}{onOpenEventChat && !detailsEvent.cancelledAt && !detailsEvent.importedFrom && <ServiceEventChat key={departmentId + ":" + detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} canInvite={canInviteEventChat} onOpen={onOpenEventChat} />}<EventDetailStaffing key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
