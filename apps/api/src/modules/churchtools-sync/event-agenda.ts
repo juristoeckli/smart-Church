@@ -65,19 +65,39 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     if (note) plan.notes = note;
     if (Array.isArray(item.serviceGroupNotes) && item.serviceGroupNotes.length) unmappedFields.add("agenda.serviceGroupNotes");
     const responsibility = object(item.responsible);
-    const services = Array.isArray(responsibility?.persons) ? responsibility.persons.map((person) => object(person)?.service) : [];
-    const roles = new Set(services.map((service) => typeof service === "string" ? /^\[([^\[\]]+)\]$/.exec(service)?.[1].trim().toLocaleLowerCase() : undefined));
-    const role = roles.size === 1 ? roles.values().next().value : undefined;
-    const positions = role ? positionNames.filter((name) => name.toLocaleLowerCase() === role) : [];
-    if (positions.length === 1) plan.position = positions[0];
-    else if (services.length || text(responsibility?.text, 1)) unmappedFields.add("agenda.responsible");
+    const responsibilityText = text(responsibility?.text, 1000);
+    const persons = Array.isArray(responsibility?.persons) ? responsibility.persons : [];
+    const roleNames = new Set<string>();
+    const matchRole = (label: unknown) => {
+      if (typeof label !== "string") return undefined;
+      const role = /^\[([^\[\]]+)\]\??$/.exec(label.trim())?.[1].trim().toLowerCase();
+      if (!role) return undefined;
+      const matches = [...new Set(positionNames.filter((name) => name.trim().toLowerCase() === role))];
+      return matches.length === 1 ? matches[0] : undefined;
+    };
+    const placeholders = responsibilityText.match(/\[[^\[\]]+\]\??/g) ?? [];
+    const labels = [...placeholders, ...persons.map((person) => object(person)?.service)];
+    for (const label of labels) {
+      const name = matchRole(label);
+      if (!name || (roleNames.size >= 20 && !roleNames.has(name))) {
+        unmappedFields.add("agenda.responsible");
+        continue;
+      }
+      roleNames.add(name);
+    }
+    if (roleNames.size) plan.responsiblePositions = [...roleNames];
+    if (roleNames.size === 1) plan.position = [...roleNames][0];
+    const otherText = responsibilityText.replace(/\[[^\[\]]+\]\??/g, "").replace(/[\s,;/&]+/g, "");
+    if (responsibilityText && (otherText || !placeholders.length || placeholders.some((label) => !roleNames.has(matchRole(label) ?? "")))) {
+      plan.responsibilityText = responsibilityText;
+    }
     const sourceSongId = churchToolsAgendaSourceId(song?.songId);
     const sourceArrangementId = churchToolsAgendaSourceId(song?.arrangementId);
     const entry = { plan, sourceSongId, sourceArrangementId };
     if (item.type === "header") {
       pendingHeader = entry;
       const hasSeparateContent = title.length > 80 || /[\p{Cc}\p{Cf}]/u.test(title) || note
-        || services.length || text(responsibility?.text, 1) || (Array.isArray(item.serviceGroupNotes) && item.serviceGroupNotes.length)
+        || persons.length || text(responsibility?.text, 1) || (Array.isArray(item.serviceGroupNotes) && item.serviceGroupNotes.length)
         || (item.duration != null && item.duration !== 0) || (start != null && !plan.startTime);
       if (hasSeparateContent) finishSection();
       continue;

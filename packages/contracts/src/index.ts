@@ -98,6 +98,9 @@ export interface ServicePlanItem {
   songId?: string;
   arrangementId?: string;
   position?: string;
+  responsiblePositions?: string[];
+  responsibleContactIds?: string[];
+  responsibilityText?: string;
 }
 
 export interface WorshipSongArrangement {

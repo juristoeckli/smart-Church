@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ServiceEvent } from "@smart-church/contracts";
+import type { Contact, ServiceEvent } from "@smart-church/contracts";
+import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { scheduledRunSheetProgress, timedRunSheet } from "./live-run-sheet-schedule";
+
+function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[]) {
+  const roles = effectiveServicePlanRoles(item);
+  const people = [...new Set([...servicePlanRoleAssignees(item, event.positions ?? [], contacts), ...servicePlanContactNames(item, contacts)])];
+  const text = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, event.positions ?? [], contacts));
+  return roles.length || people.length || text ? <small> · {[roles.length ? `Roles: ${roles.join(", ")}` : "", people.length ? `People: ${people.join(", ")}` : "", text ?? ""].filter(Boolean).join(" · ")}</small> : null;
+}
 
 function localMinutesFromEventDate(clock: Intl.DateTimeFormat, date: Date, eventDate: string) {
   const parts = Object.fromEntries(clock.formatToParts(date).map(({ type, value }) => [type, value]));
@@ -10,8 +18,8 @@ function localMinutesFromEventDate(clock: Intl.DateTimeFormat, date: Date, event
   return (local - serviceDay) / 60_000 + Number(parts.hour) * 60 + Number(parts.minute);
 }
 
-export function LiveRunSheet({ event, timeZone, departmentId, csrfToken, canManage }: {
-  event: ServiceEvent; timeZone: string; departmentId: string; csrfToken: string; canManage: boolean;
+export function LiveRunSheet({ event, contacts, timeZone, departmentId, csrfToken, canManage }: {
+  event: ServiceEvent; contacts: Contact[]; timeZone: string; departmentId: string; csrfToken: string; canManage: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -38,9 +46,9 @@ export function LiveRunSheet({ event, timeZone, departmentId, csrfToken, canMana
     {open && <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
       canManage={canManage && !event.importedFrom && Boolean(event.timePlan?.length)}>
       <p>Scheduled times · {timeZone}</p>
-      <p role="status">{current ? <>Current item · <strong>{current.item.title}</strong></> : "No timed item is scheduled now."}</p>
+      <p role="status">{current ? <>Current item · <strong>{current.item.title}</strong>{servicePlanDetails(current.item, event, contacts)}</> : "No timed item is scheduled now."}</p>
       {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
-      {next ? <p>Next · {next.item.startTime} · <strong>{next.item.title}</strong></p> : <p>No later timed item.</p>}
+      {next ? <p>Next · {next.item.startTime} · <strong>{next.item.title}</strong>{servicePlanDetails(next.item, event, contacts)}</p> : <p>No later timed item.</p>}
     </LiveRunSheetSession>}
   </details>;
 }

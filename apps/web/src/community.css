@@ -163,3 +163,13 @@
 
 .sync-song-json{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:10px;border-radius:6px;background:var(--surface,#191b22);color:var(--text-color,#e9e9ef);font-size:.78rem}
 .community-group-directory-tools,.community-saved-group-views{display:grid;gap:7px;margin:0 10px 9px}.community-group-directory-tools .search-field{min-width:0}.community-group-status-filter{display:grid;grid-template-columns:90px minmax(0,1fr);align-items:center;gap:7px;color:var(--muted);font-size:9px}.community-group-status-filter select,.community-saved-group-views select,.community-saved-group-views input{min-width:0;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit;font-size:9px}.community-saved-group-views{grid-template-columns:minmax(0,1fr) minmax(80px,1fr) auto auto}.community-saved-group-views .button{height:32px;padding:0 8px;font-size:8px}@media(max-width:520px){.community-saved-group-views{grid-template-columns:1fr 1fr}.community-group-directory-tools .search-field{width:auto}}
+
+.service-timeplan-item{display:grid;gap:6px}
+.service-plan-responsibility-editor{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0;padding:9px;border:1px solid var(--line);border-radius:7px;min-width:0}
+.service-plan-responsibility-editor legend{padding:0 4px;color:var(--muted);font-size:10px}
+.service-plan-responsibility-editor>label{grid-column:1/-1}
+.service-plan-responsibility-editor label,.service-plan-responsibility-list{display:grid;gap:5px;min-width:0;color:var(--muted);font-size:10px}
+.service-plan-responsibility-editor select,.service-plan-responsibility-editor textarea{width:100%;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit}
+.service-plan-responsibility-chip{display:flex;align-items:center;gap:4px;padding:3px 5px;border:1px solid var(--line);border-radius:6px;color:var(--ink);font-size:10px}
+.service-plan-responsibility-chip span{flex:1;overflow-wrap:anywhere}
+@media(max-width:700px){.service-plan-responsibility-editor{grid-template-columns:1fr}}

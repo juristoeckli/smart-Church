@@ -2,6 +2,7 @@ import { isPastorServiceRole } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { captureSignupAnswers, prepareSignupQuestions, signupAnswerFields, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
 import { isResourceBookingManager } from "./resource-booking-policy.js";
+import { servicePlanContactsBelongToLocation, servicePlanPositionsMatch } from "./service-plan-responsibility.js";
 import { registerSharedEventAgenda } from "./event-shared-agenda.js";
 import { registerLiveRunSheetRoutes } from "./event-live-run-sheet.js";
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
@@ -606,7 +607,11 @@ const serviceEventProperties = {
   room: { type: "string", maxLength: 160 },
   assetIds: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", format: "uuid" } },
   positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, contactId: { type: "string", format: "uuid" }, swapAllowed: { type: "boolean" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } },
-  timePlan: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: { agendaItemId: { type: "string", format: "uuid" }, section: { type: "string", maxLength: 80 }, title: { type: "string", minLength: 1, maxLength: 160 }, startTime: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }, durationMinutes: { type: "integer", minimum: 1, maximum: 1440 }, notes: { type: "string", maxLength: 500 }, songId: { type: "string", format: "uuid" }, arrangementId: { type: "string", format: "uuid" }, position: { type: "string", maxLength: 80 } } } },
+  timePlan: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: { agendaItemId: { type: "string", format: "uuid" }, section: { type: "string", maxLength: 80 }, title: { type: "string", minLength: 1, maxLength: 160 }, startTime: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }, durationMinutes: { type: "integer", minimum: 1, maximum: 1440 }, notes: { type: "string", maxLength: 500 }, songId: { type: "string", format: "uuid" }, arrangementId: { type: "string", format: "uuid" }, position: { type: "string", maxLength: 80 },
+    responsiblePositions: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 80 } },
+    responsibleContactIds: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", format: "uuid" } },
+    responsibilityText: { type: "string", maxLength: 1000 },
+  } } },
   registrationEnabled: { type: "boolean" },
   registrationCapacity: { type: ["integer", "null"], minimum: 1, maximum: 100000 },
   recurrence: { type: "object", additionalProperties: false, required: ["interval", "endDate"], properties: { interval: { type: "string", enum: ["weekly", "biweekly", "monthly"] }, endDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } } },
@@ -655,8 +660,7 @@ function validateServicePlanTemplateInput(input: ServicePlanTemplateInput) {
   if ((input.positions ?? []).some((position) => !position.name.trim())) return "Enter a name for each volunteer position.";
   if ((input.items ?? []).some((item) => !item.title.trim())) return "Enter a title for each service-plan item.";
   if ((input.positions ?? []).some((position) => (position.qualificationIds?.length ?? 0) > 20 || new Set(position.qualificationIds ?? []).size !== (position.qualificationIds?.length ?? 0))) return "Each template role can use up to 20 unique volunteer qualifications.";
-  const positions = new Set((input.positions ?? []).map((position) => position.name.trim().toLocaleLowerCase()));
-  if ((input.items ?? []).some((item) => item.position && !positions.has(item.position.trim().toLocaleLowerCase()))) return "Each plan item must use a position listed for this service.";
+  if (!servicePlanPositionsMatch(input.items ?? [], input.positions ?? [])) return "Each plan item must use a position listed for this service.";
   return null;
 }
 
@@ -737,16 +741,20 @@ function recurrenceDates(startDate: string, endDate: string, interval: "weekly" 
   return dates;
 }
 
-async function validateServicePlanSongs(departmentId: string, items: NonNullable<CreateServiceEvent["timePlan"]>) {
+async function validateServicePlanReferences(departmentId: string, items: NonNullable<CreateServiceEvent["timePlan"]>, client?: PoolClient) {
+  const db = client ?? pool!;
+  if (!await servicePlanContactsBelongToLocation(db, departmentId, items, Boolean(client))) {
+    return "One or more people responsible for plan items do not belong to this site.";
+  }
   if (items.some((item) => item.arrangementId && !item.songId)) return "Choose a song for each selected arrangement.";
   const songIds = [...new Set(items.flatMap((item) => item.songId ? [item.songId] : []))];
   if (songIds.length) {
-    const songs = await pool!.query("SELECT id FROM worship_songs WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, songIds]);
+    const songs = await db.query("SELECT id FROM worship_songs WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, songIds]);
     if (songs.rowCount !== songIds.length) return "One or more selected songs do not belong to this site.";
   }
   const arrangementRows = items.flatMap((item) => item.songId && item.arrangementId ? [{ songId: item.songId, arrangementId: item.arrangementId }] : []);
   if (arrangementRows.length) {
-    const arrangements = await pool!.query(
+    const arrangements = await db.query(
       `SELECT selected."arrangementId"
          FROM jsonb_to_recordset($2::jsonb) AS selected("songId" uuid,"arrangementId" uuid)
          JOIN worship_songs song ON song.id=selected."songId" AND song.department_id=$1
@@ -795,8 +803,7 @@ async function validateServiceAssignments(departmentId: string, event: CreateSer
     );
     if (!responsible.rowCount) return "The responsible person does not belong to this site.";
   }
-  const positionNames = new Set((event.positions ?? []).map((position) => position.name.trim().toLocaleLowerCase()));
-  if ((event.timePlan ?? []).some((item) => item.position && !positionNames.has(item.position.trim().toLocaleLowerCase()))) return "Each plan item must use a position listed for this service.";
+  if (!servicePlanPositionsMatch(event.timePlan ?? [], event.positions ?? [])) return "Each plan item must use a position listed for this service.";
   const assets = [...new Set(event.assetIds ?? [])];
   if (assets.length) {
     const available = await visibleServiceResourceIds(departmentId, assets, request, client ?? pool!, true);
@@ -809,7 +816,7 @@ async function validateServiceAssignments(departmentId: string, event: CreateSer
   }
   const qualificationError = await validatePositionQualifications(departmentId, event.positions ?? [], client);
   if (qualificationError) return qualificationError;
-  return validateServicePlanSongs(departmentId, event.timePlan ?? []);
+  return validateServicePlanReferences(departmentId, event.timePlan ?? [], client);
 }
 
 async function syncEventPositionResponses(
@@ -925,7 +932,7 @@ async function persistServicePlanTemplate(departmentId: string, id: string, inpu
   if (inputError) return { error: inputError };
   const qualificationError = await validatePositionQualifications(departmentId, input.positions ?? []);
   if (qualificationError) return { error: qualificationError };
-  const validationError = await validateServicePlanSongs(departmentId, input.items ?? []);
+  const validationError = await validateServicePlanReferences(departmentId, input.items ?? []);
   if (validationError) return { error: validationError };
   if (id) {
     const result = await pool!.query(

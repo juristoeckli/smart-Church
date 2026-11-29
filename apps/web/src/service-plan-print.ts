@@ -1,4 +1,5 @@
 import type { ServicePlanItem, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
+import { effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
 import { printHtml } from "./service-exports";
 
 interface ServicePlanPrintOptions {
@@ -9,6 +10,7 @@ interface ServicePlanPrintOptions {
   cancelled?: boolean;
   responsible?: string;
   assigneesForRole?: (role: string) => string[];
+  responsiblesForItem?: (item: ServicePlanItem) => string[];
 }
 
 export function servicePlanSectionHeading(plan: ServicePlanItem[], index: number): string | undefined {
@@ -23,17 +25,19 @@ export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipS
   const meter = arrangement?.timeSignature || song.timeSignature;
   return [song.title, arrangement?.name, key && `Key: ${key}`, bpm && `${bpm} BPM`, meter].filter(Boolean).join(" · ");
 }
-export function servicePlanPrintHtml({ title, plan, songs, context, cancelled, responsible, assigneesForRole }: ServicePlanPrintOptions): string {
+export function servicePlanPrintHtml({ title, plan, songs, context, cancelled, responsible, assigneesForRole, responsiblesForItem }: ServicePlanPrintOptions): string {
   const rows = plan.map((item, index) => {
     const section = servicePlanSectionHeading(plan, index);
     const group = section ? `${index === 0 ? "" : "</tbody><tbody>"}<tr><th scope="rowgroup" colspan="6">${printHtml(section)}</th></tr>` : "";
     const song = songs.find((candidate) => candidate.id === item.songId);
     const arrangement = song?.arrangements.find((candidate) => candidate.id === item.arrangementId);
     const songDetails = song ? [servicePlanSongDetails(song, arrangement), song.authors].filter(Boolean).join(" · ") : "";
-    const assignedNames = item.position ? assigneesForRole?.(item.position) ?? [] : [];
+    const roles = effectiveServicePlanRoles(item);
+    const assignedNames = [...new Set([...roles.flatMap((role) => assigneesForRole?.(role) ?? []), ...(responsiblesForItem?.(item) ?? [])])];
+    const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);
     return `${group}<tr><td>${index + 1}</td><td>${printHtml(item.startTime ?? "")}</td>
       <td>${printHtml(item.durationMinutes ?? "")}</td><td><strong>${printHtml(item.title)}</strong>${item.notes ? `<div class="notes">${printHtml(item.notes)}</div>` : ""}</td>
-      <td>${printHtml(item.position ?? "")}${assignedNames.length ? `<div>${printHtml([...new Set(assignedNames)].join(", "))}</div>` : ""}</td>
+      <td>${printHtml(roles.join(", "))}${assignedNames.length ? `<div>${printHtml(assignedNames.join(", "))}</div>` : ""}${responsibilityText ? `<div class="notes">${printHtml(responsibilityText)}</div>` : ""}</td>
       <td>${printHtml(songDetails)}</td></tr>`;
   });
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Service run sheet</title>

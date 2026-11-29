@@ -20,21 +20,21 @@ const fixture = { data: { items: [
     serviceGroupNotes: [{ note: "visible to one source group" }] },
   { type: "text", title: "Hidden source item", start: "2026-10-25T08:08:00Z", startTimes: { 1: null } },
   { type: "text", title: "Prayer", duration: 15,
-    responsible: { persons: [{ service: "[Leader]" }, { service: "[Band]" }] } },
+    responsible: { text: "<p>[Leader], [Band], and guest</p>", persons: [{ service: "[Leader]" }, { service: "[Band]" }] } },
   { type: "text", title: "Remaining announcements", responsible: { persons: [{ service: "[Leader]?" }] } },
   { type: "unknown", title: "Unknown future type" },
 ] } };
 const agenda = normalizeChurchToolsAgenda(fixture, "1", "Europe/Zurich", ["Leader", "Band"]);
 assert.deepEqual(agenda.items.map((item) => item.plan), [
   { title: "Welcome", startTime: "09:00" },
-  { title: "Morning Song", startTime: "09:05", durationMinutes: 2, notes: "Opening line", position: "Leader" },
-  { title: "Prayer", durationMinutes: 1 },
-  { title: "Remaining announcements" },
+  { title: "Morning Song", startTime: "09:05", durationMinutes: 2, notes: "Opening line", position: "Leader", responsiblePositions: ["Leader"] },
+  { title: "Prayer", durationMinutes: 1, responsiblePositions: ["Leader", "Band"], responsibilityText: "<p>[Leader], [Band], and guest</p>" },
+  { title: "Remaining announcements", position: "Leader", responsiblePositions: ["Leader"] },
 ]);
 assert.deepEqual([agenda.items[1].sourceSongId, agenda.items[1].sourceArrangementId], ["17", "19"]);
 assert.equal(agenda.hidden, 1);
 assert.equal(agenda.unsupported, 1);
-assert.deepEqual(agenda.unmappedFields, ["agenda.headingAsPlanItem", "agenda.serviceGroupNotes", "agenda.responsible"]);
+assert.deepEqual(agenda.unmappedFields, ["agenda.headingAsPlanItem", "agenda.serviceGroupNotes"]);
 assert.doesNotMatch(JSON.stringify(agenda), /visible to one source group|Hidden source item/);
 assert.throws(() => normalizeChurchToolsAgenda({ data: [] }, "1", "Europe/Zurich", []), /invalid event agenda/);
 assert.deepEqual(normalizeChurchToolsAgenda({ data: { items: [] } }, "1", "Europe/Zurich", []).items, []);
@@ -86,6 +86,17 @@ assert.deepEqual(sectionSource([
 ], 1).items.map(({ plan }) => plan), [
   { title: "Before start" }, { title: "Opening" }, { title: "Empty" }, { title: "Other" },
 ]);
+
+const responsibilityOnly = normalizeChurchToolsAgenda({ data: { items: [
+  { type: "text", title: "Unassigned roles", responsible: { text: "[Band]; [Leader]" } },
+  { type: "text", title: "Unknown role", responsible: { text: "[Missing]" } },
+  { type: "text", title: "Free text", responsible: { text: "Guest\n  speaker " + "x".repeat(1000) } },
+] } }, "1", "Europe/Zurich", ["Leader", "Band"]);
+assert.deepEqual(responsibilityOnly.items[0].plan, { title: "Unassigned roles", responsiblePositions: ["Band", "Leader"] });
+assert.equal(responsibilityOnly.items[1].plan.responsibilityText, "[Missing]");
+assert.equal(responsibilityOnly.items[2].plan.responsibilityText.length, 1000);
+assert.ok(responsibilityOnly.items[2].plan.responsibilityText.startsWith("Guest\n  speaker "));
+assert.deepEqual(responsibilityOnly.unmappedFields, ["agenda.responsible"]);
 
 const location = "location";
 const base = "https://catalog.church.tools";

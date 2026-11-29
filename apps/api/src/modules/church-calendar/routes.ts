@@ -20,11 +20,12 @@ import { registerAppointmentTemplates } from "./appointment-templates.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
-import type { ServicePlanTemplate } from "@smart-church/contracts";
+import type { ServicePlanItem, ServicePlanTemplate } from "@smart-church/contracts";
 import { registerCalendarReplication } from "./replication.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { calendarReminderOccurrence, calendarReminderWindow, type CalendarReminderSchedule } from "../../calendar-reminders.js";
 import { appointmentInstants, appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
+import { servicePlanContactsBelongToLocation, servicePlanPositionsMatch } from "../../service-plan-responsibility.js";
 import { addDays, calendarBookingWindow, calendarOccurrenceExists, cleanLocalDateTime, localDateTime, occurrenceStarts, startOfDay, wallDate, type Recurrence } from "../../calendar-occurrences.js";
 
 import { planCalendarSeriesSplit, type ExplicitDate } from "../../calendar-series-split.js";
@@ -100,10 +101,10 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
       && (position.qualificationIds === undefined || (Array.isArray(position.qualificationIds) && position.qualificationIds.length <= 20
         && position.qualificationIds.every((value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))));
   };
-  const validItem = (item: unknown): item is Record<string, unknown> => {
+  const validItem = (item: unknown): item is ServicePlanItem => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return false;
     const value = item as Record<string, unknown>;
-    const allowed = new Set(["title", "startTime", "durationMinutes", "notes", "songId", "arrangementId", "position", "section"]);
+    const allowed = new Set(["title", "startTime", "durationMinutes", "notes", "songId", "arrangementId", "position", "section", "responsiblePositions", "responsibleContactIds", "responsibilityText"]);
     if (Object.keys(value).some((key) => !allowed.has(key))) return false;
     return typeof value.title === "string" && value.title.trim().length > 0 && value.title.length <= 160
       && (value.startTime === undefined || (typeof value.startTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.startTime)))
@@ -112,7 +113,14 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
       && (value.songId === undefined || (typeof value.songId === "string" && /^[0-9a-f-]{36}$/i.test(value.songId)))
       && (value.section === undefined || (typeof value.section === "string" && value.section.length <= 80))
       && (value.arrangementId === undefined || (typeof value.arrangementId === "string" && /^[0-9a-f-]{36}$/i.test(value.arrangementId)))
-      && (value.position === undefined || (typeof value.position === "string" && value.position.length <= 80));
+      && (value.position === undefined || (typeof value.position === "string" && value.position.length <= 80))
+      && (value.responsiblePositions === undefined || (Array.isArray(value.responsiblePositions) && value.responsiblePositions.length <= 20
+        && value.responsiblePositions.every(role => typeof role === "string" && role.trim() && role.length <= 80)
+        && new Set(value.responsiblePositions).size === value.responsiblePositions.length))
+      && (value.responsibleContactIds === undefined || (Array.isArray(value.responsibleContactIds) && value.responsibleContactIds.length <= 20
+        && value.responsibleContactIds.every(id => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+        && new Set(value.responsibleContactIds).size === value.responsibleContactIds.length))
+      && (value.responsibilityText === undefined || (typeof value.responsibilityText === "string" && value.responsibilityText.length <= 1000));
   };
   if (!Array.isArray(template.positions) || template.positions.length > 40 || !template.positions.every(validPosition)
     || !Array.isArray(template.items) || template.items.length > 100 || !template.items.every(validItem)) {
@@ -135,8 +143,12 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
     }
   }
   const items = template.items;
-  const positionNames = new Set(positions.map((position) => position.name.trim().toLocaleLowerCase()));
-  if (items.some((item) => typeof item.position === "string" && item.position.trim() && !positionNames.has(item.position.trim().toLocaleLowerCase()))) { return { status: 409, error: "The selected template has plan items assigned to a role that is not present in the template." } as const; }
+  if (!servicePlanPositionsMatch(items, positions)) {
+    return { status: 409, error: "The selected template has plan items assigned to a role that is not present in the template." } as const;
+  }
+  if (!await servicePlanContactsBelongToLocation(client, departmentId, items, true)) {
+    return { status: 409, error: "The selected template has plan items assigned to a person who is unavailable at this location." } as const;
+  }
   const songIds = [...new Set(items.flatMap((item) => typeof item.songId === "string" && /^[0-9a-f-]{36}$/i.test(item.songId) ? [item.songId] : []))];
   const arrangementRows = items.flatMap((item) => typeof item.songId === "string" && typeof item.arrangementId === "string" ? [{ songId: item.songId, arrangementId: item.arrangementId }] : []);
   if (items.some((item) => item.arrangementId && !item.songId)) { return { status: 409, error: "The selected template has an arrangement without a song." } as const; }
