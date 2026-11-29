@@ -173,3 +173,11 @@
 .service-plan-responsibility-chip{display:flex;align-items:center;gap:4px;padding:3px 5px;border:1px solid var(--line);border-radius:6px;color:var(--ink);font-size:10px}
 .service-plan-responsibility-chip span{flex:1;overflow-wrap:anywhere}
 @media(max-width:700px){.service-plan-responsibility-editor{grid-template-columns:1fr}}
+
+.event-agenda-group-note-list{display:grid;gap:8px}
+.event-agenda-group-note{display:grid;gap:7px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.event-agenda-group-note>div{display:grid;gap:3px}
+.event-agenda-group-note small{color:var(--muted);font-size:10px}
+.event-agenda-group-note p{white-space:pre-wrap;overflow-wrap:anywhere}
+.event-agenda-group-note textarea,.event-agenda-group-note-add textarea{width:100%;min-width:0;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit;font-size:11px}
+.event-agenda-group-note-add{display:grid;gap:9px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}

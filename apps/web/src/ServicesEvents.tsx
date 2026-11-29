@@ -10,6 +10,7 @@ import { mergeModuleTranslationOverrides } from "./modules/ui-translation-overri
 import { WorshipPlanning } from "./WorshipPlanning";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { EventAgendaGroupNotes } from "./EventAgendaGroupNotes";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { ServiceStaffEmail } from "./ServiceStaffEmail";
 import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
@@ -1280,6 +1281,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       }}>Save as template</button>}</div></div>
       {!detailsEvent.cancelledAt && <LiveRunSheet key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
+      <EventAgendaGroupNotes key={`${departmentId}:${detailsEvent.id}`} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} timePlan={detailsEvent.timePlan ?? []} />
       <ul>{detailsEvent.timePlan!.map((item, index) => { const song = worshipSongs.find((candidate) => candidate.id === item.songId); const arrangement = song?.arrangements.find((candidate) => candidate.id === item.arrangementId); const section = servicePlanSectionHeading(detailsEvent.timePlan!, index);
         const roles = effectiveServicePlanRoles(item);
         const assignees = [...new Set([...servicePlanRoleAssignees(item, detailsEvent.positions ?? [], contacts), ...servicePlanContactNames(item, contacts)])];

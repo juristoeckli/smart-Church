@@ -32,9 +32,11 @@ function agenda(row: EventRow) {
   const plan = !row.source_system && !row.cancelled_at && Array.isArray(row.time_plan) && row.time_plan.length <= 100
     ? row.time_plan : [];
   const planHash = createHash("sha256").update(JSON.stringify(plan)).digest("hex");
+  // Existing live sessions can predate stable agenda item IDs.
+  const previousPlanHash = () => createHash("sha256").update(JSON.stringify(plan.map(({ agendaItemId: _id, ...item }) => item))).digest("hex");
   const saved = row.live_run_sheet;
   const active = saved?.active;
-  const state = saved?.planHash === planHash && typeof saved.revision === "string" && (!active
+  const state = saved && (saved.planHash === planHash || saved.planHash === previousPlanHash()) && typeof saved.revision === "string" && (!active
     || ((active.mode === "running" || active.mode === "paused") && Number.isInteger(active.index)
     && Boolean(plan[active.index]) && Number.isFinite(active.startedAt)
     && (active.remainingMs === null || (Number.isFinite(active.remainingMs) && Math.abs(active.remainingMs) <= maxDurationMs))))

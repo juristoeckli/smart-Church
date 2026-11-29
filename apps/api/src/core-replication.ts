@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { registerPlatformReplicationAdapter, type ReplicationExportContext, type ReplicationRestoreContext } from "./modules/module-sdk.js";
 
 const snapshotTableNames = [
-  "contacts", "service_events", "service_event_fact_definitions", "service_event_lifecycle_audit", "church_groups", "group_members", "church_teams", "team_members",
+  "contacts", "service_events", "service_agenda_group_notes", "service_event_fact_definitions", "service_event_lifecycle_audit", "church_groups", "group_members", "church_teams", "team_members",
   "church_team_leaders", "bookable_resources", "resource_bookings", "group_meetings",
   "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "worship_songs",
   "worship_song_arrangements", "service_plan_templates", "service_volunteer_qualifications", "contact_service_qualifications",
@@ -16,7 +16,7 @@ type CoreSnapshot = { version: number; sourceDepartmentId: string; department: {
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 41 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 42 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -60,6 +60,25 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
       const itemIds = new Set(source.time_plan.map((item) => item?.agendaItemId));
       if (itemIds.has(undefined) || itemIds.size !== source.time_plan.length || target.shared_agenda_hidden_item_ids.length > 100
         || target.shared_agenda_hidden_item_ids.some((id: unknown) => !itemIds.has(id))) return null;
+    }
+  }
+  if (snapshot.version < 42) {
+    tables.service_agenda_group_notes = [];
+  } else {
+    const notes = snapshot.tables.service_agenda_group_notes;
+    if (!Array.isArray(notes)) return null;
+    const noteKeys = new Set<string>();
+    for (const row of notes) {
+      if (!row || row.department_id !== snapshot.sourceDepartmentId || typeof row.event_id !== "string"
+        || typeof row.agenda_item_id !== "string" || typeof row.category_key !== "string" || !row.category_key
+        || typeof row.note !== "string" || (typeof row.updated_at !== "string" && !(row.updated_at instanceof Date))
+        || !Number.isFinite(new Date(row.updated_at).getTime())) return null;
+      const event = eventsById.get(row.event_id);
+      if (!event || event.department_id !== row.department_id || event.shared_agenda_source_id
+        || !Array.isArray(event.time_plan) || !event.time_plan.some(item => item?.agendaItemId === row.agenda_item_id)) return null;
+      const key = JSON.stringify([row.event_id, row.agenda_item_id, row.category_key]);
+      if (noteKeys.has(key)) return null;
+      noteKeys.add(key);
     }
   }
   if (snapshot.version >= 41 && (
@@ -108,6 +127,7 @@ function replicationValue(value: unknown, dataType: string | undefined) {
 const exportQueries: Record<SnapshotTable, string> = {
   contacts: "SELECT * FROM contacts WHERE department_id=$1 ORDER BY id",
   service_events: "SELECT * FROM service_events WHERE department_id=$1 ORDER BY id",
+  service_agenda_group_notes: "SELECT note.* FROM service_agenda_group_notes note JOIN service_events parent ON parent.id=note.event_id AND parent.department_id=note.department_id WHERE note.department_id=$1 ORDER BY note.event_id,note.agenda_item_id,note.category_key",
   service_event_fact_definitions: "SELECT * FROM service_event_fact_definitions WHERE department_id=$1 ORDER BY id",
   service_event_lifecycle_audit: "SELECT * FROM service_event_lifecycle_audit WHERE department_id=$1 ORDER BY event_id,created_at,id",
   church_groups: "SELECT * FROM church_groups WHERE department_id=$1 ORDER BY id",
@@ -149,6 +169,7 @@ const deleteQueries = [
   "DELETE FROM service_plan_templates WHERE department_id=$1",
   "DELETE FROM event_registration_waitlist_notices WHERE department_id=$1",
   "DELETE FROM event_registrations WHERE event_id IN (SELECT id FROM service_events WHERE department_id=$1)",
+  "DELETE FROM service_agenda_group_notes WHERE department_id=$1",
   "DELETE FROM service_event_lifecycle_audit WHERE department_id=$1",
   "DELETE FROM event_attendance_checkins WHERE event_id IN (SELECT id FROM service_events WHERE department_id=$1)",
   "DELETE FROM check_in_sessions WHERE department_id=$1",
@@ -207,7 +228,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 41, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 42, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -279,7 +300,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "32",
+    schemaVersion: "33",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -387,7 +408,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
            OR user_id=ANY($2::uuid[]) OR related_user_id=ANY($2::uuid[])`, [[...replicatedUserIds], orphanedSiteUsers]);
       await client.query("DELETE FROM user_phone_numbers WHERE user_id=ANY($1::uuid[])", [usersWithReplicatedPhones]);
 
-      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_event_fact_definitions", "service_events", "service_event_lifecycle_audit", "church_groups", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices"];
+      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_event_fact_definitions", "service_events", "service_agenda_group_notes", "service_event_lifecycle_audit", "church_groups", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices"];
       const upsertQueries: Partial<Record<SnapshotTable, string>> = {
         // Worship library rows are soft-deleted and referenced by the
         // ChurchTools/Elvanto integration module. Updating them in place keeps

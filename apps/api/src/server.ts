@@ -3,6 +3,7 @@ import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { captureSignupAnswers, prepareSignupQuestions, signupAnswerFields, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
 import { isResourceBookingManager } from "./resource-booking-policy.js";
 import { servicePlanContactsBelongToLocation, servicePlanPositionsMatch } from "./service-plan-responsibility.js";
+import { registerServiceAgendaGroupNotes } from "./service-agenda-group-notes.js";
 import { registerSharedEventAgenda } from "./event-shared-agenda.js";
 import { registerLiveRunSheetRoutes } from "./event-live-run-sheet.js";
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
@@ -3806,6 +3807,10 @@ registerServiceEventFactsRoutes(app, { pool: pool ?? null, available: () => data
 
 registerSharedEventAgenda(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerServiceAgendaGroupNotes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerLiveRunSheetRoutes(app, { pool: pool ?? null, available: () => databaseReady,
