@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
+import { EventChatInvitations } from "./EventChatInvitations";
 
 type EventChat = { id: string | null; active: boolean; canManage: boolean };
 
-export function ServiceEventChat({ departmentId, eventId, csrfToken, onOpen }: {
+export function ServiceEventChat({ departmentId, eventId, csrfToken, canInvite, onOpen }: {
   departmentId: string;
   eventId: string;
   csrfToken: string;
   onOpen: (conversationId: string) => void;
+  canInvite?: boolean;
 }) {
   const [chat, setChat] = useState<EventChat | null>(null);
   const [loading, setLoading] = useState(true);
@@ -77,6 +79,7 @@ export function ServiceEventChat({ departmentId, eventId, csrfToken, onOpen }: {
         </button>)}
       </div>
       {saveError && <p role="alert">{saveError}</p>}
+      {chat.active && canInvite && <EventChatInvitations departmentId={departmentId} eventId={eventId} csrfToken={csrfToken} />}
     </>}
   </section>;
 }

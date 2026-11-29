@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
+import type { EmailConnector } from "./modules/module-sdk.js";
 import { lockLocationAccessAdministrator, readLocationAccessGrants, recordLocationAccessChanges } from "./location-access-audit.js";
 
 type Account = {
@@ -44,6 +45,7 @@ export function registerAccountSetupInvitations(app: FastifyInstance, dependenci
   hashPassword: (password: string) => string;
   lockDepartment: (client: PoolClient, departmentId: string) => Promise<boolean>;
   writeLock: string;
+  eventChat: { ready: () => boolean; origin: () => string | null; email: EmailConnector };
 }) {
   async function lockAccount(client: PoolClient, userId: string) {
     await client.query(dependencies.writeLock);
@@ -86,6 +88,27 @@ export function registerAccountSetupInvitations(app: FastifyInstance, dependenci
     return { ...invitation, status: "pending" as const, setupCode };
   }
 
+  async function provisionMember(client: PoolClient, departmentId: string, contactId: string, username: string,
+    person: { first_name: string; last_name: string }, actor: { id: string; displayName: string }, email: string | null = null) {
+    const id = randomUUID();
+    const { rows: [target] } = await client.query<{ id: string; displayName: string }>(
+      `INSERT INTO app_users (id, username, email, display_name, first_name, last_name, password_hash, role, must_change_password)
+       VALUES ($1, $2, $3, left(concat_ws(' ', $4::text, $5::text), 100), $4, $5, $6, 'user', true)
+       RETURNING id, display_name AS "displayName"`,
+      [id, username, email, person.first_name, person.last_name, dependencies.hashPassword(randomBytes(32).toString("base64url"))],
+    );
+    await client.query(
+      `INSERT INTO department_memberships (user_id, department_id, role, contact_id, permissions, video_permissions, presenter_permissions, module_permissions)
+       VALUES ($1, $2, 'member', $3, '{}', '{}', '{}', '{}'::jsonb)`,
+      [id, departmentId, contactId],
+    );
+    const { rows: [account] } = await client.query<Account>(`${accounts} WHERE id = $1`, [id]);
+    if (!account?.eligible) throw new Error("The new linked account is not eligible for setup.");
+    const invitation = await issueInvitation(client, account, actor.id);
+    await recordLocationAccessChanges(client, actor, target, "server_accounts", [], await readLocationAccessGrants(client, id, departmentId));
+    return { id, username, invitation };
+  }
+
   app.post<{ Params: { id: string }; Body: { username: string; role: "member" } }>("/api/contacts/:id/onboard-account", {
     schema: {
       ...userParams,
@@ -125,23 +148,7 @@ export function registerAccountSetupInvitations(app: FastifyInstance, dependenci
         const loginConflict = await client.query("SELECT 1 FROM app_users WHERE lower(username) = $1 OR lower(email) = $1", [username]);
         if (loginConflict.rowCount) return "username";
 
-        const id = randomUUID();
-        const { rows: [target] } = await client.query<{ id: string; displayName: string }>(
-          `INSERT INTO app_users (id, username, display_name, first_name, last_name, password_hash, role, must_change_password)
-           VALUES ($1, $2, left(concat_ws(' ', $3::text, $4::text), 100), $3, $4, $5, 'user', true)
-           RETURNING id, display_name AS "displayName"`,
-          [id, username, person.first_name, person.last_name, dependencies.hashPassword(randomBytes(32).toString("base64url"))],
-        );
-        await client.query(
-          `INSERT INTO department_memberships (user_id, department_id, role, contact_id, permissions, video_permissions, presenter_permissions, module_permissions)
-           VALUES ($1, $2, 'member', $3, '{}', '{}', '{}', '{}'::jsonb)`,
-          [id, departmentId, request.params.id],
-        );
-        const { rows: [account] } = await client.query<Account>(`${accounts} WHERE id = $1`, [id]);
-        if (!account?.eligible) throw new Error("The new linked account is not eligible for setup.");
-        const invitation = await issueInvitation(client, account, actorId);
-        await recordLocationAccessChanges(client, actor, target, "server_accounts", [], await readLocationAccessGrants(client, id, departmentId));
-        return { id, username, invitation };
+        return provisionMember(client, departmentId, request.params.id, username, person, actor);
       });
 
       if (outcome === "denied") return reply.code(403).send({ error: "Server and site administrator access are required." });
@@ -155,6 +162,96 @@ export function registerAccountSetupInvitations(app: FastifyInstance, dependenci
       if ((error as { code?: string })?.code === "23505" && constraint === "app_users_username_lower_idx") {
         return reply.code(409).send({ error: "Choose a username that is not already used for sign-in." });
       }
+      throw error;
+    }
+  });
+
+  const eventRoute = "/api/events/:eventId/chat-invitations";
+  const eventParams = { type: "object", required: ["eventId"], properties: { eventId: { type: "string", format: "uuid" } } } as const;
+  type InviteContact = { id: string; first_name: string; last_name: string; email: string };
+  const candidateSelect = `SELECT person.id,person.first_name,person.last_name,lower(trim(person.email)) AS email
+    FROM module_chat_event_contacts_live roster
+    JOIN contacts person ON person.id=roster.contact_id AND person.department_id=roster.department_id
+    WHERE roster.department_id=$1 AND roster.event_id=$2 AND length(trim(person.email))<=254
+      AND trim(person.email) ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
+      AND NOT EXISTS (SELECT 1 FROM department_memberships membership WHERE membership.department_id=$1 AND membership.contact_id=person.id)
+      AND NOT EXISTS (SELECT 1 FROM contacts peer WHERE peer.department_id=$1 AND peer.id<>person.id
+        AND peer.archived_at IS NULL AND lower(trim(peer.email))=lower(trim(person.email)))
+      AND NOT EXISTS (SELECT 1 FROM app_users account WHERE lower(account.email)=lower(trim(person.email))
+        OR lower(account.username)=lower(trim(person.email)))`;
+
+  async function eventInvitationsReady(db: Pick<PoolClient, "query">, departmentId: string) {
+    if (!dependencies.eventChat.ready()) return false;
+    const { rows: [site] } = await db.query<{ enabled: boolean }>(`
+      SELECT 'chat'=ANY(enabled_modules) AND to_regclass('public.module_chat_event_contacts_live') IS NOT NULL AS enabled
+      FROM departments WHERE id=$1`, [departmentId]);
+    return site?.enabled === true;
+  }
+
+  app.get<{ Params: { eventId: string } }>(eventRoute, { schema: { params: eventParams } }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    if (!dependencies.authorize(request, reply, false)) return reply;
+    const departmentId = await dependencies.resolveSiteAdminLocation(request, reply);
+    if (!departmentId) return reply;
+    const pool = dependencies.pool();
+    if (!pool || !await eventInvitationsReady(pool, departmentId)) return reply.code(404).send({ error: "Event chat invitations are unavailable." });
+    const { rows } = await pool.query<InviteContact>(candidateSelect + " ORDER BY person.last_name,person.first_name,person.id LIMIT 40", [departmentId, request.params.eventId]);
+    return { recipients: rows.map(row => ({ id: row.id, name: `${row.first_name} ${row.last_name}`.trim(), email: row.email })) };
+  });
+
+  app.post<{ Params: { eventId: string }; Body: { contactId: string; username: string; expectedEmail: string } }>(eventRoute, {
+    schema: { params: eventParams, body: { type: "object", additionalProperties: false, required: ["contactId", "username", "expectedEmail"], properties: {
+      contactId: { type: "string", format: "uuid" }, username: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$" },
+      expectedEmail: { type: "string", format: "email", maxLength: 254 },
+    } } },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const actorId = dependencies.authorize(request, reply, true);
+    if (!actorId) return reply;
+    const departmentId = await dependencies.resolveSiteAdminLocation(request, reply);
+    if (!departmentId) return reply;
+    const pool = dependencies.pool();
+    if (!pool || !await eventInvitationsReady(pool, departmentId)) return reply.code(404).send({ error: "Event chat invitations are unavailable." });
+    const origin = dependencies.eventChat.origin();
+    if (!origin || !await dependencies.eventChat.email.isConfigured(departmentId)) {
+      return reply.code(409).send({ error: "Configure the public HTTPS address and location email before sending invitations." });
+    }
+    const { contactId, username: suppliedUsername, expectedEmail } = request.body;
+    const username = suppliedUsername.toLowerCase();
+    const eventId = request.params.eventId;
+    try {
+      const outcome = await transaction(pool, async client => {
+        await client.query(dependencies.writeLock);
+        const actor = await isCurrentAdministrator(client, actorId);
+        if (!actor || !await lockLocationAccessAdministrator(client, departmentId, actorId)) return "denied" as const;
+        if (!await dependencies.lockDepartment(client, departmentId)) return "standby" as const;
+        const event = await client.query("SELECT 1 FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE", [eventId, departmentId]);
+        if (!event.rowCount) return "changed" as const;
+        await client.query("SELECT 1 FROM contacts WHERE id=$1 AND department_id=$2 FOR UPDATE", [contactId, departmentId]);
+        const { rows: [person] } = await client.query<InviteContact>(candidateSelect + " AND person.id=$3", [departmentId, eventId, contactId]);
+        if (!person || person.email !== expectedEmail.toLowerCase()) return "changed" as const;
+        const conflict = await client.query("SELECT 1 FROM app_users WHERE lower(username)=$1 OR lower(email)=$1", [username]);
+        if (conflict.rowCount) return "username" as const;
+        const account = await provisionMember(client, departmentId, contactId, username, person, actor, person.email);
+        return { account, email: person.email };
+      });
+      if (outcome === "denied") return reply.code(403).send({ error: "Server and site administrator access are required." });
+      if (outcome === "standby") return reply.code(423).send({ error: "This location is read-only." });
+      if (outcome === "changed") return reply.code(409).send({ error: "The volunteer’s current assignment, account, or email changed. Refresh the invitation list." });
+      if (outcome === "username") return reply.code(409).send({ error: "Choose a username that is not already used for sign-in." });
+      const link = new URL("/account-setup", origin);
+      link.hash = outcome.account.invitation.setupCode;
+      try {
+        await dependencies.eventChat.email.send({ recipientEmail: outcome.email, subject: "Set up your Smart-Church account",
+          text: `You were invited to set up your Smart-Church account for event chat. Your username is ${username}. Open this one-time link within 14 days:
+
+${link.href}` }, departmentId);
+        return reply.code(201).send({ delivered: true });
+      } catch {
+        return reply.code(201).send({ delivered: false, setupLink: link.href });
+      }
+    } catch (error) {
+      if ((error as { code?: string }).code === "23505") return reply.code(409).send({ error: "That username or email is already in use. Refresh the invitation list." });
       throw error;
     }
   });

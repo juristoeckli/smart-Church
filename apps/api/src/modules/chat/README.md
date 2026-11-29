@@ -14,6 +14,8 @@ Managers can activate or deactivate a chat from the details of a locally managed
 
 Reassignment, decline, cancellation, and deactivation revoke access. Reactivating a room restores its history for eligible staff. Deleting the event removes its chat and messages. An Events manager can also schedule Chat for selected shared calendars. The schedule opens and closes its own rooms around the linked event date. A manual room change takes priority and keeps the room history.
 
+A server administrator with site administrator access can send an account setup invitation from an active event room. The list includes currently eligible roster contacts with an unambiguous email and no linked account. The setup link is single-use and expires after 14 days. Sending requires the configured public HTTPS origin and location email service.
+
 ## Replication and limits
 
 Chat snapshot schema version 12 includes scheduled room ownership, event links, and group links alongside the conversations, participants, messages, and receipts. Core data provides the event and group IDs on standby. Both servers must initialize schema 12 for current replication. An incoming standby snapshot must include Chat if the target has event rooms.

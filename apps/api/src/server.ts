@@ -2280,6 +2280,7 @@ registerAccountSetupInvitations(app, {
   resolveSiteAdminLocation: (request, reply) => activeDepartmentId(request, reply, true),
   lockDepartment: lockDepartmentForWrite,
   writeLock: locationAccessWriteLock,
+  eventChat: { ready: () => isServerModuleEnabled("chat"), origin: configuredHttpsOrigin, email: emailConnector },
 });
 
 app.post<{ Params: { id: string }; Body: { password: string; mustChangePassword?: boolean } }>("/api/users/:id/reset-password", {

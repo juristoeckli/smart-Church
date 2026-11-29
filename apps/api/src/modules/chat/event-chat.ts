@@ -30,8 +30,8 @@ export const eventChatSchemaSql = `
   DROP TRIGGER IF EXISTS module_chat_event_chat_cleanup ON service_events;
   CREATE TRIGGER module_chat_event_chat_cleanup BEFORE DELETE ON service_events
     FOR EACH ROW EXECUTE FUNCTION module_chat_purge_linked_event_chat();
-  CREATE OR REPLACE VIEW module_chat_event_members_live AS
-    SELECT DISTINCT link.conversation_id,link.department_id,membership.user_id
+  CREATE OR REPLACE VIEW module_chat_event_contacts_live AS
+    SELECT DISTINCT link.conversation_id,link.department_id,link.event_id,person.id AS contact_id
       FROM module_chat_event_links link
       JOIN service_events event ON event.id=link.event_id AND event.department_id=link.department_id
       CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
@@ -41,13 +41,16 @@ export const eventChatSchemaSql = `
           THEN (slot.position->>'staffingRoleId')::uuid END
       JOIN contacts person ON person.id::text=lower(slot.position->>'contactId')
         AND person.department_id=event.department_id AND person.archived_at IS NULL
-      JOIN department_memberships membership ON membership.department_id=event.department_id AND membership.contact_id=person.id
-      JOIN app_users account ON account.id=membership.user_id AND account.is_enabled AND NOT account.is_service_user
       LEFT JOIN event_position_responses response ON response.event_id=event.id
         AND response.position_index=slot.ordinal-1 AND response.contact_id=person.id
       WHERE link.active AND event.cancelled_at IS NULL AND event.source_system IS NULL
         AND (NOT (slot.position ? 'staffingRoleId') OR staffing_role.event_chat_allowed)
         AND COALESCE(response.status,slot.position->>'sourceResponseStatus','pending')<>'declined';
+  CREATE OR REPLACE VIEW module_chat_event_members_live AS
+    SELECT DISTINCT roster.conversation_id,roster.department_id,membership.user_id
+      FROM module_chat_event_contacts_live roster
+      JOIN department_memberships membership ON membership.department_id=roster.department_id AND membership.contact_id=roster.contact_id
+      JOIN app_users account ON account.id=membership.user_id AND account.is_enabled AND NOT account.is_service_user;
   CREATE OR REPLACE VIEW module_chat_effective_members AS
     SELECT member.conversation_id,member.department_id,member.user_id,member.member_role
       FROM module_chat_conversation_members member
