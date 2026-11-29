@@ -296,6 +296,15 @@ export interface ServiceQualificationVerification {
   reference: string;
 }
 
+export interface ServiceQualificationVerificationHistoryEntry {
+  id: string;
+  action: "verified" | "updated" | "cleared";
+  reviewer: string;
+  recordedAt: string;
+  issuer: string | null;
+  reference: string | null;
+}
+
 export interface ChurchGroup {
   id: string;
   name: string;

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import type { ServiceQualificationVerification } from "@smart-church/contracts";
+import type { ServiceQualificationVerification, ServiceQualificationVerificationHistoryEntry } from "@smart-church/contracts";
 
 type Dependencies = {
   pool: Pool | null;
@@ -21,6 +21,9 @@ type VerificationRow = {
 const uuid = { type: "string", format: "uuid" } as const;
 const qualificationPath = "/api/events/volunteer-qualifications/:id";
 const verificationFields = "contact_id,verified_at,verification_reviewer,verification_issuer,verification_reference";
+const contactRoute = qualificationPath + "/volunteers/:contactId/verification";
+const contactParams = { type: "object", required: ["id", "contactId"], properties: { id: uuid, contactId: uuid } } as const;
+const historyPageSize = 25;
 
 function verificationOf(row: VerificationRow): ServiceQualificationVerification | null {
   if (!row.verified_at || !row.verification_reviewer || !row.verification_reference) return null;
@@ -71,10 +74,30 @@ export function registerServiceQualificationVerification(app: FastifyInstance, d
     return { verifications: Object.fromEntries(rows.map(row => [row.contact_id, verificationOf(row)])) };
   });
 
+  app.get<{ Params: Params; Querystring: { before?: string } }>(contactRoute + "/history", {
+    schema: { params: contactParams, querystring: { type: "object", additionalProperties: false, properties: { before: uuid } } },
+  }, async (request, reply) => {
+    const departmentId = await scope(request, reply);
+    if (!departmentId) return reply;
+    const { rows } = await pool!.query<ServiceQualificationVerificationHistoryEntry>(
+      `SELECT id,action,reviewer,issuer,reference,recorded_at AS "recordedAt"
+         FROM service_qualification_verification_history
+        WHERE department_id=$1 AND qualification_id=$2 AND contact_id=$3
+          AND ($4::uuid IS NULL OR (recorded_at,id)<(
+            SELECT recorded_at,id FROM service_qualification_verification_history
+             WHERE id=$4 AND department_id=$1 AND qualification_id=$2 AND contact_id=$3
+          ))
+        ORDER BY recorded_at DESC,id DESC LIMIT ${historyPageSize + 1}`,
+      [departmentId, request.params.id, request.params.contactId, request.query.before ?? null],
+    );
+    const entries = rows.slice(0, historyPageSize);
+    return { entries, nextCursor: rows.length > historyPageSize ? entries.at(-1)!.id : null };
+  });
+
   app.put<{ Params: Params; Body: { previousVerifiedAt: string | null; verification: Input | null } }>(
-    qualificationPath + "/volunteers/:contactId/verification",
+    contactRoute,
     { schema: {
-      params: { type: "object", required: ["id", "contactId"], properties: { id: uuid, contactId: uuid } },
+      params: contactParams,
       body: { type: "object", additionalProperties: false, required: ["previousVerifiedAt", "verification"], properties: {
         previousVerifiedAt: { anyOf: [{ type: "string", format: "date-time" }, { type: "null" }] },
         verification: { anyOf: [
@@ -131,12 +154,26 @@ export function registerServiceQualificationVerification(app: FastifyInstance, d
             return reply.code(409).send({ error: `The assignment for “${conflict}” requires verification. Reassign the role before clearing this credential.` });
           }
         }
+        if (!input && !current.verified_at) {
+          await client.query("COMMIT");
+          return { verification: null };
+        }
+        const reviewer = actor.displayName.trim().slice(0, 160) || "Smart-Church user";
+        const issuer = input?.issuer?.trim() || null;
         const { rows: [updated] } = await client.query<VerificationRow>(
           `UPDATE contact_service_qualifications
               SET verified_at=CASE WHEN $4::text IS NULL THEN NULL ELSE GREATEST(clock_timestamp(),verified_at + interval '1 millisecond') END,
                   verification_reference=$4,verification_issuer=$5,verified_by=$6,verification_reviewer=$7
             WHERE department_id=$1 AND qualification_id=$2 AND contact_id=$3 RETURNING ${verificationFields}`,
-          [...owner, reference, input?.issuer?.trim() || null, input ? actor.id : null, input ? actor.displayName.trim().slice(0, 160) || "Smart-Church user" : null],
+          [...owner, reference, issuer, input ? actor.id : null, input ? reviewer : null],
+        );
+        await client.query(
+          `INSERT INTO service_qualification_verification_history(department_id,qualification_id,contact_id,actor_user_id,reviewer,action,issuer,reference,recorded_at)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,GREATEST(clock_timestamp(),$9::timestamptz,(
+             SELECT recorded_at + interval '1 microsecond' FROM service_qualification_verification_history
+              WHERE department_id=$1 AND qualification_id=$2 AND contact_id=$3 ORDER BY recorded_at DESC,id DESC LIMIT 1
+           )))`,
+          [...owner, actor.id, reviewer, input ? current.verified_at ? "updated" : "verified" : "cleared", issuer, reference, updated.verified_at],
         );
         await client.query("COMMIT");
         return { verification: verificationOf(updated) };

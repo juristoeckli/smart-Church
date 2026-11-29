@@ -7,7 +7,7 @@ const snapshotTableNames = [
   "contacts", "service_events", "service_agenda_group_notes", "service_event_fact_definitions", "service_event_lifecycle_audit", "church_groups", "group_members", "church_teams", "team_members",
   "church_team_leaders", "bookable_resources", "resource_bookings", "group_meetings",
   "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "worship_songs",
-  "worship_song_arrangements", "service_plan_templates", "service_staffing_roles", "service_volunteer_qualifications", "contact_service_qualifications",
+  "worship_song_arrangements", "service_plan_templates", "service_staffing_roles", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history",
   "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "department_memberships", "user_phone_numbers", "user_relationships", "app_users", "check_in_event_pickups",
 ] as const;
 type SnapshotTable = typeof snapshotTableNames[number];
@@ -33,7 +33,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 52 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 53 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -77,6 +77,8 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   tables.event_registrations = (tables.event_registrations ?? []).map((row) => ({ ...row, cancellation_token_hash: row.cancellation_token_hash ?? null, additional_attendee: row.additional_attendee ?? false, party_id: row.party_id ?? null, answer_snapshot: row.answer_snapshot ?? [], promotion_email_opted_in_at: row.promotion_email_opted_in_at ?? null }));
   tables.resource_bookings = (tables.resource_bookings ?? []).map((row) => ({ ...row, is_intake_request: row.is_intake_request ?? false, subtitle: row.subtitle ?? "", description: row.description ?? "", beneficiary_contact_id: row.beneficiary_contact_id ?? null }));
   tables.bookable_resources = (tables.bookable_resources ?? []).map((row) => ({ ...row, intake_only: row.intake_only ?? false, calendar_required: row.calendar_required ?? false, manager_booking_only: row.manager_booking_only ?? false, visibility_group_id: row.visibility_group_id ?? null, responsible_user_id: row.responsible_user_id ?? null }));
+  if (snapshot.version >= 53 && !Array.isArray(snapshot.tables.service_qualification_verification_history)) return null;
+  if (snapshot.version < 53 && tables.service_qualification_verification_history?.length) return null;
   const qualificationDefinitions = tables.service_volunteer_qualifications ?? [];
   if (qualificationDefinitions.some(row => !row || (snapshot.version >= 52 && typeof row.requires_verification !== "boolean"))) return null;
   tables.service_volunteer_qualifications = qualificationDefinitions.map(row => ({ ...row, requires_verification: row.requires_verification ?? false }));
@@ -215,6 +217,7 @@ const exportQueries: Record<SnapshotTable, string> = {
   worship_song_arrangements: "SELECT arrangement.* FROM worship_song_arrangements arrangement JOIN worship_songs song ON song.id=arrangement.song_id WHERE song.department_id=$1 ORDER BY arrangement.id",
   service_plan_templates: "SELECT * FROM service_plan_templates WHERE department_id=$1 ORDER BY id",
   service_volunteer_qualifications: "SELECT * FROM service_volunteer_qualifications WHERE department_id=$1 ORDER BY id",
+  service_qualification_verification_history: "SELECT * FROM service_qualification_verification_history WHERE department_id=$1 ORDER BY contact_id,qualification_id,recorded_at,id",
   contact_service_qualifications: "SELECT department_id,contact_id,qualification_id,granted_by,granted_at,expires_on::text,verified_at,verified_by,verification_reviewer,verification_issuer,verification_reference FROM contact_service_qualifications WHERE department_id=$1 ORDER BY contact_id,qualification_id",
   department_memberships: "SELECT * FROM department_memberships WHERE department_id=$1 ORDER BY user_id",
   user_phone_numbers: "SELECT phone.* FROM user_phone_numbers phone JOIN department_memberships member ON member.user_id=phone.user_id WHERE member.department_id=$1 ORDER BY phone.user_id,phone.position",
@@ -227,6 +230,7 @@ const exportQueries: Record<SnapshotTable, string> = {
 const deleteQueries = [
   "DELETE FROM event_volunteer_absences WHERE department_id=$1",
   "DELETE FROM contact_service_qualifications WHERE department_id=$1",
+  "DELETE FROM service_qualification_verification_history WHERE department_id=$1",
   "DELETE FROM service_volunteer_qualifications WHERE department_id=$1",
   "DELETE FROM service_plan_templates WHERE department_id=$1",
   "DELETE FROM event_waitlist_promotion_emails WHERE department_id=$1",
@@ -297,7 +301,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 52, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 53, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -379,7 +383,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "43",
+    schemaVersion: "44",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -487,7 +491,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
            OR user_id=ANY($2::uuid[]) OR related_user_id=ANY($2::uuid[])`, [[...replicatedUserIds], orphanedSiteUsers]);
       await client.query("DELETE FROM user_phone_numbers WHERE user_id=ANY($1::uuid[])", [usersWithReplicatedPhones]);
 
-      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_event_fact_definitions", "service_staffing_roles", "service_events", "service_agenda_group_notes", "service_event_lifecycle_audit", "church_groups", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails"];
+      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history", "service_event_fact_definitions", "service_staffing_roles", "service_events", "service_agenda_group_notes", "service_event_lifecycle_audit", "church_groups", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails"];
       const upsertQueries: Partial<Record<SnapshotTable, string>> = {
         // Worship library rows are soft-deleted and referenced by the
         // ChurchTools/Elvanto integration module. Updating them in place keeps
@@ -531,7 +535,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
             if (row.verified_by != null) row.verified_by = userIdMap.get(String(row.verified_by)) ?? null;
           }
           if (table === "service_events" && row.cancelled_by != null) row.cancelled_by = userIdMap.get(String(row.cancelled_by)) ?? null;
-          if (table === "service_event_lifecycle_audit" && row.actor_user_id != null) row.actor_user_id = userIdMap.get(String(row.actor_user_id)) ?? null;
+          if ((table === "service_event_lifecycle_audit" || table === "service_qualification_verification_history") && row.actor_user_id != null) row.actor_user_id = userIdMap.get(String(row.actor_user_id)) ?? null;
           if (table === "church_groups") {
             row.status ??= "active";
             row.starts_on ??= null;
@@ -594,6 +598,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           if (table === "bookable_resources" && source.responsible_user_id != null) row.responsible_user_id = userIdMap.get(String(source.responsible_user_id)) ?? null;
           if (table === "check_in_sessions" && source.completed_by != null) row.completed_by = userIdMap.get(String(source.completed_by)) ?? null;
           if (table === "contact_service_qualifications" && source.verified_by != null) row.verified_by = userIdMap.get(String(source.verified_by)) ?? null;
+          if (table === "service_qualification_verification_history" && source.actor_user_id != null) row.actor_user_id = userIdMap.get(String(source.actor_user_id)) ?? null;
           if ("department_id" in row) row.department_id = departmentId;
           return canonical(row);
         }).sort();

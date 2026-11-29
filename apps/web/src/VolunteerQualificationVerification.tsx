@@ -1,9 +1,60 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { Contact, ServiceQualificationVerification } from "@smart-church/contracts";
+import type { Contact, ServiceQualificationVerification, ServiceQualificationVerificationHistoryEntry } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 
 type VerificationInput = Pick<ServiceQualificationVerification, "issuer" | "reference">;
 type VerificationLookup = Record<string, ServiceQualificationVerification>;
+
+type HistoryPage = { entries: ServiceQualificationVerificationHistoryEntry[]; nextCursor: string | null };
+const historyActions = { verified: "Verified", updated: "Updated", cleared: "Cleared" } as const;
+
+function VerificationHistory({ departmentId, endpoint }: { departmentId: string; endpoint: string }) {
+  const [open, setOpen] = useState(false);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [history, setHistory] = useState<HistoryPage>({ entries: [], nextCursor: null });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setError("");
+    setLoading(true);
+    const path = cursor ? endpoint + "?before=" + encodeURIComponent(cursor) : endpoint;
+    void fetch(path, { headers: { "x-department-id": departmentId }, signal: controller.signal })
+      .then(async (response) => {
+        const result = await response.json() as Partial<HistoryPage> & { error?: string };
+        if (!response.ok || !Array.isArray(result.entries)) throw new Error(result.error ?? "Could not load verification history.");
+        const entries = result.entries;
+        if (!controller.signal.aborted) setHistory((current) => ({
+          entries: cursor ? [...current.entries, ...entries] : entries, nextCursor: result.nextCursor ?? null,
+        }));
+      }).catch((error: Error) => { if (!controller.signal.aborted) setError(error.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [cursor, departmentId, endpoint, open]);
+
+  return <details onToggle={(event) => {
+    const expanded = event.currentTarget.open;
+    setOpen(expanded);
+    if (!expanded) { setCursor(null); setHistory({ entries: [], nextCursor: null }); }
+  }}>
+    <summary>Verification history</summary>
+    {open && <>
+      {loading && <p role="status">Loading verification history…</p>}
+      {error && <p role="alert">{error}</p>}
+      {!loading && !error && history.entries.length === 0 && <p>No verification activity yet.</p>}
+      {history.entries.length > 0 && <ol>
+        {history.entries.map((entry) => <li key={entry.id}>
+          <strong>{historyActions[entry.action]}</strong> · {entry.reviewer} · {formatUserDate(entry.recordedAt, true)}
+          {entry.reference && <p>{entry.issuer ? entry.issuer + " · " : ""}{entry.reference}</p>}
+        </li>)}
+      </ol>}
+      {history.nextCursor && <button className="button button-secondary" type="button" disabled={loading || !!error}
+        onClick={() => setCursor(history.nextCursor)}>Show earlier reviews</button>}
+    </>}
+  </details>;
+}
 
 export function VolunteerQualificationVerification({ departmentId, csrfToken, qualificationId, active, contacts, contactIds, onChanged }: {
   departmentId: string;
@@ -96,6 +147,8 @@ export function VolunteerQualificationVerification({ departmentId, csrfToken, qu
               <button className="button button-primary" type="submit" disabled={saving}>{verification ? "Update verification" : "Verify qualification"}</button>
             </div>
           </form>}
+          <VerificationHistory key={contactId + ":" + (verification?.verifiedAt ?? "")} departmentId={departmentId}
+            endpoint={`${base}/volunteers/${contactId}/verification/history`} />
         </>}
         {message && <p role="status">{message}</p>}
         {saveError && <div role="alert"><p>{saveError}</p><button className="button button-secondary" type="button" onClick={() => {
