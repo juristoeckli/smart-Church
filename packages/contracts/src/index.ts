@@ -42,6 +42,7 @@ export interface ServicePosition {
   swapAllowed?: boolean;
   category?: string;
   contactId?: string;
+  staffingRoleId?: string;
   qualificationIds?: string[];
   responseStatus?: "pending" | "accepted" | "declined";
   canRespond?: boolean;
@@ -171,7 +172,7 @@ export interface ServicePlanTemplate {
   id: string;
   name: string;
   description?: string;
-  positions: Array<Pick<ServicePosition, "name" | "category" | "qualificationIds" | "swapAllowed">>;
+  positions: Array<Pick<ServicePosition, "name" | "category" | "qualificationIds" | "swapAllowed" | "staffingRoleId">>;
   items: ServicePlanItem[];
   active: boolean;
 }

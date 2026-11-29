@@ -20,6 +20,7 @@ import { registerAppointmentTemplates } from "./appointment-templates.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
+import { serviceStaffingRolesBelongToDepartment } from "../../event-staffing-roles.js";
 import type { ServicePlanItem, ServicePlanTemplate } from "@smart-church/contracts";
 import { validServicePlanTiming } from "@smart-church/contracts";
 import { registerCalendarReplication } from "./replication.js";
@@ -99,6 +100,7 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
     return typeof position.name === "string" && Boolean(position.name.trim()) && position.name.length <= 80
       && (position.category === undefined || (typeof position.category === "string" && position.category.length <= 80))
       && (position.swapAllowed === undefined || typeof position.swapAllowed === "boolean")
+      && (position.staffingRoleId === undefined || (typeof position.staffingRoleId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(position.staffingRoleId)))
       && (position.qualificationIds === undefined || (Array.isArray(position.qualificationIds) && position.qualificationIds.length <= 20
         && position.qualificationIds.every((value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))));
   };
@@ -132,8 +134,12 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
     name: item.name.trim(),
     ...(item.category?.trim() ? { category: item.category.trim() } : {}),
     ...(item.swapAllowed === false ? { swapAllowed: false } : {}),
+    ...(item.staffingRoleId ? { staffingRoleId: item.staffingRoleId.toLowerCase() } : {}),
     ...(item.qualificationIds?.length ? { qualificationIds: [...new Set(item.qualificationIds.map((id) => id.toLowerCase()))] } : {}),
   }));
+  if (!await serviceStaffingRolesBelongToDepartment(client, departmentId, positions)) {
+    return { status: 409, error: "The selected template contains a staffing role outside this location." } as const;
+  }
   const qualificationIds = [...new Set(positions.flatMap((position) => position.qualificationIds ?? []))];
   if (qualificationIds.length) {
     const available = await client.query(

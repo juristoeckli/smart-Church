@@ -10,6 +10,7 @@ import { registerLiveRunSheetRoutes } from "./event-live-run-sheet.js";
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
 import { normalizedWorshipLabels, validWorshipArrangementSource, worshipCcliSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
+import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
 import { registerRegistrationReceiptRoutes } from "./event-registration-notices.js";
 import { completedCheckInError, writeCoreEventAttendance } from "./event-attendance.js";
@@ -655,7 +656,7 @@ const serviceEventProperties = {
   description: { type: "string", maxLength: 2000 },
   room: { type: "string", maxLength: 160 },
   assetIds: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", format: "uuid" } },
-  positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, contactId: { type: "string", format: "uuid" }, swapAllowed: { type: "boolean" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } },
+  positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, contactId: { type: "string", format: "uuid" }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } },
   timePlan: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: { agendaItemId: { type: "string", format: "uuid" }, section: { type: "string", maxLength: 80 }, title: { type: "string", minLength: 1, maxLength: 160 }, startTime: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }, durationMinutes: { type: "integer", minimum: 1, maximum: 1440 }, notes: { type: "string", maxLength: 500 }, songId: { type: "string", format: "uuid" }, arrangementId: { type: "string", format: "uuid" }, position: { type: "string", maxLength: 80 },
     responsiblePositions: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 80 } },
     responsibleContactIds: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", format: "uuid" } },
@@ -670,7 +671,7 @@ const serviceEventProperties = {
 
 const songArrangementSchema = { type: "object", additionalProperties: false, required: ["name"], properties: { id: { type: "string", format: "uuid" }, name: { type: "string", minLength: 1, maxLength: 160 }, key: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, source: { type: "string", maxLength: 160 }, chartUrl: { type: "string", maxLength: 2048 }, audioUrl: { type: "string", maxLength: 2048 }, active: { type: "boolean" } } };
 const worshipSongBodySchema = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string", minLength: 1, maxLength: 200 }, authors: { type: "string", maxLength: 500 }, defaultKey: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, ccliNumber: worshipCcliSchema, categories: worshipLabelsSchema, tags: worshipLabelsSchema, notes: { type: "string", maxLength: 2000 }, active: { type: "boolean" }, arrangements: { type: "array", maxItems: 40, items: songArrangementSchema } } };
-const servicePlanTemplateBodySchema = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 160 }, description: { type: "string", maxLength: 1000 }, active: { type: "boolean" }, positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, swapAllowed: { type: "boolean" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } }, items: { type: "array", maxItems: 100, items: serviceEventProperties.timePlan.items } } };
+const servicePlanTemplateBodySchema = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 160 }, description: { type: "string", maxLength: 1000 }, active: { type: "boolean" }, positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } }, items: { type: "array", maxItems: 100, items: serviceEventProperties.timePlan.items } } };
 const serviceEventBodySchema = {
   type: "object",
   additionalProperties: false,
@@ -822,10 +823,19 @@ async function validateServicePlanReferences(departmentId: string, items: NonNul
   return null;
 }
 
-async function validatePositionQualifications(departmentId: string, positions: NonNullable<CreateServiceEvent["positions"]>, client?: PoolClient) {
+function positionsForStorage<T extends { staffingRoleId?: string }>(positions: readonly T[] = []) {
+  return positions.map((position) => position.staffingRoleId
+    ? { ...position, staffingRoleId: position.staffingRoleId.toLowerCase() }
+    : position);
+}
+
+async function validatePositionRequirements(departmentId: string, positions: NonNullable<CreateServiceEvent["positions"]>, client?: PoolClient) {
+  const query: Pick<PoolClient, "query"> = client ?? pool!;
+  if (!await serviceStaffingRolesBelongToDepartment(query, departmentId, positions)) {
+    return "One or more selected staffing roles do not belong to this location.";
+  }
   const qualificationIds = [...new Set(positions.flatMap((position) => position.qualificationIds ?? []))];
   if (!qualificationIds.length) return null;
-  const query: Pick<PoolClient, "query"> = client ?? pool!;
   const activeQualifications = await query.query("SELECT id FROM service_volunteer_qualifications WHERE department_id=$1 AND active=true AND id=ANY($2::uuid[]) FOR SHARE", [departmentId, qualificationIds]);
   if (activeQualifications.rowCount !== qualificationIds.length) return "One or more selected volunteer qualifications are unavailable at this location.";
   for (const position of positions) {
@@ -881,7 +891,7 @@ async function validateServiceAssignments(departmentId: string, event: CreateSer
     const people = await pool!.query("SELECT id FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, contacts]);
     if (people.rowCount !== contacts.length) return "One or more assigned people do not belong to this site.";
   }
-  const qualificationError = await validatePositionQualifications(departmentId, event.positions ?? [], client);
+  const qualificationError = await validatePositionRequirements(departmentId, event.positions ?? [], client);
   if (qualificationError) return qualificationError;
   return validateServicePlanReferences(departmentId, event.timePlan ?? [], client);
 }
@@ -1003,7 +1013,7 @@ function reusableServicePlan(items: NonNullable<CreateServiceEvent["timePlan"]>)
 async function persistServicePlanTemplate(departmentId: string, id: string, input: ServicePlanTemplateInput) {
   const inputError = validateServicePlanTemplateInput(input);
   if (inputError) return { error: inputError };
-  const qualificationError = await validatePositionQualifications(departmentId, input.positions ?? []);
+  const qualificationError = await validatePositionRequirements(departmentId, input.positions ?? []);
   if (qualificationError) return { error: qualificationError };
   const items = reusableServicePlan(input.items ?? []);
   const validationError = await validateServicePlanReferences(departmentId, items);
@@ -1011,14 +1021,14 @@ async function persistServicePlanTemplate(departmentId: string, id: string, inpu
   if (id) {
     const result = await pool!.query(
       "UPDATE service_plan_templates SET name=$3,description=$4,positions=$5::jsonb,items=$6::jsonb,active=true,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id",
-      [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(input.positions ?? []), JSON.stringify(items)],
+      [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(positionsForStorage(input.positions)), JSON.stringify(items)],
     );
     return result.rowCount ? { id } : null;
   }
   id = randomUUID();
   await pool!.query(
     "INSERT INTO service_plan_templates (id,department_id,name,description,positions,items) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb)",
-    [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(input.positions ?? []), JSON.stringify(items)],
+    [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(positionsForStorage(input.positions)), JSON.stringify(items)],
   );
   return { id };
 }
@@ -3040,7 +3050,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
                    CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                    location, description, room, asset_ids, positions, time_plan, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id,
                    registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, 0::int AS registration_count`,
-        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false],
+        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false],
       );
       rows.push(result.rows[0]);
       await syncEventPositionResponses(client, result.rows[0].id, event.positions);
@@ -3110,7 +3120,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
                 location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
                  registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
+    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
   );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
     await syncEventPositionResponses(client, request.params.id, event.positions, previousPositionsResult.rows[0].positions);
@@ -3189,7 +3199,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id/s
        location,description,room,asset_ids,positions,time_plan,agenda_locked,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
        registration_enabled,registration_capacity,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
+    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
   );
     const previousPositionsByEvent = new Map(previousSeries.rows.map((row) => [row.id, row.positions]));
     for (const row of result.rows) await syncEventPositionResponses(client, row.id, event.positions, previousPositionsByEvent.get(row.id));
@@ -3497,7 +3507,7 @@ app.post<{ Params: { id: string }; Body: { contactId: string | null; assignments
     }
     const nextEvent = { ...event, positions: nextPositions };
     const assignmentError = revised.length
-      ? contactId ? await validatePositionQualifications(departmentId, indices.map(index => nextPositions[index]), client) : null
+      ? contactId ? await validatePositionRequirements(departmentId, indices.map(index => nextPositions[index]), client) : null
       : await validateServiceAssignments(departmentId, { ...nextEvent, assetIds: [] }, request, client);
     if (assignmentError) { await client.query("ROLLBACK"); return reply.code(400).send({ error: assignmentError }); }
     const updated = await client.query<ServiceEventRow>(
@@ -3697,9 +3707,9 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
       source.positions[row.from_position_index] = { ...fromRole, contactId: row.target_contact_id };
       target.positions[row.to_position_index] = { ...toRole, contactId: row.requester_contact_id };
       for (const event of acrossEvents ? [source, target] : [source]) {
-        const qualificationError = await validatePositionQualifications(selectedDepartmentId, event.positions, client);
+        const qualificationError = await validatePositionRequirements(selectedDepartmentId, event.positions, client);
         if (qualificationError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The swap cannot be completed: ${qualificationError}` }); }
-        await client.query("UPDATE service_events SET positions=$2::jsonb,updated_at=now() WHERE id=$1", [event.id, JSON.stringify(event.positions)]);
+        await client.query("UPDATE service_events SET positions=$2::jsonb,updated_at=now() WHERE id=$1", [event.id, JSON.stringify(positionsForStorage(event.positions))]);
       }
       for (const [eventId, positionIndex, newContactId] of [
         [source.id, row.from_position_index, row.target_contact_id],
@@ -4037,6 +4047,10 @@ registerLiveRunSheetRoutes(app, { pool: pool ?? null, available: () => databaseR
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerEventVolunteerAbsenceRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerEventStaffingRoleRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 

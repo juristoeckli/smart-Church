@@ -32,6 +32,9 @@ export const eventChatSchemaSql = `
       JOIN service_events event ON event.id=link.event_id AND event.department_id=link.department_id
       CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
         WITH ORDINALITY AS slot(position,ordinal)
+      LEFT JOIN service_staffing_roles staffing_role ON staffing_role.department_id=event.department_id
+        AND staffing_role.id=CASE WHEN slot.position->>'staffingRoleId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          THEN (slot.position->>'staffingRoleId')::uuid END
       JOIN contacts person ON person.id::text=lower(slot.position->>'contactId')
         AND person.department_id=event.department_id AND person.archived_at IS NULL
       JOIN department_memberships membership ON membership.department_id=event.department_id AND membership.contact_id=person.id
@@ -39,6 +42,7 @@ export const eventChatSchemaSql = `
       LEFT JOIN event_position_responses response ON response.event_id=event.id
         AND response.position_index=slot.ordinal-1 AND response.contact_id=person.id
       WHERE link.active AND event.cancelled_at IS NULL AND event.source_system IS NULL
+        AND (NOT (slot.position ? 'staffingRoleId') OR staffing_role.event_chat_allowed)
         AND COALESCE(response.status,slot.position->>'sourceResponseStatus','pending')<>'declined';
   CREATE OR REPLACE VIEW module_chat_effective_members AS
     SELECT member.conversation_id,member.department_id,member.user_id,member.member_role
