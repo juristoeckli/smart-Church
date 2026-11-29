@@ -1,4 +1,4 @@
-import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
+import type { ServicePlanItem, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
 import { printHtml } from "./service-exports";
 
 interface ServicePlanPrintOptions {
@@ -17,14 +17,19 @@ export function servicePlanSectionHeading(plan: ServicePlanItem[], index: number
   return section !== previous ? section ?? "Unsectioned items" : undefined;
 }
 
+export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipSongArrangement): string {
+  const key = arrangement?.key || song.defaultKey;
+  const bpm = arrangement?.bpm ?? song.bpm;
+  const meter = arrangement?.timeSignature || song.timeSignature;
+  return [song.title, arrangement?.name, key && `Key: ${key}`, bpm && `${bpm} BPM`, meter].filter(Boolean).join(" · ");
+}
 export function servicePlanPrintHtml({ title, plan, songs, context, cancelled, responsible, assigneesForRole }: ServicePlanPrintOptions): string {
   const rows = plan.map((item, index) => {
     const section = servicePlanSectionHeading(plan, index);
     const group = section ? `${index === 0 ? "" : "</tbody><tbody>"}<tr><th scope="rowgroup" colspan="6">${printHtml(section)}</th></tr>` : "";
     const song = songs.find((candidate) => candidate.id === item.songId);
     const arrangement = song?.arrangements.find((candidate) => candidate.id === item.arrangementId);
-    const key = arrangement?.key || song?.defaultKey;
-    const songDetails = [song?.title, arrangement?.name, key && `Key: ${key}`, song?.bpm && `${song.bpm} BPM`, song?.timeSignature, song?.authors].filter(Boolean).join(" · ");
+    const songDetails = song ? [servicePlanSongDetails(song, arrangement), song.authors].filter(Boolean).join(" · ") : "";
     const assignedNames = item.position ? assigneesForRole?.(item.position) ?? [] : [];
     return `${group}<tr><td>${index + 1}</td><td>${printHtml(item.startTime ?? "")}</td>
       <td>${printHtml(item.durationMinutes ?? "")}</td><td><strong>${printHtml(item.title)}</strong>${item.notes ? `<div class="notes">${printHtml(item.notes)}</div>` : ""}</td>
