@@ -104,6 +104,10 @@
 .event-workload summary span { display: inline-block; margin-inline-start: 12px; color: var(--muted); }
 .event-workload li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
 
+.event-tag-filter summary{cursor:pointer}
+.event-tag-filter fieldset{display:grid;gap:4px;max-height:180px;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:6px}
+.event-tag-filter fieldset label{display:flex;align-items:center;gap:6px;margin:0}
+.event-tag-filter input[type=checkbox]{margin:0}
 .worship-files{margin-top:4px}
 .worship-files summary{cursor:pointer}
 .worship-files .stack{padding:8px 0}

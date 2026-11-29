@@ -16,7 +16,7 @@ import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEdit
 import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { EventAgendaGroupNotes } from "./EventAgendaGroupNotes";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
-import { EventCalendarFilter, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
+import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
 import { ServiceStaffEmail } from "./ServiceStaffEmail";
 import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
@@ -661,6 +661,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   useEffect(() => { setAttendanceFrom(""); setAttendanceTo(""); }, [departmentId]);
   const [roleCategoryFilter, setRoleCategoryFilter] = useState("");
   const [calendarFilter, setCalendarFilter] = useState("");
+  const [appointmentTags, setAppointmentTags] = useState(() => new Set<string>());
   const { index: calendarIndex, failed: calendarIndexFailed } = useEventCalendarIndex(departmentId, Boolean(onOpenCalendarAppointment));
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
   const [responsibleFilter, setResponsibleFilter] = useState("");
@@ -831,10 +832,11 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       const matchesFilter = scheduleView === "attendance" || filter === "all" || (filter === "upcoming" ? event.eventDate >= today : event.eventDate < today);
       const matchesQuery = !normalizedQuery || [event.title, event.location, eventKindLabel(event.kind), event.description]
         .some((value) => value?.toLocaleLowerCase().includes(normalizedQuery));
-      return matchesFilter && matchesQuery && eventMatchesCalendar(calendarIndex, calendarFilter, event.id);
+      return matchesFilter && matchesQuery && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)
+        && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [events, filter, query, scheduleView, today, calendarIndex, calendarFilter]);
+  }, [events, filter, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
   const roleCategoryOptions = useMemo(() => [...new Set(events.flatMap((event) => (event.positions ?? []).map((position) => position.category?.trim()).filter((category): category is string => Boolean(category))))].sort((a, b) => a.localeCompare(b)), [events]);
   const hasUncategorizedRoles = useMemo(() => events.some((event) => (event.positions ?? []).some((position) => !position.category?.trim())), [events]);
   const roleCategoryMatches = (position: ServicePosition) => roleCategoryFilter === ""
@@ -1495,6 +1497,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         <div className="directory-toolbar event-toolbar">
           <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{canManage && (scheduleView === "list" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => setRoleCategoryFilter(event.target.value)}><option value="">All role categories</option>{roleCategoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
           <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
+          <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} />
           {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
           {scheduleView !== "attendance" && <div className="filter-tabs" role="tablist" aria-label={translate("events.filterSchedule")}>
             <button className={filter === "upcoming" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "upcoming"} onClick={() => setFilter("upcoming")}>{translate("events.upcomingTab")} <span>{upcomingEvents.length}</span></button>

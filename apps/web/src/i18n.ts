@@ -1,6 +1,7 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.appointmentTagFilter": "Appointment tags", "events.usageAppointmentTags": "Usage appointment tags", "events.clearAppointmentTags": "Clear tags",
   "events.arrangementDuration": "Duration (m:ss)", "events.arrangementDurationValue": "Duration {duration}", "events.arrangementDurationInvalid": "Enter an arrangement duration from 0:01 to 1440:00 in minutes and seconds.", "events.useArrangementDuration": "Use arrangement length {duration} ({minutes} min in the plan)",
   "events.songCopyright": "Copyright",
   "events.eventCalendarFilter": "Calendar", "events.songUsageCalendar": "Usage calendar", "events.calendarFilterAll": "All calendars", "events.calendarFilterUnlinked": "No visible linked calendar", "events.calendarFilterUnavailable": "Calendar filters are unavailable.",
@@ -36,6 +37,7 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.appointmentTagFilter": "Termin-Tags", "events.usageAppointmentTags": "Termin-Tags der Liedverwendung", "events.clearAppointmentTags": "Tags zurücksetzen",
   "events.arrangementDuration": "Dauer (m:ss)", "events.arrangementDurationValue": "Dauer {duration}", "events.arrangementDurationInvalid": "Gib eine Arrangementdauer von 0:01 bis 1440:00 in Minuten und Sekunden ein.", "events.useArrangementDuration": "Arrangementdauer {duration} übernehmen ({minutes} Min. im Ablauf)",
   "events.songCopyright": "Urheberrecht",
   "events.eventCalendarFilter": "Kalender", "events.songUsageCalendar": "Kalender für Liedverwendung", "events.calendarFilterAll": "Alle Kalender", "events.calendarFilterUnlinked": "Kein sichtbarer verknüpfter Kalender", "events.calendarFilterUnavailable": "Kalenderfilter sind nicht verfügbar.",
@@ -71,6 +73,7 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.appointmentTagFilter": "Tags de rendez-vous", "events.usageAppointmentTags": "Tags des rendez-vous d’utilisation", "events.clearAppointmentTags": "Effacer les tags",
   "events.arrangementDuration": "Durée (m:ss)", "events.arrangementDurationValue": "Durée {duration}", "events.arrangementDurationInvalid": "Saisissez une durée d’arrangement entre 0:01 et 1440:00 en minutes et secondes.", "events.useArrangementDuration": "Utiliser la durée de l’arrangement {duration} ({minutes} min dans le programme)",
   "events.songCopyright": "Droits d’auteur",
   "events.eventCalendarFilter": "Calendrier", "events.songUsageCalendar": "Calendrier d’utilisation", "events.calendarFilterAll": "Tous les calendriers", "events.calendarFilterUnlinked": "Aucun calendrier lié visible", "events.calendarFilterUnavailable": "Les filtres de calendrier sont indisponibles.",
@@ -106,6 +109,7 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.appointmentTagFilter": "Tag degli appuntamenti", "events.usageAppointmentTags": "Tag degli appuntamenti di utilizzo", "events.clearAppointmentTags": "Cancella tag",
   "events.arrangementDuration": "Durata (m:ss)", "events.arrangementDurationValue": "Durata {duration}", "events.arrangementDurationInvalid": "Inserisci una durata da 0:01 a 1440:00 in minuti e secondi.", "events.useArrangementDuration": "Usa la durata dell’arrangiamento {duration} ({minutes} min nella scaletta)",
   "events.songCopyright": "Diritto d’autore",
   "events.eventCalendarFilter": "Calendario", "events.songUsageCalendar": "Calendario di utilizzo", "events.calendarFilterAll": "Tutti i calendari", "events.calendarFilterUnlinked": "Nessun calendario collegato visibile", "events.calendarFilterUnavailable": "I filtri del calendario non sono disponibili.",

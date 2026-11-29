@@ -5,7 +5,7 @@ import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEdit
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { WorshipFiles } from "./WorshipFiles";
 import { formatArrangementDuration, parseArrangementDuration, UseArrangementDuration } from "./WorshipArrangementDuration";
-import { EventCalendarFilter, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
+import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { effectiveServicePlanRoles, servicePlanContactNames } from "./service-plan-responsibility-ui";
 import { getActiveLanguage, translate } from "./i18n";
@@ -100,6 +100,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
   const [usageFrom, setUsageFrom] = useState("");
   const [usageTo, setUsageTo] = useState("");
   const [usageCalendar, setUsageCalendar] = useState("");
+  const [usageAppointmentTags, setUsageAppointmentTags] = useState(() => new Set<string>());
   const [usageFilter, setUsageFilter] = useState("all");
   const [usageOrder, setUsageOrder] = useState("name");
   const [expandedUsage, setExpandedUsage] = useState<string>();
@@ -108,9 +109,11 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
   const usage = useMemo(() => {
     if (!usageEvents || usageRangeInvalid) return undefined;
     const period = customUsage ? { from: usageFrom, to: usageTo } : usagePeriod === "all" ? null : Number(usagePeriod);
-    const events = usageCalendar ? usageEvents.filter(event => eventMatchesCalendar(calendarIndex, usageCalendar, event.id)) : usageEvents;
+    const events = usageCalendar || usageAppointmentTags.size ? usageEvents.filter(event =>
+      eventMatchesCalendar(calendarIndex, usageCalendar, event.id)
+      && eventMatchesAppointmentTags(calendarIndex, usageCalendar, usageAppointmentTags, event.id)) : usageEvents;
     return buildWorshipSongUsage(events, today, period);
-  }, [usageEvents, today, usagePeriod, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar]);
+  }, [usageEvents, today, usagePeriod, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -148,7 +151,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
       setTab("songs");
       setSearch(song.title);
       setCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
-      setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false);
+      setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
       setSongStatus(song.active ? "active" : "archived");
       setLinkedSongId(song.id);
     }
@@ -161,7 +164,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     setTab("songs");
     setSearch(directorySearch.query);
     setCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
-    setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false);
+    setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
     setSongStatus("active");
     setLinkedSongId("");
     setSongDraft(null);
@@ -387,6 +390,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
         </div>}
         {!songDraft && usageEvents && <div className="form-row">
           <EventCalendarFilter index={calendarIndex} value={usageCalendar} onChange={setUsageCalendar} songUsage />
+          <AppointmentTagFilter index={calendarIndex} calendar={usageCalendar} value={usageAppointmentTags} onChange={setUsageAppointmentTags} songUsage />
           <label>{translate("events.songUsagePeriod")}<select value={usagePeriod} onChange={event => setUsagePeriod(event.target.value)}>
             <option value="all">{translate("events.songUsageAllPast")}</option><option value="90">{translate("events.songUsage90")}</option>
             <option value="365">{translate("events.songUsage365")}</option>

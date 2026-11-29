@@ -5,6 +5,7 @@ type ServiceEventCalendarLink = {
   eventId: string;
   calendarId: string;
   calendarName: string;
+  tags: unknown;
   appointmentId: string;
   title: string;
   originalStartAt: string;
@@ -32,6 +33,8 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
          AND ($2::uuid IS NULL OR exception.overrides->>'linkedEventId'=$2::uuid::text)
     )
     SELECT event.id AS "eventId",calendar.id AS "calendarId",calendar.name AS "calendarName",
+           CASE WHEN jsonb_typeof(exception.overrides->'tags')='array'
+                THEN exception.overrides->'tags' ELSE to_jsonb(appointment.tags) END AS tags,
            appointment.id AS "appointmentId",COALESCE(exception.overrides->>'title',appointment.title) AS title,
            to_char(candidate.occurrence_start,'YYYY-MM-DD"T"HH24:MI:SS') AS "originalStartAt",
            to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,appointment.recurrence,
@@ -57,16 +60,25 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
 
 export function buildServiceEventCalendarIndex(occurrences: readonly ServiceEventCalendarLink[]) {
   const calendarNames = new Map<string, string>();
-  const calendarsByEvent = new Map<string, Set<string>>();
-  for (const { eventId, calendarId, calendarName } of occurrences) {
+  const links = new Map<string, { eventId: string; calendarId: string; tags: Map<string, string> }>();
+  for (const { eventId, calendarId, calendarName, tags } of occurrences) {
     calendarNames.set(calendarId, calendarName);
-    const calendarIds = calendarsByEvent.get(eventId) ?? new Set<string>();
-    calendarIds.add(calendarId);
-    calendarsByEvent.set(eventId, calendarIds);
+    const key = eventId + ":" + calendarId;
+    const link = links.get(key) ?? { eventId, calendarId, tags: new Map<string, string>() };
+    if (Array.isArray(tags)) {
+      for (const tag of tags) {
+        if (typeof tag !== "string") continue;
+        const label = tag.trim();
+        const tagKey = label.toLowerCase();
+        if (label && !link.tags.has(tagKey)) link.tags.set(tagKey, label);
+      }
+    }
+    links.set(key, link);
   }
   return {
     calendars: Array.from(calendarNames, ([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-    links: Array.from(calendarsByEvent, ([eventId, calendarIds]) =>
-      Array.from(calendarIds, calendarId => ({ eventId, calendarId }))).flat(),
+    links: Array.from(links.values(), ({ eventId, calendarId, tags }) => ({
+      eventId, calendarId, tags: [...tags.values()].sort((a, b) => a.localeCompare(b)),
+    })),
   };
 }
