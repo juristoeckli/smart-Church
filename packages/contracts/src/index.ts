@@ -194,6 +194,13 @@ export function timedRunSheet(event: Pick<ServiceEvent, "timePlan" | "startTime"
   });
 }
 
+export interface WorshipSongSource {
+  id: string;
+  name: string;
+  shortCode: string | null;
+  sortOrder: number;
+}
+
 export interface WorshipSongArrangement {
   id: string;
   name: string;
@@ -202,6 +209,7 @@ export interface WorshipSongArrangement {
   timeSignature?: string | null;
   durationSeconds?: number | null;
   source?: string;
+  managedSource?: WorshipSongSource;
   chartUrl?: string;
   audioUrl?: string;
   active: boolean;

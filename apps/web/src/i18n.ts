@@ -1,6 +1,16 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.songSourceSettings": "Manage song sources",
+  "events.songSourceAdd": "New source",
+  "events.songSourceName": "Source name",
+  "events.songSourceShortCode": "Short code",
+  "events.songSourceSortOrder": "Sort order",
+  "events.songSourceSave": "Save source",
+  "events.songSourceDelete": "Delete source",
+  "events.songSourceRequestFailed": "Could not load or save song sources.",
+  "events.songManagedSource": "Managed source",
+  "events.songSourceNone": "No managed source",
   "events.songCategoryActive": "Enforce song category permissions",
   "events.songCategoryConfirmDisable": "Disabling these permissions makes categorized songs visible to all location members. Continue?",
   "events.songAccessCategories": "Access categories",
@@ -66,6 +76,16 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.songSourceSettings": "Liedquellen verwalten",
+  "events.songSourceAdd": "Neue Quelle",
+  "events.songSourceName": "Quellenname",
+  "events.songSourceShortCode": "Kürzel",
+  "events.songSourceSortOrder": "Sortierung",
+  "events.songSourceSave": "Quelle speichern",
+  "events.songSourceDelete": "Quelle löschen",
+  "events.songSourceRequestFailed": "Liedquellen konnten nicht geladen oder gespeichert werden.",
+  "events.songManagedSource": "Verwaltete Quelle",
+  "events.songSourceNone": "Keine verwaltete Quelle",
   "events.songCategoryActive": "Liedkategorie-Berechtigungen anwenden",
   "events.songCategoryConfirmDisable": "Ohne diese Berechtigungen können alle Standortmitglieder kategorisierte Lieder sehen. Fortfahren?",
   "events.songAccessCategories": "Zugriffskategorien",
@@ -131,6 +151,16 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.songSourceSettings": "Gérer les sources de chants",
+  "events.songSourceAdd": "Nouvelle source",
+  "events.songSourceName": "Nom de la source",
+  "events.songSourceShortCode": "Code court",
+  "events.songSourceSortOrder": "Ordre de tri",
+  "events.songSourceSave": "Enregistrer la source",
+  "events.songSourceDelete": "Supprimer la source",
+  "events.songSourceRequestFailed": "Impossible de charger ou d’enregistrer les sources des chants.",
+  "events.songManagedSource": "Source gérée",
+  "events.songSourceNone": "Aucune source gérée",
   "events.songCategoryActive": "Appliquer les autorisations des catégories de chants",
   "events.songCategoryConfirmDisable": "Tous les membres du site pourront voir les chants catégorisés si vous désactivez ces autorisations. Continuer ?",
   "events.songAccessCategories": "Catégories d’accès",
@@ -196,6 +226,16 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.songSourceSettings": "Gestisci le fonti dei canti",
+  "events.songSourceAdd": "Nuova fonte",
+  "events.songSourceName": "Nome della fonte",
+  "events.songSourceShortCode": "Codice breve",
+  "events.songSourceSortOrder": "Ordinamento",
+  "events.songSourceSave": "Salva fonte",
+  "events.songSourceDelete": "Elimina fonte",
+  "events.songSourceRequestFailed": "Impossibile caricare o salvare le fonti dei canti.",
+  "events.songManagedSource": "Fonte gestita",
+  "events.songSourceNone": "Nessuna fonte gestita",
   "events.songCategoryActive": "Applica i permessi delle categorie dei canti",
   "events.songCategoryConfirmDisable": "Disattivando questi permessi, tutti i membri della sede potranno vedere i canti categorizzati. Continuare?",
   "events.songAccessCategories": "Categorie di accesso",

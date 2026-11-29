@@ -20,6 +20,7 @@ import { registerWorshipCatalogFileRoutes } from "./worship-catalog-files.js";
 import { registerWorshipCommentRoutes } from "./worship-song-comments.js";
 import { listWorshipSongs, registerWorshipSongCatalogRoutes } from "./worship-song-catalog.js";
 import { registerWorshipSongCategoryRoutes } from "./worship-song-category-routes.js";
+import { registerWorshipSongSourceRoutes, setWorshipArrangementManagedSource } from "./worship-song-sources.js";
 import { lockWorshipSongCategorySettings, lockWorshipSongForCategoryEdit, setWorshipSongCategories, worshipSongCategoryAccessSql } from "./worship-song-category-access.js";
 import { prepareWorshipAgendaWrite, readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "./worship-agenda-song-access.js";
 import { normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
@@ -693,7 +694,7 @@ const serviceEventProperties = {
   recurrence: { type: "object", additionalProperties: false, required: ["interval", "endDate"], properties: { interval: { type: "string", enum: ["weekly", "biweekly", "monthly"] }, endDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } } },
 };
 
-const songArrangementSchema = { type: "object", additionalProperties: false, required: ["name"], properties: { id: { type: "string", format: "uuid" }, name: { type: "string", minLength: 1, maxLength: 160 }, key: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, durationSeconds: worshipDurationSchema, source: { type: "string", maxLength: 160 }, chartUrl: { type: "string", maxLength: 2048 }, audioUrl: { type: "string", maxLength: 2048 }, isDefault: { type: "boolean" }, active: { type: "boolean" } } };
+const songArrangementSchema = { type: "object", additionalProperties: false, required: ["name"], properties: { id: { type: "string", format: "uuid" }, name: { type: "string", minLength: 1, maxLength: 160 }, key: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, durationSeconds: worshipDurationSchema, source: { type: "string", maxLength: 160 }, managedSourceId: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] }, chartUrl: { type: "string", maxLength: 2048 }, audioUrl: { type: "string", maxLength: 2048 }, isDefault: { type: "boolean" }, active: { type: "boolean" } } };
 const worshipSongBodySchema = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string", minLength: 1, maxLength: 200 }, authors: { type: "string", maxLength: 500 }, copyright: { type: "string", maxLength: 500 }, practiceRequested: { type: "boolean" }, defaultKey: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, ccliNumber: worshipCcliSchema, categories: worshipLabelsSchema, categoryIds: { type: "array", maxItems: 30, items: { type: "string", format: "uuid" } }, tags: worshipLabelsSchema, notes: { type: "string", maxLength: 2000 }, active: { type: "boolean" }, arrangements: { type: "array", maxItems: 40, items: songArrangementSchema } } };
 const servicePlanTemplateBodySchema = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 160 }, description: { type: "string", maxLength: 1000 }, calendarId: { type: ["string", "null"], format: "uuid" }, sermonSeries: { type: "string", maxLength: 160 }, eventDefaults: serviceEventTemplateDefaultsSchema, active: { type: "boolean" }, positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } }, items: { type: "array", maxItems: 100, items: serviceEventProperties.timePlan.items } } };
 const serviceEventBodySchema = {
@@ -703,7 +704,7 @@ const serviceEventBodySchema = {
   properties: serviceEventProperties,
 };
 
-type WorshipSongInput = { title: string; authors?: string; copyright?: string; practiceRequested?: boolean; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; categoryIds?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; durationSeconds?: number | null; source?: string; chartUrl?: string; audioUrl?: string; isDefault?: boolean }> };
+type WorshipSongInput = { title: string; authors?: string; copyright?: string; practiceRequested?: boolean; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; categoryIds?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; durationSeconds?: number | null; source?: string; managedSourceId?: string | null; chartUrl?: string; audioUrl?: string; isDefault?: boolean }> };
 type ServicePlanTemplateInput = { name: string; description?: string; calendarId?: string | null; sermonSeries?: string; eventDefaults?: ServicePlanTemplate["eventDefaults"]; positions?: ServicePlanTemplate["positions"]; items?: NonNullable<CreateServiceEvent["timePlan"]> };
 
 function validHttpsLink(value: string | undefined) {
@@ -1020,6 +1021,10 @@ async function persistWorshipSong(departmentId: string, userId: string, id: stri
               arrangement.bpm ?? null, arrangement.timeSignature ?? null, arrangement.source?.trim() ?? "", arrangement.durationSeconds ?? null]);
           arrangementId = created.rows[0].id;
         }
+        if (arrangement.managedSourceId !== undefined) {
+          const result = await setWorshipArrangementManagedSource(client, { departmentId, songId: id, arrangementId, managedSourceId: arrangement.managedSourceId });
+          if (result !== "saved") throw new Error("Choose a song source from this location.");
+        }
         retainedIds.push(arrangementId);
         if (arrangement.isDefault) explicitDefault = arrangementId;
       }
@@ -1109,6 +1114,10 @@ async function persistServicePlanTemplate(departmentId: string, id: string | nul
     throw error;
   } finally { client.release(); }
 }
+
+registerWorshipSongSourceRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: activeDepartmentId, validMutation: validModuleMutation, lockDepartmentForWrite,
+});
 
 registerWorshipSongCategoryRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: activeDepartmentId, validMutation: validModuleMutation, lockDepartmentForWrite,

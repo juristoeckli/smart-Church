@@ -1,4 +1,4 @@
-import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
+import type { ServicePlanItem, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
 
 export function collectAgendaSongs(items: readonly ServicePlanItem[]) {
   const songs = new Map<string, Set<string | undefined>>();
@@ -17,13 +17,14 @@ export function activeDefaultArrangementId(song?: WorshipSong) {
 }
 
 export const songFilterKey = (value: string) => value.trim().normalize("NFC").toLowerCase();
+export const worshipArrangementSourceName = (arrangement: WorshipSongArrangement) => arrangement.managedSource?.name ?? arrangement.source ?? "";
 
 export function availableSongArrangements(song: WorshipSong, planned?: ReadonlySet<string | undefined>, key = "", source = "") {
   return song.arrangements.filter(arrangement =>
     (!planned || planned.has(arrangement.id) || planned.has(undefined))
     && (arrangement.active || planned?.has(arrangement.id))
     && (!key || songFilterKey(arrangement.key || song.defaultKey || "") === key)
-    && (!source || songFilterKey(arrangement.source ?? "") === source));
+    && (!source || songFilterKey(worshipArrangementSourceName(arrangement)) === source));
 }
 
 export function songMatchesArrangementFilters(song: WorshipSong, key: string, source: string, planned?: ReadonlySet<string | undefined>) {

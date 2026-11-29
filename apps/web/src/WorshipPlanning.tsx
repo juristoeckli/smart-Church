@@ -7,6 +7,7 @@ import { WorshipFiles } from "./WorshipFiles";
 import { ServiceEventDefaultsFields } from "./ServiceEventDefaultsFields";
 import { WorshipSongComments, type WorshipCommentAccess } from "./WorshipSongComments";
 import { songCategoryPath, WorshipSongCategories, type SongCategories } from "./WorshipSongCategories";
+import { songSourcePath, WorshipSongSources, type SongSources } from "./WorshipSongSources";
 import { formatArrangementDuration, parseArrangementDuration, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
@@ -14,7 +15,7 @@ import { effectiveServicePlanRoles, servicePlanContactNames } from "./service-pl
 import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 import { buildWorshipSongUsage } from "./worship-song-usage";
-import { activeDefaultArrangementId, availableSongArrangements, collectAgendaSongs, songFilterKey, songMatchesArrangementFilters } from "./worship-song-filters";
+import { activeDefaultArrangementId, availableSongArrangements, collectAgendaSongs, songFilterKey, songMatchesArrangementFilters, worshipArrangementSourceName } from "./worship-song-filters";
 import { openServicePlanPrint } from "./service-plan-print";
 import { useAgendaTemplateCalendars } from "./service-plan-template-metadata";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
@@ -23,7 +24,7 @@ import type { DirectorySearchNavigation } from "./module-registry";
 import { translateModuleMessage } from "./modules/translations";
 
 type Tab = "songs" | "plans";
-type ArrangementDraft = Omit<WorshipSongArrangement, "id"> & { id?: string; durationText?: string; isDefault?: boolean };
+type ArrangementDraft = Omit<WorshipSongArrangement, "id" | "managedSource"> & { id?: string; durationText?: string; isDefault?: boolean; managedSourceId?: string | null };
 type SongDraft = Omit<WorshipSong, "id" | "arrangements" | "categories" | "tags" | "defaultArrangementId" | "canEdit"> & { id?: string; categoriesText: string; tagsText: string; arrangements: ArrangementDraft[]; defaultArrangementChanged?: boolean };
 type PlanDraft = Omit<ServicePlanTemplate, "id"> & { id?: string };
 type VolunteerQualification = { id: string; name: string; category: string; active: boolean; contactIds: string[] };
@@ -47,7 +48,8 @@ function editSongDraft(song: WorshipSong): SongDraft {
   const { categories, tags, defaultArrangementId, canEdit: _canEdit, ...rest } = song;
   return { ...rest, categoriesText: (categories ?? []).join(", "), tagsText: (tags ?? []).join(", "),
     arrangements: song.arrangements.filter(arrangement => arrangement.active)
-      .map(arrangement => ({ ...arrangement, isDefault: arrangement.id === defaultArrangementId || undefined })) };
+      .map(({ managedSource, ...arrangement }) => ({ ...arrangement, managedSourceId: managedSource?.id,
+        isDefault: arrangement.id === defaultArrangementId || undefined })) };
 }
 
 function arrangementMetadata(song: WorshipSong, arrangement?: WorshipSongArrangement, includeName = false) {
@@ -58,7 +60,7 @@ function arrangementMetadata(song: WorshipSong, arrangement?: WorshipSongArrange
     bpm ? `${bpm} BPM` : undefined,
     arrangement?.timeSignature || song.timeSignature,
     arrangement?.durationSeconds ? translate("events.arrangementDurationValue").replace("{duration}", formatArrangementDuration(arrangement.durationSeconds)) : undefined,
-    arrangement?.source,
+    arrangement && worshipArrangementSourceName(arrangement),
   ].filter(Boolean).join(" · ");
 }
 
@@ -123,6 +125,9 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
   const [songCategoryAccess, setSongCategoryAccess] = useState<SongCategories>();
   const [songCategoryEditorOpen, setSongCategoryEditorOpen] = useState(false);
   const [songCategoryRevision, setSongCategoryRevision] = useState(0);
+  const [songSources, setSongSources] = useState<SongSources>();
+  const [songSourceEditorOpen, setSongSourceEditorOpen] = useState(false);
+  const [songSourceRevision, setSongSourceRevision] = useState(0);
   const [tagFilter, setTagFilter] = useState("");
   const [agendaOnly, setAgendaOnly] = useState(Boolean(agenda));
   const [songStatus, setSongStatus] = useState<"active" | "archived" | "all">("active");
@@ -193,6 +198,22 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
       }).catch(() => { if (!controller.signal.aborted) setSongCategoryAccess(undefined); });
     return () => controller.abort();
   }, [departmentId, songCategoryRevision]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(songSourcePath, { headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal })
+      .then(async response => response.ok ? await response.json() as SongSources : undefined)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setSongSources(result);
+        if (!result) return;
+        const sources = new Map(result.sources.map(source => [source.id, source]));
+        setSongs(current => current.map(song => ({ ...song, arrangements: song.arrangements.map(arrangement => {
+          const source = arrangement.managedSource && sources.get(arrangement.managedSource.id);
+          return source ? { ...arrangement, managedSource: source } : arrangement;
+        }) })));
+      }).catch(() => { if (!controller.signal.aborted) setSongSources(undefined); });
+    return () => controller.abort();
+  }, [departmentId, songSourceRevision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -256,7 +277,10 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
       const options = availableSongArrangements(song, planned?.get(song.id));
       const effectiveKeys = options.length ? options.map(option => option.key || song.defaultKey) : [song.defaultKey];
       for (const key of effectiveKeys) if (key?.trim()) keys.set(songFilterKey(key), key);
-      for (const option of options) if (option.source?.trim()) sources.set(songFilterKey(option.source), option.source);
+      for (const option of options) {
+        const source = worshipArrangementSourceName(option);
+        if (source.trim()) sources.set(songFilterKey(source), source);
+      }
     }
     const byLabel = (a: [string, string], b: [string, string]) => a[1].localeCompare(b[1]);
     return { keys: [...keys].sort(byLabel), sources: [...sources].sort(byLabel) };
@@ -282,7 +306,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
       if (!songMatchesArrangementFilters(song, keyFilter, sourceFilter, planned?.get(song.id))) return false;
       if (usage && usageFilter !== "all" && usage.has(song.id) !== (usageFilter === "used")) return false;
       return !value || [song.title, song.authors, song.copyright, song.defaultKey, song.ccliNumber, ...(song.categories ?? []), ...(song.tags ?? []),
-        ...availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).flatMap(arrangement => [arrangement.name, arrangement.key, arrangement.source]),
+        ...availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).flatMap(arrangement => [arrangement.name, arrangement.key, worshipArrangementSourceName(arrangement), arrangement.managedSource?.shortCode]),
       ].some(field => field && labelKey(field).includes(value));
     });
   }, [activeSongs, search, categoryFilter, songCategoryFilter, keyFilter, sourceFilter, planned, usage, usageFilter, practiceOnly, markedOnly, markedSongs]);
@@ -502,6 +526,12 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
               onChanged();
             }} />}
         </>}
+        {songSources?.canManage && !songDraft && <>
+          <button className="button button-secondary" type="button" aria-expanded={songSourceEditorOpen}
+            onClick={() => setSongSourceEditorOpen(current => !current)}>{translate("events.songSourceSettings")}</button>
+          {songSourceEditorOpen && <WorshipSongSources departmentId={departmentId} csrfToken={csrfToken}
+            sources={songSources.sources} onChanged={() => { setSongSourceRevision(current => current + 1); onChanged(); }} />}
+        </>}
         {agenda && !songDraft && <label className="qualification-manager-active">
           <input type="checkbox" checked={agendaOnly} onChange={event => setAgendaOnly(event.target.checked)} />
           {translate("events.agendaSongsFor").replace("{event}", agenda.title)}
@@ -628,6 +658,15 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
             <div className="form-row">
               <label>{translate("events.arrangementName")}<input required maxLength={160} value={arrangement.name} onChange={event => updateArrangement(index, { name: event.target.value })} /></label>
               <label>{translate("events.defaultKey")}<input maxLength={16} value={arrangement.key ?? ""} onChange={event => updateArrangement(index, { key: event.target.value })} /></label>
+              {!!songSources?.sources.length && <label>{translate("events.songManagedSource")}
+                <select value={arrangement.managedSourceId ?? ""} onChange={event =>
+                  updateArrangement(index, { managedSourceId: event.target.value || null })}>
+                  <option value="">{translate("events.songSourceNone")}</option>
+                  {songSources.sources.map(source => <option key={source.id} value={source.id}>
+                    {source.name}{source.shortCode ? " · " + source.shortCode : ""}
+                  </option>)}
+                </select>
+              </label>}
               <label>{translate("events.arrangementSource")}<input maxLength={160} value={arrangement.source ?? ""} onChange={event => updateArrangement(index, { source: event.target.value })} /></label>
             </div>
             <div className="form-row">
