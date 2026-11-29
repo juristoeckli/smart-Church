@@ -1,6 +1,7 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.staffMailNoRoleCategory": "No role category", "events.staffMailFilterRoles": "Filter recipients by role category", "events.staffMailAllRoleCategories": "All role categories", "events.staffMailSelectShown": "Select all shown", "events.staffMailClearShown": "Clear shown", "events.staffMailClearAll": "Clear all recipients", "events.staffMailSelectedCount": "{count} selected", "events.staffMailHiddenCount": "{count} hidden by filter", "events.staffMailRecipientLimit": "Choose up to {limit} staff per email.",
   "events.staffMailIncludeSongList": "Include songs from the run sheet", "events.staffMailSongListCount": "Song entries per recipient: up to {count}, based on their assigned events.",
   "events.appointmentTagFilter": "Appointment tags", "events.usageAppointmentTags": "Usage appointment tags", "events.clearAppointmentTags": "Clear tags",
   "events.arrangementDuration": "Duration (m:ss)", "events.arrangementDurationValue": "Duration {duration}", "events.arrangementDurationInvalid": "Enter an arrangement duration from 0:01 to 1440:00 in minutes and seconds.", "events.useArrangementDuration": "Use arrangement length {duration} ({minutes} min in the plan)",
@@ -38,6 +39,7 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.staffMailNoRoleCategory": "Keine Rollenkategorie", "events.staffMailFilterRoles": "Empfänger nach Rollenkategorie filtern", "events.staffMailAllRoleCategories": "Alle Rollenkategorien", "events.staffMailSelectShown": "Alle sichtbaren auswählen", "events.staffMailClearShown": "Sichtbare abwählen", "events.staffMailClearAll": "Alle Empfänger abwählen", "events.staffMailSelectedCount": "{count} ausgewählt", "events.staffMailHiddenCount": "{count} durch Filter ausgeblendet", "events.staffMailRecipientLimit": "Wähle bis zu {limit} Empfänger pro E-Mail.",
   "events.staffMailIncludeSongList": "Lieder aus dem Ablauf aufnehmen", "events.staffMailSongListCount": "Bis zu {count} Liedeinträge pro Person aus den ihr zugewiesenen Anlässen.",
   "events.appointmentTagFilter": "Termin-Tags", "events.usageAppointmentTags": "Termin-Tags der Liedverwendung", "events.clearAppointmentTags": "Tags zurücksetzen",
   "events.arrangementDuration": "Dauer (m:ss)", "events.arrangementDurationValue": "Dauer {duration}", "events.arrangementDurationInvalid": "Gib eine Arrangementdauer von 0:01 bis 1440:00 in Minuten und Sekunden ein.", "events.useArrangementDuration": "Arrangementdauer {duration} übernehmen ({minutes} Min. im Ablauf)",
@@ -75,6 +77,7 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.staffMailNoRoleCategory": "Sans catégorie de rôle", "events.staffMailFilterRoles": "Filtrer les destinataires par catégorie de rôle", "events.staffMailAllRoleCategories": "Toutes les catégories de rôle", "events.staffMailSelectShown": "Sélectionner tous les visibles", "events.staffMailClearShown": "Désélectionner les visibles", "events.staffMailClearAll": "Désélectionner tous les destinataires", "events.staffMailSelectedCount": "{count} sélectionnés", "events.staffMailHiddenCount": "{count} masqués par le filtre", "events.staffMailRecipientLimit": "Choisissez jusqu’à {limit} destinataires par e-mail.",
   "events.staffMailIncludeSongList": "Inclure les chants du déroulé", "events.staffMailSongListCount": "Jusqu’à {count} entrées de chants par personne, selon les événements qui lui sont attribués.",
   "events.appointmentTagFilter": "Tags de rendez-vous", "events.usageAppointmentTags": "Tags des rendez-vous d’utilisation", "events.clearAppointmentTags": "Effacer les tags",
   "events.arrangementDuration": "Durée (m:ss)", "events.arrangementDurationValue": "Durée {duration}", "events.arrangementDurationInvalid": "Saisissez une durée d’arrangement entre 0:01 et 1440:00 en minutes et secondes.", "events.useArrangementDuration": "Utiliser la durée de l’arrangement {duration} ({minutes} min dans le programme)",
@@ -112,6 +115,7 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.staffMailNoRoleCategory": "Nessuna categoria di ruolo", "events.staffMailFilterRoles": "Filtra i destinatari per categoria di ruolo", "events.staffMailAllRoleCategories": "Tutte le categorie di ruolo", "events.staffMailSelectShown": "Seleziona tutti i visibili", "events.staffMailClearShown": "Deseleziona i visibili", "events.staffMailClearAll": "Deseleziona tutti i destinatari", "events.staffMailSelectedCount": "{count} selezionati", "events.staffMailHiddenCount": "{count} nascosti dal filtro", "events.staffMailRecipientLimit": "Scegli fino a {limit} destinatari per e-mail.",
   "events.staffMailIncludeSongList": "Includi i brani della scaletta", "events.staffMailSongListCount": "Fino a {count} brani per destinatario, in base agli eventi a cui è assegnato.",
   "events.appointmentTagFilter": "Tag degli appuntamenti", "events.usageAppointmentTags": "Tag degli appuntamenti di utilizzo", "events.clearAppointmentTags": "Cancella tag",
   "events.arrangementDuration": "Durata (m:ss)", "events.arrangementDurationValue": "Durata {duration}", "events.arrangementDurationInvalid": "Inserisci una durata da 0:01 a 1440:00 in minuti e secondi.", "events.useArrangementDuration": "Usa la durata dell’arrangiamento {duration} ({minutes} min nella scaletta)",

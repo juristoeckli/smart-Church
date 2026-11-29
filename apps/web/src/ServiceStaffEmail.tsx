@@ -12,10 +12,19 @@ type Preview = {
   songListCount?: number;
 };
 
-function assignedStaffIds(events: ServiceEvent[]) {
-  return new Set(events.flatMap((event) => (event.positions ?? []).flatMap((role) =>
-    role.contactId && role.responseStatus !== "declined" ? [role.contactId] : [])));
+const maxStaffRecipients = 100;
+
+function staffAssignments(events: ServiceEvent[]) {
+  return events.flatMap(event => (event.positions ?? []).flatMap(role =>
+    role.contactId && role.responseStatus !== "declined"
+      ? [{ contactId: role.contactId, category: role.category?.trim() ?? "" }] : []));
 }
+
+function assignedStaffIds(events: ServiceEvent[]) {
+  return new Set(staffAssignments(events).map(role => role.contactId));
+}
+
+const categoryKey = (category: string) => "role:" + category.normalize("NFC").toLowerCase();
 
 function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
@@ -26,6 +35,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
 }) {
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>([event.id]);
   const [selected, setSelected] = useState<string[]>([]);
+  const [roleCategory, setRoleCategory] = useState("");
   const [includeAgendaLinks, setIncludeAgendaLinks] = useState(false);
   const [includeAttachmentLinks, setIncludeAttachmentLinks] = useState(false);
   const [includeSongList, setIncludeSongList] = useState(false);
@@ -44,11 +54,27 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     const selectedEvent = availableEvents.find((candidate) => candidate.id === id);
     return selectedEvent ? [selectedEvent] : [];
   });
-  const assigned = assignedStaffIds(selectedEvents);
-  const recipients = contacts.filter((person) => assigned.has(person.id) && !person.archivedAt);
+  const assignments = staffAssignments(selectedEvents);
+  const assigned = new Set(assignments.map(role => role.contactId));
+  const recipients = contacts.filter(person => assigned.has(person.id) && !person.archivedAt);
+  const recipientIds = new Set(recipients.map(person => person.id));
+  const categories = new Map<string, string>();
+  const roleCategoryContacts = new Set<string>();
+  for (const role of assignments) {
+    if (!recipientIds.has(role.contactId)) continue;
+    const key = categoryKey(role.category);
+    categories.set(key, role.category || translate("events.staffMailNoRoleCategory"));
+    if (key === roleCategory) roleCategoryContacts.add(role.contactId);
+  }
+  const effectiveCategory = categories.has(roleCategory) ? roleCategory : "";
+  const shown = effectiveCategory ? recipients.filter(person => roleCategoryContacts.has(person.id)) : recipients;
+  const shownIds = new Set(shown.map(person => person.id));
   const assignedAnywhere = assignedStaffIds(availableEvents);
   const canCompose = contacts.some((person) => assignedAnywhere.has(person.id) && !person.archivedAt);
   const personIds = recipients.filter((person) => selected.includes(person.id)).map((person) => person.id);
+  const hiddenCount = personIds.filter(id => !shownIds.has(id)).length;
+  const allShownSelected = [...shownIds].every(id => selected.includes(id));
+  const selectionWouldExceedLimit = new Set([...personIds, ...shownIds]).size > maxStaffRecipients;
   const requestKey = JSON.stringify({
     personIds,
     eventIds: selectedEventIds,
@@ -73,6 +99,18 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     const nextAssigned = assignedStaffIds(nextEvents);
     const eligible = new Set(contacts.filter((person) => nextAssigned.has(person.id) && !person.archivedAt).map((person) => person.id));
     setSelected((current) => current.filter((id) => eligible.has(id)));
+    setPreview(undefined);
+  }
+
+  function changeRecipients(ids: Iterable<string>, select: boolean) {
+    setSelected(current => {
+      const next = new Set(current.filter(id => recipientIds.has(id)));
+      for (const id of ids) {
+        if (select) next.add(id);
+        else next.delete(id);
+      }
+      return next.size <= maxStaffRecipients ? [...next] : current;
+    });
     setPreview(undefined);
   }
 
@@ -132,12 +170,26 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           </details>}
         </div>
         <small>{selectedEventIds.length} of 10 events selected. Recipients are assigned, non-declined staff on these events.</small>
-        <div className="event-staff-email-recipients">{recipients.map((person) => <label key={person.id}>
-          <input type="checkbox" checked={selected.includes(person.id)} onChange={(change) => {
-            const checked = change.target.checked;
-            setSelected((current) => checked ? [...current, person.id] : current.filter((id) => id !== person.id));
-            setPreview(undefined);
-          }} />{person.firstName} {person.lastName}
+        {categories.size > 1 && <label>{translate("events.staffMailFilterRoles")}<select value={effectiveCategory}
+          onChange={change => setRoleCategory(change.currentTarget.value)}>
+          <option value="">{translate("events.staffMailAllRoleCategories")}</option>
+          {[...categories].sort((a, b) => a[1].localeCompare(b[1])).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select></label>}
+        {recipients.length > 0 && <div className="event-staff-email-selection">
+          <button className="button button-secondary" type="button" disabled={allShownSelected || selectionWouldExceedLimit}
+            onClick={() => changeRecipients(shownIds, true)}>{translate("events.staffMailSelectShown")}</button>
+          <button className="button button-secondary" type="button" disabled={!personIds.some(id => shownIds.has(id))}
+            onClick={() => changeRecipients(shownIds, false)}>{translate("events.staffMailClearShown")}</button>
+          {hiddenCount > 0 && <button className="button button-quiet" type="button" onClick={() => changeRecipients(personIds, false)}>
+            {translate("events.staffMailClearAll")}</button>}
+          <small role="status">{translate("events.staffMailSelectedCount").replace("{count}", String(personIds.length))}
+            {hiddenCount > 0 && " · " + translate("events.staffMailHiddenCount").replace("{count}", String(hiddenCount))}</small>
+          {(selectionWouldExceedLimit || personIds.length >= maxStaffRecipients) &&
+            <small>{translate("events.staffMailRecipientLimit").replace("{limit}", String(maxStaffRecipients))}</small>}
+        </div>}
+        <div className="event-staff-email-recipients">{shown.map((person) => <label key={person.id}>
+          <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}
+            onChange={change => changeRecipients([person.id], change.currentTarget.checked)} />{person.firstName} {person.lastName}
         </label>)}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
         <label>Subject<input required maxLength={120} value={title} onChange={(change) => { setTitle(change.target.value); setPreview(undefined); }} /></label>
         <label>Message<textarea required maxLength={2000} value={body} onChange={(change) => { setBody(change.target.value); setPreview(undefined); }} /></label>
