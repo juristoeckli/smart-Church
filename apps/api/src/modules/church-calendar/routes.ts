@@ -100,7 +100,8 @@ function validAppointmentTimes(input: Pick<AppointmentInput, "startsAt" | "endsA
 
 const roleSlotCountsSchema = { type: "array", maxItems: serviceRoleSlotLimit, items: {
   type: "object", additionalProperties: false, required: ["staffingRoleId", "count"],
-  properties: { staffingRoleId: { type: "string", format: "uuid" }, count: { type: "integer", minimum: 0, maximum: serviceRoleSlotLimit } },
+  // The shared helper validates count without Fastify coercing null or false to zero.
+  properties: { staffingRoleId: { type: "string", format: "uuid" }, count: {} },
 } } as const;
 
 async function loadCalendarEventTemplate(client: PoolClient, departmentId: string, actorId: string, templateId: string, calendarId: string,
