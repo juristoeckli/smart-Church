@@ -3,6 +3,7 @@ import { ServiceEventChat } from "./ServiceEventChat";
 import { StaffingRoleCatalog, StaffingRolePicker, useServiceStaffingRoles, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
 import { EventDutyRequestHistory } from "./EventDutyRequestHistory";
+import { EventDutyPreferences, type DutyPreferenceTarget } from "./EventDutyPreferences";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, Link2, LockKeyhole, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
 import { scheduleServicePlan, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
@@ -446,6 +447,7 @@ type EventRoleAssignmentProps = {
 function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications, staffingGroups, staffingRoles, canManage, canDelegate = false, csrfToken, departmentId, categoryFilter, directRoleIndex, replacement = false, expectedContactId, expectedPositionName, onAssigned }: EventRoleAssignmentProps) {
   const [contactId, setContactId] = useState("");
   const [staffingGroupId, setStaffingGroupId] = useState("");
+  const [candidatePreferences, setCandidatePreferences] = useState<DutyPreferenceTarget>();
   const [bulkSelectedIndices, setSelectedIndices] = useState<number[]>([]);
   const selectedIndices = directRoleIndex === undefined ? bulkSelectedIndices : [directRoleIndex];
   const [busy, setBusy] = useState(false);
@@ -488,7 +490,7 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
     finally { setBusy(false); }
   }
 
-  return <form className="event-bulk-role-assignment" onSubmit={(eventSubmit) => { eventSubmit.preventDefault(); void assign("request"); }}>
+  return <><form className="event-bulk-role-assignment" onSubmit={(eventSubmit) => { eventSubmit.preventDefault(); void assign("request"); }}>
     <strong>{isReplacement ? "Change " + targetPosition?.name : directRoleIndex === undefined ? "Fill several unassigned roles" : "Fill " + unfilled[0].position.name}</strong>
     {isReplacement && <p>Changes apply only to this event.</p>}{staleReplacement && <p role="alert">This role changed while this form was open. Close it and reopen Change volunteer.</p>}
     {canManage && staffingGroups.length > 0 && <label>Candidate group<select value={staffingGroupId} disabled={busy}
@@ -506,6 +508,10 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
     {canManage && context && candidate && <div className="event-duty-candidate-context">
       <p>{translateEventText("Assigned roles by month")}: {context.workload.map(month => month.label + " " + month.count).join(" · ")}</p>
       <p>{context.nextDuty ? <>{translateEventText("Next duty from this service date")}: {formatEventDate(context.nextDuty.event.eventDate)} · {context.nextDuty.event.title} · {context.nextDuty.position.name}</> : translateEventText("No duty from this service date in the loaded roster.")}</p>
+      {csrfToken && <button className="button button-secondary" type="button" onClick={() => setCandidatePreferences({
+        id: candidate.id, name: [candidate.firstName, candidate.lastName].filter(Boolean).join(" "),
+        staffingRoleId: targetPosition?.staffingRoleId ?? selectedPositions[0]?.staffingRoleId,
+      })}>{translateEventText("Duty preferences")}</button>}
       <EventDutyRequestHistory key={candidate.id} departmentId={departmentId} eventId={event.id} contactId={candidate.id} revision={event} t={translateEventText} />
       {context.recentImportedDuties.length > 0 && <details>
         <summary>{translateEventText("Recent imported duties")}</summary>
@@ -519,7 +525,8 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
     {canManage && csrfToken && <button className="button button-secondary" type="button" disabled={busy || staleReplacement || !candidate || !selectedIndices.length} onClick={() => void assign("confirm")}>{translateEventText("Confirm assignment directly")}</button>}
     {isReplacement && <button className="button button-secondary" type="button" disabled={busy || staleReplacement} onClick={() => void assign("clear")}>{busy ? "Saving…" : "Clear volunteer from this role"}</button>}
     {feedback && <p role="status">{feedback}</p>}{error && <p role="alert">{error}</p>}
-  </form>;
+  </form>{canManage && csrfToken && candidatePreferences && <EventDutyPreferences departmentId={departmentId} csrfToken={csrfToken}
+    target={candidatePreferences} close={() => setCandidatePreferences(undefined)} t={translateEventText} />}</>;
 }
 
 function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void>; openDuties?: boolean; onRespondPosition: (event: ServiceEvent, positionIndex: number, status: "accepted" | "declined", expectedPositionName: string) => Promise<void> }) {
@@ -713,6 +720,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [followUpSavingId, setFollowUpSavingId] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isWorshipLibraryOpen, setIsWorshipLibraryOpen] = useState(false);
+  const [dutyPreferencesOpen, setDutyPreferencesOpen] = useState(false);
   const [worshipAgendaEventId, setWorshipAgendaEventId] = useState<string>();
   const worshipAgenda = eventsDepartmentId === departmentId ? events.find(event => event.id === worshipAgendaEventId) : undefined;
   const [newWorshipTemplate, setNewWorshipTemplate] = useState<Omit<ServicePlanTemplate, "id">>();
@@ -1568,6 +1576,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
               {translate("events.clearStaffingComparison")}
             </button>
           </>}
+          {eventsDepartmentId === departmentId && <button className="button button-secondary" type="button" onClick={() => setDutyPreferencesOpen(true)}>{translateEventText("My duty preferences")}</button>}
           {onOpenAbsenceConflicts && <button className="button button-secondary" type="button" onClick={onOpenAbsenceConflicts}>Absence conflicts</button>}
           {showMyDuties && scheduleView === "list" && <OwnDutyExports rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
           {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={downloadStaffingReport} disabled={!dutyRosterEvents.some((event) => (event.positions ?? []).some(dutyPositionMatches))}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={printStaffingReport} disabled={!dutyRosterEvents.some((event) => (event.positions ?? []).some(dutyPositionMatches))}><Printer size={15} />Print staffing</button></>}
@@ -1628,6 +1637,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       <footer className="page-footer"><span>{translate("events.footer")}</span><span>© 2026 Smart Church</span></footer>
       {staffingCategorySettingsOpen && canManage && <StaffingCategorySettings key={departmentId} departmentId={departmentId} location={departmentLocation} csrfToken={csrfToken} directory={staffingCategoryDirectory} knownNames={[...assignedCategoryNames.values(), ...staffingRoleCatalog.roles.flatMap(role => role.category ? [role.category] : [])]} onClose={() => setStaffingCategorySettingsOpen(false)} onChanged={() => void loadEvents()} t={translateEventText} />}
       {staffingRoleCatalogOpen && canManage && <StaffingRoleCatalog key={departmentId} departmentId={departmentId} csrfToken={csrfToken} catalog={staffingRoleCatalog} categoryNames={staffingCategoryDirectory.categories.map(category => category.name)} groups={groupDirectory} t={translateEventText} onDeclinePolicyChanged={() => void loadEvents()} onClose={() => setStaffingRoleCatalogOpen(false)} />}
+      {dutyPreferencesOpen && <EventDutyPreferences key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
+        close={() => setDutyPreferencesOpen(false)} t={translateEventText} />}
       {qualificationManagerOpen && canManage && <VolunteerQualificationSettings departmentId={departmentId} csrfToken={csrfToken} today={today} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning key={departmentId} csrfToken={csrfToken} today={today} agenda={worshipAgenda} worshipFileAccess={worshipFileAccess}
         calendarIndex={calendarIndex} usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
         onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
