@@ -8,11 +8,15 @@ export const eventChatSchemaSql = `
     department_id UUID NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
     event_id UUID NOT NULL,
     active BOOLEAN NOT NULL DEFAULT true,
+    managed_by_schedule BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (department_id,event_id),
     FOREIGN KEY (conversation_id,department_id) REFERENCES module_chat_conversations(id,department_id) ON DELETE CASCADE,
     FOREIGN KEY (department_id,event_id) REFERENCES service_events(department_id,id) ON DELETE CASCADE
   );
+  ALTER TABLE module_chat_event_links ADD COLUMN IF NOT EXISTS managed_by_schedule BOOLEAN NOT NULL DEFAULT false;
+  CREATE INDEX IF NOT EXISTS module_chat_active_scheduled_event_idx ON module_chat_event_links(department_id,event_id)
+    WHERE managed_by_schedule AND active;
   CREATE OR REPLACE FUNCTION module_chat_purge_linked_event_chat() RETURNS trigger
   LANGUAGE plpgsql AS $$
   BEGIN
@@ -66,11 +70,36 @@ function managesEvent(request: FastifyRequest) {
   return request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
 }
 
+async function setEventChatState(db: PoolClient, departmentId: string, eventId: string, actorUserId: string, active: boolean, scheduled: boolean) {
+  const { rows: [event] } = await db.query<{ title: string; cancelled_at: Date | null; source_system: string | null }>(
+    "SELECT title,cancelled_at,source_system FROM service_events WHERE department_id=$1 AND id=$2 FOR UPDATE", [departmentId,eventId]);
+  if (!event || ((active || !scheduled) && (event.cancelled_at || event.source_system))) return null;
+  const { rows: [link] } = await db.query<{ active: boolean; managed_by_schedule: boolean }>(
+    "SELECT active,managed_by_schedule FROM module_chat_event_links WHERE department_id=$1 AND event_id=$2", [departmentId,eventId]);
+  if (link) {
+    if (scheduled && !link.managed_by_schedule) return false;
+    if (active === link.active && scheduled === link.managed_by_schedule) return false;
+    await db.query("UPDATE module_chat_event_links SET active=$3,managed_by_schedule=$4 WHERE department_id=$1 AND event_id=$2",
+      [departmentId,eventId,active,scheduled]);
+    return true;
+  }
+  if (!active) return false;
+  const conversationId = randomUUID();
+  await db.query("INSERT INTO module_chat_conversations(id,department_id,kind,name,created_by) VALUES($1,$2,'group',$3,$4)",
+    [conversationId,departmentId,Array.from(event.title).slice(0,80).join(""),actorUserId]);
+  await db.query("INSERT INTO module_chat_event_links(conversation_id,department_id,event_id,managed_by_schedule) VALUES($1,$2,$3,$4)",
+    [conversationId,departmentId,eventId,scheduled]);
+  return true;
+}
+
+export async function applyScheduledEventChat(db: PoolClient, departmentId: string, eventId: string, actorUserId: string, active: boolean): Promise<boolean> {
+  return await setEventChatState(db, departmentId, eventId, actorUserId, active, true) === true;
+}
+
 export function registerEventChatRoutes(routes: FastifyInstance, deps: Dependencies) {
   const path = "/api/modules/chat/events/:eventId/conversation";
   const params = { type: "object", additionalProperties: false, required: ["eventId"],
     properties: { eventId: { type: "string", format: "uuid" } } } as const;
-  const eventSql = "SELECT id,title FROM service_events WHERE department_id=$1 AND id=$2 AND cancelled_at IS NULL AND source_system IS NULL";
 
   async function room(db: Pick<PoolClient, "query">, departmentId: string, eventId: string, userId: string) {
     const { rows: [state] } = await db.query<{ id: string | null; active: boolean; eligible: boolean }>(`
@@ -114,23 +143,12 @@ export function registerEventChatRoutes(routes: FastifyInstance, deps: Dependenc
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
       }
-      const result = await client.query<{ id: string; title: string }>(eventSql + " FOR UPDATE", [departmentId, eventId]);
-      const event = result.rows[0];
-      if (!event) {
+      const result = await setEventChatState(client, departmentId, eventId, userId, request.body.active, false);
+      if (result === null) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Event chat is unavailable." });
       }
-      const existing = await room(client, departmentId, eventId, userId);
-      if (!existing?.id && request.body.active) {
-        const id = randomUUID();
-        await client.query("INSERT INTO module_chat_conversations(id,department_id,kind,name,created_by) VALUES($1,$2,'group',$3,$4)",
-          [id, departmentId, event.title.slice(0, 80), userId]);
-        await client.query("INSERT INTO module_chat_event_links(conversation_id,department_id,event_id) VALUES($1,$2,$3)", [id, departmentId, eventId]);
-        changed = true;
-      } else if (existing?.id && existing.active !== request.body.active) {
-        await client.query("UPDATE module_chat_event_links SET active=$3 WHERE department_id=$1 AND event_id=$2", [departmentId, eventId, request.body.active]);
-        changed = true;
-      }
+      changed = result;
       state = await room(client, departmentId, eventId, userId);
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }

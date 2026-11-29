@@ -12,10 +12,10 @@ Deleting a linked church group deletes its associated chat conversation, message
 
 Managers can activate or deactivate a chat from the details of a locally managed event. Chat grants access to active accounts linked to a current roster assignment with a pending or accepted response. A manager's role grants control over the room's availability. Reading or sending messages also requires an eligible assignment.
 
-Reassignment, decline, cancellation, and deactivation revoke access. Reactivating a room restores its history for eligible staff. Deleting the event removes its chat and messages. The current workflow is manual.
+Reassignment, decline, cancellation, and deactivation revoke access. Reactivating a room restores its history for eligible staff. Deleting the event removes its chat and messages. An Events manager can also schedule Chat for selected shared calendars. The schedule opens and closes its own rooms around the linked event date. A manual room change takes priority and keeps the room history.
 
 ## Replication and limits
 
-Chat snapshot schema version 11 includes event and group links alongside the conversations, participants, messages, and receipts. Core data provides the event and group IDs on standby. Both servers must initialize schema 11 for current replication. An incoming standby snapshot must include Chat if the target has event rooms.
+Chat snapshot schema version 12 includes scheduled room ownership, event links, and group links alongside the conversations, participants, messages, and receipts. Core data provides the event and group IDs on standby. Both servers must initialize schema 12 for current replication. An incoming standby snapshot must include Chat if the target has event rooms.
 
 A department group manager who is not an active member cannot open or create the group's chat. This keeps the manager role from implicitly granting access to message history or participant lists; a manager must also be an active group member to use the linked conversation. Only local groups are supported. Chat participant synchronization occurs when someone loads the conversation list or opens that group chat, rather than in a background job. Access checks still use live membership, so a removed member is denied immediately, but participant display data can remain stale until the next synchronization request.

@@ -1,3 +1,4 @@
+import { CalendarEventChatSettings } from "./CalendarEventChatSettings";
 import { CalendarSignupSchedule } from "./CalendarSignupSchedule";
 import { CalendarRemoval } from "./CalendarRemoval";
 import { CalendarBookingDecision } from "./CalendarBookingDecision";
@@ -840,7 +841,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
               allowMemberAppointments: calendar.scope === "group" ? calendar.allowMemberAppointments === true : undefined,
               defaultServicePlanTemplateId: calendar.defaultServicePlanTemplateId, initialDefaultServicePlanTemplateId: calendar.defaultServicePlanTemplateId });
             setError(""); setNotice("");
-          }}><Pencil size={14} /></button>}</div>)}</div>{canManageShared && calendars.filter((calendar) => calendar.scope === "community").length > 0 && <section className="church-calendar-public-feed-settings"><h2>Public calendar feeds</h2>{calendars.filter((calendar) => calendar.scope === "community").map((calendar) => <div key={calendar.id}><span>{calendar.name}</span>{calendar.hasPublicFeed ? <><small>Feed enabled</small><button type="button" className="church-calendar-feed-button" onClick={() => void issuePublicFeed(calendar)} disabled={busy}>Rotate link</button><button type="button" className="church-calendar-feed-button" onClick={() => void revokePublicFeed(calendar)} disabled={busy}>Revoke</button></> : <button type="button" className="church-calendar-feed-button" onClick={() => void issuePublicFeed(calendar)} disabled={busy}>Create feed link</button>}</div>)}</section>}{calendars.some((calendar) => calendar.canSubscribe || calendar.hasSubscription) && <section className="church-calendar-public-feed-settings">
+          }}><Pencil size={14} /></button>}</div>)}</div>{canManageShared && calendars.filter((calendar) => calendar.scope === "community").length > 0 && <section className="church-calendar-public-feed-settings"><h2>Public calendar feeds</h2>{calendars.filter((calendar) => calendar.scope === "community").map((calendar) => <div key={calendar.id}><span>{calendar.name}</span>{calendar.hasPublicFeed ? <><small>Feed enabled</small><button type="button" className="church-calendar-feed-button" onClick={() => void issuePublicFeed(calendar)} disabled={busy}>Rotate link</button><button type="button" className="church-calendar-feed-button" onClick={() => void revokePublicFeed(calendar)} disabled={busy}>Revoke</button></> : <button type="button" className="church-calendar-feed-button" onClick={() => void issuePublicFeed(calendar)} disabled={busy}>Create feed link</button>}</div>)}</section>}{selectionLocation.current === departmentId && department.enabledModules?.includes("chat")
+        && (canManageSite || (department.permissions ?? []).includes("events_manage"))
+        && <CalendarEventChatSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
+          calendars={calendars.filter(calendar => calendar.scope !== "personal" && calendar.canManage)} />}{calendars.some((calendar) => calendar.canSubscribe || calendar.hasSubscription) && <section className="church-calendar-public-feed-settings">
         <h2>My calendar subscriptions</h2>
         {calendars.filter((calendar) => calendar.canSubscribe || calendar.hasSubscription).map((calendar) => <div key={calendar.id}>
           <span>{calendar.name}</span>

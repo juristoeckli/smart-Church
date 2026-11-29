@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
 import type { PoolClient } from "pg";
 
-const chatSchemaVersion = 11;
+const chatSchemaVersion = 12;
 
 type ChatMessageRow = {
   id: string;
@@ -100,8 +100,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const messages = await client.query("SELECT id,conversation_id,user_id,body,created_at FROM module_chat_conversation_messages WHERE department_id=$1 ORDER BY created_at,id", [departmentId]);
       const receipts = await client.query("SELECT conversation_id,user_id,last_read_message_id,last_read_at FROM module_chat_read_receipts WHERE department_id=$1 ORDER BY conversation_id,user_id", [departmentId]);
       const groupLinks = await client.query("SELECT conversation_id,group_id,created_at FROM module_chat_group_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId]);
-      const eventLinks = await client.query("SELECT conversation_id,event_id,active,created_at FROM module_chat_event_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId]);
-      return { version: 11, eventLinks: eventLinks.rows, conversations: conversations.rows, members: members.rows, messages: messages.rows, receipts: receipts.rows, groupLinks: groupLinks.rows };
+      const eventLinks = await client.query("SELECT conversation_id,event_id,active,managed_by_schedule,created_at FROM module_chat_event_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId]);
+      return { version: chatSchemaVersion, eventLinks: eventLinks.rows, conversations: conversations.rows, members: members.rows, messages: messages.rows, receipts: receipts.rows, groupLinks: groupLinks.rows };
     },
     async validateRestoreTarget(client, departmentId, input) {
       if (input !== undefined) return;
@@ -113,15 +113,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as { version?: unknown; conversations?: Array<Record<string, unknown>>; members?: Array<Record<string, unknown>>; messages?: Array<Record<string, unknown>>; receipts?: Array<Record<string, unknown>>; groupLinks?: Array<Record<string, unknown>>; eventLinks?: Array<Record<string, unknown>> };
-      if (!snapshot || (snapshot.version !== 10 && snapshot.version !== 11) || !Array.isArray(snapshot.conversations) || !Array.isArray(snapshot.members) || !Array.isArray(snapshot.messages) || !Array.isArray(snapshot.receipts) || !Array.isArray(snapshot.groupLinks) || (snapshot.version === 11 && !Array.isArray(snapshot.eventLinks))) throw new Error("The Chat snapshot is invalid or uses an unsupported schema.");
-      const eventLinks = snapshot.version === 11 ? snapshot.eventLinks! : [];
+      if (!snapshot || (snapshot.version !== 10 && snapshot.version !== 11 && snapshot.version !== 12) || !Array.isArray(snapshot.conversations) || !Array.isArray(snapshot.members) || !Array.isArray(snapshot.messages) || !Array.isArray(snapshot.receipts) || !Array.isArray(snapshot.groupLinks) || (snapshot.version !== 10 && !Array.isArray(snapshot.eventLinks))) throw new Error("The Chat snapshot is invalid or uses an unsupported schema.");
+      const eventLinks = snapshot.version === 10 ? [] : snapshot.eventLinks!;
       const eventRoomIds = new Set(snapshot.conversations.filter(row => row.kind === "group").map(row => row.id));
       for (const row of snapshot.groupLinks) eventRoomIds.delete(row.conversation_id);
       for (const row of snapshot.members) eventRoomIds.delete(row.conversation_id);
       const events = new Set<unknown>();
       const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
       if (eventLinks.some(row => {
-        if (!row || typeof row.active !== "boolean" || typeof row.event_id !== "string" || !uuid.test(row.event_id)
+        if (!row || typeof row.active !== "boolean" || (snapshot.version === 12 && typeof row.managed_by_schedule !== "boolean")
+          || typeof row.event_id !== "string" || !uuid.test(row.event_id)
           || !eventRoomIds.delete(row.conversation_id) || events.has(row.event_id)) return true;
         events.add(row.event_id);
         return false;
@@ -151,17 +152,18 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("INSERT INTO module_chat_read_receipts(conversation_id,department_id,user_id,last_read_message_id,last_read_at) VALUES($1,$2,$3,$4,$5)", [row.conversation_id, departmentId, userId, row.last_read_message_id, row.last_read_at]);
       }
       for (const row of snapshot.groupLinks) await client.query("INSERT INTO module_chat_group_links(conversation_id,department_id,group_id,created_at) VALUES($1,$2,$3,$4)", [row.conversation_id, departmentId, row.group_id, row.created_at]);
-      for (const row of eventLinks) await client.query("INSERT INTO module_chat_event_links(conversation_id,department_id,event_id,active,created_at) VALUES($1,$2,$3,$4,$5)", [row.conversation_id, departmentId, row.event_id, row.active, row.created_at]);
+      for (const row of eventLinks) await client.query("INSERT INTO module_chat_event_links(conversation_id,department_id,event_id,active,managed_by_schedule,created_at) VALUES($1,$2,$3,$4,$5,$6)",
+        [row.conversation_id, departmentId, row.event_id, row.active, snapshot.version === 12 ? row.managed_by_schedule : false, row.created_at]);
       return { recordCount: snapshot.conversations.length + snapshot.members.length + snapshot.messages.length + snapshot.receipts.length + snapshot.groupLinks.length + eventLinks.length };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as { version?: unknown; conversations?: Array<Record<string, unknown>>; members?: Array<Record<string, unknown>>; messages?: Array<Record<string, unknown>>; receipts?: Array<Record<string, unknown>>; groupLinks?: Array<Record<string, unknown>>; eventLinks?: Array<Record<string, unknown>> };
-      if (!snapshot || (snapshot.version !== 10 && snapshot.version !== 11) || !snapshot.conversations || !snapshot.members || !snapshot.messages || !snapshot.receipts || !snapshot.groupLinks || (snapshot.version === 11 && !Array.isArray(snapshot.eventLinks))) return { ready: false, blockers: ["No supported Chat snapshot is available."] };
+      if (!snapshot || (snapshot.version !== 10 && snapshot.version !== 11 && snapshot.version !== 12) || !snapshot.conversations || !snapshot.members || !snapshot.messages || !snapshot.receipts || !snapshot.groupLinks || (snapshot.version !== 10 && !Array.isArray(snapshot.eventLinks))) return { ready: false, blockers: ["No supported Chat snapshot is available."] };
       const actualConversations = (await client.query("SELECT id,kind,name,title_suffix,direct_key,created_by,created_at FROM module_chat_conversations WHERE department_id=$1 ORDER BY id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualMembers = (await client.query("SELECT conversation_id,user_id,member_role,name_suffix,joined_at FROM module_chat_conversation_members WHERE department_id=$1 ORDER BY conversation_id,user_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualMessages = (await client.query("SELECT id,conversation_id,user_id,body,created_at FROM module_chat_conversation_messages WHERE department_id=$1 ORDER BY created_at,id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualReceipts = (await client.query("SELECT conversation_id,user_id,last_read_message_id,last_read_at FROM module_chat_read_receipts WHERE department_id=$1 ORDER BY conversation_id,user_id", [departmentId])).rows as Array<Record<string, unknown>>;
-      const actualEventLinks = (await client.query("SELECT conversation_id,event_id,active,created_at FROM module_chat_event_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId])).rows as Array<Record<string, unknown>>;
+      const actualEventLinks = (await client.query("SELECT conversation_id,event_id,active,managed_by_schedule,created_at FROM module_chat_event_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualGroupLinks = (await client.query("SELECT conversation_id,group_id,created_at FROM module_chat_group_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const mapping = restoreContext?.userIdMap ?? new Map<string, string>();
       const snapshotMembers = snapshot.members;
@@ -184,11 +186,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const actualRows = actual.map(canonical).sort();
         return expectedRows.every((row, index) => row === actualRows[index]);
       };
+      const expectedEventLinks = snapshot.version === 10 ? [] : snapshot.eventLinks!.map(row =>
+        snapshot.version === 11 ? { ...row, managed_by_schedule: false } : row);
       if (!same(expectedConversations, actualConversations)
         || !same(mapped(snapshot.members, ["user_id"]), actualMembers)
         || !same(mapped(snapshot.messages, ["user_id"]), actualMessages)
         || !same(mapped(snapshot.receipts, ["user_id"]), actualReceipts)
-        || !same(snapshot.groupLinks, actualGroupLinks) || !same(snapshot.version === 11 ? snapshot.eventLinks! : [], actualEventLinks)) return { ready: false, blockers: ["Chat records differ from the source snapshot after restore."] };
+        || !same(snapshot.groupLinks, actualGroupLinks) || !same(expectedEventLinks, actualEventLinks)) return { ready: false, blockers: ["Chat records differ from the source snapshot after restore."] };
       return { ready: true, blockers: [] };
     },
   });

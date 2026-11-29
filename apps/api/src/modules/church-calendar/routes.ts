@@ -1,6 +1,7 @@
 import { registerCalendarGroupAttendance } from "./calendar-group-attendance.js";
 import { registerSignupAssignment } from "./signup-assignment.js";
 import { registerSignupAppointmentLinks } from "./signup-appointment-links.js";
+import { registerCalendarEventChatSchedule, startCalendarEventChatSchedule } from "./event-chat-schedule.js";
 import { registerCalendarSignupSchedule, setSignupSchedule, signupLeadDaysSchema, signupDeactivateDaysSchema, startCalendarSignupWorker } from "./signup-schedule.js";
 import { registrationFormTemplatesInstalled, lockRegistrationTemplate, copyRegistrationForm, createDraftRegistrationGroup } from "./registration-groups.js";
 import { registerCalendarRemoval } from "./remove-appointment.js";
@@ -298,6 +299,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerSignupAssignment(app, context, canManageCalendar);
   registerCalendarSignupSchedule(app, context, (request) => canManageCalendar(request, "community", null)
     && (request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage")));
+  registerCalendarEventChatSchedule(app, context, (request) => canManageCalendar(request, "community", null) && canManageServiceEvents(request));
+  startCalendarEventChatSchedule(app, context);
   startCalendarSignupWorker(app, context);
   registerCalendarTagDefinitions(app, context, (request) => canManageCalendar(request, "community", null));
   registerCalendarMeetingRequests(app, context, canManageCalendar);

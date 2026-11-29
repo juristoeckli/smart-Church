@@ -5,6 +5,7 @@ import type { ModuleServerContext, ReplicationExportContext, ReplicationRestoreC
 
 const tables = {
   calendars: { name: "church_calendar_calendars", key: "id", columns: "id name scope group_id owner_user_id color created_by created_at updated_at archived_at sort_order allow_member_appointments default_service_plan_template_id historical_actor_id historical_actor_name" },
+  eventChatSettings: { name: "church_calendar_event_chat_settings", key: "department_id", columns: "calendar_ids activate_days_before deactivate_days_after updated_by" },
   appointments: { name: "church_calendar_appointments", key: "id", columns: "id calendar_id title subtitle description starts_at ends_at all_day place url internal_only tags recurrence linked_event_id signup_group_id responsible_contact_id time_zone created_by created_at updated_at archived_at historical_actor_id historical_actor_name" },
   exceptions: { name: "church_calendar_appointment_exceptions", key: "appointment_id,original_start", columns: "appointment_id original_start cancelled overrides updated_by updated_at historical_actor_id historical_actor_name", child: true },
   signupSchedules: { name: "church_calendar_signup_schedules", key: "appointment_id", columns: "appointment_id lead_days template_group_id created_by auto_publish deactivate_after_days", child: true },
@@ -25,7 +26,7 @@ const tables = {
 } satisfies Record<string, { name: string; columns: string; key: string; child?: boolean }>;
 type Table = keyof typeof tables;
 type Row = Record<string, unknown>;
-type Snapshot = { version: 7; calendarBookingEvidence?: string } & Record<Table, Row[]>;
+type Snapshot = { version: 8; calendarBookingEvidence?: string } & Record<Table, Row[]>;
 const keys = Object.keys(tables) as Table[];
 const wallTimes = new Set(["starts_at", "ends_at", "original_start", "occurrence_start"]);
 const tokenTables = ["feeds", "agendaPublications", "subscriptions"] as const;
@@ -40,16 +41,16 @@ function record(value: unknown): value is Row {
 }
 
 function readSnapshot(input: unknown): Snapshot {
-  if (!record(input) || input.version !== 7) throw new Error("The Church Calendar snapshot is invalid.");
+  if (!record(input) || (input.version !== 7 && input.version !== 8)) throw new Error("The Church Calendar snapshot is invalid.");
   for (const key of keys) {
     const columns = tables[key].columns.split(" ");
-    const rows = input[key];
+    const rows = input.version === 7 && key === "eventChatSettings" ? [] : input[key];
     if (!Array.isArray(rows) || !rows.every((row) => record(row) &&
       Object.keys(row).length === columns.length && columns.every((column) => Object.hasOwn(row, column)))) {
       throw new Error(`Church Calendar snapshot rows for ${key} are invalid.`);
     }
   }
-  return input as Snapshot;
+  return (input.version === 7 ? { ...input, version: 8, eventChatSettings: [] } : input) as Snapshot;
 }
 
 
@@ -85,6 +86,15 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
   const groups = ids("church_groups"), people = ids("contacts"), events = ids("service_events"), serviceTemplates = ids("service_plan_templates");
   const members = ids("department_memberships", "user_id");
   const calendars = new Set(snapshot.calendars.map((row) => row.id));
+  const sharedCalendars = new Set(snapshot.calendars.filter(row => row.scope === "community" || row.scope === "group").map(row => row.id));
+  const validScheduleDays = (days: unknown) => Number.isInteger(days) && Number(days) >= 0 && Number(days) <= 365;
+  if (snapshot.eventChatSettings.length > 1 || snapshot.eventChatSettings.some(row =>
+    !Array.isArray(row.calendar_ids) || row.calendar_ids.length > 100 || new Set(row.calendar_ids).size !== row.calendar_ids.length
+    || row.calendar_ids.some(id => !sharedCalendars.has(id)) || !validScheduleDays(row.activate_days_before)
+    || !validScheduleDays(row.deactivate_days_after) || (row.updated_by !== null &&
+      (typeof row.updated_by !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.updated_by))))) {
+    throw new Error("A Church Calendar event chat schedule has invalid settings or references a calendar outside the location.");
+  }
   const appointments = new Set(snapshot.appointments.map((row) => row.id));
   const publications = new Set(snapshot.agendaPublications.map((row) => row.id));
   if ([...snapshot.calendars.filter((row) => row.scope === "personal").map((row) => row.owner_user_id),
@@ -137,7 +147,7 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
 }
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<Snapshot> {
-  const snapshot = { version: 7 } as Snapshot;
+  const snapshot = { version: 8 } as Snapshot;
   for (const key of keys) {
     const table = tables[key];
     const columns = table.columns.split(" ").map((column) => {
@@ -196,7 +206,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     return totals.rows[0].count;
   };
   context.replication.register({
-    schemaVersion: "7",
+    schemaVersion: "8",
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean(await count(pool, departmentId) || (await blockers(pool, departmentId)).length);
@@ -247,7 +257,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     },
     async prepareRestore(client, departmentId, input) {
       if (input === undefined) return;
-      for (const key of ["calendars", "generations", "tags", "agendaPublications", "signupDeactivations"] as const) {
+      for (const key of ["eventChatSettings", "calendars", "generations", "tags", "agendaPublications", "signupDeactivations"] as const) {
         await client.query(`DELETE FROM ${tables[key].name} WHERE department_id=$1`, [departmentId]);
       }
     },
