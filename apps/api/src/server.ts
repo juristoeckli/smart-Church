@@ -11,6 +11,7 @@ import { findServiceVerificationConflict, registerServiceQualificationVerificati
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
 import { normalizedWorshipLabels, validWorshipArrangementSource, worshipCcliSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
+import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
 import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
@@ -473,7 +474,7 @@ app.addHook("onSend", async (request, reply, payload) => {
     && String(reply.getHeader("Content-Type")).startsWith("text/html");
   if (!isCalendarEmbed) {
     reply.header("X-Frame-Options", "DENY");
-    reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    if (!reply.hasHeader("Referrer-Policy")) reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
   }
   reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   if (process.env.NODE_ENV === "production" && !directHttpMode && !allowHttpFallback && request.protocol === "https") reply.header("Strict-Transport-Security", "max-age=31536000");
@@ -505,7 +506,7 @@ app.addHook("preHandler", async (request, reply) => {
     }
   }
   const calendarSubscriptionRequest = (request.method === "GET" || request.method === "HEAD")
-    && ["/api/public/church-calendar/subscription.ics", "/api/public/resource-scheduler/subscription.ics"]
+    && ["/api/public/church-calendar/subscription.ics", "/api/public/resource-scheduler/subscription.ics", personalDutyFeedPath]
       .includes(new URL(request.url, "http://localhost").pathname);
   const publicCalendarSyncRequest = request.method === "GET" && (
     /^\/api\/public\/calendar-sync\/feed\/[A-Za-z0-9_-]{40,80}\.ics$/.test(new URL(request.url, "http://localhost").pathname)
@@ -4121,6 +4122,9 @@ app.post<{ Body: { cancellationToken: string } }>("/api/public/event-registratio
 registerServiceEventFilesRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerPersonalDutyCalendar(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: activeDepartmentId, validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerServiceQualificationVerification(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),

@@ -35,6 +35,7 @@ import { ProPresenterExport } from "./ProPresenterExport";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
 import { servicePlanLinkUrl } from "./service-plan-link";
 import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
+import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 
 import { templateFromServiceAgenda } from "./service-plan-template";
 
@@ -1411,6 +1412,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       </section>
       <VolunteerAvailability key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         onChanged={() => setAbsenceRevision((current) => current + 1)}
+        t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />
+
+      <DutyCalendarSubscription key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />
 
       <section className="stat-grid event-stat-grid" aria-label={translate("events.summaryLabel")}>
