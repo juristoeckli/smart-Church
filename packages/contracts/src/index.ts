@@ -85,6 +85,7 @@ export type LiveRunSheetAction = "start" | "previous" | "next" | "pause" | "resu
 export type LiveRunSheetStatus = {
   revision: string | null;
   canControl: boolean;
+  requiresFinalization: boolean;
   active: {
     mode: "running" | "paused";
     index: number;

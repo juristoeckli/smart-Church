@@ -1,6 +1,8 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.proPresenterIncludeFiles": "Include presentation files",
+  "events.proPresenterPlaceholderOnly": "The playlist will contain song placeholders.",
   "events.songSourceSettings": "Manage song sources",
   "events.songSourceAdd": "New source",
   "events.songSourceName": "Source name",
@@ -47,6 +49,7 @@ const eventEnglish = {
   "events.worshipChooseLocalFile": "Choose a file to upload", "events.worshipUploadHelp": "Drop a file here or choose one to upload to this location’s File Storage.", "events.worshipUploadAttach": "Upload and attach", "events.worshipUploadEmpty": "Choose a file that contains data.", "events.worshipUploadTooLarge": "Files must be 25 MiB or smaller.", "events.worshipUploadOneFile": "Drop one file at a time.", "events.worshipUploadFailed": "Could not upload and attach the file.",
   "events.worshipSongFiles": "Song files", "events.worshipArrangementFiles": "Arrangement files", "events.worshipFilesLoading": "Loading files…", "events.worshipFilesLoadFailed": "Could not load files.", "events.worshipFilesUpdateFailed": "Could not update the attachment.", "events.worshipFilesDownloadFailed": "This file could not be downloaded.", "events.worshipDownloadFile": "Download", "events.worshipDetachFile": "Detach", "events.worshipNoAttachedFiles": "No accessible files attached.", "events.worshipFindStoredFile": "Search File Storage", "events.worshipChooseStoredFile": "Choose a stored file", "events.worshipAttachStoredFile": "Attach file",
   "events.markForComparison": "Compare", "events.showMarkedStaffingEvents": "Show marked events ({count})", "events.showAllStaffingEvents": "Show all matching events", "events.clearStaffingComparison": "Clear selection", "events.noMarkedStaffingEvents": "No marked events match these filters.",
+  "events.liveRequiresFinalization": "Finalize the run sheet to enable live controls.",
   "events.liveOnSchedule": "On schedule", "events.liveAheadOfSchedule": "{duration} ahead of schedule", "events.liveBehindSchedule": "{duration} behind schedule",
   "events.localNotice": "Local workspace · Services and events are saved for {location}", "events.unavailable": "Events unavailable · {error}", "events.tryAgain": "Try again",
   "events.eyebrow": "GATHER AND CONNECT", "events.title": "Services & events", "events.subtitle": "Keep your church gatherings and community moments in one shared schedule.", "events.visitorFollowups": "Visitor follow-ups", "events.addEvent": "Add event",
@@ -76,6 +79,8 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.proPresenterIncludeFiles": "Präsentationsdateien einbetten",
+  "events.proPresenterPlaceholderOnly": "Die Wiedergabeliste enthält Platzhalter für die Lieder.",
   "events.songSourceSettings": "Liedquellen verwalten",
   "events.songSourceAdd": "Neue Quelle",
   "events.songSourceName": "Quellenname",
@@ -122,6 +127,7 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
   "events.worshipChooseLocalFile": "Datei zum Hochladen auswählen", "events.worshipUploadHelp": "Ziehe eine Datei hierher oder wähle sie für die Dateiablage dieses Standorts aus.", "events.worshipUploadAttach": "Hochladen und anhängen", "events.worshipUploadEmpty": "Wähle eine Datei mit Inhalt aus.", "events.worshipUploadTooLarge": "Dateien dürfen höchstens 25 MiB gross sein.", "events.worshipUploadOneFile": "Lege jeweils eine Datei ab.", "events.worshipUploadFailed": "Die Datei konnte nicht hochgeladen und angehängt werden.",
   "events.worshipSongFiles": "Lieddateien", "events.worshipArrangementFiles": "Arrangement-Dateien", "events.worshipFilesLoading": "Dateien werden geladen…", "events.worshipFilesLoadFailed": "Dateien konnten nicht geladen werden.", "events.worshipFilesUpdateFailed": "Der Anhang konnte nicht aktualisiert werden.", "events.worshipFilesDownloadFailed": "Diese Datei konnte nicht heruntergeladen werden.", "events.worshipDownloadFile": "Herunterladen", "events.worshipDetachFile": "Verknüpfung lösen", "events.worshipNoAttachedFiles": "Keine zugänglichen Dateien angehängt.", "events.worshipFindStoredFile": "Dateiablage durchsuchen", "events.worshipChooseStoredFile": "Gespeicherte Datei auswählen", "events.worshipAttachStoredFile": "Datei anhängen",
   "events.markForComparison": "Vergleichen", "events.showMarkedStaffingEvents": "Markierte Anlässe anzeigen ({count})", "events.showAllStaffingEvents": "Alle passenden Anlässe anzeigen", "events.clearStaffingComparison": "Auswahl aufheben", "events.noMarkedStaffingEvents": "Keine markierten Anlässe entsprechen diesen Filtern.",
+  "events.liveRequiresFinalization": "Schliesse den Ablaufplan ab, um die Live-Steuerung zu aktivieren.",
   "events.liveOnSchedule": "Im Zeitplan", "events.liveAheadOfSchedule": "{duration} vor dem Zeitplan", "events.liveBehindSchedule": "{duration} hinter dem Zeitplan",
   "events.localNotice": "Lokaler Arbeitsbereich · Gottesdienste und Anlässe werden für {location} gespeichert", "events.unavailable": "Anlässe nicht verfügbar · {error}", "events.tryAgain": "Erneut versuchen",
   "events.eyebrow": "ZUSAMMENKOMMEN", "events.title": "Gottesdienste & Anlässe", "events.subtitle": "Gottesdienste und gemeinsame Momente an einem Ort planen.", "events.visitorFollowups": "Gäste nachfassen", "events.addEvent": "Anlass hinzufügen",
@@ -151,6 +157,8 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.proPresenterIncludeFiles": "Inclure les fichiers de présentation",
+  "events.proPresenterPlaceholderOnly": "La liste de lecture contiendra des espaces réservés pour les chants.",
   "events.songSourceSettings": "Gérer les sources de chants",
   "events.songSourceAdd": "Nouvelle source",
   "events.songSourceName": "Nom de la source",
@@ -197,6 +205,7 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
   "events.worshipChooseLocalFile": "Choisir un fichier à téléverser", "events.worshipUploadHelp": "Déposez un fichier ici ou choisissez-en un pour le stockage de ce site.", "events.worshipUploadAttach": "Téléverser et joindre", "events.worshipUploadEmpty": "Choisissez un fichier qui contient des données.", "events.worshipUploadTooLarge": "Les fichiers doivent faire au plus 25 Mio.", "events.worshipUploadOneFile": "Déposez un seul fichier à la fois.", "events.worshipUploadFailed": "Impossible de téléverser et de joindre le fichier.",
   "events.worshipSongFiles": "Fichiers du chant", "events.worshipArrangementFiles": "Fichiers de l’arrangement", "events.worshipFilesLoading": "Chargement des fichiers…", "events.worshipFilesLoadFailed": "Impossible de charger les fichiers.", "events.worshipFilesUpdateFailed": "Impossible de modifier la pièce jointe.", "events.worshipFilesDownloadFailed": "Impossible de télécharger ce fichier.", "events.worshipDownloadFile": "Télécharger", "events.worshipDetachFile": "Détacher", "events.worshipNoAttachedFiles": "Aucun fichier joint accessible.", "events.worshipFindStoredFile": "Rechercher dans le stockage", "events.worshipChooseStoredFile": "Choisir un fichier stocké", "events.worshipAttachStoredFile": "Joindre le fichier",
   "events.markForComparison": "Comparer", "events.showMarkedStaffingEvents": "Afficher les événements sélectionnés ({count})", "events.showAllStaffingEvents": "Afficher tous les événements correspondants", "events.clearStaffingComparison": "Effacer la sélection", "events.noMarkedStaffingEvents": "Aucun événement sélectionné ne correspond aux filtres.",
+  "events.liveRequiresFinalization": "Finalisez le déroulé pour activer les commandes en direct.",
   "events.liveOnSchedule": "À l’heure", "events.liveAheadOfSchedule": "{duration} d’avance", "events.liveBehindSchedule": "{duration} de retard",
   "events.localNotice": "Espace local · les cultes et événements sont enregistrés pour {location}", "events.unavailable": "Événements indisponibles · {error}", "events.tryAgain": "Réessayer",
   "events.eyebrow": "SE RASSEMBLER", "events.title": "Cultes et événements", "events.subtitle": "Retrouvez les rencontres de l’église et de la communauté dans un calendrier commun.", "events.visitorFollowups": "Suivi des visiteurs", "events.addEvent": "Ajouter un événement",
@@ -226,6 +235,8 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.proPresenterIncludeFiles": "Includi i file di presentazione",
+  "events.proPresenterPlaceholderOnly": "La playlist conterrà segnaposto per i canti.",
   "events.songSourceSettings": "Gestisci le fonti dei canti",
   "events.songSourceAdd": "Nuova fonte",
   "events.songSourceName": "Nome della fonte",
@@ -272,6 +283,7 @@ const eventItalian: Record<keyof typeof eventEnglish, string> = {
   "events.worshipChooseLocalFile": "Scegli un file da caricare", "events.worshipUploadHelp": "Trascina un file qui o scegline uno da caricare nell’archivio di questa sede.", "events.worshipUploadAttach": "Carica e allega", "events.worshipUploadEmpty": "Scegli un file che contenga dati.", "events.worshipUploadTooLarge": "I file devono essere al massimo di 25 MiB.", "events.worshipUploadOneFile": "Trascina un file alla volta.", "events.worshipUploadFailed": "Impossibile caricare e allegare il file.",
   "events.worshipSongFiles": "File del brano", "events.worshipArrangementFiles": "File dell’arrangiamento", "events.worshipFilesLoading": "Caricamento dei file…", "events.worshipFilesLoadFailed": "Impossibile caricare i file.", "events.worshipFilesUpdateFailed": "Impossibile aggiornare l’allegato.", "events.worshipFilesDownloadFailed": "Impossibile scaricare il file.", "events.worshipDownloadFile": "Scarica", "events.worshipDetachFile": "Scollega", "events.worshipNoAttachedFiles": "Nessun file allegato accessibile.", "events.worshipFindStoredFile": "Cerca nell’archivio file", "events.worshipChooseStoredFile": "Scegli un file archiviato", "events.worshipAttachStoredFile": "Allega file",
   "events.markForComparison": "Confronta", "events.showMarkedStaffingEvents": "Mostra eventi selezionati ({count})", "events.showAllStaffingEvents": "Mostra tutti gli eventi corrispondenti", "events.clearStaffingComparison": "Cancella selezione", "events.noMarkedStaffingEvents": "Nessun evento selezionato corrisponde ai filtri.",
+  "events.liveRequiresFinalization": "Finalizza il programma per abilitare i comandi in diretta.",
   "events.liveOnSchedule": "In orario", "events.liveAheadOfSchedule": "{duration} di anticipo", "events.liveBehindSchedule": "{duration} di ritardo",
   "events.localNotice": "Area di lavoro locale · celebrazioni ed eventi vengono salvati per {location}", "events.unavailable": "Eventi non disponibili · {error}", "events.tryAgain": "Riprova",
   "events.eyebrow": "INCONTRARSI E CONDIVIDERE", "events.title": "Celebrazioni ed eventi", "events.subtitle": "Raccogli gli incontri della chiesa e della comunità in un unico calendario.", "events.visitorFollowups": "Ricontattare i visitatori", "events.addEvent": "Aggiungi evento",

@@ -3,6 +3,7 @@ import { Download } from "lucide-react";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { savedProjectionFiles } from "./worship-projection-files";
 import { proPresenter7Playlist } from "./pro-presenter-playlist";
+import { translate } from "./i18n";
 
 export function ProPresenterExport({ event, songs, departmentId }: {
   event: Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
@@ -10,6 +11,7 @@ export function ProPresenterExport({ event, songs, departmentId }: {
   departmentId: string;
 }) {
   const [files, setFiles] = useState<File[]>([]);
+  const [includePresentationFiles, setIncludePresentationFiles] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ embeddedCount: number; missingSongs: string[] }>();
@@ -21,7 +23,7 @@ export function ProPresenterExport({ event, songs, departmentId }: {
     setError("");
     setResult(undefined);
     try {
-      const source = await savedProjectionFiles(event, songs, departmentId, "propresenter7", true, files);
+      const source = includePresentationFiles ? await savedProjectionFiles(event, songs, departmentId, "propresenter7", true, files) : [];
       const { blob, embeddedCount, missingSongs } = await proPresenter7Playlist(event, songs, source);
       const title = event.title.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, "-").trim().slice(0, 100);
       const url = URL.createObjectURL(blob);
@@ -43,9 +45,14 @@ export function ProPresenterExport({ event, songs, departmentId }: {
   return <details className="event-projection-export">
     <summary className="button button-secondary"><Download size={15} /> ProPresenter 7</summary>
     <form onSubmit={eventSubmit => void download(eventSubmit)}>
-      <p>Saved arrangement files are included when available. To supply a file for this download, use Song Title.pro or Song Title - Arrangement.pro.</p>
-      <label>Presentation files<input type="file" accept=".pro" multiple disabled={busy}
-        onChange={change => { setFiles(Array.from(change.currentTarget.files ?? [])); setError(""); setResult(undefined); }} /></label>
+      <label className="qualification-manager-active"><input type="checkbox" checked={includePresentationFiles} disabled={busy}
+        onChange={change => { setIncludePresentationFiles(change.target.checked); setError(""); setResult(undefined); }} />
+        {translate("events.proPresenterIncludeFiles")}</label>
+      {includePresentationFiles ? <>
+        <p>Saved arrangement files are included when available. To supply a file for this download, use Song Title.pro or Song Title - Arrangement.pro.</p>
+        <label>Presentation files<input type="file" accept=".pro" multiple disabled={busy}
+          onChange={change => { setFiles(Array.from(change.currentTarget.files ?? [])); setError(""); setResult(undefined); }} /></label>
+      </> : <p>{translate("events.proPresenterPlaceholderOnly")}</p>}
       <button className="button button-secondary" type="submit" disabled={busy}>
         {busy ? "Preparing playlist…" : "Download playlist bundle"}
       </button>

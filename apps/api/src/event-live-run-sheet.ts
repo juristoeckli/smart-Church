@@ -30,6 +30,8 @@ type EventRow = {
   is_all_day: boolean;
   time_zone: string;
   can_control: boolean;
+  shared_agenda_source_id: string | null;
+  agenda_locked: boolean;
 };
 type Params = { id: string };
 type Command = { action: LiveRunSheetAction; expectedRevision: string | null };
@@ -41,6 +43,10 @@ const body = { type: "object", additionalProperties: false, required: ["action",
   expectedRevision: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] },
 } } as const;
 const eventQuery = `SELECT event.time_plan, event.live_run_sheet, event.source_system, event.cancelled_at,
+  event.shared_agenda_source_id,
+  CASE WHEN event.shared_agenda_source_id IS NULL THEN event.agenda_locked
+    ELSE COALESCE(owner.agenda_locked AND owner.shared_agenda_source_id IS NULL
+      AND owner.source_system IS NULL AND owner.cancelled_at IS NULL, false) END AS agenda_locked,
   event.event_date::text, to_char(event.start_time, 'HH24:MI') AS start_time,
   to_char(event.end_time, 'HH24:MI') AS end_time, event.is_all_day, department.time_zone,
   ($4::boolean OR EXISTS (
@@ -60,6 +66,7 @@ const eventQuery = `SELECT event.time_plan, event.live_run_sheet, event.source_s
         AND COALESCE(response.status,slot.position->>'sourceResponseStatus','pending')<>'declined'
   )) AS can_control
   FROM service_events event JOIN departments department ON department.id=event.department_id
+  LEFT JOIN service_events owner ON owner.department_id=event.department_id AND owner.id=event.shared_agenda_source_id
   WHERE event.department_id=$1 AND event.id=$2`;
 
 function agenda(row: EventRow) {
@@ -98,9 +105,16 @@ function scheduleOffset(row: EventRow, plan: ServicePlanItem[], active: NonNulla
   return plannedStart ? active.itemStartedAt - plannedStart.instant : null;
 }
 
-function status(row: EventRow, plan: ServicePlanItem[], state: StoredState | null, now: number): LiveRunSheetStatus {
-  const active = state?.active;
-  return { revision: state?.revision ?? null, canControl: row.can_control && plan.length > 0, active: active ? {
+function canControlAgenda(row: EventRow, canManage: boolean, active: StoredState["active"]) {
+  // An existing session can be finished by a manager if its agenda is reopened.
+  return row.agenda_locked || (canManage && Boolean(active));
+}
+
+function status(row: EventRow, plan: ServicePlanItem[], state: StoredState | null, now: number, canManage: boolean): LiveRunSheetStatus {
+  const active = state?.active ?? null;
+  const eligible = row.can_control && plan.length > 0;
+  const canControl = eligible && canControlAgenda(row, canManage, active);
+  return { revision: state?.revision ?? null, canControl, requiresFinalization: eligible && !canControl, active: active ? {
     mode: active.mode, index: active.index, title: plan[active.index].title,
     previous: active.index > 0, nextTitle: plan[active.index + 1]?.title ?? null,
     remainingMs: remainingTime(active, now), scheduleOffsetMs: scheduleOffset(row, plan, active),
@@ -140,7 +154,7 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
     return resolveScope(request, reply);
   }
 
-  function eventParams(request: FastifyRequest<{ Params: Params }>, departmentId: string) {
+  function eventParams(request: FastifyRequest<{ Params: Params }>, departmentId: string): [string, string, string | null, boolean] {
     return [departmentId, request.params.id, request.authenticatedUser?.id ?? null,
       hasLocationPermission(request.activeDepartmentRole, request.activeDepartmentPermissions, "events_manage")];
   }
@@ -148,11 +162,12 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
   app.get<{ Params: Params }>(path, { schema: { params } }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
-    const { rows: [row] } = await pool!.query<EventRow>(eventQuery, eventParams(request, departmentId));
+    const values = eventParams(request, departmentId);
+    const { rows: [row] } = await pool!.query<EventRow>(eventQuery, values);
     if (!row) return reply.code(404).send({ error: "Event not found." });
     const { plan, state } = agenda(row);
     const access = await readWorshipAgendaSongAccess(pool!, departmentId, request.authenticatedUser!.id, [plan]);
-    return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), state, now());
+    return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), state, now(), values[3]);
   });
 
   app.put<{ Params: Params; Body: Command }>(path, { schema: { params, body } }, async (request, reply) => {
@@ -165,7 +180,17 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
       }
-      const { rows: [row] } = await client.query<EventRow>(eventQuery + " FOR UPDATE OF event", eventParams(request, departmentId));
+      const values = eventParams(request, departmentId);
+      const { rows: [link] } = await client.query<Pick<EventRow, "shared_agenda_source_id">>(
+        "SELECT shared_agenda_source_id FROM service_events WHERE department_id=$1 AND id=$2",
+        [departmentId, request.params.id],
+      );
+      // Match agenda writes by locking the owner before the linked event.
+      if (link?.shared_agenda_source_id) {
+        await client.query("SELECT id FROM service_events WHERE department_id=$1 AND id=$2 FOR SHARE",
+          [departmentId, link.shared_agenda_source_id]);
+      }
+      const { rows: [row] } = await client.query<EventRow>(eventQuery + " FOR UPDATE OF event", values);
       if (!row) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Event not found." });
@@ -174,7 +199,15 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
         await client.query("ROLLBACK");
         return reply.code(403).send({ error: "You do not have permission to control this live run sheet." });
       }
+      if (row.shared_agenda_source_id !== link?.shared_agenda_source_id) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "The shared agenda changed. Reload the event and try again." });
+      }
       const { plan, planHash, state } = agenda(row);
+      if (plan.length > 0 && !canControlAgenda(row, values[3], state?.active ?? null)) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "Finalize the agenda before controlling the live run sheet." });
+      }
       const timestamp = now();
       const active = transition(plan, state?.active ?? null, request.body.action, timestamp);
       if (row.cancelled_at || row.source_system || active === undefined
@@ -187,7 +220,7 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
         [departmentId, request.params.id, JSON.stringify(next)]);
       const access = await readWorshipAgendaSongAccess(client, departmentId, request.authenticatedUser!.id, [plan]);
       await client.query("COMMIT");
-      return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), next, timestamp);
+      return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), next, timestamp, values[3]);
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

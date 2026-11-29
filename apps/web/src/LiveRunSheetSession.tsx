@@ -115,6 +115,7 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
   return <>
     {connectionError && <p role="status">{connectionError}</p>}
     {actionError && <p role="alert">{actionError}</p>}
+    {sample?.status.requiresFinalization && <p role="status">{translate("events.liveRequiresFinalization")}</p>}
     {active && sample ? <>
       <p role="status">{active.mode === "paused" ? "Paused" : "Live"} · <strong>{active.title}</strong></p>
       <Countdown sample={sample} />
