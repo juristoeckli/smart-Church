@@ -1566,7 +1566,15 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
         await pool.query("UPDATE churchtools_sync_settings SET last_sync_at=now(),last_sync_error=NULL,people_count=$2,group_count=$3,service_count=$4,updated_at=now() WHERE department_id=$1", [departmentId, people.length, groups.length, services.length]);
-        return { people: people.length, groups: groups.length, services: services.length, resources: resources.length };
+        const activeServices = services.filter(event => event.cancelled !== true);
+        return {
+          people: people.length, groups: groups.length, services: services.length, resources: resources.length,
+          staffing: {
+            positions: activeServices.reduce((count, event) => count + event.positions.length, 0),
+            eventsWithPositions: activeServices.filter(event => event.positions.length > 0).length,
+            eventsChecked: activeServices.length,
+          },
+        };
       } catch (error) {
         await statusError(departmentId, error instanceof Error ? error.message : "Sync failed.");
         throw error;

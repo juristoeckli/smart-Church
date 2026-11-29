@@ -29,6 +29,7 @@ type SyncStatus = {
   resourceCount: number;
   migration?: { page: number; total: number; created: number; updated: number; skipped: number; failed?: number; failedRecords?: Array<{ area: string; sourceId: string }>; complete: boolean; previewAt: string; startDate: string; endDate: string } | null;
 };
+type StaffingSyncSummary = { positions: number; eventsWithPositions: number; eventsChecked: number };
 type ChurchToolsMigrationPreview = { complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; unmappedFields?: string[] }> };
 
 function shiftUtcYear(years: number) {
@@ -42,6 +43,8 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
   const [loginToken, setLoginToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [staffingResult, setStaffingResult] = useState<{ departmentId: string; summary: StaffingSyncSummary }>();
+  const staffingSummary = staffingResult?.departmentId === departmentId ? staffingResult.summary : undefined;
   const [error, setError] = useState("");
   const [migrationStartDate, setMigrationStartDate] = useState(() => shiftUtcYear(-5));
   const [migrationEndDate, setMigrationEndDate] = useState(() => shiftUtcYear(5));
@@ -66,11 +69,17 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
 
   useEffect(() => { void load(); }, [load]);
 
-  async function request(path: string, method: string, body?: object) {
+  async function request<T extends object = Record<string, unknown>>(path: string, method: string, body?: object) {
     const response = await fetch(path, { method, headers: { "x-department-id": departmentId, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
-    const result = await response.json() as { error?: string };
+    const result = await response.json() as T & { error?: string };
     if (!response.ok) throw new Error(result.error ? t(result.error) : t("The request failed."));
     return result;
+  }
+
+  async function runSync() {
+    setStaffingResult(undefined);
+    const result = await request<{ staffing?: StaffingSyncSummary }>("/api/modules/sync/churchtools/run", "POST");
+    if (result.staffing) setStaffingResult({ departmentId, summary: result.staffing });
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -78,7 +87,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
     try {
       await request("/api/modules/sync/churchtools", "PUT", { instanceUrl, ...(loginToken.trim() ? { loginToken: loginToken.trim() } : {}) });
       setLoginToken("");
-      await request("/api/modules/sync/churchtools/run", "POST");
+      await runSync();
       setFeedback(t("ChurchTools connection saved and the first sync is complete.")); await load();
     } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not save ChurchTools settings.")); await load(); }
     finally { setBusy(false); }
@@ -86,7 +95,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
 
   async function syncNow() {
     setBusy(true); setFeedback(""); setError("");
-    try { await request("/api/modules/sync/churchtools/run", "POST"); setFeedback(t("ChurchTools data synced.")); await load(); }
+    try { await runSync(); setFeedback(t("ChurchTools data synced.")); await load(); }
     catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Sync failed.")); await load(); }
     finally { setBusy(false); }
   }
@@ -94,7 +103,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
   async function previewMigration() {
     setBusy(true); setFeedback(""); setError(""); setMigrationPreview(null);
     try {
-      const result = await request("/api/modules/sync/churchtools/migration-preview", "POST", { startDate: migrationStartDate, endDate: migrationEndDate, includeBookingHistory, includeSongCatalog, includeEventAgendas, includeAgendaGroupNotes, includeMembershipDetails, includeMembershipCustomFields }) as unknown as ChurchToolsMigrationPreview;
+      const result = await request<ChurchToolsMigrationPreview>("/api/modules/sync/churchtools/migration-preview", "POST", { startDate: migrationStartDate, endDate: migrationEndDate, includeBookingHistory, includeSongCatalog, includeEventAgendas, includeAgendaGroupNotes, includeMembershipDetails, includeMembershipCustomFields });
       if (!result.complete || !Array.isArray(result.sample)) throw new Error(t("ChurchTools did not return a complete migration preview."));
       setMigrationPreview(result); await load();
     } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not preview the ChurchTools migration.")); }
@@ -105,7 +114,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
     if (!status?.migration?.previewAt) return;
     setBusy(true); setFeedback(""); setError("");
     try {
-      const result = await request("/api/modules/sync/churchtools/migration", "POST", restart ? { restart: true } : undefined) as unknown as { migration?: NonNullable<SyncStatus["migration"]> };
+      const result = await request<{ migration?: NonNullable<SyncStatus["migration"]> }>("/api/modules/sync/churchtools/migration", "POST", restart ? { restart: true } : undefined);
       if (!result.migration) throw new Error(t("ChurchTools did not return migration progress."));
       await load(); setFeedback(t(result.migration.complete ? "ChurchTools migration is complete." : "Migration batch complete. Continue to resume."));
     } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not import the ChurchTools migration batch.")); await load(); }
@@ -144,6 +153,13 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
         <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy || (!loginToken.trim() && !status?.configured)}><Check size={15} />{busy ? t("Verifying…") : t("Save and verify")}</button></div>
       </form>
       {feedback && <p className="sync-feedback" role="status"><Check size={15} />{feedback}</p>}
+      {staffingSummary && <div className="sync-help" role="status">
+        <p>{t("ChurchTools returned {positions} staffing positions across {staffed} of {checked} active events.")
+          .replace("{positions}", String(staffingSummary.positions))
+          .replace("{staffed}", String(staffingSummary.eventsWithPositions))
+          .replace("{checked}", String(staffingSummary.eventsChecked))}</p>
+        {staffingSummary.eventsChecked > 0 && <p>{t("If you expected more roles, check the ChurchTools account’s event and service-group visibility.")}</p>}
+      </div>}
       {status?.lastSyncError && <p className="sync-feedback sync-feedback-error" role="alert"><CircleAlert size={15} />{t("Last sync failed:")} {t(status.lastSyncError)}</p>}
     </section>
     {settingsPanel && status?.configured && <section className="directory-card sync-settings-card">
