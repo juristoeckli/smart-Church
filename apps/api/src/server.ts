@@ -18,6 +18,7 @@ import { registerOpenDutyDigest } from "./open-duty-digest.js";
 import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
 import { registerWorshipCatalogFileRoutes } from "./worship-catalog-files.js";
 import { registerWorshipCommentRoutes } from "./worship-song-comments.js";
+import { appendDutyRequestHistory, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
@@ -912,9 +913,11 @@ async function validateServiceAssignments(departmentId: string, event: CreateSer
 
 async function syncEventPositionResponses(
   client: PoolClient,
+  departmentId: string,
   eventId: string,
   positions: CreateServiceEvent["positions"],
   previousPositions: CreateServiceEvent["positions"] = [],
+  confirmedPositions: ReadonlySet<number> = new Set(),
 ) {
   const currentPositions = positions ?? [];
   const oldPositions = previousPositions ?? [];
@@ -923,19 +926,32 @@ async function syncEventPositionResponses(
     [eventId],
   );
   const retained = new Map<number, typeof existing.rows[number]>();
-  const usedPositions = new Set<number>();
+  const history: DutyRequestHistoryEntry[] = [];
   for (const response of existing.rows) {
+    const previous = oldPositions[response.position_index];
+    const next = currentPositions[response.position_index];
+    if (previous?.contactId === response.contact_id && next?.contactId === response.contact_id
+      && previous.name.trim().toLocaleLowerCase() === next.name.trim().toLocaleLowerCase()) {
+      retained.set(response.position_index, response);
+    }
+  }
+  for (const response of existing.rows) {
+    if (retained.get(response.position_index) === response) continue;
     const previous = oldPositions[response.position_index];
     if (!previous?.contactId || previous.contactId !== response.contact_id) continue;
     const oldName = previous.name.trim().toLocaleLowerCase();
     const nextIndex = currentPositions.findIndex((position, index) =>
-      !usedPositions.has(index)
+      !retained.has(index)
       && position.contactId === response.contact_id
       && position.name.trim().toLocaleLowerCase() === oldName,
     );
-    if (nextIndex < 0) continue;
+    if (nextIndex < 0) {
+      const replacement = currentPositions[response.position_index];
+      history.push({ contactId: response.contact_id, positionIndex: response.position_index, positionName: previous.name,
+        status: replacement?.contactId && replacement.name.trim().toLocaleLowerCase() === oldName ? "reassigned" : "cleared" });
+      continue;
+    }
     retained.set(nextIndex, response);
-    usedPositions.add(nextIndex);
   }
 
   await client.query("DELETE FROM event_position_responses WHERE event_id=$1", [eventId]);
@@ -943,12 +959,17 @@ async function syncEventPositionResponses(
     const contactId = currentPositions[index].contactId;
     if (!contactId) continue;
     const previousResponse = retained.get(index);
+    const changedAt = new Date();
+    const status = previousResponse?.status ?? (confirmedPositions.has(index) ? "accepted" : "pending");
+    const respondedAt = previousResponse ? previousResponse.responded_at : status === "accepted" ? changedAt : null;
+    if (!previousResponse) history.push({ contactId, positionIndex: index, positionName: currentPositions[index].name, status });
     await client.query(
       `INSERT INTO event_position_responses (event_id,position_index,contact_id,status,responded_at,updated_at)
        VALUES ($1,$2,$3,$4,$5,$6)`,
-      [eventId, index, contactId, previousResponse?.status ?? "pending", previousResponse?.responded_at ?? null, previousResponse?.updated_at ?? new Date()],
+      [eventId, index, contactId, status, respondedAt, previousResponse?.updated_at ?? changedAt],
     );
   }
+  await appendDutyRequestHistory(client, departmentId, eventId, history, "roster");
 }
 
 async function listWorshipSongs(departmentId: string, includeArchived = false): Promise<WorshipSong[]> {
@@ -3227,7 +3248,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
         [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false],
       );
       rows.push(result.rows[0]);
-      await syncEventPositionResponses(client, result.rows[0].id, event.positions);
+      await syncEventPositionResponses(client, selectedDepartmentId, result.rows[0].id, event.positions);
     }
     await client.query("COMMIT");
     if (seriesId) return reply.code(201).send({ seriesId, events: rows.map(mapServiceEvent) });
@@ -3297,7 +3318,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
     [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
   );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
-    await syncEventPositionResponses(client, request.params.id, event.positions, previousPositionsResult.rows[0].positions);
+    await syncEventPositionResponses(client, selectedDepartmentId, request.params.id, event.positions, previousPositionsResult.rows[0].positions);
     const updatedEvent = result.rows[0];
     if (updatedEvent.shared_agenda_source_id) {
       const { rows: [agenda] } = await client.query<{ shared_agenda_source_id: string | null; agenda_locked: boolean }>(
@@ -3393,7 +3414,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
     [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id],
   );
     const previousPositionsByEvent = new Map(affected.map((row) => [row.id, row.positions]));
-    for (const row of result.rows) await syncEventPositionResponses(client, row.id, event.positions, previousPositionsByEvent.get(row.id));
+    for (const row of result.rows) await syncEventPositionResponses(client, selectedDepartmentId, row.id, event.positions, previousPositionsByEvent.get(row.id));
     await client.query("COMMIT");
     return result.rows.map((row) => mapServiceEvent({ ...row, asset_ids: event.assetIds ?? [] }));
   } catch (error) {
@@ -3457,6 +3478,9 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
         return reply.code(403).send({ error: "Contact an event manager to decline this role." });
       }
     }
+    const { rows: [previousResponse] } = await client.query<{ status: string }>(
+      "SELECT status FROM event_position_responses WHERE event_id=$1 AND position_index=$2", [request.params.id, positionIndex],
+    );
     const result = await client.query<{ status: string }>(
       `INSERT INTO event_position_responses (event_id,position_index,contact_id,status,responded_at)
        VALUES ($1,$2,$3,$4,CASE WHEN $4='pending' THEN NULL ELSE now() END)
@@ -3468,6 +3492,10 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
       [request.params.id, positionIndex, contactId, request.body.status],
     );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This position assignment has changed. Refresh the schedule and try again." }); }
+    if (previousResponse?.status !== request.body.status) {
+      await appendDutyRequestHistory(client, selectedDepartmentId, request.params.id,
+        [{ contactId, positionIndex, positionName: position.name, status: request.body.status }], "volunteer");
+    }
     await client.query("COMMIT");
     return { status: result.rows[0].status };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -3652,13 +3680,14 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-qualifications", {
   return result.qualifications;
 });
 
-app.post<{ Params: { id: string }; Body: { contactId: string | null; assignments: Array<{ positionIndex: number; positionName: string; expectedContactId?: string }> } }>("/api/events/:id/positions/bulk-assign", {
+app.post<{ Params: { id: string }; Body: { contactId: string | null; confirm?: boolean; assignments: Array<{ positionIndex: number; positionName: string; expectedContactId?: string }> } }>("/api/events/:id/positions/bulk-assign", {
   schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
     body: {
       type: "object", additionalProperties: false, required: ["contactId", "assignments"],
       properties: {
         contactId: { type: ["string", "null"], format: "uuid" },
+        confirm: { type: "boolean" },
         assignments: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName"], properties: {
           positionIndex: { type: "integer", minimum: 0, maximum: 100 }, positionName: { type: "string", minLength: 1, maxLength: 80 },
           expectedContactId: { type: "string", format: "uuid" },
@@ -3674,6 +3703,12 @@ app.post<{ Params: { id: string }; Body: { contactId: string | null; assignments
   if (!canManage) {
     if (request.headers.authorization || request.authenticatedUser?.isServiceUser) return reply.code(403).send({ error: "A browser session is required for delegated staffing." });
     if (!validModuleMutation(request, reply)) return reply;
+  }
+  const confirm = request.body.confirm === true;
+  if (confirm) {
+    if (!canManage) return reply.code(403).send({ error: "Only event managers can confirm assignments directly." });
+    if (!validModuleMutation(request, reply)) return reply;
+    if (!request.body.contactId) return reply.code(400).send({ error: "Choose a volunteer to confirm." });
   }
   const assignments = request.body.assignments;
   const indices = assignments.map((item) => item.positionIndex);
@@ -3749,7 +3784,8 @@ app.post<{ Params: { id: string }; Body: { contactId: string | null; assignments
                  (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
       [request.params.id, departmentId, JSON.stringify(nextPositions)],
     );
-    await syncEventPositionResponses(client, request.params.id, nextPositions, event.positions);
+    const confirmedPositions = confirm ? new Set(indices) : undefined;
+    await syncEventPositionResponses(client, departmentId, request.params.id, nextPositions, event.positions, confirmedPositions);
     if (revised.length) {
       await client.query(`UPDATE event_position_swap_requests swap SET status='cancelled',responded_at=now()
         FROM jsonb_to_recordset($2::jsonb) changed(position_index integer,contact_id uuid)
@@ -3761,6 +3797,8 @@ app.post<{ Params: { id: string }; Body: { contactId: string | null; assignments
     const visibleAssets = await visibleServiceResourceIds(departmentId, updated.rows[0].asset_ids ?? [], request, client);
     await client.query("COMMIT");
     const updatedEvent = mapServiceEvent({ ...updated.rows[0], asset_ids: (updated.rows[0].asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
+    if (confirmedPositions && updatedEvent.positions) updatedEvent.positions = updatedEvent.positions.map((position, index) =>
+      confirmedPositions.has(index) ? { ...position, responseStatus: "accepted" } : position);
     return canManage ? updatedEvent : { ...serviceEventMemberView(updatedEvent), canFillEventRoles: true };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
@@ -3942,16 +3980,21 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
         if (qualificationError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The swap cannot be completed: ${qualificationError}` }); }
         await client.query("UPDATE service_events SET positions=$2::jsonb,updated_at=now() WHERE id=$1", [event.id, JSON.stringify(positionsForStorage(event.positions))]);
       }
-      for (const [eventId, positionIndex, newContactId] of [
-        [source.id, row.from_position_index, row.target_contact_id],
-        [target.id, row.to_position_index, row.requester_contact_id],
+      for (const [eventId, positionIndex, positionName, oldContactId, newContactId] of [
+        [source.id, row.from_position_index, from.name, row.requester_contact_id, row.target_contact_id],
+        [target.id, row.to_position_index, to.name, row.target_contact_id, row.requester_contact_id],
       ] as const) {
+        const status = acrossEvents ? "accepted" : "pending";
         await client.query(
           `INSERT INTO event_position_responses(event_id,position_index,contact_id,status,responded_at)
            VALUES($1,$2,$3,$4,CASE WHEN $4='accepted' THEN now() ELSE NULL END)
            ON CONFLICT(event_id,position_index) DO UPDATE SET contact_id=EXCLUDED.contact_id,status=EXCLUDED.status,responded_at=EXCLUDED.responded_at,updated_at=now()`,
-          [eventId, positionIndex, newContactId, acrossEvents ? "accepted" : "pending"],
+          [eventId, positionIndex, newContactId, status],
         );
+        await appendDutyRequestHistory(client, selectedDepartmentId, eventId, [
+          { contactId: oldContactId, positionIndex, positionName, status: "reassigned" },
+          { contactId: newContactId, positionIndex, positionName, status },
+        ], "swap");
       }
     }
     await client.query("UPDATE event_position_swap_requests SET status=$2,responded_at=now() WHERE id=$1", [request.params.id, request.body.decision]);
@@ -4315,6 +4358,10 @@ registerWorshipCatalogFileRoutes(app, { pool: pool ?? null, available: () => dat
 registerWorshipCommentRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerDutyRequestHistoryRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
+});
 
 registerEventStaffingRoleRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),

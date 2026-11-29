@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
+import { appendDutyRequestHistory } from "../../event-staffing-request-history.js";
 import { parseChurchToolsEventDateTime } from "./event-time.js";
 
 type Db = Pick<PoolClient, "query">;
@@ -117,5 +118,8 @@ export async function applyChurchToolsVolunteerResponses(db: Db, scope: Scope, r
     [scope.departmentId, scope.instanceUrl, scope.eventId, row.sourceId, row.serviceId, row.personId, review.event.id, row.contactId, row.positionIndex]);
     if (!receipt.rowCount) throw new VolunteerResponseReviewError("A selected response already has a source receipt.");
   }
+  await appendDutyRequestHistory(db, scope.departmentId, review.event.id, pending.map(row => ({
+    contactId: row.contactId, positionName: row.name, positionIndex: row.positionIndex, status: "accepted",
+  })), "import");
   return { imported: pending.length, replayed: false };
 }

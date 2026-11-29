@@ -8,6 +8,7 @@ import { registrationFormTemplatesInstalled, lockRegistrationTemplate, copyRegis
 import { registerCalendarRemoval } from "./remove-appointment.js";
 import { registerCalendarBookingDecisions } from "./booking-decisions.js";
 import { addResourcesToNewCalendarAppointment, type CalendarCreatedBooking } from "./new-appointment-resources.js";
+import { appendDutyRequestHistory } from "../../event-staffing-request-history.js";
 import { resourceSelectionListSchema, type ResourceSelection } from "../../resource-booking-series-write.js";
 import { calendarImageMetadataSchema, defaultCalendarImageMetadata, normalizeCalendarImageMetadata, type CalendarImageMetadata } from "./image-metadata.js";
 import { registerCalendarEmailSubscriptions } from "./email-subscriptions.js";
@@ -1478,6 +1479,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
              FROM unnest($2::integer[], $3::uuid[]) AS staff(position_index, contact_id)`,
             [eventId, staffedIndexes, staffedContacts],
           );
+          await appendDutyRequestHistory(client, departmentId, eventId, staffedPositions.map(([positionIndex, contactId]) => ({
+            contactId, positionIndex, positionName: positions[positionIndex].name, status: "pending",
+          })), "roster");
         }
         await client.query(
           `INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides,updated_by)
