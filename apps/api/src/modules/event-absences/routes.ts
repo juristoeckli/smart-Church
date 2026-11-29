@@ -129,7 +129,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const result = await pool!.query(
       `SELECT event.id AS "eventId",event.event_date::text AS "eventDate",event.title AS "eventTitle",
               role_item.value->>'name' AS role,NULLIF(trim(role_item.value->>'category'),'') AS category,role_item.position_number::int AS "roleNumber",person.id AS "contactId",concat_ws(' ',person.first_name,person.last_name) AS "personName",
-              COALESCE(response.status,'pending') AS "responseStatus",absence.id AS "absenceId",absence.starts_on::text AS "absenceStartsOn",
+              COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') AS "responseStatus",absence.id AS "absenceId",absence.starts_on::text AS "absenceStartsOn",
               absence.ends_on::text AS "absenceEndsOn",absence.reason,
               absence.starts_at AS "absenceStartsAtUtc",absence.ends_at AS "absenceEndsAtUtc"
          FROM service_events event

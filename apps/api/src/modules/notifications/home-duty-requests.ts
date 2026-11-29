@@ -19,9 +19,9 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
          CROSS JOIN LATERAL jsonb_array_elements(
            CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END
          ) WITH ORDINALITY position(item, number)
-         LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=position.number - 1
+         LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=position.number - 1 AND response.contact_id=event.my_contact_id
         WHERE position.item->>'contactId'=event.my_contact_id::text
-          AND (response.contact_id IS NULL OR (response.contact_id=event.my_contact_id AND response.status='pending'))
+          AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending'
         ORDER BY event.event_date,event.start_time,event.id,position.number LIMIT 21`,
       [departmentId, userId],
     ),

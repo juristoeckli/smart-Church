@@ -2790,11 +2790,11 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
     const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
     const visibleEvent = canManageRegistrations ? event : (({ registrationToken: _registrationToken, canManageAttachments: _attachments, ...safeEvent }) => safeEvent)(event);
     const positions = (visibleEvent.positions ?? []).map((position, index) => {
-      const { sourceAssigneeName, sourcePastorName, ...role } = position;
+      const { sourceAssigneeName, sourcePastorName, sourceResponseStatus, ...role } = position;
       const response = responsesByPosition.get(`${event.id}:${index}`);
       const assignedToCurrentUser = Boolean(currentContactId && position.contactId === currentContactId);
       const assigneeName = (position.contactId && assigneesById.get(position.contactId)) || sourceAssigneeName || sourcePastorName;
-      return { ...role, ...(assigneeName ? { assigneeName } : {}), responseStatus: response?.status ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser };
+      return { ...role, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser };
     });
     const pastorNames = [...new Set(positions.flatMap((position) =>
       isPastorServiceRole(position.name) && position.assigneeName ? [position.assigneeName] : []))];
@@ -3283,7 +3283,8 @@ app.post<{ Params: { id: string }; Body: { contactId: string; assignments: Array
       const position = nextPositions[assignment.positionIndex];
       if (!position || position.name.trim().toLocaleLowerCase() !== assignment.positionName.trim().toLocaleLowerCase()) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "A selected role changed. Refresh the event and select the roles again." }); }
       if (position.contactId || position.sourceAssigneeName || position.sourcePastorName) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The ${position.name} role is no longer unfilled.` }); }
-      nextPositions[assignment.positionIndex] = { ...position, contactId: request.body.contactId };
+      const { churchToolsManaged: _managed, sourceResponseStatus: _sourceResponse, ...localRole } = position;
+      nextPositions[assignment.positionIndex] = { ...localRole, contactId: request.body.contactId };
     }
     const nextEvent = { ...event, positions: nextPositions };
     const assignmentError = await validateServiceAssignments(departmentId, { ...nextEvent, assetIds: [] }, request, client);
@@ -3468,8 +3469,10 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
           || target.positions.some(position => position.contactId === row.requester_contact_id))) {
         await client.query("ROLLBACK"); return reply.code(409).send({ error: "The roles or volunteer schedule changed since this request was made." });
       }
-      source.positions[row.from_position_index] = { ...from, contactId: row.target_contact_id };
-      target.positions[row.to_position_index] = { ...to, contactId: row.requester_contact_id };
+      const { sourceAssigneeName: _fromName, sourcePastorName: _fromPastor, sourceResponseStatus: _fromResponse, churchToolsManaged: _fromManaged, ...fromRole } = from;
+      const { sourceAssigneeName: _toName, sourcePastorName: _toPastor, sourceResponseStatus: _toResponse, churchToolsManaged: _toManaged, ...toRole } = to;
+      source.positions[row.from_position_index] = { ...fromRole, contactId: row.target_contact_id };
+      target.positions[row.to_position_index] = { ...toRole, contactId: row.requester_contact_id };
       for (const event of acrossEvents ? [source, target] : [source]) {
         const qualificationError = await validatePositionQualifications(selectedDepartmentId, event.positions, client);
         if (qualificationError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The swap cannot be completed: ${qualificationError}` }); }

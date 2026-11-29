@@ -1273,7 +1273,10 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
           [item.person?.firstName, item.person?.lastName].filter(Boolean).join(" "),
           roleName ? item.name : undefined,
         ).slice(0, 160);
-        return [{ name, ...(category ? { category } : {}), ...(personId ? { personId: String(personId) } : {}), ...(sourceAssigneeName ? { sourceAssigneeName } : {}) }];
+        const sourceResponseStatus = (personId || sourceAssigneeName) && typeof item.isAccepted === "boolean"
+          ? (item.isAccepted ? "accepted" : "pending") as "accepted" | "pending" : undefined;
+        return [{ name, ...(category ? { category } : {}), ...(personId ? { personId: String(personId) } : {}),
+          ...(sourceAssigneeName ? { sourceAssigneeName } : {}), ...(sourceResponseStatus ? { sourceResponseStatus } : {}) }];
       }),
       timePlan: agenda.flatMap((item) => {
         const song = item.song && typeof item.song === "object" ? item.song as JsonObject : {};
@@ -1445,7 +1448,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             await db.query("DELETE FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])", [departmentId, resources.map(idOf).filter(Boolean)]);
           }
           for (const event of services) {
-            const positions = event.positions.map((item: any) => ({ name: item.name, ...(item.category ? { category: item.category } : {}), ...(item.sourceAssigneeName ? { sourceAssigneeName: item.sourceAssigneeName } : {}), ...(item.personId && personMap.has(item.personId) ? { contactId: personMap.get(item.personId) } : {}) }));
+            const positions = event.positions.map((item: any) => ({ name: item.name, ...(item.category ? { category: item.category } : {}), ...(item.sourceAssigneeName ? { sourceAssigneeName: item.sourceAssigneeName } : {}), ...(item.sourceResponseStatus ? { sourceResponseStatus: item.sourceResponseStatus } : {}), ...(item.personId && personMap.has(item.personId) ? { contactId: personMap.get(item.personId) } : {}) }));
             const { rows: [migrated] } = await db.query<{ id: string }>(`
               SELECT local.id FROM churchtools_service_event_provenance provenance
               JOIN service_events local ON local.id=provenance.event_id AND local.department_id=provenance.department_id
@@ -1833,7 +1836,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               const linkedPositionContacts = sourcePersonIds.length ? await db.query<{ source_id: string; id: string }>(`SELECT source_id,local_record_id::text AS id FROM churchtools_migration_links WHERE department_id=$1 AND area='person' AND source_id=ANY($2::text[])
                 UNION SELECT source_id,id::text FROM contacts WHERE department_id=$1 AND source_system='churchtools' AND source_id=ANY($2::text[])`, [dept, sourcePersonIds]) : { rows: [] as Array<{ source_id: string; id: string }> };
               const contactsBySource = new Map(linkedPositionContacts.rows.map((contact) => [contact.source_id, contact.id]));
-              const positions = sourcePositions.map((position) => ({ name: position.name, ...(position.category ? { category: position.category } : {}), ...(position.sourceAssigneeName ? { sourceAssigneeName: position.sourceAssigneeName } : {}), ...(position.personId && contactsBySource.has(String(position.personId)) ? { contactId: contactsBySource.get(String(position.personId)) } : {}) }));
+              const positions = sourcePositions.map((position) => ({ name: position.name, ...(position.category ? { category: position.category } : {}), ...(position.sourceAssigneeName ? { sourceAssigneeName: position.sourceAssigneeName } : {}), ...(position.sourceResponseStatus ? { sourceResponseStatus: position.sourceResponseStatus } : {}), ...(position.personId && contactsBySource.has(String(position.personId)) ? { contactId: contactsBySource.get(String(position.personId)) } : {}) }));
               if (record.agendaState) {
                 const configured = await db.query("SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 FOR SHARE", [dept, record.agendaInstanceUrl]);
                 if (!configured.rowCount) throw new Error("ChurchTools connection changed after preview.");
