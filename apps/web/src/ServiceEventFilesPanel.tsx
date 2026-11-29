@@ -2,15 +2,16 @@ import { useEffect, useState } from "react";
 import { Download, Paperclip, Plus, X } from "lucide-react";
 
 type EventFile = { id: string; title: string; fileName: string };
-type FileLists = { attached: EventFile[]; available: EventFile[] };
+type FileLists = { attached: EventFile[]; available?: EventFile[] };
 
-export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId }: { departmentId: string; csrfToken: string; eventId: string }) {
+export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canManage }: { departmentId: string; csrfToken: string; eventId: string; canManage: boolean }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<FileLists | null>(null);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
+  const availableFiles = canManage ? data?.available ?? [] : [];
   const path = `/api/events/${eventId}/files`;
 
   useEffect(() => {
@@ -21,8 +22,8 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId }: { d
     const debounce = window.setTimeout(() => {
       void (async () => {
         try {
-          const query = new URLSearchParams({ search: search.trim() });
-          const response = await fetch(`${path}?${query}`, {
+          const query = canManage ? "?" + new URLSearchParams({ search: search.trim() }) : "";
+          const response = await fetch(path + query, {
             headers: { "x-department-id": departmentId }, signal: controller.signal,
           });
           const result = await response.json() as FileLists & { error?: string };
@@ -32,11 +33,12 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId }: { d
           if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not load event attachments.");
         }
       })();
-    }, search ? 200 : 0);
+    }, canManage && search ? 200 : 0);
     return () => { window.clearTimeout(debounce); controller.abort(); };
-  }, [departmentId, open, path, refresh, search]);
+  }, [canManage, departmentId, open, path, refresh, search]);
 
   async function change(file: EventFile, attach: boolean) {
+    if (!canManage) return;
     setBusyId(file.id);
     setError("");
     try {
@@ -56,7 +58,7 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId }: { d
     setBusyId(file.id);
     setError("");
     try {
-      const response = await fetch(`/api/files/${file.id}/download`, { headers: { "x-department-id": departmentId } });
+      const response = await fetch(`${path}/${file.id}/download`, { headers: { "x-department-id": departmentId } });
       if (!response.ok) throw new Error("This file is no longer available.");
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
@@ -81,18 +83,18 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId }: { d
         <button className="button button-quiet" type="button" disabled={Boolean(busyId)} onClick={() => void download(file)}>
           <Download size={14} /> Download
         </button>
-        <button className="button button-quiet" type="button" disabled={Boolean(busyId)} onClick={() => void change(file, false)}>
+        {canManage && <button className="button button-quiet" type="button" disabled={Boolean(busyId)} onClick={() => void change(file, false)}>
           <X size={14} /> Detach
-        </button>
+        </button>}
       </li>)}</ul> : <p>No accessible files are attached.</p>)}
-      <label>Find a stored file<input type="search" maxLength={120} value={search} onChange={(event) => setSearch(event.target.value)}
+      {canManage && <><label>Find a stored file<input type="search" maxLength={120} value={search} onChange={(event) => setSearch(event.target.value)}
         placeholder="Search by title or filename" /></label>
-      {data?.available.length ? <ul>{data.available.map((file) => <li key={file.id}>
+      {availableFiles.length ? <ul>{availableFiles.map((file) => <li key={file.id}>
         <span>{file.title} · {file.fileName}</span>
         <button className="button button-quiet" type="button" disabled={Boolean(busyId)} onClick={() => void change(file, true)}>
           <Plus size={14} /> Attach
         </button>
-      </li>)}</ul> : data && <p>No available files match.</p>}
+      </li>)}</ul> : data && <p>No available files match.</p>}</>}
     </div>}
   </section>;
 }

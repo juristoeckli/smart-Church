@@ -2799,7 +2799,10 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const responseRows = result.rows.length ? await pool.query<{ event_id: string; position_index: number; contact_id: string; status: "pending" | "accepted" | "declined" }>(
     "SELECT event_id,position_index,contact_id,status FROM event_position_responses WHERE event_id=ANY($1::uuid[])", [result.rows.map((row) => row.id)],
   ) : { rows: [] };
-  const linkedContact = await pool.query<{ contact_id: string | null }>("SELECT contact_id FROM department_memberships WHERE user_id=$1 AND department_id=$2", [request.authenticatedUser?.id, selectedDepartmentId]);
+  const linkedContact = await pool.query<{ contact_id: string | null; active_contact: boolean }>(`
+    SELECT membership.contact_id,person.id IS NOT NULL AS active_contact FROM department_memberships membership
+    LEFT JOIN contacts person ON person.id=membership.contact_id AND person.department_id=membership.department_id AND person.archived_at IS NULL
+    WHERE membership.user_id=$1 AND membership.department_id=$2`, [request.authenticatedUser?.id, selectedDepartmentId]);
   const currentContactId = linkedContact.rows[0]?.contact_id ?? null;
   const visibleAssets = await visibleServiceResourceIds(selectedDepartmentId, [...new Set(result.rows.flatMap((row) => row.asset_ids ?? []))], request, pool);
   const assigneeIds = [...new Set(result.rows.flatMap((row) =>
@@ -2823,7 +2826,9 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
     });
     const pastorNames = [...new Set(positions.flatMap((position) =>
       isPastorServiceRole(position.name) && position.assigneeName ? [position.assigneeName] : []))];
-    return { ...visibleEvent, pastorNames, positions };
+    const canViewAttachments = !row.source_system && !row.cancelled_at && linkedContact.rows[0]?.active_contact
+      && positions.some(position => position.canRespond && position.responseStatus !== "declined");
+    return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}), pastorNames, positions };
   });
 });
 
@@ -3831,7 +3836,7 @@ app.post<{ Body: { cancellationToken: string } }>("/api/public/event-registratio
 });
 
 registerServiceEventFilesRoutes(app, { pool: pool ?? null, available: () => databaseReady,
-  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
+  resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerServiceEventFactsRoutes(app, { pool: pool ?? null, available: () => databaseReady,

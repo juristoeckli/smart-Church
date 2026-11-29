@@ -178,6 +178,7 @@ export interface ServicePlanTemplate {
 export interface ServiceEvent {
   pastorNames?: string[];
   canManageAttachments?: boolean;
+  canViewAttachments?: boolean;
   responsibleContactId?: string | null;
   id: string;
   title: string;

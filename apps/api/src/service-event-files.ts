@@ -5,7 +5,7 @@ import { canManageStoredFileWikiAudience, wikiFileAudienceSchema, storedFileWiki
 type Context = {
   pool: Pool | null;
   available: () => boolean;
-  resolveScope: (request: FastifyRequest, reply: FastifyReply) => Promise<string | null>;
+  resolveScope: (request: FastifyRequest, reply: FastifyReply, manage?: boolean) => Promise<string | null>;
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
@@ -15,11 +15,30 @@ const eventParams = { type: "object", additionalProperties: false, required: ["i
 const fileParams = { type: "object", additionalProperties: false, required: ["id", "fileId"], properties: { id: uuid, fileId: uuid } };
 const activeLocalEvent = "SELECT id FROM service_events WHERE department_id=$1 AND id=$2 AND cancelled_at IS NULL AND source_system IS NULL";
 
+function canManageEventFiles(request: FastifyRequest) {
+  return request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
+}
+
+// Read scopes use the viewer at $3 and events_manage grant at $5.
+const readableEvent = `
+  SELECT event.id FROM service_events event
+  WHERE event.department_id=$1 AND event.id=$4 AND event.cancelled_at IS NULL AND event.source_system IS NULL
+    AND ($5::boolean OR EXISTS (
+      SELECT 1 FROM department_memberships membership
+      JOIN contacts person ON person.id=membership.contact_id AND person.department_id=membership.department_id AND person.archived_at IS NULL
+      JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
+        WITH ORDINALITY position(item,ordinal) ON person.id::text=lower(position.item->>'contactId')
+      LEFT JOIN event_position_responses response ON response.event_id=event.id
+        AND response.position_index=position.ordinal-1 AND response.contact_id=person.id
+      WHERE membership.department_id=event.department_id AND membership.user_id=$3
+        AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')<>'declined'
+    ))`;
+
 export function registerServiceEventFilesRoutes(app: FastifyInstance, context: Context) {
-  async function department(request: FastifyRequest, reply: FastifyReply) {
+  async function department(request: FastifyRequest, reply: FastifyReply, manage = false) {
     reply.header("Cache-Control", "private, no-store");
     if (!context.pool || !context.available()) { reply.code(503).send({ error: "Event attachments are unavailable." }); return null; }
-    const id = await context.resolveScope(request, reply);
+    const id = await context.resolveScope(request, reply, manage);
     if (!id) return null;
     if (await wikiFileAudienceSchema(context.pool) !== "complete") {
       reply.code(503).send({ error: "File sharing permissions are unavailable." });
@@ -35,25 +54,44 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
   }, async (request, reply) => {
     const dept = await department(request, reply);
     if (!dept) return reply;
-    const event = await context.pool!.query(activeLocalEvent, [dept, request.params.id]);
-    if (!event.rowCount) return reply.code(404).send({ error: "Active local event not found." });
-    const visible = await context.pool!.query<EventFile>(`WITH eligible AS (
+    const { rows: [visible] } = await context.pool!.query<{ files: EventFile[] }>(`WITH readable AS (${readableEvent}), eligible AS (
       SELECT stored.id,stored.title,stored.file_name AS "fileName",stored.file_size AS "fileSize",(link.file_id IS NOT NULL) AS attached
-      FROM stored_files stored
-      LEFT JOIN service_event_files link ON link.department_id=stored.department_id AND link.file_id=stored.id AND link.event_id=$4
-      WHERE stored.department_id=$1 AND stored.deleted_at IS NULL AND ${storedFileWikiAudienceSql}
-        AND (link.file_id IS NOT NULL OR $5::text='' OR strpos(lower(stored.title),lower($5))>0 OR strpos(lower(stored.file_name),lower($5))>0)
+      FROM readable
+      JOIN stored_files stored ON stored.department_id=$1
+      LEFT JOIN service_event_files link ON link.department_id=stored.department_id AND link.file_id=stored.id AND link.event_id=readable.id
+      WHERE stored.deleted_at IS NULL AND ${storedFileWikiAudienceSql}
+        AND (link.file_id IS NOT NULL OR ($5::boolean AND ($6::text='' OR strpos(lower(stored.title),lower($6))>0 OR strpos(lower(stored.file_name),lower($6))>0)))
+    ), selected AS (
+      SELECT * FROM eligible WHERE attached
+      UNION ALL
+      (SELECT * FROM eligible WHERE NOT attached ORDER BY title,id LIMIT 100)
     )
-    SELECT * FROM eligible WHERE attached
-    UNION ALL
-    (SELECT * FROM eligible WHERE NOT attached ORDER BY title,id LIMIT 100)
-    ORDER BY title,id`, [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, request.params.id, request.query.search?.trim() ?? ""]);
-    return { attached: visible.rows.filter((file) => file.attached), available: visible.rows.filter((file) => !file.attached) };
+    SELECT COALESCE((SELECT jsonb_agg(selected ORDER BY title,id) FROM selected),'[]'::jsonb) AS files FROM readable`,
+    [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, request.params.id, canManageEventFiles(request), request.query.search?.trim() ?? ""]);
+    if (!visible) return reply.code(404).send({ error: "Active local event not found." });
+    return { attached: visible.files.filter(file => file.attached), available: visible.files.filter(file => !file.attached) };
+  });
+
+  app.get<{ Params: { id: string; fileId: string } }>("/api/events/:id/files/:fileId/download", { schema: { params: fileParams } }, async (request, reply) => {
+    const dept = await department(request, reply);
+    if (!dept) return reply;
+    const { id, fileId } = request.params;
+    const { rows: [file] } = await context.pool!.query<{ file_name: string; file_data: Buffer }>(`
+      WITH readable AS (${readableEvent})
+      SELECT stored.file_name,stored.file_data FROM readable
+      JOIN service_event_files link ON link.department_id=$1 AND link.event_id=readable.id AND link.file_id=$6
+      JOIN stored_files stored ON stored.department_id=link.department_id AND stored.id=link.file_id
+      WHERE stored.deleted_at IS NULL AND ${storedFileWikiAudienceSql}`,
+    [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, id, canManageEventFiles(request), fileId]);
+    if (!file) return reply.code(404).send({ error: "File not found or unavailable." });
+    const filename = encodeURIComponent(file.file_name).replace(/[!'()*]/g, char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
+    return reply.type("application/octet-stream").header("X-Content-Type-Options", "nosniff")
+      .header("Content-Disposition", `attachment; filename*=UTF-8''${filename}`).send(file.file_data);
   });
 
   async function changeAttachment(request: FastifyRequest<{ Params: { id: string; fileId: string } }>, reply: FastifyReply, attach: boolean) {
     if (!context.validateMutation(request, reply)) return reply;
-    const dept = await department(request, reply);
+    const dept = await department(request, reply, true);
     if (!dept) return reply;
     const { id, fileId } = request.params;
     const client = await context.pool!.connect();
