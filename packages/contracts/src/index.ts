@@ -196,6 +196,7 @@ export interface WorshipSongArrangement {
   key?: string;
   bpm?: number | null;
   timeSignature?: string | null;
+  durationSeconds?: number | null;
   source?: string;
   chartUrl?: string;
   audioUrl?: string;

@@ -1,4 +1,4 @@
-import { validWorshipArrangementMetadata, validWorshipSongMetadata } from "./worship-catalog-metadata.js";
+import { validWorshipArrangementDuration, validWorshipArrangementMetadata, validWorshipSongMetadata } from "./worship-catalog-metadata.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { registerPlatformReplicationAdapter, type ReplicationExportContext, type ReplicationRestoreContext } from "./modules/module-sdk.js";
@@ -33,7 +33,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 59 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 60 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -186,7 +186,8 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
     || snapshot.tables.worship_songs.some(row => !row || !validWorshipSongMetadata(row)
       || (snapshot.version >= 59 && (typeof row.copyright !== "string" || Array.from(row.copyright).length > 500
         || typeof row.copyright_edited !== "boolean")))
-    || snapshot.tables.worship_song_arrangements.some(row => !row || !validWorshipArrangementMetadata(row))
+    || snapshot.tables.worship_song_arrangements.some(row => !row || !validWorshipArrangementMetadata(row)
+      || (snapshot.version >= 60 && !validWorshipArrangementDuration(row.duration_seconds)))
   )) return null;
   tables.worship_songs = (tables.worship_songs ?? []).map(row => ({
     ...row, bpm: row.bpm ?? null, time_signature: row.time_signature ?? null,
@@ -196,6 +197,7 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   }));
   tables.worship_song_arrangements = (tables.worship_song_arrangements ?? []).map(row => ({
     ...row, bpm: snapshot.version >= 41 ? row.bpm : null, time_signature: snapshot.version >= 41 ? row.time_signature : null, source: snapshot.version >= 41 ? row.source : "",
+    duration_seconds: snapshot.version >= 60 ? row.duration_seconds : null,
   }));
   tables.group_members = (tables.group_members ?? []).map((row) => ({
     ...row, waitlist_priority: row.waitlist_priority ?? null, waitlisted_at: row.waitlisted_at ?? null,
@@ -348,7 +350,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 59, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 60, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -430,7 +432,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "50",
+    schemaVersion: "51",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -550,6 +552,11 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 59 && (await client.query(
         "SELECT 1 FROM worship_songs WHERE department_id=$1 AND (copyright<>'' OR copyright_edited) LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's song copyright information.");
+      if (snapshot.version < 60 && (await client.query(`SELECT 1 FROM worship_song_arrangements arrangement
+        JOIN worship_songs song ON song.id=arrangement.song_id
+        WHERE song.department_id=$1 AND arrangement.duration_seconds IS NOT NULL LIMIT 1`, [targetDepartmentId])).rowCount) {
+        throw new Error("The older snapshot omits this location's worship arrangement durations.");
+      }
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))
@@ -563,8 +570,8 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         // those module-owned foreign keys valid across repeated snapshots.
         worship_songs: `INSERT INTO worship_songs(id,department_id,title,authors,default_key,notes,active,created_at,updated_at,bpm,time_signature,ccli_number,categories,tags,copyright,copyright_edited)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT(id) DO UPDATE SET copyright=EXCLUDED.copyright,copyright_edited=EXCLUDED.copyright_edited,bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,ccli_number=EXCLUDED.ccli_number,categories=EXCLUDED.categories,tags=EXCLUDED.tags,department_id=EXCLUDED.department_id,title=EXCLUDED.title,authors=EXCLUDED.authors,default_key=EXCLUDED.default_key,notes=EXCLUDED.notes,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
-        worship_song_arrangements: `INSERT INTO worship_song_arrangements(id,song_id,name,musical_key,chart_url,audio_url,active,created_at,updated_at,bpm,time_signature,source)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,source=EXCLUDED.source,song_id=EXCLUDED.song_id,name=EXCLUDED.name,musical_key=EXCLUDED.musical_key,chart_url=EXCLUDED.chart_url,audio_url=EXCLUDED.audio_url,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
+        worship_song_arrangements: `INSERT INTO worship_song_arrangements(id,song_id,name,musical_key,chart_url,audio_url,active,created_at,updated_at,bpm,time_signature,source,duration_seconds)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(id) DO UPDATE SET bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,source=EXCLUDED.source,duration_seconds=EXCLUDED.duration_seconds,song_id=EXCLUDED.song_id,name=EXCLUDED.name,musical_key=EXCLUDED.musical_key,chart_url=EXCLUDED.chart_url,audio_url=EXCLUDED.audio_url,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
       };
       const jsonColumns = await client.query<{ table_name: string; column_name: string; data_type: string }>(
         "SELECT table_name,column_name,data_type FROM information_schema.columns WHERE table_schema='public' AND table_name=ANY($1::text[]) AND data_type IN ('json','jsonb')",
@@ -609,7 +616,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           const columns = table === "worship_songs"
             ? ["id", "department_id", "title", "authors", "default_key", "notes", "active", "created_at", "updated_at", "bpm", "time_signature", "ccli_number", "categories", "tags", "copyright", "copyright_edited"]
             : table === "worship_song_arrangements"
-              ? ["id", "song_id", "name", "musical_key", "chart_url", "audio_url", "active", "created_at", "updated_at", "bpm", "time_signature", "source"]
+              ? ["id", "song_id", "name", "musical_key", "chart_url", "audio_url", "active", "created_at", "updated_at", "bpm", "time_signature", "source", "duration_seconds"]
               : Object.keys(row);
           const values = columns.map((column) => replicationValue(row[column], jsonTypes.get(`${table}.${column}`)));
           const placeholders = columns.map((_, index) => `$${index + 1}`);

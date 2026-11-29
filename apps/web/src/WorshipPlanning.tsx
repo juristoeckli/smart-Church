@@ -4,6 +4,7 @@ import type { Contact, ServiceEvent, ServicePlanItem, ServicePlanTemplate, Worsh
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { WorshipFiles } from "./WorshipFiles";
+import { formatArrangementDuration, parseArrangementDuration, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { EventCalendarFilter, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { effectiveServicePlanRoles, servicePlanContactNames } from "./service-plan-responsibility-ui";
@@ -18,7 +19,8 @@ import type { DirectorySearchNavigation } from "./module-registry";
 import { translateModuleMessage } from "./modules/translations";
 
 type Tab = "songs" | "plans";
-type SongDraft = Omit<WorshipSong, "id" | "arrangements" | "categories" | "tags"> & { id?: string; categoriesText: string; tagsText: string; arrangements: Array<Omit<WorshipSongArrangement, "id"> & { id?: string }> };
+type ArrangementDraft = Omit<WorshipSongArrangement, "id"> & { id?: string; durationText?: string };
+type SongDraft = Omit<WorshipSong, "id" | "arrangements" | "categories" | "tags"> & { id?: string; categoriesText: string; tagsText: string; arrangements: ArrangementDraft[] };
 type PlanDraft = Omit<ServicePlanTemplate, "id"> & { id?: string };
 type VolunteerQualification = { id: string; name: string; category: string; active: boolean; contactIds: string[] };
 
@@ -53,6 +55,7 @@ function SongArrangementDetails({ song, arrangements, files }: {
     selected?.key || song.defaultKey,
     bpm ? `${bpm} BPM` : undefined,
     selected?.timeSignature || song.timeSignature,
+    selected?.durationSeconds ? translate("events.arrangementDurationValue").replace("{duration}", formatArrangementDuration(selected.durationSeconds)) : undefined,
     selected?.source,
   ].filter(Boolean).join(" · ");
 
@@ -223,7 +226,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     target?.focus({ preventScroll: true });
   }, [tab, filteredSongs, linkedSongId]);
 
-  function updateArrangement(index: number, patch: Partial<WorshipSongArrangement>) {
+  function updateArrangement(index: number, patch: Partial<ArrangementDraft>) {
     setSongDraft((current) => current ? { ...current, arrangements: current.arrangements.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item) } : current);
   }
 
@@ -232,10 +235,16 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     if (!songDraft) return;
     setBusy(true);
     try {
-      const { id, categoriesText, tagsText, ...body } = songDraft;
+      const { id, categoriesText, tagsText, arrangements, ...body } = songDraft;
+      const savedArrangements = arrangements.map(({ durationText, ...arrangement }) => {
+        if (durationText === undefined) return arrangement;
+        const durationSeconds = parseArrangementDuration(durationText);
+        if (durationSeconds === undefined) throw new Error(translate("events.arrangementDurationInvalid"));
+        return { ...arrangement, durationSeconds };
+      });
       const response = await fetch(id ? `/api/worship/songs/${id}` : "/api/worship/songs", { method: id ? "PUT" : "POST", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify({ ...body, bpm: body.bpm ?? null,
         timeSignature: body.timeSignature ?? null, ccliNumber: body.ccliNumber || null,
-        categories: splitSongLabels(categoriesText), tags: splitSongLabels(tagsText) }) });
+        categories: splitSongLabels(categoriesText), tags: splitSongLabels(tagsText), arrangements: savedArrangements }) });
       const result = await response.json() as WorshipSong | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? translate("events.worshipLoadFailed") : translate("events.worshipLoadFailed"));
       setSongs((current) => [...current.filter((item) => item.id !== result.id), result].sort((a, b) => a.title.localeCompare(b.title)));
@@ -436,6 +445,9 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
                 onChange={event => updateArrangement(index, { bpm: event.currentTarget.value ? event.currentTarget.valueAsNumber : null })} /></label>
               <label>{translate("events.arrangementMeter")}<input placeholder="4/4" maxLength={5} pattern="(?:[1-9]|[1-5][0-9]|6[0-4])/(?:1|2|4|8|16|32|64)" value={arrangement.timeSignature ?? ""}
                 onChange={event => updateArrangement(index, { timeSignature: event.currentTarget.value || null })} /></label>
+              <label>{translate("events.arrangementDuration")}<input maxLength={7} placeholder="4:30"
+                value={arrangement.durationText ?? formatArrangementDuration(arrangement.durationSeconds)}
+                onChange={event => updateArrangement(index, { durationText: event.currentTarget.value })} /></label>
             </div>
             <div className="form-row">
               <label>{translate("events.chartLink")}<input type="url" maxLength={2048} placeholder="https://" value={arrangement.chartUrl ?? ""} onChange={event => updateArrangement(index, { chartUrl: event.target.value })} /></label>
@@ -484,6 +496,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
               <label>Section (optional)<input maxLength={80} value={item.section ?? ""} onChange={(event) => updatePlanItem(index, { section: event.target.value })} /></label>
               <div className="form-row"><label>{translate("events.chooseSong")}<select value={item.songId ?? ""} onChange={(event) => { const song = songs.find((candidate) => candidate.id === event.target.value); updatePlanItem(index, { songId: song?.id, arrangementId: undefined, title: song?.title ?? item.title }); }}><option value="">{translate("events.noSong")}</option>{songs.filter((song) => song.active).map((song) => <option key={song.id} value={song.id}>{song.title}</option>)}</select></label>{selectedSong && <label>{translate("events.arrangement")}<select value={item.arrangementId ?? ""} onChange={(event) => updatePlanItem(index, { arrangementId: event.target.value || undefined })}><option value="">{translate("events.noSong")}</option>{selectedSong.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => <option key={arrangement.id} value={arrangement.id}>{arrangement.name}{arrangement.key ? ` · ${arrangement.key}` : ""}</option>)}</select></label>}</div>
               <div className="form-row"><label>{translate("events.planItems")}<input required maxLength={160} value={item.title} onChange={(event) => updatePlanItem(index, { title: event.target.value })} /></label><label>{translate("events.startTime")}<input type="time" value={item.startTime ?? ""} onChange={(event) => updatePlanItem(index, { startTime: event.target.value || undefined })} /></label><label>{translate("events.minutes")}<input type="number" min="1" max="1440" value={item.durationMinutes ?? ""} onChange={(event) => updatePlanItem(index, { durationMinutes: event.target.value ? Number(event.target.value) : undefined })} /></label></div>
+              <UseArrangementDuration item={item} songs={songs} onUse={durationMinutes => updatePlanItem(index, { durationMinutes })} />
               <label>{translate("events.itemNotes")}<input maxLength={500} value={item.notes ?? ""} onChange={(event) => updatePlanItem(index, { notes: event.target.value })} /></label><ServicePlanResponsibilityEditor item={item} contacts={contacts} roles={planDraft.positions} onChange={(patch) => updatePlanItem(index, patch)} />
             </div>;
           })}
