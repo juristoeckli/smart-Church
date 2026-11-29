@@ -633,6 +633,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            FROM contacts person
            LEFT JOIN contact_service_qualifications assignment ON assignment.department_id=person.department_id AND assignment.contact_id=person.id AND person.status='member'
            LEFT JOIN service_volunteer_qualifications qualification ON qualification.id=assignment.qualification_id AND qualification.department_id=person.department_id AND qualification.active=true
+             AND (NOT qualification.requires_verification OR assignment.verified_at IS NOT NULL)
           WHERE person.department_id=$1 AND person.archived_at IS NULL
             AND (person.first_name ILIKE $2 OR person.last_name ILIKE $2 OR concat_ws(' ',person.first_name,person.last_name) ILIKE $2)
           GROUP BY person.id ORDER BY lower(person.last_name),lower(person.first_name),person.id LIMIT 50`,
@@ -1394,8 +1395,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const { rows } = await client.query<{ contact_id: string; qualification_id: string; expires_on: string | null }>(
           `SELECT assignment.contact_id,assignment.qualification_id,assignment.expires_on::text
              FROM contact_service_qualifications assignment
+             JOIN service_volunteer_qualifications qualification ON qualification.id=assignment.qualification_id AND qualification.department_id=assignment.department_id
              JOIN contacts person ON person.id=assignment.contact_id AND person.department_id=assignment.department_id
             WHERE assignment.department_id=$1 AND assignment.contact_id=ANY($2::uuid[]) AND assignment.qualification_id=ANY($3::uuid[])
+              AND (NOT qualification.requires_verification OR assignment.verified_at IS NOT NULL)
               AND person.status='member' AND person.archived_at IS NULL FOR SHARE OF assignment`,
           [departmentId, assignedContactIds, qualificationIds],
         );

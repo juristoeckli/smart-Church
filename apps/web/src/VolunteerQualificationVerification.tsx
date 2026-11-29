@@ -5,13 +5,14 @@ import { formatUserDate } from "./date-format";
 type VerificationInput = Pick<ServiceQualificationVerification, "issuer" | "reference">;
 type VerificationLookup = Record<string, ServiceQualificationVerification>;
 
-export function VolunteerQualificationVerification({ departmentId, csrfToken, qualificationId, active, contacts, contactIds }: {
+export function VolunteerQualificationVerification({ departmentId, csrfToken, qualificationId, active, contacts, contactIds, onChanged }: {
   departmentId: string;
   csrfToken: string;
   qualificationId: string;
   active: boolean;
   contacts: Contact[];
   contactIds: string[];
+  onChanged: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [contactId, setContactId] = useState("");
@@ -57,6 +58,7 @@ export function VolunteerQualificationVerification({ departmentId, csrfToken, qu
       const saved = result.verification;
       setVerifications(saved ? { ...remaining, [contactId]: saved } : remaining);
       setMessage(saved ? "Qualification verified." : "Verification cleared.");
+      await onChanged();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Could not save qualification verification.");
     } finally { setSaving(false); }

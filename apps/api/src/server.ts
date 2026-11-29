@@ -7,7 +7,7 @@ import { registerServiceAgendaGroupNotes } from "./service-agenda-group-notes.js
 import { registerEventAgendaStatus } from "./event-agenda-status.js";
 import { registerSharedEventAgenda } from "./event-shared-agenda.js";
 import { registerLiveRunSheetRoutes } from "./event-live-run-sheet.js";
-import { registerServiceQualificationVerification } from "./service-qualification-verification.js";
+import { findServiceVerificationConflict, registerServiceQualificationVerification } from "./service-qualification-verification.js";
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
 import { normalizedWorshipLabels, validWorshipArrangementSource, worshipCcliSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
@@ -846,8 +846,10 @@ async function validatePositionRequirements(departmentId: string, positions: Non
     const qualified = await query.query<{ total: string }>(
       `SELECT count(DISTINCT assignment.qualification_id)::text AS total
          FROM contact_service_qualifications assignment
+         JOIN service_volunteer_qualifications qualification ON qualification.id=assignment.qualification_id AND qualification.department_id=assignment.department_id
          JOIN contacts person ON person.id=assignment.contact_id AND person.department_id=assignment.department_id AND person.status='member'
         WHERE assignment.department_id=$1 AND assignment.contact_id=$2 AND assignment.qualification_id=ANY($3::uuid[])
+          AND (NOT qualification.requires_verification OR assignment.verified_at IS NOT NULL)
           AND ($4::date IS NULL OR assignment.expires_on IS NULL OR assignment.expires_on >= $4::date)`,
       [departmentId, position.contactId, position.qualificationIds, eventDate ?? null],
     );
@@ -3335,9 +3337,10 @@ app.get("/api/events/volunteer-qualifications", async (request, reply) => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  const result = await pool.query<{ id: string; name: string; category: string; active: boolean; contact_ids: string[]; expirations: Record<string, string> }>(
-    `SELECT qualification.id,qualification.name,qualification.category,qualification.active,
+  const result = await pool.query<{ id: string; name: string; category: string; active: boolean; contact_ids: string[]; expirations: Record<string, string>; requires_verification: boolean; verified_contact_ids: string[] }>(
+    `SELECT qualification.id,qualification.name,qualification.category,qualification.active,qualification.requires_verification,
             COALESCE(array_agg(assignment.contact_id ORDER BY person.last_name,person.first_name) FILTER (WHERE assignment.contact_id IS NOT NULL),'{}') AS contact_ids,
+            COALESCE(array_agg(assignment.contact_id ORDER BY assignment.contact_id) FILTER (WHERE assignment.verified_at IS NOT NULL),'{}') AS verified_contact_ids,
             COALESCE(jsonb_object_agg(assignment.contact_id,assignment.expires_on::text) FILTER (WHERE assignment.expires_on IS NOT NULL),'{}') AS expirations
        FROM service_volunteer_qualifications qualification
        LEFT JOIN contact_service_qualifications assignment ON assignment.qualification_id=qualification.id AND assignment.department_id=qualification.department_id
@@ -3345,7 +3348,7 @@ app.get("/api/events/volunteer-qualifications", async (request, reply) => {
       WHERE qualification.department_id=$1
       GROUP BY qualification.id ORDER BY lower(qualification.category),lower(qualification.name)`, [selectedDepartmentId],
   );
-  return result.rows.map((row) => ({ id: row.id, name: row.name, category: row.category, active: row.active, contactIds: row.contact_ids, expirations: row.expirations }));
+  return result.rows.map((row) => ({ id: row.id, name: row.name, category: row.category, active: row.active, contactIds: row.contact_ids, expirations: row.expirations, requiresVerification: row.requires_verification, verifiedContactIds: row.verified_contact_ids }));
 });
 
 app.post<{ Body: { name: string; category: string } }>("/api/events/volunteer-qualifications", {
@@ -3365,8 +3368,8 @@ app.post<{ Body: { name: string; category: string } }>("/api/events/volunteer-qu
   }
 });
 
-app.put<{ Params: { id: string }; Body: { name: string; category: string; active: boolean } }>("/api/events/volunteer-qualifications/:id", {
-  schema: { params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } }, body: { type: "object", additionalProperties: false, required: ["name", "category", "active"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", minLength: 1, maxLength: 80 }, active: { type: "boolean" } } } },
+app.put<{ Params: { id: string }; Body: { name: string; category: string; active: boolean; requiresVerification?: boolean } }>("/api/events/volunteer-qualifications/:id", {
+  schema: { params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } }, body: { type: "object", additionalProperties: false, required: ["name", "category", "active"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", minLength: 1, maxLength: 80 }, active: { type: "boolean" }, requiresVerification: { type: "boolean" } } } },
 }, async (request, reply) => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
@@ -3375,7 +3378,7 @@ app.put<{ Params: { id: string }; Body: { name: string; category: string; active
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const existing = await client.query("SELECT id FROM service_volunteer_qualifications WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, selectedDepartmentId]);
+    const existing = await client.query<{ active: boolean; requires_verification: boolean }>("SELECT active,requires_verification FROM service_volunteer_qualifications WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, selectedDepartmentId]);
     if (!existing.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "The qualification was not found." }); }
     if (!request.body.active) {
       const used = await client.query(
@@ -3391,7 +3394,17 @@ app.put<{ Params: { id: string }; Body: { name: string; category: string; active
       );
       if (used.rowCount || usedByTemplate.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "Remove this qualification from service roles and active templates before deactivating it." }); }
     }
-    await client.query("UPDATE service_volunteer_qualifications SET name=$3,category=$4,active=$5,updated_at=now() WHERE id=$1 AND department_id=$2", [request.params.id, selectedDepartmentId, request.body.name.trim(), request.body.category.trim(), request.body.active]);
+    const current = existing.rows[0];
+    const requiresVerification = request.body.requiresVerification ?? current.requires_verification;
+    if (request.body.active && requiresVerification && (!current.active || !current.requires_verification)) {
+      const conflict = await findServiceVerificationConflict(client, selectedDepartmentId, request.params.id);
+      if (conflict) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: `Verify or reassign the volunteers for “${conflict}” before requiring verification.` });
+      }
+    }
+    await client.query("UPDATE service_volunteer_qualifications SET name=$3,category=$4,active=$5,requires_verification=$6,updated_at=now() WHERE id=$1 AND department_id=$2",
+      [request.params.id, selectedDepartmentId, request.body.name.trim(), request.body.category.trim(), request.body.active, requiresVerification]);
     await client.query("COMMIT");
     return { saved: true };
   } catch (error) {
@@ -3486,6 +3499,7 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-qualifications", {
           JOIN contacts person ON person.id=assignment.contact_id AND person.department_id=assignment.department_id
             AND person.status='member' AND person.archived_at IS NULL
           WHERE assignment.qualification_id=qualification.id AND assignment.department_id=qualification.department_id
+            AND (NOT qualification.requires_verification OR assignment.verified_at IS NOT NULL)
             AND (assignment.expires_on IS NULL OR assignment.expires_on >= (SELECT event_date FROM readable))
           ORDER BY person.id) AS "contactIds"
       FROM required JOIN service_volunteer_qualifications qualification ON qualification.department_id=$1

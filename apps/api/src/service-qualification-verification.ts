@@ -32,6 +32,25 @@ function verificationOf(row: VerificationRow): ServiceQualificationVerification 
   };
 }
 
+export async function findServiceVerificationConflict(client: PoolClient, departmentId: string, qualificationId: string, contactId: string | null = null) {
+  const { rows } = await client.query<{ title: string }>(
+    `SELECT event.title
+       FROM service_events event JOIN departments department ON department.id=event.department_id
+       LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
+       CROSS JOIN LATERAL jsonb_array_elements(event.positions) AS position
+       LEFT JOIN contact_service_qualifications assignment
+         ON assignment.department_id=event.department_id AND assignment.qualification_id=$2::uuid
+        AND assignment.contact_id::text=lower(position->>'contactId')
+      WHERE event.department_id=$1 AND event.source_system IS NULL AND position->'qualificationIds' ? $2::uuid::text
+        AND event.event_date >= (now() AT TIME ZONE COALESCE(zone.name,'UTC'))::date
+        AND NULLIF(position->>'contactId','') IS NOT NULL
+        AND (($3::uuid IS NULL AND assignment.verified_at IS NULL) OR lower(position->>'contactId')=$3::uuid::text)
+      ORDER BY event.event_date,event.start_time,event.id LIMIT 1`,
+    [departmentId, qualificationId, contactId],
+  );
+  return rows[0]?.title;
+}
+
 export function registerServiceQualificationVerification(app: FastifyInstance, deps: Dependencies) {
   const { pool } = deps;
   async function scope(request: FastifyRequest, reply: FastifyReply) {
@@ -85,8 +104,8 @@ export function registerServiceQualificationVerification(app: FastifyInstance, d
           await client.query("ROLLBACK");
           return reply.code(423).send({ error: "This location is read-only." });
         }
-        const qualification = await client.query(
-          "SELECT id FROM service_volunteer_qualifications WHERE department_id=$1 AND id=$2 AND active FOR SHARE", owner.slice(0, 2),
+        const qualification = await client.query<{ requires_verification: boolean }>(
+          "SELECT requires_verification FROM service_volunteer_qualifications WHERE department_id=$1 AND id=$2 AND active FOR UPDATE", owner.slice(0, 2),
         );
         if (!qualification.rowCount) {
           await client.query("ROLLBACK");
@@ -104,6 +123,13 @@ export function registerServiceQualificationVerification(app: FastifyInstance, d
         if (expected !== currentDate) {
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "Verification changed. Reload the credential before saving it again." });
+        }
+        if (!input && current.verified_at && qualification.rows[0].requires_verification) {
+          const conflict = await findServiceVerificationConflict(client, departmentId, request.params.id, request.params.contactId);
+          if (conflict) {
+            await client.query("ROLLBACK");
+            return reply.code(409).send({ error: `The assignment for “${conflict}” requires verification. Reassign the role before clearing this credential.` });
+          }
         }
         const { rows: [updated] } = await client.query<VerificationRow>(
           `UPDATE contact_service_qualifications

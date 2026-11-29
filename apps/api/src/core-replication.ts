@@ -33,7 +33,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 51 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 52 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -77,6 +77,9 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   tables.event_registrations = (tables.event_registrations ?? []).map((row) => ({ ...row, cancellation_token_hash: row.cancellation_token_hash ?? null, additional_attendee: row.additional_attendee ?? false, party_id: row.party_id ?? null, answer_snapshot: row.answer_snapshot ?? [], promotion_email_opted_in_at: row.promotion_email_opted_in_at ?? null }));
   tables.resource_bookings = (tables.resource_bookings ?? []).map((row) => ({ ...row, is_intake_request: row.is_intake_request ?? false, subtitle: row.subtitle ?? "", description: row.description ?? "", beneficiary_contact_id: row.beneficiary_contact_id ?? null }));
   tables.bookable_resources = (tables.bookable_resources ?? []).map((row) => ({ ...row, intake_only: row.intake_only ?? false, calendar_required: row.calendar_required ?? false, manager_booking_only: row.manager_booking_only ?? false, visibility_group_id: row.visibility_group_id ?? null, responsible_user_id: row.responsible_user_id ?? null }));
+  const qualificationDefinitions = tables.service_volunteer_qualifications ?? [];
+  if (qualificationDefinitions.some(row => !row || (snapshot.version >= 52 && typeof row.requires_verification !== "boolean"))) return null;
+  tables.service_volunteer_qualifications = qualificationDefinitions.map(row => ({ ...row, requires_verification: row.requires_verification ?? false }));
   const credentialRows = tables.contact_service_qualifications ?? [];
   if (credentialRows.some(row => !row || (snapshot.version >= 49 && !("expires_on" in row))
     || (row.expires_on != null && (typeof row.expires_on !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.expires_on))))) return null;
@@ -294,7 +297,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 51, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 52, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -376,7 +379,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "42",
+    schemaVersion: "43",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);

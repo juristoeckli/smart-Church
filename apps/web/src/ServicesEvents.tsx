@@ -42,18 +42,19 @@ type ScheduleView = "list" | "month" | "attendance" | "workload" | "roster";
 const UNCATEGORIZED_ROLE_FILTER = "__uncategorized_roles__";
 type ManageableEventRegistration = Omit<EventRegistration, "status"> & { status: EventRegistration["status"] | "cancelled" };
 type EventPositionSwap = { id: string; event_id: string; event_title: string; event_date: string; target_event_id: string; target_event_title: string; target_event_date: string; from_position_index: number; from_position_name: string; to_position_index: number; to_position_name: string; requester_contact_id: string; requester_name: string; target_contact_id: string; target_name: string; status: "pending" | "accepted" | "declined" | "cancelled"; created_at: string; canRespond: boolean; canCancel: boolean; canAccept?: boolean };
-type VolunteerQualification = { id: string; name: string; category: string; active: boolean; contactIds: string[]; expirations?: Record<string, string> };
+type VolunteerQualification = { id: string; name: string; category: string; active: boolean; contactIds: string[]; expirations?: Record<string, string>; requiresVerification?: boolean; verifiedContactIds?: string[] };
 type QualificationDraft = Omit<VolunteerQualification, "id" | "expirations"> & { expirations: Record<string, string | null> };
 
 function hasQualifications(contactId: string, requiredIds: string[], qualifications: VolunteerQualification[], eventDate: string) {
   return requiredIds.every((id) => {
     const qualification = qualifications.find((item) => item.id === id && item.active);
     const expiration = qualification?.expirations?.[contactId];
-    return qualification?.contactIds.includes(contactId) && (!expiration || expiration >= eventDate);
+    return qualification?.contactIds.includes(contactId) && (!expiration || expiration >= eventDate)
+      && (!qualification.requiresVerification || qualification.verifiedContactIds?.includes(contactId));
   });
 }
 
-function VolunteerQualificationSettings({ departmentId, csrfToken, contacts, qualifications, onChanged, onClose }: { departmentId: string; csrfToken: string; contacts: Contact[]; qualifications: VolunteerQualification[]; onChanged: () => void; onClose: () => void }) {
+function VolunteerQualificationSettings({ departmentId, csrfToken, contacts, qualifications, onChanged, onClose }: { departmentId: string; csrfToken: string; contacts: Contact[]; qualifications: VolunteerQualification[]; onChanged: () => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("General");
   const [drafts, setDrafts] = useState<Record<string, QualificationDraft>>({});
@@ -74,7 +75,8 @@ function VolunteerQualificationSettings({ departmentId, csrfToken, contacts, qua
     const draft = edit(qualification);
     setBusyId(qualification.id); setError("");
     try {
-      const response = await fetch(`/api/events/volunteer-qualifications/${qualification.id}`, { method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify({ name: draft.name, category: draft.category, active: draft.active }) });
+      const response = await fetch(`/api/events/volunteer-qualifications/${qualification.id}`, { method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify({ name: draft.name, category: draft.category, active: draft.active,
+        ...(draft.requiresVerification !== qualification.requiresVerification ? { requiresVerification: draft.requiresVerification ?? false } : {}) }) });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "Could not save this qualification.");
       if (draft.active) {
@@ -90,7 +92,10 @@ function VolunteerQualificationSettings({ departmentId, csrfToken, contacts, qua
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal qualification-manager-modal" role="dialog" aria-modal="true" aria-labelledby="qualification-manager-title"><div className="modal-heading"><div><span className="eyebrow">EVENT STAFFING</span><h2 id="qualification-manager-title">Volunteer qualifications</h2><p>Create categories and match location volunteers to qualifications.</p></div><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><X size={19} /></button></div>
     {error && <p role="alert" className="qualification-manager-error">{error}</p>}
     <form className="qualification-create-form" onSubmit={(event) => void create(event)}><label>Qualification<input required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="First aid" /></label><label>Category<input required maxLength={80} value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Safety" /></label><button className="button button-primary" type="submit" disabled={busyId === "new"}>{busyId === "new" ? "Adding…" : "Add qualification"}</button></form>
-    <div className="qualification-manager-list">{qualifications.map((item) => { const draft = edit(item); return <article className="qualification-manager-row" key={item.id}><div className="qualification-manager-fields"><label>Name<input maxLength={80} value={draft.name} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, name: event.target.value } }))} /></label><label>Category<input maxLength={80} value={draft.category} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, category: event.target.value } }))} /></label><label className="qualification-manager-active"><input type="checkbox" checked={draft.active} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, active: event.target.checked } }))} /> Active</label></div><label>Volunteers who hold this qualification<select multiple disabled={!draft.active} value={draft.contactIds} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, contactIds: Array.from(event.currentTarget.selectedOptions, (option) => option.value) } }))}>{contacts.filter((person) => person.status === "member").map((person) => <option key={person.id} value={person.id}>{person.firstName} {person.lastName}</option>)}</select><small>Hold Ctrl or Command to select multiple volunteers.</small></label>{draft.active && draft.contactIds.length > 0 && <fieldset className="qualification-expirations">
+    <div className="qualification-manager-list">{qualifications.map((item) => { const draft = edit(item); return <article className="qualification-manager-row" key={item.id}><div className="qualification-manager-fields"><label>Name<input maxLength={80} value={draft.name} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, name: event.target.value } }))} /></label><label>Category<input maxLength={80} value={draft.category} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, category: event.target.value } }))} /></label><label className="qualification-manager-active"><input type="checkbox" checked={draft.active} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, active: event.target.checked } }))} /> Active</label><label className="qualification-manager-active">
+      <input type="checkbox" checked={draft.requiresVerification ?? false} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, requiresVerification: event.target.checked } }))} />
+      Require verification for staffing
+    </label></div><label>Volunteers who hold this qualification<select multiple disabled={!draft.active} value={draft.contactIds} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, contactIds: Array.from(event.currentTarget.selectedOptions, (option) => option.value) } }))}>{contacts.filter((person) => person.status === "member").map((person) => <option key={person.id} value={person.id}>{person.firstName} {person.lastName}</option>)}</select><small>Hold Ctrl or Command to select multiple volunteers.</small></label>{draft.active && draft.contactIds.length > 0 && <fieldset className="qualification-expirations">
         <legend>Expiration dates</legend>
         <small>A qualification is valid through the selected date. Leave the date blank for no expiration.</small>
         {contacts.filter((person) => draft.contactIds.includes(person.id)).map((person) => {
@@ -104,7 +109,7 @@ function VolunteerQualificationSettings({ departmentId, csrfToken, contacts, qua
         })}
       </fieldset>}
       <VolunteerQualificationVerification departmentId={departmentId} csrfToken={csrfToken} qualificationId={item.id}
-        active={item.active} contacts={contacts} contactIds={item.contactIds} />
+        active={item.active} contacts={contacts} contactIds={item.contactIds} onChanged={onChanged} />
       <button className="button button-secondary" type="button" disabled={busyId === item.id} onClick={() => void save(item)}>{busyId === item.id ? "Saving…" : "Save"}</button></article>; })}{!qualifications.length && <p className="empty-state">No volunteer qualifications have been defined yet.</p>}</div>
     </section></div>;
 }
