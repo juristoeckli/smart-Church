@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { canManageStoredFileWikiAudience, wikiFileAudienceSchema, storedFileWikiAudienceSql } from "./stored-file-wiki-access.js";
@@ -10,10 +11,23 @@ type Context = {
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
 type EventFile = { id: string; title: string; fileName: string; fileSize: number; attached: boolean };
+type SameDayEvent = { id: string; title: string; date: string; kind: string; startTime: string; allDay: boolean };
 const uuid = { type: "string", format: "uuid" };
 const eventParams = { type: "object", additionalProperties: false, required: ["id"], properties: { id: uuid } };
 const fileParams = { type: "object", additionalProperties: false, required: ["id", "fileId"], properties: { id: uuid, fileId: uuid } };
 const activeLocalEvent = "SELECT id FROM service_events WHERE department_id=$1 AND id=$2 AND cancelled_at IS NULL AND source_system IS NULL";
+
+const sameDayEventsQuery = `
+  SELECT event.id,event.title,event.event_date::text AS date,event.kind,to_char(event.start_time,'HH24:MI') AS "startTime",event.is_all_day AS "allDay"
+  FROM service_events anchor
+  JOIN service_events event ON event.department_id=anchor.department_id AND event.event_date=anchor.event_date AND event.kind=anchor.kind
+  WHERE anchor.department_id=$1 AND anchor.id=$2 AND anchor.cancelled_at IS NULL AND anchor.source_system IS NULL
+    AND event.cancelled_at IS NULL AND event.source_system IS NULL
+  ORDER BY event.start_time,event.id`;
+
+function attachmentReviewHash(events: SameDayEvent[]) {
+  return createHash("sha256").update(JSON.stringify(events)).digest("hex");
+}
 
 function canManageEventFiles(request: FastifyRequest) {
   return request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
@@ -72,6 +86,14 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
     return { attached: visible.files.filter(file => file.attached), available: visible.files.filter(file => !file.attached) };
   });
 
+  app.get<{ Params: { id: string } }>("/api/events/:id/files/same-day-events", { schema: { params: eventParams } }, async (request, reply) => {
+    const dept = await department(request, reply, true);
+    if (!dept) return reply;
+    const { rows: events } = await context.pool!.query<SameDayEvent>(sameDayEventsQuery, [dept, request.params.id]);
+    if (!events.length) return reply.code(404).send({ error: "Active local event not found." });
+    return { events, reviewHash: attachmentReviewHash(events) };
+  });
+
   app.get<{ Params: { id: string; fileId: string } }>("/api/events/:id/files/:fileId/download", { schema: { params: fileParams } }, async (request, reply) => {
     const dept = await department(request, reply);
     if (!dept) return reply;
@@ -89,7 +111,7 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
       .header("Content-Disposition", `attachment; filename*=UTF-8''${filename}`).send(file.file_data);
   });
 
-  async function changeAttachment(request: FastifyRequest<{ Params: { id: string; fileId: string } }>, reply: FastifyReply, attach: boolean) {
+  async function changeAttachment(request: FastifyRequest<{ Params: { id: string; fileId: string } }>, reply: FastifyReply, attach: boolean, reviewHash?: string) {
     if (!context.validateMutation(request, reply)) return reply;
     const dept = await department(request, reply, true);
     if (!dept) return reply;
@@ -101,8 +123,15 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "This location is read-only." });
       }
-      const event = await client.query(`${activeLocalEvent} FOR SHARE`, [dept, id]);
-      if (!event.rowCount) {
+      let eventIds = [id];
+      if (reviewHash !== undefined) {
+        const { rows: events } = await client.query<SameDayEvent>(`${sameDayEventsQuery} FOR SHARE OF anchor,event`, [dept, id]);
+        if (events.length < 2 || attachmentReviewHash(events) !== reviewHash) {
+          await client.query("ROLLBACK");
+          return reply.code(409).send({ error: "The matching events changed. Review the current list before attaching the file." });
+        }
+        eventIds = events.map((event) => event.id);
+      } else if (!(await client.query(`${activeLocalEvent} FOR SHARE`, [dept, id])).rowCount) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Active local event not found." });
       }
@@ -114,16 +143,22 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
         return reply.code(404).send({ error: "File not found or unavailable." });
       }
       if (attach) await client.query(`INSERT INTO service_event_files(department_id,event_id,file_id,attached_by)
-        VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [dept, id, fileId, request.authenticatedUser!.id]);
+        SELECT $1,event_id,$3,$4 FROM unnest($2::uuid[]) AS selected(event_id)
+        ORDER BY event_id ON CONFLICT DO NOTHING`, [dept, eventIds, fileId, request.authenticatedUser!.id]);
       else await client.query("DELETE FROM service_event_files WHERE department_id=$1 AND event_id=$2 AND file_id=$3", [dept, id, fileId]);
       await client.query("COMMIT");
-      return { attached: attach };
+      return { attached: attach, ...(reviewHash !== undefined ? { eventCount: eventIds.length } : {}) };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   }
 
   app.put<{ Params: { id: string; fileId: string } }>("/api/events/:id/files/:fileId", { schema: { params: fileParams } },
     (request, reply) => changeAttachment(request, reply, true));
+  app.post<{ Params: { id: string; fileId: string }; Body: { reviewHash: string } }>("/api/events/:id/files/:fileId/same-day", {
+    schema: { params: fileParams, body: { type: "object", additionalProperties: false, required: ["reviewHash"], properties: {
+      reviewHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
+    } } },
+  }, (request, reply) => changeAttachment(request, reply, true, request.body.reviewHash));
   app.delete<{ Params: { id: string; fileId: string } }>("/api/events/:id/files/:fileId", { schema: { params: fileParams } },
     (request, reply) => changeAttachment(request, reply, false));
 }
