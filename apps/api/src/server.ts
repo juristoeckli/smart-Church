@@ -3236,7 +3236,9 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
     const result = await client.query<{ status: string }>(
       `INSERT INTO event_position_responses (event_id,position_index,contact_id,status,responded_at)
        VALUES ($1,$2,$3,$4,CASE WHEN $4='pending' THEN NULL ELSE now() END)
-       ON CONFLICT (event_id,position_index) DO UPDATE SET status=EXCLUDED.status,responded_at=EXCLUDED.responded_at,updated_at=now()
+       ON CONFLICT (event_id,position_index) DO UPDATE SET status=EXCLUDED.status,
+         responded_at=CASE WHEN event_position_responses.status IS DISTINCT FROM EXCLUDED.status THEN EXCLUDED.responded_at ELSE event_position_responses.responded_at END,
+         updated_at=CASE WHEN event_position_responses.status IS DISTINCT FROM EXCLUDED.status THEN now() ELSE event_position_responses.updated_at END
        WHERE event_position_responses.contact_id=EXCLUDED.contact_id
        RETURNING status`,
       [request.params.id, positionIndex, contactId, request.body.status],

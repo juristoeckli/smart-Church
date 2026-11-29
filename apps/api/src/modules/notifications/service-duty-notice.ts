@@ -1,7 +1,19 @@
 import type { PoolClient } from "pg";
 
-// This predicate uses the module_notifications alias "notification".
-export const ordinaryServiceDutyNotice = "(notification.kind='service_request' AND notification.event_id IS NOT NULL AND notification.related_swap_id IS NULL)";
+// These expressions use the module_notifications alias "notification".
+export const serviceDutyNoticeEventId = "CASE WHEN notification.duty_request_assigned_at IS NOT NULL THEN notification.related_event_id ELSE notification.event_id END";
+export const ordinaryServiceDutyNotice = `(notification.kind='service_request' AND notification.related_swap_id IS NULL
+  AND (${serviceDutyNoticeEventId}) IS NOT NULL)`;
+
+export const latestServiceDutyNotice = `NOT EXISTS (
+  SELECT 1 FROM module_notifications existing
+  WHERE existing.department_id=notification.department_id AND existing.recipient_user_id=notification.recipient_user_id
+    AND existing.kind='service_request' AND existing.related_swap_id IS NULL
+    AND (existing.event_id=(${serviceDutyNoticeEventId})
+      OR (existing.duty_request_assigned_at IS NOT NULL AND existing.related_event_id=(${serviceDutyNoticeEventId})))
+    AND (COALESCE(existing.duty_request_assigned_at,existing.created_at),existing.id)
+      > (COALESCE(notification.duty_request_assigned_at,notification.created_at),notification.id)
+)`;
 
 export const dutyNoticeTextSql = `left('Please respond: ' || e.title,120) AS title,
   left('You are assigned to ' || string_agg(DISTINCT p.position->>'name', ', ' ORDER BY p.position->>'name') ||
@@ -25,11 +37,18 @@ export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: str
 }
 
 export async function loadCurrentServiceDutyNotice(
-  client: Pick<PoolClient, "query">, departmentId: string, eventId: string, recipientId: string,
+  client: Pick<PoolClient, "query">, departmentId: string, eventId: string, recipientId: string, notificationId?: string,
 ) {
   // Serialize against staffing changes, then read a fresh roster after waiting for the active writer.
   const event = await client.query("SELECT id FROM service_events WHERE department_id=$1 AND id=$2 FOR SHARE", [departmentId, eventId]);
   if (!event.rowCount) return null;
+  if (notificationId) {
+    const current = await client.query(`SELECT 1 FROM module_notifications notification
+      WHERE notification.id=$4 AND notification.department_id=$1 AND (${serviceDutyNoticeEventId})=$2
+        AND notification.recipient_user_id=$3 AND ${ordinaryServiceDutyNotice} AND ${latestServiceDutyNotice}`,
+    [departmentId, eventId, recipientId, notificationId]);
+    if (!current.rowCount) return null;
+  }
   const { rows: [notice] } = await client.query<{ title: string; body: string }>(
     currentServiceDutyNoticeSql("$1", "$2", "$3"), [departmentId, eventId, recipientId]);
   return notice ?? null;
