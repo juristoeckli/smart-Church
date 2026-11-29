@@ -308,7 +308,7 @@ function WorkspaceApp() {
   const openedSharedPlan = useRef("");
   const [calendarAppointmentNavigation, setCalendarAppointmentNavigation] = useState<CalendarAppointmentNavigation | null>(null);
   const [checkInAppointmentNavigation, setCheckInAppointmentNavigation] = useState<CheckInAppointmentNavigation | null>(null);
-  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number } | null>(null);
+  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number; openAttachments?: boolean } | null>(null);
   const [pendingResourceNavigation, setPendingResourceNavigation] = useState<{ id: string; requestId: number } | null>(null);
   const [pendingDirectorySearch, setPendingDirectorySearch] = useState<{ destination: FullSearchDestination; departmentId: string; query: string; requestId: number } | null>(null);
   const finishDirectorySearch = useCallback((requestId: number) => {
@@ -780,10 +780,12 @@ function WorkspaceApp() {
       || openedSharedPlan.current === sharedPlanHash) return;
     openedSharedPlan.current = sharedPlanHash;
     if (plan.departmentId !== department.id) {
-      setNotice("This service plan link belongs to a different location. Select the location and open the link again.");
+      setNotice(plan.openAttachments
+        ? "This event attachment link belongs to a different location. Select the location and open the link again."
+        : "This service plan link belongs to a different location. Select the location and open the link again.");
       return;
     }
-    setPendingEventNavigation({ id: plan.eventId, requestId: ++entityNavigationRequestId.current });
+    setPendingEventNavigation({ id: plan.eventId, requestId: ++entityNavigationRequestId.current, openAttachments: plan.openAttachments });
   }, [authUser, department.id, modulesReady, page, sharedPlanHash]);
 
   useEffect(() => {

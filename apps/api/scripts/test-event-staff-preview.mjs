@@ -20,5 +20,8 @@ const id = "7b6d2ab0-aab0-4bd2-83ae-16859991caaa";
 assert.deepEqual(normalizeStaffEmailScope({ eventIds: [id.toUpperCase()], includeAgendaLinks: true }), { eventIds: [id], includeAgendaLinks: true });
 assert.equal(normalizeStaffEmailScope({ eventIds: [id, id.toUpperCase()], includeAgendaLinks: true }), null);
 assert.equal(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: "true" }), null);
+assert.deepEqual(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: false, includeAttachmentLinks: true }), { eventIds: [id], includeAgendaLinks: false, includeAttachmentLinks: true });
+assert.deepEqual(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: false, includeAttachmentLinks: false }), { eventIds: [id], includeAgendaLinks: false });
+assert.equal(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: false, includeAttachmentLinks: "true" }), null);
 
 console.log("Staff email previews reject stale, altered, and alternate-encoding confirmations.");

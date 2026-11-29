@@ -10,9 +10,13 @@ export function normalizeStaffEmailScope(value: unknown): EventStaffMailScope | 
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const scope = value as Partial<EventStaffMailScope>;
   if (!Array.isArray(scope.eventIds) || !scope.eventIds.length || scope.eventIds.length > maxEvents
-    || scope.eventIds.some(id => typeof id !== "string" || !uuid.test(id)) || typeof scope.includeAgendaLinks !== "boolean") return null;
+    || scope.eventIds.some(id => typeof id !== "string" || !uuid.test(id)) || typeof scope.includeAgendaLinks !== "boolean"
+    || (scope.includeAttachmentLinks !== undefined && typeof scope.includeAttachmentLinks !== "boolean")) return null;
   const eventIds = [...new Set(scope.eventIds.map(id => id.toLowerCase()))];
-  return eventIds.length === scope.eventIds.length ? { eventIds, includeAgendaLinks: scope.includeAgendaLinks } : null;
+  return eventIds.length === scope.eventIds.length ? {
+    eventIds, includeAgendaLinks: scope.includeAgendaLinks,
+    ...(scope.includeAttachmentLinks ? { includeAttachmentLinks: true } : {}),
+  } : null;
 }
 
 function signPreview(issued: string, nonce: string, fingerprint: string) {

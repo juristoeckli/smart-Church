@@ -23,6 +23,8 @@ const hash = "#services-events/00000000-0000-0000-0000-000000000001/00000000-000
 const plan = "https://church.example/" + hash;
 const actions = [
   { label: "<Run sheet>\n&A", url: plan },
+  { label: "Attachments", url: plan + "/attachments" },
+  { label: "Wrong attachment suffix", url: plan + "/attachments/123" },
   { label: "External host", url: "https://other.example/" + hash },
   { label: "Different protocol", url: "http://church.example/" + hash },
   { label: "Wrong path", url: "https://church.example/wiki" + hash },
@@ -37,6 +39,9 @@ const withActions = renderNotificationEmail("Service", "Omitted body", "https://
 }, actions);
 assert.ok(withActions.text.includes("<Run sheet> &A: " + plan));
 assert.ok(withActions.html.includes('href="' + plan + '"'));
+assert.ok(withActions.text.includes("Attachments: " + plan + "/attachments"));
+assert.ok(withActions.html.includes('href="' + plan + '/attachments"'));
+assert.doesNotMatch(withActions.text + withActions.html, /Wrong attachment suffix/);
 assert.ok(withActions.html.includes("&lt;Run sheet&gt; &amp;A"));
 assert.doesNotMatch(withActions.html + withActions.text, /Omitted body|External host|Different protocol|Wrong path|Query|Credentials|Wrong hash|Injected URL|javascript:/);
 assert.deepEqual(renderNotificationEmail("Service", "Body", undefined, "en", undefined, actions), renderNotificationEmail("Service", "Body"));

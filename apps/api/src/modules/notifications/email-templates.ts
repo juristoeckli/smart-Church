@@ -23,9 +23,9 @@ function applicationUrl(value: string | undefined) {
 }
 
 const uuidPart = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const servicePlanActionHash = new RegExp("^#services-events/" + uuidPart + "/" + uuidPart + "$", "i");
+const serviceEventActionHash = new RegExp("^#services-events/" + uuidPart + "/" + uuidPart + "(?:/attachments)?$", "i");
 
-function servicePlanEmailActions(actions: readonly NotificationEmailAction[], appUrl: string | null) {
+function serviceEventEmailActions(actions: readonly NotificationEmailAction[], appUrl: string | null) {
   if (!appUrl) return [];
   return actions.flatMap(action => {
     const label = action.label.replace(/[\r\n]+/g, " ").trim();
@@ -33,7 +33,7 @@ function servicePlanEmailActions(actions: readonly NotificationEmailAction[], ap
     try {
       const target = new URL(action.url);
       // The normalized application URL is the origin root, with no query or credentials.
-      if (!servicePlanActionHash.test(target.hash) || target.href !== appUrl + target.hash) return [];
+      if (!serviceEventActionHash.test(target.hash) || target.href !== appUrl + target.hash) return [];
       return [{ label, url: target.href }];
     } catch { return []; }
   });
@@ -57,7 +57,7 @@ export function renderNotificationEmail(title: string, body: string, webOrigin?:
   // Email providers use the subject as a header; strip line breaks even when a
   // template is restored from an older or manually edited database snapshot.
   const subject = configuredSubject.replace(/[\r\n]+/g, " ").trim().slice(0, 160) || title;
-  const links = servicePlanEmailActions(actions, url);
+  const links = serviceEventEmailActions(actions, url);
   const actionText = links.map(({ label, url }) => `\n\n${label}: ${url}`).join("");
   const text = `${configuredBody.trim()}${actionText}${url ? `\n\n${copy.open}: ${url}` : ""}\n\n${copy.footer}`;
   const actionLinks = links.map(({ label, url }) =>

@@ -4,8 +4,8 @@ import { Download, Paperclip, Plus, X } from "lucide-react";
 type EventFile = { id: string; title: string; fileName: string };
 type FileLists = { attached: EventFile[]; available?: EventFile[] };
 
-export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canManage }: { departmentId: string; csrfToken: string; eventId: string; canManage: boolean }) {
-  const [open, setOpen] = useState(false);
+export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canManage, initiallyOpen = false }: { departmentId: string; csrfToken: string; eventId: string; canManage: boolean; initiallyOpen?: boolean }) {
+  const [open, setOpen] = useState(initiallyOpen);
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<FileLists | null>(null);
