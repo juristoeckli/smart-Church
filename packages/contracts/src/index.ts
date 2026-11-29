@@ -181,6 +181,7 @@ export interface ServiceEvent {
   canViewAttachments?: boolean;
   responsibleContactId?: string | null;
   responsibleContactIds?: string[];
+  localResponsibleContactIds?: string[];
   id: string;
   title: string;
   kind: ServiceEventKind;

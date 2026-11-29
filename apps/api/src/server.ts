@@ -571,6 +571,7 @@ type StoredServicePosition = NonNullable<ServiceEvent["positions"]>[number] & { 
 type ServiceEventRow = {
   responsible_contact_id?: string | null;
   responsible_contact_ids?: string[];
+  local_responsible_contact_ids?: string[];
   id: string;
   title: string;
   kind: ServiceEvent["kind"];
@@ -600,8 +601,31 @@ type ServiceEventRow = {
   source_system?: string | null;
 };
 
+function serviceResponsibleIdsSql(extraIds: string) {
+  return `ARRAY(
+    SELECT person.id
+    FROM unnest(array_prepend(service_events.responsible_contact_id,service_events.additional_responsible_contact_ids${extraIds}))
+      WITH ORDINALITY assigned(contact_id,sequence)
+    JOIN contacts person ON person.id=assigned.contact_id AND person.department_id=service_events.department_id AND person.archived_at IS NULL
+    GROUP BY person.id ORDER BY min(assigned.sequence)
+  )`;
+}
+
+const serviceEventResponsiblesSql = `${serviceResponsibleIdsSql("")} AS local_responsible_contact_ids,
+  ${serviceResponsibleIdsSql("||service_events.churchtools_responsible_contact_ids")} AS responsible_contact_ids`;
+
+function localServiceResponsibles(event: CreateServiceEvent) {
+  const local = event.localResponsibleContactIds;
+  return {
+    primary: local !== undefined ? local[0] ?? null : event.responsibleContactId ?? null,
+    additional: local?.slice(1) ?? null,
+    updatePrimary: local !== undefined || event.responsibleContactId !== undefined,
+  };
+}
+
 const serviceEventProperties = {
   responsibleContactId: { type: ["string", "null"], format: "uuid" },
+  localResponsibleContactIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
   title: { type: "string", minLength: 1, maxLength: 160 },
   kind: { type: "string", enum: ["service", "meeting", "community", "other"] },
   eventDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
@@ -696,6 +720,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     ...(row.registration_capacity ? { registrationCapacity: row.registration_capacity } : {}),
     ...(row.responsible_contact_id ? { responsibleContactId: row.responsible_contact_id } : {}),
     ...(row.responsible_contact_ids ? { responsibleContactIds: row.responsible_contact_ids } : {}),
+    ...(row.local_responsible_contact_ids ? { localResponsibleContactIds: row.local_responsible_contact_ids } : {}),
     ...(row.registration_enabled && row.registration_token ? { registrationToken: row.registration_token } : {}),
     registrationCount: row.registration_count ?? 0,
     ...(row.cancelled_at ? { cancelledAt: new Date(row.cancelled_at).toISOString() } : {}),
@@ -807,7 +832,18 @@ async function visibleServiceResourceIds(departmentId: string, assets: string[],
 }
 
 async function validateServiceAssignments(departmentId: string, event: CreateServiceEvent, request: FastifyRequest, client?: PoolClient) {
-  if (event.responsibleContactId) {
+  if (event.localResponsibleContactIds !== undefined) {
+    if (event.responsibleContactId !== undefined) return "Use one field to set the people responsible for this event.";
+    const ids = event.localResponsibleContactIds;
+    if (new Set(ids.map(id => id.toLowerCase())).size !== ids.length) return "Choose each responsible person only once.";
+    if (ids.length) {
+      const people = await (client ?? pool!).query(
+        "SELECT id FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[]) AND archived_at IS NULL ORDER BY id" + (client ? " FOR SHARE" : ""),
+        [departmentId, ids],
+      );
+      if (people.rowCount !== ids.length) return "Choose active responsible people from this location.";
+    }
+  } else if (event.responsibleContactId) {
     const responsible = await (client ?? pool!).query(
       "SELECT id FROM contacts WHERE id=$1 AND department_id=$2" + (client ? " FOR KEY SHARE" : ""),
       [event.responsibleContactId, departmentId],
@@ -2791,13 +2827,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
             COALESCE((SELECT owner.agenda_locked FROM service_events owner
               WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
              registration_enabled, registration_capacity, registration_token, responsible_contact_id,
-            ARRAY(
-              SELECT person.id
-              FROM unnest(array_prepend(service_events.responsible_contact_id,service_events.churchtools_responsible_contact_ids))
-                WITH ORDINALITY assigned(contact_id,sequence)
-              JOIN contacts person ON person.id=assigned.contact_id AND person.department_id=service_events.department_id AND person.archived_at IS NULL
-              GROUP BY person.id ORDER BY min(assigned.sequence)
-            ) AS responsible_contact_ids,
+            ${serviceEventResponsiblesSql},
             cancelled_at, cancellation_reason,
             (SELECT display_name FROM app_users WHERE id=service_events.cancelled_by) AS cancelled_by_name,
             (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count
@@ -2964,6 +2994,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
   const assignmentError = await validateServiceAssignments(selectedDepartmentId, event, request);
   if (assignmentError) return reply.code(400).send({ error: assignmentError });
 
+  const responsibles = localServiceResponsibles(event);
   const dates = event.recurrence ? recurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval) : [event.eventDate];
   const seriesId = event.recurrence ? randomUUID() : null;
   const timePlan = seriesId ? reusableServicePlan(event.timePlan ?? []) : event.timePlan ?? [];
@@ -2975,13 +3006,13 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
     const rows: ServiceEventRow[] = [];
     for (const date of dates) {
       const result = await client.query<ServiceEventRow>(
-        `INSERT INTO service_events (id, department_id, title, kind, event_date, is_all_day, start_time, end_time, location, description, room, asset_ids, positions, time_plan, recurrence_id, registration_enabled, registration_capacity, registration_token, responsible_contact_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15, $16, $17, $18, $19)
+        `INSERT INTO service_events (id, department_id, title, kind, event_date, is_all_day, start_time, end_time, location, description, room, asset_ids, positions, time_plan, recurrence_id, registration_enabled, registration_capacity, registration_token, responsible_contact_id, additional_responsible_contact_ids)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15, $16, $17, $18, $19, COALESCE($20::uuid[],'{}'::uuid[]))
          RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                    CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                    location, description, room, asset_ids, positions, time_plan, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id,
-                   registration_enabled, registration_capacity, registration_token, responsible_contact_id, 0::int AS registration_count`,
-        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, event.responsibleContactId ?? null],
+                   registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, 0::int AS registration_count`,
+        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional],
       );
       rows.push(result.rows[0]);
       await syncEventPositionResponses(client, result.rows[0].id, event.positions);
@@ -3030,6 +3061,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
     if (previousPositionsResult.rows[0].cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Restore it before editing assignments." }); }
     const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
+    const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
     `UPDATE service_events
         SET title = $3, kind = $4, event_date = $5, is_all_day = $6, start_time = $7, end_time = $8,
@@ -3041,14 +3073,15 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
             ), positions = $13::jsonb, time_plan = CASE WHEN shared_agenda_source_id IS NULL THEN COALESCE($14::jsonb,time_plan) ELSE time_plan END,
             registration_enabled = $15, registration_capacity = $16,
             registration_token = CASE WHEN $15 THEN COALESCE(registration_token, $17::uuid) ELSE NULL END,
-            responsible_contact_id = CASE WHEN $19::boolean THEN $18::uuid ELSE responsible_contact_id END, updated_at = now()
+            responsible_contact_id = CASE WHEN $19::boolean THEN $18::uuid ELSE responsible_contact_id END,
+            additional_responsible_contact_ids=COALESCE($22::uuid[],additional_responsible_contact_ids), updated_at = now()
       WHERE id = $1 AND department_id = $2
       RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                 CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                 location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
-                 registration_enabled, registration_capacity, registration_token, responsible_contact_id, cancelled_at, cancellation_reason,
+                 registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, event.responsibleContactId ?? null, event.responsibleContactId !== undefined, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"))],
+    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional],
   );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
     await syncEventPositionResponses(client, request.params.id, event.positions, previousPositionsResult.rows[0].positions);
@@ -3107,6 +3140,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id/s
     }
     const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
+    const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
     `UPDATE service_events SET event_date=event_date + $3::integer, title=$4, kind=$5, is_all_day=$6, start_time=$7, end_time=$8,
        location=$9, description=$10, room=$11, asset_ids=$12::uuid[] || ARRAY(
@@ -3117,14 +3151,15 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id/s
             ), positions=$13::jsonb, time_plan=COALESCE($14::jsonb,time_plan),
        registration_enabled=$15, registration_capacity=$16,
        registration_token=CASE WHEN $15 THEN COALESCE(registration_token, gen_random_uuid()) ELSE NULL END,
-       responsible_contact_id=CASE WHEN $18::boolean THEN $17::uuid ELSE responsible_contact_id END, updated_at=now()
+       responsible_contact_id=CASE WHEN $18::boolean THEN $17::uuid ELSE responsible_contact_id END,
+       additional_responsible_contact_ids=COALESCE($21::uuid[],additional_responsible_contact_ids), updated_at=now()
      WHERE department_id=$1 AND recurrence_id=$2
      RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
        CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
        location,description,room,asset_ids,positions,time_plan,agenda_locked,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
-       registration_enabled,registration_capacity,registration_token,responsible_contact_id,cancelled_at,cancellation_reason,
+       registration_enabled,registration_capacity,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.responsibleContactId ?? null, event.responsibleContactId !== undefined, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"))],
+    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional],
   );
     const previousPositionsByEvent = new Map(previousSeries.rows.map((row) => [row.id, row.positions]));
     for (const row of result.rows) await syncEventPositionResponses(client, row.id, event.positions, previousPositionsByEvent.get(row.id));

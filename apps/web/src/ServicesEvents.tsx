@@ -252,7 +252,6 @@ function eventPayload(form: HTMLFormElement): CreateServiceEvent {
     startTime: isAllDay ? "00:00" : String(values.get("startTime")),
     ...(!isAllDay && endTime ? { endTime } : {}),
     location: String(values.get("location")).trim(),
-    responsibleContactId: String(values.get("responsibleContactId") ?? "") || null,
     ...(description ? { description } : {}),
     registrationEnabled: values.get("registrationEnabled") === "on",
     ...(values.get("registrationCapacity") ? { registrationCapacity: Number(values.get("registrationCapacity")) } : {}),
@@ -588,6 +587,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [isAllDay, setIsAllDay] = useState(false);
   const [room, setRoom] = useState("");
   const [assetIds, setAssetIds] = useState<string[]>([]);
+  const [localResponsibleContactIds, setLocalResponsibleContactIds] = useState<string[]>([]);
+  const [initialLocalResponsibleContactIds, setInitialLocalResponsibleContactIds] = useState<string[]>([]);
+  const [responsibleSearch, setResponsibleSearch] = useState("");
   const [positions, setPositions] = useState<ServicePosition[]>([]);
   const [timePlan, setTimePlanRaw] = useState<ServicePlanItem[]>([]);
   const setTimePlan = (action: SetStateAction<ServicePlanItem[]>) => setTimePlanRaw((current) => {
@@ -600,6 +602,17 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     return next;
   });
   const runSheetOrdering = useRunSheetOrdering(timePlan, setTimePlan);
+  const localResponsibleChoices = contacts.filter((contact) => !contact.archivedAt);
+  const visibleLocalResponsibleChoices = localResponsibleChoices.filter((contact) =>
+    localResponsibleContactIds.includes(contact.id)
+    || `${contact.firstName} ${contact.lastName}`.toLocaleLowerCase().includes(responsibleSearch.trim().toLocaleLowerCase()));
+
+  function localResponsibleIdsForEdit(event: ServiceEvent) {
+    const stored = event.localResponsibleContactIds;
+    if (Array.isArray(stored)) return [...new Set(stored)].slice(0, 20);
+    const legacy = event.responsibleContactId;
+    return legacy ? [legacy] : [];
+  }
   const [recurrenceInterval, setRecurrenceInterval] = useState<"" | "weekly" | "biweekly" | "monthly">("");
   const [applyToSeries, setApplyToSeries] = useState(false);
 
@@ -753,7 +766,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setSelectedPlanTemplateId("");
     setIsAllDay(false);
     setRecurrenceInterval(""); setApplyToSeries(false);
-    setRoom(""); setAssetIds([]); setPositions([{ name: "Tech" }, { name: "Band" }, { name: "Preacher" }, { name: "Moderation" }]); setTimePlanRaw([]);
+    setRoom(""); setAssetIds([]); setLocalResponsibleContactIds([]); setInitialLocalResponsibleContactIds([]); setResponsibleSearch(""); setPositions([{ name: "Tech" }, { name: "Band" }, { name: "Preacher" }, { name: "Moderation" }]); setTimePlanRaw([]);
     setIsModalOpen(true);
   }
 
@@ -763,7 +776,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setSelectedPlanTemplateId("");
     setIsAllDay(Boolean(event.isAllDay));
     setRecurrenceInterval(""); setApplyToSeries(false);
-    setRoom(event.room ?? ""); setAssetIds(event.assetIds ?? []); setPositions(event.positions ?? []); setTimePlanRaw(event.timePlan ?? []);
+    const savedResponsibles = localResponsibleIdsForEdit(event);
+    setRoom(event.room ?? ""); setAssetIds(event.assetIds ?? []); setLocalResponsibleContactIds(savedResponsibles); setInitialLocalResponsibleContactIds(savedResponsibles); setResponsibleSearch(""); setPositions(event.positions ?? []); setTimePlanRaw(event.timePlan ?? []);
     setIsModalOpen(true);
   }
 
@@ -809,7 +823,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   async function saveEvent(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     const form = formEvent.currentTarget;
-    const payload: CreateServiceEvent = { ...eventPayload(form), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, qualificationIds, swapAllowed }) => ({
+    const responsibleIdsChanged = localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
+      || localResponsibleContactIds.some((id) => !initialLocalResponsibleContactIds.includes(id));
+    const safeResponsibleIds = [...new Set(localResponsibleContactIds)].slice(0, 20);
+    const payload: CreateServiceEvent = { ...eventPayload(form), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, qualificationIds, swapAllowed }) => ({
       name, ...(swapAllowed === false ? { swapAllowed: false } : {}), ...(category?.trim() ? { category: category.trim() } : {}), ...(contactId ? { contactId } : {}), ...(qualificationIds?.length ? { qualificationIds } : {}) })),
       ...(!editingEvent?.agendaStatus?.locked ? { timePlan: timePlan.filter((item) => item.title.trim()).map((item) => ({ ...item, section: item.section?.trim() || undefined, durationMinutes: item.durationMinutes ? Number(item.durationMinutes) : undefined })) } : {}) };
     setIsSaving(true);
@@ -1258,6 +1275,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={downloadStaffingReport} disabled={!dutyRosterEvents.some((event) => (event.positions ?? []).some(dutyPositionMatches))}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={printStaffingReport} disabled={!dutyRosterEvents.some((event) => (event.positions ?? []).some(dutyPositionMatches))}><Printer size={15} />Print staffing</button></>}
         </div>
 
+        {scheduleView === "list" && filteredEvents.some((event) => responsibleName(event)) && <div className="event-responsible-summary-list" aria-label="Event responsible people">
+          {filteredEvents.filter((event) => responsibleName(event)).map((event) => <p key={event.id}><strong>{event.title}</strong><span>Responsible · {responsibleName(event)}</span></p>)}
+        </div>}
+
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <StaffingRosterMatrix matrix={staffingMatrix} location={departmentLocation} onOpenEvent={setDetailsEvent} onNotice={onNotice} />) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload events={matchingResponsibleEvents} contacts={contacts} matchesCategory={roleCategoryMatches} onOpenEvent={setDetailsEvent} />) : scheduleView === "attendance" ? <div className="attendance-report">
           <div className="attendance-report-heading">
             <div>
@@ -1347,7 +1368,30 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         return <Fragment key={`${item.title}-${index}`}>{section && <li className="event-details-plan-section"><strong>{section}</strong></li>}<li><span className="event-details-plan-time">{item.startTime ?? ""}</span><div><strong>{item.title}</strong>{roles.length > 0 && <span>{translate("events.responsiblePosition")}: {roles.join(", ")}</span>}{assignees.length > 0 && <span>Assigned: {assignees.join(", ")}</span>}{responsibilityText && <span>{responsibilityText}</span>}{item.durationMinutes && <span>{item.durationMinutes} {translate("events.minuteSuffix")}</span>}{song && <span>{servicePlanSongDetails(song, arrangement)}</span>}</div></li></Fragment>; })}</ul></section>}{Boolean(detailsEvent.assetIds?.length) && <p className="event-details-summary">{translate("events.assets").replace("{assets}", resources.filter((resource) => detailsEvent.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</p>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}>{translate("events.close")}</button>{canManage && !detailsEvent.importedFrom && <button className="button button-primary" type="button" onClick={() => { const event = detailsEvent; setDetailsEvent(null); setAttachmentNavigation(null); openEditModal(event); }}><Pencil size={14} />{translate("events.editEvent").replace("{title}", detailsEvent.title)}</button>}{canManage && !detailsEvent.importedFrom && <button className="button button-secondary" type="button" onClick={() => void updateEventCancellation(detailsEvent, detailsEvent.cancelledAt ? "restore" : "cancel")}>{detailsEvent.cancelledAt ? "Restore event" : "Cancel event"}</button>}</div></section></div>}      {isModalOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setIsModalOpen(false)}><section className="modal event-modal" role="dialog" aria-modal="true" aria-labelledby="event-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.scheduleFormEyebrow")}</span><h2 id="event-modal-title">{translate(editingEvent ? "events.editGathering" : "events.addGathering")}</h2><p>{translate("events.gatheringFormHelp")}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setIsModalOpen(false)}><X size={19} /></button></div><form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{servicePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value)}><option value="">{translate("events.chooseTemplate")}</option>{servicePlanTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : translate("events.selectPlanTemplate")}</small></label>}
         <label>{translate("events.titleField")}<input name="title" autoFocus required maxLength={160} defaultValue={editingEvent?.title ?? ""} placeholder={translate("events.titlePlaceholder")} /></label>
         <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} defaultValue={editingEvent?.location ?? departmentLocation} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
-        <label>Responsible person<select name="responsibleContactId" defaultValue={editingEvent?.responsibleContactId ?? ""}><option value="">None</option>{contacts.filter((contact) => !contact.archivedAt || contact.id === editingEvent?.responsibleContactId).map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>
+        <fieldset className="event-responsible-picker" aria-describedby="event-responsible-help">
+          <legend>Responsible people</legend>
+          <p id="event-responsible-help">Choose up to 20 active people for this event. ChurchTools-synced responsibilities remain managed by sync.</p>
+          <label className="event-responsible-search">Find a person<input type="search" maxLength={120} value={responsibleSearch} onChange={(change) => setResponsibleSearch(change.target.value)} placeholder="Search names" /></label>
+          <div className="event-responsible-picker-list">
+            {visibleLocalResponsibleChoices.map((contact) => {
+              const checked = localResponsibleContactIds.includes(contact.id);
+              return <label key={contact.id}><input type="checkbox" checked={checked} disabled={!checked && localResponsibleContactIds.length >= 20}
+                onChange={(change) => setLocalResponsibleContactIds((current) => change.target.checked
+                  ? current.length >= 20 ? current : [...current, contact.id]
+                  : current.filter((id) => id !== contact.id))} />{contact.firstName} {contact.lastName}</label>;
+            })}
+            {!localResponsibleChoices.length ? <p>No active people are available.</p> : !visibleLocalResponsibleChoices.length && <p>No people match this search.</p>}
+          </div>
+          <div className="event-responsible-picker-actions"><small>{localResponsibleContactIds.length} of 20 selected</small><button className="button button-secondary" type="button" disabled={!localResponsibleContactIds.length} onClick={() => setLocalResponsibleContactIds([])}>Clear all</button></div>
+          {editingEvent && (() => {
+            const localIds = new Set(localResponsibleIdsForEdit(editingEvent));
+            const syncManagedNames = responsibleIdsForEvent(editingEvent).filter((id) => !localIds.has(id)).flatMap((id) => {
+              const person = contacts.find((contact) => contact.id === id);
+              return person ? [`${person.firstName} ${person.lastName}`] : [];
+            });
+            return syncManagedNames.length ? <small>ChurchTools-synced: {syncManagedNames.join(", ")}</small> : null;
+          })()}
+        </fieldset>
         <div className="form-row event-time-row"><label>{translate("events.dateField")}<input type="date" name="eventDate" required defaultValue={editingEvent?.eventDate ?? departmentDateString(departmentTimeZone)}
           onChange={(event) => setAgendaCopyDate(event.target.value)} /></label>{!isAllDay && <><label>{translate("events.startsAt")}<input type="time" name="startTime" required defaultValue={editingEvent?.startTime ?? "10:00"} /></label><label>{translate("events.endsAt")} <span className="optional-label">{translate("events.optional")}</span><input type="time" name="endTime" defaultValue={editingEvent?.endTime ?? ""} /></label></>}</div>
         <label className="event-all-day-toggle"><input type="checkbox" name="isAllDay" checked={isAllDay} onChange={(event) => setIsAllDay(event.target.checked)} />{translate("events.allDay")}</label>
