@@ -831,7 +831,7 @@ function positionsForStorage<T extends { staffingRoleId?: string }>(positions: r
     : position);
 }
 
-async function validatePositionRequirements(departmentId: string, positions: NonNullable<CreateServiceEvent["positions"]>, client?: PoolClient) {
+async function validatePositionRequirements(departmentId: string, positions: NonNullable<CreateServiceEvent["positions"]>, client?: PoolClient, eventDate?: string) {
   const query: Pick<PoolClient, "query"> = client ?? pool!;
   if (!await serviceStaffingRolesBelongToDepartment(query, departmentId, positions)) {
     return "One or more selected staffing roles do not belong to this location.";
@@ -846,10 +846,11 @@ async function validatePositionRequirements(departmentId: string, positions: Non
       `SELECT count(DISTINCT assignment.qualification_id)::text AS total
          FROM contact_service_qualifications assignment
          JOIN contacts person ON person.id=assignment.contact_id AND person.department_id=assignment.department_id AND person.status='member'
-        WHERE assignment.department_id=$1 AND assignment.contact_id=$2 AND assignment.qualification_id=ANY($3::uuid[])`,
-      [departmentId, position.contactId, position.qualificationIds],
+        WHERE assignment.department_id=$1 AND assignment.contact_id=$2 AND assignment.qualification_id=ANY($3::uuid[])
+          AND ($4::date IS NULL OR assignment.expires_on IS NULL OR assignment.expires_on >= $4::date)`,
+      [departmentId, position.contactId, position.qualificationIds, eventDate ?? null],
     );
-    if (Number(qualified.rows[0]?.total ?? 0) !== position.qualificationIds.length) return `The assigned volunteer does not have every required qualification for ${position.name}.`;
+    if (Number(qualified.rows[0]?.total ?? 0) !== position.qualificationIds.length) return `The assigned volunteer does not have every required qualification for ${position.name} on the event date.`;
   }
   return null;
 }
@@ -863,7 +864,7 @@ async function visibleServiceResourceIds(departmentId: string, assets: string[],
   return new Set(result.rows.map((resource) => resource.id));
 }
 
-async function validateServiceAssignments(departmentId: string, event: CreateServiceEvent, request: FastifyRequest, client?: PoolClient) {
+async function validateServiceAssignments(departmentId: string, event: CreateServiceEvent, request: FastifyRequest, client?: PoolClient, qualificationDate = event.eventDate) {
   if (event.localResponsibleContactIds !== undefined) {
     if (event.responsibleContactId !== undefined) return "Use one field to set the people responsible for this event.";
     const ids = event.localResponsibleContactIds;
@@ -893,7 +894,7 @@ async function validateServiceAssignments(departmentId: string, event: CreateSer
     const people = await pool!.query("SELECT id FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, contacts]);
     if (people.rowCount !== contacts.length) return "One or more assigned people do not belong to this site.";
   }
-  const qualificationError = await validatePositionRequirements(departmentId, event.positions ?? [], client);
+  const qualificationError = await validatePositionRequirements(departmentId, event.positions ?? [], client, qualificationDate);
   if (qualificationError) return qualificationError;
   return validateServicePlanReferences(departmentId, event.timePlan ?? [], client);
 }
@@ -3044,7 +3045,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client);
+    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, dates.at(-1));
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
     const rows: ServiceEventRow[] = [];
     for (const date of dates) {
@@ -3174,15 +3175,15 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id/s
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const previousSeries = await client.query<{ id: string; positions: ServiceEvent["positions"]; cancelled_at: Date | null }>(
-      "SELECT id,positions,cancelled_at FROM service_events WHERE department_id=$1 AND recurrence_id=$2 FOR UPDATE",
-      [selectedDepartmentId, source.rows[0].recurrence_id],
+    const previousSeries = await client.query<{ id: string; positions: ServiceEvent["positions"]; cancelled_at: Date | null; new_date: string }>(
+      "SELECT id,positions,cancelled_at,(event_date + $3::integer)::text AS new_date FROM service_events WHERE department_id=$1 AND recurrence_id=$2 ORDER BY event_date,id FOR UPDATE",
+      [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta],
     );
     if (previousSeries.rows.some((row) => row.cancelled_at)) {
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "This recurring series contains cancelled gatherings. Restore all cancelled gatherings before editing the series." });
     }
-    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client);
+    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, previousSeries.rows.at(-1)?.new_date);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
     const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
@@ -3282,16 +3283,17 @@ app.get("/api/events/volunteer-qualifications", async (request, reply) => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  const result = await pool.query<{ id: string; name: string; category: string; active: boolean; contact_ids: string[] }>(
+  const result = await pool.query<{ id: string; name: string; category: string; active: boolean; contact_ids: string[]; expirations: Record<string, string> }>(
     `SELECT qualification.id,qualification.name,qualification.category,qualification.active,
-            COALESCE(array_agg(assignment.contact_id ORDER BY person.last_name,person.first_name) FILTER (WHERE assignment.contact_id IS NOT NULL),'{}') AS contact_ids
+            COALESCE(array_agg(assignment.contact_id ORDER BY person.last_name,person.first_name) FILTER (WHERE assignment.contact_id IS NOT NULL),'{}') AS contact_ids,
+            COALESCE(jsonb_object_agg(assignment.contact_id,assignment.expires_on::text) FILTER (WHERE assignment.expires_on IS NOT NULL),'{}') AS expirations
        FROM service_volunteer_qualifications qualification
        LEFT JOIN contact_service_qualifications assignment ON assignment.qualification_id=qualification.id AND assignment.department_id=qualification.department_id
        LEFT JOIN contacts person ON person.id=assignment.contact_id AND person.department_id=assignment.department_id
       WHERE qualification.department_id=$1
       GROUP BY qualification.id ORDER BY lower(qualification.category),lower(qualification.name)`, [selectedDepartmentId],
   );
-  return result.rows.map((row) => ({ id: row.id, name: row.name, category: row.category, active: row.active, contactIds: row.contact_ids }));
+  return result.rows.map((row) => ({ id: row.id, name: row.name, category: row.category, active: row.active, contactIds: row.contact_ids, expirations: row.expirations }));
 });
 
 app.post<{ Body: { name: string; category: string } }>("/api/events/volunteer-qualifications", {
@@ -3347,8 +3349,8 @@ app.put<{ Params: { id: string }; Body: { name: string; category: string; active
   } finally { client.release(); }
 });
 
-app.put<{ Params: { id: string }; Body: { contactIds: string[] } }>("/api/events/volunteer-qualifications/:id/volunteers", {
-  schema: { params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } }, body: { type: "object", additionalProperties: false, required: ["contactIds"], properties: { contactIds: { type: "array", maxItems: 2000, uniqueItems: true, items: { type: "string", format: "uuid" } } } } },
+app.put<{ Params: { id: string }; Body: { contactIds: string[]; expirations?: Record<string, string | null> } }>("/api/events/volunteer-qualifications/:id/volunteers", {
+  schema: { params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } }, body: { type: "object", additionalProperties: false, required: ["contactIds"], properties: { contactIds: { type: "array", maxItems: 2000, uniqueItems: true, items: { type: "string", format: "uuid" } }, expirations: { type: "object", maxProperties: 2000, propertyNames: { format: "uuid" }, additionalProperties: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } } } },
 }, async (request, reply) => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
@@ -3358,9 +3360,16 @@ app.put<{ Params: { id: string }; Body: { contactIds: string[] } }>("/api/events
     await client.query("BEGIN");
     const qualification = await client.query("SELECT id FROM service_volunteer_qualifications WHERE id=$1 AND department_id=$2 AND active=true FOR UPDATE", [request.params.id, selectedDepartmentId]);
     if (!qualification.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "The active qualification was not found." }); }
-    const volunteers = request.body.contactIds;
+    const volunteers = request.body.contactIds.map((id) => id.toLowerCase());
+    const expirationEntries = Object.entries(request.body.expirations ?? {}).map(([id, date]) => [id.toLowerCase(), date] as const);
+    const expirations = Object.fromEntries(expirationEntries);
+    const volunteerIds = new Set(volunteers);
+    if (volunteerIds.size !== volunteers.length || Object.keys(expirations).length !== expirationEntries.length || Object.keys(expirations).some((id) => !volunteerIds.has(id))) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: "Choose one expiration per selected volunteer." });
+    }
     if (volunteers.length) {
-      const contactsResult = await client.query("SELECT id FROM contacts WHERE department_id=$1 AND status='member' AND id=ANY($2::uuid[])", [selectedDepartmentId, volunteers]);
+      const contactsResult = await client.query("SELECT id FROM contacts WHERE department_id=$1 AND status='member' AND id=ANY($2::uuid[]) FOR SHARE", [selectedDepartmentId, volunteers]);
       if (contactsResult.rowCount !== volunteers.length) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "One or more volunteers do not belong to this location." }); }
     }
     const invalidatedAssignment = await client.query<{ title: string }>(
@@ -3368,16 +3377,20 @@ app.put<{ Params: { id: string }; Body: { contactIds: string[] } }>("/api/events
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(event.positions,'[]'::jsonb)) AS pos
        JOIN contact_service_qualifications current_assignment ON current_assignment.department_id=event.department_id
          AND current_assignment.qualification_id=$2 AND current_assignment.contact_id::text=pos->>'contactId'
-       WHERE event.department_id=$1 AND event.event_date>=CURRENT_DATE AND pos->'qualificationIds' ? $2
-         AND NOT (pos->>'contactId'=ANY($3::text[])) LIMIT 1`,
-      [selectedDepartmentId, request.params.id, volunteers],
+       WHERE event.department_id=$1 AND event.event_date>=CURRENT_DATE AND pos->'qualificationIds' ? $2::uuid::text
+         AND (NOT (current_assignment.contact_id=ANY($3::uuid[])) OR
+              ($4::jsonb ? current_assignment.contact_id::text AND ($4::jsonb->>current_assignment.contact_id::text)::date < event.event_date)) LIMIT 1`,
+      [selectedDepartmentId, request.params.id, volunteers, JSON.stringify(expirations)],
     );
     if (invalidatedAssignment.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `A currently assigned volunteer would lose this required qualification for “${invalidatedAssignment.rows[0].title}”. Reassign the role or change its requirements first.` }); }
-    await client.query("DELETE FROM contact_service_qualifications WHERE department_id=$1 AND qualification_id=$2", [selectedDepartmentId, request.params.id]);
+    await client.query("DELETE FROM contact_service_qualifications WHERE department_id=$1 AND qualification_id=$2 AND NOT (contact_id=ANY($3::uuid[]))", [selectedDepartmentId, request.params.id, volunteers]);
     if (volunteers.length) await client.query(
-      `INSERT INTO contact_service_qualifications(department_id,contact_id,qualification_id,granted_by)
-       SELECT $1,contact.id,$2,$4 FROM contacts contact WHERE contact.department_id=$1 AND contact.status='member' AND contact.id=ANY($3::uuid[])`,
-      [selectedDepartmentId, request.params.id, volunteers, request.authenticatedUser?.id ?? null],
+      `INSERT INTO contact_service_qualifications(department_id,contact_id,qualification_id,granted_by,expires_on)
+       SELECT $1::uuid,contact.id,$2::uuid,$4::uuid,($5::jsonb->>contact.id::text)::date
+         FROM contacts contact WHERE contact.department_id=$1 AND contact.status='member' AND contact.id=ANY($3::uuid[])
+       ON CONFLICT(department_id,contact_id,qualification_id) DO UPDATE SET expires_on=EXCLUDED.expires_on
+         WHERE $5::jsonb ? EXCLUDED.contact_id::text AND contact_service_qualifications.expires_on IS DISTINCT FROM EXCLUDED.expires_on`,
+      [selectedDepartmentId, request.params.id, volunteers, request.authenticatedUser?.id ?? null, JSON.stringify(expirations)],
     );
     await client.query("COMMIT");
     return { saved: true, volunteers: volunteers.length };
@@ -3401,7 +3414,7 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-qualifications", {
   if (request.headers.authorization || request.authenticatedUser?.isServiceUser) return reply.code(403).send({ error: "A browser session is required for delegated staffing." });
   const { rows: [result] } = await pool.query<{ qualifications: Array<{ id: string; name: string; category: string; active: boolean; contactIds: string[] }> }>(`
     WITH readable AS (
-      SELECT event.department_id,event.positions FROM service_events event
+      SELECT event.department_id,event.positions,event.event_date FROM service_events event
       WHERE event.department_id=$1 AND event.id=$2 AND event.delegate_staffing AND event.cancelled_at IS NULL
         AND event.source_system IS NULL AND EXISTS (${delegatedStaffingContact})
     ), required AS (
@@ -3421,6 +3434,7 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-qualifications", {
           JOIN contacts person ON person.id=assignment.contact_id AND person.department_id=assignment.department_id
             AND person.status='member' AND person.archived_at IS NULL
           WHERE assignment.qualification_id=qualification.id AND assignment.department_id=qualification.department_id
+            AND (assignment.expires_on IS NULL OR assignment.expires_on >= (SELECT event_date FROM readable))
           ORDER BY person.id) AS "contactIds"
       FROM required JOIN service_volunteer_qualifications qualification ON qualification.department_id=$1
         AND qualification.id::text=required.id AND qualification.active
@@ -3512,7 +3526,7 @@ app.post<{ Params: { id: string }; Body: { contactId: string | null; assignments
     }
     const nextEvent = { ...event, positions: nextPositions };
     const assignmentError = revised.length
-      ? contactId ? await validatePositionRequirements(departmentId, indices.map(index => nextPositions[index]), client) : null
+      ? contactId ? await validatePositionRequirements(departmentId, indices.map(index => nextPositions[index]), client, event.eventDate) : null
       : await validateServiceAssignments(departmentId, { ...nextEvent, assetIds: [] }, request, client);
     if (assignmentError) { await client.query("ROLLBACK"); return reply.code(400).send({ error: assignmentError }); }
     const updated = await client.query<ServiceEventRow>(
@@ -3712,7 +3726,7 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
       source.positions[row.from_position_index] = { ...fromRole, contactId: row.target_contact_id };
       target.positions[row.to_position_index] = { ...toRole, contactId: row.requester_contact_id };
       for (const event of acrossEvents ? [source, target] : [source]) {
-        const qualificationError = await validatePositionRequirements(selectedDepartmentId, event.positions, client);
+        const qualificationError = await validatePositionRequirements(selectedDepartmentId, event.positions, client, event.event_date);
         if (qualificationError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The swap cannot be completed: ${qualificationError}` }); }
         await client.query("UPDATE service_events SET positions=$2::jsonb,updated_at=now() WHERE id=$1", [event.id, JSON.stringify(positionsForStorage(event.positions))]);
       }

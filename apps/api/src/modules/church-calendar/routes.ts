@@ -1389,19 +1389,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const contacts = await client.query("SELECT id FROM contacts WHERE department_id=$1 AND archived_at IS NULL AND id=ANY($2::uuid[]) FOR SHARE", [departmentId, assignedContactIds]);
         if (contacts.rowCount !== assignedContactIds.length) { await client.query("ROLLBACK"); return responseError(reply, 400, "Every assigned volunteer must be a People record in this location."); }
       }
+      const expirations = new Map<string, string | null>();
       if (assignedContactIds.length && qualificationIds.length) {
-        const { rows } = await client.query<{ contact_id: string; qualification_id: string }>(
-          `SELECT assignment.contact_id,assignment.qualification_id
+        const { rows } = await client.query<{ contact_id: string; qualification_id: string; expires_on: string | null }>(
+          `SELECT assignment.contact_id,assignment.qualification_id,assignment.expires_on::text
              FROM contact_service_qualifications assignment
              JOIN contacts person ON person.id=assignment.contact_id AND person.department_id=assignment.department_id
             WHERE assignment.department_id=$1 AND assignment.contact_id=ANY($2::uuid[]) AND assignment.qualification_id=ANY($3::uuid[])
               AND person.status='member' AND person.archived_at IS NULL FOR SHARE OF assignment`,
           [departmentId, assignedContactIds, qualificationIds],
         );
-        const qualified = new Set(rows.map((row) => `${row.contact_id}:${row.qualification_id}`));
+        for (const row of rows) expirations.set(`${row.contact_id}:${row.qualification_id}`, row.expires_on);
         for (const [index, contactId] of assignmentsByIndex) {
           const role = positions[index];
-          if (role.qualificationIds?.some((id) => !qualified.has(`${contactId.toLowerCase()}:${id}`))) {
+          if (role.qualificationIds?.some((id) => !expirations.has(`${contactId}:${id}`))) {
             await client.query("ROLLBACK"); return responseError(reply, 409, `The assigned volunteer does not have every required qualification for ${role.name}.`);
           }
         }
@@ -1461,6 +1462,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const endTime = localEnd.slice(11, 16);
         if (endTime <= startTime) { await client.query("ROLLBACK"); return responseError(reply, 400, "The appointment duration is not valid for a service event."); }
         planned.push({ original, date, startTime, endTime, allDay });
+      }
+      const latestDate = planned.reduce((latest, occurrence) => occurrence.date > latest ? occurrence.date : latest, "");
+      for (const [index, contactId] of assignmentsByIndex) {
+        const role = positions[index];
+        if (role.qualificationIds?.some((id) => {
+          const expiration = expirations.get(`${contactId}:${id}`);
+          return expiration != null && expiration < latestDate;
+        })) {
+          await client.query("ROLLBACK");
+          return responseError(reply, 409, `A required qualification for ${role.name} expires before the final planned service on ${latestDate}.`);
+        }
       }
       if (request.body.preview) {
         await client.query("ROLLBACK");
