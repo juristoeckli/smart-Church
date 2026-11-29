@@ -5,13 +5,16 @@ import "./event-absences.css";
 
 type Reason = "holiday" | "illness" | "family" | "work" | "other";
 type Absence = { id: string; startsOn: string; endsOn: string; reason: Reason; privateNote: string; status: "active" | "cancelled"; createdAt: string; cancelledAt: string | null };
-type RoleConflict = { eventId: string; eventDate: string; eventTitle: string; role: string; contactId: string; personName: string; responseStatus: string; absenceId: string; absenceStartsOn: string; absenceEndsOn: string; reason: Reason };
+type RoleConflict = { eventId: string; eventDate: string; eventTitle: string; role: string; category?: string | null; roleNumber?: number; contactId: string; personName: string; responseStatus: string; absenceId: string; absenceStartsOn: string; absenceEndsOn: string; reason: Reason };
 const reasons: Record<Reason, string> = { holiday: "Holiday", illness: "Illness", family: "Family", work: "Work", other: "Other" };
 const isoDay = (value: Date) => value.toISOString().slice(0, 10);
 
 export function EventAbsencesModule({ departmentId, csrfToken }: ModuleContext) {
   const [absences, setAbsences] = useState<Absence[]>([]);
   const [conflicts, setConflicts] = useState<RoleConflict[]>([]);
+  const [category, setCategory] = useState("");
+  const [appliedCategory, setAppliedCategory] = useState("");
+  const [categories, setCategories] = useState<string[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [from, setFrom] = useState(isoDay(new Date()));
   const [to, setTo] = useState(isoDay(new Date(Date.now() + 60 * 86_400_000)));
@@ -32,12 +35,14 @@ export function EventAbsencesModule({ departmentId, csrfToken }: ModuleContext) 
     setAbsences(data.absences ?? []); setCanManage(Boolean(data.canManage));
   }, [headers]);
   const loadConflicts = useCallback(async () => {
-    const parameters = new URLSearchParams({ from, to });
+    const parameters = new URLSearchParams({ from, to, ...(appliedCategory ? { category: appliedCategory } : {}) });
     const response = await fetch(`/api/modules/event-absences/role-conflicts?${parameters}`, { headers, cache: "no-store" });
     const data = await response.json() as RoleConflict[] | { error?: string };
     if (!response.ok) throw new Error("error" in data ? data.error ?? "Could not load staffing conflicts." : "Could not load staffing conflicts.");
-    setConflicts(Array.isArray(data) ? data : []);
-  }, [from, headers, to]);
+    const rows = Array.isArray(data) ? data : [];
+    setConflicts(rows);
+    if (!appliedCategory) setCategories([...new Set(rows.flatMap(row => row.category ? [row.category] : []))].sort((a, b) => a.localeCompare(b)));
+  }, [appliedCategory, from, headers, to]);
 
   useEffect(() => {
     let active = true;
@@ -98,8 +103,8 @@ export function EventAbsencesModule({ departmentId, csrfToken }: ModuleContext) 
       </section>
     </div>
     {canManage && <section className="event-absences-panel event-absence-conflicts">
-      <div className="event-conflict-heading"><div><h2><AlertTriangle size={17} /> Assigned volunteers unavailable</h2><p>This view identifies assignments that overlap an active absence. It never changes the roster.</p></div><div className="event-absences-range"><label>From<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label><label>To<input type="date" min={from} value={to} onChange={(event) => setTo(event.target.value)} /></label><button className="button button-secondary" type="button" onClick={() => void refreshConflicts()}>Refresh</button></div></div>
-      {conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Person</th><th>Response</th><th>Unavailable</th><th>Reason</th></tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.contactId}:${conflict.absenceId}`}><td>{conflict.eventDate}</td><td>{conflict.eventTitle}</td><td>{conflict.role}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td><td>{conflict.absenceStartsOn} – {conflict.absenceEndsOn}</td><td>{reasons[conflict.reason]}</td></tr>)}</tbody></table></div> : <p className="event-absences-empty">No assigned role conflicts in this date range.</p>}
+      <div className="event-conflict-heading"><div><h2><AlertTriangle size={17} /> Assigned volunteers unavailable</h2><p>This view identifies assignments that overlap an active absence. It never changes the roster.</p></div><div className="event-absences-range"><label>From<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label><label>To<input type="date" min={from} value={to} onChange={(event) => setTo(event.target.value)} /></label><label>Role category<input type="search" list="absence-role-categories" maxLength={80} placeholder="All categories" value={category} onChange={event => { setCategory(event.target.value); if (!event.target.value.trim()) setAppliedCategory(""); }} /></label><datalist id="absence-role-categories">{categories.map(name => <option key={name} value={name} />)}</datalist><button className="button button-secondary" type="button" onClick={() => { const next = category.trim(); if (next === appliedCategory) void refreshConflicts(); else setAppliedCategory(next); }}>Refresh</button></div></div>
+      {conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th><th>Unavailable</th><th>Reason</th></tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{conflict.eventDate}</td><td>{conflict.eventTitle}</td><td>{conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td><td>{conflict.absenceStartsOn} – {conflict.absenceEndsOn}</td><td>{reasons[conflict.reason]}</td></tr>)}</tbody></table></div> : <p className="event-absences-empty">No assigned role conflicts match these filters.</p>}
     </section>}
   </main>;
 }

@@ -102,8 +102,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return { cancelled: true };
   });
 
-  app.get<{ Querystring: { from?: string; to?: string } }>("/api/modules/event-absences/role-conflicts", {
-    schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: { from: date, to: date } } },
+  app.get<{ Querystring: { from?: string; to?: string; category?: string } }>("/api/modules/event-absences/role-conflicts", {
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: { from: date, to: date, category: { type: "string", maxLength: 80 } } } },
   }, async (request, reply) => {
     const departmentId = await site(request, reply);
     if (!departmentId) return reply;
@@ -111,7 +111,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!isIsoDate(request.query.from!) || !isIsoDate(request.query.to!) || request.query.to! < request.query.from!) return reply.code(400).send({ error: "Choose a valid date range." });
     const result = await pool!.query(
       `SELECT event.id AS "eventId",event.event_date::text AS "eventDate",event.title AS "eventTitle",
-              role_item.value->>'name' AS role,person.id AS "contactId",concat_ws(' ',person.first_name,person.last_name) AS "personName",
+              role_item.value->>'name' AS role,NULLIF(trim(role_item.value->>'category'),'') AS category,role_item.position_number::int AS "roleNumber",person.id AS "contactId",concat_ws(' ',person.first_name,person.last_name) AS "personName",
               COALESCE(response.status,'pending') AS "responseStatus",absence.id AS "absenceId",absence.starts_on::text AS "absenceStartsOn",
               absence.ends_on::text AS "absenceEndsOn",absence.reason
          FROM service_events event
@@ -121,9 +121,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=(role_item.position_number-1)::int AND response.contact_id=person.id
          JOIN event_person_absences absence ON absence.department_id=event.department_id AND absence.contact_id=person.id AND absence.status='active'
           AND event.event_date BETWEEN absence.starts_on AND absence.ends_on
-        WHERE event.department_id=$1 AND event.event_date BETWEEN $2::date AND $3::date
+        WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
+          AND ($4::text IS NULL OR lower(trim(role_item.value->>'category'))=lower($4))
         ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name LIMIT 5000`,
-      [departmentId, request.query.from, request.query.to],
+      [departmentId, request.query.from, request.query.to, request.query.category?.trim() || null],
     );
     return result.rows;
   });
