@@ -262,6 +262,7 @@ export interface WorshipSong {
 
 export interface ServicePlanTemplate {
   id: string;
+  revision?: string;
   name: string;
   description?: string;
   calendarId?: string | null;

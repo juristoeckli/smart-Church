@@ -219,3 +219,9 @@
 .staffing-slot-counts label:has(select){min-width:0;flex:1 1 200px}
 .staffing-slot-counts label:has(input){flex:0 1 110px}
 .staffing-slot-counts small{flex-basis:100%;color:var(--muted)}
+.event-template-draft{border:1px solid var(--line);border-radius:8px;padding:10px}
+.event-template-draft summary{cursor:pointer;font-weight:600;color:var(--ink)}
+.event-template-draft-body{display:grid;gap:8px;margin-top:8px}
+.event-template-draft-body p{margin:0}
+.event-template-draft-body [role=alert]{color:var(--red,#a51e31)}
+.event-template-draft-actions{display:flex;gap:8px;flex-wrap:wrap}

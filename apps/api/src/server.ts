@@ -716,7 +716,7 @@ const serviceEventBodySchema = {
 };
 
 type WorshipSongInput = { title: string; authors?: string; copyright?: string; practiceRequested?: boolean; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; categoryIds?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; durationSeconds?: number | null; source?: string; managedSourceId?: string | null; chartUrl?: string; audioUrl?: string; isDefault?: boolean }> };
-type ServicePlanTemplateInput = { name: string; description?: string; calendarId?: string | null; sermonSeries?: string; eventDefaults?: ServicePlanTemplate["eventDefaults"]; positions?: ServicePlanTemplate["positions"]; items?: NonNullable<CreateServiceEvent["timePlan"]> };
+type ServicePlanTemplateInput = { name: string; description?: string; calendarId?: string | null; sermonSeries?: string; eventDefaults?: ServicePlanTemplate["eventDefaults"]; positions?: ServicePlanTemplate["positions"]; items?: NonNullable<CreateServiceEvent["timePlan"]>; expectedRevision?: string; createIfNameAvailable?: boolean };
 
 function validHttpsLink(value: string | undefined) {
   if (!value?.trim()) return true;
@@ -1058,7 +1058,8 @@ async function persistWorshipSong(departmentId: string, userId: string, id: stri
   finally { client.release(); }
 }
 
-const servicePlanTemplateColumns = 'id,name,description,calendar_id AS "calendarId",sermon_series AS "sermonSeries",event_defaults AS "eventDefaults",positions,items,active';
+const servicePlanTemplateRevisionSql = "encode(sha256(convert_to(id::text || ':' || xmin::text || ':' || extract(epoch FROM updated_at)::text,'UTF8')),'hex') AS revision";
+const servicePlanTemplateColumns = 'id,name,description,calendar_id AS "calendarId",sermon_series AS "sermonSeries",event_defaults AS "eventDefaults",positions,items,active,' + servicePlanTemplateRevisionSql;
 function mapServicePlanTemplate({ calendarId, sermonSeries, description, eventDefaults, ...template }: ServicePlanTemplate): ServicePlanTemplate {
   return { ...template, ...(description ? { description } : {}), ...(calendarId ? { calendarId } : {}),
     ...(sermonSeries ? { sermonSeries } : {}), ...(eventDefaults ? { eventDefaults } : {}) };
@@ -1104,9 +1105,25 @@ async function persistServicePlanTemplate(departmentId: string, id: string | nul
       await client.query("ROLLBACK");
       return { status: 400, error: "Choose an active shared calendar from this location." };
     }
-    const previous = id ? (await client.query<{ id: string; items: ServicePlanTemplate["items"]; event_defaults: ServicePlanTemplate["eventDefaults"] }>(
-      "SELECT id,items,event_defaults FROM service_plan_templates WHERE department_id=$1 AND id=$2 FOR UPDATE", [departmentId, id],
+    if (!id && input.createIfNameAvailable) {
+      await client.query("LOCK TABLE service_plan_templates IN SHARE ROW EXCLUSIVE MODE");
+      const existing = await client.query(
+        `SELECT 1 FROM service_plan_templates WHERE department_id=$1 AND active=true
+          AND lower(name)=lower($2) AND calendar_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+        [departmentId, input.name.trim(), input.calendarId ?? null],
+      );
+      if (existing.rowCount) {
+        await client.query("ROLLBACK");
+        return { status: 409, error: "A service-plan template with this name already exists in the selected calendar scope. Review it before replacing it." };
+      }
+    }
+    const previous = id ? (await client.query<{ id: string; items: ServicePlanTemplate["items"]; event_defaults: ServicePlanTemplate["eventDefaults"]; active: boolean; revision: string }>(
+      `SELECT id,items,event_defaults,active,${servicePlanTemplateRevisionSql} FROM service_plan_templates WHERE department_id=$1 AND id=$2 FOR UPDATE`, [departmentId, id],
     )).rows : [];
+    if (input.expectedRevision !== undefined && (!previous[0]?.active || previous[0].revision !== input.expectedRevision)) {
+      await client.query("ROLLBACK");
+      return { status: 409, error: "This service-plan template changed or was archived. Review the latest template before replacing it." };
+    }
     const previousDefaults = previous[0]?.event_defaults;
     const nextDefaults = input.eventDefaults === undefined ? undefined : normalizeEventTemplateDefaults({
       ...(input.eventDefaults && previousDefaults?.factDefinitionIds !== undefined ? { factDefinitionIds: previousDefaults.factDefinitionIds } : {}),
@@ -1385,15 +1402,19 @@ app.get("/api/service-plan-templates", async (request, reply): Promise<ServicePl
     : new Set<string>();
   const visible = (position: ServicePosition) => canViewStaffingPosition(categories, position);
   return visibleTemplates.filter(template => !template.calendarId || calendarIds.has(template.calendarId))
-    .map(({ eventDefaults: _eventDefaults, ...template }) => ({ ...template, positions: template.positions.filter(visible),
+    .map(({ eventDefaults: _eventDefaults, revision: _revision, ...template }) => ({ ...template, positions: template.positions.filter(visible),
     items: redactStaffingAgenda(template.items, template.positions, visible) }));
 });
 
-app.post<{ Body: ServicePlanTemplateInput }>("/api/service-plan-templates", { schema: { body: servicePlanTemplateBodySchema } }, async (request, reply): Promise<ServicePlanTemplate | { error: string }> => {
+app.post<{ Body: ServicePlanTemplateInput }>("/api/service-plan-templates", { schema: {
+  body: { ...servicePlanTemplateBodySchema, properties: { ...servicePlanTemplateBodySchema.properties,
+    createIfNameAvailable: { enum: [true, false] },
+  } },
+} }, async (request, reply): Promise<ServicePlanTemplate | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  if ((request.body.calendarId !== undefined || request.body.sermonSeries !== undefined ||
+  if ((request.body.createIfNameAvailable || request.body.calendarId !== undefined || request.body.sermonSeries !== undefined ||
     request.body.eventDefaults?.localResponsibleContactIds !== undefined || request.body.eventDefaults?.delegateStaffing !== undefined) &&
     !validModuleMutation(request, reply)) return reply;
   const saved = await persistServicePlanTemplate(selectedDepartmentId, null, request.body, request);
@@ -1402,11 +1423,16 @@ app.post<{ Body: ServicePlanTemplateInput }>("/api/service-plan-templates", { sc
   return reply.code(201).send(saved);
 });
 
-app.put<{ Params: { id: string }; Body: ServicePlanTemplateInput }>("/api/service-plan-templates/:id", { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } }, body: servicePlanTemplateBodySchema } }, async (request, reply): Promise<ServicePlanTemplate | { error: string }> => {
+app.put<{ Params: { id: string }; Body: ServicePlanTemplateInput }>("/api/service-plan-templates/:id", { schema: {
+  params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
+  body: { ...servicePlanTemplateBodySchema, properties: { ...servicePlanTemplateBodySchema.properties,
+    expectedRevision: { type: "string", pattern: "^[0-9a-f]{64}$" },
+  } },
+} }, async (request, reply): Promise<ServicePlanTemplate | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  if ((request.body.calendarId !== undefined || request.body.sermonSeries !== undefined ||
+  if ((request.body.expectedRevision !== undefined || request.body.calendarId !== undefined || request.body.sermonSeries !== undefined ||
     request.body.eventDefaults?.localResponsibleContactIds !== undefined || request.body.eventDefaults?.delegateStaffing !== undefined) &&
     !validModuleMutation(request, reply)) return reply;
   const saved = await persistServicePlanTemplate(selectedDepartmentId, request.params.id, request.body, request);

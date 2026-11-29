@@ -439,13 +439,13 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     if (!planDraft) return;
     setBusy(true);
     try {
-      const { id, calendarId, ...body } = planDraft;
+      const { id, calendarId, revision, ...body } = planDraft;
       const priorCalendar = id ? plans.find(plan => plan.id === id)?.calendarId : undefined;
       const response = await fetch(id ? `/api/service-plan-templates/${id}` : "/api/service-plan-templates", {
         method: id ? "PUT" : "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
         body: JSON.stringify({ ...body, ...(calendarId === priorCalendar ? {} : { calendarId: calendarId ?? null }),
-          items: withoutSourceOffsets(body.items) }),
+          ...(id && revision ? { expectedRevision: revision } : {}), items: withoutSourceOffsets(body.items) }),
       });
       const result = await response.json() as ServicePlanTemplate | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? translate("events.worshipLoadFailed") : translate("events.worshipLoadFailed"));

@@ -1,15 +1,34 @@
-import type { ServiceEvent, ServicePlanTemplate } from "@smart-church/contracts";
+import type { CreateServiceEvent, ServiceEvent, ServicePlanTemplate } from "@smart-church/contracts";
 
-export function templateFromServiceAgenda(event: ServiceEvent): Omit<ServicePlanTemplate, "id"> {
+export function templateFromServiceAgenda(event: Pick<ServiceEvent, "agendaTitle" | "title" | "positions" | "timePlan">): Omit<ServicePlanTemplate, "id"> {
   return {
     name: Array.from(event.agendaTitle ?? event.title).slice(0, 160).join(""),
     positions: (event.positions ?? []).map(({ name, category, qualificationIds, swapAllowed, staffingRoleId }) => ({
       name, category, staffingRoleId, ...(swapAllowed === false ? { swapAllowed: false } : {}), qualificationIds: qualificationIds ? [...qualificationIds] : undefined,
     })),
-    items: (event.timePlan ?? []).map(({ section, title, startTime, durationMinutes, notes, songId, arrangementId, position, timing }) => ({
+    items: (event.timePlan ?? []).map(({ section, title, startTime, durationMinutes, notes, songId, arrangementId, position, responsiblePositions, timing }) => ({
       section, title, ...(timing ? {} : { startTime }), durationMinutes: durationMinutes === 0 && !songId ? undefined : durationMinutes,
-      notes, songId, arrangementId, position, timing,
+      notes, songId, arrangementId, position, responsiblePositions: responsiblePositions?.slice(), timing,
     })),
     active: true,
+  };
+}
+
+export function templateFromEventDraft(event: CreateServiceEvent, name: string, calendarId: string | null): Omit<ServicePlanTemplate, "id"> {
+  return {
+    ...templateFromServiceAgenda(event),
+    name,
+    calendarId,
+    eventDefaults: {
+      title: event.title,
+      kind: event.kind,
+      location: event.location,
+      description: event.description,
+      ...(!event.isAllDay && event.startTime ? { startTime: event.startTime, endTime: event.endTime } : {}),
+      factDefinitionIds: event.factDefinitionIds ?? null,
+      builtInFactKeys: event.builtInFactKeys ?? null,
+      localResponsibleContactIds: event.localResponsibleContactIds ?? [],
+      delegateStaffing: event.delegateStaffing ?? false,
+    },
   };
 }
