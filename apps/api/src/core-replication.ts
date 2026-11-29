@@ -2,6 +2,7 @@ import { validWorshipArrangementDuration, validWorshipArrangementMetadata, valid
 import { validWorshipCommentSnapshot } from "./worship-song-comments.js";
 import { validWorshipSongCategorySnapshot, worshipSongCategorySnapshotTables } from "./worship-song-category-snapshot.js";
 import { validWorshipSongSourceSnapshot } from "./worship-song-source-snapshot.js";
+import { validEventFactSortOrder } from "./service-event-facts.js";
 import { normalizeBuiltInFactKeys, normalizeFactDefinitionIds } from "./service-event-fact-selection.js";
 import { normalizeEventTemplateDefaults } from "./service-event-template-defaults.js";
 import { validDutyRequestHistorySnapshot } from "./event-staffing-request-history.js";
@@ -60,7 +61,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 76 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 77 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -190,7 +191,12 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     groupsByRole.set(roleId, linked);
   }
   if (snapshot.version >= 76 && !Array.isArray(snapshot.tables.service_event_fact_definitions)) return null;
-  const siteFactIds = new Set((tables.service_event_fact_definitions ?? []).flatMap(row =>
+  const factDefinitions = tables.service_event_fact_definitions ?? [];
+  if (factDefinitions.some(row => !row || (snapshot.version >= 77
+    ? row.department_id !== snapshot.sourceDepartmentId || !validEventFactSortOrder(row.sort_order)
+    : row.sort_order != null))) return null;
+  tables.service_event_fact_definitions = factDefinitions.map(row => ({ ...row, sort_order: row.sort_order ?? null }));
+  const siteFactIds = new Set(factDefinitions.flatMap(row =>
     row?.department_id === snapshot.sourceDepartmentId && typeof row.id === "string" ? [row.id] : []));
   const factIdsInScope = (value: unknown) => {
     const ids = normalizeFactDefinitionIds(value);
@@ -551,7 +557,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 76, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 77, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -633,7 +639,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "67",
+    schemaVersion: "68",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -844,6 +850,9 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         + " AND (NULLIF(event_defaults->'factDefinitionIds','null'::jsonb) IS NOT NULL"
         + " OR NULLIF(event_defaults->'builtInFactKeys','null'::jsonb) IS NOT NULL) LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's event fact selections.");
+      if (snapshot.version < 77 && (await client.query(
+        "SELECT 1 FROM service_event_fact_definitions WHERE department_id=$1 AND sort_order IS NOT NULL LIMIT 1", [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's event fact sort order.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))

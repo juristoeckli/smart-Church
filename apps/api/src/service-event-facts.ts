@@ -14,14 +14,21 @@ type Dependencies = {
 const path = "/api/events/:id/recorded-facts";
 const definitionsPath = "/api/events/recorded-fact-definitions";
 const numericValue = /^-?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,3})?$/;
-const definitionFields = 'id,label,kind,unit,options,archived_at AS "archivedAt"';
-type DefinitionInput = Pick<ServiceEventFactDefinition, "label" | "kind"> & { unit?: string; options?: string[] };
+const definitionFields = 'id,label,kind,unit,options,archived_at AS "archivedAt",sort_order AS "sortOrder",'
+  + 'encode(sha256(convert_to(jsonb_build_array(label,kind,unit,options,sort_order)::text,\'UTF8\')),\'hex\') AS revision';
+const definitionOrder = 'sort_order ASC NULLS LAST,lower(label) COLLATE "C",id';
+type DefinitionInput = Pick<ServiceEventFactDefinition, "label" | "kind"> & { unit?: string; options?: string[]; sortOrder?: unknown };
+type DefinitionUpdate = DefinitionInput & { expectedRevision: string };
 type FactsInput = Omit<ServiceEventFacts, "custom"> & { custom?: Record<string, string | null> };
 const definitionBody = { type: "object", additionalProperties: false, required: ["label", "kind"], properties: {
   label: { type: "string", minLength: 1, maxLength: 80 },
   kind: { type: "string", enum: ["number", "select"] },
   unit: { type: "string", maxLength: 24 },
+  sortOrder: { description: "Whole number from 0 to 10000 or null." },
   options: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 80 } },
+} } as const;
+const definitionUpdateBody = { ...definitionBody, required: [...definitionBody.required, "expectedRevision"], properties: {
+  ...definitionBody.properties, expectedRevision: { type: "string", pattern: "^[a-f0-9]{64}$" },
 } } as const;
 const params = { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } as const;
 const count = { type: "integer", minimum: 0, maximum: 1_000_000 } as const;
@@ -50,6 +57,39 @@ function factEntry(event: EventRow, facts: ServiceEventFacts = event.facts ?? {}
     builtInFactKeys: event.built_in_fact_keys, ...(event.source_system ? { importedEvent: true } : {}) };
 }
 
+export function validEventFactSortOrder(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 10_000);
+}
+
+function normalizeDefinition(input: DefinitionInput) {
+  const label = input.label.trim();
+  const unit = input.unit?.trim() || null;
+  const options = (input.options ?? []).map(option => option.trim());
+  const { kind, sortOrder } = input;
+  if (sortOrder !== undefined && !validEventFactSortOrder(sortOrder)) {
+    return { error: "Enter a whole-number sort order from 0 to 10000, or leave it blank." } as const;
+  }
+  if (!label || (kind === "number" && options.length) || (kind === "select" && (unit || options.length < 2
+    || options.some(option => !option) || new Set(options.map(option => option.toLowerCase())).size !== options.length))) {
+    return { error: "Enter a label and valid, distinct options for select facts, or a unit for a numeric fact." } as const;
+  }
+  return { label, unit, options, kind, sortOrder };
+}
+
+async function definitionHistoryConflict(client: PoolClient, departmentId: string, previous: ServiceEventFactDefinition,
+  next: { kind: ServiceEventFactDefinition["kind"]; unit: string | null; options: string[] }) {
+  const meaningChanged = previous.kind !== next.kind || previous.unit !== next.unit;
+  const removedOptions = previous.options.filter(option => !next.options.includes(option));
+  if (!meaningChanged && !removedOptions.length) return null;
+  const historyQuery = "SELECT 1 FROM service_events WHERE department_id=$1 AND ";
+  const used = meaningChanged
+    ? await client.query(historyQuery + "(recorded_facts->'custom') ? $2::text LIMIT 1", [departmentId, previous.id])
+    : await client.query(historyQuery + "recorded_facts->'custom'->>$2::text = ANY($3::text[]) LIMIT 1", [departmentId, previous.id, removedOptions]);
+  if (!used.rowCount) return null;
+  return meaningChanged ? "This fact already has recorded values. Archive it and create a new fact to change its type or unit."
+    : "One or more of those options are already recorded. Keep those options, or archive this fact and create a new one.";
+}
+
 export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, available, resolveScope, validateMutation, lockDepartmentForWrite }: Dependencies) {
   async function scope(request: FastifyRequest, reply: FastifyReply) {
     if (!pool || !available()) {
@@ -64,7 +104,7 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
     const { rows } = await pool!.query<ServiceEventFactDefinition>(
-      "SELECT " + definitionFields + " FROM service_event_fact_definitions WHERE department_id=$1 ORDER BY archived_at NULLS FIRST,lower(label),id",
+      "SELECT " + definitionFields + " FROM service_event_fact_definitions WHERE department_id=$1 ORDER BY (archived_at IS NOT NULL)," + definitionOrder,
       [departmentId]);
     return { definitions: rows };
   });
@@ -72,14 +112,8 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
   app.post<{ Body: DefinitionInput }>(definitionsPath, { schema: { body: definitionBody } }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId || !validateMutation(request, reply)) return reply;
-    const label = request.body.label.trim();
-    const unit = request.body.unit?.trim() || null;
-    const options = (request.body.options ?? []).map((option) => option.trim());
-    const kind = request.body.kind;
-    if (!label || (kind === "number" && options.length) || (kind === "select" && (unit || options.length < 2
-      || options.some((option) => !option) || new Set(options.map((option) => option.toLowerCase())).size !== options.length))) {
-      return reply.code(400).send({ error: "Enter a label and valid, distinct options for select facts, or a unit for a numeric fact." });
-    }
+    const fact = normalizeDefinition(request.body);
+    if (fact.error) return reply.code(400).send({ error: fact.error });
     const client = await pool!.connect();
     try {
       await client.query("BEGIN");
@@ -88,10 +122,50 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
         return reply.code(423).send({ error: "This location is read-only." });
       }
       const { rows: [created] } = await client.query<ServiceEventFactDefinition>(
-        "INSERT INTO service_event_fact_definitions(id,department_id,label,kind,unit,options) VALUES($1,$2,$3,$4,$5,$6) RETURNING " + definitionFields,
-        [randomUUID(), departmentId, label, kind, unit, options]);
+        "INSERT INTO service_event_fact_definitions(id,department_id,label,kind,unit,options,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING " + definitionFields,
+        [randomUUID(), departmentId, fact.label, fact.kind, fact.unit, fact.options, fact.sortOrder ?? null]);
       await client.query("COMMIT");
       return reply.code(201).send(created);
+    } catch (error) {
+      await client.query("ROLLBACK");
+      if ((error as { code?: string }).code === "23505") return reply.code(409).send({ error: "An active fact already uses that label." });
+      throw error;
+    } finally { client.release(); }
+  });
+
+  app.put<{ Params: { id: string }; Body: DefinitionUpdate }>(definitionsPath + "/:id", { schema: { params, body: definitionUpdateBody } }, async (request, reply) => {
+    const departmentId = await scope(request, reply);
+    if (!departmentId || !validateMutation(request, reply)) return reply;
+    const fact = normalizeDefinition(request.body);
+    if (fact.error) return reply.code(400).send({ error: fact.error });
+    const client = await pool!.connect();
+    try {
+      await client.query("BEGIN");
+      if (!await lockDepartmentForWrite(client, departmentId)) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "This location is read-only." });
+      }
+      // Hold the row against entry saves, which use FOR SHARE before recording a value.
+      const { rows: [previous] } = await client.query<ServiceEventFactDefinition>(
+        "SELECT " + definitionFields + " FROM service_event_fact_definitions WHERE department_id=$1 AND id=$2 FOR UPDATE",
+        [departmentId, request.params.id]);
+      if (!previous) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Event fact definition could not be found." });
+      }
+      const conflict = previous.archivedAt ? "Archived fact definitions are read-only."
+        : previous.revision !== request.body.expectedRevision ? "The fact definition changed. Reload it before editing."
+        : await definitionHistoryConflict(client, departmentId, previous, fact);
+      if (conflict) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: conflict });
+      }
+      const { rows: [updated] } = await client.query<ServiceEventFactDefinition>(
+        "UPDATE service_event_fact_definitions SET label=$3,kind=$4,unit=$5,options=$6,sort_order=$7 WHERE department_id=$1 AND id=$2 RETURNING " + definitionFields,
+        [departmentId, request.params.id, fact.label, fact.kind, fact.unit, fact.options,
+          fact.sortOrder === undefined ? previous.sortOrder : fact.sortOrder]);
+      await client.query("COMMIT");
+      return updated;
     } catch (error) {
       await client.query("ROLLBACK");
       if ((error as { code?: string }).code === "23505") return reply.code(409).send({ error: "An active fact already uses that label." });
@@ -221,7 +295,7 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
             AND recorded_facts IS NOT NULL AND recorded_facts<>'{}'::jsonb ${calendarFilter}
           ORDER BY event_date,id LIMIT 10001`, values),
       pool!.query<ServiceEventFactDefinition>(
-        "SELECT " + definitionFields + " FROM service_event_fact_definitions WHERE department_id=$1 ORDER BY lower(label),id", [departmentId]),
+        "SELECT " + definitionFields + " FROM service_event_fact_definitions WHERE department_id=$1 ORDER BY " + definitionOrder, [departmentId]),
     ]);
     if (events.rows.length > 10000) return reply.code(422).send({ error: "Choose a shorter date range to export up to 10,000 events." });
     return reply.type("text/csv; charset=utf-8")

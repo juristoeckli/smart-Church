@@ -25,48 +25,72 @@ async function readJson<T>(response: Response): Promise<T> {
 function ManageFactDefinitions({ departmentId, csrfToken, definitions, onChanged }: {
   departmentId: string; csrfToken: string; definitions: ServiceEventFactDefinition[]; onChanged: (field: ServiceEventFactDefinition) => void;
 }) {
-  const empty = { label: "", kind: "number", unit: "", options: "" } as const;
-  const [draft, setDraft] = useState<{ label: string; kind: "number" | "select"; unit: string; options: string }>(empty);
+  const empty = { label: "", kind: "number", unit: "", options: "", sortOrder: "" } as const;
+  const [draft, setDraft] = useState<{ label: string; kind: ServiceEventFactDefinition["kind"]; unit: string; options: string; sortOrder: string }>(empty);
+  const [editing, setEditing] = useState<ServiceEventFactDefinition>();
   const [busy, setBusy] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
-  async function change(field?: ServiceEventFactDefinition) {
+  function editDefinition(field: ServiceEventFactDefinition) {
+    setError(""); setStatus(""); setConfirmArchive("");
+    setEditing(field);
+    setDraft({ label: field.label, kind: field.kind, unit: field.unit ?? "", options: field.options.join("\n"),
+      sortOrder: String(field.sortOrder ?? "") });
+  }
+
+  function clearEditor() {
+    setDraft(empty);
+    setEditing(undefined);
+  }
+
+  async function change(archive?: ServiceEventFactDefinition) {
     setError(""); setStatus(""); setBusy(true);
-    const body = draft.kind === "number" ? { label: draft.label, kind: draft.kind, unit: draft.unit }
-      : { label: draft.label, kind: draft.kind, options: draft.options.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) };
+    const body = { label: draft.label, kind: draft.kind, sortOrder: draft.sortOrder ? Number(draft.sortOrder) : null,
+      ...(draft.kind === "number" ? { unit: draft.unit } : { options: draft.options.split(/\r?\n/).map(line => line.trim()).filter(Boolean) }),
+      ...(editing ? { expectedRevision: editing.revision } : {}),
+    };
+    const endpoint = archive ? definitionsPath + "/" + archive.id + "/archive" : editing ? definitionsPath + "/" + editing.id : definitionsPath;
     try {
-      const response = await fetch(field ? definitionsPath + "/" + field.id + "/archive" : definitionsPath, {
-        method: "POST", headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken,
-          ...(field ? {} : { "Content-Type": "application/json" }) },
-        ...(field ? {} : { body: JSON.stringify(body) }),
+      const response = await fetch(endpoint, {
+        method: !archive && editing ? "PUT" : "POST", headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken,
+          ...(archive ? {} : { "Content-Type": "application/json" }) },
+        ...(archive ? {} : { body: JSON.stringify(body) }),
       });
       onChanged(await readJson<ServiceEventFactDefinition>(response));
-      if (!field) setDraft(empty);
-      else setConfirmArchive("");
-      setStatus(field ? "Fact archived." : "Fact added.");
+      if (!archive || archive.id === editing?.id) clearEditor();
+      setConfirmArchive("");
+      setStatus(archive ? "Fact archived." : editing ? translate("events.factUpdated") : "Fact added.");
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not update the fact definition."); }
     finally { setBusy(false); }
   }
 
   return <details className="event-details-section">
     <summary>Manage custom facts</summary>
-    <p>Fact labels, units and options stay with prior entries. Archive a fact to stop accepting new values.</p>
-    <ul>{definitions.map((field) => <li key={field.id}>{field.label}{field.archivedAt ? " · Archived" : confirmArchive === field.id
+    <p>{translate("events.factDefinitionHistoryHelp")}</p>
+    <ul>{definitions.map(field => <li key={field.id}>{field.label}{field.archivedAt ? " · Archived" : confirmArchive === field.id
       ? <><button className="button button-secondary" type="button" disabled={busy} onClick={() => void change(field)}>Confirm archive</button>
         <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmArchive("")}>Keep active</button></>
-      : <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmArchive(field.id)}>Archive</button>}</li>)}</ul>
-    <form onSubmit={(event) => { event.preventDefault(); void change(); }}>
+      : <><button className="button button-secondary" type="button" disabled={busy} onClick={() => editDefinition(field)}>
+        {translate("events.factEditDefinition").replace("{label}", field.label)}</button>
+        <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmArchive(field.id)}>Archive</button></>}</li>)}</ul>
+    <form onSubmit={event => { event.preventDefault(); void change(); }}>
       <fieldset disabled={busy}>
-        <label>Fact name<input required maxLength={80} value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} /></label>
-        <label>Fact type<select value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value === "select" ? "select" : "number" })}>
+        <label>Fact name<input required maxLength={80} value={draft.label} onChange={event => setDraft({ ...draft, label: event.target.value })} /></label>
+        <label>{translate("events.factSortOrder")}<input type="number" min={0} max={10000} step={1} value={draft.sortOrder}
+          onChange={event => setDraft({ ...draft, sortOrder: event.target.value })} /></label>
+        <label>Fact type<select value={draft.kind} onChange={event => setDraft({ ...draft, kind: event.target.value === "select" ? "select" : "number" })}>
           <option value="number">Number</option><option value="select">Select</option>
         </select></label>
-        {draft.kind === "number" ? <label>Unit (optional)<input maxLength={24} value={draft.unit} onChange={(event) => setDraft({ ...draft, unit: event.target.value })} /></label>
-          : <label>Options (one per line)<textarea required maxLength={1620} value={draft.options} onChange={(event) => setDraft({ ...draft, options: event.target.value })} /></label>}
+        {draft.kind === "number" ? <label>Unit (optional)<input maxLength={24} value={draft.unit} onChange={event => setDraft({ ...draft, unit: event.target.value })} /></label>
+          : <label>Options (one per line)<textarea required maxLength={1620} value={draft.options} onChange={event => setDraft({ ...draft, options: event.target.value })} /></label>}
       </fieldset>
-      <button className="button button-secondary" type="submit" disabled={busy}>Add fact</button>
+      <div className="button-row">
+        <button className="button button-secondary" type="submit" disabled={busy}>{editing ? translate("events.factSaveDefinition") : "Add fact"}</button>
+        {editing && <button className="button button-secondary" type="button" disabled={busy} onClick={() => { clearEditor(); setError(""); }}>
+          {translate("events.factCancelEdit")}</button>}
+      </div>
     </form>
     {status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
   </details>;
@@ -140,6 +164,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   const [open, setOpen] = useState(false);
   const [definitions, setDefinitions] = useState<ServiceEventFactDefinition[]>([]);
   const [definitionError, setDefinitionError] = useState("");
+  const [definitionRevision, setDefinitionRevision] = useState(0);
   const [custom, setCustom] = useState<Record<string, string | null>>({});
   const [entry, setEntry] = useState<SavedFacts>();
   const [importedFacts, setImportedFacts] = useState<ChurchToolsFact[] | null>(null);
@@ -160,6 +185,12 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       .then(readJson<{ definitions: ServiceEventFactDefinition[] }>).then((value) => {
         if (!controller.signal.aborted) { setDefinitions(value.definitions); setDefinitionError(""); }
       }).catch((failure: Error) => { if (!controller.signal.aborted) setDefinitionError(failure.message); });
+    return () => controller.abort();
+  }, [departmentId, open, definitionRevision]);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
     void fetch(`/api/modules/sync/churchtools/events/${eventId}/imported-facts`, { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then((response) => response.ok ? response.json() as Promise<{ facts: ChurchToolsFact[] }> : undefined)
       .then((value) => { if (!controller.signal.aborted) setImportedFacts(Array.isArray(value?.facts) ? value.facts : null); })
@@ -261,8 +292,17 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       </section>}
       {definitionError && <p role="alert">{definitionError}</p>}
       <ManageFactDefinitions departmentId={departmentId} csrfToken={csrfToken} definitions={definitions} onChanged={(field) => {
-        setDefinitions((current) => [...current.filter((item) => item.id !== field.id), field].sort((a, b) => a.label.localeCompare(b.label)));
-        setCustom((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== field.id)));
+        const prior = definitions.find(definition => definition.id === field.id);
+        setDefinitions(current => prior ? current.map(item => item.id === field.id ? field : item) : [...current, field]);
+        setDefinitionRevision(current => current + 1);
+        setCustom(current => {
+          const pending = current[field.id];
+          if (pending === undefined || (!field.archivedAt && field.kind === prior?.kind && field.unit === prior.unit
+            && (pending === null || field.kind === "number" || field.options.includes(pending)))) return current;
+          const next = { ...current };
+          delete next[field.id];
+          return next;
+        });
       }} />
       {status && <p role="status">{status}</p>}
       {error && <p role="alert">{error}</p>}

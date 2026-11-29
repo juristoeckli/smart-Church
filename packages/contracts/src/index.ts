@@ -61,6 +61,8 @@ export interface ServiceEventFactDefinition {
   unit: string | null;
   options: string[];
   archivedAt: string | null;
+  sortOrder: number | null;
+  revision: string;
 }
 
 export type ServiceEventCustomFactTotal =
