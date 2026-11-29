@@ -6,6 +6,7 @@ import { translateModuleMessage } from "../translations";
 import { BookingHistory } from "./BookingHistory";
 import { CalendarSeriesImport } from "./CalendarSeriesImport";
 import { ArrangementMediaReview } from "./ArrangementMediaReview";
+import { RecordedEventFactsImport } from "./RecordedEventFactsImport";
 import { ServiceTemplateImport } from "./ServiceTemplateImport";
 import { VolunteerResponseImport } from "./VolunteerResponseImport";
 import { VolunteerAbsencePreview } from "./VolunteerAbsencePreview";
@@ -188,6 +189,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
     {settingsPanel && status?.configured && <CalendarSeriesImport key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {settingsPanel && status?.configured && <MembershipDetails key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} revision={`${status.migration?.previewAt ?? ""}|${status.migration?.page ?? 0}`} t={t} />}
     {settingsPanel && status?.configured && <ArrangementMediaReview key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
+    {settingsPanel && status?.configured && <RecordedEventFactsImport key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {settingsPanel && status?.configured && <ServiceTemplateImport key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {settingsPanel && status?.configured && <VolunteerResponseImport key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {settingsPanel && status?.configured && <VolunteerAbsencePreview key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}

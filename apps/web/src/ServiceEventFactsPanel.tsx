@@ -5,6 +5,7 @@ const definitionsPath = "/api/events/recorded-fact-definitions";
 const numberPattern = "-?(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,3})?";
 
 type SavedFacts = { facts: ServiceEventFacts; editable: boolean; importedEvent?: boolean };
+type ChurchToolsFact = { id: string; label: string; kind: "number" | "select"; unit?: string | null; value: string };
 type Draft = { visitors: string; firstTimeVisitors: string; amount: string; currency: string };
 
 function toDraft(facts: ServiceEventFacts): Draft {
@@ -127,6 +128,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   const [definitionError, setDefinitionError] = useState("");
   const [custom, setCustom] = useState<Record<string, string | null>>({});
   const [entry, setEntry] = useState<SavedFacts>();
+  const [importedFacts, setImportedFacts] = useState<ChurchToolsFact[]>([]);
   const [draft, setDraft] = useState(() => toDraft({}));
   const [period, setPeriod] = useState(eventDate.slice(0, 7));
   const [summary, setSummary] = useState<ServiceEventFactsPeriod[]>();
@@ -144,12 +146,16 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       .then(readJson<{ definitions: ServiceEventFactDefinition[] }>).then((value) => {
         if (!controller.signal.aborted) { setDefinitions(value.definitions); setDefinitionError(""); }
       }).catch((failure: Error) => { if (!controller.signal.aborted) setDefinitionError(failure.message); });
+    void fetch(`/api/modules/sync/churchtools/events/${eventId}/imported-facts`, { headers: { "x-department-id": departmentId }, signal: controller.signal })
+      .then((response) => response.ok ? response.json() as Promise<{ facts: ChurchToolsFact[] }> : undefined)
+      .then((value) => { if (!controller.signal.aborted) setImportedFacts(Array.isArray(value?.facts) ? value.facts : []); })
+      .catch(() => { if (!controller.signal.aborted) setImportedFacts([]); });
     void fetch(endpoint, { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(readJson<SavedFacts>).then((value) => {
         if (!controller.signal.aborted) { setEntry(value); setDraft(toDraft(value.facts)); setCustom({}); setError(""); }
       }).catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
-  }, [departmentId, endpoint, open]);
+  }, [departmentId, endpoint, eventId, open]);
 
   useEffect(() => {
     setSummary(undefined);
@@ -191,6 +197,12 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     <summary>Recorded event facts</summary>
     {open && <>
       <p>Enter visitor counts and collections recorded at the event. Collection figures are for event reporting.</p>
+      {importedFacts.length > 0 && <section className="event-details-section">
+        <h3>Facts imported from ChurchTools</h3>
+        <dl className="event-details-grid">{importedFacts.map(({ id, label, value, unit }) => <div key={id}>
+          <dt>{label}</dt><dd>{value}{unit ? ` ${unit}` : ""}</dd>
+        </div>)}</dl>
+      </section>}
       {entry?.importedEvent && <p>These facts are saved in Smart-Church for this event.</p>}
       {entry ? <form onSubmit={(event) => void save(event)}>
         <fieldset disabled={!entry.editable || saving}>
