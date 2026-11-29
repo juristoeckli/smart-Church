@@ -1,7 +1,7 @@
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
-import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useState, type FormEvent, type SetStateAction } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, Link2, LockKeyhole, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
-import type { BookableResource, Contact, CreateServiceEvent, EventRegistration, ServiceEvent, ServiceEventCheckIn, ServiceEventKind, ServicePlanItem, ServicePlanTemplate, ServicePosition, VisitorFollowUp, WorshipSong } from "@smart-church/contracts";
+import { scheduleServicePlan, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate, type TranslationKey } from "./i18n";
 import { ModuleTranslationHost, translateModuleText, type DirectorySearchNavigation } from "./module-registry";
@@ -21,6 +21,7 @@ import { csvCell, printHtml } from "./service-exports";
 import { openServicePlanPrint, servicePlanSectionHeading, servicePlanSongDetails } from "./service-plan-print";
 import { LiveRunSheet } from "./LiveRunSheet";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
+import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
 import { SharedEventAgenda } from "./SharedEventAgenda";
 import { CopyEventAgenda } from "./CopyEventAgenda";
 import { OwnCalendarDuty } from "./OwnCalendarDuty";
@@ -579,7 +580,16 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [room, setRoom] = useState("");
   const [assetIds, setAssetIds] = useState<string[]>([]);
   const [positions, setPositions] = useState<ServicePosition[]>([]);
-  const [timePlan, setTimePlan] = useState<ServicePlanItem[]>([]);
+  const [timePlan, setTimePlanRaw] = useState<ServicePlanItem[]>([]);
+  const setTimePlan = (action: SetStateAction<ServicePlanItem[]>) => setTimePlanRaw((current) => {
+    const next = typeof action === "function" ? action(current) : action;
+    const sameItems = next.length === current.length && current.every((item) => next.includes(item));
+    const structuralChange = next.length !== current.length || sameItems && current.some((item, index) => next[index] !== item);
+    const durationChanged = current.some((item, index) => item.durationMinutes !== next[index]?.durationMinutes);
+    if (structuralChange) return normalizeServicePlanTiming(current, next);
+    if (durationChanged) return withoutSourceOffsets(next);
+    return next;
+  });
   const runSheetOrdering = useRunSheetOrdering(timePlan, setTimePlan);
   const [recurrenceInterval, setRecurrenceInterval] = useState<"" | "weekly" | "biweekly" | "monthly">("");
   const [applyToSeries, setApplyToSeries] = useState(false);
@@ -654,6 +664,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
 
   const today = departmentDateString(departmentTimeZone);
   const currentMonth = today.slice(0, 7);
+  const detailsPlanSchedule = detailsEvent && !detailsEvent.isAllDay ? scheduleServicePlan(detailsEvent.timePlan ?? [], detailsEvent.startTime) : null;
   const upcomingEvents = useMemo(() => events.filter((event) => event.eventDate >= today), [events, today]);
   const thisMonthCount = events.filter((event) => event.eventDate.startsWith(currentMonth) && event.eventDate >= today).length;
   const filteredEvents = useMemo(() => {
@@ -729,7 +740,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setSelectedPlanTemplateId("");
     setIsAllDay(false);
     setRecurrenceInterval(""); setApplyToSeries(false);
-    setRoom(""); setAssetIds([]); setPositions([{ name: "Tech" }, { name: "Band" }, { name: "Preacher" }, { name: "Moderation" }]); setTimePlan([]);
+    setRoom(""); setAssetIds([]); setPositions([{ name: "Tech" }, { name: "Band" }, { name: "Preacher" }, { name: "Moderation" }]); setTimePlanRaw([]);
     setIsModalOpen(true);
   }
 
@@ -739,7 +750,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setSelectedPlanTemplateId("");
     setIsAllDay(Boolean(event.isAllDay));
     setRecurrenceInterval(""); setApplyToSeries(false);
-    setRoom(event.room ?? ""); setAssetIds(event.assetIds ?? []); setPositions(event.positions ?? []); setTimePlan(event.timePlan ?? []);
+    setRoom(event.room ?? ""); setAssetIds(event.assetIds ?? []); setPositions(event.positions ?? []); setTimePlanRaw(event.timePlan ?? []);
     setIsModalOpen(true);
   }
 
@@ -747,7 +758,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setSelectedPlanTemplateId(templateId);
     const template = servicePlanTemplates.find((item) => item.id === templateId);
     if (!template) return;
-    setTimePlan(template.items.map((item) => ({ ...item })));
+    setTimePlanRaw(template.items.map(({ sourceOffsetMinutes: _sourceOffsetMinutes, ...item }) => ({ ...item })));
     setPositions(template.positions.map((position) => {
       const previous = positions.find((item) => item.name.trim().toLocaleLowerCase() === position.name.trim().toLocaleLowerCase());
       return { name: position.name, ...(position.category?.trim() ? { category: position.category.trim() } : {}), ...(previous?.contactId ? { contactId: previous.contactId } : {}), ...(position.swapAllowed === false || previous?.swapAllowed === false ? { swapAllowed: false } : {}), ...(position.qualificationIds?.length ? { qualificationIds: [...position.qualificationIds] } : {}) };
@@ -1004,6 +1015,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     const opened = openServicePlanPrint({
       title: event.title,
       plan,
+      eventStartTime: event.isAllDay ? undefined : event.startTime,
       songs: worshipSongs,
       context,
       cancelled: Boolean(event.cancelledAt),
@@ -1315,7 +1327,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       {!detailsEvent.cancelledAt && <LiveRunSheet key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
       <EventAgendaGroupNotes key={`${departmentId}:${detailsEvent.id}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} timePlan={detailsEvent.timePlan ?? []} />
-      <ul>{detailsEvent.timePlan!.map((item, index) => { const song = worshipSongs.find((candidate) => candidate.id === item.songId); const arrangement = song?.arrangements.find((candidate) => candidate.id === item.arrangementId); const section = servicePlanSectionHeading(detailsEvent.timePlan!, index);
+      <ul>{detailsEvent.timePlan!.map((item, index) => { const song = worshipSongs.find((candidate) => candidate.id === item.songId); const arrangement = song?.arrangements.find((candidate) => candidate.id === item.arrangementId); const section = servicePlanSectionHeading(detailsEvent.timePlan!, index); const timing = detailsPlanSchedule?.[index]; if (item.timing) item = { ...item, startTime: timing ? `${timing.dayOffset ? `${timing.dayOffset > 0 ? "+" : ""}${timing.dayOffset}d ` : ""}${timing.startTime}` : item.timing === "before-service" ? "Before service" : "Service" };
         const roles = effectiveServicePlanRoles(item);
         const assignees = [...new Set([...servicePlanRoleAssignees(item, detailsEvent.positions ?? [], contacts), ...servicePlanContactNames(item, contacts)])];
         const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts));
@@ -1335,10 +1347,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         <label className="service-role-swap"><input type="checkbox" checked={position.swapAllowed !== false}
           onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index
             ? { ...item, swapAllowed: event.target.checked } : item))} />{translate("events.allowRoleSwaps")}</label></div>)}</div> : <p className="service-planning-empty">{translate("events.noPositions")}</p>}</section>
-        {editingEvent?.sharedAgendaSourceId ? <p>{translate("events.sharedAgendaReadOnly")}</p> : <fieldset className="event-plan-editor-fieldset" disabled={Boolean(editingEvent?.agendaStatus?.locked)}><legend>Run sheet</legend>{editingEvent?.agendaStatus?.locked && <p className="service-planning-empty">This service plan is final and locked. Reopen and unlock it to edit run-sheet items.</p>}<section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.timePlan")}</h3><p>{translate("events.timePlanDescription")}</p></div><button className="button button-secondary" type="button" onClick={() => setTimePlan((current) => [...current, { title: "" }])}><Plus size={14} />{translate("events.addPlanItemLabel")}</button></div>
+        {editingEvent?.sharedAgendaSourceId ? <p>{translate("events.sharedAgendaReadOnly")}</p> : <fieldset className="event-plan-editor-fieldset" disabled={Boolean(editingEvent?.agendaStatus?.locked)}><legend>Run sheet</legend>{editingEvent?.agendaStatus?.locked && <p className="service-planning-empty">This service plan is final and locked. Reopen and unlock it to edit run-sheet items.</p>}<section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.timePlan")}</h3><p>{translate("events.timePlanDescription")}</p></div><ServicePlanTimingBoundary items={timePlan} onChange={setTimePlan} /><button className="button button-secondary" type="button" onClick={() => setTimePlan((current) => [...current, { title: "" }])}><Plus size={14} />{translate("events.addPlanItemLabel")}</button></div>
           {editingEvent && canManage && eventsDepartmentId === departmentId && !editingEvent.cancelledAt && !editingEvent.importedFrom &&
             <CopyEventAgenda key={editingEvent.id + ":" + agendaCopyDate} events={events} targetId={editingEvent.id} date={agendaCopyDate}
-              formatTime={eventTimeLabel} onCopy={(plan) => { setTimePlan(plan); setSelectedPlanTemplateId(""); }} />}
+              formatTime={eventTimeLabel} onCopy={(plan) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(""); }} />}
           {timePlan.length ? <div className="service-timeplan-list">{timePlan.map((item, index) => <div className="service-timeplan-item" key={item.agendaItemId ?? index}><div className="service-timeplan-row" {...runSheetOrdering.row(index)}><input className="service-timeplan-notes" aria-label="Section (optional)" placeholder="Section (optional)" maxLength={80} value={item.section ?? ""} onChange={(event) => setTimePlan((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, section: event.target.value } : entry))} /><select aria-label={translate("events.chooseSong")} value={item.songId ?? ""} onChange={(event) => { const song = worshipSongs.find((candidate) => candidate.id === event.target.value); setTimePlan((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, songId: song?.id, arrangementId: undefined, title: song?.title ?? entry.title } : entry)); }}><option value="">{translate("events.noSong")}</option>{worshipSongs.map((song) => <option key={song.id} value={song.id}>{song.title}</option>)}</select>{item.songId && <select aria-label={translate("events.arrangement")} value={item.arrangementId ?? ""} onChange={(event) => setTimePlan((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, arrangementId: event.target.value || undefined } : entry))}><option value="">{translate("events.noSong")}</option>{worshipSongs.find((song) => song.id === item.songId)?.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => <option key={arrangement.id} value={arrangement.id}>{arrangement.name}{arrangement.key ? ` · ${arrangement.key}` : ""}</option>)}</select>}<input aria-label={translate("events.timePlanItemLabel")} required placeholder={translate("events.timePlanItemLabel")} value={item.title} onChange={(event) => setTimePlan((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, title: event.target.value } : entry))} /><input aria-label={translate("events.startTime")} type="time" value={item.startTime ?? ""} onChange={(event) => setTimePlan((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, startTime: event.target.value || undefined } : entry))} /><input aria-label={translate("events.durationInMinutes")} type="number" min="1" max="1440" placeholder={translate("events.minutes")} value={item.durationMinutes ?? ""} onChange={(event) => setTimePlan((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, durationMinutes: event.target.value ? Number(event.target.value) : undefined } : entry))} /><div className="service-timeplan-order"><RunSheetRowActions index={index} item={item} ordering={runSheetOrdering} /><button className="community-row-action" type="button" aria-label={translate("events.moveItemUp")} disabled={index === 0} onClick={() => setTimePlan((current) => { const next = [...current]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}><ArrowUp size={14} /></button><button className="community-row-action" type="button" aria-label={translate("events.moveItemDown")} disabled={index === timePlan.length - 1} onClick={() => setTimePlan((current) => { const next = [...current]; [next[index], next[index + 1]] = [next[index + 1], next[index]]; return next; })}><ArrowDown size={14} /></button><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.removeTimePlanItem")} onClick={() => setTimePlan((current) => current.filter((_, itemIndex) => itemIndex !== index))}><Trash2 size={14} /></button></div><input className="service-timeplan-notes" aria-label={translate("events.timePlanNotes")} placeholder={`${translate("events.itemNotes")} (${translate("events.optional").toLowerCase()})`} value={item.notes ?? ""} onChange={(event) => setTimePlan((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, notes: event.target.value } : entry))} /></div><ServicePlanResponsibilityEditor item={item} contacts={contacts} roles={positions} onChange={(patch) => setTimePlan((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, ...patch } : entry))} /></div>)}</div> : <p className="service-planning-empty">{translate("events.buildTimePlan")}</p>}</section></fieldset>}
         <div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setIsModalOpen(false)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={isSaving}><Check size={16} /> {isSaving ? translate("events.saving") : translate(editingEvent ? "events.saveChanges" : "events.addToSchedule")}</button></div>
       </form></section></div>}

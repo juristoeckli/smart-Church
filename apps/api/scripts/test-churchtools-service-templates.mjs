@@ -32,15 +32,15 @@ const sourceAgenda = { id: 7, name: "Reusable agenda", eventStartPosition: 1, ca
   { type: "song", title: "Song", duration: 75, song: { songId: 4, arrangementId: 5 }, start: null, startTimes: {} },
 ] };
 const [agenda] = readChurchToolsServiceTemplates("agenda", list([sourceAgenda]));
-assert.deepEqual(agenda.sourceItems.map(({ plan }) => plan), [{ title: "Welcome" }, { title: "Announcements", durationMinutes: 2, notes: "Read the notices." }, { title: "Song" }]);
+assert.deepEqual(agenda.sourceItems.map(({ plan }) => plan), [{ title: "Welcome", timing: "before-service" }, { title: "Announcements", timing: "service", durationMinutes: 2, notes: "Read the notices." }, { title: "Song", timing: "service" }]);
 assert.equal(agenda.sourceItems[2].sourceArrangementId, "5");
-assert.ok(agenda.omitted.includes("before_event_anchor"));
+assert.ok(!agenda.omitted.includes("before_event_anchor"));
 assert.ok(agenda.omitted.includes("unsupported_agenda_duration"));
 assert.ok(agenda.omitted.includes("agenda.headingAsPlanItem"));
 const [sectioned] = readChurchToolsServiceTemplates("agenda", list([{ ...sourceAgenda, eventStartPosition: 0 }]));
 assert.deepEqual(sectioned.sourceItems.map(({ plan }) => plan), [
-  { title: "Announcements", durationMinutes: 2, notes: "Read the notices.", section: "Welcome" },
-  { title: "Song", section: "Welcome" },
+  { title: "Announcements", durationMinutes: 2, notes: "Read the notices.", section: "Welcome", timing: "service" },
+  { title: "Song", section: "Welcome", timing: "service" },
 ]);
 assert.equal(sectioned.sourceItems[1].sourceArrangementId, "5");
 assert.ok(!sectioned.omitted.includes("agenda.headingAsPlanItem"));

@@ -7,8 +7,8 @@ export function eventAgendaSources(events: ServiceEvent[], targetId: string, dat
 }
 
 export function copiedEventAgenda(items: ServicePlanItem[]): ServicePlanItem[] {
-  return items.map(({ title, section, startTime, durationMinutes, songId, arrangementId }) =>
-    ({ title, section, startTime, durationMinutes, songId, arrangementId }));
+  return items.map(({ title, section, startTime, durationMinutes, songId, arrangementId, timing }) =>
+    ({ title, section, ...(timing ? {} : { startTime }), durationMinutes, songId, arrangementId, timing }));
 }
 
 export function CopyEventAgenda({ events, targetId, date, formatTime, onCopy }: {

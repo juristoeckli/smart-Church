@@ -117,3 +117,6 @@
 .event-agenda-status small{color:var(--muted)}
 .event-plan-editor-fieldset{min-width:0;margin:0;padding:0;border:0}
 .event-plan-editor-fieldset:disabled{opacity:.72}
+.service-plan-timing-boundary{display:grid;gap:4px;max-width:250px}
+.service-plan-timing-boundary small{color:var(--muted);font-size:11px}
+.worship-section-heading .service-plan-timing-boundary{flex:1}

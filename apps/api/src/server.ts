@@ -1,4 +1,4 @@
-import { isPastorServiceRole } from "@smart-church/contracts";
+import { isPastorServiceRole, validServicePlanTiming } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { captureSignupAnswers, prepareSignupQuestions, signupAnswerFields, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
 import { isResourceBookingManager } from "./resource-booking-policy.js";
@@ -616,6 +616,8 @@ const serviceEventProperties = {
     responsiblePositions: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 80 } },
     responsibleContactIds: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", format: "uuid" } },
     responsibilityText: { type: "string", maxLength: 1000 },
+    timing: { type: "string", enum: ["before-service", "service"] },
+    sourceOffsetMinutes: { type: "integer", minimum: -144000, maximum: 144000 },
   } } },
   registrationEnabled: { type: "boolean" },
   registrationCapacity: { type: ["integer", "null"], minimum: 1, maximum: 100000 },
@@ -748,6 +750,7 @@ function recurrenceDates(startDate: string, endDate: string, interval: "weekly" 
 }
 
 async function validateServicePlanReferences(departmentId: string, items: NonNullable<CreateServiceEvent["timePlan"]>, client?: PoolClient) {
+  if (!validServicePlanTiming(items)) return "Place every before-service item before the service items, or use manual timing for the whole run sheet.";
   const db = client ?? pool!;
   if (!await servicePlanContactsBelongToLocation(db, departmentId, items, Boolean(client))) {
     return "One or more people responsible for plan items do not belong to this site.";
@@ -933,24 +936,31 @@ async function listServicePlanTemplates(departmentId: string): Promise<ServicePl
   return result.rows.map((row) => ({ ...row, ...(row.description ? {} : { description: undefined }) }));
 }
 
+function reusableServicePlan(items: NonNullable<CreateServiceEvent["timePlan"]>) {
+  return items.map(({ sourceOffsetMinutes: _sourceClock, startTime, ...item }) => ({
+    ...item, ...(!item.timing && startTime ? { startTime } : {}),
+  }));
+}
+
 async function persistServicePlanTemplate(departmentId: string, id: string, input: ServicePlanTemplateInput) {
   const inputError = validateServicePlanTemplateInput(input);
   if (inputError) return { error: inputError };
   const qualificationError = await validatePositionQualifications(departmentId, input.positions ?? []);
   if (qualificationError) return { error: qualificationError };
-  const validationError = await validateServicePlanReferences(departmentId, input.items ?? []);
+  const items = reusableServicePlan(input.items ?? []);
+  const validationError = await validateServicePlanReferences(departmentId, items);
   if (validationError) return { error: validationError };
   if (id) {
     const result = await pool!.query(
       "UPDATE service_plan_templates SET name=$3,description=$4,positions=$5::jsonb,items=$6::jsonb,active=true,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id",
-      [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(input.positions ?? []), JSON.stringify(input.items ?? [])],
+      [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(input.positions ?? []), JSON.stringify(items)],
     );
     return result.rowCount ? { id } : null;
   }
   id = randomUUID();
   await pool!.query(
     "INSERT INTO service_plan_templates (id,department_id,name,description,positions,items) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb)",
-    [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(input.positions ?? []), JSON.stringify(input.items ?? [])],
+    [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(input.positions ?? []), JSON.stringify(items)],
   );
   return { id };
 }
@@ -2941,6 +2951,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
 
   const dates = event.recurrence ? recurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval) : [event.eventDate];
   const seriesId = event.recurrence ? randomUUID() : null;
+  const timePlan = seriesId ? reusableServicePlan(event.timePlan ?? []) : event.timePlan ?? [];
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -2955,7 +2966,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
                    CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                    location, description, room, asset_ids, positions, time_plan, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id,
                    registration_enabled, registration_capacity, registration_token, responsible_contact_id, 0::int AS registration_count`,
-        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), JSON.stringify(event.timePlan ?? []), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, event.responsibleContactId ?? null],
+        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, event.responsibleContactId ?? null],
       );
       rows.push(result.rows[0]);
       await syncEventPositionResponses(client, result.rows[0].id, event.positions);
@@ -3098,7 +3109,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id/s
        location,description,room,asset_ids,positions,time_plan,agenda_locked,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
        registration_enabled,registration_capacity,registration_token,responsible_contact_id,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.responsibleContactId ?? null, event.responsibleContactId !== undefined, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"))],
+    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.responsibleContactId ?? null, event.responsibleContactId !== undefined, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"))],
   );
     const previousPositionsByEvent = new Map(previousSeries.rows.map((row) => [row.id, row.positions]));
     for (const row of result.rows) await syncEventPositionResponses(client, row.id, event.positions, previousPositionsByEvent.get(row.id));

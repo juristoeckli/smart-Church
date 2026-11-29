@@ -57,7 +57,7 @@ const heading = sectionSource([
   header("Blessing"),
   speech("Closing prayer"),
 ]);
-assert.deepEqual(heading.items.map(({ plan }) => plan), [
+assert.deepEqual(heading.items.map(({ plan: { timing, ...plan } }) => plan), [
   { title: "Preparation" },
   { title: "Morning Song", startTime: "09:00", section: "Gathering" },
   { title: "Welcome", startTime: "09:05", section: "Gathering" },
@@ -72,7 +72,7 @@ const repeated = sectionSource([
   header("Standalone", { note: "<p>Keep heading notes</p>" }), speech("More"),
   header("L".repeat(81)), speech("Long heading item"), header("No following item"),
 ]);
-assert.deepEqual(repeated.items.map(({ plan }) => plan), [
+assert.deepEqual(repeated.items.map(({ plan: { timing, ...plan } }) => plan), [
   { title: "Empty" },
   { title: "First reading", section: "Reading" },
   { title: "Reading" }, { title: "Second reading" },
@@ -83,13 +83,32 @@ assert.deepEqual(repeated.unmappedFields, ["agenda.headingAsPlanItem"]);
 assert.deepEqual(sectionSource([
   header("Before start"), speech("Soundcheck"), speech("Opening"), header("Closing"), speech("Prayer"),
 ], 2).items.map(({ plan }) => plan), [
-  { title: "Soundcheck", section: "Before start" }, { title: "Opening" }, { title: "Prayer", section: "Closing" },
+  { title: "Soundcheck", section: "Before start", timing: "before-service" }, { title: "Opening", timing: "service" }, { title: "Prayer", section: "Closing", timing: "service" },
 ]);
 assert.deepEqual(sectionSource([
   header("Before start"), speech("Opening"), header("Empty"), { type: "new_item" }, speech("Other"),
 ], 1).items.map(({ plan }) => plan), [
-  { title: "Before start" }, { title: "Opening" }, { title: "Empty" }, { title: "Other" },
+  { title: "Before start", timing: "before-service" }, { title: "Opening", timing: "service" }, { title: "Empty", timing: "service" }, { title: "Other", timing: "service" },
 ]);
+
+assert.ok(heading.items.every(({ plan }) => plan.timing === "service"));
+const timingItems = [
+  header("Soundcheck", { duration: 0, isBeforeEvent: true, startTimes: { 1: "2026-10-24T21:55:00Z" } }),
+  speech("Mic check", { duration: 600, isBeforeEvent: true, startTimes: { 1: "2026-10-24T21:55:00Z" } }),
+  speech("Hidden prep", { duration: 600, isBeforeEvent: true, startTimes: { 1: null } }),
+  speech("Opening", { isBeforeEvent: false, startTimes: { 1: "2026-10-24T22:05:00Z" } }),
+];
+const midnight = normalizeChurchToolsAgenda({ data: { items: timingItems, eventStartPosition: 3 } }, "1", "Europe/Zurich", [], { date: "2026-10-25", time: "00:05" });
+assert.deepEqual(midnight.items.map(({ plan }) => plan), [
+  { title: "Mic check", durationMinutes: 10, section: "Soundcheck", timing: "before-service", startTime: "23:55", sourceOffsetMinutes: -10 },
+  { title: "Opening", timing: "service", startTime: "00:05", sourceOffsetMinutes: 0 },
+]);
+assert.equal(midnight.hidden, 1);
+const inferredBoundary = normalizeChurchToolsAgenda({ data: { items: timingItems } }, "1", "Europe/Zurich", [], { date: "2026-10-25", time: "00:05" });
+assert.deepEqual(inferredBoundary.items, midnight.items);
+const conflictingBoundary = sectionSource(timingItems, 1);
+assert.ok(conflictingBoundary.unmappedFields.includes("agenda.eventStartPosition"));
+assert.ok(conflictingBoundary.items.every(({ plan }) => plan.timing === undefined && plan.sourceOffsetMinutes === undefined));
 
 const responsibilityOnly = normalizeChurchToolsAgenda({ data: { items: [
   { type: "text", title: "Unassigned roles", responsible: { text: "[Band]; [Leader]" } },

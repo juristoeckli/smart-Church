@@ -18,6 +18,14 @@ function localMinutesFromEventDate(clock: Intl.DateTimeFormat, date: Date, event
   return (local - serviceDay) / 60_000 + Number(parts.hour) * 60 + Number(parts.minute);
 }
 
+function scheduledLabel(entry: ReturnType<typeof timedRunSheet>[number]) {
+  if (!entry.derived) return entry.item.startTime ?? "";
+  const offset = entry.relativeMinutes ?? 0;
+  const signed = offset < 0 ? `−${Math.abs(offset)}` : `+${offset}`;
+  const day = entry.dayOffset ? `${entry.dayOffset > 0 ? "+" : ""}${entry.dayOffset}d ` : "";
+  return `${signed} min · ${day}${entry.scheduledTime ?? ""}`;
+}
+
 export function LiveRunSheet({ event, contacts, timeZone, departmentId, csrfToken, canManage }: {
   event: ServiceEvent; contacts: Contact[]; timeZone: string; departmentId: string; csrfToken: string; canManage: boolean;
 }) {
@@ -46,9 +54,9 @@ export function LiveRunSheet({ event, contacts, timeZone, departmentId, csrfToke
     {open && <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
       canManage={canManage && !event.importedFrom && Boolean(event.timePlan?.length)}>
       <p>Scheduled times · {timeZone}</p>
-      <p role="status">{current ? <>Current item · <strong>{current.item.title}</strong>{servicePlanDetails(current.item, event, contacts)}</> : "No timed item is scheduled now."}</p>
+      <p role="status">{current ? <>Current item{current.derived && ` · ${scheduledLabel(current)}`} · <strong>{current.item.title}</strong>{servicePlanDetails(current.item, event, contacts)}</> : "No timed item is scheduled now."}</p>
       {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
-      {next ? <p>Next · {next.item.startTime} · <strong>{next.item.title}</strong>{servicePlanDetails(next.item, event, contacts)}</p> : <p>No later timed item.</p>}
+      {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{servicePlanDetails(next.item, event, contacts)}</p> : <p>No later timed item.</p>}
     </LiveRunSheetSession>}
   </details>;
 }

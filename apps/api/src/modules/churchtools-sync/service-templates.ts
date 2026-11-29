@@ -92,7 +92,7 @@ function agendaDefaults(row: Raw, template: Template) {
   template.sourceItems = agenda.items;
   if (agenda.unsupported) template.omitted.push("unsupported_agenda_items");
   template.omitted.push(...agenda.unmappedFields);
-  if (Number(row.eventStartPosition) > 0) template.omitted.push("before_event_anchor");
+  if (Number(row.eventStartPosition) > 0 && !agenda.items.some(({ plan }) => plan.timing === "before-service")) template.omitted.push("before_event_anchor");
   if (row.calendarId != null) template.omitted.push("default_calendar");
   if (text(row.series)) template.omitted.push("source_series_label");
 }

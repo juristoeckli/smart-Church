@@ -101,6 +101,42 @@ export interface ServicePlanItem {
   responsiblePositions?: string[];
   responsibleContactIds?: string[];
   responsibilityText?: string;
+  timing?: "before-service" | "service";
+  sourceOffsetMinutes?: number;
+}
+
+const maxServicePlanOffsetMinutes = 144_000;
+
+export function validServicePlanTiming(items: readonly ServicePlanItem[]): boolean {
+  if (!items.some(item => item.timing !== undefined || item.sourceOffsetMinutes !== undefined)) return true;
+  let reachesService = false;
+  return items.every(item => {
+    if (item.timing === "service") reachesService = true;
+    else if (item.timing !== "before-service" || reachesService) return false;
+    return item.sourceOffsetMinutes === undefined ||
+      (Number.isInteger(item.sourceOffsetMinutes) && Math.abs(item.sourceOffsetMinutes) <= maxServicePlanOffsetMinutes);
+  });
+}
+
+export function scheduleServicePlan(items: readonly ServicePlanItem[], eventStartTime?: string): Array<{ startMinute: number; startTime: string; dayOffset: number }> | null {
+  if (!items.length || !items[0].timing || !validServicePlanTiming(items)
+    || !eventStartTime || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(eventStartTime)) return null;
+  const eventStart = Number(eventStartTime.slice(0, 2)) * 60 + Number(eventStartTime.slice(3, 5));
+  const duration = (item: ServicePlanItem) => {
+    const minutes = item.durationMinutes ?? 0;
+    return Number.isInteger(minutes) && minutes > 0 ? Math.min(minutes, 1440) : 0;
+  };
+  let nextMinute = eventStart - items.reduce((minutes, item) =>
+    minutes + (item.timing === "before-service" ? duration(item) : 0), 0);
+  return items.map((item, index) => {
+    if (item.timing === "service" && items[index - 1]?.timing === "before-service") nextMinute = eventStart;
+    const startMinute = item.sourceOffsetMinutes !== undefined ? eventStart + item.sourceOffsetMinutes : nextMinute;
+    nextMinute = startMinute + duration(item);
+    const dayOffset = Math.floor(startMinute / 1440);
+    const onClock = startMinute - dayOffset * 1440;
+    const startTime = String(Math.floor(onClock / 60)).padStart(2, "0") + ":" + String(onClock % 60).padStart(2, "0");
+    return { startMinute, startTime, dayOffset };
+  });
 }
 
 export interface WorshipSongArrangement {

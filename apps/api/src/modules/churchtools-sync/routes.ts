@@ -1641,7 +1641,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const detailedAgendas = request.body.includeEventAgendas ? await mapConcurrent(mappedEvents, 6, async (event) => {
           try {
             const payload = await get(config.instance_url, token, `events/${encodeURIComponent(event.sourceId)}/agenda`);
-            const agenda = normalizeChurchToolsAgenda(payload, event.sourceId, timeZone, event.positions.map((position) => position.name));
+            const agenda = normalizeChurchToolsAgenda(payload, event.sourceId, timeZone, event.positions.map((position) => position.name),
+              event.isAllDay ? undefined : { date: event.date, time: event.start });
             if (agenda.items.length > 100) return { state: "oversized" as const, agenda: null };
             if (agenda.unsupported > 0 && agenda.items.length === 0) return { state: "unsupported" as const, agenda: null };
             const verifiedEvent = Array.isArray(payload.data?.eventIds) && payload.data.eventIds.some((id: unknown) => churchToolsAgendaSourceId(id) === event.sourceId);

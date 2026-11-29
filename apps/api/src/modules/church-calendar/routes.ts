@@ -21,6 +21,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ServicePlanItem, ServicePlanTemplate } from "@smart-church/contracts";
+import { validServicePlanTiming } from "@smart-church/contracts";
 import { registerCalendarReplication } from "./replication.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { calendarReminderOccurrence, calendarReminderWindow, type CalendarReminderSchedule } from "../../calendar-reminders.js";
@@ -104,7 +105,7 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
   const validItem = (item: unknown): item is ServicePlanItem => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return false;
     const value = item as Record<string, unknown>;
-    const allowed = new Set(["title", "startTime", "durationMinutes", "notes", "songId", "arrangementId", "position", "section", "responsiblePositions", "responsibleContactIds", "responsibilityText"]);
+    const allowed = new Set(["title", "startTime", "durationMinutes", "notes", "songId", "arrangementId", "position", "section", "responsiblePositions", "responsibleContactIds", "responsibilityText", "timing"]);
     if (Object.keys(value).some((key) => !allowed.has(key))) return false;
     return typeof value.title === "string" && value.title.trim().length > 0 && value.title.length <= 160
       && (value.startTime === undefined || (typeof value.startTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.startTime)))
@@ -120,7 +121,8 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
       && (value.responsibleContactIds === undefined || (Array.isArray(value.responsibleContactIds) && value.responsibleContactIds.length <= 20
         && value.responsibleContactIds.every(id => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
         && new Set(value.responsibleContactIds).size === value.responsibleContactIds.length))
-      && (value.responsibilityText === undefined || (typeof value.responsibilityText === "string" && value.responsibilityText.length <= 1000));
+      && (value.responsibilityText === undefined || (typeof value.responsibilityText === "string" && value.responsibilityText.length <= 1000))
+      && (value.timing === undefined || value.timing === "before-service" || value.timing === "service");
   };
   if (!Array.isArray(template.positions) || template.positions.length > 40 || !template.positions.every(validPosition)
     || !Array.isArray(template.items) || template.items.length > 100 || !template.items.every(validItem)) {
@@ -143,6 +145,9 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
     }
   }
   const items = template.items;
+  if (!validServicePlanTiming(items)) {
+    return { status: 409, error: "The selected template has inconsistent run-sheet timing. Review and save it before generating events." } as const;
+  }
   if (!servicePlanPositionsMatch(items, positions)) {
     return { status: 409, error: "The selected template has plan items assigned to a role that is not present in the template." } as const;
   }

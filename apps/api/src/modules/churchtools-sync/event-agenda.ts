@@ -13,11 +13,33 @@ type AgendaSourceItem = { sourceAgendaId: string; sourceItemId: string };
 type AgendaGroupNote = AgendaSourceItem & { sourceGroupId: string; note: string };
 type AgendaSnapshot = { locked: boolean; items: AgendaItem[]; groupNotes: Array<AgendaGroupNote & { planIndex: number }>; sourceItemIds: Array<AgendaSourceItem & { planIndex: number }>; groupNotesSkipped: number; hidden: number; unsupported: number; unmappedFields: string[] };
 
-export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, timeZone: string, positionNames: string[]): AgendaSnapshot {
+function agendaServiceBoundary(items: unknown[], declared: unknown, unmapped: Set<string>) {
+  const flags = items.map(item => object(item)?.isBeforeEvent);
+  if (Number.isInteger(declared) && Number(declared) >= 0 && Number(declared) <= items.length) {
+    const boundary = Number(declared);
+    if (flags.every((flag, index) => flag === undefined || flag === (index < boundary))) return boundary;
+  } else if (declared === undefined && flags.length && flags.every(flag => typeof flag === "boolean")) {
+    const firstService = flags.indexOf(false);
+    const boundary = firstService >= 0 ? firstService : flags.length;
+    if (flags.every((flag, index) => flag === (index < boundary))) return boundary;
+  }
+  if (declared !== undefined || flags.some(flag => flag !== undefined)) unmapped.add("agenda.eventStartPosition");
+  return null;
+}
+
+function wallClockMinute(value?: { date: string; time: string }) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value.date) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.time)) return null;
+  const wall = Date.parse(value.date + "T" + value.time + ":00Z");
+  return Number.isFinite(wall) ? wall / 60_000 : null;
+}
+
+export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, timeZone: string, positionNames: string[], eventStart?: { date: string; time: string }): AgendaSnapshot {
   const data = object(object(payload)?.data);
   if (!data || !Array.isArray(data.items)) throw new Error("ChurchTools returned an invalid event agenda.");
   const items: AgendaItem[] = [];
   const unmappedFields = new Set<string>();
+  const serviceBoundary = agendaServiceBoundary(data.items, data.eventStartPosition, unmappedFields);
+  const eventWallMinute = wallClockMinute(eventStart);
   const sourceAgendaId = churchToolsAgendaSourceId(data.id);
   const itemIdCounts = new Map<string, number>();
   for (const value of data.items) {
@@ -81,7 +103,7 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
   }
 
   for (const [index, value] of data.items.entries()) {
-    if (index === data.eventStartPosition) finishSection();
+    if (index === serviceBoundary) finishSection();
     const item = object(value);
     if (!item || (item.type !== "header" && item.type !== "text" && item.type !== "song")) {
       finishSection();
@@ -104,8 +126,17 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
       continue;
     }
     const plan: ServicePlanItem = { title };
+    if (serviceBoundary !== null) plan.timing = index < serviceBoundary ? "before-service" : "service";
     const when = parseChurchToolsEventDateTime(start, undefined, undefined, timeZone);
     if (when && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(when.time)) plan.startTime = when.time;
+    if (plan.timing && eventWallMinute !== null && typeof start === "string" && /[T ]\d{2}:\d{2}/.test(start)) {
+      const itemWallMinute = wallClockMinute(when ?? undefined);
+      if (itemWallMinute !== null) {
+        const offset = itemWallMinute - eventWallMinute;
+        if (Math.abs(offset) <= 144_000) plan.sourceOffsetMinutes = offset;
+        else unmappedFields.add("agenda.sourceOffsetMinutes");
+      }
+    }
     // Headers summarize the following items and consume no service time.
     if (item.type !== "header" && typeof item.duration === "number" && Number.isSafeInteger(item.duration) && item.duration > 0) {
       const minutes = Math.ceil(item.duration / 60);

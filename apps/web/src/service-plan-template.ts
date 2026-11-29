@@ -6,8 +6,8 @@ export function templateFromServiceAgenda(event: ServiceEvent): Omit<ServicePlan
     positions: (event.positions ?? []).map(({ name, category, qualificationIds, swapAllowed }) => ({
       name, category, ...(swapAllowed === false ? { swapAllowed: false } : {}), qualificationIds: qualificationIds ? [...qualificationIds] : undefined,
     })),
-    items: (event.timePlan ?? []).map(({ section, title, startTime, durationMinutes, notes, songId, arrangementId, position }) => ({
-      section, title, startTime, durationMinutes, notes, songId, arrangementId, position,
+    items: (event.timePlan ?? []).map(({ section, title, startTime, durationMinutes, notes, songId, arrangementId, position, timing }) => ({
+      section, title, ...(timing ? {} : { startTime }), durationMinutes, notes, songId, arrangementId, position, timing,
     })),
     active: true,
   };

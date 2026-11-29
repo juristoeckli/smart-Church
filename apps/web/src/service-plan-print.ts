@@ -1,10 +1,11 @@
-import type { ServicePlanItem, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
+import { scheduleServicePlan, type ServicePlanItem, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
 import { effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
 import { printHtml } from "./service-exports";
 
 interface ServicePlanPrintOptions {
   title: string;
   plan: ServicePlanItem[];
+  eventStartTime?: string;
   songs: WorshipSong[];
   context?: string;
   cancelled?: boolean;
@@ -25,7 +26,8 @@ export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipS
   const meter = arrangement?.timeSignature || song.timeSignature;
   return [song.title, arrangement?.name, key && `Key: ${key}`, bpm && `${bpm} BPM`, meter].filter(Boolean).join(" · ");
 }
-export function servicePlanPrintHtml({ title, plan, songs, context, cancelled, responsible, assigneesForRole, responsiblesForItem }: ServicePlanPrintOptions): string {
+export function servicePlanPrintHtml({ title, plan, eventStartTime, songs, context, cancelled, responsible, assigneesForRole, responsiblesForItem }: ServicePlanPrintOptions): string {
+  const timing = scheduleServicePlan(plan, eventStartTime);
   const rows = plan.map((item, index) => {
     const section = servicePlanSectionHeading(plan, index);
     const group = section ? `${index === 0 ? "" : "</tbody><tbody>"}<tr><th scope="rowgroup" colspan="6">${printHtml(section)}</th></tr>` : "";
@@ -35,7 +37,10 @@ export function servicePlanPrintHtml({ title, plan, songs, context, cancelled, r
     const roles = effectiveServicePlanRoles(item);
     const assignedNames = [...new Set([...roles.flatMap((role) => assigneesForRole?.(role) ?? []), ...(responsiblesForItem?.(item) ?? [])])];
     const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);
-    return `${group}<tr><td>${index + 1}</td><td>${printHtml(item.startTime ?? "")}</td>
+    const scheduled = timing?.[index];
+    const startLabel = scheduled ? `${scheduled.dayOffset ? `${scheduled.dayOffset > 0 ? "+" : ""}${scheduled.dayOffset}d ` : ""}${scheduled.startTime}`
+      : item.timing ? item.timing === "before-service" ? "Before service" : "Service" : item.startTime ?? "";
+    return `${group}<tr><td>${index + 1}</td><td>${printHtml(startLabel)}</td>
       <td>${printHtml(item.durationMinutes ?? "")}</td><td><strong>${printHtml(item.title)}</strong>${item.notes ? `<div class="notes">${printHtml(item.notes)}</div>` : ""}</td>
       <td>${printHtml(roles.join(", "))}${assignedNames.length ? `<div>${printHtml(assignedNames.join(", "))}</div>` : ""}${responsibilityText ? `<div class="notes">${printHtml(responsibilityText)}</div>` : ""}</td>
       <td>${printHtml(songDetails)}</td></tr>`;

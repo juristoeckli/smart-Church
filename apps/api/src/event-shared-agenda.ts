@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import type { ServicePlanItem } from "@smart-church/contracts";
+import { scheduleServicePlan, type ServicePlanItem } from "@smart-church/contracts";
 
 type Dependencies = {
   pool: Pool | null;
@@ -16,15 +16,26 @@ type Body = { sourceId: string | null; expectedSourceId: string | null };
 const path = "/api/events/:id/shared-agenda";
 type VisibilityParams = { id: string; itemId: string };
 type VisibilityBody = { expectedSourceId: string; hidden: boolean };
-type VisibilityRow = { sourceId: string; sourcePlan: ServicePlanItem[]; hiddenIds: string[]; locked: boolean };
+type VisibilityRow = { sourceId: string; sourcePlan: ServicePlanItem[]; hiddenIds: string[]; locked: boolean; startTime: string; allDay: boolean };
 const visibilityPath = path + "/visibility";
-const visibilityQuery = `SELECT source.id AS "sourceId",source.time_plan AS "sourcePlan",target.shared_agenda_hidden_item_ids AS "hiddenIds",source.agenda_locked AS locked
+const visibilityQuery = `SELECT source.id AS "sourceId",source.time_plan AS "sourcePlan",target.shared_agenda_hidden_item_ids AS "hiddenIds",source.agenda_locked AS locked,to_char(target.start_time,'HH24:MI') AS "startTime",target.is_all_day AS "allDay"
   FROM service_events target JOIN service_events source
     ON source.id=target.shared_agenda_source_id AND source.department_id=target.department_id
   WHERE target.department_id=$1 AND target.id=$2 AND target.cancelled_at IS NULL AND source.cancelled_at IS NULL`;
 function visibilityData(row: VisibilityRow) {
-  return { sourceId: row.sourceId, locked: row.locked, items: row.sourcePlan.flatMap(({ agendaItemId, title, startTime }) => agendaItemId
-    ? [{ id: agendaItemId, title, startTime, hidden: row.hiddenIds.includes(agendaItemId) }] : []) };
+  const hiddenIds = new Set(row.hiddenIds);
+  const visible = row.sourcePlan.filter(item => !item.agendaItemId || !hiddenIds.has(item.agendaItemId));
+  const schedule = scheduleServicePlan(visible.map(({ sourceOffsetMinutes: _sourceOffset, ...item }) => item), row.allDay ? undefined : row.startTime);
+  const timings = new Map(visible.map((item, index) => [item.agendaItemId, schedule?.[index]]));
+  return { sourceId: row.sourceId, locked: row.locked, items: row.sourcePlan.flatMap(({ agendaItemId, title, startTime, timing }) => {
+    if (!agendaItemId) return [];
+    const computed = timings.get(agendaItemId);
+    return [{
+      id: agendaItemId, title, hidden: hiddenIds.has(agendaItemId),
+      startTime: computed?.startTime ?? (timing ? undefined : startTime),
+      ...(computed?.dayOffset ? { dayOffset: computed.dayOffset } : {}),
+    }];
+  }) };
 }
 const uuid = { type: "string", format: "uuid" } as const;
 const optionalId = { anyOf: [uuid, { type: "null" }] } as const;
