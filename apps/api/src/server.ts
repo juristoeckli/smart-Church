@@ -18,6 +18,7 @@ import { registerOpenDutyDigest } from "./open-duty-digest.js";
 import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
 import { registerWorshipCatalogFileRoutes } from "./worship-catalog-files.js";
 import { registerWorshipCommentRoutes } from "./worship-song-comments.js";
+import { listWorshipSongs, registerWorshipSongCatalogRoutes } from "./worship-song-catalog.js";
 import { normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
 import { appendDutyRequestHistory, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
@@ -980,22 +981,6 @@ async function syncEventPositionResponses(
   await appendDutyRequestHistory(client, departmentId, eventId, history, "roster");
 }
 
-async function listWorshipSongs(departmentId: string, includeArchived = false): Promise<WorshipSong[]> {
-  const result = await pool!.query<{ id: string; title: string; authors: string; copyright: string; practice_requested: boolean; default_arrangement_id: string | null; default_key: string; bpm: number | null; time_signature: string | null; ccli_number: string | null; categories: string[]; tags: string[]; notes: string; active: boolean; arrangements: WorshipSong["arrangements"] }>(
-    `SELECT song.id,song.title,song.authors,song.copyright,song.practice_requested,song.default_key,song.bpm,song.time_signature,song.ccli_number,song.categories,song.tags,song.notes,song.active,
-            (array_agg(arrangement.id ORDER BY (arrangement.id=song.default_arrangement_id) DESC NULLS LAST,
-              date_trunc('milliseconds',arrangement.created_at AT TIME ZONE 'UTC'),arrangement.id) FILTER (WHERE arrangement.active))[1] AS default_arrangement_id,
-            COALESCE(json_agg(json_build_object('id',arrangement.id,'name',arrangement.name,'key',arrangement.musical_key,'chartUrl',arrangement.chart_url,'audioUrl',arrangement.audio_url,'bpm',arrangement.bpm,'timeSignature',arrangement.time_signature,'durationSeconds',arrangement.duration_seconds,'source',arrangement.source,'active',arrangement.active) ORDER BY lower(arrangement.name),arrangement.id) FILTER (WHERE arrangement.id IS NOT NULL),'[]'::json) AS arrangements
-       FROM worship_songs song
-       LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id
-      WHERE song.department_id=$1 AND ($2::boolean OR song.active=true)
-      GROUP BY song.id
-      ORDER BY lower(song.title),song.id`,
-    [departmentId, includeArchived],
-  );
-  return result.rows.map((row) => ({ id: row.id, title: row.title, ...(row.authors ? { authors: row.authors } : {}), ...(row.copyright ? { copyright: row.copyright } : {}), practiceRequested: row.practice_requested, defaultArrangementId: row.default_arrangement_id, ...(row.default_key ? { defaultKey: row.default_key } : {}), ...(row.bpm !== null ? { bpm: row.bpm } : {}), ...(row.time_signature ? { timeSignature: row.time_signature } : {}), ...(row.ccli_number ? { ccliNumber: row.ccli_number } : {}), categories: row.categories, tags: row.tags, ...(row.notes ? { notes: row.notes } : {}), arrangements: row.arrangements.filter((arrangement) => includeArchived || arrangement.active), active: row.active }));
-}
-
 async function persistWorshipSong(departmentId: string, id: string, input: WorshipSongInput) {
   const clean = {
     title: input.title.trim(), authors: input.authors?.trim() ?? "", defaultKey: input.defaultKey?.trim() ?? "", notes: input.notes?.trim() ?? "",
@@ -1120,12 +1105,16 @@ async function persistServicePlanTemplate(departmentId: string, id: string | nul
   } finally { client.release(); }
 }
 
+registerWorshipSongCatalogRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply, includeArchived) => activeDepartmentId(request, reply, false, false, includeArchived ? "events_manage" : undefined),
+});
+
 app.get<{ Querystring: { includeArchived?: string } }>("/api/worship/songs", async (request, reply): Promise<WorshipSong[] | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The worship library is unavailable." });
   const includeArchived = request.query.includeArchived === "true";
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, includeArchived ? "events_manage" : undefined);
   if (!selectedDepartmentId) return reply;
-  return listWorshipSongs(selectedDepartmentId, includeArchived);
+  return listWorshipSongs(pool, selectedDepartmentId, includeArchived);
 });
 
 app.post<{ Body: WorshipSongInput }>("/api/worship/songs", { schema: { body: worshipSongBodySchema } }, async (request, reply): Promise<WorshipSong | { error: string }> => {
@@ -1137,7 +1126,8 @@ app.post<{ Body: WorshipSongInput }>("/api/worship/songs", { schema: { body: wor
   try {
     if (request.body.arrangements?.some(arrangement => arrangement.isDefault) && !validModuleMutation(request, reply)) return reply;
     const id = await persistWorshipSong(selectedDepartmentId, "", request.body);
-    const song = (await listWorshipSongs(selectedDepartmentId, true)).find((item) => item.id === id);
+    if (!id) return reply.code(400).send({ error: "Could not save this song." });
+    const [song] = await listWorshipSongs(pool, selectedDepartmentId, true, id);
     return reply.code(201).send(song!);
   } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not save this song." }); }
 });
@@ -1152,7 +1142,8 @@ app.put<{ Params: { id: string }; Body: WorshipSongInput }>("/api/worship/songs/
     if (request.body.arrangements?.some(arrangement => arrangement.isDefault) && !validModuleMutation(request, reply)) return reply;
     const savedId = await persistWorshipSong(selectedDepartmentId, request.params.id, request.body);
     if (!savedId) return reply.code(404).send({ error: "Song not found." });
-    return (await listWorshipSongs(selectedDepartmentId, true)).find((item) => item.id === savedId)!;
+    const [song] = await listWorshipSongs(pool, selectedDepartmentId, true, savedId);
+    return song!;
   } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not save this song." }); }
 });
 

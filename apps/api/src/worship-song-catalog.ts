@@ -1,0 +1,123 @@
+import type { WorshipSong } from "@smart-church/contracts";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { Pool } from "pg";
+
+type Db = Pick<Pool, "query">;
+type SongRow = {
+  id: string; title: string; authors: string; copyright: string; practice_requested: boolean;
+  default_arrangement_id: string | null; default_key: string; bpm: number | null;
+  time_signature: string | null; ccli_number: string | null; categories: string[]; tags: string[];
+  notes: string; active: boolean; arrangements: WorshipSong["arrangements"];
+};
+type CatalogStatus = "active" | "archived" | "all";
+type CatalogQuery = {
+  page?: number; limit?: number; q?: string; name?: string; category?: string; tag?: string; key?: string; source?: string;
+  status?: CatalogStatus; practice?: boolean; marked?: boolean; songId?: string;
+};
+type Dependencies = {
+  pool: Pool | null;
+  available: () => boolean;
+  resolveScope: (request: FastifyRequest, reply: FastifyReply, includeArchived: boolean) => Promise<string | null>;
+};
+const textFilter = (maxLength: number) => ({ type: "string", maxLength }) as const;
+const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/;
+const searchValue = (value: string | undefined) => value?.normalize("NFC").trim() ?? "";
+const arrangementMatches = `arrangement.active
+  AND ($7='' OR lower(normalize(COALESCE(NULLIF(btrim(arrangement.musical_key),''),btrim(song.default_key)),NFC))=lower($7))
+  AND ($8='' OR lower(normalize(btrim(arrangement.source),NFC))=lower($8))`;
+const songColumns = `song.id,song.title,song.authors,song.copyright,song.practice_requested,song.default_key,
+  song.bpm,song.time_signature,song.ccli_number,song.categories,song.tags,song.notes,song.active,
+  (array_agg(arrangement.id ORDER BY (arrangement.id=song.default_arrangement_id) DESC NULLS LAST,
+    date_trunc('milliseconds',arrangement.created_at AT TIME ZONE 'UTC'),arrangement.id) FILTER (WHERE arrangement.active))[1] AS default_arrangement_id,
+  COALESCE(json_agg(json_build_object('id',arrangement.id,'name',arrangement.name,'key',arrangement.musical_key,
+    'chartUrl',arrangement.chart_url,'audioUrl',arrangement.audio_url,'bpm',arrangement.bpm,'timeSignature',arrangement.time_signature,
+    'durationSeconds',arrangement.duration_seconds,'source',arrangement.source,'active',arrangement.active)
+    ORDER BY lower(arrangement.name),arrangement.id) FILTER (WHERE arrangement.id IS NOT NULL),'[]'::json) AS arrangements`;
+
+function mapSong(row: SongRow): WorshipSong {
+  return {
+    id: row.id, title: row.title, active: row.active, arrangements: row.arrangements,
+    ...(row.authors ? { authors: row.authors } : {}), ...(row.copyright ? { copyright: row.copyright } : {}),
+    practiceRequested: row.practice_requested, defaultArrangementId: row.default_arrangement_id,
+    ...(row.default_key ? { defaultKey: row.default_key } : {}), ...(row.bpm !== null ? { bpm: row.bpm } : {}),
+    ...(row.time_signature ? { timeSignature: row.time_signature } : {}), ...(row.ccli_number ? { ccliNumber: row.ccli_number } : {}),
+    categories: row.categories, tags: row.tags, ...(row.notes ? { notes: row.notes } : {}),
+  };
+}
+
+export async function listWorshipSongs(db: Db, departmentId: string, includeArchived = false, songId?: string): Promise<WorshipSong[]> {
+  const { rows } = await db.query<SongRow>(`SELECT ${songColumns}
+    FROM worship_songs song LEFT JOIN worship_song_arrangements arrangement
+      ON arrangement.song_id=song.id AND ($2::boolean OR arrangement.active)
+    WHERE song.department_id=$1 AND ($2::boolean OR song.active) AND ($3::uuid IS NULL OR song.id=$3)
+    GROUP BY song.id ORDER BY lower(song.title),song.id`, [departmentId, includeArchived, songId ?? null]);
+  return rows.map(mapSong);
+}
+
+export function registerWorshipSongCatalogRoutes(app: FastifyInstance, deps: Dependencies) {
+  app.get<{ Querystring: CatalogQuery }>("/api/worship/songs/catalog", {
+    schema: { querystring: { type: "object", properties: {
+      page: { type: "integer", minimum: 1, maximum: 100_000 },
+      limit: { type: "integer", minimum: 1, maximum: 200 },
+      q: textFilter(200), name: textFilter(200), category: textFilter(60), tag: textFilter(60),
+      key: textFilter(16), source: textFilter(160),
+      status: { type: "string", enum: ["active", "archived", "all"] },
+      practice: { type: "boolean" }, marked: { type: "boolean" },
+      songId: { type: "string", format: "uuid" },
+    } } },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const { pool } = deps;
+    if (!pool || !deps.available()) return reply.code(503).send({ error: "The worship library is unavailable." });
+    const { page = 1, limit = 30, status = "active", practice, marked, songId } = request.query;
+    const departmentId = await deps.resolveScope(request, reply, status !== "active");
+    if (!departmentId) return reply;
+    const user = request.authenticatedUser;
+    if (marked !== undefined && (!user || user.isServiceUser)) {
+      return reply.code(403).send({ error: "A personal account is required to filter song marks." });
+    }
+    const searchTerms = [request.query.q, request.query.name, request.query.category, request.query.tag, request.query.key, request.query.source];
+    if (searchTerms.some(term => term && controlCharacters.test(term))) return reply.code(400).send({ error: "Song filters cannot contain control characters." });
+    const terms = searchTerms.map(searchValue);
+    const { rows: [result] } = await pool.query<{ songs: SongRow[]; total: number }>(`
+      WITH matching AS MATERIALIZED (
+        SELECT song.id,song.title FROM worship_songs song
+        WHERE song.department_id=$1 AND ($2::text='all' OR song.active=($2='active'))
+          AND ($12::uuid IS NULL OR song.id=$12)
+          AND ($4='' OR strpos(lower(normalize(song.title,NFC)),lower($4))>0)
+          AND ($5='' OR EXISTS (SELECT 1 FROM unnest(song.categories) label WHERE lower(normalize(btrim(label),NFC))=lower($5)))
+          AND ($6='' OR EXISTS (SELECT 1 FROM unnest(song.tags) label WHERE lower(normalize(btrim(label),NFC))=lower($6)))
+          AND ($9::boolean IS NULL OR song.practice_requested=$9)
+          AND ($10::boolean IS NULL OR $10=EXISTS (
+            SELECT 1 FROM worship_song_marks mark WHERE mark.department_id=$1 AND mark.user_id=$11 AND mark.song_id=song.id
+          ))
+          AND (($7='' AND $8='') OR EXISTS (
+            SELECT 1 FROM worship_song_arrangements arrangement WHERE arrangement.song_id=song.id AND ${arrangementMatches}
+          ) OR ($8='' AND lower(normalize(btrim(song.default_key),NFC))=lower($7) AND NOT EXISTS (
+            SELECT 1 FROM worship_song_arrangements arrangement WHERE arrangement.song_id=song.id AND arrangement.active
+          )))
+          AND ($3='' OR EXISTS (
+            SELECT 1 FROM unnest(ARRAY[song.title,song.authors,song.ccli_number,song.copyright,song.default_key] || song.categories || song.tags) term
+            WHERE strpos(lower(normalize(term,NFC)),lower($3))>0
+          ) OR EXISTS (
+            SELECT 1 FROM worship_song_arrangements arrangement
+            WHERE arrangement.song_id=song.id AND ${arrangementMatches} AND (
+              strpos(lower(normalize(arrangement.name,NFC)),lower($3))>0
+              OR strpos(lower(normalize(arrangement.musical_key,NFC)),lower($3))>0
+              OR strpos(lower(normalize(arrangement.source,NFC)),lower($3))>0
+            )
+          ))
+      ), selected AS (
+        SELECT id FROM matching ORDER BY lower(title),id LIMIT $13 OFFSET $14
+      ), song_rows AS (
+        SELECT ${songColumns}
+        FROM selected JOIN worship_songs song ON song.id=selected.id
+        LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id AND ($2<>'active' OR arrangement.active)
+        GROUP BY song.id
+      )
+      SELECT COALESCE((SELECT jsonb_agg(to_jsonb(song_rows) ORDER BY lower(title),id) FROM song_rows),'[]'::jsonb) AS songs,
+        (SELECT count(*)::int FROM matching) AS total`,
+    [departmentId, status, ...terms, practice ?? null, marked ?? null, user?.id ?? null, songId ?? null, limit, (page - 1) * limit]);
+    return { songs: result.songs.map(mapSong), page, limit, total: result.total, hasMore: page * limit < result.total };
+  });
+}

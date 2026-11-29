@@ -1,6 +1,7 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.songPagination": "Song pages", "events.previousSongPage": "Previous", "events.nextSongPage": "Next", "events.songPageRange": "{first}–{last} of {total} songs",
   "events.worshipDefaultArrangement": "Default arrangement",
   "events.worshipShowAllArrangements": "Show all arrangements",
   "events.serviceTemplateEventDefaults": "New event defaults",
@@ -46,6 +47,7 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.songPagination": "Liedseiten", "events.previousSongPage": "Zurück", "events.nextSongPage": "Weiter", "events.songPageRange": "{first}–{last} von {total} Liedern",
   "events.worshipDefaultArrangement": "Standardarrangement",
   "events.worshipShowAllArrangements": "Alle Arrangements anzeigen",
   "events.serviceTemplateEventDefaults": "Vorgaben für neue Anlässe",
@@ -91,6 +93,7 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.songPagination": "Pages de chants", "events.previousSongPage": "Précédent", "events.nextSongPage": "Suivant", "events.songPageRange": "{first}–{last} sur {total} chants",
   "events.worshipDefaultArrangement": "Arrangement par défaut",
   "events.worshipShowAllArrangements": "Afficher tous les arrangements",
   "events.serviceTemplateEventDefaults": "Valeurs par défaut du nouvel événement",
@@ -136,6 +139,7 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.songPagination": "Pagine dei canti", "events.previousSongPage": "Precedente", "events.nextSongPage": "Successiva", "events.songPageRange": "{first}–{last} di {total} canti",
   "events.worshipDefaultArrangement": "Arrangiamento predefinito",
   "events.worshipShowAllArrangements": "Mostra tutti gli arrangiamenti",
   "events.serviceTemplateEventDefaults": "Impostazioni predefinite per il nuovo evento",

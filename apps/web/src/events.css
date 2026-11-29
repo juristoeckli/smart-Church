@@ -113,6 +113,7 @@
 .event-tag-filter input[type=checkbox]{margin:0}
 .worship-song-actions,.worship-song-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .worship-song-actions{justify-content:flex-end}
+.worship-song-pagination{display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0}
 .worship-arrangements-list{display:flex;flex-wrap:wrap;gap:5px;margin:0;padding:0;list-style:none}
 .worship-arrangements-list .button{white-space:normal;text-align:start}
 .worship-arrangements-list .button[aria-pressed=true]{background:var(--green-soft);color:var(--green)}
