@@ -285,6 +285,8 @@ export interface PublicRegistrationReceiptStatus extends Pick<PublicRegistration
   status: "registered" | "waitlisted" | "cancelled";
   eventCancelled: boolean;
   canCancel: boolean;
+  canManageWaitlistEmail: boolean;
+  waitlistEmailEnabled: boolean;
 }
 
 export interface ChurchGroup {

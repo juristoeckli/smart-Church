@@ -31,6 +31,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
   const [waitlistToken] = useState(() => /^#waitlist=([0-9a-f]{64})$/.exec(window.location.hash)?.[1] ?? "");
   const [waitlistCsrf, setWaitlistCsrf] = useState<string | null>(null);
   const [waitlistUpdated, setWaitlistUpdated] = useState<boolean | null>(null);
+  const [waitlistEmailFeedback, setWaitlistEmailFeedback] = useState("");
   const [linkToken] = useState(() => /^#cancel=([0-9a-f]{64})$/.exec(window.location.hash)?.[1] ?? "");
   const [cancelled, setCancelled] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -54,6 +55,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
     if (!receiptToken) return;
     const controller = new AbortController();
     setReceiptLoading(true);
+    setWaitlistEmailFeedback("");
     setError("");
     fetch("/api/public/event-registrations/receipt", {
       method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
@@ -96,6 +98,23 @@ export function PublicEventRegistration({ token }: { token: string }) {
     finally { setSending(false); }
   }
 
+  async function updateWaitlistEmail(enabled: boolean) {
+    if (!receiptToken || !receipt || sending) return;
+    setSending(true);
+    setWaitlistEmailFeedback("");
+    try {
+      const result = await fetch("/api/public/event-registrations/waitlist-email", {
+        method: "PUT", headers: { "content-type": "application/json" }, cache: "no-store",
+        body: JSON.stringify({ receiptToken, enabled }),
+      });
+      if (!result.ok) throw new Error();
+      setReceipt((current) => current && { ...current, waitlistEmailEnabled: enabled });
+      setWaitlistEmailFeedback(publicText(language, enabled ? "waitlistEmailEnabled" : "waitlistEmailDisabled"));
+    } catch {
+      setWaitlistEmailFeedback(publicText(language, "waitlistEmailFailed"));
+    } finally { setSending(false); }
+  }
+
   async function register(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     setSending(true);
@@ -109,7 +128,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
       const response = await fetch(`/api/public/event-registrations/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ firstName: String(values.get("firstName")).trim(), lastName: String(values.get("lastName")).trim(), email: String(values.get("email")).trim(), ...(guestSeats.length ? { guests: guestSeats } : {}), ...(event?.formRevision ? { formRevision: event.formRevision, answers: answers("primary-") } : {}) }),
+        body: JSON.stringify({ firstName: String(values.get("firstName")).trim(), lastName: String(values.get("lastName")).trim(), email: String(values.get("email")).trim(), ...(values.has("waitlistEmail") ? { waitlistEmail: true } : {}), ...(guestSeats.length ? { guests: guestSeats } : {}), ...(event?.formRevision ? { formRevision: event.formRevision, answers: answers("primary-") } : {}) }),
       });
       const result = await response.json() as { status?: "registered" | "waitlisted"; cancellationToken?: string; attendees?: typeof attendees; error?: string };
       if (!response.ok || !result.status) throw new Error(publicErrorText(language, result.error ?? "Could not submit your registration."));
@@ -153,7 +172,14 @@ export function PublicEventRegistration({ token }: { token: string }) {
         </div>
         <p className="public-registration-message">{publicText(language, receipt.eventCancelled ? "receiptEventCancelled"
           : receipt.status === "cancelled" ? "cancelledRegistration" : receipt.status)}</p>
-        {!receipt.eventCancelled && receipt.status === "waitlisted" && <p>
+        {receipt.canManageWaitlistEmail && <div className="public-registration-form">
+          <label className="public-registration-check-option">
+            <input type="checkbox" checked={receipt.waitlistEmailEnabled} disabled={sending} onChange={(event) => void updateWaitlistEmail(event.currentTarget.checked)} />
+            {publicText(language, "waitlistEmailOptIn")}
+          </label>
+          {waitlistEmailFeedback && <p role="status">{waitlistEmailFeedback}</p>}
+        </div>}
+        {receipt.canManageWaitlistEmail && <p>
           <a href={window.location.pathname + "#waitlist=" + receiptToken} target="_blank" rel="noreferrer">{publicText(language, "waitlistNotices")}</a>
         </p>}
         {receipt.canCancel && <p><a href={window.location.pathname + "#cancel=" + receiptToken} target="_blank" rel="noreferrer">{publicText(language, "cancelRegistration")}</a></p>}
@@ -168,6 +194,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
     <span className="eyebrow">{publicText(language, "eventEyebrow")}</span>
     <h1>{publicText(language, "waitlistNotices")}</h1>
     <p>{publicText(language, "waitlistNoticeHelp")}</p>
+    <p><a href={window.location.pathname + "#receipt=" + waitlistToken} target="_blank" rel="noreferrer">{publicText(language, "manageWaitlistEmail")}</a></p>
     {waitlistCsrf === null ? <p>{publicText(language, "eventLoading")}</p> : waitlistCsrf
       ? <div className="public-registration-form">
         <button className="button button-primary" type="button" disabled={sending} onClick={() => void updateWaitlistNotice(true)}>{publicText(language, "enableWaitlistNotice")}</button>
@@ -216,6 +243,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
                 <button type="button" className="button button-secondary" onClick={() => setGuests((current) => current.filter((_, position) => position !== index))}>{publicText(language, "removeAttendee")}</button>
               </fieldset>)}
               {guests.length < 9 && <button type="button" className="button button-secondary" disabled={sending} onClick={() => { setGuests((current) => [...current, { key: nextGuestKey, firstName: "", lastName: "" }]); setNextGuestKey((key) => key + 1); }}>{publicText(language, "addAttendee")}</button>}
+              {event.capacity != null && <label className="public-registration-check-option"><input type="checkbox" name="waitlistEmail" />{publicText(language, "waitlistEmailOptIn")}</label>}
               <p className="public-registration-privacy">{publicText(language, event.formRevision ? "registrationAnswersPrivacy" : "eventPrivacy")}</p>
               {error && <p className="public-registration-error" role="alert">{error}</p>}
               <button className="button button-primary" type="submit" disabled={sending}>{sending ? publicText(language, "submitting") : publicText(language, "register")}</button>

@@ -60,6 +60,8 @@
 .public-registration-form .form-row { margin: 0; }
 .public-registration-form label { display: grid; gap: 0.4rem; }
 .public-registration-form input { width: 100%; }
+.public-registration-form .public-registration-check-option { display: flex; align-items: center; gap: 0.55rem; }
+.public-registration-form .public-registration-check-option input { width: auto; margin: 0; }
 .public-registration-privacy, .public-registration-message { color: var(--muted-foreground, #66716a); font-size: 0.9rem; }
 .public-registration-error { margin: 0; color: #a43131; }
 .public-registration-success { display: flex; align-items: flex-start; gap: 0.85rem; padding: 1.1rem; border: 1px solid #cde7d5; border-radius: 14px; background: #f0faf3; }

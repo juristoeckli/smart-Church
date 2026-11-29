@@ -3,6 +3,9 @@ import type { FastifyInstance } from "fastify";
 import type { PublicRegistrationReceiptStatus } from "@smart-church/contracts";
 import type { ModuleServerContext } from "./modules/module-sdk.js";
 
+const upcomingEvent = "event.cancelled_at IS NULL AND event.event_date >= (now() AT TIME ZONE COALESCE(zone.name,'UTC'))::date";
+const waitingSeats = "waiting.event_id=registration.event_id AND waiting.status='waitlisted' AND (waiting.id=registration.id OR waiting.party_id=registration.party_id) AND lower(btrim(waiting.email))=lower(btrim(registration.email))";
+
 type Context = Pick<ModuleServerContext, "pool" | "isDatabaseReady" | "validateMutation" | "lockDepartmentForWrite">;
 
 export function registerRegistrationReceiptRoutes(app: FastifyInstance, context: Context) {
@@ -17,17 +20,61 @@ export function registerRegistrationReceiptRoutes(app: FastifyInstance, context:
       `SELECT event.title,event.event_date::text AS "eventDate",event.is_all_day AS "isAllDay",
               to_char(event.start_time,'HH24:MI') AS "startTime",to_char(event.end_time,'HH24:MI') AS "endTime",
               event.location,registration.status,event.cancelled_at IS NOT NULL AS "eventCancelled",
-              (registration.status<>'cancelled' AND registration.checked_in_at IS NULL AND event.cancelled_at IS NULL
-                AND event.event_date >= (now() AT TIME ZONE COALESCE(zone.name,'UTC'))::date) AS "canCancel"
+              (registration.status<>'cancelled' AND registration.checked_in_at IS NULL AND ${upcomingEvent}) AS "canCancel",
+              (registration.status<>'cancelled' AND ${upcomingEvent} AND preferences.has_waiting) AS "canManageWaitlistEmail",
+              (registration.status<>'cancelled' AND ${upcomingEvent} AND preferences.email_enabled) AS "waitlistEmailEnabled"
          FROM event_registrations registration JOIN service_events event ON event.id=registration.event_id
          JOIN departments department ON department.id=event.department_id
          LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
+         CROSS JOIN LATERAL (
+           SELECT count(*)>0 AS has_waiting,COALESCE(bool_and(waiting.promotion_email_opted_in_at IS NOT NULL),false) AS email_enabled
+             FROM event_registrations waiting WHERE ${waitingSeats}
+         ) preferences
         WHERE registration.cancellation_token_hash=$1`, [hash],
     );
     const receipt = result.rows[0];
     if (!receipt) return reply.code(404).send({ error: "This registration receipt is unavailable." });
     const { endTime, ...status } = receipt;
     return { ...status, ...(endTime ? { endTime } : {}) };
+  });
+
+  app.put<{ Body: { receiptToken: string; enabled: boolean } }>("/api/public/event-registrations/waitlist-email", {
+    schema: { body: { type: "object", additionalProperties: false, required: ["receiptToken", "enabled"], properties: {
+      receiptToken: receiptTokenSchema, enabled: { type: "boolean" },
+    } } },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store").header("Referrer-Policy", "no-referrer");
+    if (!context.pool || !context.isDatabaseReady()) return reply.code(503).send({ error: "Event registration is temporarily unavailable." });
+    const hash = createHash("sha256").update(request.body.receiptToken).digest("hex");
+    const client = await context.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const receipt = (await client.query<{ department_id: string }>(
+        `SELECT event.department_id
+           FROM event_registrations registration JOIN service_events event ON event.id=registration.event_id
+           JOIN departments department ON department.id=event.department_id
+           LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
+          WHERE registration.cancellation_token_hash=$1 AND registration.status<>'cancelled' AND ${upcomingEvent}
+          FOR UPDATE OF event,registration`, [hash],
+      )).rows[0];
+      if (!receipt) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This registration receipt is unavailable." }); }
+      if (!await context.lockDepartmentForWrite(client, receipt.department_id)) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "This location is read-only." });
+      }
+      const updated = await client.query(
+        `UPDATE event_registrations waiting
+            SET promotion_email_opted_in_at=CASE WHEN $2::boolean THEN COALESCE(waiting.promotion_email_opted_in_at,now()) ELSE NULL END
+           FROM event_registrations registration
+          WHERE registration.cancellation_token_hash=$1 AND ${waitingSeats}`, [hash, request.body.enabled],
+      );
+      if (!updated.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "There are no waiting places for this registration." }); }
+      await client.query("COMMIT");
+      return { enabled: request.body.enabled };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
   });
 
   app.put<{ Body: { receiptToken: string; enabled: boolean } }>("/api/events/registration-waitlist-notices", {

@@ -35,7 +35,7 @@ import { RealtimeHub, websocketRequestProtocol } from "./realtime.js";
 import { registerAccountSetupInvitations } from "./account-setup-invitations.js";
 import { canReadPrivateContactDetails, hasLocationPermission, readLocationGrant, registerLocationAccessPreview } from "./location-grants.js";
 import { followRuntimeLogFile, recentRuntimeLogs, recordRuntimeLog, registerRuntimeWorker, restartRuntimeWorker, runtimeWorkerDiagnostics, type RuntimeLogLevel } from "./runtime-diagnostics.js";
-import { queueEventCancellationEmails } from "./event-cancellation-emails.js";
+import { queueEventCancellationEmails } from "./event-registration-emails.js";
 import { createEmailConnector } from "./modules/email-worker/service.js";
 import { allServerPermissions, hasServerPermission as userHasServerPermission, serverPermissionsForUser } from "./server-permissions.js";
 import { locationAccessWriteLock, lockLocationAccessAdministrator, readLocationAccessGrants, recordLocationAccessChanges, registerLocationAccessHistory } from "./location-access-audit.js";
@@ -3936,7 +3936,7 @@ app.get<{ Params: { token: string } }>("/api/public/event-registrations/:token",
 
 type PublicRegistrationPerson = { firstName: string; lastName: string };
 type RegistrationSeatInput = PublicRegistrationPerson & { answers?: Record<string, string> };
-type PublicRegistrationBody = RegistrationSeatInput & { email: string; formRevision?: string; guests?: RegistrationSeatInput[] };
+type PublicRegistrationBody = RegistrationSeatInput & { email: string; formRevision?: string; guests?: RegistrationSeatInput[]; waitlistEmail?: boolean };
 type PublicRegistrationReceipt = PublicRegistrationPerson & { cancellationToken: string };
 
 app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/public/event-registrations/:token", {
@@ -3945,6 +3945,7 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
     body: { type: "object", additionalProperties: false, required: ["firstName", "lastName", "email"], properties: {
       firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 }, email: { type: "string", minLength: 3, maxLength: 254, format: "email" },
       ...signupAnswerFields,
+      waitlistEmail: { type: "boolean" },
       guests: { type: "array", maxItems: 9, items: { type: "object", additionalProperties: false, required: ["firstName", "lastName"], properties: {
         firstName: { type: "string", minLength: 1, maxLength: 80 },
         lastName: { type: "string", minLength: 1, maxLength: 80 },
@@ -3988,8 +3989,8 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
     for (const [index, person] of registeredSeats.entries()) {
       const cancellationToken = randomBytes(32).toString("hex");
       await client.query(
-        "INSERT INTO event_registrations (id,event_id,first_name,last_name,email,status,cancellation_token_hash,additional_attendee,party_id,answer_snapshot) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)",
-        [randomUUID(), eventId, person.firstName, person.lastName, email, status, createHash("sha256").update(cancellationToken).digest("hex"), index > 0, partyId, JSON.stringify(person.answers)],
+        "INSERT INTO event_registrations (id,event_id,first_name,last_name,email,status,cancellation_token_hash,additional_attendee,party_id,answer_snapshot,promotion_email_opted_in_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,CASE WHEN $11::boolean THEN now() ELSE NULL END)",
+        [randomUUID(), eventId, person.firstName, person.lastName, email, status, createHash("sha256").update(cancellationToken).digest("hex"), index > 0, partyId, JSON.stringify(person.answers), status === "waitlisted" && request.body.waitlistEmail === true],
       );
       attendees.push({ firstName: person.firstName, lastName: person.lastName, cancellationToken });
     }
@@ -4210,14 +4211,18 @@ app.put<{ Params: { id: string; registrationId: string } }>("/api/events/:id/reg
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const current = await client.query<{ department_id: string; registration_capacity: number | null; status: ManagedEventRegistration["status"] }>(
-      `SELECT gathering.department_id,gathering.registration_capacity,registration.status
+    const current = await client.query<{ department_id: string; registration_capacity: number | null; status: ManagedEventRegistration["status"]; open: boolean }>(
+      `SELECT gathering.department_id,gathering.registration_capacity,registration.status,
+              (gathering.cancelled_at IS NULL AND gathering.event_date >= (now() AT TIME ZONE COALESCE(zone.name,'UTC'))::date) AS open
          FROM service_events gathering JOIN event_registrations registration ON registration.event_id=gathering.id
+         JOIN departments department ON department.id=gathering.department_id
+         LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
         WHERE gathering.id=$1 AND registration.id=$2 AND gathering.department_id=$3
         FOR UPDATE OF gathering,registration`,
       [request.params.id, request.params.registrationId, selectedDepartmentId],
     );
     if (!current.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This registration could not be found." }); }
+    if (!current.rows[0].open) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "Places can only be confirmed for an upcoming event." }); }
     if (current.rows[0].status !== "waitlisted") { await client.query("ROLLBACK"); return reply.code(409).send({ error: "Only a waitlisted registration can be promoted." }); }
     if (!await lockDepartmentForWrite(client, current.rows[0].department_id)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This event's location is read-only while it is a redundancy standby or fenced site." }); }
     const registered = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM event_registrations WHERE event_id=$1 AND status='registered'", [request.params.id]);
