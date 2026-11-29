@@ -3,8 +3,10 @@ import { validWorshipCommentSnapshot } from "./worship-song-comments.js";
 import { normalizeEventTemplateDefaults } from "./service-event-template-defaults.js";
 import { validDutyRequestHistorySnapshot } from "./event-staffing-request-history.js";
 import { validDutyPreferenceSnapshot } from "./service-duty-preferences.js";
+import { validStaffingRoleDetailsSnapshot } from "./event-staffing-role-details.js";
 import { normalizeWorshipArrangementDefaults } from "./worship-arrangement-defaults.js";
 import { validStaffingCategorySnapshot } from "./event-staffing-categories.js";
+import { validStaffingCandidateTagSnapshot } from "./event-staffing-candidate-tags.js";
 import { validAgendaGroupColumns } from "./service-agenda-group-notes.js";
 import { validTemplateMetadataSnapshot } from "./service-plan-template-metadata.js";
 import { createHash } from "node:crypto";
@@ -15,7 +17,7 @@ const snapshotTableNames = [
   "contacts", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_fact_definitions", "service_event_lifecycle_audit", "church_groups", "group_members", "church_teams", "team_members",
   "church_team_leaders", "bookable_resources", "resource_bookings", "group_meetings",
   "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "worship_songs",
-  "worship_song_arrangements", "worship_song_marks", "worship_song_comments", "service_plan_templates", "service_staffing_categories", "service_staffing_roles", "service_duty_preferences", "service_staffing_role_candidate_groups", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history",
+  "worship_song_arrangements", "worship_song_marks", "worship_song_comments", "service_plan_templates", "service_staffing_categories", "service_staffing_roles", "service_duty_preferences", "service_staffing_role_candidate_groups", "service_staffing_role_candidate_tags", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history",
   "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "open_duty_digest_subscriptions", "department_memberships", "user_phone_numbers", "user_relationships", "app_users", "check_in_event_pickups",
 ] as const;
 type SnapshotTable = typeof snapshotTableNames[number];
@@ -41,7 +43,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 69 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 70 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -88,18 +90,26 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
       || typeof role.category !== "string" || role.category.length > 80 || typeof role.event_chat_allowed !== "boolean"
       || (snapshot.version >= 56 && typeof role.duty_reminder_email_enabled !== "boolean")
       || (snapshot.version >= 57 && typeof role.self_decline_allowed !== "boolean")
-      || (snapshot.version >= 58 && typeof role.live_run_sheet_allowed !== "boolean")) return null;
+      || (snapshot.version >= 58 && typeof role.live_run_sheet_allowed !== "boolean")
+      || (snapshot.version >= 70 && !validStaffingRoleDetailsSnapshot(role))) return null;
     const id = role.id.toLowerCase();
     if (roleIds.has(id)) return null;
     roleIds.add(id);
   }
   tables.service_staffing_roles = roleRows.map(role => ({ ...role, duty_reminder_email_enabled: role.duty_reminder_email_enabled ?? false,
     self_decline_allowed: role.self_decline_allowed ?? true,
-    live_run_sheet_allowed: snapshot.version >= 58 && role.live_run_sheet_allowed === true }));
+    live_run_sheet_allowed: snapshot.version >= 58 && role.live_run_sheet_allowed === true,
+    description: snapshot.version >= 70 ? role.description : "",
+    sort_order: snapshot.version >= 70 ? role.sort_order : null,
+    calendar_title_addition: snapshot.version >= 70 ? role.calendar_title_addition : "",
+  }));
   if (snapshot.version >= 68) {
     if (!validDutyPreferenceSnapshot(snapshot.tables.service_duty_preferences, snapshot.sourceDepartmentId,
       tables.contacts ?? [], tables.service_staffing_roles)) return null;
   } else if (tables.service_duty_preferences?.length) return null;
+  if (snapshot.version >= 70) {
+    if (!validStaffingCandidateTagSnapshot(snapshot.tables.service_staffing_role_candidate_tags, snapshot.sourceDepartmentId, roleIds)) return null;
+  } else if (tables.service_staffing_role_candidate_tags?.length) return null;
   const candidateLinks = tables.service_staffing_role_candidate_groups ?? [];
   if (snapshot.version >= 54 && !Array.isArray(snapshot.tables.service_staffing_role_candidate_groups)) return null;
   if (snapshot.version < 54 && candidateLinks.length) return null;
@@ -301,6 +311,7 @@ const exportQueries: Record<SnapshotTable, string> = {
   service_duty_preferences: "SELECT department_id,contact_id,staffing_role_id,maximum_per_month,time_preference,spouse_preference FROM service_duty_preferences WHERE department_id=$1 ORDER BY contact_id,staffing_role_id",
   service_staffing_roles: "SELECT * FROM service_staffing_roles WHERE department_id=$1 ORDER BY id",
   service_staffing_role_candidate_groups: "SELECT * FROM service_staffing_role_candidate_groups WHERE department_id=$1 ORDER BY staffing_role_id,group_id",
+  service_staffing_role_candidate_tags: "SELECT department_id,staffing_role_id,people_tag_id FROM service_staffing_role_candidate_tags WHERE department_id=$1 ORDER BY staffing_role_id,people_tag_id",
   service_agenda_group_notes: "SELECT note.* FROM service_agenda_group_notes note JOIN service_events parent ON parent.id=note.event_id AND parent.department_id=note.department_id WHERE note.department_id=$1 ORDER BY note.event_id,note.agenda_item_id,note.category_key",
   service_event_fact_definitions: "SELECT * FROM service_event_fact_definitions WHERE department_id=$1 ORDER BY id",
   service_event_lifecycle_audit: "SELECT * FROM service_event_lifecycle_audit WHERE department_id=$1 ORDER BY event_id,created_at,id",
@@ -377,6 +388,7 @@ const deleteQueries = [
   "DELETE FROM event_staffing_request_history WHERE department_id=$1",
   "DELETE FROM department_memberships WHERE department_id=$1",
   "DELETE FROM service_staffing_role_candidate_groups WHERE department_id=$1",
+  "DELETE FROM service_staffing_role_candidate_tags WHERE department_id=$1",
   "DELETE FROM church_groups WHERE department_id=$1",
   "DELETE FROM church_teams WHERE department_id=$1",
   "DELETE FROM bookable_resources WHERE department_id=$1",
@@ -427,7 +439,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 69, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 70, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -509,7 +521,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "60",
+    schemaVersion: "61",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -665,13 +677,20 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           ORDER BY date_trunc('milliseconds',arrangement.created_at AT TIME ZONE 'UTC'),arrangement.id LIMIT 1
         ) LIMIT 1`, [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's selected worship arrangements.");
+      if (snapshot.version < 70 && (await client.query(
+        "SELECT 1 FROM service_staffing_role_candidate_tags WHERE department_id=$1 LIMIT 1", [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's staffing candidate tag filters.");
+      if (snapshot.version < 70 && (await client.query(
+        "SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND (description<>'' OR sort_order IS NOT NULL OR calendar_title_addition<>'') LIMIT 1",
+        [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's staffing role details.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))
            OR user_id=ANY($2::uuid[]) OR related_user_id=ANY($2::uuid[])`, [[...replicatedUserIds], orphanedSiteUsers]);
       await client.query("DELETE FROM user_phone_numbers WHERE user_id=ANY($1::uuid[])", [usersWithReplicatedPhones]);
 
-      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history", "service_event_fact_definitions", "service_staffing_categories", "service_staffing_roles", "service_duty_preferences", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_lifecycle_audit", "church_groups", "service_staffing_role_candidate_groups", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "worship_song_marks", "worship_song_comments", "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "open_duty_digest_subscriptions"];
+      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history", "service_event_fact_definitions", "service_staffing_categories", "service_staffing_roles", "service_duty_preferences", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_lifecycle_audit", "church_groups", "service_staffing_role_candidate_groups", "service_staffing_role_candidate_tags", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "worship_song_marks", "worship_song_comments", "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "open_duty_digest_subscriptions"];
       const upsertQueries: Partial<Record<SnapshotTable, string>> = {
         // Worship library rows are soft-deleted and referenced by the
         // ChurchTools/Elvanto integration module. Updating them in place keeps

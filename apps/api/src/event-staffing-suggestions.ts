@@ -6,6 +6,7 @@ import { isServerModuleEnabled } from "./modules/module-sdk.js";
 import { volunteerEventWindow } from "./volunteer-absence-time.js";
 import { staffingCategoryKey } from "./event-staffing-categories.js";
 import { matchStaffingLineup } from "./staffing-lineup-matching.js";
+import { canUseStaffingPeopleTags, staffingCandidateTagGate } from "./event-staffing-candidate-tags.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -87,19 +88,16 @@ async function loadRankingEvent(client: PoolClient, departmentId: string, eventI
   return event;
 }
 
-export async function staffingLineupHasUnavailableCandidates(client: PoolClient, departmentId: string, eventId: string,
+async function candidateAvailability(client: PoolClient, departmentId: string, eventId: string, event: Event,
   contactIds: readonly string[],
 ) {
-  const event = await loadRankingEvent(client, departmentId, eventId);
-  if (!event || event.cancelled || event.source) return true;
   const { window, reasoned } = eventAvailability(event);
-  const { rows: [result] } = await client.query<{ unavailable: boolean }>(`
+  const { rows } = await client.query<{ absent: boolean; overlap: boolean }>(`
     WITH bounds AS (
       SELECT $3::date AS event_date,$5::boolean AS all_day,$6::time AS event_start,$7::time AS event_end
     )
-    SELECT EXISTS (
-      SELECT 1 FROM unnest($4::uuid[]) person(id) CROSS JOIN bounds
-       WHERE ${unavailableSql("person.id", "$8", "$9", reasoned)} OR EXISTS (
+    SELECT ${unavailableSql("person.id", "$8", "$9", reasoned)} AS absent,
+      EXISTS (
          SELECT 1 FROM service_events duty
            CROSS JOIN LATERAL jsonb_array_elements(duty.positions) WITH ORDINALITY slot(item,ordinal)
            LEFT JOIN event_position_responses response ON response.event_id=duty.id AND response.position_index=slot.ordinal-1
@@ -108,13 +106,26 @@ export async function staffingLineupHasUnavailableCandidates(client: PoolClient,
             AND duty.cancelled_at IS NULL AND LOWER(slot.item->>'contactId')=person.id::text
             AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending')<>'declined'
             AND ${overlappingDuty}
-       )
-    ) AS unavailable`, [departmentId, eventId, event.date, contactIds, event.allDay, event.start, event.end,
-    window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
-  return result?.unavailable === true;
+      ) AS overlap
+      FROM contacts person CROSS JOIN bounds
+     WHERE person.department_id=$1 AND person.id=ANY($4::uuid[]) AND person.archived_at IS NULL`,
+    [departmentId, eventId, event.date, contactIds, event.allDay, event.start, event.end,
+      window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
+  return rows;
 }
 
-async function staffingSignals(client: PoolClient, departmentId: string, eventId: string, event: Event, indices: number[], groupId: string | undefined) {
+export async function staffingLineupHasUnavailableCandidates(client: PoolClient, departmentId: string, eventId: string,
+  contactIds: readonly string[],
+) {
+  const event = await loadRankingEvent(client, departmentId, eventId);
+  if (!event || event.cancelled || event.source) return true;
+  const availability = await candidateAvailability(client, departmentId, eventId, event, contactIds);
+  return availability.length !== contactIds.length || availability.some(candidate => candidate.absent || candidate.overlap);
+}
+
+async function staffingSignals(client: PoolClient, departmentId: string, eventId: string, event: Event, indices: number[],
+  groupId: string | undefined, useTags: boolean,
+) {
   const roleCounts = new Map<string, number>();
   const requiredQualifications = new Set<string>();
   const replacedVolunteers = new Set<string>();
@@ -212,6 +223,7 @@ async function staffingSignals(client: PoolClient, departmentId: string, eventId
         JOIN church_groups group_record ON group_record.id=link.group_id AND group_record.department_id=$1 AND group_record.status='active'
         JOIN group_members member ON member.group_id=link.group_id AND member.status='active'
         JOIN candidates ON candidates.id=member.contact_id
+       WHERE ${staffingCandidateTagGate(useTags, "roles.role_id", "member.contact_id")}
        GROUP BY member.contact_id
     ), declines AS (
       SELECT contact_id FROM event_staffing_request_history WHERE department_id=$1 AND event_id=$2 AND status='declined'
@@ -240,7 +252,7 @@ async function staffingSignals(client: PoolClient, departmentId: string, eventId
 }
 
 type EventPosition = Event["positions"][number];
-type RankingScope = { client: PoolClient; departmentId: string; eventId: string; event: Event };
+type RankingScope = { client: PoolClient; departmentId: string; eventId: string; event: Event; useTags: boolean };
 
 function localSuggestionRole(role?: EventPosition): role is EventPosition {
   return Boolean(role?.name?.trim() && !role.churchToolsManaged && !role.churchToolsAgendaGroup && !role.sourceAssigneeName
@@ -252,7 +264,7 @@ function rankCandidates(candidates: readonly Signals[]) {
     .sort((first, second) => second.score - first.score || first.name.localeCompare(second.name) || first.contactId.localeCompare(second.contactId));
 }
 
-async function suggestCategoryLineup({ client, departmentId, eventId, event }: RankingScope, category: string, groupId?: string) {
+async function suggestCategoryLineup({ client, departmentId, eventId, event, useTags }: RankingScope, category: string, groupId?: string) {
   const wantedCategory = staffingCategoryKey(category);
   const positions = event.positions.flatMap((role, index) => localSuggestionRole(role) && !role.contactId
       && staffingCategoryKey(role.category) === wantedCategory ? [{ role, index }] : []);
@@ -273,7 +285,7 @@ async function suggestCategoryLineup({ client, departmentId, eventId, event }: R
     const signature = JSON.stringify([roleId, [...(role.qualificationIds ?? [])].sort()]);
     let signals = byRole.get(signature);
     if (!signals) {
-      signals = await staffingSignals(client, departmentId, eventId, event, [index], groupId);
+      signals = await staffingSignals(client, departmentId, eventId, event, [index], groupId, useTags);
       byRole.set(signature, signals);
     }
     const excluded = { alreadyAssigned: 0, absence: 0, overlap: 0 };
@@ -328,7 +340,8 @@ export function registerStaffingSuggestions(app: FastifyInstance, deps: Dependen
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "This event is unavailable for staffing suggestions." });
       }
-      const result = await action({ client, departmentId, eventId, event });
+      const useTags = await canUseStaffingPeopleTags(client, departmentId, request);
+      const result = await action({ client, departmentId, eventId, event, useTags });
       await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -337,18 +350,25 @@ export function registerStaffingSuggestions(app: FastifyInstance, deps: Dependen
     } finally { client.release(); }
   }
 
+  app.get<{ Params: { id: string; contactId: string } }>("/api/events/:id/staffing-availability/:contactId", {
+    schema: { params: { type: "object", required: ["id", "contactId"], properties: { id: uuid, contactId: uuid } } },
+  }, async (request, reply) => withRankingScope(request, reply, request.params.id, async ({ client, departmentId, eventId, event }) => {
+    const [availability] = await candidateAvailability(client, departmentId, eventId, event, [request.params.contactId]);
+    return availability ?? reply.code(404).send({ error: "This active volunteer could not be found at this location." });
+  }));
+
   app.get<{ Params: { id: string }; Querystring: { positions: string; groupId?: string } }>("/api/events/:id/staffing-suggestions", {
     schema: { params,
       querystring: { type: "object", additionalProperties: false, required: ["positions"], properties: {
         positions: { type: "string", maxLength: 159, pattern: "^(?:0|[1-9][0-9]{0,2})(?:,(?:0|[1-9][0-9]{0,2})){0,39}$" }, groupId: uuid,
       } } },
-  }, (request, reply) => withRankingScope(request, reply, request.params.id, async ({ client, departmentId, eventId, event }) => {
+  }, (request, reply) => withRankingScope(request, reply, request.params.id, async ({ client, departmentId, eventId, event, useTags }) => {
     const indices = request.query.positions.split(",").map(Number);
     if (new Set(indices).size !== indices.length) return reply.code(400).send({ error: "Choose each staffing role only once." });
     if (indices.some(index => !localSuggestionRole(event.positions?.[index]))) {
       return reply.code(409).send({ error: "One or more staffing roles changed. Refresh the event and choose again." });
     }
-    const ranked = rankCandidates(await staffingSignals(client, departmentId, eventId, event, indices, request.query.groupId));
+    const ranked = rankCandidates(await staffingSignals(client, departmentId, eventId, event, indices, request.query.groupId, useTags));
     return { positions: indices.map(index => ({ index, name: event.positions[index].name })), total: ranked.length,
       candidates: ranked.slice(0, topCandidates).map(({ name: _name, ...person }) => person) };
   }));

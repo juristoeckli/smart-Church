@@ -11,15 +11,19 @@ export function ServiceVolunteerOptions({ contacts, positions, roles, groups, un
   unavailableContact?: { id: string; name: string; reason: string };
   t: (message: string) => string;
 }) {
-  const linkedGroups = positions.flatMap((position) => {
-    const ids = roles.find((role) => role.id === position.staffingRoleId)?.candidateGroupIds;
-    return ids?.length ? [groups.filter((group) => ids.includes(group.id))] : [];
+  const linkedGroups = positions.flatMap(position => {
+    const role = roles.find(item => item.id === position.staffingRoleId);
+    if (!role?.candidateGroupIds?.length) return [];
+    const groupsForRole = groups.filter(group => role.candidateGroupIds!.includes(group.id));
+    const tagMatches = role.candidateTagMatchedContactIds === undefined ? undefined : new Set(role.candidateTagMatchedContactIds);
+    return [{ groupsForRole, tagMatches }];
   });
   const suggested: Contact[] = [];
   const others: Contact[] = [];
   for (const contact of contacts) {
     // Each linked role must match at least one of its groups.
-    const matches = linkedGroups.length > 0 && linkedGroups.every((roleGroups) => roleGroups.some((group) => group.memberIds.has(contact.id)));
+    const matches = linkedGroups.length > 0 && linkedGroups.every(({ groupsForRole, tagMatches }) =>
+      (!tagMatches || tagMatches.has(contact.id)) && groupsForRole.some(group => group.memberIds.has(contact.id)));
     (matches ? suggested : others).push(contact);
   }
   const options = (people: readonly Contact[]) => people.map((person) =>

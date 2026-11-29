@@ -1,33 +1,44 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { StaffingGroupChecklist, type StaffingGroupChoice } from "./StaffingGroupChecklist";
+import { StaffingRoleCandidateTags } from "./StaffingRoleCandidateTags";
 
 export type ServiceStaffingRole = {
   id: string;
   name: string;
   category?: string;
+  description?: string;
+  sortOrder?: number;
+  calendarTitleAddition?: string;
   eventChatAllowed: boolean;
   dutyReminderEmailEnabled?: boolean;
   selfDeclineAllowed?: boolean;
   liveRunSheetAllowed?: boolean;
   candidateGroupIds?: string[];
+  candidateTagMatchedContactIds?: string[];
   archivedAt?: string | null;
 };
 
 type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & {
   category: string;
+  description: string;
+  sortOrder: string;
+  calendarTitleAddition: string;
   candidateGroupIds: string[];
   dutyReminderEmailEnabled: boolean;
   selfDeclineAllowed: boolean;
   liveRunSheetAllowed: boolean;
 };
-const emptyDraft: RoleDraft = { name: "", category: "", eventChatAllowed: true, candidateGroupIds: [], dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
+const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
 const endpoint = "/api/events/staffing-roles";
 
 function roleDraft(role: ServiceStaffingRole): RoleDraft {
   return {
     name: role.name,
     category: role.category ?? "",
+    description: role.description ?? "",
+    sortOrder: role.sortOrder === undefined ? "" : String(role.sortOrder),
+    calendarTitleAddition: role.calendarTitleAddition ?? "",
     eventChatAllowed: role.eventChatAllowed,
     candidateGroupIds: role.candidateGroupIds ?? [],
     dutyReminderEmailEnabled: role.dutyReminderEmailEnabled ?? false,
@@ -65,7 +76,10 @@ export function useServiceStaffingRoles(departmentId: string, enabled: boolean) 
     onSaved: (role: ServiceStaffingRole) => setDirectory(current => {
       if (current?.departmentId !== departmentId) return current;
       return { departmentId, roles: [...current.roles.filter(item => item.id !== role.id), role]
-        .sort((left, right) => left.name.localeCompare(right.name) || (left.category ?? "").localeCompare(right.category ?? "")) };
+        .sort((left, right) => Number(Boolean(left.archivedAt)) - Number(Boolean(right.archivedAt))
+          || (left.category ?? "").toLocaleLowerCase().localeCompare((right.category ?? "").toLocaleLowerCase())
+          || (left.sortOrder ?? Number.MAX_SAFE_INTEGER) - (right.sortOrder ?? Number.MAX_SAFE_INTEGER)
+          || left.name.toLocaleLowerCase().localeCompare(right.name.toLocaleLowerCase()) || left.id.localeCompare(right.id)) };
     }),
   };
 }
@@ -94,14 +108,14 @@ export function StaffingRolePicker({ roles, selectedId, onChange }: {
   </select></label>;
 }
 
-export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, categoryNames, groups, t, onDeclinePolicyChanged, onClose }: {
+export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, categoryNames, groups, t, onRosterSettingsChanged, onClose }: {
   departmentId: string;
   csrfToken: string;
   catalog: ReturnType<typeof useServiceStaffingRoles>;
   categoryNames: readonly string[];
   groups?: readonly StaffingGroupChoice[];
   t: (message: string) => string;
-  onDeclinePolicyChanged?: () => void;
+  onRosterSettingsChanged?: () => void;
   onClose: () => void;
 }) {
   const [selectedId, setSelectedId] = useState("");
@@ -146,6 +160,9 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
             dutyReminderEmailEnabled: draft.dutyReminderEmailEnabled,
             selfDeclineAllowed: draft.selfDeclineAllowed,
             liveRunSheetAllowed: draft.liveRunSheetAllowed,
+            description: draft.description.trim(),
+            sortOrder: draft.sortOrder === "" ? null : Number(draft.sortOrder),
+            calendarTitleAddition: draft.calendarTitleAddition.trim(),
           }),
           ...(restore ? { archived: false } : candidateGroupsChanged ? { candidateGroupIds: draft.candidateGroupIds } : {}),
         }) }),
@@ -153,7 +170,8 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
       const result = await response.json() as ServiceStaffingRole | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? "Could not save staffing role." : "Could not save staffing role.");
       catalog.onSaved(result);
-      if ((selected?.selfDeclineAllowed ?? true) !== (result.selfDeclineAllowed ?? true)) onDeclinePolicyChanged?.();
+      if ((selected?.selfDeclineAllowed ?? true) !== (result.selfDeclineAllowed ?? true)
+        || selected?.description !== result.description || selected?.sortOrder !== result.sortOrder) onRosterSettingsChanged?.();
       setSelectedId(result.id);
       setDraft(roleDraft(result));
       setNotice(method === "DELETE" ? "Staffing role archived." : restore ? "Staffing role restored." : "Staffing role saved.");
@@ -190,6 +208,15 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
         <label className="qualification-manager-active"><input type="checkbox" checked={draft.eventChatAllowed} disabled={busy}
           onChange={event => setDraft(current => ({ ...current, eventChatAllowed: event.target.checked }))} />Allow access to event chat</label>
       </div>
+      <label>{t("Role description")}<textarea maxLength={500} rows={3} value={draft.description} disabled={busy}
+        onChange={event => setDraft(current => ({ ...current, description: event.target.value }))} />
+        <small>{t("Shown in the roster and sent in duty requests for this role.")}</small></label>
+      <label>{t("Role sort order")}<input type="number" min={0} max={10000} step={1} value={draft.sortOrder} disabled={busy}
+        onChange={event => setDraft(current => ({ ...current, sortOrder: event.target.value }))} />
+        <small>{t("Lower numbers appear first in this category. Clear the field to use the default order.")}</small></label>
+      <label>{t("Calendar title addition")}<input maxLength={120} value={draft.calendarTitleAddition} disabled={busy}
+        onChange={event => setDraft(current => ({ ...current, calendarTitleAddition: event.target.value }))} />
+        <small>{t("Use [First name], [Last name], or [Last initial].")}</small></label>
       <label className="qualification-manager-active"><input type="checkbox" checked={draft.dutyReminderEmailEnabled} disabled={busy}
         onChange={(event) => setDraft((current) => ({ ...current, dutyReminderEmailEnabled: event.target.checked }))} />
         {t("Send confirmed duty reminder emails")}</label>
@@ -217,5 +244,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
         <button className="button button-primary" type="submit" disabled={busy || !draft.name.trim()}>{selected ? "Save role" : "Add role"}</button>
       </div>
     </form>}
+    {selected && !selected.archivedAt && !catalog.error && <StaffingRoleCandidateTags key={selected.id}
+      departmentId={departmentId} roleId={selected.id} csrfToken={csrfToken} onChanged={catalog.retry} t={t} />}
   </section></div>;
 }

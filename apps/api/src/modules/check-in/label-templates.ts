@@ -3,18 +3,11 @@ import { checkInLabelTemplateKeys, defaultCheckInLabelTemplates, validCheckInLab
   type CheckInLabelTemplates, type CheckInLabelTemplateSettings } from "@smart-church/contracts";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { eligiblePeopleTagFields as eligibleTags, peopleTagStorageReady as tagsInstalled } from "../../people-tag-fields.js";
 
 const url = "/api/modules/check-in/label-templates";
 type TemplateRow = CheckInLabelTemplates & { revision: number; pickup_tag_ids: string[] };
 type Database = Pick<PoolClient, "query">;
-
-const eligibleTags = "tag.department_id=$1 AND tag.active AND tag.field_type='boolean' AND NOT tag.required AND tag.field_key ~ '^tag_[a-z0-9_]+$' AND tag.visibility='private_people'";
-
-async function tagsInstalled(database: Database, departmentId: string) {
-  return (await database.query<{ present: boolean }>(
-    "SELECT to_regclass('public.people_record_fields') IS NOT NULL AND to_regclass('public.people_record_values') IS NOT NULL AND EXISTS(SELECT 1 FROM departments WHERE id=$1 AND 'people-records'=ANY(enabled_modules)) AS present", [departmentId],
-  )).rows[0]?.present;
-}
 
 export async function pickupPrintCoverage(database: Database, departmentId: string, contactIds: string[], canReadPeople: boolean) {
   const { rows: [settings] } = await database.query<{ pickup_tag_ids: string[] }>(

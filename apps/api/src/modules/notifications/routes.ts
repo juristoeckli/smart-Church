@@ -16,7 +16,7 @@ import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, lo
 import type { StaffEmailRecipient } from "./staff-email-format.js";
 import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "./event-staff-preview.js";
 import { currentServiceDutyNoticeSql, dutyNoticeTextSql, latestServiceDutyNotice, loadCurrentServiceDutyNotice,
-  ordinaryServiceDutyNotice, serviceDutyNoticeEventId } from "./service-duty-notice.js";
+  ordinaryServiceDutyNotice, serviceDutyNoticeEventId, serviceDutyRoleDetailsJoinSql } from "./service-duty-notice.js";
 import { getHomeDutyRequests } from "./home-duty-requests.js";
 import { normalizeHomeLinks, normalizeHomeNotice, registerHomeWelcome } from "./home-welcome.js";
 import { registerHomeLayout } from "./home-layout.js";
@@ -372,6 +372,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          JOIN departments d ON d.id=e.department_id
          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array' THEN e.positions ELSE '[]'::jsonb END)
            WITH ORDINALITY p(position,ordinal)
+         ${serviceDutyRoleDetailsJoinSql}
          JOIN event_position_responses r ON r.event_id=e.id AND r.position_index=p.ordinal-1 AND r.status='pending'
            AND r.contact_id::text=lower(p.position->>'contactId')
          JOIN department_memberships m ON m.department_id=e.department_id AND m.contact_id=r.contact_id

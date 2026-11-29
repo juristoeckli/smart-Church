@@ -44,6 +44,8 @@ export interface ServicePosition {
   category?: string;
   contactId?: string;
   staffingRoleId?: string;
+  staffingRoleDescription?: string;
+  staffingRoleSortOrder?: number;
   qualificationIds?: string[];
   responseStatus?: "pending" | "accepted" | "declined";
   canRespond?: boolean;

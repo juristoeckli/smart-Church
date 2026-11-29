@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { canViewStaffingPosition, readStaffingCategoryMap } from "./event-staffing-categories.js";
+import { roleCandidateTagCoverage } from "./event-staffing-candidate-tags.js";
+import { staffingRoleDescriptionLimit, staffingRoleSortOrderLimit, validStaffingRoleDescription } from "./event-staffing-role-details.js";
+import { validStaffingCalendarTitleAddition } from "./event-staffing-calendar-title.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -10,7 +13,7 @@ type Dependencies = {
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
-type RoleInput = { name: string; category?: string; eventChatAllowed?: boolean; archived?: boolean; candidateGroupIds?: string[]; dutyReminderEmailEnabled?: boolean; selfDeclineAllowed?: boolean; liveRunSheetAllowed?: boolean };
+type RoleInput = { name: string; category?: string; description?: string; sortOrder?: number | null; calendarTitleAddition?: string; eventChatAllowed?: boolean; archived?: boolean; candidateGroupIds?: string[]; dutyReminderEmailEnabled?: boolean; selfDeclineAllowed?: boolean; liveRunSheetAllowed?: boolean };
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const path = "/api/events/staffing-roles";
@@ -18,6 +21,9 @@ const idParams = { type: "object", required: ["id"], properties: { id: { type: "
 const roleProperties = {
   name: { type: "string", minLength: 1, maxLength: 80 },
   category: { type: "string", maxLength: 80 },
+  description: { type: "string", maxLength: staffingRoleDescriptionLimit },
+  sortOrder: { type: ["integer", "null"], minimum: 0, maximum: staffingRoleSortOrderLimit },
+  calendarTitleAddition: { type: "string", maxLength: 120 },
   eventChatAllowed: { type: "boolean" },
   dutyReminderEmailEnabled: { type: "boolean" },
   selfDeclineAllowed: { type: "boolean" },
@@ -25,7 +31,8 @@ const roleProperties = {
   candidateGroupIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
 } as const;
 const roleBody = { type: "object", additionalProperties: false, required: ["name"], properties: roleProperties } as const;
-const roleColumns = `id,name,NULLIF(category,'') AS category,event_chat_allowed AS "eventChatAllowed",duty_reminder_email_enabled AS "dutyReminderEmailEnabled",self_decline_allowed AS "selfDeclineAllowed",live_run_sheet_allowed AS "liveRunSheetAllowed",archived_at AS "archivedAt"`;
+const roleColumns = `id,name,NULLIF(category,'') AS category,NULLIF(description,'') AS description,sort_order AS "sortOrder",event_chat_allowed AS "eventChatAllowed",duty_reminder_email_enabled AS "dutyReminderEmailEnabled",self_decline_allowed AS "selfDeclineAllowed",live_run_sheet_allowed AS "liveRunSheetAllowed",archived_at AS "archivedAt"`;
+const managerRoleColumns = `${roleColumns},NULLIF(calendar_title_addition,'') AS "calendarTitleAddition"`;
 
 export async function serviceStaffingRolesBelongToDepartment(
   db: Pick<PoolClient, "query">,
@@ -59,13 +66,17 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
     const departmentId = await scope(request, reply, false);
     if (!departmentId) return reply;
     const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
-    const { rows } = await pool!.query(`SELECT ${roleColumns},
+    const { rows } = await pool!.query(`SELECT ${roleColumns},CASE WHEN $2::boolean THEN NULLIF(calendar_title_addition,'') END AS "calendarTitleAddition",
         ARRAY(SELECT link.group_id FROM service_staffing_role_candidate_groups link
           WHERE $2::boolean AND link.department_id=role.department_id AND link.staffing_role_id=role.id ORDER BY link.group_id) AS "candidateGroupIds"
-      FROM service_staffing_roles role WHERE department_id=$1 ORDER BY archived_at IS NOT NULL,lower(category),lower(name),id`, [departmentId, canManage]);
+      FROM service_staffing_roles role WHERE department_id=$1 ORDER BY archived_at IS NOT NULL,lower(category),sort_order NULLS LAST,lower(name),id`, [departmentId, canManage]);
     const categories = canManage ? null : await readStaffingCategoryMap(pool!, departmentId);
+    const tagCoverage = canManage ? await roleCandidateTagCoverage(pool!, departmentId, request) : undefined;
     return { roles: rows.filter(role => !categories || canViewStaffingPosition(categories, role))
-      .map(({ category, ...row }) => ({ ...row, ...(category ? { category } : {}) })) };
+      .map(({ category, description, sortOrder, calendarTitleAddition, ...row }) => ({ ...row,
+        ...(category ? { category } : {}), ...(description ? { description } : {}), ...(sortOrder !== null ? { sortOrder } : {}),
+        ...(calendarTitleAddition ? { calendarTitleAddition } : {}),
+        ...(tagCoverage?.has(row.id) ? { candidateTagMatchedContactIds: [...tagCoverage.get(row.id)!] } : {}) })) };
   });
 
   async function save(request: FastifyRequest, reply: FastifyReply, id?: string, input?: RoleInput) {
@@ -74,6 +85,8 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
     const name = input?.name.trim();
     const groupIds = input?.candidateGroupIds?.map((groupId) => groupId.toLowerCase());
     if (input && !name) return reply.code(400).send({ error: "Enter a staffing role name." });
+    if (input?.description !== undefined && !validStaffingRoleDescription(input.description)) return reply.code(400).send({ error: "Enter a role description without control characters." });
+    if (input?.calendarTitleAddition !== undefined && !validStaffingCalendarTitleAddition(input.calendarTitleAddition)) return reply.code(400).send({ error: "Use only supported placeholders in the calendar title addition." });
     if (groupIds && new Set(groupIds).size !== groupIds.length) return reply.code(400).send({ error: "Select each candidate group only once." });
     const db = await pool!.connect();
     try {
@@ -99,25 +112,30 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
       }
       let result;
       if (!id && input) {
-        result = await db.query(`INSERT INTO service_staffing_roles(id,department_id,name,category,event_chat_allowed,duty_reminder_email_enabled,self_decline_allowed,live_run_sheet_allowed)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${roleColumns}`,
-        [randomUUID(), departmentId, name, input.category?.trim() ?? "", input.eventChatAllowed ?? true, input.dutyReminderEmailEnabled ?? false, input.selfDeclineAllowed ?? true, input.liveRunSheetAllowed ?? false]);
+        result = await db.query(`INSERT INTO service_staffing_roles(id,department_id,name,category,event_chat_allowed,duty_reminder_email_enabled,self_decline_allowed,live_run_sheet_allowed,description,sort_order,calendar_title_addition)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${managerRoleColumns}`,
+        [randomUUID(), departmentId, name, input.category?.trim() ?? "", input.eventChatAllowed ?? true, input.dutyReminderEmailEnabled ?? false,
+          input.selfDeclineAllowed ?? true, input.liveRunSheetAllowed ?? false, input.description?.trim() ?? "", input.sortOrder ?? null, input.calendarTitleAddition?.trim() ?? ""]);
       } else if (input) {
         result = await db.query(`UPDATE service_staffing_roles SET name=$3,category=COALESCE($4,category),
           event_chat_allowed=COALESCE($5,event_chat_allowed),duty_reminder_email_enabled=COALESCE($7,duty_reminder_email_enabled),
           self_decline_allowed=COALESCE($8,self_decline_allowed),live_run_sheet_allowed=COALESCE($9,live_run_sheet_allowed),
           archived_at=CASE WHEN $6::boolean IS NULL THEN archived_at WHEN $6 THEN COALESCE(archived_at,now()) ELSE NULL END,
-          updated_at=now() WHERE department_id=$1 AND id=$2 RETURNING ${roleColumns}`,
-        [departmentId, id, name, input.category?.trim() ?? null, input.eventChatAllowed ?? null, input.archived ?? null, input.dutyReminderEmailEnabled ?? null, input.selfDeclineAllowed ?? null, input.liveRunSheetAllowed ?? null]);
+          description=COALESCE($10,description),sort_order=CASE WHEN $11::boolean THEN $12 ELSE sort_order END,
+          calendar_title_addition=COALESCE($13,calendar_title_addition),
+          updated_at=now() WHERE department_id=$1 AND id=$2 RETURNING ${managerRoleColumns}`,
+        [departmentId, id, name, input.category?.trim() ?? null, input.eventChatAllowed ?? null, input.archived ?? null,
+          input.dutyReminderEmailEnabled ?? null, input.selfDeclineAllowed ?? null, input.liveRunSheetAllowed ?? null,
+          input.description?.trim() ?? null, input.sortOrder !== undefined, input.sortOrder ?? null, input.calendarTitleAddition?.trim() ?? null]);
       } else {
         result = await db.query(`UPDATE service_staffing_roles SET archived_at=COALESCE(archived_at,now()),updated_at=now()
-          WHERE department_id=$1 AND id=$2 RETURNING ${roleColumns}`, [departmentId, id]);
+          WHERE department_id=$1 AND id=$2 RETURNING ${managerRoleColumns}`, [departmentId, id]);
       }
       if (!result.rows.length) {
         await db.query("ROLLBACK");
         return reply.code(404).send({ error: "Staffing role not found." });
       }
-      const { category, ...row } = result.rows[0];
+      const { category, description, sortOrder, calendarTitleAddition, ...row } = result.rows[0];
       if (groupIds !== undefined) {
         await db.query(`DELETE FROM service_staffing_role_candidate_groups
           WHERE department_id=$1 AND staffing_role_id=$2 AND NOT (group_id=ANY($3::uuid[]))`, [departmentId, row.id, groupIds]);
@@ -126,8 +144,12 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
       }
       const links = await db.query<{ group_id: string }>(`SELECT group_id FROM service_staffing_role_candidate_groups
         WHERE department_id=$1 AND staffing_role_id=$2 ORDER BY group_id`, [departmentId, row.id]);
+      const tagCoverage = (await roleCandidateTagCoverage(db, departmentId, request, row.id)).get(row.id);
       await db.query("COMMIT");
-      return reply.code(id ? 200 : 201).send({ ...row, ...(category ? { category } : {}), candidateGroupIds: links.rows.map(({ group_id }) => group_id) });
+      return reply.code(id ? 200 : 201).send({ ...row, ...(category ? { category } : {}), ...(description ? { description } : {}),
+        ...(sortOrder !== null ? { sortOrder } : {}), ...(calendarTitleAddition ? { calendarTitleAddition } : {}),
+        ...(tagCoverage ? { candidateTagMatchedContactIds: [...tagCoverage] } : {}),
+        candidateGroupIds: links.rows.map(({ group_id }) => group_id) });
     } catch (error) {
       await db.query("ROLLBACK");
       if (error && typeof error === "object" && "constraint" in error && error.constraint === "service_staffing_roles_active_key") {

@@ -15,17 +15,25 @@ export const latestServiceDutyNotice = `NOT EXISTS (
       > (COALESCE(notification.duty_request_assigned_at,notification.created_at),notification.id)
 )`;
 
+export const serviceDutyRoleDetailsJoinSql = `LEFT JOIN service_staffing_roles duty_role
+  ON duty_role.department_id=e.department_id AND duty_role.id::text=lower(p.position->>'staffingRoleId')`;
+const descriptionLine = "(p.position->>'name') || ' — ' || duty_role.description";
+
 export const dutyNoticeTextSql = `left('Please respond: ' || e.title,120) AS title,
-  left('You are assigned to ' || string_agg(DISTINCT p.position->>'name', ', ' ORDER BY p.position->>'name') ||
+  concat_ws(E'\\n\\n', left('You are assigned to ' ||
+    string_agg(DISTINCT p.position->>'name', ', ' ORDER BY p.position->>'name') ||
     ' for ' || to_char(e.event_date,'FMDay, FMDD FMMonth') || ' at ' || to_char(e.start_time,'HH24:MI') ||
-    CASE WHEN COALESCE(e.room,'')<>'' THEN ' in ' || e.room ELSE '' END ||
-    '. Open Services & events to accept or decline.',2000) AS body`;
+    CASE WHEN COALESCE(e.room,'')<>'' THEN ' in ' || e.room ELSE '' END,1100) ||
+    '. Open Services & events to accept or decline.',
+    left(string_agg(DISTINCT ${descriptionLine}, E'\\n' ORDER BY ${descriptionLine})
+      FILTER (WHERE duty_role.description<>''),800)) AS body`;
 
 export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: string, recipientSql: string) {
   return `SELECT ${dutyNoticeTextSql},e.source_system IS NULL AS action_available
     FROM service_events e JOIN departments d ON d.id=e.department_id
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array' THEN e.positions ELSE '[]'::jsonb END)
       WITH ORDINALITY p(position,ordinal)
+    ${serviceDutyRoleDetailsJoinSql}
     JOIN event_position_responses response ON response.event_id=e.id AND response.position_index=p.ordinal-1
       AND response.status='pending' AND response.contact_id::text=lower(p.position->>'contactId')
     JOIN department_memberships member ON member.contact_id=response.contact_id AND member.department_id=e.department_id

@@ -21,7 +21,9 @@ import { registerWorshipCommentRoutes } from "./worship-song-comments.js";
 import { normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
 import { appendDutyRequestHistory, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
+import { readStaffingRoleDescriptions } from "./event-staffing-role-details.js";
 import { registerStaffingSuggestions, staffingLineupHasUnavailableCandidates } from "./event-staffing-suggestions.js";
+import { registerStaffingCandidateTagRoutes } from "./event-staffing-candidate-tags.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
 import { reviewedStaffingLineup, staffingLineupSlotMatches, type StaffingBulkAssignment } from "./event-staffing-lineup.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
@@ -3137,6 +3139,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const responsesByPosition = new Map(responseRows.rows.map((row) => [`${row.event_id}:${row.position_index}`, row]));
   const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
   const staffingCategories = canManageRegistrations ? null : await readStaffingCategoryMap(pool, selectedDepartmentId);
+  const staffingRoleDetails = await readStaffingRoleDescriptions(pool, selectedDepartmentId);
   return result.rows.map((row) => {
     const event = mapServiceEvent({ ...row, asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
     const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
@@ -3149,7 +3152,11 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
     const positions = (visibleEvent.positions ?? []).map<ServicePosition>((position, index) => {
       // Preserve the persisted slot number used by duty responses and assignment routes.
       if (!visibleStaffing(position)) return { name: "" };
-      const { sourceAssigneeName, sourcePastorName, sourceResponseStatus, canDecline: _canDecline, ...role } = position;
+      const { sourceAssigneeName, sourcePastorName, sourceResponseStatus, canDecline: _canDecline,
+        staffingRoleDescription: _storedDescription, staffingRoleSortOrder: _storedOrder, ...role } = position;
+      const metadata = position.staffingRoleId ? staffingRoleDetails.get(position.staffingRoleId.toLowerCase()) : undefined;
+      const roleDetails = metadata && (!staffingCategories || canFillEventRoles
+        || canViewStaffingPosition(staffingCategories, { category: metadata.category, contactId: position.contactId }, currentContactId)) ? metadata : undefined;
       const response = responsesByPosition.get(`${event.id}:${index}`);
       const assignedToCurrentUser = Boolean(currentContactId && position.contactId === currentContactId);
       const assigneeName = (position.contactId && assigneesById.get(position.contactId)) || sourceAssigneeName || sourcePastorName;
@@ -3157,7 +3164,9 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
         && isLocalRoleAssignment(row.positions?.[index]);
       return { ...role, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),
-        ...(canEditAssignment ? { canEditAssignment: true } : {}) };
+        ...(canEditAssignment ? { canEditAssignment: true } : {}),
+        ...(roleDetails?.description ? { staffingRoleDescription: roleDetails.description } : {}),
+        ...(roleDetails?.sort_order != null ? { staffingRoleSortOrder: roleDetails.sort_order } : {}) };
     });
     const pastorNames = [...new Set(positions.flatMap((position) =>
       isPastorServiceRole(position.name) && position.assigneeName ? [position.assigneeName] : []))];
@@ -4493,6 +4502,10 @@ registerWorshipCommentRoutes(app, { pool: pool ?? null, available: () => databas
 
 registerDutyPreferenceRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerStaffingCandidateTagRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerStaffingSuggestions(app, { pool: pool ?? null, available: () => databaseReady,

@@ -3,9 +3,10 @@ import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contr
 import { csvCell, printHtml } from "./service-exports";
 import { translate } from "./i18n";
 import { formatUserDate } from "./date-format";
+import { orderStaffingPositions } from "./staffing-role-display";
 
 type Category = { key: string; name: string };
-type Role = { index: number; name: string; assignee: string; status: string };
+type Role = { index: number; name: string; assignee: string; status: string; description?: string };
 type MatrixRow = { event: ServiceEvent; date: string; time: string; location: string; responsible: string; roles: Map<string, Role[]> };
 type Matrix = { categories: Category[]; rows: MatrixRow[] };
 
@@ -21,7 +22,7 @@ export function buildStaffingMatrix(
   const categories = new Map<string, string>();
   const rows = events.flatMap((event) => {
     const roles = new Map<string, Role[]>();
-    event.positions?.forEach((position, index) => {
+    orderStaffingPositions(event.positions ?? []).forEach(({ position, index }) => {
       if (!matchesPosition(position)) return;
       const category = position.category?.trim() ?? "";
       const key = category.toLowerCase();
@@ -29,7 +30,7 @@ export function buildStaffingMatrix(
       const assignee = names.get(position.contactId ?? "") ?? position.assigneeName ?? (position.contactId ? "Assigned person unavailable" : "");
       const status = position.responseStatus === "accepted" ? "Confirmed"
         : position.responseStatus === "declined" ? "Declined" : position.contactId ? "Requested" : assignee ? "Assigned" : "Unfilled";
-      const role = { index, name: position.name, assignee, status };
+      const role = { index, name: position.name, assignee, status, description: position.staffingRoleDescription };
       const current = roles.get(key);
       if (current) current.push(role);
       else roles.set(key, [role]);
@@ -137,7 +138,7 @@ export function StaffingRosterMatrix({ matrix, location, onOpenEvent, onNotice, 
           {row.event.cancelledAt && <small>Cancelled</small>}
         </th>
         {matrix.categories.map(({ key }) => <td key={key}>{row.roles.has(key) ? <ul>
-          {row.roles.get(key)?.map((role) => <li key={role.index}><strong>{role.name}</strong><small>{roleSummary(role)}</small></li>)}
+          {row.roles.get(key)?.map((role) => <li key={role.index}><strong title={role.description}>{role.name}</strong><small>{roleSummary(role)}</small>{role.description && <small className="staffing-role-description">{role.description}</small>}</li>)}
         </ul> : "—"}</td>)}
       </tr>)}</tbody>
     </table></div>

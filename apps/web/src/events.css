@@ -11,6 +11,9 @@
 .event-position-list{display:grid;gap:4px;margin-top:3px}.event-position-row{display:flex;align-items:center;justify-content:space-between;gap:8px;max-width:390px}.event-position-row small{max-width:none!important;white-space:normal!important}.event-position-response{display:grid;justify-items:start;gap:2px;min-width:0}
 .event-position-row select{height:25px;min-width:105px;padding:2px 5px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink);font-size:9px}
 .event-attendance-summary { color: var(--muted-foreground); }
+.staffing-role-description { color: var(--muted-foreground); white-space: pre-line; overflow-wrap: anywhere; }
+.event-details-section li:has(.staffing-role-description) { flex-wrap: wrap; }
+.event-details-section .staffing-role-description { flex-basis: 100%; order: 1; }
 .attendance-modal { max-width: 520px; }
 .check-in-modal { max-width: 620px; }
 .check-in-summary { display: flex; justify-content: space-between; gap: 1rem; padding: 0.75rem 0; color: var(--muted-foreground); }

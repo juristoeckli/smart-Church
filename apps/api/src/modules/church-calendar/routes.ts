@@ -9,6 +9,7 @@ import { registerCalendarRemoval } from "./remove-appointment.js";
 import { registerCalendarBookingDecisions } from "./booking-decisions.js";
 import { addResourcesToNewCalendarAppointment, type CalendarCreatedBooking } from "./new-appointment-resources.js";
 import { appendDutyRequestHistory } from "../../event-staffing-request-history.js";
+import { loadCalendarStaffingTitleAdditions } from "../../event-staffing-calendar-title.js";
 import { resourceSelectionListSchema, type ResourceSelection } from "../../resource-booking-series-write.js";
 import { calendarImageMetadataSchema, defaultCalendarImageMetadata, normalizeCalendarImageMetadata, type CalendarImageMetadata } from "./image-metadata.js";
 import { registerCalendarEmailSubscriptions } from "./email-subscriptions.js";
@@ -1146,6 +1147,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         WHERE event.department_id=$1 AND event.id=ANY($2::uuid[])
         GROUP BY event.id`, [departmentId, eventIds],
     )).rows.map((event) => [event.id, event] as const) : []);
+    const staffingTitleAdditions = await loadCalendarStaffingTitleAdditions(context.pool, departmentId, eventIds,
+      userId(request), canManageServiceEvents(request));
     const extraMap = new Map<string, Array<{ startsAt: string; endsAt: string }>>();
     for (const row of extraDates.rows) extraMap.set(row.appointment_id, [...(extraMap.get(row.appointment_id) ?? []), { startsAt: row.starts_at.replace(" ", "T"), endsAt: row.ends_at.replace(" ", "T") }]);
     const links = new Map<string, typeof resourceLinks.rows>();
@@ -1180,6 +1183,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const effectiveEventId = Object.prototype.hasOwnProperty.call(override, "linkedEventId") ? override.linkedEventId : row.linked_event_id;
         const linkedEvent = typeof effectiveEventId === "string" ? linkedEvents.get(effectiveEventId.toLowerCase()) : undefined;
         const internalOnly = (override.internalOnly ?? row.internal_only) === true;
+        const title = override.title ?? row.title;
+        const staffingAddition = linkedEvent && staffingTitleAdditions.get(linkedEvent.id);
         const eventRegistration = linkedEvent?.token && row.calendar_scope === "community" && !row.internal_only && !internalOnly
           ? { token: linkedEvent.token, capacity: linkedEvent.capacity, open: linkedEvent.open, registered: linkedEvent.registered, waitlisted: linkedEvent.waitlisted }
           : null;
@@ -1216,7 +1221,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           reminder: reminders.get(`${row.id}:${original}`) ?? null,
           startsAtUtc: instants?.startsAtUtc ?? null, endsAtUtc: instants?.endsAtUtc ?? null, timeShifted: instants?.shifted ?? false, seriesStartsAt: row.starts_at, calendarId: row.calendar_id,
           calendarName: row.calendar_name, calendarScope: row.calendar_scope, groupId: row.group_id,
-          title: override.title ?? row.title, subtitle: override.subtitle ?? row.subtitle, description: override.description ?? row.description,
+          title, ...(staffingAddition ? { displayTitle: title + " · " + staffingAddition } : {}),
+          subtitle: override.subtitle ?? row.subtitle, description: override.description ?? row.description,
           allDay, place: override.place ?? row.place, url: override.url ?? row.url,
           internalOnly, tags: override.tags ?? row.tags,
           recurrence: row.recurrence, linkedEventId: linkedEvent?.id ?? null, linkedEventCancelled: linkedEvent?.cancelled ?? false, eventRegistration,
