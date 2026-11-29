@@ -11,6 +11,7 @@ import { findServiceVerificationConflict, registerServiceQualificationVerificati
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
 import { normalizedWorshipLabels, validWorshipArrangementSource, worshipCcliSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
+import { activeChurchToolsAttachmentLinkSql } from "./modules/churchtools-sync/event-attachments.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
 import { registerOpenDutyDigest } from "./open-duty-digest.js";
 import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
@@ -609,6 +610,7 @@ type ServiceEventRow = {
   registration_capacity?: number | null;
   registration_token?: string | null;
   registration_count?: number;
+  churchtools_attachment_source?: boolean;
   cancelled_at?: Date | string | null;
   cancelled_by_name?: string | null;
   cancellation_reason?: string | null;
@@ -2863,6 +2865,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
     `SELECT id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
             CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
             location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id,
+            ($2::boolean AND ${activeChurchToolsAttachmentLinkSql}) AS churchtools_attachment_source,
             COALESCE((SELECT owner.agenda_locked FROM service_events owner
               WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
              registration_enabled, registration_capacity, registration_token, responsible_contact_id,
@@ -2873,7 +2876,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
        FROM service_events
       WHERE department_id = $1
       ORDER BY event_date, start_time, title`,
-    [selectedDepartmentId],
+    [selectedDepartmentId, request.activeDepartmentRole === "site_admin" && isServerModuleEnabled("churchtools-sync")],
   );
   const responseRows = result.rows.length ? await pool.query<{ event_id: string; position_index: number; contact_id: string; status: "pending" | "accepted" | "declined" }>(
     "SELECT event_id,position_index,contact_id,status FROM event_position_responses WHERE event_id=ANY($1::uuid[])", [result.rows.map((row) => row.id)],
@@ -2920,6 +2923,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
     const canViewAttachments = !row.source_system && !row.cancelled_at && linkedContact.rows[0]?.active_contact
       && positions.some(position => position.canRespond && position.responseStatus !== "declined");
     return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}),
+      ...(row.churchtools_attachment_source ? { churchToolsAttachmentSource: true } : {}),
       ...(canFillEventRoles ? { canFillEventRoles: true } : {}), pastorNames, positions };
   });
 });

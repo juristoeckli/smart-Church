@@ -182,6 +182,7 @@ export interface ServiceEvent {
   pastorNames?: string[];
   canManageAttachments?: boolean;
   canViewAttachments?: boolean;
+  churchToolsAttachmentSource?: boolean;
   responsibleContactId?: string | null;
   responsibleContactIds?: string[];
   localResponsibleContactIds?: string[];
