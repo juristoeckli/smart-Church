@@ -25,7 +25,7 @@ import { registerWorshipSongSourceRoutes, setWorshipArrangementManagedSource } f
 import { lockWorshipSongCategorySettings, lockWorshipSongForCategoryEdit, setWorshipSongCategories, worshipSongCategoryAccessSql } from "./worship-song-category-access.js";
 import { prepareWorshipAgendaWrite, readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "./worship-agenda-song-access.js";
 import { factSelectionProperties, normalizeEventFactSelection, validSelectedFactDefinitions } from "./service-event-fact-selection.js";
-import { normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
+import { activeTemplateResponsibleContactIds, normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
 import { appendDutyRequestHistory, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
 import { readStaffingRoleDescriptions } from "./event-staffing-role-details.js";
@@ -1107,15 +1107,22 @@ async function persistServicePlanTemplate(departmentId: string, id: string | nul
     const previous = id ? (await client.query<{ id: string; items: ServicePlanTemplate["items"]; event_defaults: ServicePlanTemplate["eventDefaults"] }>(
       "SELECT id,items,event_defaults FROM service_plan_templates WHERE department_id=$1 AND id=$2 FOR UPDATE", [departmentId, id],
     )).rows : [];
-    const previousFactSelection = previous[0]?.event_defaults;
-    const nextDefaults = input.eventDefaults && normalizeEventTemplateDefaults({
-      ...(previousFactSelection?.factDefinitionIds !== undefined ? { factDefinitionIds: previousFactSelection.factDefinitionIds } : {}),
-      ...(previousFactSelection?.builtInFactKeys !== undefined ? { builtInFactKeys: previousFactSelection.builtInFactKeys } : {}),
+    const previousDefaults = previous[0]?.event_defaults;
+    const nextDefaults = input.eventDefaults === undefined ? undefined : normalizeEventTemplateDefaults({
+      ...(input.eventDefaults && previousDefaults?.factDefinitionIds !== undefined ? { factDefinitionIds: previousDefaults.factDefinitionIds } : {}),
+      ...(input.eventDefaults && previousDefaults?.builtInFactKeys !== undefined ? { builtInFactKeys: previousDefaults.builtInFactKeys } : {}),
+      ...(previousDefaults?.localResponsibleContactIds !== undefined ? { localResponsibleContactIds: previousDefaults.localResponsibleContactIds } : {}),
+      ...(previousDefaults?.delegateStaffing !== undefined ? { delegateStaffing: previousDefaults.delegateStaffing } : {}),
       ...eventDefaults,
     });
-    if (!await validSelectedFactDefinitions(client, departmentId, nextDefaults?.factDefinitionIds, previousFactSelection?.factDefinitionIds ?? [])) {
+    if (!await validSelectedFactDefinitions(client, departmentId, nextDefaults?.factDefinitionIds, previousDefaults?.factDefinitionIds ?? [])) {
       await client.query("ROLLBACK");
       return { status: 400, error: "Choose active event facts from this location." };
+    }
+    const newResponsibleIds = eventDefaults?.localResponsibleContactIds?.filter(contactId => !previousDefaults?.localResponsibleContactIds?.includes(contactId)) ?? [];
+    if ((await activeTemplateResponsibleContactIds(client, departmentId, newResponsibleIds)).length !== newResponsibleIds.length) {
+      await client.query("ROLLBACK");
+      return { status: 400, error: "Choose active responsible people from this location." };
     }
     const songPlan = await prepareWorshipAgendaWrite(client, departmentId, request.authenticatedUser!.id, items, previous);
     if (songPlan.error) {
@@ -1386,7 +1393,9 @@ app.post<{ Body: ServicePlanTemplateInput }>("/api/service-plan-templates", { sc
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  if ((request.body.calendarId !== undefined || request.body.sermonSeries !== undefined) && !validModuleMutation(request, reply)) return reply;
+  if ((request.body.calendarId !== undefined || request.body.sermonSeries !== undefined ||
+    request.body.eventDefaults?.localResponsibleContactIds !== undefined || request.body.eventDefaults?.delegateStaffing !== undefined) &&
+    !validModuleMutation(request, reply)) return reply;
   const saved = await persistServicePlanTemplate(selectedDepartmentId, null, request.body, request);
   if (!saved) return reply.code(400).send({ error: "Could not save this service plan." });
   if ("error" in saved) return reply.code(saved.status).send({ error: saved.error });
@@ -1397,7 +1406,9 @@ app.put<{ Params: { id: string }; Body: ServicePlanTemplateInput }>("/api/servic
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  if ((request.body.calendarId !== undefined || request.body.sermonSeries !== undefined) && !validModuleMutation(request, reply)) return reply;
+  if ((request.body.calendarId !== undefined || request.body.sermonSeries !== undefined ||
+    request.body.eventDefaults?.localResponsibleContactIds !== undefined || request.body.eventDefaults?.delegateStaffing !== undefined) &&
+    !validModuleMutation(request, reply)) return reply;
   const saved = await persistServicePlanTemplate(selectedDepartmentId, request.params.id, request.body, request);
   if (!saved) return reply.code(404).send({ error: "Service-plan template not found." });
   if ("error" in saved) return reply.code(saved.status).send({ error: saved.error });

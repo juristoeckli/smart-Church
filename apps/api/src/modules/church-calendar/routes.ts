@@ -1,6 +1,6 @@
 import { buildServiceEventCalendarIndex, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
 import { loadSelectedFactDefinitions } from "../../service-event-fact-selection.js";
-import { normalizeEventTemplateDefaults } from "../../service-event-template-defaults.js";
+import { activeTemplateResponsibleContactIds, normalizeEventTemplateDefaults } from "../../service-event-template-defaults.js";
 import { registerCalendarGroupAttendance } from "./calendar-group-attendance.js";
 import { registerSignupAssignment } from "./signup-assignment.js";
 import { registerSignupAppointmentLinks } from "./signup-appointment-links.js";
@@ -204,7 +204,9 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
   const selectedFacts = refs && await loadSelectedFactDefinitions(client, departmentId, refs);
   if (selectedFacts === undefined) return { status: 409, error: "The template contains an unavailable event fact." } as const;
   const factDefinitionIds = selectedFacts?.filter(row => !row.archived_at).map(row => row.id) ?? null;
-  return { positions, items: copiedItems, qualificationIds, factDefinitionIds, builtInFactKeys: defaults?.builtInFactKeys ?? null };
+  const localResponsibleContactIds = await activeTemplateResponsibleContactIds(client, departmentId, defaults?.localResponsibleContactIds ?? []);
+  return { positions, items: copiedItems, qualificationIds, factDefinitionIds, builtInFactKeys: defaults?.builtInFactKeys ?? null,
+    localResponsibleContactIds, delegateStaffing: localResponsibleContactIds.length > 0 && defaults?.delegateStaffing === true };
 }
 
 const invalidAppointmentTime = "A start or end time does not exist in the selected time zone. Choose another clock time.";
@@ -1392,7 +1394,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (throughDate < startDate || throughDate > maximum.toISOString().slice(0, 10)) { await client.query("ROLLBACK"); return responseError(reply, 400, "Choose an end date from the series start through five years ahead."); }
       const template = await loadCalendarEventTemplate(client, departmentId, userId(request), request.body.templateId, row.calendar_id, request.body.roleSlotCounts);
       if (template.error !== undefined) { await client.query("ROLLBACK"); return responseError(reply, template.status, template.error); }
-      const { positions, items, qualificationIds, factDefinitionIds, builtInFactKeys } = template;
+      const { positions, items, qualificationIds, factDefinitionIds, builtInFactKeys, localResponsibleContactIds, delegateStaffing } = template;
       const requestedAssignments = request.body.staffAssignments ?? [];
       if (requestedAssignments.length && !canSeePrivatePeople(request)) { await client.query("ROLLBACK"); return responseError(reply, 403, "Private People access is required to assign volunteers during generation."); }
       const assignmentsByIndex = new Map<number, string>();
@@ -1514,9 +1516,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const eventLocation = (row.place || row.calendar_name || "Church").slice(0, 160);
         const eventDescription = row.description.slice(0, 2000) || null;
         await client.query(
-          `INSERT INTO service_events(id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,asset_ids,positions,time_plan,recurrence_id,registration_enabled,registration_capacity,registration_token,fact_definition_ids,built_in_fact_keys)
-           VALUES($1,$2,$3,$4,$5::date,$6,$7::time,$8::time,$9,$10,'',ARRAY[]::uuid[],$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17::uuid[],$18::text[])`,
-          [eventId, departmentId, row.title, request.body.kind, date, allDay, startTime, endTime, eventLocation, eventDescription, JSON.stringify(positionsWithAssignments), JSON.stringify(items), row.id, registrationEnabled, registrationCapacity, registrationEnabled ? randomUUID() : null, factDefinitionIds, builtInFactKeys],
+          `INSERT INTO service_events(id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,asset_ids,positions,time_plan,recurrence_id,registration_enabled,registration_capacity,registration_token,fact_definition_ids,built_in_fact_keys,responsible_contact_id,additional_responsible_contact_ids,delegate_staffing)
+           VALUES($1,$2,$3,$4,$5::date,$6,$7::time,$8::time,$9,$10,'',ARRAY[]::uuid[],$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17::uuid[],$18::text[],$19::uuid,$20::uuid[],$21)`,
+          [eventId, departmentId, row.title, request.body.kind, date, allDay, startTime, endTime, eventLocation, eventDescription, JSON.stringify(positionsWithAssignments), JSON.stringify(items), row.id, registrationEnabled, registrationCapacity, registrationEnabled ? randomUUID() : null, factDefinitionIds, builtInFactKeys, localResponsibleContactIds[0] ?? null, localResponsibleContactIds.slice(1), delegateStaffing],
         );
         if (staffedPositions.length) {
           await client.query(
@@ -1874,11 +1876,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         }
         linkedEventId = randomUUID();
         await client.query(
-          `INSERT INTO service_events(id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,asset_ids,positions,time_plan,fact_definition_ids,built_in_fact_keys)
-           VALUES($1,$2,$3,'service',$4::date,$5,$6::time,$7::time,$8,$9,'',ARRAY[]::uuid[],$10::jsonb,$11::jsonb,$12::uuid[],$13::text[])`,
+          `INSERT INTO service_events(id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,asset_ids,positions,time_plan,fact_definition_ids,built_in_fact_keys,responsible_contact_id,additional_responsible_contact_ids,delegate_staffing)
+           VALUES($1,$2,$3,'service',$4::date,$5,$6::time,$7::time,$8,$9,'',ARRAY[]::uuid[],$10::jsonb,$11::jsonb,$12::uuid[],$13::text[],$14::uuid,$15::uuid[],$16)`,
           [linkedEventId, departmentId, normalized.title, eventDate, normalized.allDay ?? false, startTime, endTime,
             (normalized.place || target.name || "Church").slice(0, 160), normalized.description?.slice(0, 2000) || null,
-            JSON.stringify(template.positions), JSON.stringify(template.items), template.factDefinitionIds, template.builtInFactKeys],
+            JSON.stringify(template.positions), JSON.stringify(template.items), template.factDefinitionIds, template.builtInFactKeys,
+            template.localResponsibleContactIds[0] ?? null, template.localResponsibleContactIds.slice(1), template.delegateStaffing],
         );
       }
       await client.query(

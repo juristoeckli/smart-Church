@@ -13,4 +13,6 @@ export type ServiceEventTemplateDefaults = ServiceEventFactSelection & {
   description?: string;
   startTime?: string;
   endTime?: string;
+  localResponsibleContactIds?: string[];
+  delegateStaffing?: boolean;
 };

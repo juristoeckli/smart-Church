@@ -1,8 +1,10 @@
 import type { ServiceEventTemplateDefaults } from "@smart-church/contracts";
+import type { PoolClient } from "pg";
 import { factSelectionProperties, normalizeEventFactSelection } from "./service-event-fact-selection.js";
 
 const eventKinds = ["service", "meeting", "community", "other"] as const;
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const contactIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const textLimit = { title: 160, location: 160, description: 2000 } as const;
 
 export const serviceEventTemplateDefaultsSchema = {
@@ -16,13 +18,15 @@ export const serviceEventTemplateDefaultsSchema = {
     description: { type: "string", maxLength: textLimit.description },
     startTime: { type: "string", pattern: clockPattern.source },
     endTime: { type: "string", pattern: clockPattern.source },
+    localResponsibleContactIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
+    delegateStaffing: {},
   },
 } as const;
 
 export function normalizeEventTemplateDefaults(input: unknown): ServiceEventTemplateDefaults | null | undefined {
   if (input === null) return null;
   if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
-  const known = ["title", "kind", "location", "description", "startTime", "endTime", ...Object.keys(factSelectionProperties)];
+  const known = Object.keys(serviceEventTemplateDefaultsSchema.properties);
   const values = input as Record<string, unknown>;
   if (Object.keys(values).some(key => !known.includes(key))) return undefined;
 
@@ -48,5 +52,26 @@ export function normalizeEventTemplateDefaults(input: unknown): ServiceEventTemp
     result[field] = value;
   }
   if (result.endTime && (!result.startTime || result.endTime <= result.startTime)) return undefined;
+  if (values.localResponsibleContactIds !== undefined) {
+    const ids = values.localResponsibleContactIds;
+    if (!Array.isArray(ids) || ids.length > 20 || ids.some(id => typeof id !== "string" || !contactIdPattern.test(id))) return undefined;
+    const normalized = ids.map(id => id.toLowerCase());
+    if (new Set(normalized).size !== normalized.length) return undefined;
+    result.localResponsibleContactIds = normalized;
+  }
+  if (values.delegateStaffing !== undefined) {
+    if (typeof values.delegateStaffing !== "boolean") return undefined;
+    result.delegateStaffing = values.delegateStaffing;
+  }
   return Object.keys(result).length ? result : null;
+}
+
+export async function activeTemplateResponsibleContactIds(client: PoolClient, departmentId: string, ids: readonly string[]) {
+  if (!ids.length) return [];
+  const result = await client.query<{ id: string }>(
+    "SELECT id FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[]) AND archived_at IS NULL ORDER BY id FOR SHARE",
+    [departmentId, ids],
+  );
+  const active = new Set(result.rows.map(row => row.id));
+  return ids.filter(id => active.has(id));
 }

@@ -748,7 +748,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
         {planDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void savePlan(event)}>
           <div className="worship-editor-heading"><h3>{planDraft.id ? planDraft.name : translate("events.addTemplate")}</h3><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={() => setPlanDraft(null)}><X size={17} /></button></div>
           <label>{translate("events.templateName")}<input required maxLength={160} value={planDraft.name} onChange={(event) => setPlanDraft((current) => current ? { ...current, name: event.target.value } : current)} /></label>
-          <ServiceEventDefaultsFields departmentId={departmentId} value={planDraft.eventDefaults}
+          <ServiceEventDefaultsFields departmentId={departmentId} contacts={contacts} value={planDraft.eventDefaults}
             onChange={eventDefaults => setPlanDraft(current => current && { ...current, eventDefaults })} />
           <label>{translate("events.templateDescription")}<textarea rows={2} maxLength={1000} value={planDraft.description ?? ""} onChange={(event) => setPlanDraft((current) => current ? { ...current, description: event.target.value } : current)} /></label>
           <div className="form-row">

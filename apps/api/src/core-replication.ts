@@ -46,6 +46,17 @@ function activeSnapshotContacts(rows: ReadonlyArray<Record<string, unknown>> | u
     row?.department_id === departmentId && row.archived_at == null && typeof row.id === "string" ? [row.id] : []));
 }
 
+function snapshotSiteContactIds(rows: ReadonlyArray<Record<string, unknown>> | undefined, departmentId: string) {
+  return new Set((rows ?? []).flatMap(row =>
+    row?.department_id === departmentId && typeof row.id === "string" ? [row.id] : []));
+}
+
+function normalizeTemplateResponsibleContacts(row: Record<string, unknown>, contacts: ReadonlySet<string>) {
+  const defaults = normalizeEventTemplateDefaults(row.event_defaults);
+  if (!defaults?.localResponsibleContactIds) return row;
+  return { ...row, event_defaults: { ...defaults, localResponsibleContactIds: defaults.localResponsibleContactIds.filter(id => contacts.has(id)) } };
+}
+
 function normalizeResponsibleContacts(value: unknown, activeContacts: ReadonlySet<string>) {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.flatMap(id => typeof id === "string" && activeContacts.has(id) ? [id] : []))];
@@ -61,7 +72,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 77 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 78 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -211,6 +222,13 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     ? normalizeEventTemplateDefaults(row.event_defaults) === undefined ||
       (row.event_defaults !== null && canonical(normalizeEventTemplateDefaults(row.event_defaults)) !== canonical(row.event_defaults))
     : row.event_defaults != null)) return null;
+  const siteContactIds = snapshotSiteContactIds(tables.contacts, snapshot.sourceDepartmentId);
+  if (templates.some(row => {
+    const defaults = normalizeEventTemplateDefaults(row.event_defaults);
+    return snapshot.version < 78
+      ? defaults?.localResponsibleContactIds !== undefined || defaults?.delegateStaffing !== undefined
+      : defaults?.localResponsibleContactIds?.some(id => !siteContactIds.has(id));
+  })) return null;
   if (templates.some(row => {
     const defaults = row.event_defaults as { factDefinitionIds?: unknown; builtInFactKeys?: unknown } | null | undefined;
     if (snapshot.version < 76) return defaults?.factDefinitionIds !== undefined || defaults?.builtInFactKeys !== undefined;
@@ -555,9 +573,13 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
       const activeContacts = activeSnapshotContacts(tables.contacts, departmentId);
       rows = rows.map(row => ({ ...row, ...normalizeEventResponsibleContacts(row, activeContacts) }));
     }
+    if (table === "service_plan_templates") {
+      const contacts = snapshotSiteContactIds(tables.contacts, departmentId);
+      rows = rows.map(row => normalizeTemplateResponsibleContacts(row, contacts));
+    }
     tables[table] = rows;
   }
-  return { version: 77, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 78, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -639,7 +661,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "68",
+    schemaVersion: "69",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -853,6 +875,10 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 77 && (await client.query(
         "SELECT 1 FROM service_event_fact_definitions WHERE department_id=$1 AND sort_order IS NOT NULL LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's event fact sort order.");
+      if (snapshot.version < 78 && (await client.query(
+        "SELECT 1 FROM service_plan_templates WHERE department_id=$1 AND (event_defaults ? 'localResponsibleContactIds' OR event_defaults ? 'delegateStaffing') LIMIT 1",
+        [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's event template responsibility defaults.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))
@@ -944,6 +970,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (!snapshot) return { ready: false, blockers: ["No verified core-site snapshot is available."] };
       const userIdMap = context?.userIdMap ?? new Map<string, string>();
       let activeContacts: ReadonlySet<string> = new Set<string>();
+      let siteContacts: ReadonlySet<string> = new Set<string>();
       for (const table of snapshotTableNames) {
         const expectedRows = snapshot.tables[table] ?? [];
         let actualRows = (await client.query(exportQueries[table], [departmentId])).rows as Array<Record<string, unknown>>;
@@ -953,8 +980,12 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           else if (table === "department_memberships" || table === "user_phone_numbers" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks") actualRows = actualRows.filter((row) => replicatedUserIds.has(String(row.user_id)));
           else if (table === "user_relationships") actualRows = actualRows.filter((row) => replicatedUserIds.has(String(row.user_id)) && replicatedUserIds.has(String(row.related_user_id)));
         }
-        if (table === "contacts") activeContacts = activeSnapshotContacts(actualRows, departmentId);
+        if (table === "contacts") {
+          activeContacts = activeSnapshotContacts(actualRows, departmentId);
+          siteContacts = snapshotSiteContactIds(actualRows, departmentId);
+        }
         if (table === "service_events") actualRows = actualRows.map(row => ({ ...row, ...normalizeEventResponsibleContacts(row, activeContacts) }));
+        if (table === "service_plan_templates") actualRows = actualRows.map(row => normalizeTemplateResponsibleContacts(row, siteContacts));
         if (actualRows.length !== expectedRows.length) return { ready: false, blockers: [`${table} has ${actualRows.length} rows; expected ${expectedRows.length}.`] };
         if (table === "app_users") {
           for (const source of expectedRows) {
