@@ -4,6 +4,7 @@ import { translateModuleText } from "../../module-registry";
 
 const additions: Partial<Record<UserLanguage, Record<string, string>>> = {
   de: {
+    "Open event": "Veranstaltung öffnen",
     "Away": "Abwesend", "Close chat settings": "Chateinstellungen schließen", "Close new conversation": "Neue Unterhaltung schließen",
     "Could not add group members.": "Gruppenmitglieder konnten nicht hinzugefügt werden.", "Could not delete the chat.": "Der Chat konnte nicht gelöscht werden.",
     "Could not delete the message.": "Die Nachricht konnte nicht gelöscht werden.", "Could not load chat.": "Der Chat konnte nicht geladen werden.",
@@ -43,6 +44,7 @@ const additions: Partial<Record<UserLanguage, Record<string, string>>> = {
     "Direct chat suffixes sync between both participants; group settings are managed by admins.": "Namenszusätze von Direktchats werden zwischen beiden Teilnehmenden synchronisiert; Gruppeneinstellungen werden von Admins verwaltet."
   },
   fr: {
+    "Open event": "Ouvrir l’événement",
     "Away": "Absent", "Close chat settings": "Fermer les paramètres de la discussion", "Close new conversation": "Fermer la nouvelle conversation",
     "Could not add group members.": "Impossible d’ajouter les membres du groupe.", "Could not delete the chat.": "Impossible de supprimer la discussion.",
     "Could not delete the message.": "Impossible de supprimer le message.", "Could not load chat.": "Impossible de charger la discussion.",
@@ -82,6 +84,7 @@ const additions: Partial<Record<UserLanguage, Record<string, string>>> = {
     "Direct chat suffixes sync between both participants; group settings are managed by admins.": "Les suffixes des discussions directes sont synchronisés entre les deux participants ; les paramètres de groupe sont gérés par les administrateurs."
   },
   it: {
+    "Open event": "Apri evento",
     "Away": "Assente", "Close chat settings": "Chiudi le impostazioni della chat", "Close new conversation": "Chiudi la nuova conversazione",
     "Could not add group members.": "Impossibile aggiungere i membri del gruppo.", "Could not delete the chat.": "Impossibile eliminare la chat.",
     "Could not delete the message.": "Impossibile eliminare il messaggio.", "Could not load chat.": "Impossibile caricare la chat.",

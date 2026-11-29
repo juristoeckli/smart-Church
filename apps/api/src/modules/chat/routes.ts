@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { eventChatSchemaSql, registerEventChatRoutes } from "./event-chat.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
 import type { PoolClient } from "pg";
+
+const chatSchemaVersion = 11;
 
 type ChatMessageRow = {
   id: string;
@@ -70,21 +73,23 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   let storageReady = false;
 
   context.replication.register({
-    schemaVersion: "10",
+    schemaVersion: String(chatSchemaVersion),
     inspect: async (departmentId) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Chat storage is unavailable."], recordCount: 0 };
       try {
         const result = await pool.query<{ schema: number | null }>("SELECT version AS schema FROM module_chat_schema_version WHERE singleton=true");
-        const counts = await pool.query<{ conversations: string; members: string; messages: string; receipts: string; groupLinks: string }>(
+        const counts = await pool.query<{ conversations: string; members: string; messages: string; receipts: string; groupLinks: string; eventLinks: string }>(
           `SELECT (SELECT count(*) FROM module_chat_conversations WHERE department_id=$1)::text conversations,
                   (SELECT count(*) FROM module_chat_conversation_members WHERE department_id=$1)::text members,
                   (SELECT count(*) FROM module_chat_conversation_messages WHERE department_id=$1)::text messages,
                   (SELECT count(*) FROM module_chat_read_receipts WHERE department_id=$1)::text receipts,
-                  (SELECT count(*) FROM module_chat_group_links WHERE department_id=$1)::text "groupLinks"`, [departmentId]);
+                  (SELECT count(*) FROM module_chat_group_links WHERE department_id=$1)::text "groupLinks",
+                  (SELECT count(*) FROM module_chat_event_links WHERE department_id=$1)::text "eventLinks"`, [departmentId]);
         const version = result.rows[0]?.schema;
         const row = counts.rows[0];
-        const recordCount = row ? Number(row.conversations) + Number(row.members) + Number(row.messages) + Number(row.receipts) + Number(row.groupLinks) : 0;
-        return { ready: version === 10, blockers: version === 10 ? [] : ["Chat database schema must be at version 10 on both servers."], recordCount };
+        const recordCount = row ? Number(row.conversations) + Number(row.members) + Number(row.messages) + Number(row.receipts) + Number(row.groupLinks) + Number(row.eventLinks) : 0;
+        const ready = version === chatSchemaVersion;
+        return { ready, blockers: ready ? [] : [`Chat database schema must be at version ${chatSchemaVersion} on both servers.`], recordCount };
       } catch {
         return { ready: false, blockers: ["Chat storage is not initialized on this server."], recordCount: 0 };
       }
@@ -95,11 +100,32 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const messages = await client.query("SELECT id,conversation_id,user_id,body,created_at FROM module_chat_conversation_messages WHERE department_id=$1 ORDER BY created_at,id", [departmentId]);
       const receipts = await client.query("SELECT conversation_id,user_id,last_read_message_id,last_read_at FROM module_chat_read_receipts WHERE department_id=$1 ORDER BY conversation_id,user_id", [departmentId]);
       const groupLinks = await client.query("SELECT conversation_id,group_id,created_at FROM module_chat_group_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId]);
-      return { version: 10, conversations: conversations.rows, members: members.rows, messages: messages.rows, receipts: receipts.rows, groupLinks: groupLinks.rows };
+      const eventLinks = await client.query("SELECT conversation_id,event_id,active,created_at FROM module_chat_event_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId]);
+      return { version: 11, eventLinks: eventLinks.rows, conversations: conversations.rows, members: members.rows, messages: messages.rows, receipts: receipts.rows, groupLinks: groupLinks.rows };
+    },
+    async validateRestoreTarget(client, departmentId, input) {
+      if (input !== undefined) return;
+      const { rows: [table] } = await client.query<{ available: boolean }>(
+        "SELECT to_regclass('module_chat_event_links') IS NOT NULL AS available");
+      if (!table?.available) return;
+      const links = await client.query("SELECT 1 FROM module_chat_event_links WHERE department_id=$1 LIMIT 1", [departmentId]);
+      if (links.rowCount) throw new Error("The incoming standby snapshot omits existing event chats.");
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      const snapshot = input as { version?: unknown; conversations?: Array<Record<string, unknown>>; members?: Array<Record<string, unknown>>; messages?: Array<Record<string, unknown>>; receipts?: Array<Record<string, unknown>>; groupLinks?: Array<Record<string, unknown>> };
-      if (!snapshot || snapshot.version !== 10 || !Array.isArray(snapshot.conversations) || !Array.isArray(snapshot.members) || !Array.isArray(snapshot.messages) || !Array.isArray(snapshot.receipts) || !Array.isArray(snapshot.groupLinks)) throw new Error("The Chat snapshot is invalid or uses an unsupported schema.");
+      const snapshot = input as { version?: unknown; conversations?: Array<Record<string, unknown>>; members?: Array<Record<string, unknown>>; messages?: Array<Record<string, unknown>>; receipts?: Array<Record<string, unknown>>; groupLinks?: Array<Record<string, unknown>>; eventLinks?: Array<Record<string, unknown>> };
+      if (!snapshot || (snapshot.version !== 10 && snapshot.version !== 11) || !Array.isArray(snapshot.conversations) || !Array.isArray(snapshot.members) || !Array.isArray(snapshot.messages) || !Array.isArray(snapshot.receipts) || !Array.isArray(snapshot.groupLinks) || (snapshot.version === 11 && !Array.isArray(snapshot.eventLinks))) throw new Error("The Chat snapshot is invalid or uses an unsupported schema.");
+      const eventLinks = snapshot.version === 11 ? snapshot.eventLinks! : [];
+      const eventRoomIds = new Set(snapshot.conversations.filter(row => row.kind === "group").map(row => row.id));
+      for (const row of snapshot.groupLinks) eventRoomIds.delete(row.conversation_id);
+      for (const row of snapshot.members) eventRoomIds.delete(row.conversation_id);
+      const events = new Set<unknown>();
+      const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+      if (eventLinks.some(row => {
+        if (!row || typeof row.active !== "boolean" || typeof row.event_id !== "string" || !uuid.test(row.event_id)
+          || !eventRoomIds.delete(row.conversation_id) || events.has(row.event_id)) return true;
+        events.add(row.event_id);
+        return false;
+      })) throw new Error("The Chat event link snapshot is invalid.");
       await client.query("DELETE FROM module_chat_conversations WHERE department_id=$1", [departmentId]);
       await client.query("DELETE FROM module_chat_presence WHERE department_id=$1", [departmentId]);
       for (const row of snapshot.conversations) {
@@ -125,15 +151,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("INSERT INTO module_chat_read_receipts(conversation_id,department_id,user_id,last_read_message_id,last_read_at) VALUES($1,$2,$3,$4,$5)", [row.conversation_id, departmentId, userId, row.last_read_message_id, row.last_read_at]);
       }
       for (const row of snapshot.groupLinks) await client.query("INSERT INTO module_chat_group_links(conversation_id,department_id,group_id,created_at) VALUES($1,$2,$3,$4)", [row.conversation_id, departmentId, row.group_id, row.created_at]);
-      return { recordCount: snapshot.conversations.length + snapshot.members.length + snapshot.messages.length + snapshot.receipts.length + snapshot.groupLinks.length };
+      for (const row of eventLinks) await client.query("INSERT INTO module_chat_event_links(conversation_id,department_id,event_id,active,created_at) VALUES($1,$2,$3,$4,$5)", [row.conversation_id, departmentId, row.event_id, row.active, row.created_at]);
+      return { recordCount: snapshot.conversations.length + snapshot.members.length + snapshot.messages.length + snapshot.receipts.length + snapshot.groupLinks.length + eventLinks.length };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      const snapshot = input as { version?: unknown; conversations?: Array<Record<string, unknown>>; members?: Array<Record<string, unknown>>; messages?: Array<Record<string, unknown>>; receipts?: Array<Record<string, unknown>>; groupLinks?: Array<Record<string, unknown>> };
-      if (!snapshot || snapshot.version !== 10 || !snapshot.conversations || !snapshot.members || !snapshot.messages || !snapshot.receipts || !snapshot.groupLinks) return { ready: false, blockers: ["No supported Chat snapshot is available."] };
+      const snapshot = input as { version?: unknown; conversations?: Array<Record<string, unknown>>; members?: Array<Record<string, unknown>>; messages?: Array<Record<string, unknown>>; receipts?: Array<Record<string, unknown>>; groupLinks?: Array<Record<string, unknown>>; eventLinks?: Array<Record<string, unknown>> };
+      if (!snapshot || (snapshot.version !== 10 && snapshot.version !== 11) || !snapshot.conversations || !snapshot.members || !snapshot.messages || !snapshot.receipts || !snapshot.groupLinks || (snapshot.version === 11 && !Array.isArray(snapshot.eventLinks))) return { ready: false, blockers: ["No supported Chat snapshot is available."] };
       const actualConversations = (await client.query("SELECT id,kind,name,title_suffix,direct_key,created_by,created_at FROM module_chat_conversations WHERE department_id=$1 ORDER BY id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualMembers = (await client.query("SELECT conversation_id,user_id,member_role,name_suffix,joined_at FROM module_chat_conversation_members WHERE department_id=$1 ORDER BY conversation_id,user_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualMessages = (await client.query("SELECT id,conversation_id,user_id,body,created_at FROM module_chat_conversation_messages WHERE department_id=$1 ORDER BY created_at,id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualReceipts = (await client.query("SELECT conversation_id,user_id,last_read_message_id,last_read_at FROM module_chat_read_receipts WHERE department_id=$1 ORDER BY conversation_id,user_id", [departmentId])).rows as Array<Record<string, unknown>>;
+      const actualEventLinks = (await client.query("SELECT conversation_id,event_id,active,created_at FROM module_chat_event_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualGroupLinks = (await client.query("SELECT conversation_id,group_id,created_at FROM module_chat_group_links WHERE department_id=$1 ORDER BY conversation_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const mapping = restoreContext?.userIdMap ?? new Map<string, string>();
       const snapshotMembers = snapshot.members;
@@ -160,7 +188,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         || !same(mapped(snapshot.members, ["user_id"]), actualMembers)
         || !same(mapped(snapshot.messages, ["user_id"]), actualMessages)
         || !same(mapped(snapshot.receipts, ["user_id"]), actualReceipts)
-        || !same(snapshot.groupLinks, actualGroupLinks)) return { ready: false, blockers: ["Chat records differ from the source snapshot after restore."] };
+        || !same(snapshot.groupLinks, actualGroupLinks) || !same(snapshot.version === 11 ? snapshot.eventLinks! : [], actualEventLinks)) return { ready: false, blockers: ["Chat records differ from the source snapshot after restore."] };
       return { ready: true, blockers: [] };
     },
   });
@@ -327,10 +355,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                )
           `);
         }
+        await client.query(eventChatSchemaSql);
         await client.query(`
-          INSERT INTO module_chat_schema_version (singleton, version) VALUES (true, 10)
+          INSERT INTO module_chat_schema_version (singleton, version) VALUES (true, $1)
           ON CONFLICT (singleton) DO UPDATE SET version = EXCLUDED.version
-        `);
+        `, [chatSchemaVersion]);
         await client.query("COMMIT");
         storageReady = true;
       } catch (error) {
@@ -348,6 +377,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       return resolveDepartmentId(request, reply);
     }
+
+    if (pool) registerEventChatRoutes(routes, { pool, department, validateMutation, lockDepartmentForWrite: context.lockDepartmentForWrite,
+      changed: departmentId => realtime.publish("module:chat:changed", departmentId) });
 
     function canManageChurchGroups(request: FastifyRequest) {
       return request.activeDepartmentRole === "site_admin"
@@ -382,7 +414,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
     async function isConversationMember(conversationId: string, departmentId: string, userId: string) {
       const result = await pool!.query(
-        `SELECT 1 FROM module_chat_conversation_members chat_member
+        `SELECT 1 FROM module_chat_effective_members chat_member
           WHERE chat_member.conversation_id = $1 AND chat_member.department_id = $2 AND chat_member.user_id = $3
             AND (NOT EXISTS (SELECT 1 FROM module_chat_group_links link WHERE link.conversation_id=chat_member.conversation_id AND link.department_id=chat_member.department_id)
               OR EXISTS (SELECT 1 FROM module_chat_group_links link
@@ -396,10 +428,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
     async function getConversationAccess(conversationId: string, departmentId: string, userId: string) {
       const result = await pool!.query(
-        `SELECT c.id, c.kind, c.created_by, member.member_role, group_link.group_id AS group_id
+        `SELECT c.id, c.kind, c.created_by, member.member_role, group_link.group_id AS group_id, event_link.event_id AS event_id
            FROM module_chat_conversations c
            LEFT JOIN module_chat_group_links group_link ON group_link.conversation_id=c.id AND group_link.department_id=c.department_id
-           JOIN module_chat_conversation_members member
+           LEFT JOIN module_chat_event_links event_link ON event_link.conversation_id=c.id AND event_link.department_id=c.department_id
+           JOIN module_chat_effective_members member
              ON member.conversation_id = c.id AND member.department_id = c.department_id
           WHERE c.id = $1 AND c.department_id = $2 AND member.user_id = $3
             AND (NOT EXISTS (SELECT 1 FROM module_chat_group_links link WHERE link.conversation_id=c.id AND link.department_id=c.department_id)
@@ -409,7 +442,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 WHERE link.conversation_id=c.id AND link.department_id=c.department_id AND membership.user_id=member.user_id))`,
         [conversationId, departmentId, userId],
       );
-      return result.rows[0] as { id: string; kind: "direct" | "group"; created_by: string; member_role: "owner" | "admin" | "member"; group_id: string | null } | undefined;
+      return result.rows[0] as { id: string; kind: "direct" | "group"; created_by: string; member_role: "owner" | "admin" | "member"; group_id: string | null; event_id: string | null } | undefined;
     }
 
     const stopPresenceMessages = realtime.onMessage("module:chat:presence", async ({ userId, departmentId }, payload) => {
@@ -442,14 +475,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (message.typing) {
         await pool.query(
           `INSERT INTO module_chat_typing (conversation_id, department_id, user_id, typing_at)
-           VALUES ($1, $2, $3, now())
+           SELECT $1, $2, $3, now() WHERE EXISTS (SELECT 1 FROM module_chat_effective_members allowed WHERE allowed.conversation_id=$1::uuid AND allowed.department_id=$2::uuid AND allowed.user_id=$3::uuid)
            ON CONFLICT (conversation_id, user_id) DO UPDATE SET typing_at = now(), department_id = EXCLUDED.department_id`,
           [message.conversationId, departmentId, userId],
         );
       } else {
         await pool.query("DELETE FROM module_chat_typing WHERE conversation_id = $1 AND department_id = $2 AND user_id = $3", [message.conversationId, departmentId, userId]);
       }
-      realtime.publish("module:chat:typing", departmentId, { conversationId: message.conversationId });
+      realtime.publish("module:chat:typing", departmentId);
     });
     routes.addHook("onClose", async () => { stopPresenceMessages(); stopPresenceLeaveMessages(); stopTypingMessages(); });
 
@@ -561,6 +594,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     routes.get<{ Params: { id: string } }>("/api/modules/chat/conversations/:id/typing", {
       schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
     }, async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
       const userId = request.authenticatedUser!.id;
@@ -568,13 +602,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const result = await pool!.query(
         `SELECT u.display_name
            FROM module_chat_typing typing
-           JOIN module_chat_conversation_members member
+           JOIN module_chat_effective_members member
              ON member.conversation_id = typing.conversation_id
             AND member.department_id = typing.department_id
             AND member.user_id = typing.user_id
            JOIN app_users u ON u.id = typing.user_id
           WHERE typing.conversation_id = $1 AND typing.department_id = $2
             AND typing.user_id <> $3 AND typing.typing_at > now() - interval '8 seconds'
+            AND EXISTS (SELECT 1 FROM module_chat_effective_members allowed
+               WHERE allowed.conversation_id=$1::uuid AND allowed.department_id=$2::uuid AND allowed.user_id=$3::uuid)
           ORDER BY typing.typing_at DESC, u.display_name` ,
         [request.params.id, departmentId, userId],
       );
@@ -591,7 +627,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (!await isConversationMember(request.params.id, departmentId, userId)) return reply.code(404).send({ error: "Conversation not found." });
       await pool!.query(
         `INSERT INTO module_chat_typing (conversation_id, department_id, user_id, typing_at)
-         VALUES ($1, $2, $3, now())
+         SELECT $1, $2, $3, now() WHERE EXISTS (SELECT 1 FROM module_chat_effective_members allowed WHERE allowed.conversation_id=$1::uuid AND allowed.department_id=$2::uuid AND allowed.user_id=$3::uuid)
          ON CONFLICT (conversation_id, user_id) DO UPDATE SET typing_at = now(), department_id = EXCLUDED.department_id`,
         [request.params.id, departmentId, userId],
       );
@@ -611,11 +647,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     });
 
     routes.get("/api/modules/chat/conversations", async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
       await syncGroupConversationMembers(departmentId);
       const result = await pool!.query(
-        `SELECT c.id, c.kind, c.name, c.title_suffix, c.created_by, c.created_at, group_link.group_id AS "groupId",
+        `SELECT c.id, c.kind, COALESCE(chat_event.title, c.name) AS name, c.title_suffix, c.created_by, c.created_at,
+                group_link.group_id AS "groupId", event_link.event_id AS "eventId", chat_event.event_date::text AS "eventDate",
                 COALESCE(json_agg(json_build_object('id', m.user_id, 'displayName', u.display_name, 'role', m.member_role,
                   'online', presence.active,
                   'presenceStatus', CASE WHEN NOT presence.active THEN 'offline' WHEN presence.green THEN 'online' ELSE 'away' END) ORDER BY u.display_name)
@@ -628,9 +666,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 unread_latest.author AS unread_message_author
            FROM module_chat_conversations c
            LEFT JOIN module_chat_group_links group_link ON group_link.conversation_id=c.id AND group_link.department_id=c.department_id
-           JOIN module_chat_conversation_members mine
+           LEFT JOIN module_chat_event_links event_link ON event_link.conversation_id=c.id AND event_link.department_id=c.department_id
+           LEFT JOIN service_events chat_event ON chat_event.id=event_link.event_id AND chat_event.department_id=event_link.department_id
+           JOIN module_chat_effective_members mine
              ON mine.conversation_id = c.id AND mine.department_id = c.department_id AND mine.user_id = $2
-           LEFT JOIN module_chat_conversation_members m
+           LEFT JOIN module_chat_effective_members m
              ON m.conversation_id = c.id AND m.department_id = c.department_id
            LEFT JOIN app_users u ON u.id = m.user_id
            LEFT JOIN LATERAL (
@@ -669,7 +709,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               ORDER BY unread_message.created_at DESC, unread_message.id DESC LIMIT 1
            ) unread_latest ON true
           WHERE c.department_id = $1
-          GROUP BY c.id, group_link.group_id, latest.body, latest.created_at, unread.count,
+          GROUP BY c.id, group_link.group_id, event_link.event_id, chat_event.id, latest.body, latest.created_at, unread.count,
                    unread_latest.id, unread_latest.body, unread_latest.author
           ORDER BY COALESCE(latest.created_at, c.created_at) DESC, c.id DESC`,
         [departmentId, request.authenticatedUser!.id],
@@ -679,6 +719,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           id: row.id,
           kind: row.kind,
           groupId: row.groupId,
+          eventId: row.eventId,
+          eventDate: row.eventDate,
           name: row.name,
           titleSuffix: row.title_suffix,
           createdBy: row.created_by,
@@ -752,6 +794,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const userId = request.authenticatedUser!.id;
       const access = await getConversationAccess(request.params.id, departmentId, userId);
       if (!access) return reply.code(404).send({ error: "Conversation not found." });
+      if (access.event_id) return reply.code(409).send({ error: "This conversation follows its linked event roster." });
       if (access.group_id) return reply.code(409).send({ error: "The conversation name is managed by its linked Church group." });
       let updated = true;
       if (access.kind === "group") {
@@ -786,6 +829,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const userId = request.authenticatedUser!.id;
       const access = await getConversationAccess(request.params.id, departmentId, userId);
       if (!access || access.kind !== "group") return reply.code(404).send({ error: "Group chat not found." });
+      if (access.event_id) return reply.code(409).send({ error: "This conversation follows its linked event roster." });
       if (access.group_id) return reply.code(409).send({ error: "Members follow the linked Church group. Change group membership instead." });
       if (access.member_role !== "owner" && access.member_role !== "admin") return reply.code(403).send({ error: "Only group admins can add people." });
       const contact = await pool!.query(
@@ -815,6 +859,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const userId = request.authenticatedUser!.id;
       const access = await getConversationAccess(request.params.id, departmentId, userId);
       if (!access || access.kind !== "group") return reply.code(404).send({ error: "Group chat not found." });
+      if (access.event_id) return reply.code(409).send({ error: "This conversation follows its linked event roster." });
       if (access.group_id) return reply.code(409).send({ error: "Admins follow leader roles in the linked Church group." });
       if (access.created_by !== userId) return reply.code(403).send({ error: "Only the group creator can change admin roles." });
       const result = await pool!.query(
@@ -837,6 +882,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const userId = request.authenticatedUser!.id;
       const access = await getConversationAccess(request.params.id, departmentId, userId);
       if (!access || access.kind !== "group") return reply.code(404).send({ error: "Group chat not found." });
+      if (access.event_id) return reply.code(409).send({ error: "This conversation follows its linked event roster." });
       if (access.group_id) return reply.code(409).send({ error: "Members follow the linked Church group. Change group membership instead." });
       if (access.member_role !== "owner" && access.member_role !== "admin") return reply.code(403).send({ error: "Only group admins can remove people." });
       const removed = await pool!.query(
@@ -859,6 +905,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (!departmentId) return reply;
       const access = await getConversationAccess(request.params.id, departmentId, request.authenticatedUser!.id);
       if (!access) return reply.code(404).send({ error: "Conversation not found." });
+      if (access.event_id) return reply.code(409).send({ error: "This conversation follows its linked event roster." });
       if (access.group_id) return reply.code(409).send({ error: "This conversation is managed by its Church group." });
       const result = await pool!.query(
         `DELETE FROM module_chat_conversations conversation
@@ -879,6 +926,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     routes.get<{ Params: { id: string } }>("/api/modules/chat/conversations/:id/messages", {
       schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
     }, async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
       if (!await isConversationMember(request.params.id, departmentId, request.authenticatedUser!.id)) return reply.code(404).send({ error: "Conversation not found." });
@@ -887,6 +935,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          SELECT $1, $2, $3, id, now()
            FROM module_chat_conversation_messages
           WHERE conversation_id = $1 AND department_id = $2
+            AND EXISTS (SELECT 1 FROM module_chat_effective_members allowed WHERE allowed.conversation_id=$1::uuid AND allowed.department_id=$2::uuid AND allowed.user_id=$3::uuid)
           ORDER BY created_at DESC, id DESC LIMIT 1
          ON CONFLICT (conversation_id, user_id) DO UPDATE
            SET last_read_message_id = EXCLUDED.last_read_message_id, last_read_at = now()`,
@@ -908,9 +957,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               WHERE receipt.conversation_id = m.conversation_id
                 AND receipt.department_id = m.department_id
                 AND receipt.user_id <> $3
+                AND EXISTS (SELECT 1 FROM module_chat_effective_members allowed WHERE allowed.conversation_id=receipt.conversation_id AND allowed.department_id=receipt.department_id AND allowed.user_id=receipt.user_id)
                 AND (read_through.created_at, read_through.id) >= (m.created_at, m.id)
            ) seen ON true
           WHERE m.conversation_id = $1 AND m.department_id = $2
+            AND EXISTS (SELECT 1 FROM module_chat_effective_members allowed WHERE allowed.conversation_id=$1::uuid AND allowed.department_id=$2::uuid AND allowed.user_id=$3::uuid)
           ORDER BY m.created_at DESC, m.id DESC
           LIMIT 100`,
         [request.params.id, departmentId, request.authenticatedUser!.id],
@@ -925,6 +976,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       },
     }, async (request, reply) => {
       if (!validateMutation(request, reply)) return reply;
+      reply.header("Cache-Control", "private, no-store");
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
       const userId = request.authenticatedUser!.id;
@@ -934,11 +986,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (body.length > 2000) return reply.code(400).send({ error: "Messages can contain up to 2,000 characters." });
       const result = await pool!.query<ChatMessageRow>(
         `INSERT INTO module_chat_conversation_messages (id, conversation_id, department_id, user_id, body)
-         VALUES ($1, $2, $3, $4, $5)
+         SELECT $1, $2, $3, $4, $5 WHERE EXISTS (SELECT 1 FROM module_chat_effective_members allowed WHERE allowed.conversation_id=$2::uuid AND allowed.department_id=$3::uuid AND allowed.user_id=$4::uuid)
          RETURNING id, user_id, (SELECT display_name FROM app_users WHERE id = $4) AS display_name, body, created_at`,
         [randomUUID(), request.params.id, departmentId, userId, body],
       );
       const row = result.rows[0];
+      if (!row) return reply.code(404).send({ error: "Conversation not found." });
       return reply.code(201).send({ message: { id: row.id, userId: row.user_id, author: row.display_name, body: row.body, createdAt: new Date(row.created_at).toISOString() } });
     });
 
@@ -946,6 +999,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       schema: { params: { type: "object", required: ["id", "messageId"], properties: { id: { type: "string", format: "uuid" }, messageId: { type: "string", format: "uuid" } } } },
     }, async (request, reply) => {
       if (!validateMutation(request, reply)) return reply;
+      reply.header("Cache-Control", "private, no-store");
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
       const userId = request.authenticatedUser!.id;
@@ -954,6 +1008,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         `DELETE FROM module_chat_conversation_messages
           WHERE id = $1 AND conversation_id = $2 AND department_id = $3
             AND (user_id = $4 OR $5 = true)
+            AND EXISTS (SELECT 1 FROM module_chat_effective_members allowed WHERE allowed.conversation_id=$1::uuid AND allowed.department_id=$2::uuid AND allowed.user_id=$4::uuid)
           RETURNING id`,
         [request.params.messageId, request.params.id, departmentId, userId, request.activeDepartmentRole === "site_admin"],
       );

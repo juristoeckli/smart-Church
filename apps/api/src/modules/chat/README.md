@@ -8,8 +8,14 @@ The API checks active group membership on every conversation access and message 
 
 Deleting a linked church group deletes its associated chat conversation, messages, and related records through a Chat-owned database trigger. Group records managed by an external sync source are not offered for linking.
 
+## Event chats
+
+Managers can activate or deactivate a chat from the details of a locally managed event. Chat grants access to active accounts linked to a current roster assignment with a pending or accepted response. A manager's role grants control over the room's availability. Reading or sending messages also requires an eligible assignment.
+
+Reassignment, decline, cancellation, and deactivation revoke access. Reactivating a room restores its history for eligible staff. Deleting the event removes its chat and messages. The current workflow is manual.
+
 ## Replication and limits
 
-Chat snapshot schema version 10 includes group-to-conversation links along with conversations, participants, messages, and receipts. The group records and their IDs are owned by the core group data; linked Chat snapshots assume those same group IDs exist on the standby server. Schema versions 9 and earlier are not accepted as current Chat snapshots and require both servers to initialize the new schema before replication is ready.
+Chat snapshot schema version 11 includes event and group links alongside the conversations, participants, messages, and receipts. Core data provides the event and group IDs on standby. Both servers must initialize schema 11 for current replication. An incoming standby snapshot must include Chat if the target has event rooms.
 
 A department group manager who is not an active member cannot open or create the group's chat. This keeps the manager role from implicitly granting access to message history or participant lists; a manager must also be an active group member to use the linked conversation. Only local groups are supported. Chat participant synchronization occurs when someone loads the conversation list or opens that group chat, rather than in a background job. Access checks still use live membership, so a removed member is denied immediately, but participant display data can remain stale until the next synchronization request.

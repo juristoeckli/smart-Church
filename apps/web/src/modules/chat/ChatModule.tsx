@@ -13,6 +13,8 @@ type Conversation = {
   id: string;
   kind: "direct" | "group";
   groupId?: string | null;
+  eventId?: string | null;
+  eventDate?: string | null;
   name: string | null;
   createdBy: string;
   titleSuffix: string | null;
@@ -59,26 +61,33 @@ function getPresenceSessionId() {
 
 function conversationTitle(conversation: Conversation, currentUserId: string, t: (value: string) => string) {
   const others = conversation.participants.filter((person) => person.id !== currentUserId).map((person) => person.displayName);
-  if (conversation.kind === "group") return (conversation.name ?? others.join(", ")) || t("Group chat");
+  if (conversation.kind === "group") {
+    const title = (conversation.name ?? others.join(", ")) || t("Group chat");
+    return conversation.eventDate ? `${title} · ${formatUserDate(conversation.eventDate)}` : title;
+  }
   const suffix = conversation.titleSuffix?.trim();
   return `${others[0] ?? t("Direct message")}${suffix ? ` · ${suffix}` : ""}`;
 }
 
-export function ChatModule({ department, departmentId, csrfToken, language, systemNotificationsEnabled = false, realtime, requestedChatConversationId, onChatConversationOpened, onActiveChatChange, refreshCsrfToken }: ModuleContext) {
+export function ChatModule(context: ModuleContext) {
+  return <ChatWorkspace key={context.departmentId} {...context} />;
+}
+
+function ChatWorkspace({ department, departmentId, csrfToken, language, systemNotificationsEnabled = false, realtime, requestedChatConversationId, onChatConversationOpened, onActiveChatChange, onNavigateEntity, refreshCsrfToken }: ModuleContext) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [churchGroups, setChurchGroups] = useState<ChurchGroupChatOption[]>([]);
   const [currentUserId, setCurrentUserId] = useState("");
   const [canModerate, setCanModerate] = useState(false);
   const [activeId, setActiveId] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const [messageThread, setMessageThread] = useState<{ id: string; messages: ChatMessage[] }>();
+  const [typingThread, setTypingThread] = useState<{ id: string; names: string[] }>();
   const [loading, setLoading] = useState(true);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const [error, setError] = useState("");
-  const [draft, setDraft] = useState("");
+  const [draftThread, setDraftThread] = useState<{ id: string; text: string }>();
   const [composing, setComposing] = useState(false);
   const [groupChatPicker, setGroupChatPicker] = useState(false);
   const [selectedChurchGroupId, setSelectedChurchGroupId] = useState("");
@@ -92,13 +101,18 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [savingConversation, setSavingConversation] = useState(false);
   const legacySuffixSyncs = useRef(new Set<string>());
+  const overviewRequest = useRef(0);
   const [presenceSessionId] = useState(getPresenceSessionId);
   const t = useCallback((value: string) => translateChatUi(value, language), [language]);
 
   const activeConversation = useMemo(() => conversations.find((conversation) => conversation.id === activeId) ?? null, [conversations, activeId]);
+  const messages = messageThread?.id === activeId ? messageThread.messages : [];
+  const typingUsers = typingThread?.id === activeId ? typingThread.names : [];
+  const draft = draftThread?.id === activeId ? draftThread.text : "";
   const isTyping = composerFocused && draft.trim().length > 0;
 
   const loadOverview = useCallback(async (quiet = false) => {
+    const request = ++overviewRequest.current;
     try {
       const [conversationResponse, contactsResponse, groupResponse] = await Promise.all([
         fetch("/api/modules/chat/conversations", { headers: { "x-department-id": departmentId } }),
@@ -110,6 +124,7 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
         contactsResponse.json() as Promise<{ contacts: Contact[] } | { error?: string }>,
         groupResponse.json() as Promise<{ groups: ChurchGroupChatOption[] } | { error?: string }>,
       ]);
+      if (request !== overviewRequest.current) return;
       if (!conversationResponse.ok || !("conversations" in conversationResult)) throw new Error("error" in conversationResult ? conversationResult.error ?? "Could not load conversations." : "Could not load conversations.");
       if (!contactsResponse.ok || !("contacts" in contactsResult)) throw new Error("error" in contactsResult ? contactsResult.error ?? "Could not load location members." : "Could not load location members.");
       if (!groupResponse.ok || !("groups" in groupResult)) throw new Error("error" in groupResult ? groupResult.error ?? "Could not load group chats." : "Could not load group chats.");
@@ -124,8 +139,8 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
       setActiveId((current) => current || conversationResult.conversations[0]?.id || "");
       setError("");
     } catch (reason) {
-      if (!quiet) setError(t(reason instanceof Error ? reason.message : "Could not load chat."));
-    } finally { setLoading(false); }
+      if (!quiet && request === overviewRequest.current) setError(t(reason instanceof Error ? reason.message : "Could not load chat."));
+    } finally { if (request === overviewRequest.current) setLoading(false); }
   }, [departmentId, t]);
 
   useEffect(() => {
@@ -186,6 +201,8 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
     if (!requestedChatConversationId) return;
     setActiveId(requestedChatConversationId);
     setComposing(false);
+    setGroupChatPicker(false);
+    setManagingConversation(false);
     onChatConversationOpened?.(requestedChatConversationId);
   }, [requestedChatConversationId, onChatConversationOpened]);
 
@@ -197,21 +214,35 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
   }, [conversationDetailsOpen]);
 
   useEffect(() => {
-    if (!activeId) { setMessages([]); return; }
+    if (!activeId) { setMessageThread(undefined); return; }
     let cancelled = false;
+    let latestRequest = 0;
     async function loadMessages(quiet: boolean) {
+      const request = ++latestRequest;
       if (!quiet) setMessagesLoading(true);
       try {
         const response = await fetch(`/api/modules/chat/conversations/${encodeURIComponent(activeId)}/messages`, { headers: { "x-department-id": departmentId } });
+        if (cancelled || request !== latestRequest) return;
+        if (response.status === 404) {
+          ++overviewRequest.current;
+          setConversations((current) => current.filter((conversation) => conversation.id !== activeId));
+          setMessageThread((current) => current?.id === activeId ? undefined : current);
+          setDraftThread((current) => current?.id === activeId ? undefined : current);
+          setActiveId((current) => current === activeId ? "" : current);
+          setManagingConversation(false);
+          setConversationDetailsOpen(false);
+          void loadOverview(true);
+          return;
+        }
         const result = await response.json() as { messages: ChatMessage[] } | { error?: string };
         if (!response.ok || !("messages" in result)) throw new Error("error" in result ? result.error ?? "Could not load messages." : "Could not load messages.");
-        if (!cancelled) {
-          setMessages(result.messages);
+        if (!cancelled && request === latestRequest) {
+          setMessageThread({ id: activeId, messages: result.messages });
           setConversations((current) => current.map((conversation) => conversation.id === activeId ? { ...conversation, unreadCount: 0 } : conversation));
         }
       } catch (reason) {
-        if (!quiet && !cancelled) setError(t(reason instanceof Error ? reason.message : "Could not load messages."));
-      } finally { if (!cancelled) setMessagesLoading(false); }
+        if (!quiet && !cancelled && request === latestRequest) setError(t(reason instanceof Error ? reason.message : "Could not load messages."));
+      } finally { if (!cancelled && request === latestRequest) setMessagesLoading(false); }
     }
     void loadMessages(false);
     const refreshVisibleChat = () => {
@@ -228,19 +259,18 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
       document.removeEventListener("visibilitychange", refreshVisibleChat);
       window.removeEventListener("focus", refreshVisibleChat);
     };
-  }, [activeId, departmentId, realtime, t]);
+  }, [activeId, departmentId, loadOverview, realtime, t]);
 
   useEffect(() => {
-    if (!activeId) { setTypingUsers([]); return; }
+    if (!activeId) { setTypingThread(undefined); return; }
     let cancelled = false;
     async function loadTyping() {
       try {
         const response = await fetch(`/api/modules/chat/conversations/${encodeURIComponent(activeId)}/typing`, { headers: { "x-department-id": departmentId } });
         const result = await response.json() as { typingUsers: string[] } | { error?: string };
-        if (response.ok && "typingUsers" in result && !cancelled) setTypingUsers(result.typingUsers);
+        if (response.ok && "typingUsers" in result && !cancelled) setTypingThread({ id: activeId, names: result.typingUsers });
       } catch { /* Typing indicators are best effort; messages remain available. */ }
     }
-    setTypingUsers([]);
     void loadTyping();
     const unsubscribeTyping = realtime?.subscribe("module:chat:typing", () => { void loadTyping(); });
     const unsubscribeConnected = realtime?.subscribe("realtime:connected", () => { void loadTyping(); });
@@ -288,10 +318,10 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
     setSending(true); setError("");
     try {
       await mutate(`/api/modules/chat/conversations/${encodeURIComponent(activeConversation.id)}/messages`, "POST", { body });
-      setDraft("");
+      setDraftThread((current) => current?.id === activeConversation.id && current.text === draft ? undefined : current);
       const response = await fetch(`/api/modules/chat/conversations/${encodeURIComponent(activeConversation.id)}/messages`, { headers: { "x-department-id": departmentId } });
       const result = await response.json() as { messages: ChatMessage[] };
-      if (response.ok) setMessages(result.messages);
+      if (response.ok) setMessageThread((current) => current?.id === activeConversation.id ? { id: activeConversation.id, messages: result.messages } : current);
       await loadOverview(true);
     } catch (reason) { setError(t(reason instanceof Error ? reason.message : "Could not send the message.")); }
     finally { setSending(false); }
@@ -302,7 +332,8 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
     setError("");
     try {
       await mutate(`/api/modules/chat/conversations/${encodeURIComponent(activeConversation.id)}/messages/${encodeURIComponent(message.id)}`, "DELETE");
-      setMessages((current) => current.filter((item) => item.id !== message.id));
+      setMessageThread((current) => current?.id === activeConversation.id
+        ? { ...current, messages: current.messages.filter((item) => item.id !== message.id) } : current);
     } catch (reason) { setError(t(reason instanceof Error ? reason.message : "Could not delete the message.")); }
   }
 
@@ -331,6 +362,7 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
 
   async function deleteConversation(conversation: Conversation) {
     const title = conversationTitle(conversation, currentUserId, t);
+    if (conversation.groupId || conversation.eventId) return;
     if (!window.confirm(t(`Delete “${title}” and all its messages for everyone in this chat?`))) return;
     setError("");
     try {
@@ -339,7 +371,7 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
       setConversations(remaining);
       if (activeId === conversation.id) {
         setActiveId(remaining[0]?.id ?? "");
-        setMessages([]);
+        setMessageThread(undefined);
         setManagingConversation(false);
       }
     } catch (reason) { setError(t(reason instanceof Error ? reason.message : "Could not delete the chat.")); }
@@ -415,7 +447,7 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
 
   const filteredContacts = contacts.filter((contact) => contact.displayName.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const activeRole = activeConversation?.participants.find((person) => person.id === currentUserId)?.role;
-  const canManageActiveGroup = activeConversation?.kind === "group" && (activeRole === "owner" || activeRole === "admin");
+  const canManageActiveGroup = activeConversation?.kind === "group" && !activeConversation.eventId && (activeRole === "owner" || activeRole === "admin");
   const isGroupCreator = activeConversation?.kind === "group" && activeConversation.createdBy === currentUserId;
 
   return <>
@@ -439,7 +471,7 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
                 <span className="chat-conversation-copy"><span className="chat-conversation-title">{presenceDot(groupPresence, t)}{title}</span><span className="chat-conversation-preview">{conversation.lastMessage ?? (conversation.kind === "group" ? t("{count} participants").replace("{count}", String(conversation.participants.length)) : t("Start a conversation"))}</span></span>
                 {conversation.unreadCount > 0 && <span className="chat-unread-count" aria-label={t(conversation.unreadCount === 1 ? "{count} unread message" : "{count} unread messages").replace("{count}", String(conversation.unreadCount))}>{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</span>}
               </button>
-              {!conversation.groupId && <button className="chat-conversation-delete" type="button" aria-label={t("Delete chat with {title}").replace("{title}", title)} title={t("Delete chat for everyone")} onClick={() => void deleteConversation(conversation)}><Trash2 size={14} /></button>}
+              {!conversation.groupId && !conversation.eventId && <button className="chat-conversation-delete" type="button" aria-label={t("Delete chat with {title}").replace("{title}", title)} title={t("Delete chat for everyone")} onClick={() => void deleteConversation(conversation)}><Trash2 size={14} /></button>}
             </div>;
           })}
         </div>}
@@ -467,6 +499,10 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
             <span className="chat-avatar">{conversationTitle(activeConversation, currentUserId, t).split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</span>
             <div className="chat-thread-title"><h2>{conversationTitle(activeConversation, currentUserId, t)}</h2><p>{activeConversation.kind === "group" ? `${t("{count} participants").replace("{count}", String(activeConversation.participants.length))} · ${t("Group chat")}` : (() => { const other = activeConversation.participants.find((person) => person.id !== currentUserId); const status = other ? presenceStatus(other) : "offline"; return status === "offline" ? t("Direct message") : status === "away" ? t("Away") : t("Online"); })()}</p></div>
             <button className="chat-close-button" type="button" onClick={() => setConversationDetailsOpen(true)} aria-label={t("Conversation details")} title={t("Conversation details")}><Info size={15} /></button>
+            {activeConversation.eventId && onNavigateEntity && <button className="button button-secondary" type="button"
+              onClick={() => { if (activeConversation.eventId) onNavigateEntity("event", activeConversation.eventId); }}>
+              {t("Open event")}
+            </button>}
             {(activeConversation.kind === "direct" || (canManageActiveGroup && !activeConversation.groupId)) && <button className="chat-close-button" type="button" onClick={() => managingConversation ? setManagingConversation(false) : beginManagingConversation(activeConversation)} aria-label={t(managingConversation ? "Close chat settings" : "Edit chat settings")} title={t(managingConversation ? "Close chat settings" : "Edit chat settings")}><Pencil size={15} /></button>}
           </div>
           {managingConversation ? <section className="chat-management-panel">
@@ -518,7 +554,7 @@ export function ChatModule({ department, departmentId, csrfToken, language, syst
           </div>
           <form className="chat-compose" onSubmit={send}>
             <label className="chat-compose-label" htmlFor="chat-message">{t("Message")}</label>
-            <textarea id="chat-message" value={draft} onFocus={() => setComposerFocused(true)} onBlur={() => setComposerFocused(false)} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.altKey && !event.nativeEvent.isComposing) { event.preventDefault(); void sendMessage(); } }} maxLength={2000} rows={2} placeholder={t("Write a message… (Enter to send, Alt+Enter for a new line)")} aria-describedby="chat-character-count" />
+            <textarea id="chat-message" value={draft} onFocus={() => setComposerFocused(true)} onBlur={() => setComposerFocused(false)} onChange={(event) => setDraftThread({ id: activeId, text: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter" && !event.altKey && !event.nativeEvent.isComposing) { event.preventDefault(); void sendMessage(); } }} maxLength={2000} rows={2} placeholder={t("Write a message… (Enter to send, Alt+Enter for a new line)")} aria-describedby="chat-character-count" />
             <div className="chat-compose-footer"><span id="chat-character-count">{draft.length}/2000</span><button className="button button-primary" type="submit" disabled={sending || !draft.trim()}><Send size={14} />{sending ? t("Sending…") : t("Send")}</button></div>
           </form>
           </>}

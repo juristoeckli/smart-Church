@@ -561,7 +561,15 @@ app.addHook("onResponse", async (request, reply) => {
   if (pathname.startsWith("/api/auth/") || pathname === "/api/health") return;
   const departmentHeader = request.headers["x-department-id"];
   const selectedDepartmentId = typeof departmentHeader === "string" ? departmentHeader : departmentId;
-  realtime.publish(realtimeTopicForPath(pathname), selectedDepartmentId, { path: pathname, method: request.method.toUpperCase() });
+  const topic = realtimeTopicForPath(pathname);
+  if (pathname.startsWith("/api/modules/chat/")) {
+    realtime.publish(topic, selectedDepartmentId);
+    return;
+  }
+  realtime.publish(topic, selectedDepartmentId, { path: pathname, method: request.method.toUpperCase() });
+  if (pathname === "/api/events" || pathname.startsWith("/api/events/")) {
+    realtime.publish("module:chat:changed", selectedDepartmentId);
+  }
 });
 
 app.addHook("onClose", async () => { realtime.close(); });
