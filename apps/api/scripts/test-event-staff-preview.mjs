@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
+
+const now = 1_790_000_000_000;
+const fingerprint = JSON.stringify({ events: ["one", "two"], recipients: ["first"] });
+const token = createStaffPreviewToken(fingerprint, now);
+assert.equal(matchesStaffPreviewToken(token, fingerprint, now), true);
+assert.equal(matchesStaffPreviewToken(token, fingerprint + " changed", now), false);
+assert.equal(matchesStaffPreviewToken(token, fingerprint, now + 600_001), false);
+assert.equal(matchesStaffPreviewToken(token, fingerprint, now - 1), false);
+assert.notEqual(staffPreviewReceipt(token), token);
+
+const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const last = alphabet.indexOf(token.at(-1));
+const alternate = token.slice(0,-1) + alphabet[last + 1];
+assert.deepEqual(Buffer.from(alternate.split(".").at(-1), "base64url"), Buffer.from(token.split(".").at(-1), "base64url"));
+assert.equal(matchesStaffPreviewToken(alternate, fingerprint, now), false);
+
+const id = "7b6d2ab0-aab0-4bd2-83ae-16859991caaa";
+assert.deepEqual(normalizeStaffEmailScope({ eventIds: [id.toUpperCase()], includeAgendaLinks: true }), { eventIds: [id], includeAgendaLinks: true });
+assert.equal(normalizeStaffEmailScope({ eventIds: [id, id.toUpperCase()], includeAgendaLinks: true }), null);
+assert.equal(normalizeStaffEmailScope({ eventIds: [id], includeAgendaLinks: "true" }), null);
+
+console.log("Staff email previews reject stale, altered, and alternate-encoding confirmations.");

@@ -1,29 +1,76 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
 
-type Preview = { emailEligibleCount: number; emailConfigured: boolean; sampleEmail: { subject: string; text: string } };
+type Preview = {
+  emailEligibleCount: number;
+  emailConfigured: boolean;
+  sampleEmail: { subject: string; text: string };
+  previewToken: string;
+  agendaLinkCount?: number;
+};
 
-export function ServiceStaffEmail({ event, contacts, departmentId, csrfToken }: {
-  event: ServiceEvent; contacts: Contact[]; departmentId: string; csrfToken: string;
+function assignedStaffIds(events: ServiceEvent[]) {
+  return new Set(events.flatMap((event) => (event.positions ?? []).flatMap((role) =>
+    role.contactId && role.responseStatus !== "declined" ? [role.contactId] : [])));
+}
+
+function eventLabel(event: ServiceEvent) {
+  return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
+}
+
+export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken }: {
+  event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string;
 }) {
-  const assigned = new Set((event.positions ?? []).flatMap(role => role.contactId && role.responseStatus !== "declined" ? [role.contactId] : []));
-  const recipients = contacts.filter(person => assigned.has(person.id) && !person.archivedAt);
+  const [selectedEventIds, setSelectedEventIds] = useState<string[]>([event.id]);
   const [selected, setSelected] = useState<string[]>([]);
+  const [includeAgendaLinks, setIncludeAgendaLinks] = useState(false);
   const [title, setTitle] = useState(() => event.title.slice(0, 120));
   const [body, setBody] = useState("");
-  const [preview, setPreview] = useState<Preview>();
+  const [preview, setPreview] = useState<(Preview & { requestKey: string })>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
-  const personIds = recipients.filter(person => selected.includes(person.id)).map(person => person.id);
-  const recipientKey = personIds.join(",");
-  const [previewRecipientKey, setPreviewRecipientKey] = useState("");
-  const confirmedPreview = previewRecipientKey === recipientKey ? preview : undefined;
+  const activeEvents = useMemo(() => events.filter((candidate) => !candidate.cancelledAt)
+    .sort((left, right) => left.eventDate.localeCompare(right.eventDate) || left.startTime.localeCompare(right.startTime)), [events]);
+  const availableEvents = activeEvents.some((candidate) => candidate.id === event.id)
+    ? activeEvents : [event, ...activeEvents];
+  const selectedEvents = selectedEventIds.flatMap((id) => {
+    const selectedEvent = availableEvents.find((candidate) => candidate.id === id);
+    return selectedEvent ? [selectedEvent] : [];
+  });
+  const assigned = assignedStaffIds(selectedEvents);
+  const recipients = contacts.filter((person) => assigned.has(person.id) && !person.archivedAt);
+  const assignedAnywhere = assignedStaffIds(availableEvents);
+  const canCompose = contacts.some((person) => assignedAnywhere.has(person.id) && !person.archivedAt);
+  const personIds = recipients.filter((person) => selected.includes(person.id)).map((person) => person.id);
+  const requestKey = JSON.stringify({
+    personIds,
+    eventIds: selectedEventIds,
+    eventData: selectedEvents.map((selectedEvent) => [selectedEvent.id, selectedEvent.title, selectedEvent.eventDate, selectedEvent.startTime,
+      (selectedEvent.positions ?? []).map((role) => [role.contactId, role.responseStatus])]),
+    includeAgendaLinks,
+    title: title.trim(),
+    body: body.trim(),
+  });
+  const confirmedPreview = preview?.requestKey === requestKey ? preview : undefined;
+
+  function changeEvents(next: string[]) {
+    const bounded = [...new Set([event.id, ...next])].slice(0, 10);
+    setSelectedEventIds(bounded);
+    const nextEvents = bounded.flatMap((id) => {
+      const candidate = availableEvents.find((item) => item.id === id);
+      return candidate ? [candidate] : [];
+    });
+    const nextAssigned = assignedStaffIds(nextEvents);
+    const eligible = new Set(contacts.filter((person) => nextAssigned.has(person.id) && !person.archivedAt).map((person) => person.id));
+    setSelected((current) => current.filter((id) => eligible.has(id)));
+    setPreview(undefined);
+  }
 
   async function submit(send: boolean) {
     if (busy || !personIds.length || !title.trim() || !body.trim() ||
-      (send && (!confirmedPreview?.emailConfigured || !confirmedPreview.emailEligibleCount))) return;
+      (send && (!confirmedPreview?.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken))) return;
     setBusy(true);
     setError("");
     setStatus("");
@@ -31,7 +78,14 @@ export function ServiceStaffEmail({ event, contacts, departmentId, csrfToken }: 
       const response = await fetch("/api/modules/notifications/announcements" + (send ? "" : "/preview"), {
         method: "POST",
         headers: { "content-type": "application/json", "x-csrf-token": csrfToken, "x-department-id": departmentId },
-        body: JSON.stringify({ title: title.trim(), body: body.trim(), audience: "people", groupIds: [], personIds }),
+        body: JSON.stringify({
+          title: title.trim(), body: body.trim(), audience: "people", groupIds: [], personIds,
+          eventStaff: {
+            eventIds: selectedEventIds,
+            includeAgendaLinks,
+            ...(send && confirmedPreview ? { previewToken: confirmedPreview.previewToken } : {}),
+          },
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not prepare staff email.");
@@ -41,38 +95,53 @@ export function ServiceStaffEmail({ event, contacts, departmentId, csrfToken }: 
         setBody("");
         setStatus("Emails queued: " + result.emailQueuedCount + ".");
       } else {
-        setPreview(result as Preview);
-        setPreviewRecipientKey(recipientKey);
+        setPreview({ ...(result as Preview), requestKey });
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not prepare staff email.");
     } finally { setBusy(false); }
   }
 
-  if (!recipients.length) return null;
-  return <details className="event-details-section">
+  if (!canCompose) return null;
+  return <details className="event-details-section event-staff-email">
     <summary>Email assigned staff</summary>
-    <form onSubmit={event => { event.preventDefault(); void submit(false); }}>
+    <form onSubmit={(submitEvent) => { submitEvent.preventDefault(); void submit(false); }}>
       <fieldset disabled={busy}>
-        <legend>Recipients</legend>
-        {recipients.map(person => <label key={person.id}>
-          <input type="checkbox" checked={selected.includes(person.id)} onChange={event => {
-            const checked = event.target.checked;
-            setSelected(current => checked ? [...current, person.id] : current.filter(id => id !== person.id));
+        <legend>Events and recipients</legend>
+        <div className="event-staff-email-events">
+          {availableEvents.filter((candidate) => candidate.id === event.id || selectedEventIds.includes(candidate.id)).map((candidate) => <label key={candidate.id}>
+            <input type="checkbox" checked={selectedEventIds.includes(candidate.id)} disabled={candidate.id === event.id}
+              onChange={(change) => changeEvents(change.target.checked ? [...selectedEventIds, candidate.id] : selectedEventIds.filter((id) => id !== candidate.id))} />
+            {eventLabel(candidate)}{candidate.id === event.id ? " · Opened event" : ""}
+          </label>)}
+          {availableEvents.filter((candidate) => candidate.id !== event.id && !selectedEventIds.includes(candidate.id)).length > 0 && <details>
+            <summary>Add another event</summary>
+            <div>{availableEvents.filter((candidate) => candidate.id !== event.id && !selectedEventIds.includes(candidate.id)).map((candidate) => <label key={candidate.id}>
+              <input type="checkbox" disabled={selectedEventIds.length >= 10} onChange={() => changeEvents([...selectedEventIds, candidate.id])} />{eventLabel(candidate)}
+            </label>)}</div>
+          </details>}
+        </div>
+        <small>{selectedEventIds.length} of 10 events selected. Recipients are assigned, non-declined staff on these events.</small>
+        <div className="event-staff-email-recipients">{recipients.map((person) => <label key={person.id}>
+          <input type="checkbox" checked={selected.includes(person.id)} onChange={(change) => {
+            const checked = change.target.checked;
+            setSelected((current) => checked ? [...current, person.id] : current.filter((id) => id !== person.id));
             setPreview(undefined);
-          }} /> {person.firstName} {person.lastName}
-        </label>)}
-        <label>Subject<input required maxLength={120} value={title} onChange={event => { setTitle(event.target.value); setPreview(undefined); }} /></label>
-        <label>Message<textarea required maxLength={2000} value={body} onChange={event => { setBody(event.target.value); setPreview(undefined); }} /></label>
+          }} />{person.firstName} {person.lastName}
+        </label>)}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
+        <label>Subject<input required maxLength={120} value={title} onChange={(change) => { setTitle(change.target.value); setPreview(undefined); }} /></label>
+        <label>Message<textarea required maxLength={2000} value={body} onChange={(change) => { setBody(change.target.value); setPreview(undefined); }} /></label>
+        <label><input type="checkbox" checked={includeAgendaLinks} onChange={(change) => { setIncludeAgendaLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in run-sheet links</label>
       </fieldset>
       <button className="button button-secondary" type="submit" disabled={busy || !personIds.length || !title.trim() || !body.trim()}>Preview email</button>
       {confirmedPreview && <section aria-label="Email preview">
         <p>{confirmedPreview.emailConfigured
           ? confirmedPreview.emailEligibleCount + " of " + personIds.length + " selected staff can receive email."
           : "Email delivery is unavailable for this location."}</p>
+        {includeAgendaLinks && <p>{confirmedPreview.agendaLinkCount ?? 0} run-sheet links per recipient at most. Each recipient gets links for their own assignments. Signing in is required.</p>}
         <strong>{confirmedPreview.sampleEmail.subject}</strong>
         <p style={{ whiteSpace: "pre-wrap" }}>{confirmedPreview.sampleEmail.text}</p>
-        <button className="button button-primary" type="button" disabled={busy || !confirmedPreview.emailConfigured || !confirmedPreview.emailEligibleCount}
+        <button className="button button-primary" type="button" disabled={busy || !confirmedPreview.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken}
           onClick={() => void submit(true)}>Queue email</button>
       </section>}
     </form>

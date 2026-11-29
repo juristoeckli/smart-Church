@@ -19,4 +19,27 @@ assert.doesNotMatch(withoutLink.text, /Open Smart Church:/);
 assert.match(renderNotificationEmail("Rappel", "Demain", undefined, "fr").html, /Cette notification a été envoyée par Smart Church/);
 assert.match(renderNotificationEmail("Promemoria", "Domani", undefined, "it").text, /Questa notifica è stata inviata da Smart Church/);
 
+const hash = "#services-events/00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002";
+const plan = "https://church.example/" + hash;
+const actions = [
+  { label: "<Run sheet>\n&A", url: plan },
+  { label: "External host", url: "https://other.example/" + hash },
+  { label: "Different protocol", url: "http://church.example/" + hash },
+  { label: "Wrong path", url: "https://church.example/wiki" + hash },
+  { label: "Query", url: "https://church.example/?x=y" + hash },
+  { label: "Credentials", url: "https://user:password@church.example/" + hash },
+  { label: "Wrong hash", url: "https://church.example/#services-events/1/2" },
+  { label: "Injected URL", url: "javascript:alert(1)" },
+];
+const withActions = renderNotificationEmail("Service", "Omitted body", "https://church.example/settings", "en", {
+  subjectTemplate: null,
+  bodyTemplate: "A custom body with no body placeholder",
+}, actions);
+assert.ok(withActions.text.includes("<Run sheet> &A: " + plan));
+assert.ok(withActions.html.includes('href="' + plan + '"'));
+assert.ok(withActions.html.includes("&lt;Run sheet&gt; &amp;A"));
+assert.doesNotMatch(withActions.html + withActions.text, /Omitted body|External host|Different protocol|Wrong path|Query|Credentials|Wrong hash|Injected URL|javascript:/);
+assert.deepEqual(renderNotificationEmail("Service", "Body", undefined, "en", undefined, actions), renderNotificationEmail("Service", "Body"));
+assert.deepEqual(renderNotificationEmail("Service", "Body", "https://church.example", "en", undefined, []), renderNotificationEmail("Service", "Body", "https://church.example"));
+
 console.log("Notification email template tests passed: escaped content and safe optional application link.");
