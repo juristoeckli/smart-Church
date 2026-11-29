@@ -19,6 +19,12 @@ const activeContact = `
   JOIN contacts person ON person.department_id=membership.department_id AND person.id=membership.contact_id AND person.archived_at IS NULL
   JOIN app_users account ON account.id=membership.user_id AND account.is_enabled AND NOT account.must_change_password AND NOT account.is_service_user`;
 
+export const activeDutyCalendarSubscriptionsSnapshotQuery = `
+  SELECT subscription.department_id,subscription.user_id,subscription.contact_id,subscription.token_hash
+  FROM personal_duty_calendar_subscriptions subscription
+  JOIN (${activeContact}) eligible USING (department_id,user_id,contact_id)
+  WHERE subscription.department_id=$1 ORDER BY subscription.user_id`;
+
 type DutyEvent = {
   id: string | null;
   title: string;
