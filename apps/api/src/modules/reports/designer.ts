@@ -331,7 +331,7 @@ export function registerReportDesigner(app: FastifyInstance, context: ModuleServ
         designerRecordedEventFactFieldsSql, [departmentId, viewerId ?? null],
       )
       : { rows: [] };
-    const definitions = datasetDefinitions.map((item) => {
+    const definitions = datasetDefinitions.map((item): DataSet => {
       if (item.key === "eventFacts") {
         const fields: Field[] = eventFactFields.rows.map(({ key, label, type, fractional }) => ({
           key, label, type, ...(type === "number" ? { fractional, recordedMeasure: true } : {}),
