@@ -3,6 +3,10 @@ import { browserDefaultLanguage } from "./i18n";
 
 const english = {
   registrationReceipt: "Registration receipt",
+  emailReceiptOptIn: "Email me a copy of my registration receipt.",
+  emailReceiptSent: "Your receipt was sent by email.",
+  emailReceiptPending: "Your registration was saved. Email delivery is still in progress. You can also save the private link below.",
+  emailReceiptUnavailable: "Your registration was saved. The email could not be sent. Save the private receipt link below.",
   receiptEventCancelled: "This event has been cancelled.",
   receiptUnavailable: "This registration receipt is unavailable.",
   refreshReceipt: "Refresh status",
@@ -76,6 +80,10 @@ const dictionaries: Record<UserLanguage, Record<PublicTranslationKey, string>> =
   en: english,
   de: {
     registrationReceipt: "Anmeldebeleg",
+    emailReceiptOptIn: "Schickt mir eine Kopie meines Anmeldebelegs per E-Mail.",
+    emailReceiptSent: "Dein Anmeldebeleg wurde per E-Mail gesendet.",
+    emailReceiptPending: "Deine Anmeldung wurde gespeichert. Der E-Mail-Versand läuft noch. Du kannst den privaten Link unten speichern.",
+    emailReceiptUnavailable: "Deine Anmeldung wurde gespeichert. Die E-Mail konnte nicht gesendet werden. Speichere den privaten Link unten.",
     receiptEventCancelled: "Diese Veranstaltung wurde abgesagt.",
     receiptUnavailable: "Dieser Anmeldebeleg ist nicht verfügbar.",
     refreshReceipt: "Status aktualisieren",
@@ -118,6 +126,10 @@ const dictionaries: Record<UserLanguage, Record<PublicTranslationKey, string>> =
   },
   fr: {
     registrationReceipt: "Reçu d’inscription",
+    emailReceiptOptIn: "Envoyez-moi une copie de mon reçu d’inscription par e-mail.",
+    emailReceiptSent: "Votre reçu a été envoyé par e-mail.",
+    emailReceiptPending: "Votre inscription a été enregistrée. L’envoi de l’e-mail est en cours. Vous pouvez aussi enregistrer le lien privé ci-dessous.",
+    emailReceiptUnavailable: "Votre inscription a été enregistrée. L’e-mail n’a pas pu être envoyé. Enregistrez le lien privé ci-dessous.",
     receiptEventCancelled: "Cet événement a été annulé.",
     receiptUnavailable: "Ce reçu d’inscription est indisponible.",
     refreshReceipt: "Actualiser le statut",
@@ -160,6 +172,10 @@ const dictionaries: Record<UserLanguage, Record<PublicTranslationKey, string>> =
   },
   it: {
     registrationReceipt: "Ricevuta di iscrizione",
+    emailReceiptOptIn: "Inviatemi una copia della mia ricevuta di iscrizione via e-mail.",
+    emailReceiptSent: "La ricevuta è stata inviata via e-mail.",
+    emailReceiptPending: "La tua iscrizione è stata salvata. L’invio dell’e-mail è in corso. Puoi anche salvare il link privato qui sotto.",
+    emailReceiptUnavailable: "La tua iscrizione è stata salvata. Non è stato possibile inviare l’e-mail. Salva il link privato qui sotto.",
     receiptEventCancelled: "Questo evento è stato annullato.",
     receiptUnavailable: "Questa ricevuta di iscrizione non è disponibile.",
     refreshReceipt: "Aggiorna stato",

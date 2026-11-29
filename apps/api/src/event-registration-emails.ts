@@ -1,5 +1,38 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { Pool, PoolClient } from "pg";
 import type { EmailConnector, ModuleServerContext } from "./modules/module-sdk.js";
+
+export async function sendPublicRegistrationReceipt(email: EmailConnector, receipt: {
+  departmentId: string;
+  recipientEmail: string;
+  title: string;
+  date: string;
+  status: "registered" | "waitlisted";
+  origin: string | null;
+  registrationToken: string;
+  receiptTokens: string[];
+}): Promise<"sent" | "unavailable" | "pending"> {
+  const { origin } = receipt;
+  if (!origin) return "unavailable";
+  const timer = new AbortController();
+  try {
+    const links = receipt.receiptTokens.map((token) => new URL(
+      `/register/${encodeURIComponent(receipt.registrationToken)}#receipt=${token}`, origin,
+    ).href);
+    const status = receipt.status === "registered" ? "Registration confirmed" : "Added to the waitlist";
+    const delivery = email.send({
+      recipientEmail: receipt.recipientEmail,
+      subject: `${status} — ${receipt.title.replace(/[\r\n]+/g, " ")}`,
+      text: `${status} for “${receipt.title}” on ${receipt.date}.\n\nEach link opens the receipt for one place. Keep these links private.\n\n${links.join("\n\n")}`,
+    }, receipt.departmentId).then(() => "sent" as const);
+    return await Promise.race([delivery, delay(3000, "pending" as const, { signal: timer.signal })]);
+  } catch {
+    // A delivery failure must leave the saved registration and its browser receipt intact.
+    return "unavailable";
+  } finally {
+    timer.abort();
+  }
+}
 
 export async function queueEventCancellationEmails(client: PoolClient, departmentId: string, cancellationIds: string[]) {
   await client.query(

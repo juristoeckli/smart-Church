@@ -36,7 +36,7 @@ import { RealtimeHub, websocketRequestProtocol } from "./realtime.js";
 import { registerAccountSetupInvitations } from "./account-setup-invitations.js";
 import { canReadPrivateContactDetails, hasLocationPermission, readLocationGrant, registerLocationAccessPreview } from "./location-grants.js";
 import { followRuntimeLogFile, recentRuntimeLogs, recordRuntimeLog, registerRuntimeWorker, restartRuntimeWorker, runtimeWorkerDiagnostics, type RuntimeLogLevel } from "./runtime-diagnostics.js";
-import { queueEventCancellationEmails } from "./event-registration-emails.js";
+import { queueEventCancellationEmails, sendPublicRegistrationReceipt } from "./event-registration-emails.js";
 import { createEmailConnector } from "./modules/email-worker/service.js";
 import { allServerPermissions, hasServerPermission as userHasServerPermission, serverPermissionsForUser } from "./server-permissions.js";
 import { locationAccessWriteLock, lockLocationAccessAdministrator, readLocationAccessGrants, recordLocationAccessChanges, registerLocationAccessHistory } from "./location-access-audit.js";
@@ -3975,10 +3975,10 @@ app.get<{ Params: { token: string } }>("/api/public/event-registrations/:token",
 }, async (request, reply): Promise<PublicRegistrationEvent | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Event registration is temporarily unavailable." });
   const result = await pool.query<{
-    title: string; event_date: string; is_all_day: boolean; start_time: string; end_time: string | null; location: string;
+    title: string; department_id: string; event_date: string; is_all_day: boolean; start_time: string; end_time: string | null; location: string;
     description: string | null; registration_capacity: number | null; registered_count: number; waitlist_count: number; registration_open: boolean; registration_form_revision: string | null; registration_questions: SignupQuestion[];
   }>(
-    `SELECT title,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
+    `SELECT title,department_id,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
             CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
             location,description,registration_capacity,registration_form_revision,registration_questions,event_date>=CURRENT_DATE AS registration_open,
             (SELECT count(*)::int FROM event_registrations WHERE event_id=service_events.id AND status='registered') AS registered_count,
@@ -3996,13 +3996,14 @@ app.get<{ Params: { token: string } }>("/api/public/event-registrations/:token",
     ...(row.registration_capacity ? { capacity: row.registration_capacity } : {}),
     registeredCount: row.registered_count, waitlistCount: row.waitlist_count,
     registrationOpen: row.registration_open,
+    ...(configuredHttpsOrigin() && await emailConnector.isConfigured(row.department_id).catch(() => false) ? { receiptEmailAvailable: true } : {}),
     ...(row.registration_form_revision ? { formRevision: row.registration_form_revision, questions: row.registration_questions } : {}),
   };
 });
 
 type PublicRegistrationPerson = { firstName: string; lastName: string };
 type RegistrationSeatInput = PublicRegistrationPerson & { answers?: Record<string, string> };
-type PublicRegistrationBody = RegistrationSeatInput & { email: string; formRevision?: string; guests?: RegistrationSeatInput[]; waitlistEmail?: boolean };
+type PublicRegistrationBody = RegistrationSeatInput & { email: string; formRevision?: string; guests?: RegistrationSeatInput[]; waitlistEmail?: boolean; emailReceipt?: boolean };
 type PublicRegistrationReceipt = PublicRegistrationPerson & { cancellationToken: string };
 
 app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/public/event-registrations/:token", {
@@ -4012,6 +4013,7 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
       firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 }, email: { type: "string", minLength: 3, maxLength: 254, format: "email" },
       ...signupAnswerFields,
       waitlistEmail: { type: "boolean" },
+      emailReceipt: { type: "boolean" },
       guests: { type: "array", maxItems: 9, items: { type: "object", additionalProperties: false, required: ["firstName", "lastName"], properties: {
         firstName: { type: "string", minLength: 1, maxLength: 80 },
         lastName: { type: "string", minLength: 1, maxLength: 80 },
@@ -4019,7 +4021,7 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
       } } },
     } },
   },
-}, async (request, reply): Promise<{ status: "registered" | "waitlisted"; cancellationToken: string; attendees?: PublicRegistrationReceipt[] } | { error: string }> => {
+}, async (request, reply) => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Event registration is temporarily unavailable." });
   const email = request.body.email.trim().toLowerCase();
   const party = [request.body, ...(request.body.guests ?? [])].map(({ firstName, lastName, answers }) => ({
@@ -4027,11 +4029,13 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
   }));
   if (!party[0].firstName || !party[0].lastName || !email) return reply.code(400).send({ error: "Enter your name and email address." });
   if (party.some((person) => !person.firstName || !person.lastName)) return reply.code(400).send({ error: "Enter a first and last name for each attendee." });
+  const attendees: PublicRegistrationReceipt[] = [];
+  let registration: { status: "registered" | "waitlisted"; departmentId: string; title: string; date: string };
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const event = await client.query<{ id: string; department_id: string; registration_capacity: number | null; registration_form_revision: string | null; registration_questions: SignupQuestion[] }>(
-      "SELECT id,department_id,registration_capacity,registration_form_revision,registration_questions FROM service_events WHERE registration_token=$1 AND registration_enabled=true AND cancelled_at IS NULL AND event_date>=CURRENT_DATE FOR UPDATE", [request.params.token],
+    const event = await client.query<{ id: string; department_id: string; title: string; event_date: string; registration_capacity: number | null; registration_form_revision: string | null; registration_questions: SignupQuestion[] }>(
+      "SELECT id,department_id,title,event_date::text,registration_capacity,registration_form_revision,registration_questions FROM service_events WHERE registration_token=$1 AND registration_enabled=true AND cancelled_at IS NULL AND event_date>=CURRENT_DATE FOR UPDATE", [request.params.token],
     );
     if (!event.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Registration is closed for this event." }); }
     const { id: eventId, department_id: departmentId, registration_capacity: capacity } = event.rows[0];
@@ -4051,7 +4055,6 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
     const registered = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM event_registrations WHERE event_id=$1 AND status='registered'", [eventId]);
     const status = capacity !== null && registered.rows[0].count + party.length > capacity ? "waitlisted" : "registered";
     const partyId = party.length > 1 ? randomUUID() : null;
-    const attendees: PublicRegistrationReceipt[] = [];
     for (const [index, person] of registeredSeats.entries()) {
       const cancellationToken = randomBytes(32).toString("hex");
       await client.query(
@@ -4061,11 +4064,18 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
       attendees.push({ firstName: person.firstName, lastName: person.lastName, cancellationToken });
     }
     await client.query("COMMIT");
-    return reply.header("Cache-Control", "no-store").code(201).send({
-      status, cancellationToken: attendees[0].cancellationToken, ...(attendees.length > 1 ? { attendees } : {}),
-    });
+    registration = { status, departmentId, title: event.rows[0].title, date: event.rows[0].event_date };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
+
+  const receiptEmail = request.body.emailReceipt ? await sendPublicRegistrationReceipt(emailConnector, {
+    ...registration, recipientEmail: email, origin: configuredHttpsOrigin(), registrationToken: request.params.token,
+    receiptTokens: attendees.map((person) => person.cancellationToken),
+  }) : undefined;
+  return reply.header("Cache-Control", "no-store").code(201).send({
+    status: registration.status, cancellationToken: attendees[0].cancellationToken,
+    ...(attendees.length > 1 ? { attendees } : {}), ...(receiptEmail ? { receiptEmail } : {}),
+  });
 });
 
 

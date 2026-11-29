@@ -24,6 +24,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState<"registered" | "waitlisted" | null>(null);
+  const [receiptEmail, setReceiptEmail] = useState<"sent" | "unavailable" | "pending">();
   const [cancellationToken, setCancellationToken] = useState("");
   const [guests, setGuests] = useState<Array<{ key: number; firstName: string; lastName: string }>>([]);
   const [nextGuestKey, setNextGuestKey] = useState(1);
@@ -128,13 +129,14 @@ export function PublicEventRegistration({ token }: { token: string }) {
       const response = await fetch(`/api/public/event-registrations/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ firstName: String(values.get("firstName")).trim(), lastName: String(values.get("lastName")).trim(), email: String(values.get("email")).trim(), ...(values.has("waitlistEmail") ? { waitlistEmail: true } : {}), ...(guestSeats.length ? { guests: guestSeats } : {}), ...(event?.formRevision ? { formRevision: event.formRevision, answers: answers("primary-") } : {}) }),
+        body: JSON.stringify({ firstName: String(values.get("firstName")).trim(), lastName: String(values.get("lastName")).trim(), email: String(values.get("email")).trim(), ...(values.has("waitlistEmail") ? { waitlistEmail: true } : {}), ...(values.has("emailReceipt") ? { emailReceipt: true } : {}), ...(guestSeats.length ? { guests: guestSeats } : {}), ...(event?.formRevision ? { formRevision: event.formRevision, answers: answers("primary-") } : {}) }),
       });
-      const result = await response.json() as { status?: "registered" | "waitlisted"; cancellationToken?: string; attendees?: typeof attendees; error?: string };
+      const result = await response.json() as { status?: "registered" | "waitlisted"; cancellationToken?: string; attendees?: typeof attendees; receiptEmail?: "sent" | "unavailable" | "pending"; error?: string };
       if (!response.ok || !result.status) throw new Error(publicErrorText(language, result.error ?? "Could not submit your registration."));
       setSubmitted(result.status);
       setCancellationToken(result.cancellationToken ?? "");
       setAttendees(result.attendees ?? []);
+      setReceiptEmail(values.has("emailReceipt") ? result.receiptEmail ?? "unavailable" : undefined);
     } catch (reason) { setError(publicErrorText(language, reason instanceof Error ? reason.message : "Could not submit your registration.")); }
     finally { setSending(false); }
   }
@@ -243,6 +245,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
                 <button type="button" className="button button-secondary" onClick={() => setGuests((current) => current.filter((_, position) => position !== index))}>{publicText(language, "removeAttendee")}</button>
               </fieldset>)}
               {guests.length < 9 && <button type="button" className="button button-secondary" disabled={sending} onClick={() => { setGuests((current) => [...current, { key: nextGuestKey, firstName: "", lastName: "" }]); setNextGuestKey((key) => key + 1); }}>{publicText(language, "addAttendee")}</button>}
+              {event.receiptEmailAvailable && <label className="public-registration-check-option"><input type="checkbox" name="emailReceipt" />{publicText(language, "emailReceiptOptIn")}</label>}
               {event.capacity != null && <label className="public-registration-check-option"><input type="checkbox" name="waitlistEmail" />{publicText(language, "waitlistEmailOptIn")}</label>}
               <p className="public-registration-privacy">{publicText(language, event.formRevision ? "registrationAnswersPrivacy" : "eventPrivacy")}</p>
               {error && <p className="public-registration-error" role="alert">{error}</p>}
@@ -250,6 +253,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
             </form>
           </>}
     </>}
+    {receiptEmail && <p role="status">{publicText(language, receiptEmail === "sent" ? "emailReceiptSent" : receiptEmail === "pending" ? "emailReceiptPending" : "emailReceiptUnavailable")}</p>}
     {attendees.length > 0 && <ul>{attendees.map((person) => <li key={person.cancellationToken}>{person.firstName} {person.lastName} · <a href={window.location.pathname + "#receipt=" + person.cancellationToken} target="_blank" rel="noreferrer">{publicText(language, "registrationReceipt")}</a></li>)}</ul>}
     {submitted === "waitlisted" && cancellationToken && <p>
       <a href={window.location.pathname + "#waitlist=" + cancellationToken} target="_blank" rel="noreferrer">{publicText(language, "waitlistNotices")}</a>

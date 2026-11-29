@@ -279,6 +279,7 @@ export interface PublicRegistrationEvent {
   registeredCount: number;
   waitlistCount: number;
   registrationOpen: boolean;
+  receiptEmailAvailable?: boolean;
 }
 
 export interface PublicRegistrationReceiptStatus extends Pick<PublicRegistrationEvent, "title" | "eventDate" | "isAllDay" | "startTime" | "endTime" | "location"> {
