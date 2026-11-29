@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useId, useState } from "react";
+import { DutyDeclineForm } from "./DutyDeclineForm";
 import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { translate } from "./i18n";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
@@ -7,14 +8,20 @@ type ResponseStatus = NonNullable<ServicePosition["responseStatus"]>;
 
 export function ServicePositionResponse({ position, onChange }: {
   position: ServicePosition;
-  onChange: (status: ResponseStatus) => void;
+  onChange: (status: ResponseStatus, reason?: string) => Promise<boolean>;
 }) {
   const helpId = useId();
+  const [declining, setDeclining] = useState(false);
   const restricted = position.canDecline === false;
   const control = <select aria-label={translate("events.positionResponse").replace("{position}", position.name)}
       aria-describedby={restricted ? helpId : undefined}
+      disabled={declining}
       value={position.responseStatus ?? "pending"}
-      onChange={(event) => onChange(event.target.value as ResponseStatus)}>
+      onChange={event => {
+        const status = event.currentTarget.value as ResponseStatus;
+        if (status === "declined") setDeclining(true);
+        else { setDeclining(false); void onChange(status); }
+      }}>
       <option value="pending" disabled={restricted}>{translate("events.chooseResponse")}</option>
       <option value="accepted">{translate("events.accept")}</option>
       {(!restricted || position.responseStatus === "declined") && <option value="declined" disabled={restricted}>{translate("events.decline")}</option>}
@@ -22,6 +29,9 @@ export function ServicePositionResponse({ position, onChange }: {
   return restricted ? <div className="event-position-response">
     {control}
     <small id={helpId}>{translate("events.contactManagerToDecline")}</small>
+  </div> : declining ? <div className="event-position-response">
+    {control}
+    <DutyDeclineForm onCancel={() => setDeclining(false)} onConfirm={reason => onChange("declined", reason)} />
   </div> : control;
 }
 

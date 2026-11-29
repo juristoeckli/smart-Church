@@ -27,7 +27,7 @@ import { lockWorshipSongCategorySettings, lockWorshipSongForCategoryEdit, setWor
 import { prepareWorshipAgendaWrite, readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "./worship-agenda-song-access.js";
 import { factSelectionProperties, normalizeEventFactSelection, validSelectedFactDefinitions } from "./service-event-fact-selection.js";
 import { activeTemplateResponsibleContactIds, normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
-import { appendDutyRequestHistory, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
+import { appendDutyRequestHistory, normalizeDutyDeclineReason, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
 import { readStaffingRoleDescriptions } from "./event-staffing-role-details.js";
 import { registerStaffingSuggestions, staffingLineupHasUnavailableCandidates } from "./event-staffing-suggestions.js";
@@ -98,7 +98,7 @@ const runtimeLogStream = {
 };
 const app = Fastify({
   logger: {
-    redact: ["req.headers.cookie", "req.headers.authorization", "req.body.password", "req.body.setupCode", "req.body.loginToken", "req.body.apiKey", "req.body.receiptToken"],
+    redact: ["req.headers.cookie", "req.headers.authorization", "req.body.password", "req.body.setupCode", "req.body.loginToken", "req.body.apiKey", "req.body.receiptToken", "req.body.declineReason"],
     stream: runtimeLogStream,
   },
   bodyLimit: 3 * 1024 * 1024,
@@ -3694,14 +3694,23 @@ app.delete<{ Params: { id: string } }>("/api/events/:id/series", {
   return { deleted: result.rowCount ?? 0 };
 });
 
-app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pending" | "accepted" | "declined"; expectedPositionName?: string } }>("/api/events/:id/positions/:positionIndex/response", {
+app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pending" | "accepted" | "declined"; expectedPositionName?: string; declineReason?: unknown } }>("/api/events/:id/positions/:positionIndex/response", {
   schema: {
     params: { type: "object", required: ["id", "positionIndex"], properties: { id: { type: "string", format: "uuid" }, positionIndex: { type: "string", pattern: "^(0|[1-9]\\d*)$" } } },
     body: { type: "object", additionalProperties: false, required: ["status"], properties: { status: { type: "string", enum: ["pending", "accepted", "declined"] },
-      expectedPositionName: { type: "string", minLength: 1, maxLength: 2000 } } },
+      expectedPositionName: { type: "string", minLength: 1, maxLength: 2000 }, declineReason: {} } },
   },
 }, async (request, reply): Promise<{ status: string } | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
+  const hasReason = request.body.declineReason !== undefined;
+  const declineReason = hasReason ? normalizeDutyDeclineReason(request.body.declineReason) : null;
+  if (hasReason && (request.body.status !== "declined" || declineReason === undefined)) {
+    return reply.code(400).send({ error: "A decline reason can only accompany a declined response and can contain up to 500 characters." });
+  }
+  if (declineReason && (request.authenticatedUser?.isServiceUser || request.headers.authorization)) {
+    return reply.code(403).send({ error: "A personal sign-in is required to submit a decline reason." });
+  }
+  if (declineReason && !validModuleMutation(request, reply)) return reply;
   const selectedDepartmentId = await activeDepartmentId(request, reply);
   if (!selectedDepartmentId) return reply;
   const linkedContact = await pool.query<{ contact_id: string | null }>("SELECT contact_id FROM department_memberships WHERE user_id=$1 AND department_id=$2", [request.authenticatedUser?.id, selectedDepartmentId]);
@@ -3711,12 +3720,25 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    if (declineReason && !(await client.query(`
+      SELECT 1 FROM department_memberships membership
+      JOIN contacts person ON person.id=membership.contact_id AND person.department_id=membership.department_id AND person.archived_at IS NULL
+      JOIN app_users account ON account.id=membership.user_id AND account.is_enabled AND NOT account.is_service_user
+      WHERE membership.user_id=$1 AND membership.department_id=$2 AND membership.contact_id=$3
+      FOR SHARE OF membership,person,account`, [request.authenticatedUser?.id, selectedDepartmentId, contactId])).rowCount) {
+      await client.query("ROLLBACK");
+      return reply.code(403).send({ error: "An active person record linked to your account is required to submit a decline reason." });
+    }
     const eventResult = await client.query<{ positions: ServiceEvent["positions"]; source_system: string | null; cancelled_at: Date | null }>("SELECT positions,source_system,cancelled_at FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, selectedDepartmentId]);
     if (!eventResult.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This gathering could not be found." }); }
     if (eventResult.rows[0].cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Volunteer responses are closed." }); }
     if (eventResult.rows[0].source_system === "churchtools" || eventResult.rows[0].source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
     const position = eventResult.rows[0].positions?.[positionIndex];
     if (!position || position.contactId !== contactId) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "You are not assigned to this service position." }); }
+    if (declineReason && isSourceManagedServicePosition(position)) {
+      await client.query("ROLLBACK");
+      return reply.code(403).send({ error: "Decline reasons are only supported for locally managed service assignments." });
+    }
     if (request.body.expectedPositionName !== undefined && request.body.expectedPositionName !== position.name) {
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "This role changed. Refresh the event and try again." });
@@ -3747,7 +3769,7 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This position assignment has changed. Refresh the schedule and try again." }); }
     if (previousResponse?.status !== request.body.status) {
       await appendDutyRequestHistory(client, selectedDepartmentId, request.params.id,
-        [{ contactId, positionIndex, positionName: position.name, status: request.body.status }], "volunteer");
+        [{ contactId, positionIndex, positionName: position.name, status: request.body.status, declineReason }], "volunteer");
     }
     await client.query("COMMIT");
     return { status: result.rows[0].status };

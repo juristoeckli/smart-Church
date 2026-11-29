@@ -210,6 +210,12 @@
 .event-my-duty-requests ul { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
 .event-my-duty-requests li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .event-my-duty-requests .form-actions { margin: 0; }
+.duty-decline-form{display:grid;gap:5px;width:min(100%,24rem);min-width:0;align-self:start}
+.duty-decline-form label{display:grid;gap:4px}
+.duty-decline-form textarea{min-height:3rem;width:100%;resize:vertical}
+.duty-decline-form small{color:var(--muted);max-width:none;white-space:normal}
+.duty-decline-actions{display:flex;gap:5px;flex-wrap:wrap}
+.event-duty-candidate-context .duty-decline-history{grid-column:1/-1;margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .event-my-duty-requests p { margin: 0; }
 .staffing-role-picker{grid-column:1/-1;flex:0 0 100%;display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:var(--muted);font-size:11px}
 .staffing-role-picker select{width:min(100%,240px);min-height:33px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
