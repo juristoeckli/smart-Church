@@ -53,7 +53,7 @@ function canonical(value: unknown): string {
 
 async function discoverTables(client: Pick<PoolClient, "query">): Promise<Table[]> {
   const result = await client.query<Column>(`SELECT table_name,column_name,data_type,ordinal_position FROM information_schema.columns
-    WHERE table_schema='public' AND (table_name IN ('churchtools_sync_settings','churchtools_service_event_provenance','churchtools_event_recorded_facts') OR left(table_name,22)='churchtools_migration_')
+    WHERE table_schema='public' AND (table_name IN ('churchtools_sync_settings','churchtools_service_event_provenance','churchtools_event_recorded_facts','churchtools_event_attachment_copies') OR left(table_name,22)='churchtools_migration_')
     ORDER BY table_name,ordinal_position`);
   const byName = new Map<string, Column[]>();
   for (const column of result.rows) byName.set(column.table_name, [...(byName.get(column.table_name) ?? []), column]);

@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { registerChurchToolsAttachmentCopies, sendChurchToolsAttachment } from "./event-attachment-copies.js";
 
 const path = "/api/modules/sync/churchtools/events/:eventId/attachments";
 const sourceIdPattern = "^[1-9][0-9]{0,15}$";
@@ -113,7 +114,7 @@ export const activeChurchToolsAttachmentLinkSql = `EXISTS (
 export function registerChurchToolsEventAttachments(routes: FastifyInstance, context: ModuleServerContext,
   openSource: (departmentId: string) => Promise<Source | null>,
 ) {
-  async function load(request: FastifyRequest<{ Params: { eventId: string } }>, reply: FastifyReply) {
+  async function location(request: FastifyRequest, reply: FastifyReply, manage = false) {
     reply.header("Cache-Control", "private, no-store").header("Referrer-Policy", "no-referrer");
     if (!context.pool || !context.isDatabaseReady()) {
       reply.code(503).send({ error: "ChurchTools attachments are unavailable." });
@@ -123,14 +124,18 @@ export function registerChurchToolsEventAttachments(routes: FastifyInstance, con
       reply.code(404).send({ error: "ChurchTools Sync is unavailable for this location." });
       return null;
     }
-    const departmentId = await context.resolveDepartmentId(request, reply, true);
+    return context.resolveDepartmentId(request, reply, manage);
+  }
+
+  async function load(request: FastifyRequest<{ Params: { eventId: string } }>, reply: FastifyReply) {
+    const departmentId = await location(request, reply, true);
     if (!departmentId) return null;
     const source = await openSource(departmentId);
     if (!source) {
       reply.code(404).send({ error: "ChurchTools Sync is unavailable for this location." });
       return null;
     }
-    const { rows: [target] } = await context.pool.query<Target>(`
+    const { rows: [target] } = await context.pool!.query<Target>(`
       SELECT CASE WHEN proof.event_id IS NOT NULL THEN proof.source_event_id ELSE event.source_id END AS source_id,
         proof.event_id IS NOT NULL AS verified,event.title,event.event_date::text AS date,to_char(event.start_time,'HH24:MI') AS time,department.time_zone
       FROM service_events event
@@ -155,7 +160,7 @@ export function registerChurchToolsEventAttachments(routes: FastifyInstance, con
       }
     }
     const raw = await source.read(`files/service/${target.source_id}`, signal);
-    return { source, signal, ...readChurchToolsEventAttachments(raw, source.instanceUrl, target.source_id) };
+    return { source, target, departmentId, signal, ...readChurchToolsEventAttachments(raw, source.instanceUrl, target.source_id) };
   }
 
   routes.get<{ Params: { eventId: string } }>(path, { schema: { params: {
@@ -171,20 +176,29 @@ export function registerChurchToolsEventAttachments(routes: FastifyInstance, con
     }
   });
 
+  async function download(request: FastifyRequest<{ Params: { eventId: string; fileId: string } }>, reply: FastifyReply) {
+    const result = await load(request, reply);
+    if (!result) return null;
+    const file = result.attachments.find(candidate => candidate.id === request.params.fileId);
+    if (!file?.download) {
+      reply.code(404).send({ error: "This ChurchTools attachment is unavailable." });
+      return null;
+    }
+    const bytes = await readDownload(await result.source.download(file.download, result.signal), file.bytes);
+    const { departmentId, source, target } = result;
+    return { departmentId, instanceUrl: source.instanceUrl, encryptedToken: source.encryptedToken,
+      sourceEventId: target.source_id, sourceFileId: file.id, title: target.title, date: target.date, time: target.time, name: file.name, bytes };
+  }
+
+  registerChurchToolsAttachmentCopies(routes, path, context, location, download);
   routes.get<{ Params: { eventId: string; fileId: string } }>(`${path}/:fileId/download`, { schema: { params: {
     type: "object", required: ["eventId", "fileId"], properties: {
       eventId, fileId: { type: "string", pattern: sourceIdPattern },
     },
   } } }, async (request, reply) => {
     try {
-      const result = await load(request, reply);
-      if (!result) return reply;
-      const file = result.attachments.find(candidate => candidate.id === request.params.fileId);
-      if (!file?.download) return reply.code(404).send({ error: "This ChurchTools attachment is unavailable." });
-      const bytes = await readDownload(await result.source.download(file.download, result.signal), file.bytes);
-      const filename = encodeURIComponent(file.name).replace(/[!'()*]/g, char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
-      return reply.header("Content-Disposition", `attachment; filename*=UTF-8''${filename}`)
-        .header("X-Content-Type-Options", "nosniff").type("application/octet-stream").send(bytes);
+      const file = await download(request, reply);
+      return file ? sendChurchToolsAttachment(reply, file.name, file.bytes) : reply;
     } catch (error) {
       request.log.warn({ reason: error instanceof Error ? error.name : "UnknownError" }, "Could not download ChurchTools event attachment.");
       return reply.code(502).send({ error: "Could not download the ChurchTools attachment. It may have changed or exceed 10 MB." });

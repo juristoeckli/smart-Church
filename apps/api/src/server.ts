@@ -12,6 +12,7 @@ import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
 import { normalizedWorshipLabels, validWorshipArrangementSource, worshipCcliSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
 import { activeChurchToolsAttachmentLinkSql } from "./modules/churchtools-sync/event-attachments.js";
+import { churchToolsSavedAttachmentEvents } from "./modules/churchtools-sync/event-attachment-copies.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
 import { registerOpenDutyDigest } from "./open-duty-digest.js";
 import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
@@ -2888,6 +2889,9 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
     FROM department_memberships membership
     LEFT JOIN contacts person ON person.id=membership.contact_id AND person.department_id=membership.department_id AND person.archived_at IS NULL
     WHERE membership.user_id=$1 AND membership.department_id=$2`, [request.authenticatedUser?.id, selectedDepartmentId]);
+  const churchToolsSavedFiles = isServerModuleEnabled("churchtools-sync") && request.authenticatedUser?.id
+    ? await churchToolsSavedAttachmentEvents(pool, selectedDepartmentId, request.authenticatedUser.id, request.activeDepartmentRole === "site_admin")
+    : new Set<string>();
   const currentContactId = linkedContact.rows[0]?.contact_id ?? null;
   const restrictedRoles = new Set(linkedContact.rows[0]?.restricted_roles ?? []);
   const visibleAssets = await visibleServiceResourceIds(selectedDepartmentId, [...new Set(result.rows.flatMap((row) => row.asset_ids ?? []))], request, pool);
@@ -2924,6 +2928,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
       && positions.some(position => position.canRespond && position.responseStatus !== "declined");
     return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}),
       ...(row.churchtools_attachment_source ? { churchToolsAttachmentSource: true } : {}),
+      ...(churchToolsSavedFiles.has(event.id) ? { churchToolsSavedAttachmentSource: true } : {}),
       ...(canFillEventRoles ? { canFillEventRoles: true } : {}), pastorNames, positions };
   });
 });

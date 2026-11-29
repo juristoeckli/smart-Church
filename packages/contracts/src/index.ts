@@ -183,6 +183,7 @@ export interface ServiceEvent {
   canManageAttachments?: boolean;
   canViewAttachments?: boolean;
   churchToolsAttachmentSource?: boolean;
+  churchToolsSavedAttachmentSource?: boolean;
   responsibleContactId?: string | null;
   responsibleContactIds?: string[];
   localResponsibleContactIds?: string[];
