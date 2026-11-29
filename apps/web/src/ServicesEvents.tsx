@@ -42,6 +42,7 @@ import { SharedEventAgenda } from "./SharedEventAgenda";
 import { CopyEventAgenda } from "./CopyEventAgenda";
 import { OwnCalendarDuty } from "./OwnCalendarDuty";
 import { downloadOpenSongSet } from "./open-song-set";
+import { OpenSongExport } from "./OpenSongExport";
 import { servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { SongBeamerExport } from "./SongBeamerExport";
 import { ProPresenterExport } from "./ProPresenterExport";
@@ -1714,6 +1715,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         title={translate("events.openSongHelp")} onClick={() => downloadOpenSongSet(
           detailsEvent, worshipSongsDepartment === departmentId ? worshipSongs : [],
         )}><Download size={15} />{translate("events.downloadOpenSong")}</button>}
+      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.timePlan?.some(item => item.songId) && <OpenSongExport
+        key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       {eventsDepartmentId === departmentId && detailsEvent.timePlan?.some(item => item.songId) && <button className="button button-secondary" type="button" onClick={() => {
         setWorshipAgendaEventId(detailsEvent.id);
         setDetailsEvent(null); setAttachmentNavigation(null);

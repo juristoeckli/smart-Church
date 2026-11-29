@@ -1,8 +1,8 @@
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 
-export type ProjectionFormat = "songbeamer" | "propresenter7" | "propresenter6";
+export type ProjectionFormat = "songbeamer" | "propresenter7" | "propresenter6" | "opensong";
 export const projectionExtensions: Record<ProjectionFormat, string> = {
-  songbeamer: ".sng", propresenter7: ".pro", propresenter6: ".pro6",
+  songbeamer: ".sng", propresenter7: ".pro", propresenter6: ".pro6", opensong: ".xml",
 };
 
 const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
@@ -10,7 +10,8 @@ const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
 export async function savedProjectionFiles(event: Pick<ServiceEvent, "timePlan">, songs: readonly WorshipSong[], departmentId: string,
   format: ProjectionFormat, includeArrangementNames: boolean, supplied: readonly File[]) {
   const files = [...supplied];
-  const usedNames = new Set(files.map(file => nameKey(file.name)));
+  const matchName = (filename: string) => nameKey(format === "opensong" ? filename.replace(/\.(?:xml|ost)$/i, "") : filename);
+  const usedNames = new Set(files.map(file => matchName(file.name)));
   let size = files.reduce((sum, file) => sum + file.size, 0);
   const library = new Map(songs.map(song => [song.id, song]));
   const lookedUp = new Set<string>();
@@ -21,15 +22,17 @@ export async function savedProjectionFiles(event: Pick<ServiceEvent, "timePlan">
     if (!song) continue;
     const active = song.arrangements.filter(arrangement => arrangement.active);
     const arrangement = item.arrangementId ? active.find(candidate => candidate.id === item.arrangementId)
-      : active.length === 1 ? active[0] : undefined;
-    if (!arrangement || lookedUp.has(arrangement.id)) continue;
-    lookedUp.add(arrangement.id);
+      : active.find(candidate => candidate.id === song.defaultArrangementId) ?? (active.length === 1 ? active[0] : undefined);
+    if (!arrangement) continue;
     const title = song.title.trim();
     const base = title + extension;
     const alternate = title + " - " + arrangement.name.trim() + extension;
     const filename = includeArrangementNames && item.arrangementId && arrangement.name.trim() ? alternate : base;
-    const key = nameKey(filename);
-    if (usedNames.has(key) || usedNames.has(nameKey(base)) || /[<>:"/\\|?*\u0000-\u001f\u007f]/.test(filename)) continue;
+    const key = matchName(filename);
+    const lookup = format === "opensong" ? arrangement.id + ":" + key : arrangement.id;
+    if (lookedUp.has(lookup)) continue;
+    lookedUp.add(lookup);
+    if (usedNames.has(key) || (format !== "opensong" && usedNames.has(matchName(base))) || /[<>:"/\\|?*\u0000-\u001f\u007f]/.test(filename)) continue;
     const url = "/api/worship/arrangements/" + encodeURIComponent(arrangement.id) + "/projection-files/" + format + "/download";
     const response = await fetch(url, { headers: { "x-department-id": departmentId }, cache: "no-store" });
     if (!response.ok) {

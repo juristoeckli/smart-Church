@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
+import { SaxesParser } from "saxes";
 import { lockWorshipSongForCategoryEdit, worshipSongCategoryAccessSql, type WorshipSongCategoryPermission } from "./worship-song-category-access.js";
 import { canManageStoredFileWikiAudience, storedFileWikiAudienceSql, wikiFileAudienceSchema } from "./stored-file-wiki-access.js";
 
@@ -8,7 +9,7 @@ type Deps = { pool: Pool | null; available: () => boolean; resolveScope: Scope;
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean> };
 const uuid = { type: "string", format: "uuid" } as const;
-const formats = { songbeamer: ".sng", propresenter7: ".pro", propresenter6: ".pro6" };
+const formats = { songbeamer: ".sng", propresenter7: ".pro", propresenter6: ".pro6", opensong: null };
 type Format = keyof typeof formats;
 const params = { type: "object", required: ["id"], properties: { id: uuid } } as const;
 const fileParams = { type: "object", required: ["id", "format"], properties: {
@@ -21,6 +22,28 @@ const arrangement = (id = "$4") => `SELECT arrangement.id,song.id AS song_id FRO
 const visibleArrangement = (permission: WorshipSongCategoryPermission) =>
   `${arrangement()} AND ${worshipSongCategoryAccessSql("song", "$1", "$3", permission)}`;
 const maxBytes = 25 * 1024 * 1024;
+// OpenSong uses the song filename without an extension. Check the XML header in
+// listings, then validate the complete document before linking or downloading.
+const openSongHeader = `(${["3c736f6e67", "3c0073006f006e006700", "003c0073006f006e0067"].map(
+  prefix => `position(decode('${prefix}','hex') in substring(stored.file_data from 1 for 8192))>0`,
+).join(" OR ")})`;
+
+function validOpenSong(bytes: Uint8Array) {
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
+    : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+  let root: string | undefined;
+  let valid = true;
+  try {
+    const parser = new SaxesParser();
+    parser.on("opentag", node => { root ??= node.name; });
+    parser.on("doctype", () => { valid = false; });
+    parser.on("error", () => { valid = false; });
+    parser.write(new TextDecoder(encoding, { fatal: true }).decode(bytes)).close();
+    return valid && root === "song";
+  } catch {
+    return false;
+  }
+}
 
 export function registerWorshipProjectionFileRoutes(app: FastifyInstance, deps: Deps) {
   const { pool } = deps;
@@ -48,16 +71,18 @@ export function registerWorshipProjectionFileRoutes(app: FastifyInstance, deps: 
       FROM selected JOIN worship_arrangement_projection_files link ON link.department_id=$1 AND link.arrangement_id=selected.id
       JOIN stored_files stored ON stored.department_id=link.department_id AND stored.id=link.file_id
       WHERE stored.deleted_at IS NULL AND stored.file_size BETWEEN 1 AND ${maxBytes} AND ${storedFileWikiAudienceSql}
-        AND lower(stored.file_name) LIKE CASE link.format WHEN 'songbeamer' THEN '%.sng'
-          WHEN 'propresenter7' THEN '%.pro' ELSE '%.pro6' END ORDER BY link.format`, values);
+        AND (CASE WHEN link.format='opensong' THEN ${openSongHeader} ELSE lower(stored.file_name) LIKE
+          CASE link.format WHEN 'songbeamer' THEN '%.sng' WHEN 'propresenter7' THEN '%.pro' ELSE '%.pro6' END END)
+      ORDER BY link.format`, values);
     if (!listAvailable) return { attached: attached.rows };
     const available = await pool!.query(`WITH selected AS (${visibleArrangement("edit")})
       SELECT stored.id AS "fileId",stored.file_name AS "fileName",stored.file_size AS "fileSize",
         CASE WHEN lower(stored.file_name) LIKE '%.sng' THEN 'songbeamer'
-             WHEN lower(stored.file_name) LIKE '%.pro' THEN 'propresenter7' ELSE 'propresenter6' END AS format
+             WHEN lower(stored.file_name) LIKE '%.pro' THEN 'propresenter7'
+             WHEN lower(stored.file_name) LIKE '%.pro6' THEN 'propresenter6' ELSE 'opensong' END AS format
       FROM selected CROSS JOIN stored_files stored
       WHERE stored.department_id=$1 AND stored.deleted_at IS NULL AND stored.file_size BETWEEN 1 AND ${maxBytes}
-        AND lower(stored.file_name) ~ '\\.(sng|pro|pro6)$' AND ${storedFileWikiAudienceSql}
+        AND (lower(stored.file_name) ~ '\\.(sng|pro|pro6)$' OR ${openSongHeader}) AND ${storedFileWikiAudienceSql}
         AND ($5='' OR strpos(lower(stored.title),lower($5))>0 OR strpos(lower(stored.file_name),lower($5))>0)
       ORDER BY stored.file_name,stored.id LIMIT 60`, [...values, request.query.search?.trim() ?? ""]);
     return { attached: attached.rows, available: available.rows };
@@ -65,14 +90,15 @@ export function registerWorshipProjectionFileRoutes(app: FastifyInstance, deps: 
   app.get<{ Params: { id: string; format: Format } }>(path + "/:format/download", { schema: { params: fileParams } }, async (request, reply) => {
     const departmentId = await scope(request, reply, false);
     if (!departmentId) return reply;
+    const suffix = formats[request.params.format];
     const { rows: [file] } = await pool!.query<{ file_name: string; file_data: Buffer }>(`WITH selected AS (${visibleArrangement("view")})
       SELECT stored.file_name,stored.file_data FROM selected
       JOIN worship_arrangement_projection_files link ON link.department_id=$1 AND link.arrangement_id=selected.id AND link.format=$5
       JOIN stored_files stored ON stored.department_id=link.department_id AND stored.id=link.file_id
       WHERE stored.deleted_at IS NULL AND stored.file_size BETWEEN 1 AND ${maxBytes}
-        AND lower(stored.file_name) LIKE $6 AND ${storedFileWikiAudienceSql}`,
-    [...bind(request, departmentId, request.params.id), request.params.format, "%" + formats[request.params.format]]);
-    if (!file) return reply.code(404).send({ error: "Projection file not found." });
+        AND ${suffix ? "lower(stored.file_name) LIKE $6" : openSongHeader} AND ${storedFileWikiAudienceSql}`,
+    [...bind(request, departmentId, request.params.id), request.params.format, ...(suffix ? ["%" + suffix] : [])]);
+    if (!file || (!suffix && !validOpenSong(file.file_data))) return reply.code(404).send({ error: "Projection file not found." });
     const name = encodeURIComponent(file.file_name).replace(/[!'()*]/g, character => "%" + character.charCodeAt(0).toString(16).toUpperCase());
     return reply.type("application/octet-stream").header("X-Content-Type-Options", "nosniff")
       .header("Content-Disposition", `attachment; filename*=UTF-8''${name}`).send(file.file_data);
@@ -101,12 +127,14 @@ export function registerWorshipProjectionFileRoutes(app: FastifyInstance, deps: 
         return reply.code(404).send({ error: "Active song arrangement not found." });
       }
       if (fileId) {
-        const candidate = await db.query(`SELECT stored.id FROM stored_files stored
-          WHERE stored.department_id=$1 AND stored.id=$4 AND stored.deleted_at IS NULL AND stored.file_size BETWEEN 1 AND ${maxBytes}
-          AND lower(stored.file_name) LIKE $5 AND ${storedFileWikiAudienceSql} FOR SHARE OF stored`, [
-          ...bind(request, departmentId, fileId), "%" + formats[format],
-        ]);
-        if (!candidate.rowCount) {
+        const suffix = formats[format];
+        const { rows: [file] } = await db.query<{ id: string; file_data?: Buffer }>(
+          `SELECT stored.id${suffix ? "" : ",stored.file_data"} FROM stored_files stored
+            WHERE stored.department_id=$1 AND stored.id=$4 AND stored.deleted_at IS NULL AND stored.file_size BETWEEN 1 AND ${maxBytes}
+             AND ${suffix ? "lower(stored.file_name) LIKE $5" : openSongHeader} AND ${storedFileWikiAudienceSql} FOR SHARE OF stored`,
+          [...bind(request, departmentId, fileId), ...(suffix ? ["%" + suffix] : [])],
+        );
+        if (!file || (!suffix && (!file.file_data || !validOpenSong(file.file_data)))) {
           await db.query("ROLLBACK");
           return reply.code(404).send({ error: "Projection file not found for this format." });
         }

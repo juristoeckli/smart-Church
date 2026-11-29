@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { ProjectionFormat } from "./worship-projection-files";
 
 type Stored = { fileId: string; fileName: string; format: ProjectionFormat };
-const labels: Record<ProjectionFormat, string> = { songbeamer: "SongBeamer", propresenter7: "ProPresenter 7", propresenter6: "ProPresenter 6" };
+const labels: Record<ProjectionFormat, string> = { songbeamer: "SongBeamer", propresenter7: "ProPresenter 7", propresenter6: "ProPresenter 6", opensong: "OpenSong" };
 
 export function WorshipProjectionFiles({ departmentId, csrfToken, arrangementId }: {
   departmentId: string; csrfToken: string; arrangementId: string;
