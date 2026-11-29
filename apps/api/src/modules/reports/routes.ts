@@ -1,7 +1,8 @@
 import { withChoiceDefinitionWrite } from "../people-records/choice-rename.js";
 import { peopleMembershipGrowthSql } from "./people-membership-growth.js";
 import { worshipSongCategoryAccessEnabled } from "../../worship-song-category-access.js";
-import { calendarSongUsageSql, ccliSongUsageSql, overallSongUsageSql, servicePlanReportSql, songCalendarTablesSql } from "./song-usage.js";
+import { calendarSongUsageSql, ccliSongUsageSql, overallSongUsageSql, servicePlanReportSql } from "./song-usage.js";
+import { eventCommunityCalendarTablesSql } from "./event-community-calendars.js";
 import { groupTypeDevelopmentSql, historicalGroupTypeOptionsSql } from "./group-type-development.js";
 import { monthlyRecordedFactsSql } from "./monthly-recorded-facts.js";
 import { recordedEventFactsSchemaAvailableSql } from "./recorded-event-fact-values.js";
@@ -502,7 +503,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const present = await db.query<{ present: boolean }>("SELECT to_regclass('public.worship_songs') IS NOT NULL AND to_regclass('public.worship_song_arrangements') IS NOT NULL AS present");
       if (!present.rows[0]?.present) throw new Error("Worship Planning is not installed for this site.");
       const calendar = breakdown && isServerModuleEnabled("church-calendar")
-        ? (await db.query<{ appointments: boolean; generations: boolean }>(songCalendarTablesSql)).rows[0] : undefined;
+        ? (await db.query<{ appointments: boolean; generations: boolean }>(eventCommunityCalendarTablesSql)).rows[0] : undefined;
       const sql = breakdown ? calendarSongUsageSql(Boolean(calendar?.appointments), Boolean(calendar?.generations)) : overallSongUsageSql;
       const result = await db.query(sql, [departmentId, filters.from ?? null, filters.to ?? null, actorId]);
       rows = result.rows;

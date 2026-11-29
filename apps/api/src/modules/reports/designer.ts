@@ -8,6 +8,7 @@ import { canManagePeopleFields } from "../people-records/field-privacy.js";
 
 import { normalizePeopleLocalDateTime } from "../people-records/local-datetime.js";
 import { designerRecordedEventFactFieldsSql, designerRecordedEventFactsSql, recordedEventFactsSchemaAvailableSql } from "./recorded-event-fact-values.js";
+import { eventCommunityCalendarTablesSql } from "./event-community-calendars.js";
 
 type FieldType = "text" | "number" | "date" | "datetime" | "multiselect";
 type DatasetKey = "people" | "groups" | "memberships" | "events" | "eventFacts" | "finance" | "resourceBookings";
@@ -33,7 +34,7 @@ const datasetDefinitions: DataSet[] = [
   { key: "events", title: "Events and attendance", permission: "events", description: "Service dates, attendance totals, and check-in counts.", fields: [
     { key: "eventDate", label: "Date", type: "date" }, { key: "title", label: "Title", type: "text" }, { key: "kind", label: "Type", type: "text" }, { key: "location", label: "Location", type: "text" }, { key: "adults", label: "Adults", type: "number" }, { key: "children", label: "Children", type: "number" }, { key: "checkIns", label: "Check-ins", type: "number" }, { key: "firstTimeVisitors", label: "First-time visitors", type: "number" },
   ], sql: `SELECT event.event_date::text AS "eventDate",event.title,event.kind,event.location,event.attendance_adults AS adults,event.attendance_children AS children,COUNT(checkin.contact_id)::int AS "checkIns",COUNT(checkin.contact_id) FILTER(WHERE checkin.first_time_visitor)::int AS "firstTimeVisitors" FROM service_events event LEFT JOIN event_attendance_checkins checkin ON checkin.event_id=event.id LEFT JOIN contacts contact ON contact.id=checkin.contact_id AND contact.department_id=event.department_id WHERE event.department_id=$1 AND (checkin.contact_id IS NULL OR contact.id IS NOT NULL) GROUP BY event.id ORDER BY event.event_date DESC,event.start_time DESC LIMIT ${MAX_ROWS}` },
-  { key: "eventFacts", title: "Event facts", permission: "events", description: "Local facts recorded for non-cancelled events, including archived custom facts. Collections use a separate field for each currency and averages use recorded values.", fields: [
+  { key: "eventFacts", title: "Event facts", permission: "events", description: "Local facts recorded for non-cancelled events, including archived custom facts. Collections use a separate field for each currency and averages use recorded values. Calendar filters match any linked community calendar. Grouping by calendar keeps all of an event's community calendars together so each event counts once.", fields: [
     { key: "eventDate", label: "Date", type: "date" }, { key: "title", label: "Event", type: "text" }, { key: "kind", label: "Type", type: "text" },
     { key: "visitors", label: "Visitors", type: "number", recordedMeasure: true },
     { key: "firstTimeVisitors", label: "First-time visitors", type: "number", recordedMeasure: true },
@@ -197,7 +198,7 @@ function groupRows(rows: Array<Record<string, unknown>>, fields: Field[]) {
   const groups = new Map<string, { values: string[]; records: Array<Record<string, unknown>> }>();
   for (const row of rows) {
     const values = fields.map(({ key }) => Array.isArray(row[key]) ? JSON.stringify(row[key]) : String(row[key] ?? ""));
-    const key = JSON.stringify(values);
+    const key = JSON.stringify(fields.map((field, index) => field.key === "calendar" && Array.isArray(row.calendarNames) ? row.calendarNames : values[index]));
     const existing = groups.get(key);
     if (existing) existing.records.push(row);
     else groups.set(key, { values, records: [row] });
@@ -254,6 +255,12 @@ function applyDefinition(inputRows: Array<Record<string, unknown>>, definition: 
     const field = byKey.get(filter.field)!;
     const raw = row[field.key];
     if ((field.recordedMeasure || field.type === "datetime" || (field.type === "number" && field.key.startsWith("custom_"))) && raw == null) return false;
+    if (dataset.key === "eventFacts" && field.key === "calendar" && (filter.operator === "equals" || filter.operator === "contains")) {
+      const names = Array.isArray(row.calendarNames) && row.calendarNames.length ? row.calendarNames : [raw];
+      const value = String(filter.value).toLocaleLowerCase();
+      return names.some(name => filter.operator === "equals"
+        ? String(name).toLocaleLowerCase() === value : String(name).toLocaleLowerCase().includes(value));
+    }
     if (filter.operator === "includes") return Array.isArray(raw) && raw.includes(filter.value);
     if (filter.operator === "equals") return field.type === "text" ? String(raw ?? "").toLocaleLowerCase() === String(filter.value).toLocaleLowerCase() : compare(raw, filter.value, field.type) === 0;
     if (filter.operator === "contains") return String(raw ?? "").toLocaleLowerCase().includes(String(filter.value).toLocaleLowerCase());
@@ -275,8 +282,14 @@ function applyDefinition(inputRows: Array<Record<string, unknown>>, definition: 
 }
 
 async function queryDataset(database: Pool | PoolClient, departmentId: string, dataset: DataSet) {
-  const result = await database.query<Record<string, unknown>>(dataset.sql, [departmentId]);
-  if (dataset.key !== "eventFacts") return result.rows;
+  if (dataset.key !== "eventFacts") return (await database.query<Record<string, unknown>>(dataset.sql, [departmentId])).rows;
+  const calendar = isServerModuleEnabled("church-calendar") ? (await database.query<{ appointments: boolean; generations: boolean }>(
+    `${eventCommunityCalendarTablesSql} WHERE EXISTS (
+      SELECT 1 FROM departments WHERE id=$1 AND 'church-calendar'=ANY(enabled_modules)
+    )`, [departmentId],
+  )).rows[0] : undefined;
+  const sql = calendar?.appointments ? designerRecordedEventFactsSql(MAX_ROWS, true, calendar.generations) : dataset.sql;
+  const result = await database.query<Record<string, unknown>>(sql, [departmentId]);
   return result.rows.map(({ factValues, ...event }) => ({ ...event, ...factValues as Record<string, unknown> }));
 }
 
@@ -323,7 +336,10 @@ export function registerReportDesigner(app: FastifyInstance, context: ModuleServ
         const fields: Field[] = eventFactFields.rows.map(({ key, label, type, fractional }) => ({
           key, label, type, ...(type === "number" ? { fractional, recordedMeasure: true } : {}),
         }));
-        return { ...item, fields: [...item.fields, ...fields] };
+        return { ...item, fields: [...item.fields, ...fields,
+          { key: "calendar", label: "Community calendar", type: "text" },
+          { key: "campus", label: "Campus", type: "text" },
+        ] };
       }
       if (item.key === "memberships" && membershipCustomKeys.rows.length) {
         const additions = membershipCustomKeys.rows.map(({ key }) => ({ key: `memberCustom_${createHash("sha256").update(key).digest("hex").slice(0, 16)}`, label: `Membership custom: ${key.slice(0, 100)}`, type: "text" as const }));
