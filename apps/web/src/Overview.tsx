@@ -4,6 +4,7 @@ import { ArrowDown, ArrowRight, ArrowUp, Building2, CalendarDays, ContactRound, 
 import type { BookableResource, ChurchGroup, Contact, ServiceEvent } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { HomeDutyRequests } from "./HomeDutyRequests";
+import { HomeUpcomingDuties } from "./HomeUpcomingDuties";
 import { HomeLinks } from "./HomeLinks";
 import { HomeWelcome } from "./HomeWelcome";
 import { HomeCurrentPosts } from "./HomeCurrentPosts";
@@ -18,7 +19,7 @@ type GroupAppointment = { appointmentId: string; occurrenceStartAt: string; occu
 type ResourceBooking = { id: string; resourceName: string; location: string; purpose: string; requesterName: string; startsAt: string; endsAt: string; isIntakeRequest?: boolean };
 type HomeBookings = { current: ResourceBooking[]; pending: ResourceBooking[] | null };
 type RecentEventFact = { eventDate: string; title: string; adults: number; children: number; checkedIn: number; firstTimeVisitors: number };
-const dashboardWidgetIds = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "currentPosts", "homeLinks", "personalFollowups"] as const;
+const dashboardWidgetIds = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "currentPosts", "homeLinks", "personalFollowups"] as const;
 type DashboardWidgetId = typeof dashboardWidgetIds[number];
 const defaultDashboardWidgets = { order: [...dashboardWidgetIds], visible: [...dashboardWidgetIds] };
 type WidgetLayout = typeof defaultDashboardWidgets;
@@ -42,6 +43,7 @@ const dashboardWidgetLabels: Record<DashboardWidgetId, TranslationKey> = {
   anniversaries: "overview.widgetAnniversaries", groupAppointments: "overview.widgetGroupAppointments",
   currentBookings: "overview.widgetCurrentBookings", resourceApprovals: "overview.resourceApprovals", recentEventFacts: "overview.widgetRecentEventFacts",
   dutyRequests: "overview.dutyRequests",
+  upcomingDuties: "overview.upcomingDuties",
   currentPosts: "overview.currentPosts",
   homeLinks: "overview.homeLinks",
   personalFollowups: "overview.personalFollowups",
@@ -88,6 +90,7 @@ export function Overview({ departmentId, departmentLocation, timeZone, contacts,
   const [bookings, setBookings] = useState<HomeBookings | null>(null);
   const [decidingBooking, setDecidingBooking] = useState(false);
   const [approvalFeedback, setApprovalFeedback] = useState("");
+  const [dutiesRevision, setDutiesRevision] = useState(0);
   const [recentEventFacts, setRecentEventFacts] = useState<RecentEventFact[] | null>(null);
   const [priorEventFacts, setPriorEventFacts] = useState<RecentEventFact[] | null>(null);
   const [detailsEvent, setDetailsEvent] = useState<ServiceEvent | null>(null);
@@ -249,7 +252,10 @@ export function Overview({ departmentId, departmentLocation, timeZone, contacts,
   const widgetContent: Record<DashboardWidgetId, ReactNode> = {
     personalFollowups: onOpenFollowupProfile && onOpenFollowups
       ? <HomePersonalFollowups key={departmentId} departmentId={departmentId} openProfile={onOpenFollowupProfile} openOverview={onOpenFollowups} /> : null,
-    dutyRequests: <HomeDutyRequests departmentId={departmentId} csrfToken={csrfToken} onOpenEvent={onOpenEvent} onOpenSchedule={() => onNavigate("Services & events")} />,
+    dutyRequests: <HomeDutyRequests departmentId={departmentId} csrfToken={csrfToken} onOpenEvent={onOpenEvent}
+      onOpenSchedule={() => onNavigate("Services & events")} onResponse={() => setDutiesRevision(revision => revision + 1)} />,
+    upcomingDuties: <HomeUpcomingDuties departmentId={departmentId} revision={dutiesRevision} onOpenEvent={onOpenEvent}
+      onOpenSchedule={() => onNavigate("Services & events")} />,
     stats: <section className="stat-grid community-overview-stats" aria-label={translate("overview.sectionLabel")}>
       {stats.map(({ label, value, detail, icon: Icon, page }) => <button className="stat-card community-stat-card" type="button" key={label} onClick={() => onNavigate(page)}><div className="stat-icon stat-icon-green"><Icon size={19} /></div><div className="stat-content"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div><ArrowRight className="community-stat-arrow" size={15} /></button>)}
     </section>,

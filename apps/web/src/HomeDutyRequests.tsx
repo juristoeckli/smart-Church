@@ -8,11 +8,12 @@ type Assignment = { eventId: string; title: string; date: string; time: string; 
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle?: string; sourceDate?: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
 type DutyRequests = { assignments: Assignment[]; swaps: Swap[]; hasMore: boolean };
 
-export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenSchedule }: {
+export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenSchedule, onResponse }: {
   departmentId: string;
   csrfToken: string;
   onOpenEvent: (id: string) => void;
   onOpenSchedule: () => void;
+  onResponse?: () => void;
 }) {
   const [requests, setRequests] = useState<DutyRequests>();
   const [refresh, setRefresh] = useState(0);
@@ -55,6 +56,7 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
         ? { ...current, swaps: current.swaps.filter((item) => item.id !== request.id) }
         : { ...current, assignments: current.assignments.filter((item) => item.eventId !== request.eventId || item.positionIndex !== request.positionIndex) }));
       setFeedback({ text: translate(decision === "accepted" ? "overview.dutyAccepted" : "overview.dutyDeclined") });
+      onResponse?.();
     } catch (reason) {
       setFeedback({ text: reason instanceof Error ? reason.message : translate("overview.dutyResponseFailed"), error: true });
     } finally {

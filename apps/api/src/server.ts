@@ -15,6 +15,7 @@ import { registerServiceEventFilesRoutes } from "./service-event-files.js";
 import { activeChurchToolsAttachmentLinkSql } from "./modules/churchtools-sync/event-attachments.js";
 import { churchToolsSavedAttachmentEvents } from "./modules/churchtools-sync/event-attachment-copies.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
+import { registerUpcomingDuties } from "./event-upcoming-duties.js";
 import { registerOpenDutyDigest } from "./open-duty-digest.js";
 import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
 import { registerWorshipCatalogFileRoutes } from "./worship-catalog-files.js";
@@ -4594,6 +4595,8 @@ registerOpenDutyDigest(app, { pool: pool ?? null, available: () => databaseReady
 
 registerPersonalDutyCalendar(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: activeDepartmentId, validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerUpcomingDuties(app, { pool: pool ?? null, available: () => databaseReady, resolveScope: activeDepartmentId });
 
 registerServiceQualificationVerification(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
