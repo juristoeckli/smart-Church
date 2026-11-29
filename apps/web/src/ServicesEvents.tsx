@@ -687,8 +687,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [followUpSavingId, setFollowUpSavingId] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isWorshipLibraryOpen, setIsWorshipLibraryOpen] = useState(false);
+  const [worshipAgendaEventId, setWorshipAgendaEventId] = useState<string>();
+  const worshipAgenda = eventsDepartmentId === departmentId ? events.find(event => event.id === worshipAgendaEventId) : undefined;
   const [newWorshipTemplate, setNewWorshipTemplate] = useState<Omit<ServicePlanTemplate, "id">>();
-  useEffect(() => { if (linkedSongNavigation || songSearchNavigation) setIsWorshipLibraryOpen(true); }, [linkedSongNavigation, songSearchNavigation]);
+  useEffect(() => { if (linkedSongNavigation || songSearchNavigation) { setWorshipAgendaEventId(undefined); setIsWorshipLibraryOpen(true); } }, [linkedSongNavigation, songSearchNavigation]);
   useEffect(() => {
     if (!linkedEventNavigation || isLoading || loadError || eventsDepartmentId !== departmentId) return;
     const target = events.find((event) => event.id === linkedEventNavigation.id);
@@ -1538,9 +1540,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
 
       <footer className="page-footer"><span>{translate("events.footer")}</span><span>© 2026 Smart Church</span></footer>
       {staffingRoleCatalogOpen && canManage && <StaffingRoleCatalog key={departmentId} departmentId={departmentId} csrfToken={csrfToken} catalog={staffingRoleCatalog} groups={groupDirectory} t={translateEventText} onDeclinePolicyChanged={() => void loadEvents()} onClose={() => setStaffingRoleCatalogOpen(false)} />}
-      {qualificationManagerOpen && canManage && <VolunteerQualificationSettings departmentId={departmentId} csrfToken={csrfToken} today={today} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning key={departmentId} csrfToken={csrfToken} today={today}
+      {qualificationManagerOpen && canManage && <VolunteerQualificationSettings departmentId={departmentId} csrfToken={csrfToken} today={today} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning key={departmentId} csrfToken={csrfToken} today={today} agenda={worshipAgenda}
         usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
-        onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
+        onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
 
       {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>{!detailsEvent.cancelledAt && (detailsEvent.churchToolsSavedAttachmentSource ||
           (canViewChurchToolsAttachments && (detailsEvent.importedFrom === "churchtools" || detailsEvent.churchToolsAttachmentSource))) && <ChurchToolsEventAttachments
@@ -1573,6 +1575,11 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         title={translate("events.openSongHelp")} onClick={() => downloadOpenSongSet(
           detailsEvent, worshipSongsDepartment === departmentId ? worshipSongs : [],
         )}><Download size={15} />{translate("events.downloadOpenSong")}</button>}
+      {eventsDepartmentId === departmentId && detailsEvent.timePlan?.some(item => item.songId) && <button className="button button-secondary" type="button" onClick={() => {
+        setWorshipAgendaEventId(detailsEvent.id);
+        setDetailsEvent(null); setAttachmentNavigation(null);
+        setIsWorshipLibraryOpen(true);
+      }}><Music2 size={15} />{translate("events.agendaSongs")}</button>}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <SongBeamerExport key={detailsEvent.id}
         event={detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenterExport key={detailsEvent.id}

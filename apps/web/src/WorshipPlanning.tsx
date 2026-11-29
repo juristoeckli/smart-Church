@@ -8,6 +8,7 @@ import { effectiveServicePlanRoles, servicePlanContactNames } from "./service-pl
 import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 import { buildWorshipSongUsage } from "./worship-song-usage";
+import { availableSongArrangements, collectAgendaSongs, songFilterKey, songMatchesArrangementFilters } from "./worship-song-filters";
 import { openServicePlanPrint } from "./service-plan-print";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
 import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
@@ -41,7 +42,7 @@ function editSongDraft(song: WorshipSong): SongDraft {
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, today, onOpenUsageEvent }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; today: string; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, today, onOpenUsageEvent, agenda }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; today: string; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
   const [tab, setTab] = useState<Tab>(canManage && initialTemplate ? "plans" : "songs");
   const [songs, setSongs] = useState<WorshipSong[]>([]);
   const [plans, setPlans] = useState<ServicePlanTemplate[]>([]);
@@ -52,6 +53,9 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+  const [agendaOnly, setAgendaOnly] = useState(Boolean(agenda));
+  const [keyFilter, setKeyFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
   const [usagePeriod, setUsagePeriod] = useState("all");
   const [usageFilter, setUsageFilter] = useState("all");
   const [usageOrder, setUsageOrder] = useState("name");
@@ -94,6 +98,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
       setTab("songs");
       setSearch(song.title);
       setCategoryFilter(""); setTagFilter(""); setUsageFilter("all");
+      setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false);
       setLinkedSongId(song.id);
     }
     handledSongRequestId.current = selectedSongRequestId;
@@ -105,13 +110,36 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     setTab("songs");
     setSearch(directorySearch.query);
     setCategoryFilter(""); setTagFilter(""); setUsageFilter("all");
+    setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false);
     setLinkedSongId("");
     setSongDraft(null);
     setPlanDraft(null);
     directorySearch.onHandled(directorySearch.requestId);
   }, [directorySearch]);
 
-  const activeSongs = useMemo(() => songs.filter(song => song.active || song.id === linkedSongId), [songs, linkedSongId]);
+  const agendaSongs = useMemo(() => collectAgendaSongs(agenda?.timePlan ?? []), [agenda]);
+  const planned = agenda && agendaOnly ? agendaSongs : undefined;
+  const activeSongs = useMemo(() => {
+    if (!planned) return songs.filter(song => song.active || song.id === linkedSongId);
+    const byId = new Map(songs.map(song => [song.id, song]));
+    return [...planned.keys()].flatMap(id => { const song = byId.get(id); return song ? [song] : []; });
+  }, [songs, linkedSongId, planned]);
+  const arrangementFilters = useMemo(() => {
+    const keys = new Map<string, string>();
+    const sources = new Map<string, string>();
+    for (const song of activeSongs) {
+      const options = availableSongArrangements(song, planned?.get(song.id));
+      const effectiveKeys = options.length ? options.map(option => option.key || song.defaultKey) : [song.defaultKey];
+      for (const key of effectiveKeys) if (key?.trim()) keys.set(songFilterKey(key), key);
+      for (const option of options) if (option.source?.trim()) sources.set(songFilterKey(option.source), option.source);
+    }
+    const byLabel = (a: [string, string], b: [string, string]) => a[1].localeCompare(b[1]);
+    return { keys: [...keys].sort(byLabel), sources: [...sources].sort(byLabel) };
+  }, [activeSongs, planned]);
+  useEffect(() => {
+    if (keyFilter && !arrangementFilters.keys.some(([key]) => key === keyFilter)) setKeyFilter("");
+    if (sourceFilter && !arrangementFilters.sources.some(([source]) => source === sourceFilter)) setSourceFilter("");
+  }, [arrangementFilters, keyFilter, sourceFilter]);
   const categories = useMemo(() => songLabels(activeSongs, "categories"), [activeSongs]);
   const tags = useMemo(() => songLabels(activeSongs, "tags"), [activeSongs]);
   useEffect(() => {
@@ -124,19 +152,20 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     const matches = activeSongs.filter(song => {
       if (categoryFilter && !song.categories?.some(label => labelKey(label) === categoryFilter)) return false;
       if (tagFilter && !song.tags?.some(label => labelKey(label) === tagFilter)) return false;
+      if (!songMatchesArrangementFilters(song, keyFilter, sourceFilter, planned?.get(song.id))) return false;
       if (usage && usageFilter !== "all" && usage.has(song.id) !== (usageFilter === "used")) return false;
       return !value || [song.title, song.authors, song.defaultKey, song.ccliNumber, ...(song.categories ?? []), ...(song.tags ?? []),
-        ...song.arrangements.filter(arrangement => arrangement.active).flatMap(arrangement => [arrangement.name, arrangement.key, arrangement.source]),
+        ...availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).flatMap(arrangement => [arrangement.name, arrangement.key, arrangement.source]),
       ].some(field => field && labelKey(field).includes(value));
     });
-    if (usage && usageOrder !== "name") matches.sort((left, right) => {
+    if (usage && !planned && usageOrder !== "name") matches.sort((left, right) => {
       const a = usage.get(left.id);
       const b = usage.get(right.id);
       return (usageOrder === "recent" ? (b?.[0].eventDate ?? "").localeCompare(a?.[0].eventDate ?? "") : (b?.length ?? 0) - (a?.length ?? 0))
         || left.title.localeCompare(right.title);
     });
     return matches;
-  }, [activeSongs, search, categoryFilter, tagFilter, usage, usageFilter, usageOrder]);
+  }, [activeSongs, search, categoryFilter, tagFilter, keyFilter, sourceFilter, planned, usage, usageFilter, usageOrder]);
 
   useEffect(() => {
     if (tab !== "songs" || !linkedSongId) return;
@@ -252,7 +281,11 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
       {error && <p className="user-access-feedback user-access-feedback-error" role="alert">{error}</p>}
       {loading ? <p className="community-empty">{translate("events.loadingWorship")}</p> : tab === "songs" ? <div className="worship-content">
         <div className="worship-toolbar"><label className="search-field"><Search size={16} /><input aria-label={translate("events.searchSongs")} placeholder={translate("events.searchSongs")} value={search} onChange={(event) => setSearch(event.target.value)} /></label>{canManage && <button className="button button-primary" type="button" onClick={() => setSongDraft(emptySong())}><Plus size={15} />{translate("events.addSong")}</button>}</div>
-        {!songDraft && (categories.length > 0 || tags.length > 0) && <div className="form-row">
+        {agenda && !songDraft && <label className="qualification-manager-active">
+          <input type="checkbox" checked={agendaOnly} onChange={event => setAgendaOnly(event.target.checked)} />
+          {translate("events.agendaSongsFor").replace("{event}", agenda.title)}
+        </label>}
+        {!songDraft && (categories.length > 0 || tags.length > 0 || arrangementFilters.keys.length > 0 || arrangementFilters.sources.length > 0) && <div className="form-row">
           {categories.length > 0 && <label>{translate("events.songCategories")}<select value={categoryFilter} onChange={event => {
             setCategoryFilter(event.target.value); setLinkedSongId("");
           }}><option value="">{translate("events.allSongCategories")}</option>
@@ -262,6 +295,14 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
             setTagFilter(event.target.value); setLinkedSongId("");
           }}><option value="">{translate("events.allSongTags")}</option>
             {tags.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>}
+          {arrangementFilters.keys.length > 0 && <label>{translate("events.songKeyFilter")}<select value={keyFilter} onChange={event => setKeyFilter(event.target.value)}>
+            <option value="">{translate("events.allSongKeys")}</option>
+            {arrangementFilters.keys.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>}
+          {arrangementFilters.sources.length > 0 && <label>{translate("events.arrangementSource")}<select value={sourceFilter} onChange={event => setSourceFilter(event.target.value)}>
+            <option value="">{translate("events.allSongSources")}</option>
+            {arrangementFilters.sources.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>}
         </div>}
         {!songDraft && usage && <div className="form-row">
@@ -273,10 +314,10 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
             <option value="all">{translate("events.songUsageAny")}</option><option value="used">{translate("events.songUsageScheduled")}</option>
             <option value="unused">{translate("events.songUsageUnused")}</option>
           </select></label>
-          <label>{translate("events.songUsageOrder")}<select value={usageOrder} onChange={event => setUsageOrder(event.target.value)}>
+          {!planned && <label>{translate("events.songUsageOrder")}<select value={usageOrder} onChange={event => setUsageOrder(event.target.value)}>
             <option value="name">{translate("events.songTitle")}</option><option value="most">{translate("events.songUsageMost")}</option>
             <option value="recent">{translate("events.songUsageRecent")}</option>
-          </select></label>
+          </select></label>}
         </div>}
         {songDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void saveSong(event)}>
           <div className="worship-editor-heading"><h3>{songDraft.id ? translate("events.songTitle") : translate("events.addSong")}</h3><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={() => setSongDraft(null)}><X size={17} /></button></div>
@@ -331,7 +372,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
           </details> : <small>{translate("events.songUsageUnused")}</small>)}
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
-          {song.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => <small key={arrangement.id}>{[arrangement.name, arrangement.key, arrangement.bpm && `${arrangement.bpm} BPM`, arrangement.timeSignature, arrangement.source].filter(Boolean).join(" · ")}{arrangement.chartUrl && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{arrangement.audioUrl && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>)}</div>{canManage && <button className="button button-secondary" type="button" onClick={() => setSongDraft(editSongDraft(song))}>{translate("events.editSong")}</button>}</article>;
+          {availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).map((arrangement) => <small key={arrangement.id}>{[arrangement.name, arrangement.key, arrangement.bpm && `${arrangement.bpm} BPM`, arrangement.timeSignature, arrangement.source].filter(Boolean).join(" · ")}{arrangement.chartUrl && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{arrangement.audioUrl && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>)}</div>{canManage && <button className="button button-secondary" type="button" onClick={() => setSongDraft(editSongDraft(song))}>{translate("events.editSong")}</button>}</article>;
         })}{filteredSongs.length === 0 && <p className="community-empty">{translate("events.noSongs")}</p>}</div>}
       </div> : <div className="worship-content">
         {canManage && <div className="worship-toolbar"><span>{translate("events.planTemplatesHelp")}</span><button className="button button-primary" type="button" onClick={() => setPlanDraft(emptyPlan())}><Plus size={15} />{translate("events.addTemplate")}</button></div>}
