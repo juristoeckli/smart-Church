@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceQualificationVerification, ServiceQualificationVerificationHistoryEntry } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 
@@ -56,7 +56,7 @@ function VerificationHistory({ departmentId, endpoint }: { departmentId: string;
   </details>;
 }
 
-export function VolunteerQualificationVerification({ departmentId, csrfToken, qualificationId, active, contacts, contactIds, onChanged }: {
+export function VolunteerQualificationVerification({ departmentId, csrfToken, qualificationId, active, contacts, contactIds, onChanged, requestedReview }: {
   departmentId: string;
   csrfToken: string;
   qualificationId: string;
@@ -64,6 +64,7 @@ export function VolunteerQualificationVerification({ departmentId, csrfToken, qu
   contacts: Contact[];
   contactIds: string[];
   onChanged: () => Promise<void>;
+  requestedReview?: { contactId: string } | null;
 }) {
   const [open, setOpen] = useState(false);
   const [contactId, setContactId] = useState("");
@@ -74,10 +75,20 @@ export function VolunteerQualificationVerification({ departmentId, csrfToken, qu
   const [saving, setSaving] = useState(false);
   const [revision, setRevision] = useState(0);
   const base = "/api/events/volunteer-qualifications/" + qualificationId;
+  const credentialHeading = useRef<HTMLElement>(null);
   const volunteers = contacts.filter(person => contactIds.includes(person.id));
   const person = volunteers.find(item => item.id === contactId);
   const verification = person && verifications?.[person.id];
   const canEdit = active && !!person && !person.archivedAt && person.status === "member";
+
+  useEffect(() => {
+    if (!requestedReview) return;
+    setContactId(requestedReview.contactId);
+    setOpen(true);
+    setMessage("");
+    setSaveError("");
+    credentialHeading.current?.focus();
+  }, [requestedReview]);
 
   useEffect(() => {
     if (!open) return;
@@ -122,8 +133,8 @@ export function VolunteerQualificationVerification({ departmentId, csrfToken, qu
   }
 
   if (!volunteers.length) return null;
-  return <details className="qualification-verification" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Credential verification</summary>
+  return <details className="qualification-verification" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary ref={credentialHeading}>Credential verification</summary>
     {open && <>
       {readError && <p role="alert">{readError}</p>}
       {!verifications && !readError && <p role="status">Loading credential verification…</p>}

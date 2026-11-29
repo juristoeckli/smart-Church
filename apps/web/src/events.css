@@ -59,6 +59,11 @@
 .qualification-verification { padding: 0.7rem; border: 1px solid var(--line); border-radius: 8px; }
 .qualification-verification summary { cursor: pointer; }
 .qualification-verification form { margin-top: 0.75rem; }
+.qualification-review-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 0.65rem; margin-top: 0.75rem; }
+.qualification-review-list { display: grid; list-style: none; padding: 0; gap: 0.55rem; }
+.qualification-review-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: 6px; }
+.qualification-review-list li > div:first-child { display: grid; gap: 0.2rem; }
+.qualification-review-list li > div:last-child { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .imported-facts-comparison { width: 100%; border-collapse: collapse; }
 .imported-facts-comparison caption { margin-bottom: 0.65rem; text-align: left; font-weight: 650; }
 .imported-facts-comparison th, .imported-facts-comparison td { padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--line); }
