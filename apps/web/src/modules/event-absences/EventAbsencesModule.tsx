@@ -9,9 +9,14 @@ type RoleConflict = { eventId: string; eventDate: string; eventTitle: string; ro
 const reasons: Record<Reason, string> = { holiday: "Holiday", illness: "Illness", family: "Family", work: "Work", other: "Other" };
 const isoDay = (value: Date) => value.toISOString().slice(0, 10);
 
-export function EventAbsencesModule({ department, departmentId, csrfToken }: ModuleContext) {
+export function EventAbsencesModule(context: ModuleContext) {
+  return <EventAbsencesPanel key={context.departmentId} {...context} />;
+}
+
+function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEntity }: ModuleContext) {
   const [absences, setAbsences] = useState<Absence[]>([]);
   const [conflicts, setConflicts] = useState<RoleConflict[]>([]);
+  const [conflictsTruncated, setConflictsTruncated] = useState(false);
   const [category, setCategory] = useState("");
   const [appliedCategory, setAppliedCategory] = useState("");
   const [categories, setCategories] = useState<string[]>([]);
@@ -44,6 +49,7 @@ export function EventAbsencesModule({ department, departmentId, csrfToken }: Mod
     if (!response.ok) throw new Error("error" in data ? data.error ?? "Could not load staffing conflicts." : "Could not load staffing conflicts.");
     const rows = Array.isArray(data) ? data : [];
     setConflicts(rows);
+    setConflictsTruncated(response.headers.get("x-smart-church-results-truncated") === "true");
     if (!appliedCategory) setCategories([...new Set(rows.flatMap(row => row.category ? [row.category] : []))].sort((a, b) => a.localeCompare(b)));
   }, [appliedCategory, from, headers, to]);
 
@@ -107,7 +113,8 @@ export function EventAbsencesModule({ department, departmentId, csrfToken }: Mod
     </div>
     {canManage && <section className="event-absences-panel event-absence-conflicts">
       <div className="event-conflict-heading"><div><h2><AlertTriangle size={17} /> Assigned volunteers unavailable</h2><p>This view identifies assignments that overlap an active absence. It never changes the roster.</p></div><div className="event-absences-range"><label>From<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label><label>To<input type="date" min={from} value={to} onChange={(event) => setTo(event.target.value)} /></label><label>Role category<input type="search" list="absence-role-categories" maxLength={80} placeholder="All categories" value={category} onChange={event => { setCategory(event.target.value); if (!event.target.value.trim()) setAppliedCategory(""); }} /></label><datalist id="absence-role-categories">{categories.map(name => <option key={name} value={name} />)}</datalist><button className="button button-secondary" type="button" onClick={() => { const next = category.trim(); if (next === appliedCategory) void refreshConflicts(); else setAppliedCategory(next); }}>Refresh</button></div></div>
-      {conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th><th>Unavailable</th><th>Reason</th></tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{conflict.eventDate}</td><td>{conflict.eventTitle}</td><td>{conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td><td>{conflict.absenceStartsAtUtc && conflict.absenceEndsAtUtc ? time.formatRange(new Date(conflict.absenceStartsAtUtc), new Date(conflict.absenceEndsAtUtc)) : conflict.absenceStartsOn + " – " + conflict.absenceEndsOn}</td><td>{conflict.reason ? reasons[conflict.reason] : "—"}</td></tr>)}</tbody></table></div> : <p className="event-absences-empty">No assigned role conflicts match these filters.</p>}
+      {conflictsTruncated && <p role="status">Only the first 5,000 conflicts are shown. Narrow the date range or choose a role category to see more specific results.</p>}
+      {conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th><th>Unavailable</th><th>Reason</th></tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{conflict.eventDate}</td><td>{onNavigateEntity ? <button className="button button-quiet" type="button" onClick={() => onNavigateEntity("event", conflict.eventId)}>{conflict.eventTitle}</button> : conflict.eventTitle}</td><td>{conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td><td>{conflict.absenceStartsAtUtc && conflict.absenceEndsAtUtc ? time.formatRange(new Date(conflict.absenceStartsAtUtc), new Date(conflict.absenceEndsAtUtc)) : conflict.absenceStartsOn + " – " + conflict.absenceEndsOn}</td><td>{conflict.reason ? reasons[conflict.reason] : "—"}</td></tr>)}</tbody></table></div> : <p className="event-absences-empty">No assigned role conflicts match these filters.</p>}
     </section>}
   </main>;
 }

@@ -107,10 +107,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   app.get<{ Querystring: { from?: string; to?: string; category?: string } }>("/api/modules/event-absences/role-conflicts", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: { from: date, to: date, category: { type: "string", maxLength: 80 } } } },
   }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
     const departmentId = await site(request, reply);
     if (!departmentId) return reply;
     if (!isManager(request)) return reply.code(403).send({ error: "Event manager access is required to view team absence conflicts." });
     if (!isIsoDate(request.query.from!) || !isIsoDate(request.query.to!) || request.query.to! < request.query.from!) return reply.code(400).send({ error: "Choose a valid date range." });
+    const daysBetween = (Date.parse(request.query.to!) - Date.parse(request.query.from!)) / 86_400_000;
+    if (daysBetween >= 366) return reply.code(400).send({ error: "Choose a date range of 366 days or fewer." });
     const { rows: timedEvents } = await pool!.query<{ id: string; date: string; allDay: boolean; from: string | null; to: string | null; zone: string }>(`
       SELECT event.id,event.event_date::text AS date,event.is_all_day AS "allDay",
              to_char(event.start_time,'HH24:MI:SS') AS "from",to_char(event.end_time,'HH24:MI:SS') AS "to",location.time_zone AS zone
@@ -158,9 +161,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          ) absence ON true
         WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
           AND ($4::text IS NULL OR lower(trim(role_item.value->>'category'))=lower($4))
-        ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name LIMIT 5000`,
+        ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name,event.id,role_item.position_number,absence.id LIMIT 5001`,
       [departmentId, request.query.from, request.query.to, request.query.category?.trim() || null, JSON.stringify(windows)],
     );
-    return result.rows;
+    reply.header("X-Smart-Church-Results-Truncated", String(result.rows.length > 5000));
+    return result.rows.slice(0, 5000);
   });
 }
