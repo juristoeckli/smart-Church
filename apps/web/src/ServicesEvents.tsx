@@ -978,7 +978,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       responsible: responsibleName(event),
       assigneesForRole: (role) => (event.positions ?? []).filter((position) => position.name === role).flatMap((position) => {
         const contact = contacts.find((candidate) => candidate.id === position.contactId);
-        return contact ? [contact.firstName + " " + contact.lastName] : [];
+        return contact ? [contact.firstName + " " + contact.lastName] : position.assigneeName ? [position.assigneeName] : [];
       }),
     });
     if (!opened) onNotice("Allow pop-ups to print the service run sheet.");
