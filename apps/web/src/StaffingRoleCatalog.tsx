@@ -9,6 +9,7 @@ export type ServiceStaffingRole = {
   eventChatAllowed: boolean;
   dutyReminderEmailEnabled?: boolean;
   selfDeclineAllowed?: boolean;
+  liveRunSheetAllowed?: boolean;
   candidateGroupIds?: string[];
   archivedAt?: string | null;
 };
@@ -18,8 +19,9 @@ type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & {
   candidateGroupIds: string[];
   dutyReminderEmailEnabled: boolean;
   selfDeclineAllowed: boolean;
+  liveRunSheetAllowed: boolean;
 };
-const emptyDraft: RoleDraft = { name: "", category: "", eventChatAllowed: true, candidateGroupIds: [], dutyReminderEmailEnabled: false, selfDeclineAllowed: true };
+const emptyDraft: RoleDraft = { name: "", category: "", eventChatAllowed: true, candidateGroupIds: [], dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
 const endpoint = "/api/events/staffing-roles";
 
 function roleDraft(role: ServiceStaffingRole): RoleDraft {
@@ -30,6 +32,7 @@ function roleDraft(role: ServiceStaffingRole): RoleDraft {
     candidateGroupIds: role.candidateGroupIds ?? [],
     dutyReminderEmailEnabled: role.dutyReminderEmailEnabled ?? false,
     selfDeclineAllowed: role.selfDeclineAllowed ?? true,
+    liveRunSheetAllowed: role.liveRunSheetAllowed ?? false,
   };
 }
 
@@ -141,6 +144,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
           ...(restore ? {} : {
             dutyReminderEmailEnabled: draft.dutyReminderEmailEnabled,
             selfDeclineAllowed: draft.selfDeclineAllowed,
+            liveRunSheetAllowed: draft.liveRunSheetAllowed,
           }),
           ...(restore ? { archived: false } : candidateGroupsChanged ? { candidateGroupIds: draft.candidateGroupIds } : {}),
         }) }),
@@ -192,6 +196,10 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
         onChange={(event) => setDraft((current) => ({ ...current, selfDeclineAllowed: event.target.checked }))} />
         {t("Allow volunteers to decline this role")}</label>
       <p>{t("Turn this off if volunteers must contact an event manager to decline. They can still accept assignments.")}</p>
+      <label className="qualification-manager-active"><input type="checkbox" checked={draft.liveRunSheetAllowed} disabled={busy}
+        onChange={event => setDraft(current => ({ ...current, liveRunSheetAllowed: event.target.checked }))} />
+        {t("Allow this role to control the live run sheet")}</label>
+      <p>{t("Volunteers with an active assignment to this role can control the live run sheet for that event.")}</p>
       <StaffingGroupChecklist groups={groups} selectedIds={draft.candidateGroupIds} savedIds={savedGroupIds}
         disabled={busy} legend={t("Candidate groups")}
         explanation={t("Suggest eligible active group members when scheduling this role. Other eligible volunteers remain available.")}

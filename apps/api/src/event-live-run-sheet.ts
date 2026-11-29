@@ -3,11 +3,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { timedRunSheet, type LiveRunSheetAction, type LiveRunSheetStatus, type ServicePlanItem } from "@smart-church/contracts";
 import { canonicalTimeZone, resolveAppointmentWallTime } from "./calendar-time.js";
+import { hasLocationPermission } from "./location-grants.js";
 
 type Dependencies = {
   pool: Pool | null;
   available: () => boolean;
-  resolveScope: (request: FastifyRequest, reply: FastifyReply, manage: boolean) => Promise<string | null>;
+  resolveScope: (request: FastifyRequest, reply: FastifyReply) => Promise<string | null>;
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
   now?: () => number;
@@ -27,6 +28,7 @@ type EventRow = {
   end_time: string | null;
   is_all_day: boolean;
   time_zone: string;
+  can_control: boolean;
 };
 type Params = { id: string };
 type Command = { action: LiveRunSheetAction; expectedRevision: string | null };
@@ -39,7 +41,23 @@ const body = { type: "object", additionalProperties: false, required: ["action",
 } } as const;
 const eventQuery = `SELECT event.time_plan, event.live_run_sheet, event.source_system, event.cancelled_at,
   event.event_date::text, to_char(event.start_time, 'HH24:MI') AS start_time,
-  to_char(event.end_time, 'HH24:MI') AS end_time, event.is_all_day, department.time_zone
+  to_char(event.end_time, 'HH24:MI') AS end_time, event.is_all_day, department.time_zone,
+  ($4::boolean OR EXISTS (
+    SELECT 1
+      FROM department_memberships membership
+      JOIN app_users actor ON actor.id=membership.user_id AND actor.is_enabled AND NOT actor.is_service_user
+      JOIN contacts person ON person.id=membership.contact_id
+        AND person.department_id=membership.department_id AND person.archived_at IS NULL
+      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
+        WITH ORDINALITY AS slot(position,ordinal)
+      JOIN service_staffing_roles role ON role.department_id=event.department_id
+        AND role.id::text=lower(slot.position->>'staffingRoleId') AND role.archived_at IS NULL AND role.live_run_sheet_allowed
+      LEFT JOIN event_position_responses response ON response.event_id=event.id
+        AND response.position_index=slot.ordinal-1 AND response.contact_id=person.id
+      WHERE membership.department_id=event.department_id AND membership.user_id=$3
+        AND person.id::text=lower(slot.position->>'contactId')
+        AND COALESCE(response.status,slot.position->>'sourceResponseStatus','pending')<>'declined'
+  )) AS can_control
   FROM service_events event JOIN departments department ON department.id=event.department_id
   WHERE event.department_id=$1 AND event.id=$2`;
 
@@ -81,7 +99,7 @@ function scheduleOffset(row: EventRow, plan: ServicePlanItem[], active: NonNulla
 
 function status(row: EventRow, plan: ServicePlanItem[], state: StoredState | null, now: number): LiveRunSheetStatus {
   const active = state?.active;
-  return { revision: state?.revision ?? null, active: active ? {
+  return { revision: state?.revision ?? null, canControl: row.can_control && plan.length > 0, active: active ? {
     mode: active.mode, index: active.index, title: plan[active.index].title,
     previous: active.index > 0, nextTitle: plan[active.index + 1]?.title ?? null,
     remainingMs: remainingTime(active, now), scheduleOffsetMs: scheduleOffset(row, plan, active),
@@ -112,26 +130,31 @@ function transition(plan: ServicePlanItem[], active: StoredState["active"], acti
 }
 
 export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, available, resolveScope, validateMutation, lockDepartmentForWrite, now = Date.now }: Dependencies) {
-  async function scope(request: FastifyRequest, reply: FastifyReply, manage: boolean) {
+  async function scope(request: FastifyRequest, reply: FastifyReply) {
     reply.header("Cache-Control", "private, no-store");
     if (!pool || !available()) {
       reply.code(503).send({ error: "The live run sheet is unavailable." });
       return null;
     }
-    return resolveScope(request, reply, manage);
+    return resolveScope(request, reply);
+  }
+
+  function eventParams(request: FastifyRequest<{ Params: Params }>, departmentId: string) {
+    return [departmentId, request.params.id, request.authenticatedUser?.id ?? null,
+      hasLocationPermission(request.activeDepartmentRole, request.activeDepartmentPermissions, "events_manage")];
   }
 
   app.get<{ Params: Params }>(path, { schema: { params } }, async (request, reply) => {
-    const departmentId = await scope(request, reply, false);
+    const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
-    const { rows: [row] } = await pool!.query<EventRow>(eventQuery, [departmentId, request.params.id]);
+    const { rows: [row] } = await pool!.query<EventRow>(eventQuery, eventParams(request, departmentId));
     if (!row) return reply.code(404).send({ error: "Event not found." });
     const { plan, state } = agenda(row);
     return status(row, plan, state, now());
   });
 
   app.put<{ Params: Params; Body: Command }>(path, { schema: { params, body } }, async (request, reply) => {
-    const departmentId = await scope(request, reply, true);
+    const departmentId = await scope(request, reply);
     if (!departmentId || !validateMutation(request, reply)) return reply;
     const client = await pool!.connect();
     try {
@@ -140,10 +163,14 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
       }
-      const { rows: [row] } = await client.query<EventRow>(eventQuery + " FOR UPDATE OF event", [departmentId, request.params.id]);
+      const { rows: [row] } = await client.query<EventRow>(eventQuery + " FOR UPDATE OF event", eventParams(request, departmentId));
       if (!row) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Event not found." });
+      }
+      if (!row.can_control) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ error: "You do not have permission to control this live run sheet." });
       }
       const { plan, planHash, state } = agenda(row);
       const timestamp = now();

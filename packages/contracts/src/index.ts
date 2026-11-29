@@ -81,6 +81,7 @@ export interface ServiceEventFactsPeriod {
 export type LiveRunSheetAction = "start" | "previous" | "next" | "pause" | "resume" | "stop";
 export type LiveRunSheetStatus = {
   revision: string | null;
+  canControl: boolean;
   active: {
     mode: "running" | "paused";
     index: number;

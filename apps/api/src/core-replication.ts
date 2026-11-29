@@ -33,7 +33,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 57 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 58 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -71,13 +71,15 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
       || typeof role.name !== "string" || !role.name.trim() || role.name.length > 80
       || typeof role.category !== "string" || role.category.length > 80 || typeof role.event_chat_allowed !== "boolean"
       || (snapshot.version >= 56 && typeof role.duty_reminder_email_enabled !== "boolean")
-      || (snapshot.version >= 57 && typeof role.self_decline_allowed !== "boolean")) return null;
+      || (snapshot.version >= 57 && typeof role.self_decline_allowed !== "boolean")
+      || (snapshot.version >= 58 && typeof role.live_run_sheet_allowed !== "boolean")) return null;
     const id = role.id.toLowerCase();
     if (roleIds.has(id)) return null;
     roleIds.add(id);
   }
   tables.service_staffing_roles = roleRows.map(role => ({ ...role, duty_reminder_email_enabled: role.duty_reminder_email_enabled ?? false,
-    self_decline_allowed: role.self_decline_allowed ?? true }));
+    self_decline_allowed: role.self_decline_allowed ?? true,
+    live_run_sheet_allowed: snapshot.version >= 58 && role.live_run_sheet_allowed === true }));
   const candidateLinks = tables.service_staffing_role_candidate_groups ?? [];
   if (snapshot.version >= 54 && !Array.isArray(snapshot.tables.service_staffing_role_candidate_groups)) return null;
   if (snapshot.version < 54 && candidateLinks.length) return null;
@@ -342,7 +344,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 57, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 58, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -424,7 +426,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "48",
+    schemaVersion: "49",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -538,6 +540,9 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 57 && (await client.query(
         "SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND NOT self_decline_allowed LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's staffing role decline policies.");
+      if (snapshot.version < 58 && (await client.query(
+        "SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND live_run_sheet_allowed LIMIT 1", [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's live run-sheet role permissions.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))

@@ -69,7 +69,7 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
   }, [departmentId, path]);
 
   async function command(action: LiveRunSheetAction) {
-    if (!sample || changeInProgress.current) return;
+    if (!sample || !(sample.status.canControl ?? canManage) || changeInProgress.current) return;
     const controller = new AbortController();
     changeInProgress.current = controller;
     requestVersion.current += 1;
@@ -86,6 +86,9 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
       if (controller.signal.aborted) return;
       if (!response.ok) {
         if (response.status === 409) setSample(null);
+        if (response.status === 403) setSample(current => current && {
+          ...current, status: { ...current.status, canControl: false },
+        });
         throw new Error(result.error ?? "Could not update the live run sheet.");
       }
       setSample({ status: result, receivedAt: performance.now() });
@@ -100,6 +103,7 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
   }
 
   const active = sample?.status.active;
+  const canControl = sample?.status.canControl ?? canManage;
   const offset = active?.scheduleOffsetMs;
   let scheduleStatus: string | undefined;
   if (offset != null) {
@@ -116,7 +120,7 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
       <Countdown sample={sample} />
       {scheduleStatus && <p role="status">{scheduleStatus}</p>}
       <p>{active.nextTitle ? <>Next · <strong>{active.nextTitle}</strong></> : "Last run-sheet item."}</p>
-      {canManage && <div className="button-row" role="group" aria-label="Live run sheet controls">
+      {canControl && <div className="button-row" role="group" aria-label="Live run sheet controls">
         <button type="button" disabled={busy || !active.previous} onClick={() => void command("previous")}>Previous</button>
         <button type="button" disabled={busy || !active.nextTitle} onClick={() => void command("next")}>Next</button>
         <button type="button" disabled={busy} onClick={() => void command(active.mode === "paused" ? "resume" : "pause")}>
@@ -126,7 +130,7 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
       </div>}
     </> : <>
       {children}
-      {canManage && <button type="button" disabled={!sample || busy} onClick={() => void command("start")}>Start live run sheet</button>}
+      {canControl && <button type="button" disabled={!sample || busy} onClick={() => void command("start")}>Start live run sheet</button>}
     </>}
   </>;
 }

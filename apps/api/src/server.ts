@@ -4209,7 +4209,7 @@ registerEventAgendaStatus(app, { pool: pool ?? null, available: () => databaseRe
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerLiveRunSheetRoutes(app, { pool: pool ?? null, available: () => databaseReady,
-  resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
+  resolveScope: activeDepartmentId,
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerEventVolunteerAbsenceRoutes(app, { pool: pool ?? null, available: () => databaseReady,
