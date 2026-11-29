@@ -1,0 +1,1 @@
+ALTER TABLE churchtools_service_event_provenance ALTER COLUMN source_appointment_id DROP NOT NULL;
