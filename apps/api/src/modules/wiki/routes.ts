@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { createWikiPdf } from "./pdf.js";
 import { registerWikiReplication } from "./replication.js";
 import { storedFileUploadLimit, storedFileUploadMetadata } from "../file-storage/upload.js";
+import { worshipSongCategoryAccessEnabled, worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
+import { redactWikiSongReferences, restoreWikiSongReferencePlaceholders, wikiSongLinkId, wikiSongReferences } from "./song-entities.js";
 
 type WikiAudience = "location" | "group" | "managers";
 type WikiPageRow = { id: string; category_id: string; title: string; content_html: string; status: "active" | "archived"; redirect_page_id?: string | null; is_homepage: boolean; audience?: WikiAudience; audience_group_id?: string | null; created_at: Date | string; updated_at: Date | string; updated_by: string | null; editor_name?: string | null; edit_revision?: string };
@@ -47,6 +50,10 @@ function safeHtml(value: string, pageId?: string): string {
     }
     if (tag === "br" || tag === "hr") return `<${tag}>`;
     if (tag !== "a" && tag !== "span") return `<${tag}>`;
+    const restrictedSong = tag === "span" && pageId
+      ? attributes.match(/\sdata-restricted-song\s*=\s*(["'])([a-f0-9-]{36}:\d{1,10}:\d{1,6})\1/i)?.[2]
+      : null;
+    if (restrictedSong?.startsWith(pageId + ":")) return `<span data-restricted-song="${restrictedSong}">`;
     const hrefMatch = tag === "a" ? attributes.match(/\bhref\s*=\s*(["'])(.*?)\1/i) : null;
     const href = hrefMatch?.[2]?.trim() ?? "";
     const safeHref = /^(https?:\/\/|mailto:|\/|#)/i.test(href) && !/^\/\//.test(href) ? href.replace(/["<>\u0000-\u001f]/g, "") : "";
@@ -144,8 +151,31 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       return id && allowedIds.has(id) ? full : "<span>Restricted Wiki page</span>";
     });
   }
-  async function readableWikiContent(html: string, request: FastifyRequest, departmentId: string, pageId: string) {
-    const content = await hideUnreadableWikiEntityLinks(html, request, departmentId);
+  async function readableWikiSongIds(
+    db: Pick<PoolClient, "query">, departmentId: string, userId: string, ids: string[],
+  ) {
+    const distinct = [...new Set(ids.filter(Boolean))];
+    if (!distinct.length) return new Set<string>();
+    const { rows } = await db.query<{ id: string }>(
+      `SELECT song.id FROM worship_songs song WHERE song.id=ANY($3::uuid[]) AND song.active
+        AND ${worshipSongCategoryAccessSql("song", "$1", "$2", "view")}`, [departmentId, userId, distinct],
+    );
+    return new Set(rows.map(({ id }) => id));
+  }
+
+  async function hideUnreadableWikiSongLinks(
+    html: string, request: FastifyRequest, departmentId: string,
+    editor?: { pageId: string; revision: string }, db: Pick<PoolClient, "query"> = pool!,
+  ) {
+    const references = wikiSongReferences(html);
+    if (!references.length || !await worshipSongCategoryAccessEnabled(db, departmentId)) return html;
+    const visible = await readableWikiSongIds(db, departmentId, request.authenticatedUser!.id, references.map(({ id }) => id));
+    return redactWikiSongReferences(html, references, visible, editor);
+  }
+
+  async function readableWikiContent(html: string, request: FastifyRequest, departmentId: string, pageId: string, editRevision?: string) {
+    const editor = editRevision && isWikiManager(request) ? { pageId, revision: editRevision } : undefined;
+    const content = await hideUnreadableWikiSongLinks(await hideUnreadableWikiEntityLinks(html, request, departmentId), request, departmentId, editor);
     if (isWikiManager(request) || !/<img\b/i.test(content)) return content;
     const result = await pool!.query<{ file_id: string }>(`SELECT attachment.file_id FROM wiki_page_files attachment
       JOIN stored_files stored ON stored.id=attachment.file_id AND stored.department_id=attachment.department_id
@@ -159,6 +189,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   }
 
   async function canFollowWikiLink(value: string, request: FastifyRequest, departmentId: string) {
+    const songId = wikiSongLinkId(value);
+    if (songId && await worshipSongCategoryAccessEnabled(pool!, departmentId)) {
+      return (await readableWikiSongIds(pool!, departmentId, request.authenticatedUser!.id, [songId])).has(songId);
+    }
     const id = value.match(/^(?:#wiki:|#entity:wiki:|\/wiki\/)([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i)?.[1];
     return !id || await canReadPage(request, departmentId, id);
   }
@@ -205,9 +239,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const songsInstalled = await pool!.query<{ installed: boolean }>("SELECT to_regclass('public.worship_songs') IS NOT NULL AS installed");
     if (!songsInstalled.rows[0]?.installed) return [];
     return (await pool!.query<{ id: string; title: string; detail: string }>(
-      `SELECT id,title,authors AS detail FROM worship_songs
-        WHERE department_id=$1 AND active=true AND title ILIKE $2
-        ORDER BY lower(title),id LIMIT 50`, [departmentId, pattern],
+      `SELECT song.id,song.title,song.authors AS detail FROM worship_songs song
+        WHERE song.active AND song.title ILIKE $2 AND ${worshipSongCategoryAccessSql("song", "$1", "$3", "view")}
+        ORDER BY lower(song.title),song.id LIMIT 50`, [departmentId, pattern, request.authenticatedUser!.id],
     )).rows.map((song) => ({ ...song, detail: song.detail || "" }));
   });
 
@@ -312,8 +346,44 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
     const categoryFilter = selectedCategories.length ? [...new Set(selectedCategories.map((id) => id.toLowerCase()))] : null;
     const search = (request.query.search ?? "").trim().slice(0, 120);
-    const result = await pool!.query<WikiPageRow>(`SELECT page.id,page.category_id,page.title,''::text AS content_html,page.status,page.redirect_page_id,page.is_homepage,page.audience,page.audience_group_id,page.created_at,page.updated_at,page.updated_by,COALESCE(page.updated_actor_name,editor.display_name) AS editor_name FROM wiki_pages page LEFT JOIN app_users editor ON editor.id=page.updated_by WHERE page.department_id=$1 AND page.status=$2 AND (NOT $7::boolean OR page.redirect_page_id IS NULL) AND ($3::uuid[] IS NULL OR page.category_id=ANY($3::uuid[])) AND ($4='' OR page.title ILIKE '%'||$4||'%' OR ($5::boolean AND regexp_replace(page.content_html,'<[^>]*>',' ','g') ILIKE '%'||$4||'%')) AND ${pageReadCondition("page", 5, 6)} ORDER BY page.is_homepage DESC,page.updated_at DESC,lower(page.title) LIMIT 300`, [departmentId, status, categoryFilter, search, isWikiManager(request), request.authenticatedUser!.id, request.query.hideRedirects === "true"]);
-    return result.rows.map(pageDto);
+    const wikiManager = isWikiManager(request);
+    const userId = request.authenticatedUser!.id;
+    const filterSongMatches = Boolean(search) && wikiManager && request.activeDepartmentRole !== "site_admin"
+      && await worshipSongCategoryAccessEnabled(pool!, departmentId);
+    const pageLimit = 300;
+    const pages: WikiPageRow[] = [];
+    for (let offset = 0; pages.length < pageLimit; offset += pageLimit) {
+      const { rows } = await pool!.query<WikiPageRow>(
+        `SELECT page.id,page.category_id,page.title,${filterSongMatches ? "page.content_html" : "''::text"} AS content_html,
+                page.status,page.redirect_page_id,page.is_homepage,page.audience,page.audience_group_id,page.created_at,page.updated_at,
+                page.updated_by,COALESCE(page.updated_actor_name,editor.display_name) AS editor_name
+           FROM wiki_pages page LEFT JOIN app_users editor ON editor.id=page.updated_by
+          WHERE page.department_id=$1 AND page.status=$2 AND (NOT $7::boolean OR page.redirect_page_id IS NULL)
+            AND ($3::uuid[] IS NULL OR page.category_id=ANY($3::uuid[]))
+            AND ($4='' OR page.title ILIKE '%'||$4||'%' OR ($5::boolean AND regexp_replace(page.content_html,'<[^>]*>',' ','g') ILIKE '%'||$4||'%'))
+            AND ${pageReadCondition("page", 5, 6)}
+          ORDER BY page.is_homepage DESC,page.updated_at DESC,lower(page.title),page.id LIMIT $8 OFFSET $9`,
+        [departmentId, status, categoryFilter, search, wikiManager, userId, request.query.hideRedirects === "true", pageLimit, offset],
+      );
+      if (!filterSongMatches) return rows.map(pageDto);
+      const candidates = rows.map(row => ({ row, references: wikiSongReferences(row.content_html) }));
+      const referenced = candidates.filter(({ references }) => references.length);
+      if (referenced.length) {
+        const allowed = await readableWikiSongIds(pool!, departmentId, userId, referenced.flatMap(({ references }) => references.map(({ id }) => id)));
+        const { rows: matches } = await pool!.query<{ id: string }>(
+          `SELECT id FROM unnest($1::uuid[],$2::text[],$3::text[]) AS page(id,title,content_html)
+            WHERE title ILIKE '%'||$4||'%' OR regexp_replace(content_html,'<[^>]*>',' ','g') ILIKE '%'||$4||'%'`,
+          [referenced.map(({ row }) => row.id), referenced.map(({ row }) => row.title),
+            referenced.map(({ row, references }) => redactWikiSongReferences(row.content_html, references, allowed).replaceAll("<span>Restricted song</span>", "")), search],
+        );
+        const matching = new Set(matches.map(({ id }) => id));
+        pages.push(...candidates.filter(({ row, references }) => !references.length || matching.has(row.id)).map(({ row }) => row));
+      } else {
+        pages.push(...rows);
+      }
+      if (rows.length < pageLimit) break;
+    }
+    return pages.slice(0, pageLimit).map(row => pageDto({ ...row, content_html: "" }));
   });
 
   app.get<{ Params: { id: string } }>("/api/modules/wiki/pages/:id", async (request, reply) => {
@@ -322,7 +392,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const pageResult = await pool!.query<WikiPageRow>(`SELECT page.id,page.category_id,page.title,page.content_html,page.status,page.redirect_page_id,page.is_homepage,page.audience,page.audience_group_id,page.created_at,page.updated_at,page.updated_by,page.xmin::text AS edit_revision,COALESCE(page.updated_actor_name,editor.display_name) AS editor_name FROM wiki_pages page LEFT JOIN app_users editor ON editor.id=page.updated_by WHERE page.department_id=$1 AND page.id=$2 AND (${pageReadCondition("page", 3, 4)} OR page.status='archived' AND $3::boolean)`, [departmentId, request.params.id, isWikiManager(request), request.authenticatedUser!.id]);
     if (!pageResult.rowCount) return reply.code(404).send({ error: "Wiki page not found." });
-    pageResult.rows[0].content_html = await readableWikiContent(pageResult.rows[0].content_html, request, departmentId, request.params.id);
+    pageResult.rows[0].content_html = await readableWikiContent(pageResult.rows[0].content_html, request, departmentId, request.params.id, pageResult.rows[0].edit_revision);
     const [links, files] = await Promise.all([
       pool!.query("SELECT id,title,url,created_at,managers_only FROM wiki_page_links WHERE department_id=$1 AND page_id=$2 AND (NOT managers_only OR $3::boolean) ORDER BY created_at,id",
         [departmentId, request.params.id, isWikiManager(request)]),
@@ -369,7 +439,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("INSERT INTO wiki_page_versions(id,department_id,page_id,title,content_html,editor_user_id) VALUES($1,$2,$3,$4,$5,$6)", [randomUUID(), departmentId, id, title, content, request.authenticatedUser!.id]);
       await client.query("COMMIT");
       changed(departmentId, { action: "page-created", pageId: id });
-      return reply.code(201).send(pageDto(result.rows[0]));
+      const page = result.rows[0];
+      page.content_html = await hideUnreadableWikiSongLinks(page.content_html, request, departmentId, undefined, client);
+      return reply.code(201).send(pageDto(page));
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   });
@@ -386,7 +458,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const existing = await pool!.query("SELECT id FROM wiki_pages WHERE id=$1 AND department_id=$2 AND status='active'", [request.params.id, departmentId]);
     if (!existing.rowCount) return reply.code(404).send({ error: "Wiki page not found." });
-    return { contentHtml: await hideUnreadableWikiEntityLinks(safeHtml(request.body.contentHtml, request.params.id), request, departmentId) };
+    const content = await hideUnreadableWikiEntityLinks(safeHtml(request.body.contentHtml, request.params.id), request, departmentId);
+    return { contentHtml: await hideUnreadableWikiSongLinks(content, request, departmentId) };
   });
 
   app.put<{ Params: { id: string }; Body: { categoryId: string; title: string; contentHtml: string; redirectPageId?: string | null; audience: WikiAudience; audienceGroupId?: string | null; expectedRevision?: string } }>("/api/modules/wiki/pages/:id", { schema: { body: { type: "object", additionalProperties: false, required: ["categoryId", "title", "contentHtml", "audience"], properties: { expectedRevision: { type: "string", pattern: "^[0-9]{1,10}$" }, categoryId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 180 }, contentHtml: { type: "string", maxLength: 500000 }, redirectPageId: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] }, audience: { type: "string", enum: ["location","group","managers"] }, audienceGroupId: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] } } } } }, async (request, reply) => {
@@ -408,8 +481,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         (status='active' OR EXISTS (SELECT 1 FROM wiki_pages page WHERE page.id=$3 AND page.department_id=$2 AND page.audience='group' AND page.audience_group_id=church_groups.id))`, [audienceGroupId, departmentId, request.params.id]);
       if (!group.rowCount) return reply.code(400).send({ error: "Choose a group in this location." });
     }
-    const content = safeHtml(request.body.contentHtml, request.params.id);
-    const inlineImages = inlineWikiImageRefs(content, request.params.id);
+    const draft = safeHtml(request.body.contentHtml, request.params.id);
+    const inlineImages = inlineWikiImageRefs(draft, request.params.id);
     if (inlineImages.length) {
       const linked = await pool!.query<{ file_id: string }>(
         `SELECT attachment.file_id FROM wiki_page_files attachment
@@ -442,6 +515,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ) SELECT 1 FROM chain WHERE id=$3 LIMIT 1`, [redirectPageId, departmentId, request.params.id]);
         if (cycle.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "This redirect would create a loop." }); }
       }
+      const content = restoreWikiSongReferencePlaceholders(draft, before.content_html, before.id, before.edit_revision);
       if (before.title !== title || before.content_html !== content || before.category_id !== request.body.categoryId || before.redirect_page_id !== redirectPageId || before.audience !== audience || (before.audience_group_id ?? null) !== audienceGroupId) {
         await client.query("INSERT INTO wiki_page_versions(id,department_id,page_id,title,content_html,editor_user_id) VALUES($1,$2,$3,$4,$5,$6)", [randomUUID(), departmentId, before.id, before.title, before.content_html, request.authenticatedUser!.id]);
       }
@@ -464,7 +538,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       );
       await client.query("COMMIT");
       changed(departmentId, { action: "page-updated", pageId: request.params.id });
-      return { ...pageDto(result.rows[0]), editRevision: result.rows[0].edit_revision };
+      const page = result.rows[0];
+      const editor = page.edit_revision ? { pageId: page.id, revision: page.edit_revision } : undefined;
+      page.content_html = await hideUnreadableWikiSongLinks(page.content_html, request, departmentId, editor, client);
+      return { ...pageDto(page), editRevision: page.edit_revision };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   });
@@ -593,7 +670,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!await canReadPage(request, departmentId, request.params.id)) return reply.code(404).send({ error: "Wiki page not found." });
     reply.header("Cache-Control", "private, no-store");
     const result = await pool!.query("SELECT version.id,version.title,version.content_html AS \"contentHtml\",version.created_at AS \"createdAt\",version.editor_user_id AS \"editorId\",version.editor_actor_id AS \"editorActorId\",COALESCE(version.editor_actor_name,editor.display_name) AS \"editorName\",version.audience_change AS \"audienceChange\",version.category_change AS \"categoryChange\",version.redirect_change AS \"redirectChange\" FROM wiki_page_versions version LEFT JOIN app_users editor ON editor.id=version.editor_user_id WHERE version.department_id=$1 AND version.page_id=$2 ORDER BY version.created_at DESC,version.id DESC LIMIT 200", [departmentId, request.params.id]);
-    return Promise.all(result.rows.map(async (version) => ({ ...version, contentHtml: await hideUnreadableWikiEntityLinks(safeHtml(version.contentHtml, request.params.id), request, departmentId) })));
+    return Promise.all(result.rows.map(async (version) => {
+      const content = await hideUnreadableWikiEntityLinks(safeHtml(version.contentHtml, request.params.id), request, departmentId);
+      return { ...version, contentHtml: await hideUnreadableWikiSongLinks(content, request, departmentId) };
+    }));
   });
 
   app.get<{ Params: { id: string }; Querystring: { leftVersionId?: string; rightVersionId?: string } }>("/api/modules/wiki/pages/:id/versions/compare", { schema: {
@@ -621,7 +701,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const safeRevision = async (id: string) => {
       const revision = byId.get(id)!;
       const sanitized = safeHtml(revision.contentHtml, request.params.id);
-      return { ...revision, contentHtml: await hideUnreadableWikiEntityLinks(sanitized, request, departmentId) };
+      const content = await hideUnreadableWikiEntityLinks(sanitized, request, departmentId);
+      return { ...revision, contentHtml: await hideUnreadableWikiSongLinks(content, request, departmentId) };
     };
     return { left: await safeRevision(leftVersionId), right: await safeRevision(rightVersionId) };
   });
@@ -666,6 +747,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         }
         if (current.title === version.title && current.content_html === version.content_html) {
           await client.query("COMMIT");
+          const editor = current.edit_revision ? { pageId, revision: current.edit_revision } : undefined;
+          current.content_html = await hideUnreadableWikiSongLinks(current.content_html, request, departmentId, editor, client);
           return { ...pageDto(current), editRevision: current.edit_revision };
         }
 
@@ -687,6 +770,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         );
         await client.query("COMMIT");
         changed(departmentId, { action: "page-restored", pageId });
+        const editor = restored.edit_revision ? { pageId, revision: restored.edit_revision } : undefined;
+        restored.content_html = await hideUnreadableWikiSongLinks(restored.content_html, request, departmentId, editor, client);
         return { ...pageDto(restored), editRevision: restored.edit_revision };
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -772,6 +857,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const link = cleanWikiLink(request.body);
     if (!link) return reply.code(400).send({ error: invalidLink });
+    if (wikiSongLinkId(link.url) && !await canFollowWikiLink(link.url, request, departmentId)) {
+      return reply.code(404).send({ error: "Choose a visible song from this location." });
+    }
     const page = await pool!.query("SELECT id FROM wiki_pages WHERE id=$1 AND department_id=$2 AND status='active'", [request.params.id, departmentId]);
     if (!page.rowCount) return reply.code(404).send({ error: "Active Wiki page not found." });
     const result = await pool!.query("INSERT INTO wiki_page_links(id,department_id,page_id,title,url,created_by,managers_only) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,title,url,created_at,managers_only",
@@ -789,6 +877,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await site(request, reply, true); if (!departmentId) return reply;
     const link = cleanWikiLink(request.body);
     if (!link) return reply.code(400).send({ error: invalidLink });
+    if (wikiSongLinkId(link.url) && !await canFollowWikiLink(link.url, request, departmentId)) {
+      return reply.code(404).send({ error: "Choose a visible song from this location." });
+    }
     const client = await pool!.connect();
     let updated: { id: string; title: string; url: string; created_at: Date; managers_only: boolean } | undefined;
     try {

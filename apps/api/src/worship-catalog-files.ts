@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
+import { lockWorshipSongForCategoryEdit, worshipSongCategoryAccessSql } from "./worship-song-category-access.js";
 import { canManageStoredFileWikiAudience, storedFileWikiAudienceFor, wikiFileAudienceSchema } from "./stored-file-wiki-access.js";
 import { canManageStoredFiles, registerStoredFileUploadParser, storedFileUploadLimit, storedFileUploadMetadata } from "./modules/file-storage/upload.js";
 
@@ -71,9 +72,10 @@ export function registerWorshipCatalogFileRoutes(app: FastifyInstance, deps: Dep
       const includeAvailable = request.query.available === "yes";
       const access = await scope(request, reply, includeAvailable);
       if (!access) return reply;
-      const audience = fileAudience(access, 5);
+      const audience = fileAudience(access, 6);
+      const categoryAccess = worshipSongCategoryAccessSql("song", "$1", "$5", includeAvailable ? "edit" : "view");
       const { rows: [result] } = await pool!.query<{ attached: FileMetadata[]; available: FileMetadata[] }>(
-        `WITH target AS (${target.query}), eligible AS (
+        `WITH target AS (${target.query} AND ${categoryAccess}), eligible AS (
           SELECT ${details},(link.file_id IS NOT NULL) AS attached
           FROM target JOIN stored_files stored ON stored.department_id=$1
           LEFT JOIN worship_catalog_files link ON ${attachedToTarget} AND link.file_id=stored.id
@@ -84,7 +86,7 @@ export function registerWorshipCatalogFileRoutes(app: FastifyInstance, deps: Dep
           COALESCE((SELECT jsonb_agg(to_jsonb(file) - 'attached' ORDER BY file."fileName",file."fileId")
             FROM (SELECT * FROM eligible WHERE NOT attached ORDER BY "fileName","fileId" LIMIT 60) file),'[]'::jsonb) AS available
         FROM target`,
-        [access.departmentId, request.params.id, includeAvailable, request.query.search?.trim() ?? "", ...audience.values]);
+        [access.departmentId, request.params.id, includeAvailable, request.query.search?.trim() ?? "", access.userId, ...audience.values]);
       if (!result) return reply.code(404).send({ error: "Active song or arrangement not found." });
       return includeAvailable ? result : { attached: result.attached };
     });
@@ -92,14 +94,15 @@ export function registerWorshipCatalogFileRoutes(app: FastifyInstance, deps: Dep
     app.get<{ Params: { id: string; fileId: string } }>(path + "/:fileId/download", { schema: { params: fileParams } }, async (request, reply) => {
       const access = await scope(request, reply, false);
       if (!access) return reply;
-      const audience = fileAudience(access, 4);
+      const audience = fileAudience(access, 5);
+      const categoryAccess = worshipSongCategoryAccessSql("song", "$1", "$4", "view");
       const { id, fileId } = request.params;
       const { rows: [file] } = await pool!.query<{ file_name: string; file_data: Buffer }>(
-        `WITH target AS (${target.query}) SELECT stored.file_name,stored.file_data FROM target
+        `WITH target AS (${target.query} AND ${categoryAccess}) SELECT stored.file_name,stored.file_data FROM target
         JOIN worship_catalog_files link ON ${attachedToTarget} AND link.file_id=$3
         JOIN stored_files stored ON stored.department_id=link.department_id AND stored.id=link.file_id
         WHERE ${availableFile} ${audience.sql}`,
-        [access.departmentId, id, fileId, ...audience.values]);
+        [access.departmentId, id, fileId, access.userId, ...audience.values]);
       if (!file) return reply.code(404).send({ error: "File not found or unavailable." });
       const filename = encodeURIComponent(file.file_name).replace(/[!'()*]/g, character => "%" + character.charCodeAt(0).toString(16).toUpperCase());
       return reply.type("application/octet-stream").header("X-Content-Type-Options", "nosniff")
@@ -122,7 +125,13 @@ export function registerWorshipCatalogFileRoutes(app: FastifyInstance, deps: Dep
           await client.query("ROLLBACK");
           return reply.code(423).send({ error: "This location is read-only." });
         }
-        const { rows: [item] } = await client.query<Target>(target.query + " " + target.lock, [access.departmentId, id]);
+        const { rows: [candidate] } = await client.query<Target>(target.query, [access.departmentId, id]);
+        const permitted = candidate && await lockWorshipSongForCategoryEdit(client, {
+          departmentId: access.departmentId, userId: access.userId, songId: candidate.song_id,
+        });
+        const item = permitted && (await client.query<Target>(
+          `${target.query} AND song.id=$3 ${target.lock}`, [access.departmentId, id, candidate.song_id],
+        )).rows[0];
         if (!item) {
           await client.query("ROLLBACK");
           return reply.code(404).send({ error: "Active song or arrangement not found." });

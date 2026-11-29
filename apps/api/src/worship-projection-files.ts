@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
+import { lockWorshipSongForCategoryEdit, worshipSongCategoryAccessSql, type WorshipSongCategoryPermission } from "./worship-song-category-access.js";
 import { canManageStoredFileWikiAudience, storedFileWikiAudienceSql, wikiFileAudienceSchema } from "./stored-file-wiki-access.js";
 
 type Scope = (request: FastifyRequest, reply: FastifyReply, manage: boolean) => Promise<string | null>;
@@ -14,9 +15,11 @@ const fileParams = { type: "object", required: ["id", "format"], properties: {
   id: uuid, format: { type: "string", enum: Object.keys(formats) },
 } } as const;
 const path = "/api/worship/arrangements/:id/projection-files";
-const arrangement = (id = "$4") => `SELECT arrangement.id FROM worship_song_arrangements arrangement
+const arrangement = (id = "$4") => `SELECT arrangement.id,song.id AS song_id FROM worship_song_arrangements arrangement
   JOIN worship_songs song ON song.id=arrangement.song_id AND song.department_id=$1
   WHERE arrangement.id=${id} AND arrangement.active AND song.active`;
+const visibleArrangement = (permission: WorshipSongCategoryPermission) =>
+  `${arrangement()} AND ${worshipSongCategoryAccessSql("song", "$1", "$3", permission)}`;
 const maxBytes = 25 * 1024 * 1024;
 
 export function registerWorshipProjectionFileRoutes(app: FastifyInstance, deps: Deps) {
@@ -40,7 +43,7 @@ export function registerWorshipProjectionFileRoutes(app: FastifyInstance, deps: 
     const departmentId = await scope(request, reply, listAvailable);
     if (!departmentId) return reply;
     const values = bind(request, departmentId, request.params.id);
-    const attached = await pool!.query(`WITH selected AS (${arrangement()})
+    const attached = await pool!.query(`WITH selected AS (${visibleArrangement(listAvailable ? "edit" : "view")})
       SELECT link.format,stored.id AS "fileId",stored.file_name AS "fileName",stored.file_size AS "fileSize"
       FROM selected JOIN worship_arrangement_projection_files link ON link.department_id=$1 AND link.arrangement_id=selected.id
       JOIN stored_files stored ON stored.department_id=link.department_id AND stored.id=link.file_id
@@ -48,7 +51,7 @@ export function registerWorshipProjectionFileRoutes(app: FastifyInstance, deps: 
         AND lower(stored.file_name) LIKE CASE link.format WHEN 'songbeamer' THEN '%.sng'
           WHEN 'propresenter7' THEN '%.pro' ELSE '%.pro6' END ORDER BY link.format`, values);
     if (!listAvailable) return { attached: attached.rows };
-    const available = await pool!.query(`WITH selected AS (${arrangement()})
+    const available = await pool!.query(`WITH selected AS (${visibleArrangement("edit")})
       SELECT stored.id AS "fileId",stored.file_name AS "fileName",stored.file_size AS "fileSize",
         CASE WHEN lower(stored.file_name) LIKE '%.sng' THEN 'songbeamer'
              WHEN lower(stored.file_name) LIKE '%.pro' THEN 'propresenter7' ELSE 'propresenter6' END AS format
@@ -62,7 +65,7 @@ export function registerWorshipProjectionFileRoutes(app: FastifyInstance, deps: 
   app.get<{ Params: { id: string; format: Format } }>(path + "/:format/download", { schema: { params: fileParams } }, async (request, reply) => {
     const departmentId = await scope(request, reply, false);
     if (!departmentId) return reply;
-    const { rows: [file] } = await pool!.query<{ file_name: string; file_data: Buffer }>(`WITH selected AS (${arrangement()})
+    const { rows: [file] } = await pool!.query<{ file_name: string; file_data: Buffer }>(`WITH selected AS (${visibleArrangement("view")})
       SELECT stored.file_name,stored.file_data FROM selected
       JOIN worship_arrangement_projection_files link ON link.department_id=$1 AND link.arrangement_id=selected.id AND link.format=$5
       JOIN stored_files stored ON stored.department_id=link.department_id AND stored.id=link.file_id
@@ -87,8 +90,13 @@ export function registerWorshipProjectionFileRoutes(app: FastifyInstance, deps: 
         await db.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
       }
-      const target = await db.query(`${arrangement("$2")} FOR SHARE OF arrangement,song`, [departmentId, id]);
-      if (!target.rowCount) {
+      const { rows: [candidate] } = await db.query<{ song_id: string }>(arrangement("$2"), [departmentId, id]);
+      const permitted = candidate && await lockWorshipSongForCategoryEdit(db, {
+        departmentId, userId: request.authenticatedUser!.id, songId: candidate.song_id,
+      });
+      const target = permitted && await db.query(`${arrangement("$2")} AND song.id=$3 FOR SHARE OF arrangement,song`,
+        [departmentId, id, candidate.song_id]);
+      if (!target || !target.rowCount) {
         await db.query("ROLLBACK");
         return reply.code(404).send({ error: "Active song arrangement not found." });
       }

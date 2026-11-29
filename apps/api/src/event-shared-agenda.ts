@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { scheduleServicePlan, type ServicePlanItem } from "@smart-church/contracts";
+import { prepareWorshipAgendaWrite, readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "./worship-agenda-song-access.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -10,7 +11,7 @@ type Dependencies = {
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
 type AgendaEvent = { source_system: string | null; cancelled_at: Date | null; recurrence_id: string | null;
-  event_date: string; is_all_day: boolean; shared_agenda_source_id: string | null; agenda_locked: boolean; items: number };
+  event_date: string; is_all_day: boolean; shared_agenda_source_id: string | null; agenda_locked: boolean; items: number; time_plan: ServicePlanItem[] };
 type Params = { id: string };
 type Body = { sourceId: string | null; expectedSourceId: string | null };
 const path = "/api/events/:id/shared-agenda";
@@ -57,7 +58,8 @@ export function registerSharedEventAgenda(app: FastifyInstance, {
     if (!departmentId) return reply;
     const { rows: [row] } = await pool.query<VisibilityRow>(visibilityQuery, [departmentId, request.params.id]);
     if (!row) return reply.code(404).send({ error: "This event has no linked agenda." });
-    return visibilityData(row);
+    const access = await readWorshipAgendaSongAccess(pool, departmentId, request.authenticatedUser!.id, [row.sourcePlan]);
+    return visibilityData({ ...row, sourcePlan: sanitizeWorshipAgendaSongs(row.sourcePlan, access, row.sourceId) });
   });
 
   app.put<{ Params: VisibilityParams; Body: VisibilityBody }>(visibilityPath + "/:itemId", { schema: {
@@ -101,8 +103,10 @@ export function registerSharedEventAgenda(app: FastifyInstance, {
         FROM service_events source WHERE target.department_id=$1 AND target.id=$2 AND source.department_id=$1 AND source.id=$3
         RETURNING target.time_plan AS "timePlan"`,
       [departmentId, id, expectedSourceId, hiddenIds]);
+      const access = await readWorshipAgendaSongAccess(client, departmentId, request.authenticatedUser!.id, [row.sourcePlan, updated.timePlan]);
       await client.query("COMMIT");
-      return { ...visibilityData({ ...row, hiddenIds }), timePlan: updated.timePlan };
+      return { ...visibilityData({ ...row, hiddenIds, sourcePlan: sanitizeWorshipAgendaSongs(row.sourcePlan, access, row.sourceId) }),
+        timePlan: sanitizeWorshipAgendaSongs(updated.timePlan, access, id) };
     } catch (error) {
       await client.query("ROLLBACK");
       if ((error as { code?: string }).code === "40P01") return reply.code(409).send({ error: "The agendas changed concurrently. Try again." });
@@ -130,7 +134,7 @@ export function registerSharedEventAgenda(app: FastifyInstance, {
       }
       const readEvent = async (id: string) => (await client.query<AgendaEvent>(
         "SELECT source_system,cancelled_at,recurrence_id,event_date::text,is_all_day,shared_agenda_source_id,agenda_locked," +
-        "jsonb_array_length(time_plan) AS items FROM service_events WHERE department_id=$1 AND id=$2 FOR UPDATE",
+        "jsonb_array_length(time_plan) AS items,time_plan FROM service_events WHERE department_id=$1 AND id=$2 FOR UPDATE",
         [departmentId, id],
       )).rows[0];
       // Take the source lock before the target, matching propagation order.
@@ -152,6 +156,13 @@ export function registerSharedEventAgenda(app: FastifyInstance, {
       if (sourceId && target.agenda_locked) {
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "Unlock this event’s run sheet before replacing it with a shared run sheet." });
+      }
+      if (source && sourceId !== target.shared_agenda_source_id) {
+        const plan = await prepareWorshipAgendaWrite(client, departmentId, request.authenticatedUser!.id, source.time_plan);
+        if (plan.error) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: plan.error });
+        }
       }
       if (sourceId) {
         const { rows: [limits] } = await client.query<{ targetIsSource: boolean; linkedCount: number }>(

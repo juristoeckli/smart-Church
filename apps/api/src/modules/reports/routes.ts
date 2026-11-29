@@ -1,6 +1,7 @@
 import { withChoiceDefinitionWrite } from "../people-records/choice-rename.js";
 import { peopleMembershipGrowthSql } from "./people-membership-growth.js";
-import { calendarSongUsageSql, ccliSongUsageSql, overallSongUsageSql, songCalendarTablesSql } from "./song-usage.js";
+import { worshipSongCategoryAccessEnabled } from "../../worship-song-category-access.js";
+import { calendarSongUsageSql, ccliSongUsageSql, overallSongUsageSql, servicePlanReportSql, songCalendarTablesSql } from "./song-usage.js";
 import { groupTypeDevelopmentSql, historicalGroupTypeOptionsSql } from "./group-type-development.js";
 import { monthlyRecordedFactsSql } from "./monthly-recorded-facts.js";
 import { groupAttendanceByRoleSql } from "./group-attendance-by-role.js";
@@ -187,7 +188,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       && (item.key !== "resource-bookings" || state.resources)
       && (item.key !== "resource-utilization" || state.resources));
   }
-  async function runReport(departmentId: string, reportKey: ReportKey, filters: ReportFilters, access: ReportAccess, db: Pool | PoolClient = pool!) {
+  async function runReport(departmentId: string, reportKey: ReportKey, filters: ReportFilters, access: ReportAccess, actorId: string, db: Pool | PoolClient = pool!) {
     let columns: Array<{ key: string; label: string }>;
     let rows: ReportRow[];
     if (reportKey === "people-directory") {
@@ -434,19 +435,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       rows = result.rows;
     } else if (reportKey === "event-service-plan") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "location", label: "Location" }, { key: "itemNumber", label: "Order" }, { key: "startTime", label: "Start time" }, { key: "durationMinutes", label: "Duration (minutes)" }, { key: "itemTitle", label: "Plan item" }, { key: "songTitle", label: "Song" }, { key: "position", label: "Role category" }, { key: "notes", label: "Notes" }];
-      const result = await db.query(
-        `SELECT event.event_date::text AS "eventDate",event.title AS "eventTitle",event.location,
-                plan.position_number::int AS "itemNumber",COALESCE(plan.value->>'startTime','') AS "startTime",
-                CASE WHEN plan.value->>'durationMinutes' ~ '^[0-9]{1,4}$' THEN (plan.value->>'durationMinutes')::int END AS "durationMinutes",plan.value->>'title' AS "itemTitle",
-                COALESCE(song.title,plan.value->>'title') AS "songTitle",COALESCE(plan.value->>'position','') AS position,
-                COALESCE(plan.value->>'notes','') AS notes
-           FROM service_events event
-           CROSS JOIN LATERAL jsonb_array_elements(COALESCE(event.time_plan,'[]'::jsonb)) WITH ORDINALITY AS plan(value,position_number)
-           LEFT JOIN worship_songs song ON song.id=CASE WHEN plan.value->>'songId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' THEN (plan.value->>'songId')::uuid ELSE NULL END AND song.department_id=event.department_id
-          WHERE event.department_id=$1 AND ($2::date IS NULL OR event.event_date >= $2::date) AND ($3::date IS NULL OR event.event_date <= $3::date)
-          ORDER BY event.event_date DESC,event.start_time DESC,event.title,plan.position_number LIMIT 10000`,
-        [departmentId, filters.from ?? null, filters.to ?? null],
-      );
+      const result = await db.query(servicePlanReportSql, [departmentId, filters.from ?? null, filters.to ?? null, actorId]);
       rows = result.rows;
     } else if (reportKey === "event-registration-summary") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "capacity", label: "Capacity" }, { key: "registered", label: "Registered" }, { key: "waitlisted", label: "Waitlisted" }, { key: "cancelled", label: "Cancelled" }, { key: "checkedIn", label: "Checked in" }, { key: "remaining", label: "Remaining places" }];
@@ -503,7 +492,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } else if (reportKey === "worship-ccli-usage") {
       columns = [{ key: "songTitle", label: "Song title" }, { key: "authors", label: "Authors" },
         { key: "ccliNumber", label: "CCLI number" }, { key: "events", label: "Events" }, { key: "latestUse", label: "Latest event date" }];
-      const result = await db.query(ccliSongUsageSql, [departmentId, filters.from ?? null, filters.to ?? null]);
+      const result = await db.query(ccliSongUsageSql, [departmentId, filters.from ?? null, filters.to ?? null, actorId]);
       if (result.rows.length > 5000) throw new Error("Choose a shorter date range. This report contains more than 5,000 songs.");
       rows = result.rows;
     } else if (reportKey === "worship-song-usage") {
@@ -516,7 +505,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const calendar = breakdown && isServerModuleEnabled("church-calendar")
         ? (await db.query<{ appointments: boolean; generations: boolean }>(songCalendarTablesSql)).rows[0] : undefined;
       const sql = breakdown ? calendarSongUsageSql(Boolean(calendar?.appointments), Boolean(calendar?.generations)) : overallSongUsageSql;
-      const result = await db.query(sql, [departmentId, filters.from ?? null, filters.to ?? null]);
+      const result = await db.query(sql, [departmentId, filters.from ?? null, filters.to ?? null, actorId]);
       rows = result.rows;
     } else if (reportKey === "resource-bookings") {
       columns = [{ key: "resourceName", label: "Resource" }, { key: "category", label: "Category" }, { key: "bookings", label: "Bookings" }, { key: "requested", label: "Requested" }, { key: "approved", label: "Approved" }, { key: "declined", label: "Declined" }, { key: "cancelled", label: "Cancelled" }];
@@ -637,8 +626,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const filters = normalizeFilters(filterInput);
     if (filterError(filters)) return reply.code(400).send({ error: filters });
     try {
-      const report = await runReport(departmentId, reportKey, filters, request);
-      if (reportKey === "people-first-contact-trend" || reportKey === "people-membership-growth" || reportKey === "event-recorded-facts-monthly") reply.header("Cache-Control","private, no-store");
+      const report = await runReport(departmentId, reportKey, filters, request, request.authenticatedUser!.id);
+      if (reportKey === "people-first-contact-trend" || reportKey === "people-membership-growth" || reportKey === "event-recorded-facts-monthly" || reportKey === "event-service-plan" || reportKey.startsWith("worship-")) reply.header("Cache-Control","private, no-store");
       return request.query.format === "xlsx" ? sendReportWorkbook(reply, report, reportKey) : report;
     }
     catch (error) { return reply.code(error instanceof Error && error.message.startsWith("Choose") ? 400 : 503).send({ error: error instanceof Error ? error.message : "The report could not be generated." }); }
@@ -741,13 +730,24 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;
     const keys = (await installedReports(departmentId, request)).map((item) => item.key);
-    const result = await pool!.query<{ scheduled_result: Awaited<ReturnType<typeof runReport>> | null }>(
-      `SELECT scheduled_result FROM saved_report_definitions
+    const result = await pool!.query<{ report_key: ReportKey; filters: ReportFilters; scheduled_result: Awaited<ReturnType<typeof runReport>> | null }>(
+      `SELECT report_key,filters,scheduled_result FROM saved_report_definitions
         WHERE id=$1 AND department_id=$2 AND owner_user_id=$3 AND report_key=ANY($4::text[])`,
       [request.params.id, departmentId, request.authenticatedUser!.id, keys],
     );
-    const report = result.rows[0]?.scheduled_result;
+    const saved = result.rows[0];
+    let report = saved?.scheduled_result;
     if (!report) return reply.code(404).send({ error: "No scheduled result is available." });
+    if ((saved.report_key === "event-service-plan" || saved.report_key.startsWith("worship-"))
+      && await worshipSongCategoryAccessEnabled(pool!, departmentId)) {
+      // A saved artifact may predate category activation or a revoked grant.
+      try {
+        const current = await runReport(departmentId, saved.report_key, saved.filters, request, request.authenticatedUser!.id);
+        report = { ...current, generatedAt: report.generatedAt };
+      } catch {
+        return reply.code(503).send({ error: "The report could not be generated." });
+      }
+    }
     if (report.reportKey === "group-meeting-feedback") {
       // Stored attendee result rows omit identity, so older results cannot distinguish anonymous submissions.
       report.rows = report.rows.map((row) => row.responseType === "Attendee" ? { ...row, submittedAt: null } : row);
@@ -816,7 +816,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               const report = candidate.kind === "designer"
                 ? await designer.runSavedDesign(access, candidate.department_id, saved.definition, client)
                 : (await installedReports(candidate.department_id, access, client)).some((entry) => entry.key === saved.report_key)
-                  ? await runReport(candidate.department_id, saved.report_key, saved.filters, access, client)
+                  ? await runReport(candidate.department_id, saved.report_key, saved.filters, access, saved.owner_user_id, client)
                   : null;
               if (report) {
                 const document = JSON.stringify(report);

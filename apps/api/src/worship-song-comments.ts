@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import { hasLocationPermission } from "./location-grants.js";
+import { lockWorshipSongForCategoryEdit, worshipSongCategoryAccessSql } from "./worship-song-category-access.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -15,7 +15,7 @@ type SongParams = { songId: string };
 type CommentParams = SongParams & { commentId: string };
 type CommentTarget = { arrangementId?: string };
 type CommentRow = { id: string; song_id: string; arrangement_id: string | null; body: string; author_name: string; created_at: Date };
-type CommentPageRow = { cursor_exists: boolean; comments: (Omit<CommentRow, "created_at"> & { created_at: string })[] };
+type CommentPageRow = { cursor_exists: boolean; can_edit: boolean; comments: (Omit<CommentRow, "created_at"> & { created_at: string })[] };
 
 const pageSize = 30;
 const maxBodyLength = 1000;
@@ -84,7 +84,9 @@ export function registerWorshipCommentRoutes(app: FastifyInstance, deps: Depende
     const { arrangementId, before } = request.query;
     const { rows: [page] } = await pool!.query<CommentPageRow>(`
       WITH target AS (
-        SELECT 1 FROM worship_songs song WHERE ${activeSong} AND ($3::uuid IS NULL OR EXISTS (
+        SELECT ${worshipSongCategoryAccessSql("song", "$1", "$6", "edit")} AS can_edit
+        FROM worship_songs song WHERE ${activeSong} AND ${worshipSongCategoryAccessSql("song", "$1", "$6", "view")}
+          AND ($3::uuid IS NULL OR EXISTS (
           SELECT 1 FROM worship_song_arrangements arrangement WHERE ${activeArrangement}
         ))
       ), cursor_comment AS (
@@ -96,15 +98,14 @@ export function registerWorshipCommentRoutes(app: FastifyInstance, deps: Depende
           AND ($4::uuid IS NULL OR (created_at,id) < (SELECT created_at,id FROM cursor_comment))
         ORDER BY created_at DESC,id DESC LIMIT $5
       )
-      SELECT ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM cursor_comment)) AS cursor_exists,
+      SELECT target.can_edit, ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM cursor_comment)) AS cursor_exists,
         COALESCE((SELECT jsonb_agg(to_jsonb(comments) ORDER BY created_at DESC,id DESC) FROM comments),'[]'::jsonb) AS comments
       FROM target`,
-      [departmentId, songId, arrangementId ?? null, before ?? null, pageSize + 1],
+      [departmentId, songId, arrangementId ?? null, before ?? null, pageSize + 1, request.authenticatedUser?.id ?? null],
     );
     if (!page) return reply.code(404).send({ error: targetNotFound });
     if (!page.cursor_exists) return reply.code(404).send({ error: "The comment page changed. Reload the comments to continue." });
-    const canDelete = Boolean(request.authenticatedUser && !request.authenticatedUser.isServiceUser
-      && hasLocationPermission(request.activeDepartmentRole ?? null, request.activeDepartmentPermissions ?? null, "events_manage"));
+    const canDelete = page.can_edit && !request.authenticatedUser?.isServiceUser;
     const visible = page.comments.slice(0, pageSize);
     return {
       comments: visible.map(comment => commentForClient(comment, canDelete)),
@@ -126,7 +127,12 @@ export function registerWorshipCommentRoutes(app: FastifyInstance, deps: Depende
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only while it is a redundancy standby or fenced site." });
       }
-      const changed = await change(client, departmentId, request.params.songId);
+      const songId = request.params.songId;
+      if (!await lockWorshipSongForCategoryEdit(client, { departmentId, songId, userId: request.authenticatedUser.id })) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "The active song, arrangement, or comment was not found." });
+      }
+      const changed = await change(client, departmentId, songId);
       await client.query("COMMIT");
       if (!changed) return reply.code(404).send({ error: "The active song, arrangement, or comment was not found." });
       return changed === true ? reply.code(204).send() : reply.code(201).send(commentForClient(changed, true));
@@ -151,7 +157,7 @@ export function registerWorshipCommentRoutes(app: FastifyInstance, deps: Depende
         ? `SELECT 1 FROM worship_songs song JOIN worship_song_arrangements arrangement ON ${activeArrangement}
           WHERE ${activeSong} FOR SHARE OF song,arrangement`
         : `SELECT 1 FROM worship_songs song WHERE ${activeSong} FOR SHARE OF song`;
-      const target = await client.query(statement, arrangementId ? [departmentId, songId, arrangementId] : [departmentId, songId]);
+      const target = await client.query(statement, [departmentId, songId, ...(arrangementId ? [arrangementId] : [])]);
       if (!target.rowCount) return null;
       const { rows: [comment] } = await client.query<CommentRow>(`
         INSERT INTO worship_song_comments (id,department_id,song_id,arrangement_id,body,author_name)

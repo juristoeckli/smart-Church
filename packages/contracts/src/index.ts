@@ -98,6 +98,7 @@ export type LiveRunSheetStatus = {
 
 export interface ServicePlanItem {
   agendaItemId?: string;
+  songRestricted?: true;
   section?: string;
   title: string;
   startTime?: string;
@@ -216,6 +217,8 @@ export interface WorshipSong {
   defaultKey?: string;
   ccliNumber?: string;
   categories?: string[];
+  categoryIds?: string[];
+  canEdit?: boolean;
   tags?: string[];
   bpm?: number;
   timeSignature?: string;

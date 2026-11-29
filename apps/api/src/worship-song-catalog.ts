@@ -1,6 +1,7 @@
 import type { WorshipSong } from "@smart-church/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
+import { worshipSongCategoryAccessSql, worshipSongCategoryIdsSql } from "./worship-song-category-access.js";
 
 type Db = Pick<Pool, "query">;
 type SongRow = {
@@ -8,11 +9,12 @@ type SongRow = {
   default_arrangement_id: string | null; default_key: string; bpm: number | null;
   time_signature: string | null; ccli_number: string | null; categories: string[]; tags: string[];
   notes: string; active: boolean; arrangements: WorshipSong["arrangements"];
+  category_ids: string[] | null; category_can_edit: boolean | null;
 };
 type CatalogStatus = "active" | "archived" | "all";
 type CatalogQuery = {
   page?: number; limit?: number; q?: string; name?: string; category?: string; tag?: string; key?: string; source?: string;
-  status?: CatalogStatus; practice?: boolean; marked?: boolean; songId?: string;
+  status?: CatalogStatus; practice?: boolean; marked?: boolean; songId?: string; categoryId?: string;
 };
 type Dependencies = {
   pool: Pool | null;
@@ -34,6 +36,16 @@ const songColumns = `song.id,song.title,song.authors,song.copyright,song.practic
     'durationSeconds',arrangement.duration_seconds,'source',arrangement.source,'active',arrangement.active)
     ORDER BY lower(arrangement.name),arrangement.id) FILTER (WHERE arrangement.id IS NOT NULL),'[]'::json) AS arrangements`;
 
+function categoryColumns(actorSql: string) {
+  const governed = "EXISTS (SELECT 1 FROM worship_song_category_settings setting WHERE setting.department_id=song.department_id AND setting.enabled)";
+  const configuringAdmin = `EXISTS (SELECT 1 FROM department_memberships membership
+    WHERE membership.department_id=song.department_id AND membership.user_id=${actorSql} AND membership.role='site_admin')
+    AND EXISTS (SELECT 1 FROM worship_song_categories category WHERE category.department_id=song.department_id)`;
+  const showCategoryData = `(${governed} OR (${configuringAdmin}))`;
+  return `CASE WHEN ${showCategoryData} THEN ${worshipSongCategoryIdsSql("song")} END AS category_ids,
+    CASE WHEN ${showCategoryData} THEN ${worshipSongCategoryAccessSql("song", "song.department_id", actorSql, "edit")} END AS category_can_edit`;
+}
+
 function mapSong(row: SongRow): WorshipSong {
   return {
     id: row.id, title: row.title, active: row.active, arrangements: row.arrangements,
@@ -42,15 +54,17 @@ function mapSong(row: SongRow): WorshipSong {
     ...(row.default_key ? { defaultKey: row.default_key } : {}), ...(row.bpm !== null ? { bpm: row.bpm } : {}),
     ...(row.time_signature ? { timeSignature: row.time_signature } : {}), ...(row.ccli_number ? { ccliNumber: row.ccli_number } : {}),
     categories: row.categories, tags: row.tags, ...(row.notes ? { notes: row.notes } : {}),
+    ...(row.category_ids === null ? {} : { categoryIds: row.category_ids, canEdit: row.category_can_edit === true }),
   };
 }
 
-export async function listWorshipSongs(db: Db, departmentId: string, includeArchived = false, songId?: string): Promise<WorshipSong[]> {
-  const { rows } = await db.query<SongRow>(`SELECT ${songColumns}
+export async function listWorshipSongs(db: Db, departmentId: string, userId: string, includeArchived = false, songId?: string): Promise<WorshipSong[]> {
+  const { rows } = await db.query<SongRow>(`SELECT ${songColumns}, ${categoryColumns("$4")}
     FROM worship_songs song LEFT JOIN worship_song_arrangements arrangement
       ON arrangement.song_id=song.id AND ($2::boolean OR arrangement.active)
     WHERE song.department_id=$1 AND ($2::boolean OR song.active) AND ($3::uuid IS NULL OR song.id=$3)
-    GROUP BY song.id ORDER BY lower(song.title),song.id`, [departmentId, includeArchived, songId ?? null]);
+      AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}
+    GROUP BY song.id ORDER BY lower(song.title),song.id`, [departmentId, includeArchived, songId ?? null, userId]);
   return rows.map(mapSong);
 }
 
@@ -63,13 +77,13 @@ export function registerWorshipSongCatalogRoutes(app: FastifyInstance, deps: Dep
       key: textFilter(16), source: textFilter(160),
       status: { type: "string", enum: ["active", "archived", "all"] },
       practice: { type: "boolean" }, marked: { type: "boolean" },
-      songId: { type: "string", format: "uuid" },
+      songId: { type: "string", format: "uuid" }, categoryId: { type: "string", format: "uuid" },
     } } },
   }, async (request, reply) => {
     reply.header("Cache-Control", "private, no-store");
     const { pool } = deps;
     if (!pool || !deps.available()) return reply.code(503).send({ error: "The worship library is unavailable." });
-    const { page = 1, limit = 30, status = "active", practice, marked, songId } = request.query;
+    const { page = 1, limit = 30, status = "active", practice, marked, songId, categoryId } = request.query;
     const departmentId = await deps.resolveScope(request, reply, status !== "active");
     if (!departmentId) return reply;
     const user = request.authenticatedUser;
@@ -84,6 +98,11 @@ export function registerWorshipSongCatalogRoutes(app: FastifyInstance, deps: Dep
         SELECT song.id,song.title FROM worship_songs song
         WHERE song.department_id=$1 AND ($2::text='all' OR song.active=($2='active'))
           AND ($12::uuid IS NULL OR song.id=$12)
+          AND ${worshipSongCategoryAccessSql("song", "$1", "$11", "view")}
+          AND ($15::uuid IS NULL OR ($15=ANY(${worshipSongCategoryIdsSql("song")}) AND EXISTS (
+            SELECT 1 FROM worship_song_category_settings category_settings
+            WHERE category_settings.department_id=$1 AND category_settings.enabled
+          )))
           AND ($4='' OR strpos(lower(normalize(song.title,NFC)),lower($4))>0)
           AND ($5='' OR EXISTS (SELECT 1 FROM unnest(song.categories) label WHERE lower(normalize(btrim(label),NFC))=lower($5)))
           AND ($6='' OR EXISTS (SELECT 1 FROM unnest(song.tags) label WHERE lower(normalize(btrim(label),NFC))=lower($6)))
@@ -110,14 +129,14 @@ export function registerWorshipSongCatalogRoutes(app: FastifyInstance, deps: Dep
       ), selected AS (
         SELECT id FROM matching ORDER BY lower(title),id LIMIT $13 OFFSET $14
       ), song_rows AS (
-        SELECT ${songColumns}
+        SELECT ${songColumns}, ${categoryColumns("$11")}
         FROM selected JOIN worship_songs song ON song.id=selected.id
         LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id AND ($2<>'active' OR arrangement.active)
         GROUP BY song.id
       )
       SELECT COALESCE((SELECT jsonb_agg(to_jsonb(song_rows) ORDER BY lower(title),id) FROM song_rows),'[]'::jsonb) AS songs,
         (SELECT count(*)::int FROM matching) AS total`,
-    [departmentId, status, ...terms, practice ?? null, marked ?? null, user?.id ?? null, songId ?? null, limit, (page - 1) * limit]);
+    [departmentId, status, ...terms, practice ?? null, marked ?? null, user?.id ?? null, songId ?? null, limit, (page - 1) * limit, categoryId ?? null]);
     return { songs: result.songs.map(mapSong), page, limit, total: result.total, hasMore: page * limit < result.total };
   });
 }

@@ -1,6 +1,7 @@
 import { personTagMatch } from "../people-records/tag-search.js";
 import { canManagePeopleFields } from "../people-records/field-privacy.js";
 import { isResourceBookingManager } from "../../resource-booking-policy.js";
+import { worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 
@@ -62,6 +63,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const values = localUuidQuery ? [departmentId, id] : [departmentId, pattern];
     const canViewPrivatePeople = canSearchPeople(request);
     const wikiManager = canManageWiki(request);
+    const songAccess = worshipSongCategoryAccessSql("song", "$1", "$3", "view");
 
     const optional = await pool.query<{
       wikiEnabled: boolean;
@@ -126,15 +128,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ).then((result) => result.rows) : Promise.resolve([]),
       state.songsReady && (!validIdQuery || localUuidQuery || state.migrationLinksReady) ? pool.query<{ id: string; title: string; detail: string | null }>(
         localUuidQuery
-          ? `SELECT id,title,authors AS detail FROM worship_songs WHERE department_id=$1 AND id=$2 AND active=true`
+          ? `SELECT song.id,song.title,song.authors AS detail FROM worship_songs song WHERE song.id=$2 AND song.active AND ${songAccess}`
           : validIdQuery
             ? `SELECT song.id,song.title,song.authors AS detail
                  FROM churchtools_migration_links link
                  JOIN worship_songs song ON song.id=link.local_record_id AND song.department_id=link.department_id
-                WHERE link.department_id=$1 AND link.area='song' AND split_part(link.source_id,'#',2)=$2 AND song.active=true
+                WHERE link.department_id=$1 AND link.area='song' AND split_part(link.source_id,'#',2)=$2 AND song.active AND ${songAccess}
                 ORDER BY lower(song.title),song.id LIMIT 6`
-            : `SELECT id,title,authors AS detail FROM worship_songs WHERE department_id=$1 AND title ILIKE $2 AND active=true ORDER BY lower(title),id LIMIT 6`,
-        localUuidQuery || !validIdQuery ? values : [departmentId, id],
+            : `SELECT song.id,song.title,song.authors AS detail FROM worship_songs song WHERE song.title ILIKE $2 AND song.active AND ${songAccess} ORDER BY lower(song.title),song.id LIMIT 6`,
+        localUuidQuery || !validIdQuery ? [...values, request.authenticatedUser!.id] : [departmentId, id, request.authenticatedUser!.id],
       ).then((result) => result.rows) : Promise.resolve([]),
       localUuidQuery || !validIdQuery || state.migrationLinksReady ? pool.query<{ id: string; title: string; detail: string }>(
         localUuidQuery

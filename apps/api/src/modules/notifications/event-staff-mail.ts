@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import type { UserLanguage } from "@smart-church/contracts";
 
 import { storedFileWikiAudienceFor, wikiFileAudienceSchema } from "../../stored-file-wiki-access.js";
+import { worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
 
 import type { StaffEmailRecipient } from "./staff-email-format.js";
 
@@ -82,6 +83,8 @@ export async function loadStaffAttachmentEvents(
 
 const maximumSongLines = 40;
 type StaffSongSection = { eventTitle: string; songs: string[] };
+type StaffSongLists = Map<string, Map<string, string[]>>;
+const staffSongActorKey = (contactId: string, userId: string | null) => contactId.toLowerCase() + ":" + (userId?.toLowerCase() ?? "");
 
 function songListText(value: string | null | undefined, limit: number) {
   return value?.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, limit) ?? "";
@@ -92,11 +95,21 @@ export async function loadStaffSongLists(
   departmentId: string,
   eventIds: readonly string[],
 ) {
-  const lists = new Map<string, string[]>();
+  const lists: StaffSongLists = new Map();
   if (!eventIds.length) return lists;
-  const { rows } = await db.query<{ event_id: string; title: string; arrangement: string | null; key: string | null }>(`
-    SELECT event.id AS event_id, song_item.title, song_item.arrangement, song_item.key
-    FROM service_events event
+  const { rows } = await db.query<{ event_id: string; contact_id: string; user_id: string | null; title: string; arrangement: string | null; key: string | null }>(`
+    WITH policy AS (
+      SELECT EXISTS (SELECT 1 FROM worship_song_category_settings WHERE department_id=$1 AND enabled) AS governed
+    )
+    SELECT event.id AS event_id, staff.contact_id, staff.user_id, song_item.title, song_item.arrangement, song_item.key
+    FROM service_events event CROSS JOIN policy
+    CROSS JOIN LATERAL (
+      SELECT DISTINCT person.id AS contact_id, membership.user_id
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END) slot(value)
+      JOIN contacts person ON person.id::text=lower(slot.value->>'contactId')
+        AND person.department_id=event.department_id AND person.archived_at IS NULL
+      LEFT JOIN department_memberships membership ON membership.department_id=person.department_id AND membership.contact_id=person.id
+    ) staff
     CROSS JOIN LATERAL (
       SELECT song.title, arrangement.name AS arrangement,
              COALESCE(NULLIF(arrangement.musical_key,''),song.default_key) AS key, item.ordinal
@@ -108,17 +121,21 @@ export async function loadStaffSongLists(
       LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id AND arrangement.active
         AND arrangement.id=CASE WHEN item.value->>'arrangementId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
           THEN (item.value->>'arrangementId')::uuid END
+      WHERE NOT policy.governed OR ${worshipSongCategoryAccessSql("song", "$1", "staff.user_id", "view")}
       ORDER BY item.ordinal
       LIMIT ${maximumSongLines}
     ) song_item
     WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
-    ORDER BY event.id, song_item.ordinal`, [departmentId, eventIds]);
+    ORDER BY event.id, staff.contact_id, song_item.ordinal`, [departmentId, eventIds]);
   for (const row of rows) {
     const title = songListText(row.title, 160);
     if (!title) continue;
-    const list = lists.get(row.event_id) ?? [];
+    const actor = staffSongActorKey(row.contact_id, row.user_id);
+    const events = lists.get(actor) ?? new Map<string, string[]>();
+    const list = events.get(row.event_id) ?? [];
     list.push([title, songListText(row.arrangement, 100), songListText(row.key, 16)].filter(Boolean).join(" · "));
-    lists.set(row.event_id, list);
+    events.set(row.event_id, list);
+    lists.set(actor, events);
   }
   return lists;
 }
@@ -127,14 +144,16 @@ export function staffSongSections(
   events: ReadonlyMap<string, EventStaffMail>,
   eventIds: readonly string[],
   contactId: string,
-  songLists: ReadonlyMap<string, string[]>,
+  recipientUserId: string | null,
+  songLists: StaffSongLists,
 ): StaffSongSection[] {
   const sections: StaffSongSection[] = [];
+  const recipientSongs = songLists.get(staffSongActorKey(contactId, recipientUserId));
   let remaining = maximumSongLines;
   for (const id of eventIds) {
     const event = events.get(id);
     if (!event?.staffIds.has(contactId.toLowerCase())) continue;
-    const songs = songLists.get(id)?.slice(0, remaining);
+    const songs = recipientSongs?.get(id)?.slice(0, remaining);
     if (!songs?.length) continue;
     sections.push({ eventTitle: songListText(event.title, 120), songs });
     remaining -= songs.length;

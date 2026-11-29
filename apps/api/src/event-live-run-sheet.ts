@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
+import { readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "./worship-agenda-song-access.js";
 import { timedRunSheet, type LiveRunSheetAction, type LiveRunSheetStatus, type ServicePlanItem } from "@smart-church/contracts";
 import { canonicalTimeZone, resolveAppointmentWallTime } from "./calendar-time.js";
 import { hasLocationPermission } from "./location-grants.js";
@@ -150,7 +151,8 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
     const { rows: [row] } = await pool!.query<EventRow>(eventQuery, eventParams(request, departmentId));
     if (!row) return reply.code(404).send({ error: "Event not found." });
     const { plan, state } = agenda(row);
-    return status(row, plan, state, now());
+    const access = await readWorshipAgendaSongAccess(pool!, departmentId, request.authenticatedUser!.id, [plan]);
+    return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), state, now());
   });
 
   app.put<{ Params: Params; Body: Command }>(path, { schema: { params, body } }, async (request, reply) => {
@@ -183,8 +185,9 @@ export function registerLiveRunSheetRoutes(app: FastifyInstance, { pool, availab
       const next: StoredState = { revision: randomUUID(), planHash, active };
       await client.query("UPDATE service_events SET live_run_sheet=$3::jsonb WHERE department_id=$1 AND id=$2",
         [departmentId, request.params.id, JSON.stringify(next)]);
+      const access = await readWorshipAgendaSongAccess(client, departmentId, request.authenticatedUser!.id, [plan]);
       await client.query("COMMIT");
-      return status(row, plan, next, timestamp);
+      return status(row, sanitizeWorshipAgendaSongs(plan, access, request.params.id), next, timestamp);
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

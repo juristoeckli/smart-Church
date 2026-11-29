@@ -1,4 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { ServicePlanItem } from "@smart-church/contracts";
+import { readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "../../worship-agenda-song-access.js";
 import { readFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -271,11 +273,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
   }
 
-  async function currentOrNextService(departmentId: string) {
+  async function currentOrNextService(departmentId: string, userId: string) {
     const result = await pool!.query<{
       id: string; title: string; event_date: string; start_time: string; end_time: string | null;
       description: string | null; positions: Array<{ name: string; contactId?: string; sourceAssigneeName?: string }>;
-      time_plan: Array<{ title: string; notes?: string }>; is_current: boolean;
+      time_plan: ServicePlanItem[]; is_current: boolean;
       starts_at_epoch: string; source_system: string | null;
     }>(
       `SELECT e.id, e.title, e.event_date::text, to_char(e.start_time, 'HH24:MI') AS start_time,
@@ -304,7 +306,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       : { rows: [] as Array<{ id: string; first_name: string; last_name: string }> };
     const speakers = new Map(contacts.rows.map((contact) => [contact.id, `${contact.first_name} ${contact.last_name}`.trim()]));
     const speaker = speakerPositions.map((position) => assignedSpeakerName(position, speakers)).filter(Boolean).join(", ");
-    const themeItem = (event.time_plan ?? []).find((item) => /^(theme|thema)\b/i.test(item.title.trim()));
+    const access = await readWorshipAgendaSongAccess(pool!, departmentId, userId, [event.time_plan ?? []]);
+    const themeItem = sanitizeWorshipAgendaSongs(event.time_plan ?? [], access, event.id).find(item => /^(theme|thema)\b/i.test(item.title.trim()));
     const theme = themeItem ? (themeItem.notes?.trim() || themeItem.title.replace(/^(theme|thema)\s*:?\s*/i, "")) : (event.description ?? "").slice(0, 300);
     return {
       id: event.id, title: event.title, eventDate: event.event_date, startTime: event.start_time,
@@ -314,11 +317,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     };
   }
 
-  async function previousAndFollowingServices(departmentId: string) {
+  async function previousAndFollowingServices(departmentId: string, userId: string) {
     const result = await pool!.query<{
       relation: "previous" | "following"; id: string; title: string; event_date: string; start_time: string; end_time: string | null;
       description: string | null; positions: Array<{ name: string; contactId?: string; sourceAssigneeName?: string }>;
-      time_plan: Array<{ title: string; notes?: string }>; is_current: boolean;
+      time_plan: ServicePlanItem[]; is_current: boolean;
       starts_at_epoch: string; source_system: string | null;
     }>(
       `WITH eligible AS (
@@ -351,6 +354,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       [departmentId],
     );
     const eventRows = result.rows;
+    const access = await readWorshipAgendaSongAccess(pool!, departmentId, userId, eventRows.map(event => event.time_plan ?? []));
     const speakerPositions = eventRows.flatMap((event) => (event.positions ?? []).filter((position) => /speaker|preach|predig|pastor|minister|sermon/i.test(position.name)));
     const speakerIds = [...new Set(speakerPositions.flatMap((position) => position.contactId ? [position.contactId] : []))];
     const contacts = speakerIds.length
@@ -360,7 +364,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return eventRows.map((event) => {
       const positions = (event.positions ?? []).filter((position) => /speaker|preach|predig|pastor|minister|sermon/i.test(position.name));
       const speaker = positions.map((position) => assignedSpeakerName(position, speakers)).filter(Boolean).join(", ");
-      const themeItem = (event.time_plan ?? []).find((item) => /^(theme|thema)\b/i.test(item.title.trim()));
+      const themeItem = sanitizeWorshipAgendaSongs(event.time_plan ?? [], access, event.id).find(item => /^(theme|thema)\b/i.test(item.title.trim()));
       const theme = themeItem ? (themeItem.notes?.trim() || themeItem.title.replace(/^(theme|thema)\s*:?\s*/i, "")) : (event.description ?? "").slice(0, 300);
       return {
         id: event.id, title: event.title, eventDate: event.event_date, startTime: event.start_time,
@@ -449,8 +453,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
              FROM video_planned_streams
             WHERE department_id=$1 AND youtube_broadcast_id=ANY($2::text[])`, [selectedDepartmentId, youtubeIds],
         ) : { rows: [] as Array<{ id: string; event_id: string | null; speaker: string; theme: string; youtube_broadcast_id: string; youtube_error: string | null; youtube_playlist_id: string | null; youtube_playlist_title: string | null }> },
-        currentOrNextService(selectedDepartmentId),
-        previousAndFollowingServices(selectedDepartmentId),
+        currentOrNextService(selectedDepartmentId, request.authenticatedUser!.id),
+        previousAndFollowingServices(selectedDepartmentId, request.authenticatedUser!.id),
       ]);
       const streamByBroadcastId = new Map(streams.rows.map((stream) => [stream.youtube_broadcast_id, stream]));
       let playlists: Array<{ id: string; title: string }> = [];
@@ -665,7 +669,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!validateMutation(request, reply)) return reply;
     const selectedDepartmentId = await activeVideoDepartment(request, reply, "stream_admin");
     if (!selectedDepartmentId) return reply;
-    const [anchor, adjacent] = await Promise.all([currentOrNextService(selectedDepartmentId), previousAndFollowingServices(selectedDepartmentId)]);
+    const [anchor, adjacent] = await Promise.all([
+      currentOrNextService(selectedDepartmentId, request.authenticatedUser!.id),
+      previousAndFollowingServices(selectedDepartmentId, request.authenticatedUser!.id),
+    ]);
     const event = [anchor, ...adjacent].find((item) => item?.id === request.body.eventId);
     if (!event) return reply.code(409).send({ error: "The selected service is no longer in the overview. Refresh the service details and try again." });
     const title = request.body.title.trim();

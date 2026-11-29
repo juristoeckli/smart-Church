@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { worshipSongCategoryAccessEnabled } from "../../worship-song-category-access.js";
 
 type JsonObject = Record<string, unknown>;
 type PreviewResolution = "use_elvanto" | "keep_local" | "skip";
@@ -50,7 +51,14 @@ export function registerElvantoSongLibraryRoutes(app: FastifyInstance, context: 
         reply.code(503).send({ error: "The song library import is unavailable because the database is not ready." });
         return null;
       }
-      return resolveDepartmentId(request, reply, false, false, "events_manage");
+      const departmentId = await resolveDepartmentId(request, reply, false, false, "events_manage");
+      if (!departmentId) return null;
+      // The import review has site-wide collision and source data beyond an individual song grant.
+      if (request.activeDepartmentRole !== "site_admin" && await worshipSongCategoryAccessEnabled(pool, departmentId)) {
+        reply.code(403).send({ error: "A location administrator must review song imports while song category permissions are active." });
+        return null;
+      }
+      return departmentId;
     }
 
     async function checkDirection(departmentId: string, reply: FastifyReply) {

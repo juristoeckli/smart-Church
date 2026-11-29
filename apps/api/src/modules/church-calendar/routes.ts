@@ -20,6 +20,7 @@ import { registerCalendarTagDefinitions } from "./tag-definitions.js";
 import { loadOccurrenceRequestScope, occurrenceRequestKey, registerCalendarMeetingRequests } from "./meeting-requests.js";
 import { foldIcsLine, hashFeedToken, icsEscape } from "../../calendar-feed-format.js";
 import { isResourceBookingManager } from "../../resource-booking-policy.js";
+import { prepareWorshipAgendaWrite } from "../../worship-agenda-song-access.js";
 import { registerAppointmentTemplates } from "./appointment-templates.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -94,7 +95,7 @@ function validAppointmentTimes(input: Pick<AppointmentInput, "startsAt" | "endsA
   return !timeZone || input.allDay || appointmentInstants(input.startsAt, input.endsAt, timeZone)?.shifted === false;
 }
 
-async function loadCalendarEventTemplate(client: PoolClient, departmentId: string, templateId: string, calendarId: string) {
+async function loadCalendarEventTemplate(client: PoolClient, departmentId: string, actorId: string, templateId: string, calendarId: string) {
   const templateResult = await client.query<{ positions: unknown; items: unknown }>(
     "SELECT positions,items FROM service_plan_templates WHERE id=$1 AND department_id=$2 AND active=true AND (calendar_id IS NULL OR calendar_id=$3) FOR SHARE",
     [templateId, departmentId, calendarId],
@@ -114,15 +115,17 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
   const validItem = (item: unknown): item is ServicePlanItem => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return false;
     const value = item as Record<string, unknown>;
-    const allowed = new Set(["title", "startTime", "durationMinutes", "notes", "songId", "arrangementId", "position", "section", "responsiblePositions", "responsibleContactIds", "responsibilityText", "timing"]);
+    const allowed = new Set(["agendaItemId", "title", "startTime", "durationMinutes", "notes", "songId", "arrangementId", "position", "section", "responsiblePositions", "responsibleContactIds", "responsibilityText", "timing"]);
     if (Object.keys(value).some((key) => !allowed.has(key))) return false;
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     return typeof value.title === "string" && value.title.trim().length > 0 && value.title.length <= 160
+      && (value.agendaItemId === undefined || (typeof value.agendaItemId === "string" && uuid.test(value.agendaItemId)))
       && (value.startTime === undefined || (typeof value.startTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.startTime)))
       && (value.durationMinutes === undefined || (Number.isInteger(value.durationMinutes) && Number(value.durationMinutes) >= 1 && Number(value.durationMinutes) <= 1440))
       && (value.notes === undefined || (typeof value.notes === "string" && value.notes.length <= 500))
-      && (value.songId === undefined || (typeof value.songId === "string" && /^[0-9a-f-]{36}$/i.test(value.songId)))
+      && (value.songId === undefined || (typeof value.songId === "string" && uuid.test(value.songId)))
       && (value.section === undefined || (typeof value.section === "string" && value.section.length <= 80))
-      && (value.arrangementId === undefined || (typeof value.arrangementId === "string" && /^[0-9a-f-]{36}$/i.test(value.arrangementId)))
+      && (value.arrangementId === undefined || (typeof value.arrangementId === "string" && uuid.test(value.arrangementId)))
       && (value.position === undefined || (typeof value.position === "string" && value.position.length <= 80))
       && (value.responsiblePositions === undefined || (Array.isArray(value.responsiblePositions) && value.responsiblePositions.length <= 20
         && value.responsiblePositions.every(role => typeof role === "string" && role.trim() && role.length <= 80)
@@ -167,20 +170,10 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
   if (!await servicePlanContactsBelongToLocation(client, departmentId, items, true)) {
     return { status: 409, error: "The selected template has plan items assigned to a person who is unavailable at this location." } as const;
   }
-  const songIds = [...new Set(items.flatMap((item) => typeof item.songId === "string" && /^[0-9a-f-]{36}$/i.test(item.songId) ? [item.songId] : []))];
-  const arrangementRows = items.flatMap((item) => typeof item.songId === "string" && typeof item.arrangementId === "string" ? [{ songId: item.songId, arrangementId: item.arrangementId }] : []);
-  if (items.some((item) => item.arrangementId && !item.songId)) { return { status: 409, error: "The selected template has an arrangement without a song." } as const; }
-  if (songIds.length) {
-    const songs = await client.query("SELECT id FROM worship_songs WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, songIds]);
-    if (songs.rowCount !== songIds.length) { return { status: 409, error: "The selected template contains a song outside this location." } as const; }
-  }
-  if (arrangementRows.length) {
-    const arrangements = await client.query(`SELECT selected."arrangementId" FROM jsonb_to_recordset($2::jsonb) AS selected("songId" uuid,"arrangementId" uuid)
-      JOIN worship_songs song ON song.id=selected."songId" AND song.department_id=$1
-      JOIN worship_song_arrangements arrangement ON arrangement.id=selected."arrangementId" AND arrangement.song_id=song.id`, [departmentId, JSON.stringify(arrangementRows)]);
-    if (arrangements.rowCount !== arrangementRows.length) { return { status: 409, error: "The selected template contains an arrangement that does not belong to its song." } as const; }
-  }
-  return { positions, items, qualificationIds };
+  const songPlan = await prepareWorshipAgendaWrite(client, departmentId, actorId, items);
+  if (songPlan.error) return { status: 409, error: songPlan.error } as const;
+  const copiedItems = items.map(({ agendaItemId: _id, ...item }) => item);
+  return { positions, items: copiedItems, qualificationIds };
 }
 
 const invalidAppointmentTime = "A start or end time does not exist in the selected time zone. Choose another clock time.";
@@ -1362,7 +1355,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const throughDate = request.body.throughDate;
       const maximum = new Date(`${startDate}T00:00:00Z`); maximum.setUTCFullYear(maximum.getUTCFullYear() + 5);
       if (throughDate < startDate || throughDate > maximum.toISOString().slice(0, 10)) { await client.query("ROLLBACK"); return responseError(reply, 400, "Choose an end date from the series start through five years ahead."); }
-      const template = await loadCalendarEventTemplate(client, departmentId, request.body.templateId, row.calendar_id);
+      const template = await loadCalendarEventTemplate(client, departmentId, userId(request), request.body.templateId, row.calendar_id);
       if (template.error !== undefined) { await client.query("ROLLBACK"); return responseError(reply, template.status, template.error); }
       const { positions, items, qualificationIds } = template;
       const requestedAssignments = request.body.staffAssignments ?? [];
@@ -1835,7 +1828,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           await client.query("ROLLBACK");
           return responseError(reply, 400, "The appointment must fit on one location calendar day to create a linked event.");
         }
-        const template = await loadCalendarEventTemplate(client, departmentId, createEventTemplateId, normalized.calendarId);
+        const template = await loadCalendarEventTemplate(client, departmentId, userId(request), createEventTemplateId, normalized.calendarId);
         if (template.error !== undefined) {
           await client.query("ROLLBACK");
           return responseError(reply, template.status, template.error);

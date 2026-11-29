@@ -19,6 +19,9 @@ import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.
 import { registerWorshipCatalogFileRoutes } from "./worship-catalog-files.js";
 import { registerWorshipCommentRoutes } from "./worship-song-comments.js";
 import { listWorshipSongs, registerWorshipSongCatalogRoutes } from "./worship-song-catalog.js";
+import { registerWorshipSongCategoryRoutes } from "./worship-song-category-routes.js";
+import { lockWorshipSongCategorySettings, lockWorshipSongForCategoryEdit, setWorshipSongCategories, worshipSongCategoryAccessSql } from "./worship-song-category-access.js";
+import { prepareWorshipAgendaWrite, readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "./worship-agenda-song-access.js";
 import { normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
 import { appendDutyRequestHistory, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
@@ -679,6 +682,7 @@ const serviceEventProperties = {
   positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, contactId: { type: "string", format: "uuid" }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } },
   timePlan: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: { agendaItemId: { type: "string", format: "uuid" }, section: { type: "string", maxLength: 80 }, title: { type: "string", minLength: 1, maxLength: 160 }, startTime: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }, durationMinutes: { type: "integer", minimum: 1, maximum: 1440 }, notes: { type: "string", maxLength: 500 }, songId: { type: "string", format: "uuid" }, arrangementId: { type: "string", format: "uuid" }, position: { type: "string", maxLength: 80 },
     responsiblePositions: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 80 } },
+    songRestricted: { type: "boolean", const: true },
     responsibleContactIds: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", format: "uuid" } },
     responsibilityText: { type: "string", maxLength: 1000 },
     timing: { type: "string", enum: ["before-service", "service"] },
@@ -690,7 +694,7 @@ const serviceEventProperties = {
 };
 
 const songArrangementSchema = { type: "object", additionalProperties: false, required: ["name"], properties: { id: { type: "string", format: "uuid" }, name: { type: "string", minLength: 1, maxLength: 160 }, key: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, durationSeconds: worshipDurationSchema, source: { type: "string", maxLength: 160 }, chartUrl: { type: "string", maxLength: 2048 }, audioUrl: { type: "string", maxLength: 2048 }, isDefault: { type: "boolean" }, active: { type: "boolean" } } };
-const worshipSongBodySchema = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string", minLength: 1, maxLength: 200 }, authors: { type: "string", maxLength: 500 }, copyright: { type: "string", maxLength: 500 }, practiceRequested: { type: "boolean" }, defaultKey: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, ccliNumber: worshipCcliSchema, categories: worshipLabelsSchema, tags: worshipLabelsSchema, notes: { type: "string", maxLength: 2000 }, active: { type: "boolean" }, arrangements: { type: "array", maxItems: 40, items: songArrangementSchema } } };
+const worshipSongBodySchema = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string", minLength: 1, maxLength: 200 }, authors: { type: "string", maxLength: 500 }, copyright: { type: "string", maxLength: 500 }, practiceRequested: { type: "boolean" }, defaultKey: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, ccliNumber: worshipCcliSchema, categories: worshipLabelsSchema, categoryIds: { type: "array", maxItems: 30, items: { type: "string", format: "uuid" } }, tags: worshipLabelsSchema, notes: { type: "string", maxLength: 2000 }, active: { type: "boolean" }, arrangements: { type: "array", maxItems: 40, items: songArrangementSchema } } };
 const servicePlanTemplateBodySchema = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 160 }, description: { type: "string", maxLength: 1000 }, calendarId: { type: ["string", "null"], format: "uuid" }, sermonSeries: { type: "string", maxLength: 160 }, eventDefaults: serviceEventTemplateDefaultsSchema, active: { type: "boolean" }, positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } }, items: { type: "array", maxItems: 100, items: serviceEventProperties.timePlan.items } } };
 const serviceEventBodySchema = {
   type: "object",
@@ -699,7 +703,7 @@ const serviceEventBodySchema = {
   properties: serviceEventProperties,
 };
 
-type WorshipSongInput = { title: string; authors?: string; copyright?: string; practiceRequested?: boolean; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; durationSeconds?: number | null; source?: string; chartUrl?: string; audioUrl?: string; isDefault?: boolean }> };
+type WorshipSongInput = { title: string; authors?: string; copyright?: string; practiceRequested?: boolean; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; categoryIds?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; durationSeconds?: number | null; source?: string; chartUrl?: string; audioUrl?: string; isDefault?: boolean }> };
 type ServicePlanTemplateInput = { name: string; description?: string; calendarId?: string | null; sermonSeries?: string; eventDefaults?: ServicePlanTemplate["eventDefaults"]; positions?: ServicePlanTemplate["positions"]; items?: NonNullable<CreateServiceEvent["timePlan"]> };
 
 function validHttpsLink(value: string | undefined) {
@@ -818,28 +822,11 @@ function recurrenceDates(startDate: string, endDate: string, interval: "weekly" 
   return dates;
 }
 
-async function validateServicePlanReferences(departmentId: string, items: NonNullable<CreateServiceEvent["timePlan"]>, client?: PoolClient) {
+async function validateServicePlanItems(departmentId: string, items: NonNullable<CreateServiceEvent["timePlan"]>, client?: PoolClient) {
   if (!validServicePlanTiming(items)) return "Place every before-service item before the service items, or use manual timing for the whole run sheet.";
   const db = client ?? pool!;
   if (!await servicePlanContactsBelongToLocation(db, departmentId, items, Boolean(client))) {
     return "One or more people responsible for plan items do not belong to this site.";
-  }
-  if (items.some((item) => item.arrangementId && !item.songId)) return "Choose a song for each selected arrangement.";
-  const songIds = [...new Set(items.flatMap((item) => item.songId ? [item.songId] : []))];
-  if (songIds.length) {
-    const songs = await db.query("SELECT id FROM worship_songs WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, songIds]);
-    if (songs.rowCount !== songIds.length) return "One or more selected songs do not belong to this site.";
-  }
-  const arrangementRows = items.flatMap((item) => item.songId && item.arrangementId ? [{ songId: item.songId, arrangementId: item.arrangementId }] : []);
-  if (arrangementRows.length) {
-    const arrangements = await db.query(
-      `SELECT selected."arrangementId"
-         FROM jsonb_to_recordset($2::jsonb) AS selected("songId" uuid,"arrangementId" uuid)
-         JOIN worship_songs song ON song.id=selected."songId" AND song.department_id=$1
-         JOIN worship_song_arrangements arrangement ON arrangement.id=selected."arrangementId" AND arrangement.song_id=song.id`,
-      [departmentId, JSON.stringify(arrangementRows)],
-    );
-    if (arrangements.rowCount !== arrangementRows.length) return "One or more selected arrangements do not belong to the selected song.";
   }
   return null;
 }
@@ -917,7 +904,7 @@ async function validateServiceAssignments(departmentId: string, event: CreateSer
   }
   const qualificationError = await validatePositionRequirements(departmentId, event.positions ?? [], client, qualificationDate);
   if (qualificationError) return qualificationError;
-  return validateServicePlanReferences(departmentId, event.timePlan ?? [], client);
+  return validateServicePlanItems(departmentId, event.timePlan ?? [], client);
 }
 
 async function syncEventPositionResponses(
@@ -981,7 +968,7 @@ async function syncEventPositionResponses(
   await appendDutyRequestHistory(client, departmentId, eventId, history, "roster");
 }
 
-async function persistWorshipSong(departmentId: string, id: string, input: WorshipSongInput) {
+async function persistWorshipSong(departmentId: string, userId: string, id: string, input: WorshipSongInput) {
   const clean = {
     title: input.title.trim(), authors: input.authors?.trim() ?? "", defaultKey: input.defaultKey?.trim() ?? "", notes: input.notes?.trim() ?? "",
     categories: normalizedWorshipLabels(input.categories ?? []), tags: normalizedWorshipLabels(input.tags ?? []),
@@ -994,6 +981,10 @@ async function persistWorshipSong(departmentId: string, id: string, input: Worsh
       throw new Error("This location is read-only.");
     }
     if (id) {
+      if (!await lockWorshipSongForCategoryEdit(client, { departmentId, userId, songId: id })) {
+        await client.query("ROLLBACK");
+        return false;
+      }
       const updated = await client.query<{ id: string; active: boolean }>("UPDATE worship_songs SET title=$3,authors=$4,default_key=$5,notes=$6,bpm=CASE WHEN $7 THEN $8 ELSE bpm END,time_signature=CASE WHEN $9 THEN $10 ELSE time_signature END,ccli_number=CASE WHEN $11 THEN $12 ELSE ccli_number END,categories=COALESCE($13,categories),tags=COALESCE($14,tags),copyright=COALESCE($15,copyright),copyright_edited=copyright_edited OR $15::TEXT IS NOT NULL,practice_requested=COALESCE($16,practice_requested),updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id,active",
         [id, departmentId, clean.title, clean.authors, clean.defaultKey, clean.notes, input.bpm !== undefined, input.bpm ?? null,
           input.timeSignature !== undefined, input.timeSignature ?? null, input.ccliNumber !== undefined, input.ccliNumber ?? null,
@@ -1001,9 +992,14 @@ async function persistWorshipSong(departmentId: string, id: string, input: Worsh
       if (!updated.rowCount) { await client.query("ROLLBACK"); return false; }
       if (!updated.rows[0].active && input.arrangements?.some(arrangement => arrangement.isDefault)) throw new Error("Restore this song before choosing a default arrangement.");
     } else {
+      if (input.categoryIds !== undefined) await lockWorshipSongCategorySettings(client, departmentId);
       const created = await client.query<{ id: string }>("INSERT INTO worship_songs (id,department_id,title,authors,default_key,notes,bpm,time_signature,ccli_number,categories,tags,copyright,copyright_edited,practice_requested) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
         [randomUUID(), departmentId, clean.title, clean.authors, clean.defaultKey, clean.notes, input.bpm ?? null, input.timeSignature ?? null, input.ccliNumber ?? null, clean.categories, clean.tags, clean.copyright ?? "", clean.copyright !== undefined, input.practiceRequested ?? false]);
       id = created.rows[0].id;
+    }
+    if (input.categoryIds !== undefined) {
+      const result = await setWorshipSongCategories(client, { departmentId, userId, songId: id, categoryIds: input.categoryIds });
+      if (result !== "saved") throw new Error("You cannot assign one or more of these song categories.");
     }
     if (input.arrangements) {
       const retainedIds: string[] = [];
@@ -1068,7 +1064,7 @@ async function persistServicePlanTemplate(departmentId: string, id: string | nul
   const qualificationError = await validatePositionRequirements(departmentId, input.positions ?? []);
   if (qualificationError) return { status: 400, error: qualificationError };
   const items = reusableServicePlan(input.items ?? []);
-  const validationError = await validateServicePlanReferences(departmentId, items);
+  const validationError = await validateServicePlanItems(departmentId, items);
   if (validationError) return { status: 400, error: validationError };
   const client = await pool!.connect();
   try {
@@ -1082,8 +1078,16 @@ async function persistServicePlanTemplate(departmentId: string, id: string | nul
       await client.query("ROLLBACK");
       return { status: 400, error: "Choose an active shared calendar from this location." };
     }
+    const previous = id ? (await client.query<{ id: string; items: ServicePlanTemplate["items"] }>(
+      "SELECT id,items FROM service_plan_templates WHERE department_id=$1 AND id=$2 FOR UPDATE", [departmentId, id],
+    )).rows : [];
+    const songPlan = await prepareWorshipAgendaWrite(client, departmentId, request.authenticatedUser!.id, items, previous);
+    if (songPlan.error) {
+      await client.query("ROLLBACK");
+      return { status: 400, error: songPlan.error };
+    }
     const values = [id ?? randomUUID(), departmentId, input.name.trim(), input.description?.trim() ?? "",
-      JSON.stringify(positionsForStorage(input.positions)), JSON.stringify(items), input.calendarId ?? null, input.sermonSeries?.trim() ?? null,
+      JSON.stringify(positionsForStorage(input.positions)), JSON.stringify(songPlan.plans![0]), input.calendarId ?? null, input.sermonSeries?.trim() ?? null,
       eventDefaults ? JSON.stringify(eventDefaults) : null];
     const { rows: [saved] } = id
       ? await client.query<ServicePlanTemplate>(
@@ -1097,24 +1101,30 @@ async function persistServicePlanTemplate(departmentId: string, id: string | nul
         `INSERT INTO service_plan_templates(id,department_id,name,description,positions,items,calendar_id,sermon_series,event_defaults)
          VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,COALESCE($8,''),$9::jsonb) RETURNING ${servicePlanTemplateColumns}`, values,
       );
+    const access = saved && await readWorshipAgendaSongAccess(client, departmentId, request.authenticatedUser!.id, [saved.items]);
     await client.query("COMMIT");
-    return saved ? mapServicePlanTemplate(saved) : null;
+    return saved ? mapServicePlanTemplate({ ...saved, items: sanitizeWorshipAgendaSongs(saved.items, access ?? null, saved.id) }) : null;
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
   } finally { client.release(); }
 }
 
+registerWorshipSongCategoryRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: activeDepartmentId, validMutation: validModuleMutation, lockDepartmentForWrite,
+});
+
 registerWorshipSongCatalogRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, includeArchived) => activeDepartmentId(request, reply, false, false, includeArchived ? "events_manage" : undefined),
 });
 
 app.get<{ Querystring: { includeArchived?: string } }>("/api/worship/songs", async (request, reply): Promise<WorshipSong[] | { error: string }> => {
+  reply.header("Cache-Control", "private, no-store");
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The worship library is unavailable." });
   const includeArchived = request.query.includeArchived === "true";
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, includeArchived ? "events_manage" : undefined);
   if (!selectedDepartmentId) return reply;
-  return listWorshipSongs(pool, selectedDepartmentId, includeArchived);
+  return listWorshipSongs(pool, selectedDepartmentId, request.authenticatedUser!.id, includeArchived);
 });
 
 app.post<{ Body: WorshipSongInput }>("/api/worship/songs", { schema: { body: worshipSongBodySchema } }, async (request, reply): Promise<WorshipSong | { error: string }> => {
@@ -1124,11 +1134,13 @@ app.post<{ Body: WorshipSongInput }>("/api/worship/songs", { schema: { body: wor
   const invalid = validateWorshipSongInput(request.body);
   if (invalid) return reply.code(400).send({ error: invalid });
   try {
-    if (request.body.arrangements?.some(arrangement => arrangement.isDefault) && !validModuleMutation(request, reply)) return reply;
-    const id = await persistWorshipSong(selectedDepartmentId, "", request.body);
+    if ((request.body.categoryIds !== undefined || request.body.arrangements?.some(arrangement => arrangement.isDefault)) && !validModuleMutation(request, reply)) return reply;
+    const userId = request.authenticatedUser!.id;
+    const id = await persistWorshipSong(selectedDepartmentId, userId, "", request.body);
     if (!id) return reply.code(400).send({ error: "Could not save this song." });
-    const [song] = await listWorshipSongs(pool, selectedDepartmentId, true, id);
-    return reply.code(201).send(song!);
+    const [song] = await listWorshipSongs(pool, selectedDepartmentId, userId, true, id);
+    if (!song) return reply.code(404).send({ error: "Song not found." });
+    return reply.code(201).send(song);
   } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not save this song." }); }
 });
 
@@ -1139,15 +1151,17 @@ app.put<{ Params: { id: string }; Body: WorshipSongInput }>("/api/worship/songs/
   const invalid = validateWorshipSongInput(request.body);
   if (invalid) return reply.code(400).send({ error: invalid });
   try {
-    if (request.body.arrangements?.some(arrangement => arrangement.isDefault) && !validModuleMutation(request, reply)) return reply;
-    const savedId = await persistWorshipSong(selectedDepartmentId, request.params.id, request.body);
+    if ((request.body.categoryIds !== undefined || request.body.arrangements?.some(arrangement => arrangement.isDefault)) && !validModuleMutation(request, reply)) return reply;
+    const userId = request.authenticatedUser!.id;
+    const savedId = await persistWorshipSong(selectedDepartmentId, userId, request.params.id, request.body);
     if (!savedId) return reply.code(404).send({ error: "Song not found." });
-    const [song] = await listWorshipSongs(pool, selectedDepartmentId, true, savedId);
-    return song!;
+    const [song] = await listWorshipSongs(pool, selectedDepartmentId, userId, true, savedId);
+    return song ?? reply.code(404).send({ error: "Song not found." });
   } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not save this song." }); }
 });
 
 app.get("/api/worship/song-marks", async (request, reply) => {
+  reply.header("Cache-Control", "private, no-store");
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The worship library is unavailable." });
   const user = request.authenticatedUser;
   if (!user || user.isServiceUser) return reply.code(403).send({ error: "A personal account is required to use song marks." });
@@ -1158,6 +1172,7 @@ app.get("/api/worship/song-marks", async (request, reply) => {
     `SELECT mark.song_id FROM worship_song_marks mark
        JOIN worship_songs song ON (song.department_id,song.id)=(mark.department_id,mark.song_id)
       WHERE mark.department_id=$1 AND mark.user_id=$2 AND song.active
+        AND ${worshipSongCategoryAccessSql("song", "$1", "$2", "view")}
       ORDER BY mark.song_id`, [departmentId, user.id],
   );
   return { songIds: marks.rows.map((mark) => mark.song_id) };
@@ -1185,13 +1200,15 @@ async function setWorshipSongMark(request: FastifyRequest<{ Params: { songId: st
       await client.query("ROLLBACK");
       return reply.code(423).send({ error: "This location is read-only while it is a redundancy standby or fenced site." });
     }
+    await lockWorshipSongCategorySettings(client, departmentId);
     const song = await client.query(
-      `SELECT 1 FROM worship_songs song
-         JOIN department_memberships member ON member.department_id=song.department_id AND member.user_id=$2
-        WHERE song.department_id=$1 AND song.id=$3 AND song.active
-        FOR SHARE OF song,member`, [departmentId, user.id, request.params.songId],
+      "SELECT 1 FROM worship_songs WHERE department_id=$1 AND id=$2 AND active FOR SHARE", [departmentId, request.params.songId],
     );
-    if (!song.rowCount) {
+    const access = song.rowCount && await client.query(
+      `SELECT 1 FROM worship_songs song WHERE song.id=$3 AND ${worshipSongCategoryAccessSql("song", "$1", "$2", "view")}`,
+      [departmentId, user.id, request.params.songId],
+    );
+    if (!access || !access.rowCount) {
       await client.query("ROLLBACK");
       return reply.code(404).send({ error: "Song not found." });
     }
@@ -1231,10 +1248,10 @@ app.patch<{ Params: { songId: string; arrangementId: string } }>("/api/worship/s
       await client.query("ROLLBACK");
       return reply.code(423).send({ error: "This location is read-only while it is a redundancy standby or fenced site." });
     }
-    const song = await client.query("SELECT 1 FROM worship_songs WHERE department_id=$1 AND id=$2 AND active FOR UPDATE",
-      [departmentId, songId]);
-    const arrangement = song.rowCount && await client.query(
-      "SELECT 1 FROM worship_song_arrangements WHERE song_id=$1 AND id=$2 AND active FOR SHARE", [songId, arrangementId],
+    const canEdit = await lockWorshipSongForCategoryEdit(client, { departmentId, userId: request.authenticatedUser!.id, songId });
+    const arrangement = canEdit && await client.query(
+      `SELECT 1 FROM worship_song_arrangements arrangement JOIN worship_songs song ON song.id=arrangement.song_id
+        WHERE arrangement.song_id=$1 AND arrangement.id=$2 AND arrangement.active AND song.active FOR SHARE OF arrangement`, [songId, arrangementId],
     );
     if (!arrangement || !arrangement.rowCount) {
       await client.query("ROLLBACK");
@@ -1278,6 +1295,12 @@ async function setWorshipSongActive(request: FastifyRequest<{ Params: { id: stri
       reply.code(423).send({ error: "This location is read-only while it is a redundancy standby or fenced site." });
       return false;
     }
+    const canEdit = await lockWorshipSongForCategoryEdit(client, { departmentId, userId: request.authenticatedUser!.id, songId: request.params.id });
+    if (!canEdit) {
+      await client.query("ROLLBACK");
+      reply.code(404).send({ error: "Song not found." });
+      return false;
+    }
     const result = await client.query("UPDATE worship_songs SET active=$3,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id", [request.params.id, departmentId, active]);
     await client.query("COMMIT");
     if (result.rowCount) return true;
@@ -1305,14 +1328,16 @@ app.get("/api/service-plan-templates", async (request, reply): Promise<ServicePl
   if (!selectedDepartmentId) return reply;
   reply.header("Cache-Control", "private, no-store");
   const templates = await listServicePlanTemplates(selectedDepartmentId);
+  const access = await readWorshipAgendaSongAccess(pool, selectedDepartmentId, request.authenticatedUser!.id, templates.map(template => template.items));
+  const visibleTemplates = templates.map(template => ({ ...template, items: sanitizeWorshipAgendaSongs(template.items, access, template.id) }));
   const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
-  if (canManage) return templates;
+  if (canManage) return visibleTemplates;
   const categories = await readStaffingCategoryMap(pool, selectedDepartmentId);
   const calendarIds = templates.some(template => template.calendarId)
     ? new Set((await listAgendaTemplateCalendars(pool, selectedDepartmentId, request)).map(calendar => calendar.id))
     : new Set<string>();
   const visible = (position: ServicePosition) => canViewStaffingPosition(categories, position);
-  return templates.filter(template => !template.calendarId || calendarIds.has(template.calendarId))
+  return visibleTemplates.filter(template => !template.calendarId || calendarIds.has(template.calendarId))
     .map(({ eventDefaults: _eventDefaults, ...template }) => ({ ...template, positions: template.positions.filter(visible),
     items: redactStaffingAgenda(template.items, template.positions, visible) }));
 });
@@ -3131,8 +3156,10 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
   const staffingCategories = canManageRegistrations ? null : await readStaffingCategoryMap(pool, selectedDepartmentId);
   const staffingRoleDetails = await readStaffingRoleDescriptions(pool, selectedDepartmentId);
+  const songAccess = await readWorshipAgendaSongAccess(pool, selectedDepartmentId, request.authenticatedUser!.id, result.rows.map(row => row.time_plan ?? []));
   return result.rows.map((row) => {
-    const event = mapServiceEvent({ ...row, asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
+    const event = mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], songAccess, row.id),
+      asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
     const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
     const openLocalEvent = !row.source_system && !row.cancelled_at;
     const canFillEventRoles = openLocalEvent && row.delegate_staffing && currentContactId && linkedContact.rows[0]?.active_contact
@@ -3176,9 +3203,9 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
 async function lockServiceSeries(client: PoolClient, departmentId: string, seriesId: string) {
   const { rows } = await client.query<{
     id: string; event_date: string; start_time: string; source_system: string | null;
-    positions: ServiceEvent["positions"]; cancelled_at: Date | null;
+    positions: ServiceEvent["positions"]; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null;
   }>(
-    `SELECT id,event_date::text,start_time::text,source_system,positions,cancelled_at
+    `SELECT id,event_date::text,start_time::text,source_system,positions,time_plan,cancelled_at
        FROM service_events WHERE department_id=$1 AND recurrence_id=$2 ORDER BY id FOR UPDATE`,
     [departmentId, seriesId],
   );
@@ -3340,6 +3367,8 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
     await client.query("BEGIN");
     const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, dates.at(-1));
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
+    const songPlan = await prepareWorshipAgendaWrite(client, selectedDepartmentId, request.authenticatedUser!.id, timePlan);
+    if (songPlan.error) { await client.query("ROLLBACK"); return reply.code(400).send({ error: songPlan.error }); }
     const rows: ServiceEventRow[] = [];
     for (const date of dates) {
       const result = await client.query<ServiceEventRow>(
@@ -3390,14 +3419,19 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const previousPositionsResult = await client.query<{ positions: ServiceEvent["positions"]; cancelled_at: Date | null }>(
-      "SELECT positions,cancelled_at FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
+    const previousPositionsResult = await client.query<{ id: string; positions: ServiceEvent["positions"]; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null }>(
+      "SELECT id,positions,time_plan,cancelled_at FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
       [request.params.id, selectedDepartmentId],
     );
     if (!previousPositionsResult.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
     if (previousPositionsResult.rows[0].cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Restore it before editing assignments." }); }
     const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
+    const previous = previousPositionsResult.rows[0];
+    const songPlan = event.timePlan && await prepareWorshipAgendaWrite(client, selectedDepartmentId, request.authenticatedUser!.id,
+      event.timePlan, [{ id: previous.id, items: previous.time_plan ?? [] }]);
+    if (songPlan?.error) { await client.query("ROLLBACK"); return reply.code(400).send({ error: songPlan.error }); }
+    const timePlan = songPlan?.plans?.[0];
     const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
     `UPDATE service_events
@@ -3419,7 +3453,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
                 location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
                  registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
+    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), timePlan ? JSON.stringify(timePlan) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
   );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
     await syncEventPositionResponses(client, selectedDepartmentId, request.params.id, event.positions, previousPositionsResult.rows[0].positions);
@@ -3434,8 +3468,10 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
       updatedEvent.shared_agenda_source_id = agenda.shared_agenda_source_id;
       updatedEvent.agenda_locked = agenda.agenda_locked;
     }
+    const access = await readWorshipAgendaSongAccess(client, selectedDepartmentId, request.authenticatedUser!.id, [updatedEvent.time_plan ?? []]);
     await client.query("COMMIT");
-    return mapServiceEvent({ ...updatedEvent, asset_ids: event.assetIds ?? [] });
+    return mapServiceEvent({ ...updatedEvent, time_plan: sanitizeWorshipAgendaSongs(updatedEvent.time_plan ?? [], access, updatedEvent.id),
+      asset_ids: event.assetIds ?? [] });
   } catch (error) {
     await client.query("ROLLBACK");
     if ((error as { constraint?: string }).constraint === "service_event_agenda_locked") {
@@ -3495,6 +3531,10 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
     const lastDate = new Date(utcDate(affected.at(-1)!.event_date) + dateShift).toISOString().slice(0, 10);
     const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, lastDate);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
+    const songPlan = event.timePlan && await prepareWorshipAgendaWrite(client, selectedDepartmentId, request.authenticatedUser!.id,
+      reusableServicePlan(event.timePlan), affected.map(row => ({ id: row.id, items: row.time_plan ?? [] })), series[selectedIndex].id);
+    if (songPlan?.error) { await client.query("ROLLBACK"); return reply.code(400).send({ error: songPlan.error }); }
+    const plansByEvent = songPlan?.plans && Object.fromEntries(affected.map((row, index) => [row.id, songPlan.plans![index]]));
     const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
     `UPDATE service_events SET event_date=event_date + $3::integer, title=$4, kind=$5, is_all_day=$6, start_time=$7, end_time=$8,
@@ -3503,7 +3543,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
               JOIN bookable_resources resource ON resource.id=saved.asset_id AND resource.department_id=$1
               WHERE NOT (saved.asset_id=ANY($12::uuid[]))
                 AND NOT can_view_bookable_resource(resource.department_id,resource.visibility_group_id,$19,$20)
-            ), positions=$13::jsonb, time_plan=COALESCE($14::jsonb,time_plan),
+            ), positions=$13::jsonb, time_plan=COALESCE(($14::jsonb)->(service_events.id::text),time_plan),
        registration_enabled=$15, registration_capacity=$16,
        registration_token=CASE WHEN $15 THEN COALESCE(registration_token, gen_random_uuid()) ELSE NULL END,
        responsible_contact_id=CASE WHEN $18::boolean THEN $17::uuid ELSE responsible_contact_id END,
@@ -3515,12 +3555,14 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
        location,description,room,asset_ids,positions,time_plan,agenda_locked,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
        registration_enabled,registration_capacity,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id],
+    [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), plansByEvent ? JSON.stringify(plansByEvent) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id],
   );
     const previousPositionsByEvent = new Map(affected.map((row) => [row.id, row.positions]));
     for (const row of result.rows) await syncEventPositionResponses(client, selectedDepartmentId, row.id, event.positions, previousPositionsByEvent.get(row.id));
+    const access = await readWorshipAgendaSongAccess(client, selectedDepartmentId, request.authenticatedUser!.id, result.rows.map(row => row.time_plan ?? []));
     await client.query("COMMIT");
-    return result.rows.map((row) => mapServiceEvent({ ...row, asset_ids: event.assetIds ?? [] }));
+    return result.rows.map((row) => mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], access, row.id),
+      asset_ids: event.assetIds ?? [] }));
   } catch (error) {
     await client.query("ROLLBACK");
     if ((error as { constraint?: string }).constraint === "service_event_agenda_locked") {
@@ -3927,8 +3969,11 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
         )`, [request.params.id, JSON.stringify(revised)]);
     }
     const visibleAssets = await visibleServiceResourceIds(departmentId, updated.rows[0].asset_ids ?? [], request, client);
+    const planAccess = await readWorshipAgendaSongAccess(client, departmentId, request.authenticatedUser!.id, [updated.rows[0].time_plan ?? []]);
     await client.query("COMMIT");
-    const updatedEvent = mapServiceEvent({ ...updated.rows[0], asset_ids: (updated.rows[0].asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
+    const updatedEvent = mapServiceEvent({ ...updated.rows[0],
+      time_plan: sanitizeWorshipAgendaSongs(updated.rows[0].time_plan ?? [], planAccess, updated.rows[0].id),
+      asset_ids: (updated.rows[0].asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
     if (confirmedPositions && updatedEvent.positions) updatedEvent.positions = updatedEvent.positions.map((position, index) =>
       confirmedPositions.has(index) ? { ...position, responseStatus: "accepted" } : position);
     return canManage ? updatedEvent : { ...serviceEventMemberView(updatedEvent), canFillEventRoles: true };

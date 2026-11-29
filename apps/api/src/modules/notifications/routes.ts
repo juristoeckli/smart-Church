@@ -505,7 +505,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             if (scope.includeSongList) {
               const eventIds = scope.eventIds.filter(id => events.get(id)?.staffIds.has(contactId));
               const lists = await loadStaffSongLists(client, delivery.department_id, eventIds);
-              songText = staffSongListText(staffSongSections(events, eventIds, contactId, lists), delivery.recipient_language);
+              songText = staffSongListText(staffSongSections(events, eventIds, contactId, delivery.recipient_user_id, lists), delivery.recipient_language);
             }
           }
           const duty = delivery.duty_request_event_id
@@ -1084,7 +1084,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           ...(staffNames ? { staffName: staffNames.get(contactId) } : {}),
           actions: staffMailActions(events, eventIds, contactId, eventStaff.includeAgendaLinks,
             process.env.SMART_CHURCH_WEB_ORIGIN, departmentId, attachmentEvents?.get(recipient.user_id)),
-          ...(songLists ? { songSections: staffSongSections(events, eventIds, contactId, songLists) } : {}),
+          ...(songLists ? { songSections: staffSongSections(events, eventIds, contactId, recipient.user_id, songLists) } : {}),
         }] : [];
       }).sort((left, right) => left.user_id.localeCompare(right.user_id));
       const fingerprint = canonical([departmentId, senderId, title, body, [...personIds].sort(), eventStaff, recipients]);

@@ -1,5 +1,6 @@
 import { validWorshipArrangementDuration, validWorshipArrangementMetadata, validWorshipSongMetadata } from "./worship-catalog-metadata.js";
 import { validWorshipCommentSnapshot } from "./worship-song-comments.js";
+import { validWorshipSongCategorySnapshot, worshipSongCategorySnapshotTables } from "./worship-song-category-snapshot.js";
 import { normalizeEventTemplateDefaults } from "./service-event-template-defaults.js";
 import { validDutyRequestHistorySnapshot } from "./event-staffing-request-history.js";
 import { validDutyPreferenceSnapshot } from "./service-duty-preferences.js";
@@ -18,11 +19,23 @@ const snapshotTableNames = [
   "contacts", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_fact_definitions", "service_event_lifecycle_audit", "church_groups", "group_members", "church_teams", "team_members",
   "church_team_leaders", "bookable_resources", "resource_bookings", "group_meetings",
   "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "worship_songs",
-  "worship_song_arrangements", "worship_song_marks", "worship_song_comments", "service_plan_templates", "service_staffing_categories", "service_staffing_roles", "service_duty_preferences", "service_staffing_role_candidate_groups", "service_staffing_role_candidate_tags", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history",
+  "worship_song_arrangements", "worship_song_marks", "worship_song_comments", ...worshipSongCategorySnapshotTables, "service_plan_templates", "service_staffing_categories", "service_staffing_roles", "service_duty_preferences", "service_staffing_role_candidate_groups", "service_staffing_role_candidate_tags", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history",
   "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "open_duty_digest_subscriptions", "personal_duty_calendar_subscriptions", "department_memberships", "user_phone_numbers", "user_relationships", "app_users", "check_in_event_pickups",
 ] as const;
 type SnapshotTable = typeof snapshotTableNames[number];
 type CoreSnapshot = { version: number; sourceDepartmentId: string; department: { name: string; time_zone: string }; tables: Partial<Record<SnapshotTable, Array<Record<string, unknown>>>> };
+type CoreAccountIdentity = { id: string; email: string | null; role: string; is_service_user: boolean; is_enabled: boolean };
+
+const coreAccountColumns = [
+  "id", "email", "username", "display_name", "password_hash", "must_change_password", "can_change_password", "birthday", "street",
+  "street_number", "postal_code", "city", "date_time_format", "language", "language_is_custom", "created_at", "menu_preferences",
+  "is_enabled", "is_service_user",
+] as const;
+
+function legacyCoreAccount(row: Record<string, unknown>) {
+  const { is_enabled: _enabled, is_service_user: _serviceUser, ...account } = row;
+  return account;
+}
 
 function activeSnapshotContacts(rows: ReadonlyArray<Record<string, unknown>> | undefined, departmentId: string) {
   return new Set((rows ?? []).flatMap(row =>
@@ -44,7 +57,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 71 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 72 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -60,6 +73,22 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
   if (snapshot.version >= 55 && !Array.isArray(snapshot.tables.open_duty_digest_subscriptions)) return null;
   if (snapshot.version < 55 && dutyDigestRows.length) return null;
   const memberIds = new Set((tables.department_memberships ?? []).filter(row => row?.department_id === snapshot.sourceDepartmentId).map(row => row.user_id));
+  if (snapshot.version >= 72) {
+    const accounts = tables.app_users ?? [];
+    const accountIds = new Set<string>();
+    for (const account of accounts) {
+      if (!account || Object.keys(account).length !== coreAccountColumns.length
+        || coreAccountColumns.some(column => !Object.hasOwn(account, column))
+        || typeof account.id !== "string" || accountIds.has(account.id)
+        || typeof account.is_enabled !== "boolean" || typeof account.is_service_user !== "boolean") return null;
+      accountIds.add(account.id);
+    }
+    if (!Array.isArray(snapshot.tables.app_users) || !Array.isArray(snapshot.tables.department_memberships)
+      || accountIds.size !== memberIds.size || tables.department_memberships?.some(row => !row || row.department_id !== snapshot.sourceDepartmentId
+        || typeof row.user_id !== "string" || !accountIds.has(row.user_id))) return null;
+  } else {
+    tables.app_users = (tables.app_users ?? []).map(row => row ? legacyCoreAccount(row) : row);
+  }
   const digestUserIds = new Set();
   for (const row of dutyDigestRows) {
     if (!row || row.department_id !== snapshot.sourceDepartmentId || !memberIds.has(row.user_id) || digestUserIds.has(row.user_id)
@@ -295,6 +324,10 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     ...row, bpm: snapshot.version >= 41 ? row.bpm : null, time_signature: snapshot.version >= 41 ? row.time_signature : null, source: snapshot.version >= 41 ? row.source : "",
     duration_seconds: snapshot.version >= 60 ? row.duration_seconds : null,
   }));
+  if (snapshot.version >= 72) {
+    if (worshipSongCategorySnapshotTables.some(table => !Array.isArray(snapshot.tables[table]))
+      || !validWorshipSongCategorySnapshot(tables, snapshot.sourceDepartmentId)) return null;
+  } else if (worshipSongCategorySnapshotTables.some(table => tables[table]?.length)) return null;
   const songsWithArrangementDefaults = normalizeWorshipArrangementDefaults(
     tables.worship_songs ?? [], tables.worship_song_arrangements ?? [], snapshot.version >= 69,
   );
@@ -369,6 +402,11 @@ const exportQueries: Record<SnapshotTable, string> = {
   event_registration_waitlist_notices: "SELECT * FROM event_registration_waitlist_notices WHERE department_id=$1 ORDER BY registration_id",
   event_registrations: "SELECT registration.* FROM event_registrations registration JOIN service_events parent ON parent.id=registration.event_id WHERE parent.department_id=$1 ORDER BY registration.id",
   worship_songs: "SELECT * FROM worship_songs WHERE department_id=$1 ORDER BY id",
+  worship_song_category_settings: "SELECT department_id,enabled FROM worship_song_category_settings WHERE department_id=$1",
+  worship_song_categories: "SELECT department_id,id,name FROM worship_song_categories WHERE department_id=$1 ORDER BY id",
+  worship_song_category_assignments: "SELECT department_id,song_id,category_id FROM worship_song_category_assignments WHERE department_id=$1 ORDER BY song_id,category_id",
+  worship_song_category_member_grants: "SELECT department_id,category_id,user_id,permission FROM worship_song_category_member_grants WHERE department_id=$1 ORDER BY category_id,user_id",
+  worship_song_category_group_grants: "SELECT department_id,category_id,group_id,permission FROM worship_song_category_group_grants WHERE department_id=$1 ORDER BY category_id,group_id",
   worship_song_marks: "SELECT department_id,user_id,song_id FROM worship_song_marks WHERE department_id=$1 ORDER BY user_id,song_id",
   event_staffing_request_history: `SELECT id,department_id,event_id,contact_id,contact_name,position_index,position_name,status,origin,
     to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded_at
@@ -385,7 +423,7 @@ const exportQueries: Record<SnapshotTable, string> = {
   user_relationships: "SELECT relation.* FROM user_relationships relation WHERE relation.user_id IN (SELECT user_id FROM department_memberships WHERE department_id=$1) AND relation.related_user_id IN (SELECT user_id FROM department_memberships WHERE department_id=$1) ORDER BY relation.user_id,relation.related_user_id",
   // Account credentials and profile follow site membership. Server-wide roles
   // and permissions intentionally stay local to each installation.
-  app_users: "SELECT DISTINCT account.id,account.email,account.username,account.display_name,account.password_hash,account.must_change_password,account.can_change_password,account.birthday,account.street,account.street_number,account.postal_code,account.city,account.date_time_format,account.language,account.language_is_custom,account.created_at,account.menu_preferences FROM app_users account JOIN department_memberships member ON member.user_id=account.id WHERE member.department_id=$1 ORDER BY account.id",
+  app_users: `SELECT DISTINCT ${coreAccountColumns.map(column => `account.${column}`).join(",")} FROM app_users account JOIN department_memberships member ON member.user_id=account.id WHERE member.department_id=$1 ORDER BY account.id`,
 };
 
 const deleteQueries = [
@@ -416,6 +454,11 @@ const deleteQueries = [
   "DELETE FROM open_duty_digest_subscriptions WHERE department_id=$1",
   "DELETE FROM personal_duty_calendar_subscriptions WHERE department_id=$1",
   "DELETE FROM worship_song_marks WHERE department_id=$1",
+  "DELETE FROM worship_song_category_assignments WHERE department_id=$1",
+  "DELETE FROM worship_song_category_member_grants WHERE department_id=$1",
+  "DELETE FROM worship_song_category_group_grants WHERE department_id=$1",
+  "DELETE FROM worship_song_categories WHERE department_id=$1",
+  "DELETE FROM worship_song_category_settings WHERE department_id=$1",
   "DELETE FROM worship_song_comments WHERE department_id=$1",
   "DELETE FROM event_staffing_request_history WHERE department_id=$1",
   "DELETE FROM department_memberships WHERE department_id=$1",
@@ -465,7 +508,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     let rows = result.rows as Array<Record<string, unknown>>;
     if (replicatedUserIds) {
       if (table === "app_users") rows = rows.filter((row) => replicatedUserIds.has(String(row.id)));
-      else if (table === "department_memberships" || table === "user_phone_numbers" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks" || table === "personal_duty_calendar_subscriptions") rows = rows.filter((row) => replicatedUserIds.has(String(row.user_id)));
+      else if (table === "department_memberships" || table === "user_phone_numbers" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks" || table === "personal_duty_calendar_subscriptions" || table === "worship_song_category_member_grants") rows = rows.filter((row) => replicatedUserIds.has(String(row.user_id)));
       else if (table === "user_relationships") rows = rows.filter((row) => replicatedUserIds.has(String(row.user_id)) && replicatedUserIds.has(String(row.related_user_id)));
     }
     if (table === "service_events") {
@@ -474,7 +517,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 71, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 72, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -556,7 +599,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "62",
+    schemaVersion: "63",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -598,25 +641,35 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         const email = sourceUser.email == null ? null : String(sourceUser.email);
         if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(sourceId)) throw new Error("The core site snapshot contains an invalid user ID.");
         const username = String(sourceUser.username ?? "");
-        const existingByEmail = email ? await client.query<{ id: string; role: string }>("SELECT id,role FROM app_users WHERE lower(email)=lower($1)", [email]) : { rows: [], rowCount: 0 };
-        const existingById = await client.query<{ id: string; email: string | null; role: string }>("SELECT id,email,role FROM app_users WHERE id=$1", [sourceId]);
-        if (existingByEmail.rowCount && existingByEmail.rows[0].id !== sourceId) {
-          userIdMap.set(sourceId, existingByEmail.rows[0].id);
-          await client.query(`UPDATE app_users SET email=$2,username=$3,display_name=$4,password_hash=$5,must_change_password=$6,can_change_password=$7,
-              birthday=$8,street=$9,street_number=$10,postal_code=$11,city=$12,date_time_format=$13,language=$14,language_is_custom=$15,created_at=$16,menu_preferences=$17
-            WHERE id=$1`, [existingByEmail.rows[0].id, email, username, sourceUser.display_name, sourceUser.password_hash,
-            sourceUser.must_change_password, sourceUser.can_change_password ?? true, sourceUser.birthday, sourceUser.street, sourceUser.street_number,
-            sourceUser.postal_code, sourceUser.city, sourceUser.date_time_format, sourceUser.language, sourceUser.language_is_custom, sourceUser.created_at, sourceUser.menu_preferences ?? null]);
-          continue;
+        const accountLookup = "SELECT id,email,role,is_service_user,is_enabled FROM app_users";
+        const existingByEmail = email ? (await client.query<CoreAccountIdentity>(
+          `${accountLookup} WHERE lower(email)=lower($1) FOR UPDATE`, [email],
+        )).rows[0] : undefined;
+        const existingById = (await client.query<CoreAccountIdentity>(
+          `${accountLookup} WHERE id=$1 FOR UPDATE`, [sourceId],
+        )).rows[0];
+        const mappedByEmail = existingByEmail && existingByEmail.id !== sourceId ? existingByEmail : undefined;
+        if (!mappedByEmail && existingById && email && existingById.email && existingById.email.toLowerCase() !== email.toLowerCase()) {
+          throw new Error("A local account conflicts with a replicated user ID. Resolve the account mapping before restoring this site.");
         }
-        if (existingById.rowCount && email && existingById.rows[0].email && existingById.rows[0].email.toLowerCase() !== email.toLowerCase()) throw new Error("A local account conflicts with a replicated user ID. Resolve the account mapping before restoring this site.");
-        if (existingById.rowCount) {
-          userIdMap.set(sourceId, sourceId);
+        const existing = mappedByEmail ?? existingById;
+        if (existing) {
+          const sourceEnabled = snapshot.version >= 72 ? sourceUser.is_enabled : null;
+          if (snapshot.version >= 72 && existing.is_service_user !== sourceUser.is_service_user) {
+            throw new Error("A replicated account conflicts with a local account's service or personal sign-in type. Resolve the account mapping before restoring this site.");
+          }
+          if (sourceEnabled === false && existing.is_enabled && (existing.role === "server_admin" || (await client.query(
+            "SELECT 1 FROM department_memberships WHERE user_id=$1 AND department_id<>$2 LIMIT 1", [existing.id, targetDepartmentId],
+          )).rowCount)) {
+            throw new Error("A disabled source account maps to an enabled local server administrator or multi-location account. Resolve the account mapping before restoring this site.");
+          }
+          userIdMap.set(sourceId, existing.id);
           await client.query(`UPDATE app_users SET email=$2,username=$3,display_name=$4,password_hash=$5,must_change_password=$6,can_change_password=$7,
-              birthday=$8,street=$9,street_number=$10,postal_code=$11,city=$12,date_time_format=$13,language=$14,language_is_custom=$15,created_at=$16,menu_preferences=$17
-            WHERE id=$1`, [sourceId, email, username, sourceUser.display_name, sourceUser.password_hash,
+              birthday=$8,street=$9,street_number=$10,postal_code=$11,city=$12,date_time_format=$13,language=$14,language_is_custom=$15,created_at=$16,menu_preferences=$17,
+              is_enabled=is_enabled AND COALESCE($18::boolean,true)
+            WHERE id=$1`, [existing.id, email, username, sourceUser.display_name, sourceUser.password_hash,
             sourceUser.must_change_password, sourceUser.can_change_password ?? true, sourceUser.birthday, sourceUser.street, sourceUser.street_number,
-            sourceUser.postal_code, sourceUser.city, sourceUser.date_time_format, sourceUser.language, sourceUser.language_is_custom, sourceUser.created_at, sourceUser.menu_preferences ?? null]);
+            sourceUser.postal_code, sourceUser.city, sourceUser.date_time_format, sourceUser.language, sourceUser.language_is_custom, sourceUser.created_at, sourceUser.menu_preferences ?? null, sourceEnabled]);
           continue;
         }
         const existingUsername = await client.query("SELECT 1 FROM app_users WHERE lower(username)=lower($1)", [username]);
@@ -736,21 +789,30 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 71 && (await client.query(
         "SELECT 1 FROM personal_duty_calendar_subscriptions WHERE department_id=$1 LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's private duty calendar subscriptions.");
+      if (snapshot.version < 72 && (await client.query(
+        `SELECT 1 FROM worship_song_category_settings WHERE department_id=$1 AND enabled
+         UNION ALL SELECT 1 FROM worship_song_categories WHERE department_id=$1 LIMIT 1`, [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's worship song category access settings.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))
            OR user_id=ANY($2::uuid[]) OR related_user_id=ANY($2::uuid[])`, [[...replicatedUserIds], orphanedSiteUsers]);
       await client.query("DELETE FROM user_phone_numbers WHERE user_id=ANY($1::uuid[])", [usersWithReplicatedPhones]);
 
-      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history", "service_event_fact_definitions", "service_staffing_categories", "service_staffing_roles", "service_duty_preferences", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_lifecycle_audit", "church_groups", "service_staffing_role_candidate_groups", "service_staffing_role_candidate_tags", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "worship_song_marks", "worship_song_comments", "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "open_duty_digest_subscriptions", "personal_duty_calendar_subscriptions"];
+      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history", "service_event_fact_definitions", "service_staffing_categories", "service_staffing_roles", "service_duty_preferences", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_lifecycle_audit", "church_groups", "service_staffing_role_candidate_groups", "service_staffing_role_candidate_tags", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "worship_song_marks", "worship_song_comments", ...worshipSongCategorySnapshotTables, "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "open_duty_digest_subscriptions", "personal_duty_calendar_subscriptions"];
       const upsertQueries: Partial<Record<SnapshotTable, string>> = {
         // Worship library rows are soft-deleted and referenced by the
         // ChurchTools/Elvanto integration module. Updating them in place keeps
         // those module-owned foreign keys valid across repeated snapshots.
         worship_songs: `INSERT INTO worship_songs(id,department_id,title,authors,default_key,notes,active,created_at,updated_at,bpm,time_signature,ccli_number,categories,tags,copyright,copyright_edited,practice_requested,default_arrangement_id)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT(id) DO UPDATE SET default_arrangement_id=EXCLUDED.default_arrangement_id,copyright=EXCLUDED.copyright,copyright_edited=EXCLUDED.copyright_edited,practice_requested=EXCLUDED.practice_requested,bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,ccli_number=EXCLUDED.ccli_number,categories=EXCLUDED.categories,tags=EXCLUDED.tags,department_id=EXCLUDED.department_id,title=EXCLUDED.title,authors=EXCLUDED.authors,default_key=EXCLUDED.default_key,notes=EXCLUDED.notes,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT(id) DO UPDATE SET default_arrangement_id=EXCLUDED.default_arrangement_id,copyright=EXCLUDED.copyright,copyright_edited=EXCLUDED.copyright_edited,practice_requested=EXCLUDED.practice_requested,bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,ccli_number=EXCLUDED.ccli_number,categories=EXCLUDED.categories,tags=EXCLUDED.tags,department_id=EXCLUDED.department_id,title=EXCLUDED.title,authors=EXCLUDED.authors,default_key=EXCLUDED.default_key,notes=EXCLUDED.notes,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at
+          WHERE worship_songs.department_id=EXCLUDED.department_id`,
         worship_song_arrangements: `INSERT INTO worship_song_arrangements(id,song_id,name,musical_key,chart_url,audio_url,active,created_at,updated_at,bpm,time_signature,source,duration_seconds)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(id) DO UPDATE SET bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,source=EXCLUDED.source,duration_seconds=EXCLUDED.duration_seconds,song_id=EXCLUDED.song_id,name=EXCLUDED.name,musical_key=EXCLUDED.musical_key,chart_url=EXCLUDED.chart_url,audio_url=EXCLUDED.audio_url,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(id) DO UPDATE SET bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,source=EXCLUDED.source,duration_seconds=EXCLUDED.duration_seconds,song_id=EXCLUDED.song_id,name=EXCLUDED.name,musical_key=EXCLUDED.musical_key,chart_url=EXCLUDED.chart_url,audio_url=EXCLUDED.audio_url,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at
+          WHERE EXISTS (
+            SELECT 1 FROM worship_songs previous_song JOIN worship_songs restored_song ON restored_song.department_id=previous_song.department_id
+             WHERE previous_song.id=worship_song_arrangements.song_id AND restored_song.id=EXCLUDED.song_id
+          )`,
       };
       const jsonColumns = await client.query<{ table_name: string; column_name: string; data_type: string }>(
         "SELECT table_name,column_name,data_type FROM information_schema.columns WHERE table_schema='public' AND table_name=ANY($1::text[]) AND data_type IN ('json','jsonb')",
@@ -762,7 +824,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         for (const raw of tables[table] ?? []) {
           const row = { ...objectRecord(raw, table) };
           if ("department_id" in row) row.department_id = targetDepartmentId;
-          if (table === "department_memberships" || table === "user_phone_numbers" || table === "event_registration_waitlist_notices" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks" || table === "personal_duty_calendar_subscriptions") row.user_id = userIdMap.get(String(row.user_id)) ?? row.user_id;
+          if (table === "department_memberships" || table === "user_phone_numbers" || table === "event_registration_waitlist_notices" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks" || table === "personal_duty_calendar_subscriptions" || table === "worship_song_category_member_grants") row.user_id = userIdMap.get(String(row.user_id)) ?? row.user_id;
           if (table === "user_relationships") {
             row.user_id = userIdMap.get(String(row.user_id)) ?? row.user_id;
             row.related_user_id = userIdMap.get(String(row.related_user_id)) ?? row.related_user_id;
@@ -799,7 +861,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           const values = columns.map((column) => replicationValue(row[column], jsonTypes.get(`${table}.${column}`)));
           const placeholders = columns.map((_, index) => `$${index + 1}`);
           const inserted = await client.query(upsertQueries[table] ?? `INSERT INTO public."${table}" (${columns.map((column) => `"${column}"`).join(",")}) VALUES (${placeholders.join(",")}) ON CONFLICT DO NOTHING`, values);
-          if (!upsertQueries[table] && inserted.rowCount !== 1) throw new Error(`The core site snapshot conflicts with existing ${table} data. Restore was rolled back.`);
+          if (inserted.rowCount !== 1) throw new Error(`The core site snapshot conflicts with existing ${table} data. Restore was rolled back.`);
           recordCount += 1;
         }
       }
@@ -838,7 +900,14 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           for (const source of expectedRows) {
             const mappedId = userIdMap.get(String(source.id)) ?? String(source.id);
             const actual = actualRows.find((row) => row.id === mappedId);
-            if (!actual || canonical(actual) !== canonical({ ...source, id: mappedId })) return { ready: false, blockers: ["Account identity or sign-in data verification failed."] };
+            const expected: Record<string, unknown> = { ...source, id: mappedId };
+            if (snapshot.version >= 72 && expected.is_enabled === true && actual?.is_enabled === false) {
+              // A local disable also applies after a site replica takes over.
+              expected.is_enabled = false;
+            }
+            if (!actual || canonical(snapshot.version >= 72 ? actual : legacyCoreAccount(actual)) !== canonical(expected)) {
+              return { ready: false, blockers: ["Account identity or sign-in data verification failed."] };
+            }
           }
           continue;
         }

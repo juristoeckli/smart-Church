@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { DIGEST_TITLE, queueDueCommunityDigests } from "./digests.js";
+import { worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
 
 function canonical(value: unknown): string {
   if (value instanceof Date) return JSON.stringify(value.toISOString());
@@ -629,18 +630,24 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (request.query.scope === "expired" && !canReviewReports) return reply.code(403).send({ error: "Community Feed moderator access is required to review expired posts." });
     const wikiSchema = await pool.query<{ present: boolean }>("SELECT to_regclass('public.wiki_pages') IS NOT NULL AS present");
     const canReadRestrictedWiki = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentModulePermissions?.wiki ?? []).includes("manage");
+    const visibleSongLink = `(link.link_type<>'song' OR NOT EXISTS (
+      SELECT 1 FROM worship_song_category_settings settings WHERE settings.department_id=post.department_id AND settings.enabled
+    ) OR EXISTS (
+      SELECT 1 FROM worship_songs song WHERE song.id=link.entity_id AND song.active
+        AND ${worshipSongCategoryAccessSql("song", "post.department_id", "$2", "view")}
+    ))`;
     const visibleLinks = wikiSchema.rows[0]?.present
       ? `COALESCE((SELECT json_agg(json_build_object('type',link.link_type,'id',link.entity_id,'label',link.label) ORDER BY link.created_at,link.link_type)
           FROM community_post_links link LEFT JOIN wiki_pages wiki_page
             ON link.link_type='wiki' AND wiki_page.id=link.entity_id AND wiki_page.department_id=post.department_id
-         WHERE link.post_id=post.id AND link.department_id=post.department_id
+         WHERE link.post_id=post.id AND link.department_id=post.department_id AND ${visibleSongLink}
            AND (link.link_type<>'wiki' OR (wiki_page.id IS NOT NULL AND wiki_page.status='active' AND (
              $8::boolean OR wiki_page.audience='location' OR (wiki_page.audience='group' AND EXISTS (
                SELECT 1 FROM group_members wiki_member JOIN department_memberships wiki_membership ON wiki_membership.contact_id=wiki_member.contact_id AND wiki_membership.department_id=post.department_id
                 WHERE wiki_member.group_id=wiki_page.audience_group_id AND wiki_member.status='active' AND wiki_membership.user_id=$2
              ))
            )))), '[]'::json)`
-      : `COALESCE((SELECT json_agg(json_build_object('type',link.link_type,'id',link.entity_id,'label',link.label) ORDER BY link.created_at,link.link_type) FROM community_post_links link WHERE link.post_id=post.id AND link.department_id=post.department_id AND link.link_type<>'wiki'), '[]'::json)`;
+      : `COALESCE((SELECT json_agg(json_build_object('type',link.link_type,'id',link.entity_id,'label',link.label) ORDER BY link.created_at,link.link_type) FROM community_post_links link WHERE link.post_id=post.id AND link.department_id=post.department_id AND link.link_type<>'wiki' AND ${visibleSongLink}), '[]'::json)`;
     const result = await pool.query(
       `SELECT post.id,post.title,post.body,post.body_format AS "bodyFormat",post.created_at AS "createdAt",post.author_user_id AS "authorId",author.display_name AS "authorName",
               (SELECT count(*)::int FROM community_post_likes like_row WHERE like_row.post_id=post.id AND like_row.reaction_type='like') AS "likeCount",
@@ -701,9 +708,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const queries = {
       person: `SELECT id, trim(first_name||' '||last_name) AS label FROM contacts WHERE department_id=$1 AND status='member' AND (first_name ILIKE $2 OR last_name ILIKE $2) ORDER BY last_name,first_name LIMIT 12`,
       group: `SELECT id,name AS label FROM church_groups WHERE department_id=$1 AND status='active' AND name ILIKE $2 ORDER BY name LIMIT 12`,
-      song: `SELECT id,title AS label FROM worship_songs WHERE department_id=$1 AND active=TRUE AND title ILIKE $2 ORDER BY title LIMIT 12`,
+      song: `SELECT song.id,song.title AS label FROM worship_songs song WHERE song.active AND song.title ILIKE $2 AND ${worshipSongCategoryAccessSql("song", "$1", "$3", "view")} ORDER BY song.title LIMIT 12`,
     };
-    try { return (await pool.query(queries[request.query.type], [departmentId, term])).rows; }
+    const bindings = request.query.type === "song" ? [departmentId, term, request.authenticatedUser!.id] : [departmentId, term];
+    try { return (await pool.query(queries[request.query.type], bindings)).rows; }
     catch (error) {
       if (request.query.type === "song") return [];
       throw error;
@@ -720,7 +728,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const lookups = {
       person: "SELECT trim(first_name||' '||last_name) AS label FROM contacts WHERE id=$1 AND department_id=$2 AND status='member'",
       group: "SELECT name AS label FROM church_groups WHERE id=$1 AND department_id=$2 AND status='active'",
-      song: "SELECT title AS label FROM worship_songs WHERE id=$1 AND department_id=$2 AND active=TRUE",
+      song: `SELECT song.title AS label FROM worship_songs song WHERE song.id=$1 AND song.active AND ${worshipSongCategoryAccessSql("song", "$2", "$3", "view")}`,
     };
     const isWikiManager = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentModulePermissions?.wiki ?? []).includes("manage");
     const lookup = request.body.type === "wiki"
@@ -730,7 +738,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
              WHERE member.group_id=page.audience_group_id AND member.status='active' AND membership.user_id=$4
           )))`
       : lookups[request.body.type as "person" | "group" | "song"];
-    const lookupParams = request.body.type === "wiki" ? [request.body.entityId, departmentId, isWikiManager, request.authenticatedUser!.id] : [request.body.entityId, departmentId];
+    const lookupParams: Array<string | boolean> = [request.body.entityId, departmentId];
+    if (request.body.type === "wiki") lookupParams.push(isWikiManager, request.authenticatedUser!.id);
+    if (request.body.type === "song") lookupParams.push(request.authenticatedUser!.id);
     const entity = await pool.query<{ label: string }>(lookup, lookupParams);
     if (!entity.rowCount) return reply.code(404).send({ error: "Choose an active item from this location." });
     const result = await pool.query(
