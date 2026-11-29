@@ -39,6 +39,33 @@ function editSongDraft(song: WorshipSong): SongDraft {
     arrangements: song.arrangements.filter(arrangement => arrangement.active) };
 }
 
+function SongArrangementDetails({ song, arrangements }: { song: WorshipSong; arrangements: readonly WorshipSongArrangement[] }) {
+  const [selectedId, setSelectedId] = useState<string>();
+  const selected = arrangements.find(arrangement => arrangement.id === selectedId) ?? arrangements[0];
+  const bpm = selected?.bpm ?? song.bpm;
+  const metadata = [
+    arrangements.length === 1 ? selected?.name : undefined,
+    selected?.key || song.defaultKey,
+    bpm ? `${bpm} BPM` : undefined,
+    selected?.timeSignature || song.timeSignature,
+    selected?.source,
+  ].filter(Boolean).join(" · ");
+
+  return <>
+    {arrangements.length > 1 && <label>{translate("events.arrangement")}
+      <select aria-label={`${translate("events.arrangement")} · ${song.title}`} value={selected?.id}
+        onChange={event => setSelectedId(event.currentTarget.value)}>
+        {arrangements.map(arrangement => <option key={arrangement.id} value={arrangement.id}>{arrangement.name}</option>)}
+      </select>
+    </label>}
+    {(metadata || selected?.chartUrl || selected?.audioUrl) && <small aria-live="polite">
+      {metadata}
+      {selected?.chartUrl && <>{metadata && " · "}<a href={selected.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
+      {selected?.audioUrl && <>{(metadata || selected.chartUrl) && " · "}<a href={selected.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
+    </small>}
+  </>;
+}
+
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
@@ -386,7 +413,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
           <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
         </form> : <div className="worship-list">{filteredSongs.map((song) => {
           const history = usage?.get(song.id) ?? [];
-          return <article id={`worship-song-${song.id}`} tabIndex={-1} className="worship-list-item" key={song.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{song.title}</strong>{!song.active && <small>{translate("events.songArchivedStatus")}</small>}<small>{[song.authors, song.defaultKey, song.bpm && `${song.bpm} BPM`, song.timeSignature, song.ccliNumber && `CCLI #${song.ccliNumber}`].filter(Boolean).join(" · ") || translate("events.arrangements")}</small>
+          return <article id={`worship-song-${song.id}`} tabIndex={-1} className="worship-list-item" key={song.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{song.title}</strong>{!song.active && <small>{translate("events.songArchivedStatus")}</small>}{(song.authors || song.ccliNumber) && <small>{[song.authors, song.ccliNumber && `CCLI #${song.ccliNumber}`].filter(Boolean).join(" · ")}</small>}
           {usage && (history.length ? <details onToggle={event => {
             if (event.currentTarget.open) setExpandedUsage(song.id);
             else setExpandedUsage(current => current === song.id ? undefined : current);
@@ -397,7 +424,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
           </details> : <small>{translate("events.songUsageUnused")}</small>)}
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
-          {availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).map((arrangement) => <small key={arrangement.id}>{[arrangement.name, arrangement.key, arrangement.bpm && `${arrangement.bpm} BPM`, arrangement.timeSignature, arrangement.source].filter(Boolean).join(" · ")}{arrangement.chartUrl && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{arrangement.audioUrl && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>)}</div>{canManage && (song.active ? <button className="button button-secondary" type="button" onClick={() => setSongDraft(editSongDraft(song))}>{translate("events.editSong")}</button> : <button className="button button-secondary" type="button" disabled={busy} onClick={() => void restoreSong(song)}>{translate("events.restoreSong")}</button>)}</article>;
+          <SongArrangementDetails song={song} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter)} />
+          </div>{canManage && (song.active ? <button className="button button-secondary" type="button" onClick={() => setSongDraft(editSongDraft(song))}>{translate("events.editSong")}</button> : <button className="button button-secondary" type="button" disabled={busy} onClick={() => void restoreSong(song)}>{translate("events.restoreSong")}</button>)}</article>;
         })}{filteredSongs.length === 0 && <p className="community-empty">{translate("events.noSongs")}</p>}</div>}
       </div> : <div className="worship-content">
         {canManage && <div className="worship-toolbar"><span>{translate("events.planTemplatesHelp")}</span><button className="button button-primary" type="button" onClick={() => setPlanDraft(emptyPlan())}><Plus size={15} />{translate("events.addTemplate")}</button></div>}
