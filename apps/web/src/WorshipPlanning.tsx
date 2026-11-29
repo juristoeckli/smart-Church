@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Music2, Plus, Search, Trash2, X } from "lucide-react";
-import type { Contact, ServicePlanItem, ServicePlanTemplate, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
+import type { Contact, ServiceEvent, ServicePlanItem, ServicePlanTemplate, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { effectiveServicePlanRoles, servicePlanContactNames } from "./service-plan-responsibility-ui";
 import { getActiveLanguage, translate } from "./i18n";
+import { formatUserDate } from "./date-format";
+import { buildWorshipSongUsage } from "./worship-song-usage";
 import { openServicePlanPrint } from "./service-plan-print";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
 import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
@@ -39,7 +41,7 @@ function editSongDraft(song: WorshipSong): SongDraft {
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, today, onOpenUsageEvent }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; today: string; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
   const [tab, setTab] = useState<Tab>(canManage && initialTemplate ? "plans" : "songs");
   const [songs, setSongs] = useState<WorshipSong[]>([]);
   const [plans, setPlans] = useState<ServicePlanTemplate[]>([]);
@@ -50,6 +52,11 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+  const [usagePeriod, setUsagePeriod] = useState("all");
+  const [usageFilter, setUsageFilter] = useState("all");
+  const [usageOrder, setUsageOrder] = useState("name");
+  const [expandedUsage, setExpandedUsage] = useState<string>();
+  const usage = useMemo(() => usageEvents && buildWorshipSongUsage(usageEvents, today, usagePeriod === "all" ? null : Number(usagePeriod)), [usageEvents, today, usagePeriod]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -86,7 +93,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     if (song) {
       setTab("songs");
       setSearch(song.title);
-      setCategoryFilter(""); setTagFilter("");
+      setCategoryFilter(""); setTagFilter(""); setUsageFilter("all");
       setLinkedSongId(song.id);
     }
     handledSongRequestId.current = selectedSongRequestId;
@@ -97,7 +104,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     if (!directorySearch) return;
     setTab("songs");
     setSearch(directorySearch.query);
-    setCategoryFilter(""); setTagFilter("");
+    setCategoryFilter(""); setTagFilter(""); setUsageFilter("all");
     setLinkedSongId("");
     setSongDraft(null);
     setPlanDraft(null);
@@ -114,14 +121,22 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
 
   const filteredSongs = useMemo(() => {
     const value = labelKey(search.trim());
-    return activeSongs.filter(song => {
+    const matches = activeSongs.filter(song => {
       if (categoryFilter && !song.categories?.some(label => labelKey(label) === categoryFilter)) return false;
       if (tagFilter && !song.tags?.some(label => labelKey(label) === tagFilter)) return false;
+      if (usage && usageFilter !== "all" && usage.has(song.id) !== (usageFilter === "used")) return false;
       return !value || [song.title, song.authors, song.defaultKey, song.ccliNumber, ...(song.categories ?? []), ...(song.tags ?? []),
         ...song.arrangements.filter(arrangement => arrangement.active).flatMap(arrangement => [arrangement.name, arrangement.key, arrangement.source]),
       ].some(field => field && labelKey(field).includes(value));
     });
-  }, [activeSongs, search, categoryFilter, tagFilter]);
+    if (usage && usageOrder !== "name") matches.sort((left, right) => {
+      const a = usage.get(left.id);
+      const b = usage.get(right.id);
+      return (usageOrder === "recent" ? (b?.[0].eventDate ?? "").localeCompare(a?.[0].eventDate ?? "") : (b?.length ?? 0) - (a?.length ?? 0))
+        || left.title.localeCompare(right.title);
+    });
+    return matches;
+  }, [activeSongs, search, categoryFilter, tagFilter, usage, usageFilter, usageOrder]);
 
   useEffect(() => {
     if (tab !== "songs" || !linkedSongId) return;
@@ -249,6 +264,20 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
             {tags.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>}
         </div>}
+        {!songDraft && usage && <div className="form-row">
+          <label>{translate("events.songUsagePeriod")}<select value={usagePeriod} onChange={event => setUsagePeriod(event.target.value)}>
+            <option value="all">{translate("events.songUsageAllPast")}</option><option value="90">{translate("events.songUsage90")}</option>
+            <option value="365">{translate("events.songUsage365")}</option>
+          </select></label>
+          <label>{translate("events.songUsage")}<select value={usageFilter} onChange={event => { setUsageFilter(event.target.value); setLinkedSongId(""); }}>
+            <option value="all">{translate("events.songUsageAny")}</option><option value="used">{translate("events.songUsageScheduled")}</option>
+            <option value="unused">{translate("events.songUsageUnused")}</option>
+          </select></label>
+          <label>{translate("events.songUsageOrder")}<select value={usageOrder} onChange={event => setUsageOrder(event.target.value)}>
+            <option value="name">{translate("events.songTitle")}</option><option value="most">{translate("events.songUsageMost")}</option>
+            <option value="recent">{translate("events.songUsageRecent")}</option>
+          </select></label>
+        </div>}
         {songDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void saveSong(event)}>
           <div className="worship-editor-heading"><h3>{songDraft.id ? translate("events.songTitle") : translate("events.addSong")}</h3><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={() => setSongDraft(null)}><X size={17} /></button></div>
           <div className="form-row"><label>{translate("events.songTitle")}<input required maxLength={200} value={songDraft.title} onChange={(event) => setSongDraft((current) => current ? { ...current, title: event.target.value } : current)} /></label><label>{translate("events.authors")}<input maxLength={500} value={songDraft.authors ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, authors: event.target.value } : current)} /></label><label>{translate("events.defaultKey")}<input maxLength={16} value={songDraft.defaultKey ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, defaultKey: event.target.value } : current)} /></label></div>
@@ -289,10 +318,21 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
             {arrangement.id && <WorshipProjectionFiles key={arrangement.id} arrangementId={arrangement.id} departmentId={departmentId} csrfToken={csrfToken} />}
           </fieldset>)}
           <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
-        </form> : <div className="worship-list">{filteredSongs.map((song) => <article id={`worship-song-${song.id}`} tabIndex={-1} className="worship-list-item" key={song.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{song.title}</strong><small>{[song.authors, song.defaultKey, song.bpm && `${song.bpm} BPM`, song.timeSignature, song.ccliNumber && `CCLI #${song.ccliNumber}`].filter(Boolean).join(" · ") || translate("events.arrangements")}</small>
+        </form> : <div className="worship-list">{filteredSongs.map((song) => {
+          const history = usage?.get(song.id) ?? [];
+          return <article id={`worship-song-${song.id}`} tabIndex={-1} className="worship-list-item" key={song.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{song.title}</strong><small>{[song.authors, song.defaultKey, song.bpm && `${song.bpm} BPM`, song.timeSignature, song.ccliNumber && `CCLI #${song.ccliNumber}`].filter(Boolean).join(" · ") || translate("events.arrangements")}</small>
+          {usage && (history.length ? <details onToggle={event => {
+            if (event.currentTarget.open) setExpandedUsage(song.id);
+            else setExpandedUsage(current => current === song.id ? undefined : current);
+          }} open={expandedUsage === song.id}>
+            <summary>{translate("events.songUsageCount").replace("{count}", String(history.length))} · {formatUserDate(history[0].eventDate)}</summary>
+            {expandedUsage === song.id && <ul>{history.map(event => <li key={event.id}><button className="button button-quiet" type="button"
+              onClick={() => onOpenUsageEvent(event.id)}>{formatUserDate(event.eventDate)} · {event.title}</button></li>)}</ul>}
+          </details> : <small>{translate("events.songUsageUnused")}</small>)}
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
-          {song.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => <small key={arrangement.id}>{[arrangement.name, arrangement.key, arrangement.bpm && `${arrangement.bpm} BPM`, arrangement.timeSignature, arrangement.source].filter(Boolean).join(" · ")}{arrangement.chartUrl && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{arrangement.audioUrl && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>)}</div>{canManage && <button className="button button-secondary" type="button" onClick={() => setSongDraft(editSongDraft(song))}>{translate("events.editSong")}</button>}</article>)}{filteredSongs.length === 0 && <p className="community-empty">{translate("events.noSongs")}</p>}</div>}
+          {song.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => <small key={arrangement.id}>{[arrangement.name, arrangement.key, arrangement.bpm && `${arrangement.bpm} BPM`, arrangement.timeSignature, arrangement.source].filter(Boolean).join(" · ")}{arrangement.chartUrl && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{arrangement.audioUrl && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>)}</div>{canManage && <button className="button button-secondary" type="button" onClick={() => setSongDraft(editSongDraft(song))}>{translate("events.editSong")}</button>}</article>;
+        })}{filteredSongs.length === 0 && <p className="community-empty">{translate("events.noSongs")}</p>}</div>}
       </div> : <div className="worship-content">
         {canManage && <div className="worship-toolbar"><span>{translate("events.planTemplatesHelp")}</span><button className="button button-primary" type="button" onClick={() => setPlanDraft(emptyPlan())}><Plus size={15} />{translate("events.addTemplate")}</button></div>}
         {planDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void savePlan(event)}>
