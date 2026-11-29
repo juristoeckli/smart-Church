@@ -46,6 +46,7 @@ import { OpenSongExport } from "./OpenSongExport";
 import { servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { SongBeamerExport } from "./SongBeamerExport";
 import { ProPresenterExport } from "./ProPresenterExport";
+import { ProPresenter6Export } from "./ProPresenter6Export";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
 import { servicePlanLinkUrl } from "./service-plan-link";
 import { subscribeRealtime } from "./realtime";
@@ -1723,6 +1724,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         setIsWorshipLibraryOpen(true);
       }}><Music2 size={15} />{translate("events.agendaSongs")}</button>}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <SongBeamerExport key={detailsEvent.id}
+        event={detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
+      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.timePlan?.some(item => item.songId) && <ProPresenter6Export key={detailsEvent.id}
         event={detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenterExport key={detailsEvent.id}
         event={detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}{canManage && <button className="button button-secondary" type="button" onClick={() => {
