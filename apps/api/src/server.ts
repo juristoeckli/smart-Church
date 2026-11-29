@@ -21,8 +21,9 @@ import { registerWorshipCommentRoutes } from "./worship-song-comments.js";
 import { normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
 import { appendDutyRequestHistory, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
-import { registerStaffingSuggestions } from "./event-staffing-suggestions.js";
+import { registerStaffingSuggestions, staffingLineupHasUnavailableCandidates } from "./event-staffing-suggestions.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
+import { reviewedStaffingLineup, staffingLineupSlotMatches, type StaffingBulkAssignment } from "./event-staffing-lineup.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
 import { listAgendaTemplateCalendars, validTemplateSermonSeries } from "./service-plan-template-metadata.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
@@ -3783,7 +3784,7 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-qualifications", {
   return result.qualifications;
 });
 
-app.post<{ Params: { id: string }; Body: { contactId: string | null; confirm?: boolean; assignments: Array<{ positionIndex: number; positionName: string; expectedContactId?: string }> } }>("/api/events/:id/positions/bulk-assign", {
+app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/:id/positions/bulk-assign", {
   schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
     body: {
@@ -3791,9 +3792,12 @@ app.post<{ Params: { id: string }; Body: { contactId: string | null; confirm?: b
       properties: {
         contactId: { type: ["string", "null"], format: "uuid" },
         confirm: { type: "boolean" },
+        lineupCategory: { type: "string", minLength: 1, maxLength: 80 },
         assignments: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName"], properties: {
           positionIndex: { type: "integer", minimum: 0, maximum: 100 }, positionName: { type: "string", minLength: 1, maxLength: 80 },
           expectedContactId: { type: "string", format: "uuid" },
+          contactId: { type: "string", format: "uuid" },
+          expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" },
         } } },
       },
     },
@@ -3808,16 +3812,20 @@ app.post<{ Params: { id: string }; Body: { contactId: string | null; confirm?: b
     if (!validModuleMutation(request, reply)) return reply;
   }
   const confirm = request.body.confirm === true;
-  if (confirm) {
+  const lineupRequested = request.body.lineupCategory !== undefined;
+  if (lineupRequested && !canManage) return reply.code(403).send({ error: "Only event managers can apply a reviewed lineup." });
+  if (confirm || lineupRequested) {
     if (!canManage) return reply.code(403).send({ error: "Only event managers can confirm assignments directly." });
     if (!validModuleMutation(request, reply)) return reply;
-    if (!request.body.contactId) return reply.code(400).send({ error: "Choose a volunteer to confirm." });
+    if (confirm && !lineupRequested && !request.body.contactId) return reply.code(400).send({ error: "Choose a volunteer to confirm." });
   }
+  const { lineup, error: lineupError } = reviewedStaffingLineup(request.body);
+  if (lineupError) return reply.code(400).send({ error: lineupError });
   const assignments = request.body.assignments;
   const indices = assignments.map((item) => item.positionIndex);
   const contactId = request.body.contactId?.toLowerCase() ?? null;
   if (new Set(indices).size !== indices.length || assignments.some((item) => !item.positionName.trim())) return reply.code(400).send({ error: "Choose each role once and include its current name." });
-  if (!contactId && assignments.some(item => !item.expectedContactId)) return reply.code(400).send({ error: "Include the current volunteer for each role you clear." });
+  if (!lineup && !contactId && assignments.some(item => !item.expectedContactId)) return reply.code(400).send({ error: "Include the current volunteer for each role you clear." });
   const revised = assignments.flatMap(item => item.expectedContactId
     ? [{ position_index: item.positionIndex, contact_id: item.expectedContactId.toLowerCase() }] : []);
   if (revised.some(item => item.contact_id === contactId)) return reply.code(400).send({ error: "Choose a different volunteer for the role." });
@@ -3846,17 +3854,33 @@ app.post<{ Params: { id: string }; Body: { contactId: string | null; confirm?: b
       if (!permitted) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event is unavailable for delegated staffing." }); }
     }
     if (row.cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Volunteer assignments are closed until it is restored." }); }
-    if (row.source_system && (revised.length || row.source_system === "churchtools" || row.source_system === "elvanto")) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
-    if (contactId) {
-      const volunteer = await client.query("SELECT id FROM contacts WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR SHARE", [contactId, departmentId]);
-      if (!volunteer.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose an active volunteer from this location." }); }
+    if (row.source_system && (lineup || revised.length || row.source_system === "churchtools" || row.source_system === "elvanto")) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
+    const selectedVolunteers = lineup?.contactIds ?? (contactId ? [contactId] : []);
+    if (selectedVolunteers.length) {
+      const volunteers = await client.query(
+        "SELECT id FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[]) AND archived_at IS NULL ORDER BY id" +
+          (lineup ? " FOR UPDATE" : " FOR SHARE"),
+        [departmentId, selectedVolunteers],
+      );
+      if (volunteers.rowCount !== selectedVolunteers.length) {
+        await client.query("ROLLBACK");
+        return reply.code(400).send({ error: lineup ? "Choose active volunteers from this location." : "Choose an active volunteer from this location." });
+      }
     }
     const event = mapServiceEvent(row);
     // Preserve verified source proofs on untouched positions in storage.
     const nextPositions = [...(row.positions ?? [])] as StoredServicePosition[];
+    if (lineup && nextPositions.some(position => position.contactId && selectedVolunteers.includes(position.contactId.toLowerCase()))) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "A selected volunteer is already assigned to another role in this event. Review the lineup again." });
+    }
     for (const assignment of assignments) {
       const position = nextPositions[assignment.positionIndex];
       if (!position || position.name.trim().toLocaleLowerCase() !== assignment.positionName.trim().toLocaleLowerCase()) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "A selected role changed. Refresh the event and select the roles again." }); }
+      if (lineup && !staffingLineupSlotMatches(lineup, assignment, position)) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "A selected role changed category or staffing role. Review the lineup again." });
+      }
       if (assignment.expectedContactId) {
         if (position.contactId?.toLowerCase() !== assignment.expectedContactId.toLowerCase() || !isLocalRoleAssignment(position)) {
           await client.query("ROLLBACK");
@@ -3867,13 +3891,18 @@ app.post<{ Params: { id: string }; Body: { contactId: string | null; confirm?: b
         return reply.code(409).send({ error: `The ${position.name} role is no longer unfilled.` });
       }
       const { contactId: _previous, churchToolsManaged: _managed, churchToolsAgendaGroup: _proof, sourceResponseStatus: _sourceResponse, ...localRole } = position;
-      nextPositions[assignment.positionIndex] = contactId ? { ...localRole, contactId } : localRole;
+      const selectedContactId = lineup ? assignment.contactId!.toLowerCase() : contactId;
+      nextPositions[assignment.positionIndex] = selectedContactId ? { ...localRole, contactId: selectedContactId } : localRole;
     }
     const nextEvent = { ...event, positions: nextPositions };
     const assignmentError = revised.length
       ? contactId ? await validatePositionRequirements(departmentId, indices.map(index => nextPositions[index]), client, event.eventDate) : null
       : await validateServiceAssignments(departmentId, { ...nextEvent, assetIds: [] }, request, client);
     if (assignmentError) { await client.query("ROLLBACK"); return reply.code(400).send({ error: assignmentError }); }
+    if (lineup && await staffingLineupHasUnavailableCandidates(client, departmentId, row.id, selectedVolunteers)) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "Availability changed for a selected volunteer. Refresh the lineup to review the latest availability." });
+    }
     const updated = await client.query<ServiceEventRow>(
       `UPDATE service_events SET positions=$3::jsonb,updated_at=now()
        WHERE id=$1 AND department_id=$2

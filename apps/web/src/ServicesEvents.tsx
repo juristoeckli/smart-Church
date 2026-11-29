@@ -5,6 +5,7 @@ import { ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceV
 import { EventDutyRequestHistory } from "./EventDutyRequestHistory";
 import { EventDutyPreferences, type DutyPreferenceTarget } from "./EventDutyPreferences";
 import { EventStaffingSuggestions } from "./EventStaffingSuggestions";
+import { EventStaffingCategoryLineup } from "./EventStaffingCategoryLineup";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, Link2, LockKeyhole, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
 import { scheduleServicePlan, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
@@ -541,6 +542,7 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
 function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void>; openDuties?: boolean; onRespondPosition: (event: ServiceEvent, positionIndex: number, status: "accepted" | "declined", expectedPositionName: string) => Promise<void> }) {
   const { event, contacts, canManage, onAssigned } = props;
   const [roleIndex, setRoleIndex] = useState<number>();
+  const [lineupCategoryKey, setLineupCategoryKey] = useState("");
   const [assignmentMode, setAssignmentMode] = useState<"fill" | "replace">("fill");
   const [assignmentSnapshot, setAssignmentSnapshot] = useState<{ contactId: string; positionName: string }>();
   const positions = event.positions ?? [];
@@ -574,6 +576,12 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     {canManage && !event.importedFrom && <EventDutyRequestHistory departmentId={props.departmentId} eventId={event.id} revision={event} t={translateEventText} />}
   </section></>;
   const assignable = (canManage || event.canFillEventRoles) && !event.importedFrom && !event.cancelledAt;
+  const lineupCategories = [...new Map(positions.flatMap(position => {
+    const category = position.category?.trim();
+    return category && !position.contactId && !position.assigneeName ? [[staffingCategoryKey(category), category] as const] : [];
+  }))].sort((first, second) => first[1].localeCompare(second[1]));
+  const selectedLineupCategory = lineupCategories.find(([key]) => key === lineupCategoryKey) ?? lineupCategories[0];
+
   async function openRoleAssignment(index: number) {
     setRoleIndex(undefined);
     setQualificationError("");
@@ -611,6 +619,15 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
           onClick={() => { if (roleIndex === index && assignmentMode === "replace") setRoleIndex(undefined); else { setAssignmentMode("replace"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Change volunteer"}</button>}
       </li>;
     })}</ul>
+    {canManage && assignable && selectedLineupCategory && <>
+      {lineupCategories.length > 1 && <label>{translateEventText("Staffing category")}<select
+        value={selectedLineupCategory[0]} onChange={change => setLineupCategoryKey(change.currentTarget.value)}>
+        {lineupCategories.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></label>}
+      <EventStaffingCategoryLineup key={selectedLineupCategory[0]} departmentId={props.departmentId} eventId={event.id}
+        category={selectedLineupCategory[1]} csrfToken={props.csrfToken} contacts={contacts} groups={props.staffingGroups}
+        onApplied={result => { setRoleIndex(undefined); onAssigned(result); }} t={translateEventText} />
+    </>}
     {qualificationError && <p role="alert">{qualificationError}</p>}
     {assignable && roleIndex !== undefined && positions[roleIndex] && (assignmentMode === "replace" ? Boolean(positions[roleIndex].contactId && positions[roleIndex].canEditAssignment) : !positions[roleIndex].contactId && !positions[roleIndex].assigneeName) && <>
       <EventBulkRoleAssignment {...props} key={`${roleIndex}:${assignmentMode}:${assignmentSnapshot?.contactId ?? ""}`} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex} replacement={assignmentMode === "replace"} expectedContactId={assignmentSnapshot?.contactId} expectedPositionName={assignmentSnapshot?.positionName}

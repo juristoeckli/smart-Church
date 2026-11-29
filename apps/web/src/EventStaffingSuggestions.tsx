@@ -3,7 +3,7 @@ import type { Contact } from "@smart-church/contracts";
 import { getActiveLanguage } from "./i18n";
 import "./event-staffing-suggestions.css";
 
-const reasonLabels = {
+export const staffingSuggestionReasonLabels = {
   absence: "Unavailable at this event",
   declined: "Declined a request for this event",
   "monthly-limit": "Would exceed the monthly role limit",
@@ -19,7 +19,7 @@ const reasonLabels = {
 } as const;
 
 type Position = { index: number; name: string };
-type Candidate = { contactId: string; score: number; reasons: { code: keyof typeof reasonLabels; points: number; value?: number }[] };
+type Candidate = { contactId: string; score: number; reasons: { code: keyof typeof staffingSuggestionReasonLabels; points: number; value?: number }[] };
 type Suggestions = { positions: Position[]; candidates: Candidate[]; total: number };
 type Result = { key: string; status: "loading" } | { key: string; status: "error"; message: string }
   | { key: string; status: "ready"; suggestions: Suggestions };
@@ -90,7 +90,7 @@ export function EventStaffingSuggestions({ departmentId, eventId, positions, gro
             </button>
           </div>
           {candidate.reasons.length ? <ul>{candidate.reasons.map(reason => <li key={reason.code}>
-            {t(reasonLabels[reason.code])} <span>{points.format(reason.points)}</span>
+            {t(staffingSuggestionReasonLabels[reason.code])} <span>{points.format(reason.points)}</span>
           </li>)}</ul> : <p>{t("No ranking adjustments.")}</p>}
         </li>;
       })}</ol>
