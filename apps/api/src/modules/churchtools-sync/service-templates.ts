@@ -1,18 +1,22 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { ServiceEventTemplateDefaults } from "@smart-church/contracts";
 import type { PoolClient } from "pg";
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
+import { normalizeChurchToolsResponsibleIds } from "./event-responsibles.js";
 
 export type ChurchToolsTemplateKind = "event" | "agenda";
 type Db = Pick<PoolClient, "query">;
 type Scope = { departmentId: string; instanceUrl: string; kind: ChurchToolsTemplateKind };
 type Raw = Record<string, unknown>;
 type Template = { sourceId: string; name: string; description: string; positions: Array<{ name: string }>;
-  sourceItems: ReturnType<typeof normalizeChurchToolsAgenda>["items"]; omitted: string[]; blocked: string[] };
+  sourceItems: ReturnType<typeof normalizeChurchToolsAgenda>["items"]; omitted: string[]; blocked: string[];
+  eventDefaults?: ServiceEventTemplateDefaults; sourceAdminIds?: string[]; unsupportedTime?: boolean; unsupportedAdministrators?: boolean };
 const object = (value: unknown): Raw | null => value && typeof value === "object" && !Array.isArray(value) ? value as Raw : null;
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const plain = (value: unknown) => text(value).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const nameKey = (value: string) => value.toLowerCase();
+const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
 function readItems(payload: unknown, limit: number, label: string) {
   const data = object(payload);
@@ -62,6 +66,26 @@ function eventDefaults(row: Raw, roles: Map<string, string>, template: Template)
   if (row.hour != null || row.minute != null || Number(row.durationInSeconds) > 0) template.omitted.push("default_event_time_and_duration");
   if (Array.isArray(row.adminIds) && row.adminIds.length) template.omitted.push("default_event_administrators");
   if (row.facts && typeof row.facts === "object" && Object.keys(row.facts).length) template.omitted.push("default_event_facts");
+
+  const defaults: ServiceEventTemplateDefaults = {};
+  const title = text(row.eventName);
+  if (title && Array.from(title).length <= 160 && !title.includes("\0")) defaults.title = title;
+  const { hour, minute, durationInSeconds } = row;
+  const hasDuration = durationInSeconds != null && durationInSeconds !== 0;
+  if (typeof hour === "number" && Number.isInteger(hour) && hour >= 0 && hour < 24 &&
+      typeof minute === "number" && Number.isInteger(minute) && minute >= 0 && minute < 60) {
+    const start = hour * 60 + minute;
+    defaults.startTime = clock(start);
+    if (typeof durationInSeconds === "number" && Number.isInteger(durationInSeconds) && durationInSeconds > 0 && durationInSeconds % 60 === 0) {
+      const end = start + durationInSeconds / 60;
+      if (end < 24 * 60) defaults.endTime = clock(end);
+    }
+  }
+  if ((hour != null || minute != null || hasDuration) && (!defaults.startTime || hasDuration && !defaults.endTime)) template.unsupportedTime = true;
+  if (Object.keys(defaults).length) template.eventDefaults = defaults;
+  const adminIds = normalizeChurchToolsResponsibleIds(row.adminIds);
+  if (adminIds?.length && adminIds.length <= 20) template.sourceAdminIds = adminIds;
+  if (row.adminIds != null && (!adminIds || adminIds.length > 20)) template.unsupportedAdministrators = true;
 }
 
 function agendaDefaults(row: Raw, template: Template) {
@@ -126,25 +150,54 @@ export async function reviewChurchToolsServiceTemplates(db: Db, scope: Scope, te
   if (lock && templates.some(({ sourceItems }) => sourceItems.length)) {
     await db.query("LOCK TABLE worship_songs,worship_song_arrangements,churchtools_migration_links IN SHARE MODE");
   }
+  const adminIds = [...new Set(templates.flatMap(({ sourceAdminIds }) => sourceAdminIds ?? []))];
+  const mappedAdmins = new Map(adminIds.length ? (await db.query<{ source_person_id: string; id: string }>(
+    `SELECT proof.source_person_id, contact.id FROM churchtools_migration_person_provenance proof
+     JOIN contacts contact ON contact.department_id=proof.department_id AND contact.id=proof.contact_id AND contact.archived_at IS NULL
+     WHERE proof.department_id=$1 AND proof.instance_url=$2 AND proof.source_person_id=ANY($3::text[])
+     ORDER BY contact.id ${lock ? "FOR SHARE OF contact,proof" : ""}`, [scope.departmentId, scope.instanceUrl, adminIds],
+  )).rows.map(row => [row.source_person_id, row.id] as const) : []);
   const resolved = await resolveChurchToolsAgendaSongs(db, scope.departmentId, scope.instanceUrl, templates.flatMap(({ sourceItems }) => sourceItems));
   let offset = 0;
-  const rows = templates.map(({ sourceItems, ...template }) => {
+  const rows = templates.map(({ sourceItems, eventDefaults, sourceAdminIds, unsupportedTime, unsupportedAdministrators, ...template }) => {
     const items = resolved.slice(offset, offset + sourceItems.length);
     offset += sourceItems.length;
-    const omitted = [...template.omitted];
+    const localResponsibleContactIds = (sourceAdminIds ?? []).flatMap(id => {
+      const contactId = mappedAdmins.get(id);
+      return contactId ? [contactId] : [];
+    });
+    const defaults: ServiceEventTemplateDefaults = { ...eventDefaults,
+      ...(localResponsibleContactIds.length ? { localResponsibleContactIds, delegateStaffing: true } : {}) };
+    const omissions = new Set(template.omitted);
+    if (defaults.title) omissions.delete("default_event_title");
+    if (unsupportedTime) omissions.add("default_event_time_and_duration");
+    else if (defaults.startTime) omissions.delete("default_event_time_and_duration");
+    if (unsupportedAdministrators) omissions.add("default_event_administrators");
+    else if (sourceAdminIds?.length === localResponsibleContactIds.length) omissions.delete("default_event_administrators");
     if (sourceItems.some(({ sourceSongId, sourceArrangementId }, index) =>
-      (sourceSongId && !items[index].songId) || (sourceArrangementId && !items[index].arrangementId))) omitted.push("unlinked_songs_or_arrangements");
-    const sourceHash = hash([template, sourceItems, items]);
+      (sourceSongId && !items[index].songId) || (sourceArrangementId && !items[index].arrangementId))) omissions.add("unlinked_songs_or_arrangements");
+    const legacySourceHash = hash([template, sourceItems, items]);
+    const hasDefaults = Object.keys(defaults).length > 0;
+    const sourceHash = hasDefaults || sourceAdminIds ? hash([legacySourceHash, sourceAdminIds, defaults, unsupportedTime]) : legacySourceHash;
+    const blocked = hasDefaults ? template.blocked.filter(reason => reason !== "nothing_importable") : template.blocked;
     const prior = mapped.get(template.sourceId);
-    const status = prior ? !prior.active ? "archived_local_copy" : prior.source_hash === sourceHash ? "already_imported" : "source_changed"
-      : template.blocked.length ? "unsupported"
+    const status = prior ? !prior.active ? "archived_local_copy" : prior.source_hash === sourceHash || prior.source_hash === legacySourceHash ? "already_imported" : "source_changed"
+      : blocked.length ? "unsupported"
       : localNames.has(nameKey(template.name)) || (names.get(nameKey(template.name)) ?? 0) > 1 ? "name_conflict" : "create";
-    return { ...template, items, omitted, sourceHash, status };
+    return { ...template, items, omitted: [...omissions], blocked, eventDefaults: hasDefaults ? defaults : null, sourceHash, status };
   });
   return { rows, reviewHash: hash([scope, rows]) };
 }
 
 type Review = Awaited<ReturnType<typeof reviewChurchToolsServiceTemplates>>;
+export function publicChurchToolsServiceTemplateReview(review: Review) {
+  return { reviewHash: review.reviewHash, rows: review.rows.map(({ eventDefaults, sourceHash: _sourceHash, ...row }) => ({
+    ...row,
+    defaults: eventDefaults ? { title: eventDefaults.title, startTime: eventDefaults.startTime, endTime: eventDefaults.endTime,
+      administratorCount: eventDefaults.localResponsibleContactIds?.length ?? 0 } : null,
+  })) };
+}
+
 export class ServiceTemplateReviewError extends Error {}
 export async function applyChurchToolsServiceTemplates(db: Db, scope: Scope, review: Review, reviewHash: string, sourceIds: string[]) {
   const byId = new Map(review.rows.map((row) => [row.sourceId, row]));
@@ -157,9 +210,9 @@ export async function applyChurchToolsServiceTemplates(db: Db, scope: Scope, rev
   if (reviewHash !== review.reviewHash) throw new ServiceTemplateReviewError("Source templates or local copies changed. Open a fresh review.");
   for (const row of pending) {
     const templateId = randomUUID();
-    await db.query(`INSERT INTO service_plan_templates(id,department_id,name,description,positions,items)
-      VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)`, [templateId, scope.departmentId, row.name, row.description,
-      JSON.stringify(row.positions), JSON.stringify(row.items)]);
+    await db.query(`INSERT INTO service_plan_templates(id,department_id,name,description,positions,items,event_defaults)
+      VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb)`, [templateId, scope.departmentId, row.name, row.description,
+      JSON.stringify(row.positions), JSON.stringify(row.items), row.eventDefaults ? JSON.stringify(row.eventDefaults) : null]);
     const result = await db.query(`INSERT INTO churchtools_migration_service_templates(department_id,instance_url,kind,source_id,source_hash,template_id)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
       [scope.departmentId, scope.instanceUrl, scope.kind, row.sourceId, row.sourceHash, templateId]);

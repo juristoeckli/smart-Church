@@ -26,7 +26,7 @@ import { readChurchToolsAllDaySeriesDates, reviewChurchToolsCalendarSeries } fro
 import { applyCalendarServiceEventLinks, calendarServiceEventLinkFingerprint, reviewCalendarServiceEventLinks } from "./calendar-series-event-links.js";
 import { applyChurchToolsFinanceMasterData, ChurchToolsFinanceReviewError, financeBatchId, financeMappingHash, planChurchToolsFinanceMasterData, readChurchToolsFinanceReceipt, type FinanceSelection } from "./finance-masterdata.js";
 
-import { applyChurchToolsServiceTemplates, readChurchToolsServiceTemplates, reviewChurchToolsServiceTemplates, ServiceTemplateReviewError, type ChurchToolsTemplateKind } from "./service-templates.js";
+import { applyChurchToolsServiceTemplates, publicChurchToolsServiceTemplateReview, readChurchToolsServiceTemplates, reviewChurchToolsServiceTemplates, ServiceTemplateReviewError, type ChurchToolsTemplateKind } from "./service-templates.js";
 
 import { applyChurchToolsVolunteerResponses, readChurchToolsVolunteerResponses, reviewChurchToolsVolunteerResponses, VolunteerResponseReviewError } from "./volunteer-responses.js";
 
@@ -2377,7 +2377,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       }
       if (!reviewHash || !sourceIds) {
         const review = await reviewChurchToolsServiceTemplates(pool!, scope, templates);
-        return reply.header("Cache-Control", "private, no-store").send(review);
+        return reply.header("Cache-Control", "private, no-store").send(publicChurchToolsServiceTemplateReview(review));
       }
       const db = await pool!.connect();
       try {

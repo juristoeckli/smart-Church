@@ -4,6 +4,7 @@ type Kind = "event" | "agenda";
 type Row = {
   sourceId: string; name: string; description: string; positions: Array<{ name: string }>;
   items: Array<{ title: string; durationMinutes?: number; notes?: string; songId?: string }>;
+  defaults?: { title?: string; startTime?: string; endTime?: string; administratorCount: number } | null;
   status: string; omitted: string[]; blocked: string[];
 };
 type Review = { reviewHash: string; rows: Row[] };
@@ -13,8 +14,9 @@ const labels: Record<string, string> = {
   archived_local_copy: "Local copy is archived", unsupported: "Needs review", name_conflict: "Template name conflict",
   invalid_service_roles: "Invalid source role slots", unavailable_role_names: "Source role names were unavailable",
   too_many_volunteer_slots: "More than 40 volunteer slots", description_shortened: "Description shortened to 1,000 characters",
-  default_event_title: "Default event title", default_calendar: "Default calendar", default_event_time_and_duration: "Default event time and duration",
-  default_event_administrators: "Default event administrators", default_event_facts: "Default event facts",
+  default_event_title: "Default event title could not be copied", default_calendar: "Default calendar needs a verified shared calendar link",
+  default_event_time_and_duration: "Some event time defaults could not be copied",
+  default_event_administrators: "Some event administrators could not be matched", default_event_facts: "Default recorded fact values",
   invalid_or_oversized_agenda: "Missing agenda items or more than 100 items", instance_agenda_has_occurrence_times: "Source agenda includes occurrence times",
   headings_become_plan_items: "Headings become regular plan items", unsupported_agenda_duration: "Durations outside whole minutes",
   agenda_text_shortened: "Some agenda titles or notes were shortened",
@@ -79,6 +81,10 @@ export function ServiceTemplateImport({ departmentId, csrfToken, t }: {
         {review.rows.map((template) => <details key={template.sourceId}>
           <summary>{template.name || `#${template.sourceId}`} · {label(template.status)}</summary>
           {template.description && <p>{template.description}</p>}
+          {template.defaults?.title && <p>{t("Default event title")} · {template.defaults.title}</p>}
+          {template.defaults?.startTime && <p>{t("Default event time")} · {template.defaults.startTime}
+            {template.defaults.endTime && `–${template.defaults.endTime}`}</p>}
+          {!!template.defaults?.administratorCount && <p>{t("Matched event administrators with staffing access")} · {template.defaults.administratorCount}</p>}
           {!!template.positions.length && <p>{t("Volunteer slots")} · {template.positions.map(({ name }) => name).join(", ")}</p>}
           {!!template.items.length && <ol>{template.items.map((item, index) => <li key={index}>
             {item.title}{item.durationMinutes != null && ` · ${item.durationMinutes} ${t("minutes")}`}{item.songId && ` · ${t("Linked song")}`}
