@@ -104,6 +104,8 @@
 .event-workload summary span { display: inline-block; margin-inline-start: 12px; color: var(--muted); }
 .event-workload li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
 
+.event-comparison-toggle{display:inline-flex;align-items:center;align-self:flex-start;gap:6px;min-height:26px;font-size:12px;font-weight:400;cursor:pointer}
+.event-comparison-toggle input{margin:0}
 .staffing-roster-matrix{display:grid;gap:8px}
 .staffing-roster-tools{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:8px 14px}
 .staffing-roster-table{width:max-content;min-width:100%}

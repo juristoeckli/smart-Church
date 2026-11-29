@@ -1,6 +1,8 @@
 import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { csvCell, printHtml } from "./service-exports";
+import { translate } from "./i18n";
+import { formatUserDate } from "./date-format";
 
 type Category = { key: string; name: string };
 type Role = { index: number; name: string; assignee: string; status: string };
@@ -73,11 +75,23 @@ export function staffingMatrixPrintHtml(matrix: Matrix, location: string) {
     <body><button type="button" id="print-roster">Print matrix</button><h1>Staffing roster matrix</h1><p>${printHtml(location)}</p>${tables.join("")}</body></html>`;
 }
 
-export function StaffingRosterMatrix({ matrix, location, onOpenEvent, onNotice }: {
+export function CompareStaffingEvent({ event, checked, onToggle }: {
+  event: ServiceEvent; checked: boolean; onToggle: (id: string) => void;
+}) {
+  return <label className="event-comparison-toggle">
+    <input type="checkbox" checked={checked} onChange={() => onToggle(event.id)}
+      aria-label={`${translate("events.markForComparison")} · ${event.title} · ${formatUserDate(event.eventDate)}`} />
+    {translate("events.markForComparison")}
+  </label>;
+}
+
+export function StaffingRosterMatrix({ matrix, location, onOpenEvent, onNotice, markedEvents, onToggleMarked }: {
   matrix: Matrix;
   location: string;
   onOpenEvent: (event: ServiceEvent) => void;
   onNotice: (message: string) => void;
+  markedEvents: ReadonlySet<string>;
+  onToggleMarked: (id: string) => void;
 }) {
   function download() {
     const url = URL.createObjectURL(new Blob([staffingMatrixCsv(matrix)], { type: "text/csv;charset=utf-8" }));
@@ -116,6 +130,7 @@ export function StaffingRosterMatrix({ matrix, location, onOpenEvent, onNotice }
         <th scope="row">
           <button className="event-name-trigger" type="button" onClick={() => onOpenEvent(row.event)}>{row.event.title}</button>
           <small>{[row.date, row.time, row.location].filter(Boolean).join(" · ")}</small>
+          <CompareStaffingEvent event={row.event} checked={markedEvents.has(row.event.id)} onToggle={onToggleMarked} />
           {row.responsible && <small>Responsible: {row.responsible}</small>}
           {row.event.cancelledAt && <small>Cancelled</small>}
         </th>

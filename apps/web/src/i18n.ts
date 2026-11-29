@@ -1,6 +1,7 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.markForComparison": "Compare", "events.showMarkedStaffingEvents": "Show marked events ({count})", "events.showAllStaffingEvents": "Show all matching events", "events.clearStaffingComparison": "Clear selection", "events.noMarkedStaffingEvents": "No marked events match these filters.",
   "events.liveOnSchedule": "On schedule", "events.liveAheadOfSchedule": "{duration} ahead of schedule", "events.liveBehindSchedule": "{duration} behind schedule",
   "events.localNotice": "Local workspace · Services and events are saved for {location}", "events.unavailable": "Events unavailable · {error}", "events.tryAgain": "Try again",
   "events.eyebrow": "GATHER AND CONNECT", "events.title": "Services & events", "events.subtitle": "Keep your church gatherings and community moments in one shared schedule.", "events.visitorFollowups": "Visitor follow-ups", "events.addEvent": "Add event",
@@ -28,6 +29,7 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.markForComparison": "Vergleichen", "events.showMarkedStaffingEvents": "Markierte Anlässe anzeigen ({count})", "events.showAllStaffingEvents": "Alle passenden Anlässe anzeigen", "events.clearStaffingComparison": "Auswahl aufheben", "events.noMarkedStaffingEvents": "Keine markierten Anlässe entsprechen diesen Filtern.",
   "events.liveOnSchedule": "Im Zeitplan", "events.liveAheadOfSchedule": "{duration} vor dem Zeitplan", "events.liveBehindSchedule": "{duration} hinter dem Zeitplan",
   "events.localNotice": "Lokaler Arbeitsbereich · Gottesdienste und Anlässe werden für {location} gespeichert", "events.unavailable": "Anlässe nicht verfügbar · {error}", "events.tryAgain": "Erneut versuchen",
   "events.eyebrow": "ZUSAMMENKOMMEN", "events.title": "Gottesdienste & Anlässe", "events.subtitle": "Gottesdienste und gemeinsame Momente an einem Ort planen.", "events.visitorFollowups": "Gäste nachfassen", "events.addEvent": "Anlass hinzufügen",
@@ -55,6 +57,7 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.markForComparison": "Comparer", "events.showMarkedStaffingEvents": "Afficher les événements sélectionnés ({count})", "events.showAllStaffingEvents": "Afficher tous les événements correspondants", "events.clearStaffingComparison": "Effacer la sélection", "events.noMarkedStaffingEvents": "Aucun événement sélectionné ne correspond aux filtres.",
   "events.liveOnSchedule": "À l’heure", "events.liveAheadOfSchedule": "{duration} d’avance", "events.liveBehindSchedule": "{duration} de retard",
   "events.localNotice": "Espace local · les cultes et événements sont enregistrés pour {location}", "events.unavailable": "Événements indisponibles · {error}", "events.tryAgain": "Réessayer",
   "events.eyebrow": "SE RASSEMBLER", "events.title": "Cultes et événements", "events.subtitle": "Retrouvez les rencontres de l’église et de la communauté dans un calendrier commun.", "events.visitorFollowups": "Suivi des visiteurs", "events.addEvent": "Ajouter un événement",
@@ -82,6 +85,7 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.markForComparison": "Confronta", "events.showMarkedStaffingEvents": "Mostra eventi selezionati ({count})", "events.showAllStaffingEvents": "Mostra tutti gli eventi corrispondenti", "events.clearStaffingComparison": "Cancella selezione", "events.noMarkedStaffingEvents": "Nessun evento selezionato corrisponde ai filtri.",
   "events.liveOnSchedule": "In orario", "events.liveAheadOfSchedule": "{duration} di anticipo", "events.liveBehindSchedule": "{duration} di ritardo",
   "events.localNotice": "Area di lavoro locale · celebrazioni ed eventi vengono salvati per {location}", "events.unavailable": "Eventi non disponibili · {error}", "events.tryAgain": "Riprova",
   "events.eyebrow": "INCONTRARSI E CONDIVIDERE", "events.title": "Celebrazioni ed eventi", "events.subtitle": "Raccogli gli incontri della chiesa e della comunità in un unico calendario.", "events.visitorFollowups": "Ricontattare i visitatori", "events.addEvent": "Aggiungi evento",
