@@ -29,6 +29,7 @@ import { CopyEventAgenda } from "./CopyEventAgenda";
 import { OwnCalendarDuty } from "./OwnCalendarDuty";
 import { downloadOpenSongSet } from "./open-song-set";
 import { downloadSongBeamerSchedule } from "./song-beamer-schedule";
+import { ProPresenterExport } from "./ProPresenterExport";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
 import { servicePlanLinkUrl } from "./service-plan-link";
 import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
@@ -1460,7 +1461,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
             detailsEvent, worshipSongsDepartment === departmentId ? worshipSongs : [], true,
           )}>Download with arrangement filenames</button>
         </div>
-      </details>}{canManage && <button className="button button-secondary" type="button" onClick={() => {
+      </details>}
+      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenterExport key={detailsEvent.id}
+        event={detailsEvent} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}{canManage && <button className="button button-secondary" type="button" onClick={() => {
         setNewWorshipTemplate(templateFromServiceAgenda(detailsEvent));
         setDetailsEvent(null); setAttachmentNavigation(null);
         setIsWorshipLibraryOpen(true);
