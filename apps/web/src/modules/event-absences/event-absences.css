@@ -11,3 +11,7 @@
 .event-absence-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .event-conflict-heading form.event-absences-range{flex-wrap:wrap}
 .event-absence-conflicts nav{margin-top:12px}
+.event-staff-absences summary{font-weight:650;cursor:pointer}
+.event-staff-absences[open]{display:grid;gap:12px}
+.event-staff-absence-people{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:0}
+.event-staff-absences h3,.event-staff-absences h4{margin:0 0 8px}

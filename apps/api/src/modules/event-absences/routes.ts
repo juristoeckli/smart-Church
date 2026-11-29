@@ -11,11 +11,20 @@ type AbsenceReason = "holiday" | "illness" | "family" | "work" | "other";
 type AbsenceRange = { startsOn: string; endsOn: string; reason: AbsenceReason };
 type AbsenceInput = AbsenceRange & { privateNote?: string };
 const absencePath = "/api/modules/event-absences/absences";
+const peoplePath = "/api/modules/event-absences/people";
+const managedAbsencePath = peoplePath + "/:contactId/absences";
 const absenceParams = { type: "object", additionalProperties: false, required: ["id"], properties: { id: uuid } };
-const absenceBody = { type: "object", additionalProperties: false, required: ["startsOn", "endsOn", "reason"], properties: {
+const personParams = { type: "object", additionalProperties: false, required: ["contactId"], properties: { contactId: uuid } };
+const managedAbsenceParams = { ...personParams, required: ["contactId", "id"], properties: { contactId: uuid, id: uuid } };
+const absenceRangeBody = { type: "object", additionalProperties: false, required: ["startsOn", "endsOn", "reason"], properties: {
   startsOn: date, endsOn: date, reason: { type: "string", enum: ["holiday", "illness", "family", "work", "other"] },
-  privateNote: { type: "string", maxLength: 1000 },
 } };
+const absenceBody = { ...absenceRangeBody, properties: {
+  ...absenceRangeBody.properties, privateNote: { type: "string", maxLength: 1000 },
+} };
+const managedAbsenceBody = { ...absenceRangeBody, properties: { ...absenceRangeBody.properties, privateNote: false } };
+const absenceColumns = `id,starts_on::text AS "startsOn",ends_on::text AS "endsOn",reason,status,
+  created_at AS "createdAt",cancelled_at AS "cancelledAt"`;
 
 function isIsoDate(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -33,8 +42,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!pool || !isDatabaseReady()) { reply.code(503).send({ error: "Volunteer absences are unavailable while the database is offline." }); return null; }
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return null;
-    // Any authenticated member who can resolve this location may manage only
-    // their own absence record; manager-only views enforce their own grant.
+    return departmentId;
+  }
+
+  async function managerSite(request: FastifyRequest, reply: FastifyReply) {
+    const departmentId = await site(request, reply);
+    if (!departmentId) return null;
+    if (!isManager(request)) {
+      reply.code(403).send({ error: "Event manager access is required to manage team absences." });
+      return null;
+    }
     return departmentId;
   }
 
@@ -67,16 +84,52 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!contactId && !isManager(request)) return reply.code(409).send({ error: "Link your user account to a People record before recording availability." });
     if (!contactId) return { absences: [], canManage: true };
     const absences = await pool!.query(
-      `SELECT id,starts_on::text AS "startsOn",ends_on::text AS "endsOn",reason,private_note AS "privateNote",status,created_at AS "createdAt",cancelled_at AS "cancelledAt"
+      `SELECT ${absenceColumns},private_note AS "privateNote"
          FROM event_person_absences WHERE department_id=$1 AND contact_id=$2 ORDER BY starts_on DESC,id DESC LIMIT 300`,
       [departmentId, contactId],
     );
     return { absences: absences.rows, canManage: isManager(request) };
   });
 
-  async function saveAbsence(request: FastifyRequest, reply: FastifyReply, input: AbsenceInput, existingId?: string) {
+  app.get<{ Querystring: { q: string } }>(peoplePath, {
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["q"], properties: {
+      q: { type: "string", minLength: 2, maxLength: 120 },
+    } } },
+  }, async (request, reply) => {
     reply.header("Cache-Control", "private, no-store");
-    const departmentId = await site(request, reply);
+    const departmentId = await managerSite(request, reply);
+    if (!departmentId) return reply;
+    const q = request.query.q.trim();
+    if (q.length < 2) return reply.code(400).send({ error: "Enter at least two characters to search for people." });
+    const people = await pool!.query(
+      `SELECT id,concat_ws(' ',first_name,last_name) AS "displayName" FROM contacts
+        WHERE department_id=$1 AND archived_at IS NULL
+          AND strpos(lower(concat_ws(' ',first_name,last_name)),lower($2))>0
+        ORDER BY last_name,first_name,id LIMIT 30`,
+      [departmentId, q]);
+    return { people: people.rows };
+  });
+
+  app.get<{ Params: { contactId: string } }>(managedAbsencePath, { schema: { params: personParams } }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await managerSite(request, reply);
+    if (!departmentId) return reply;
+    const { rows: [person] } = await pool!.query<{ absences: unknown[] }>(
+      `SELECT COALESCE(
+          (SELECT jsonb_agg(absence ORDER BY absence."startsOn" DESC,absence.id DESC) FROM (
+            SELECT ${absenceColumns} FROM event_person_absences
+             WHERE department_id=person.department_id AND contact_id=person.id
+             ORDER BY starts_on DESC,id DESC LIMIT 300
+          ) absence), '[]'::jsonb
+        ) AS absences
+        FROM contacts person WHERE person.department_id=$1 AND person.id=$2 AND person.archived_at IS NULL`,
+      [departmentId, request.params.contactId]);
+    return person ?? reply.code(404).send({ error: "Active People record not found." });
+  });
+
+  async function saveAbsence(request: FastifyRequest, reply: FastifyReply, input: AbsenceInput, existingId?: string, managedContactId?: string) {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await (managedContactId ? managerSite(request, reply) : site(request, reply));
     if (!departmentId || !validateMutation(request, reply)) return reply;
     const { startsOn, endsOn, reason, privateNote } = input;
     if (!isIsoDate(startsOn) || !isIsoDate(endsOn) || endsOn < startsOn) return reply.code(400).send({ error: "Choose a valid absence date range." });
@@ -91,10 +144,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
       }
-      const contactId = await linkedContact(request, departmentId, client);
+      const contactId = managedContactId
+        ? (await client.query<{ id: string }>(
+          "SELECT id FROM contacts WHERE department_id=$1 AND id=$2 AND archived_at IS NULL FOR SHARE",
+          [departmentId, managedContactId])).rows[0]?.id
+        : await linkedContact(request, departmentId, client);
       if (!contactId) {
         await client.query("ROLLBACK");
-        return reply.code(409).send({ error: "Link your user account to a People record before recording availability." });
+        return managedContactId ? reply.code(404).send({ error: "Active People record not found." })
+          : reply.code(409).send({ error: "Link your user account to a People record before recording availability." });
       }
       await lockContact(client, departmentId, contactId);
       const previous = existingId ? (await client.query<AbsenceRange>(
@@ -136,6 +194,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     (request, reply) => saveAbsence(request, reply, request.body));
   app.put<{ Params: { id: string }; Body: AbsenceInput }>(absencePath + "/:id", { schema: { params: absenceParams, body: absenceBody } },
     (request, reply) => saveAbsence(request, reply, request.body, request.params.id));
+
+  app.post<{ Params: { contactId: string }; Body: AbsenceRange }>(managedAbsencePath, {
+    schema: { params: personParams, body: managedAbsenceBody },
+  }, (request, reply) => saveAbsence(request, reply, request.body, undefined, request.params.contactId));
+  app.put<{ Params: { contactId: string; id: string }; Body: AbsenceRange }>(managedAbsencePath + "/:id", {
+    schema: { params: managedAbsenceParams, body: managedAbsenceBody },
+  }, (request, reply) => saveAbsence(request, reply, request.body, request.params.id, request.params.contactId));
 
   app.post<{ Params: { id: string } }>(absencePath + "/:id/cancel", { schema: { params: absenceParams } }, async (request, reply) => {
     reply.header("Cache-Control", "private, no-store");

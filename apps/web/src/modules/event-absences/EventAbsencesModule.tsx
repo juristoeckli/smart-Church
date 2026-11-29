@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, CalendarDays, CalendarOff, Pencil, Plus, RotateCcw } from "lucide-react";
 import type { ModuleContext } from "../../module-registry";
+import { AbsenceDateReasonFields, absenceReasons as reasons, isoDay, newAbsenceDraft, type AbsenceReason as Reason, type AbsenceRecord } from "./AbsenceDateReasonFields";
+import { StaffAbsencePanel } from "./StaffAbsencePanel";
 import "./event-absences.css";
 
-type Reason = "holiday" | "illness" | "family" | "work" | "other";
-type Absence = { id: string; startsOn: string; endsOn: string; reason: Reason; privateNote: string; status: "active" | "cancelled"; createdAt: string; cancelledAt: string | null };
+type Absence = AbsenceRecord & { privateNote: string };
 type RoleConflict = { eventId: string; eventDate: string; eventTitle: string; role: string; category?: string | null; roleNumber?: number; contactId: string; personName: string; responseStatus: string; absenceId: string; absenceStartsOn: string; absenceEndsOn: string; absenceStartsAtUtc?: string | null; absenceEndsAtUtc?: string | null; reason: Reason | null };
-const reasons: Record<Reason, string> = { holiday: "Holiday", illness: "Illness", family: "Family", work: "Work", other: "Other" };
-const isoDay = (value: Date) => value.toISOString().slice(0, 10);
 
 export function EventAbsencesModule(context: ModuleContext) {
   return <EventAbsencesPanel key={context.departmentId} {...context} />;
@@ -29,9 +28,7 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
   const [canManage, setCanManage] = useState(false);
   const [from, setFrom] = useState(isoDay(new Date()));
   const [to, setTo] = useState(isoDay(new Date(Date.now() + 60 * 86_400_000)));
-  const [startsOn, setStartsOn] = useState(isoDay(new Date()));
-  const [endsOn, setEndsOn] = useState(isoDay(new Date()));
-  const [reason, setReason] = useState<Reason>("holiday");
+  const [draft, setDraft] = useState(newAbsenceDraft);
   const [privateNote, setPrivateNote] = useState("");
   const [editingId, setEditingId] = useState("");
   const startDate = useRef<HTMLInputElement>(null);
@@ -94,18 +91,13 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
 
   function stopEditing() {
     setEditingId("");
-    const today = isoDay(new Date());
-    setStartsOn(today);
-    setEndsOn(today);
-    setReason("holiday");
+    setDraft(newAbsenceDraft());
     setPrivateNote("");
   }
 
   function edit(absence: Absence) {
     setEditingId(absence.id);
-    setStartsOn(absence.startsOn);
-    setEndsOn(absence.endsOn);
-    setReason(absence.reason);
+    setDraft({ startsOn: absence.startsOn, endsOn: absence.endsOn, reason: absence.reason });
     setPrivateNote(absence.privateNote);
     setError("");
     setNotice("");
@@ -121,7 +113,7 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
       const response = await fetch(path, {
         method: editingId ? "PUT" : "POST",
         headers: { ...headers, "content-type": "application/json", "x-csrf-token": csrfToken },
-        body: JSON.stringify({ startsOn, endsOn, reason, privateNote }),
+        body: JSON.stringify({ ...draft, privateNote }),
       });
       const data = await response.json() as { error?: string };
       if (!response.ok) throw new Error(data.error ?? "Could not save this absence.");
@@ -167,8 +159,7 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
         <h2>{editingId ? <><Pencil size={17} /> Edit absence</> : <><Plus size={17} /> Add an absence</>}</h2>
         <form onSubmit={(event) => void submit(event)} className="event-absences-form">
           <fieldset className="event-absences-form-fields" disabled={busy}>
-          <div className="event-absences-date-grid"><label>From<input ref={startDate} type="date" required value={startsOn} onChange={(event) => { setStartsOn(event.target.value); if (endsOn < event.target.value) setEndsOn(event.target.value); }} /></label><label>Through<input type="date" min={startsOn} required value={endsOn} onChange={(event) => setEndsOn(event.target.value)} /></label></div>
-          <label>Reason<select value={reason} onChange={(event) => setReason(event.target.value as Reason)}>{Object.entries(reasons).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+          <AbsenceDateReasonFields draft={draft} onChange={setDraft} startDate={startDate} />
           <label>Private note<textarea maxLength={1000} rows={3} value={privateNote} onChange={(event) => setPrivateNote(event.target.value)} placeholder="Optional details" /></label>
           <div className="event-absence-actions">
             <button className="button button-primary" type="submit"><CalendarDays size={15} /> Save absence</button>
@@ -185,6 +176,11 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
         </div>}</article>)}</div> : <p className="event-absences-empty">You have not recorded any unavailable dates.</p>}
       </section>
     </div>
+    {canManage && <StaffAbsencePanel departmentId={departmentId} csrfToken={csrfToken}
+      onChanged={() => {
+        setConflictRevision(current => current + 1);
+        void loadMine().catch(cause => setError(cause instanceof Error ? cause.message : "Could not load absences."));
+      }} />}
     {canManage && <section className="event-absences-panel event-absence-conflicts">
       <div className="event-conflict-heading"><div><h2><AlertTriangle size={17} /> Assigned volunteers unavailable</h2><p>This view identifies assignments that overlap an active absence. It never changes the roster.</p></div><form className="event-absences-range" onSubmit={applyConflictFilters}>
         <label>From<input type="date" required value={from} onChange={event => { setPage(1); setFrom(event.target.value); }} /></label>
