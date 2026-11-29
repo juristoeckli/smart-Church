@@ -1,5 +1,5 @@
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
-import { Fragment, useEffect, useMemo, useState, type FormEvent, type SetStateAction } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, Link2, LockKeyhole, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
 import { scheduleServicePlan, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
@@ -468,7 +468,7 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
   </form>;
 }
 
-function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void> }) {
+function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void>; openDuties?: boolean; onRespondPosition: (event: ServiceEvent, positionIndex: number, status: "accepted" | "declined", expectedPositionName: string) => Promise<void> }) {
   const { event, contacts, canManage, onAssigned } = props;
   const [roleIndex, setRoleIndex] = useState<number>();
   const [assignmentMode, setAssignmentMode] = useState<"fill" | "replace">("fill");
@@ -495,13 +495,13 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
       setRefreshMessage(error instanceof Error ? error.message : "Could not refresh ChurchTools staffing.");
     } finally { setRefreshing(false); }
   }
-  if (!positions.length) return <section className="event-details-section">
+  if (!positions.length) return <>{props.openDuties && <MyDutyRequests event={event} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3>{translate("events.positions")}</h3>
     <p>{event.importedFrom === "churchtools" ? "No staffing positions were imported from ChurchTools for this event." : "No staffing positions are recorded for this event."}</p>
     {canManage && !event.cancelledAt && event.importedFrom !== "elvanto" && <button type="button" className="button button-secondary"
       onClick={() => void refreshStaffing()} disabled={refreshing}>{refreshing ? "Refreshing staffing…" : "Refresh ChurchTools staffing"}</button>}
     {refreshMessage && <p role="status">{refreshMessage}</p>}
-  </section>;
+  </section></>;
   const assignable = (canManage || event.canFillEventRoles) && !event.importedFrom && !event.cancelledAt;
   async function openRoleAssignment(index: number) {
     setRoleIndex(undefined);
@@ -524,7 +524,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     }
     setRoleIndex(index);
   }
-  return <section className="event-details-section">
+  return <>{props.openDuties && <MyDutyRequests event={event} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3>{translate("events.positions")}</h3>
     <ul>{positions.map((position, index) => {
       const person = contacts.find((contact) => contact.id === position.contactId);
@@ -545,10 +545,35 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         onAssigned={(result) => { setRoleIndex(undefined); onAssigned(result); }} />
       <button className="button button-secondary" type="button" onClick={() => setRoleIndex(undefined)}>Cancel role assignment</button>
     </>}
+  </section></>;
+}
+
+function MyDutyRequests({ event, onRespond }: { event: ServiceEvent; onRespond: (event: ServiceEvent, positionIndex: number, status: "accepted" | "declined", expectedPositionName: string) => Promise<void> }) {
+  const sectionRef = useRef<HTMLElement>(null);
+  const [busyPosition, setBusyPosition] = useState<number | null>(null);
+  useEffect(() => { sectionRef.current?.focus(); }, [event.id]);
+  const requests = event.cancelledAt || event.importedFrom
+    ? []
+    : (event.positions ?? []).map((position, positionIndex) => ({ position, positionIndex }))
+      .filter(({ position }) => position.canRespond && position.responseStatus === "pending");
+  async function respond(positionIndex: number, status: "accepted" | "declined", positionName: string) {
+    setBusyPosition(positionIndex);
+    try { await onRespond(event, positionIndex, status, positionName); }
+    finally { setBusyPosition(null); }
+  }
+  return <section ref={sectionRef} tabIndex={-1} className="event-details-section event-my-duty-requests" aria-labelledby="event-my-duty-requests-title">
+    <h3 id="event-my-duty-requests-title">My duty requests</h3>
+    {requests.length ? <ul>{requests.map(({ position, positionIndex }) => <li key={positionIndex}>
+      <strong>{position.name}</strong>
+      <div className="form-actions">
+        <button className="button button-primary" type="button" disabled={busyPosition !== null} onClick={() => void respond(positionIndex, "accepted", position.name)}>{busyPosition === positionIndex ? "Saving…" : "Accept"}</button>
+        <button className="button button-secondary" type="button" disabled={busyPosition !== null} onClick={() => void respond(positionIndex, "declined", position.name)}>Decline</button>
+      </div>
+    </li>)}</ul> : <p>You have no pending duty requests for this event.</p>}
   </section>;
 }
 
-export function ServicesEvents({ departmentId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canEmailStaff, onOpenCalendarAppointment, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canEmailStaff?: boolean; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; openAttachments?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
+export function ServicesEvents({ departmentId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canEmailStaff, onOpenCalendarAppointment, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canEmailStaff?: boolean; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; openAttachments?: boolean; openDuties?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
   const [events, setEvents] = useState<ServiceEvent[]>([]);
   const [positionSwaps, setPositionSwaps] = useState<EventPositionSwap[]>([]);
   const [volunteerQualifications, setVolunteerQualifications] = useState<VolunteerQualification[]>([]);
@@ -585,6 +610,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [scheduleView, setScheduleView] = useState<ScheduleView>("list");
   const [calendarMonth, setCalendarMonth] = useState(() => departmentDateString(departmentTimeZone).slice(0, 7));
   const [detailsEvent, setDetailsEvent] = useState<ServiceEvent | null>(null);
+  const [myDutiesEventId, setMyDutiesEventId] = useState<string | null>(null);
   const [attachmentNavigation, setAttachmentNavigation] = useState<{ eventId: string; requestId: number } | null>(null);
   const [query, setQuery] = useState("");
   const [agendaCopyDate, setAgendaCopyDate] = useState("");
@@ -612,6 +638,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     const target = events.find((event) => event.id === linkedEventNavigation.id);
     if (target) {
       setDetailsEvent(target);
+      setMyDutiesEventId(linkedEventNavigation.openDuties ? target.id : null);
       const mayViewAttachments = !target.cancelledAt && (target.canViewAttachments || (canManage && target.canManageAttachments));
       setAttachmentNavigation(linkedEventNavigation.openAttachments && mayViewAttachments
         ? { eventId: target.id, requestId: linkedEventNavigation.requestId }
@@ -621,7 +648,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       }
     } else onNotice("This event is no longer available.");
     onLinkedEventHandled?.(linkedEventNavigation.requestId);
-  }, [linkedEventNavigation?.requestId, departmentId, eventsDepartmentId, events, isLoading, loadError, onLinkedEventHandled, onNotice, canManage]);
+  }, [linkedEventNavigation?.requestId, linkedEventNavigation?.openAttachments, linkedEventNavigation?.openDuties, departmentId, eventsDepartmentId, events, isLoading, loadError, onLinkedEventHandled, onNotice, canManage]);
+  useEffect(() => {
+    if (!detailsEvent) setMyDutiesEventId(null);
+  }, [detailsEvent]);
   const [selectedPlanTemplateId, setSelectedPlanTemplateId] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [agendaStatusSaving, setAgendaStatusSaving] = useState(false);
@@ -974,12 +1004,22 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     }
   }
 
-  async function respondToPosition(event: ServiceEvent, positionIndex: number, status: "pending" | "accepted" | "declined") {
+  async function respondToPosition(event: ServiceEvent, positionIndex: number, status: "pending" | "accepted" | "declined", expectedPositionName?: string) {
+    const capturedPosition = event.positions?.[positionIndex];
+    const capturedName = expectedPositionName ?? capturedPosition?.name;
+    const capturedContactId = capturedPosition?.contactId;
     try {
-      const response = await fetch(`/api/events/${event.id}/positions/${positionIndex}/response`, { method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify({ status }) });
+      const response = await fetch(`/api/events/${event.id}/positions/${positionIndex}/response`, { method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify({ status, ...(capturedName ? { expectedPositionName: capturedName } : {}) }) });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "Could not update your response.");
-      setEvents((current) => current.map((item) => item.id === event.id ? { ...item, positions: item.positions?.map((position, index) => index === positionIndex ? { ...position, responseStatus: status } : position) } : item));
+      const updatePosition = (current: ServiceEvent | null) => {
+        if (current?.id !== event.id) return current;
+        const currentPosition = current.positions?.[positionIndex];
+        if (!currentPosition || currentPosition.name !== capturedName || currentPosition.contactId !== capturedContactId) return current;
+        return { ...current, positions: current.positions?.map((position, index) => index === positionIndex ? { ...position, responseStatus: status } : position) };
+      };
+      setEvents((current) => current.map((item) => updatePosition(item) ?? item));
+      setDetailsEvent(updatePosition);
       onNotice(status === "pending" ? "Your response was cleared." : status === "accepted" ? "You accepted this service position." : "You declined this service position.");
     } catch (error) { onNotice(error instanceof Error ? error.message : "Could not update your response."); }
   }
@@ -1373,7 +1413,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       {qualificationManagerOpen && canManage && <VolunteerQualificationSettings departmentId={departmentId} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
 
       {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>{!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd>{responsibleName(detailsEvent)}</dd></div>}</dl>{onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} />}{canEmailStaff && !detailsEvent.cancelledAt && <ServiceStaffEmail key={detailsEvent.id} event={detailsEvent} events={events} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} />}<EventDetailStaffing key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
-        qualifications={volunteerQualifications} staffingGroups={staffingGroups} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }}
+        qualifications={volunteerQualifications} staffingGroups={staffingGroups} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
         onAssigned={(updated) => {
           setDetailsEvent((current) => current?.id === updated.id ? updated : current);
           onNotice("Staffing updated.");

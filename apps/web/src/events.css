@@ -131,3 +131,15 @@
 .event-responsible-picker-list{display:grid;gap:5px;max-height:220px;overflow:auto;padding:8px;border:1px solid var(--line);border-radius:8px}
 .event-responsible-picker-list label{display:flex;align-items:center;gap:8px}
 .event-responsible-picker-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.event-my-duty-requests {
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.event-my-duty-requests h3 { margin: 0 0 8px; }
+.event-my-duty-requests ul { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.event-my-duty-requests li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.event-my-duty-requests .form-actions { margin: 0; }
+.event-my-duty-requests p { margin: 0; }

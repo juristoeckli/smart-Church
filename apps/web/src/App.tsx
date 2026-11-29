@@ -308,7 +308,7 @@ function WorkspaceApp() {
   const openedSharedPlan = useRef("");
   const [calendarAppointmentNavigation, setCalendarAppointmentNavigation] = useState<CalendarAppointmentNavigation | null>(null);
   const [checkInAppointmentNavigation, setCheckInAppointmentNavigation] = useState<CheckInAppointmentNavigation | null>(null);
-  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number; openAttachments?: boolean } | null>(null);
+  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number; openAttachments?: boolean; openDuties?: boolean } | null>(null);
   const [pendingResourceNavigation, setPendingResourceNavigation] = useState<{ id: string; requestId: number } | null>(null);
   const [pendingDirectorySearch, setPendingDirectorySearch] = useState<{ destination: FullSearchDestination; departmentId: string; query: string; requestId: number } | null>(null);
   const finishDirectorySearch = useCallback((requestId: number) => {
@@ -803,7 +803,8 @@ function WorkspaceApp() {
       return;
     }
     openedSharedPlan.current = sharedPlanHash;
-    setPendingEventNavigation({ id: plan.eventId, requestId: ++entityNavigationRequestId.current, openAttachments: plan.openAttachments });
+    setPendingEventNavigation({ id: plan.eventId, requestId: ++entityNavigationRequestId.current,
+      openAttachments: plan.openAttachments, openDuties: plan.openDuties });
   }, [authUser, department.id, departments, modulesReady, page, sharedPlanHash, switchDepartment]);
 
   useEffect(() => {

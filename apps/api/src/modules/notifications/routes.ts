@@ -29,6 +29,7 @@ type NotificationRow = {
   title: string;
   body: string;
   event_id: string | null;
+  duty_request: boolean | null;
   related_contact_id: string | null;
   email_delivery_status: "pending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "suppressed" | "failed" | "skipped" | null;
   created_at: Date | string;
@@ -478,6 +479,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             await client.query("COMMIT");
             continue;
           }
+          const dutyOrigin = duty?.action_available ? eventStaffMailOrigin(process.env.SMART_CHURCH_WEB_ORIGIN) : null;
+          if (dutyOrigin && delivery.duty_request_event_id) {
+            actions.push({ label: "Review my duty requests",
+              url: dutyOrigin + "/#services-events/" + delivery.department_id + "/" + delivery.duty_request_event_id + "/duties" });
+          }
           const emailContent = renderNotificationEmail(duty?.title ?? delivery.title, duty?.body ?? delivery.body,
             process.env.SMART_CHURCH_WEB_ORIGIN, delivery.recipient_language, { subjectTemplate: delivery.template_subject, bodyTemplate: delivery.template_body }, actions);
           const recipient = delivery.personal_announcement || delivery.calendar_email_update ? { recipientEmail: delivery.recipient_email.trim() } : { recipientUserId: delivery.recipient_user_id };
@@ -808,7 +814,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const result = await pool!.query<NotificationRow>(
         `SELECT notification.id, notification.kind, COALESCE(duty.title,notification.title) AS title,
                 COALESCE(duty.body,notification.body) AS body, COALESCE(notification.event_id,notification.related_event_id) AS event_id,
-                notification.related_contact_id,delivery.status AS email_delivery_status,notification.created_at,notification.read_at
+                duty.action_available AS duty_request,notification.related_contact_id,delivery.status AS email_delivery_status,notification.created_at,notification.read_at
            FROM module_notifications notification
            LEFT JOIN module_notification_email_deliveries delivery ON delivery.notification_id=notification.id
            LEFT JOIN LATERAL (
@@ -835,6 +841,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         body: row.body,
         ...(row.event_id ? { eventId: row.event_id } : {}),
         ...(row.related_contact_id ? { contactId: row.related_contact_id } : {}),
+        ...(row.duty_request ? { dutyRequest: true } : {}),
         ...(row.email_delivery_status ? { emailDeliveryStatus: row.email_delivery_status } : {}),
         createdAt: new Date(row.created_at).toISOString(),
         ...(row.read_at ? { readAt: new Date(row.read_at).toISOString() } : {}),

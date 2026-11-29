@@ -3211,10 +3211,11 @@ app.delete<{ Params: { id: string } }>("/api/events/:id/series", {
   return { deleted: result.rowCount ?? 0 };
 });
 
-app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pending" | "accepted" | "declined" } }>("/api/events/:id/positions/:positionIndex/response", {
+app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pending" | "accepted" | "declined"; expectedPositionName?: string } }>("/api/events/:id/positions/:positionIndex/response", {
   schema: {
     params: { type: "object", required: ["id", "positionIndex"], properties: { id: { type: "string", format: "uuid" }, positionIndex: { type: "string", pattern: "^(0|[1-9]\\d*)$" } } },
-    body: { type: "object", additionalProperties: false, required: ["status"], properties: { status: { type: "string", enum: ["pending", "accepted", "declined"] } } },
+    body: { type: "object", additionalProperties: false, required: ["status"], properties: { status: { type: "string", enum: ["pending", "accepted", "declined"] },
+      expectedPositionName: { type: "string", minLength: 1, maxLength: 2000 } } },
   },
 }, async (request, reply): Promise<{ status: string } | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
@@ -3233,6 +3234,10 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
     if (eventResult.rows[0].source_system === "churchtools" || eventResult.rows[0].source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
     const position = eventResult.rows[0].positions?.[positionIndex];
     if (!position || position.contactId !== contactId) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "You are not assigned to this service position." }); }
+    if (request.body.expectedPositionName !== undefined && request.body.expectedPositionName !== position.name) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "This role changed. Refresh the event and try again." });
+    }
     const result = await client.query<{ status: string }>(
       `INSERT INTO event_position_responses (event_id,position_index,contact_id,status,responded_at)
        VALUES ($1,$2,$3,$4,CASE WHEN $4='pending' THEN NULL ELSE now() END)

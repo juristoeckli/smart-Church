@@ -23,7 +23,7 @@ function applicationUrl(value: string | undefined) {
 }
 
 const uuidPart = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const serviceEventActionHash = new RegExp("^#services-events/" + uuidPart + "/" + uuidPart + "(?:/attachments)?$", "i");
+const serviceEventActionHash = new RegExp("^#services-events/" + uuidPart + "/" + uuidPart + "(?:/attachments|/duties)?$", "i");
 
 function serviceEventEmailActions(actions: readonly NotificationEmailAction[], appUrl: string | null) {
   if (!appUrl) return [];

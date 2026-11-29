@@ -22,7 +22,7 @@ export const dutyNoticeTextSql = `left('Please respond: ' || e.title,120) AS tit
     '. Open Services & events to accept or decline.',2000) AS body`;
 
 export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: string, recipientSql: string) {
-  return `SELECT ${dutyNoticeTextSql}
+  return `SELECT ${dutyNoticeTextSql},e.source_system IS NULL AS action_available
     FROM service_events e JOIN departments d ON d.id=e.department_id
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array' THEN e.positions ELSE '[]'::jsonb END)
       WITH ORDINALITY p(position,ordinal)
@@ -49,7 +49,7 @@ export async function loadCurrentServiceDutyNotice(
     [departmentId, eventId, recipientId, notificationId]);
     if (!current.rowCount) return null;
   }
-  const { rows: [notice] } = await client.query<{ title: string; body: string }>(
+  const { rows: [notice] } = await client.query<{ title: string; body: string; action_available: boolean }>(
     currentServiceDutyNoticeSql("$1", "$2", "$3"), [departmentId, eventId, recipientId]);
   return notice ?? null;
 }

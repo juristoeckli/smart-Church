@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { formatUserDate } from "./date-format";
 import { translate } from "./i18n";
+import { serviceDutyLinkUrl } from "./service-plan-link";
 
 type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle?: string; sourceDate?: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
@@ -42,7 +43,7 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
       const response = await fetch(url, {
         method: "PUT",
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
-        body: JSON.stringify(swap ? { decision } : { status: decision }),
+        body: JSON.stringify(swap ? { decision } : { status: decision, expectedPositionName: request.positionName }),
       });
       if (!response.ok) {
         const problem = await response.json().catch(() => null) as { error?: string } | null;
@@ -75,7 +76,8 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
         return <li className="community-upcoming-item home-duty-item" key={swap ? `swap:${item.id}` : `assignment:${item.eventId}:${item.positionIndex}`}>
           <span className="community-upcoming-date">{formatUserDate(item.date)} · {item.time}</span>
           <div>
-            <button className="button button-secondary" type="button" onClick={() => onOpenEvent(item.eventId)}>{item.title}</button>
+            {swap ? <button className="button button-secondary" type="button" onClick={() => onOpenEvent(item.eventId)}>{item.title}</button>
+              : <a className="button button-secondary" href={serviceDutyLinkUrl(window.location.href, departmentId, item.eventId)}>{item.title}</a>}
             <small>{swap ? translate("overview.dutySwapDescription").replace("{person}", item.requesterName)
               + (item.sourceDate && item.sourceTitle && (item.sourceDate !== item.date || item.sourceTitle !== item.title)
                 ? ` · ${formatUserDate(item.sourceDate)} · ${item.sourceTitle}` : "")
