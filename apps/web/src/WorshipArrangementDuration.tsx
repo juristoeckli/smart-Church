@@ -1,5 +1,6 @@
 import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
 import { translate } from "./i18n";
+import { activeDefaultArrangementId } from "./worship-song-filters";
 
 export function formatArrangementDuration(seconds: number | null | undefined) {
   return seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : "";
@@ -14,19 +15,41 @@ export function parseArrangementDuration(value: string) {
   return seconds >= 1 && seconds <= 86_400 ? seconds : undefined;
 }
 
+function arrangementDuration(song: WorshipSong | undefined, arrangementId: string | undefined) {
+  if (!song?.active || !arrangementId) return undefined;
+  const seconds = song.arrangements.find(candidate => candidate.id === arrangementId && candidate.active)?.durationSeconds;
+  if (!seconds || !Number.isInteger(seconds) || seconds < 1 || seconds > 86_400) return undefined;
+  return { seconds, minutes: Math.ceil(seconds / 60) };
+}
+
+export function servicePlanArrangementPatch(item: ServicePlanItem, song: WorshipSong | undefined, arrangementId: string | undefined): Partial<ServicePlanItem> {
+  if (item.songRestricted) return {};
+  const duration = arrangementDuration(song, arrangementId);
+  return {
+    arrangementId,
+    ...(duration && duration.minutes !== item.durationMinutes ? { durationMinutes: duration.minutes } : {}),
+  };
+}
+
+export function servicePlanSongPatch(item: ServicePlanItem, song: WorshipSong | undefined): Partial<ServicePlanItem> {
+  if (item.songRestricted) return {};
+  return {
+    songId: song?.id,
+    title: song?.title ?? item.title,
+    ...servicePlanArrangementPatch(item, song, activeDefaultArrangementId(song)),
+  };
+}
+
 export function UseArrangementDuration({ item, songs, onUse }: {
   item: ServicePlanItem;
   songs: readonly WorshipSong[];
   onUse: (minutes: number) => void;
 }) {
-  if (!item.songId || !item.arrangementId) return null;
+  if (!item.songId || item.songRestricted) return null;
   const song = songs.find(candidate => candidate.id === item.songId);
-  const arrangement = song?.arrangements.find(candidate => candidate.id === item.arrangementId && candidate.active);
-  const seconds = arrangement?.durationSeconds;
-  if (!seconds || !song?.active) return null;
-  const minutes = Math.ceil(seconds / 60);
-  if (item.durationMinutes === minutes) return null;
-  return <button className="button button-secondary" type="button" onClick={() => onUse(minutes)}>
-    {translate("events.useArrangementDuration").replace("{duration}", formatArrangementDuration(seconds)).replace("{minutes}", String(minutes))}
+  const duration = arrangementDuration(song, item.arrangementId);
+  if (!duration || item.durationMinutes === duration.minutes) return null;
+  return <button className="button button-secondary" type="button" onClick={() => onUse(duration.minutes)}>
+    {translate("events.useArrangementDuration").replace("{duration}", formatArrangementDuration(duration.seconds)).replace("{minutes}", String(duration.minutes))}
   </button>;
 }
