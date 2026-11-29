@@ -1238,6 +1238,20 @@ async function churchToolsEventRoles(config: Settings, token: string, events: Js
   }));
 }
 
+async function applyChurchToolsEventCancellation(db: Pick<PoolClient, "query">, departmentId: string, eventId: string, cancelled: boolean | undefined) {
+  if (cancelled === undefined) return;
+  const reason = "Cancelled in ChurchTools";
+  await db.query(`WITH changed AS (
+    UPDATE service_events SET cancelled_at=CASE WHEN $3::boolean THEN now() ELSE NULL END,
+      cancellation_reason=CASE WHEN $3::boolean THEN $4::text ELSE NULL END, updated_at=now()
+     WHERE department_id=$1 AND id=$2 AND
+       (($3 AND cancelled_at IS NULL) OR (NOT $3 AND cancelled_at IS NOT NULL AND cancelled_by IS NULL AND cancellation_reason=$4))
+    RETURNING id
+  )
+  INSERT INTO service_event_lifecycle_audit(id,department_id,event_id,action,reason)
+    SELECT gen_random_uuid(),$1,id,CASE WHEN $3 THEN 'cancelled' ELSE 'restored' END,$4 FROM changed`,
+  [departmentId, eventId, cancelled, reason]);
+}
 function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>()) {
   return events.flatMap((row) => {
     const sourceId = idOf(row);
@@ -1256,6 +1270,7 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
     }))];
     return [{
       sourceId, title: firstText(row.name, row.title, row.subject) || "ChurchTools service",
+      cancelled: typeof row.isCanceled === "boolean" ? row.isCanceled : undefined,
       date: start.date, isAllDay: row.isAllDay === true || row.allDay === true || row.is_all_day === true, start: row.isAllDay === true || row.allDay === true || row.is_all_day === true ? "00:00" : start.time, end: row.isAllDay === true || row.allDay === true || row.is_all_day === true ? null : end?.date === start.date && end.time > start.time ? end.time : null,
       location: firstText(row.location?.name, row.location, row.place, row.calendarName, row.calendar?.name) || "ChurchTools",
       room: firstText(row.room?.name, row.room), description: firstText(row.description, row.note).slice(0, 2000),
@@ -1455,6 +1470,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               WHERE provenance.department_id=$1 AND provenance.instance_url=$2 AND provenance.source_event_id=$3
               FOR UPDATE OF local`, [departmentId, config.instance_url, event.sourceId]);
             if (migrated) {
+              await applyChurchToolsEventCancellation(db, departmentId, migrated.id, event.cancelled);
               // Reviewed migration events are editable locally. Only empty rosters and rosters
               // written by this sync are eligible for a staffing refresh.
               if (positions.length) {
@@ -1471,13 +1487,18 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             const data = [departmentId, event.title.slice(0, 160), event.date, event.isAllDay ?? false, event.start, event.end, event.location.slice(0, 160), event.description, event.room.slice(0, 160), JSON.stringify(positions), JSON.stringify(event.timePlan), event.sourceId];
             if (found.rowCount) {
               await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=$11::jsonb,time_plan=$12::jsonb,updated_at=now() WHERE id=$1 AND department_id=$2", [found.rows[0].id, departmentId, ...data.slice(1, 11)]);
+              await applyChurchToolsEventCancellation(db, departmentId, found.rows[0].id, event.cancelled);
             } else {
               const matching = await db.query<{ id: string }>("SELECT id FROM service_events WHERE department_id=$1 AND source_system IS NULL AND lower(title)=lower($2) AND event_date=$3 AND start_time=$4 ORDER BY created_at LIMIT 1 FOR UPDATE", [departmentId, event.title.slice(0, 160), event.date, event.start]);
+              if (matching.rowCount && event.cancelled === true) continue;
               if (matching.rowCount) await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=$11::jsonb,time_plan=$12::jsonb,source_system='churchtools',source_id=$13,updated_at=now() WHERE id=$1 AND department_id=$2", [matching.rows[0].id, departmentId, ...data.slice(1)]);
-              else await db.query("INSERT INTO service_events (id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,positions,time_plan,source_system,source_id) VALUES (gen_random_uuid(),$1,$2,'service',$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,'churchtools',$12)", data);
+              if (matching.rowCount) await applyChurchToolsEventCancellation(db, departmentId, matching.rows[0].id, event.cancelled);
+              else {
+                const { rows: [inserted] } = await db.query<{ id: string }>("INSERT INTO service_events (id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,positions,time_plan,source_system,source_id) VALUES (gen_random_uuid(),$1,$2,'service',$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,'churchtools',$12) RETURNING id", data);
+                await applyChurchToolsEventCancellation(db, departmentId, inserted.id, event.cancelled);
+              }
             }
           }
-          if (services.length) await db.query("DELETE FROM service_events WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])", [departmentId, services.map((event: any) => event.sourceId)]);
           await db.query("COMMIT");
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
@@ -1862,12 +1883,14 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=COALESCE($11::jsonb,positions),time_plan=COALESCE($12::jsonb,time_plan),updated_at=now() WHERE id=$1 AND department_id=$2", [linked.rows[0].id, ...values.slice(0, 11)]);
                 await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'event',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, linked.rows[0].id]);
                 if (linked.rows[0].source_system === null) await recordProvenance(linked.rows[0].id);
+                await applyChurchToolsEventCancellation(db, dept, linked.rows[0].id, typeof record.cancelled === "boolean" ? record.cancelled : undefined);
                 batchUpdated += 1;
               } else {
                 const inserted = await db.query<{ id: string }>("INSERT INTO service_events (id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,positions,time_plan) VALUES (gen_random_uuid(),$1,$2,'service',$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb) ON CONFLICT DO NOTHING RETURNING id", values.slice(0, 11));
                 if (inserted.rowCount) {
                   await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'event',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, inserted.rows[0].id]);
                   await recordProvenance(inserted.rows[0].id);
+                  await applyChurchToolsEventCancellation(db, dept, inserted.rows[0].id, typeof record.cancelled === "boolean" ? record.cancelled : undefined);
                   batchCreated += 1;
                 } else batchSkipped += 1;
               }
