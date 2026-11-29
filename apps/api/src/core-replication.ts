@@ -350,8 +350,8 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
 const dependentModuleRecords = [
   {
     moduleId: "file-storage",
-    tables: ["worship_arrangement_projection_files", "service_event_files"],
-    message: "This location has worship projection links or event attachments. A matching File Storage snapshot is required to preserve them.",
+    tables: ["worship_arrangement_projection_files", "service_event_files", "worship_catalog_files"],
+    message: "This location has worship files or event attachments. A matching File Storage snapshot is required to preserve them.",
   },
   {
     moduleId: "churchtools-sync",

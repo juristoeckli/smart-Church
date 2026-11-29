@@ -1,6 +1,7 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.worshipSongFiles": "Song files", "events.worshipArrangementFiles": "Arrangement files", "events.worshipFilesLoading": "Loading files…", "events.worshipFilesLoadFailed": "Could not load files.", "events.worshipFilesUpdateFailed": "Could not update the attachment.", "events.worshipFilesDownloadFailed": "This file could not be downloaded.", "events.worshipDownloadFile": "Download", "events.worshipDetachFile": "Detach", "events.worshipNoAttachedFiles": "No accessible files attached.", "events.worshipFindStoredFile": "Search File Storage", "events.worshipChooseStoredFile": "Choose a stored file", "events.worshipAttachStoredFile": "Attach file",
   "events.markForComparison": "Compare", "events.showMarkedStaffingEvents": "Show marked events ({count})", "events.showAllStaffingEvents": "Show all matching events", "events.clearStaffingComparison": "Clear selection", "events.noMarkedStaffingEvents": "No marked events match these filters.",
   "events.liveOnSchedule": "On schedule", "events.liveAheadOfSchedule": "{duration} ahead of schedule", "events.liveBehindSchedule": "{duration} behind schedule",
   "events.localNotice": "Local workspace · Services and events are saved for {location}", "events.unavailable": "Events unavailable · {error}", "events.tryAgain": "Try again",
@@ -29,6 +30,7 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.worshipSongFiles": "Lieddateien", "events.worshipArrangementFiles": "Arrangement-Dateien", "events.worshipFilesLoading": "Dateien werden geladen…", "events.worshipFilesLoadFailed": "Dateien konnten nicht geladen werden.", "events.worshipFilesUpdateFailed": "Der Anhang konnte nicht aktualisiert werden.", "events.worshipFilesDownloadFailed": "Diese Datei konnte nicht heruntergeladen werden.", "events.worshipDownloadFile": "Herunterladen", "events.worshipDetachFile": "Verknüpfung lösen", "events.worshipNoAttachedFiles": "Keine zugänglichen Dateien angehängt.", "events.worshipFindStoredFile": "Dateiablage durchsuchen", "events.worshipChooseStoredFile": "Gespeicherte Datei auswählen", "events.worshipAttachStoredFile": "Datei anhängen",
   "events.markForComparison": "Vergleichen", "events.showMarkedStaffingEvents": "Markierte Anlässe anzeigen ({count})", "events.showAllStaffingEvents": "Alle passenden Anlässe anzeigen", "events.clearStaffingComparison": "Auswahl aufheben", "events.noMarkedStaffingEvents": "Keine markierten Anlässe entsprechen diesen Filtern.",
   "events.liveOnSchedule": "Im Zeitplan", "events.liveAheadOfSchedule": "{duration} vor dem Zeitplan", "events.liveBehindSchedule": "{duration} hinter dem Zeitplan",
   "events.localNotice": "Lokaler Arbeitsbereich · Gottesdienste und Anlässe werden für {location} gespeichert", "events.unavailable": "Anlässe nicht verfügbar · {error}", "events.tryAgain": "Erneut versuchen",
@@ -57,6 +59,7 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.worshipSongFiles": "Fichiers du chant", "events.worshipArrangementFiles": "Fichiers de l’arrangement", "events.worshipFilesLoading": "Chargement des fichiers…", "events.worshipFilesLoadFailed": "Impossible de charger les fichiers.", "events.worshipFilesUpdateFailed": "Impossible de modifier la pièce jointe.", "events.worshipFilesDownloadFailed": "Impossible de télécharger ce fichier.", "events.worshipDownloadFile": "Télécharger", "events.worshipDetachFile": "Détacher", "events.worshipNoAttachedFiles": "Aucun fichier joint accessible.", "events.worshipFindStoredFile": "Rechercher dans le stockage", "events.worshipChooseStoredFile": "Choisir un fichier stocké", "events.worshipAttachStoredFile": "Joindre le fichier",
   "events.markForComparison": "Comparer", "events.showMarkedStaffingEvents": "Afficher les événements sélectionnés ({count})", "events.showAllStaffingEvents": "Afficher tous les événements correspondants", "events.clearStaffingComparison": "Effacer la sélection", "events.noMarkedStaffingEvents": "Aucun événement sélectionné ne correspond aux filtres.",
   "events.liveOnSchedule": "À l’heure", "events.liveAheadOfSchedule": "{duration} d’avance", "events.liveBehindSchedule": "{duration} de retard",
   "events.localNotice": "Espace local · les cultes et événements sont enregistrés pour {location}", "events.unavailable": "Événements indisponibles · {error}", "events.tryAgain": "Réessayer",
@@ -85,6 +88,7 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.worshipSongFiles": "File del brano", "events.worshipArrangementFiles": "File dell’arrangiamento", "events.worshipFilesLoading": "Caricamento dei file…", "events.worshipFilesLoadFailed": "Impossibile caricare i file.", "events.worshipFilesUpdateFailed": "Impossibile aggiornare l’allegato.", "events.worshipFilesDownloadFailed": "Impossibile scaricare il file.", "events.worshipDownloadFile": "Scarica", "events.worshipDetachFile": "Scollega", "events.worshipNoAttachedFiles": "Nessun file allegato accessibile.", "events.worshipFindStoredFile": "Cerca nell’archivio file", "events.worshipChooseStoredFile": "Scegli un file archiviato", "events.worshipAttachStoredFile": "Allega file",
   "events.markForComparison": "Confronta", "events.showMarkedStaffingEvents": "Mostra eventi selezionati ({count})", "events.showAllStaffingEvents": "Mostra tutti gli eventi corrispondenti", "events.clearStaffingComparison": "Cancella selezione", "events.noMarkedStaffingEvents": "Nessun evento selezionato corrisponde ai filtri.",
   "events.liveOnSchedule": "In orario", "events.liveAheadOfSchedule": "{duration} di anticipo", "events.liveBehindSchedule": "{duration} di ritardo",
   "events.localNotice": "Area di lavoro locale · celebrazioni ed eventi vengono salvati per {location}", "events.unavailable": "Eventi non disponibili · {error}", "events.tryAgain": "Riprova",

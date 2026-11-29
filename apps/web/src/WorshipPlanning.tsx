@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Music2, Plus, Search, Trash2, X } from "lucide-reac
 import type { Contact, ServiceEvent, ServicePlanItem, ServicePlanTemplate, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
+import { WorshipFiles } from "./WorshipFiles";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { effectiveServicePlanRoles, servicePlanContactNames } from "./service-plan-responsibility-ui";
 import { getActiveLanguage, translate } from "./i18n";
@@ -39,7 +40,10 @@ function editSongDraft(song: WorshipSong): SongDraft {
     arrangements: song.arrangements.filter(arrangement => arrangement.active) };
 }
 
-function SongArrangementDetails({ song, arrangements }: { song: WorshipSong; arrangements: readonly WorshipSongArrangement[] }) {
+function SongArrangementDetails({ song, arrangements, files }: {
+  song: WorshipSong; arrangements: readonly WorshipSongArrangement[];
+  files?: { departmentId: string; csrfToken: string; canManage: boolean };
+}) {
   const [selectedId, setSelectedId] = useState<string>();
   const selected = arrangements.find(arrangement => arrangement.id === selectedId) ?? arrangements[0];
   const bpm = selected?.bpm ?? song.bpm;
@@ -63,13 +67,14 @@ function SongArrangementDetails({ song, arrangements }: { song: WorshipSong; arr
       {selected?.chartUrl && <>{metadata && " · "}<a href={selected.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
       {selected?.audioUrl && <>{(metadata || selected.chartUrl) && " · "}<a href={selected.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
     </small>}
+    {files && selected?.active && <WorshipFiles key={selected.id} id={selected.id} target="arrangements" {...files} />}
   </>;
 }
 
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, today, onOpenUsageEvent, agenda }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; today: string; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, today, onOpenUsageEvent, agenda, worshipFilesEnabled }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; today: string; worshipFilesEnabled?: boolean; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
   const [tab, setTab] = useState<Tab>(canManage && initialTemplate ? "plans" : "songs");
   const [songs, setSongs] = useState<WorshipSong[]>([]);
   const [plans, setPlans] = useState<ServicePlanTemplate[]>([]);
@@ -424,7 +429,9 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
           </details> : <small>{translate("events.songUsageUnused")}</small>)}
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
-          <SongArrangementDetails song={song} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter)} />
+          {worshipFilesEnabled && song.active && <WorshipFiles id={song.id} target="songs" departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
+          <SongArrangementDetails song={song} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter)}
+            files={worshipFilesEnabled && song.active ? { departmentId, csrfToken, canManage } : undefined} />
           </div>{canManage && (song.active ? <button className="button button-secondary" type="button" onClick={() => setSongDraft(editSongDraft(song))}>{translate("events.editSong")}</button> : <button className="button button-secondary" type="button" disabled={busy} onClick={() => void restoreSong(song)}>{translate("events.restoreSong")}</button>)}</article>;
         })}{filteredSongs.length === 0 && <p className="community-empty">{translate("events.noSongs")}</p>}</div>}
       </div> : <div className="worship-content">
