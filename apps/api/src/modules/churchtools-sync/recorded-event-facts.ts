@@ -11,10 +11,14 @@ type Source = {
 type EventLink = { event_id: string; source_id: string };
 type FactDefinition = { label: string; kind: "number" | "select"; unit: string | null };
 type Fact = FactDefinition & { event_id: string; source_event_id: string; source_fact_id: string; value: string };
+type SummaryRow = FactDefinition & { id: string; period: string; option: string | null; total: string };
+type SummaryMetric = Omit<SummaryRow, "period" | "total"> & { values: Record<string, string> };
 
 const basePath = "/api/modules/sync/churchtools";
 const maxEvents = 1000;
 const maxFacts = 25000;
+const maxSummaryRows = 1000;
+const numericValueSql = "^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]{1,3})?$";
 const sourceEventId = (instanceReference: "$2" | "settings.instance_url") => `COALESCE(
     CASE WHEN provenance.instance_url=${instanceReference} THEN provenance.source_event_id END,
     CASE WHEN provenance.event_id IS NULL AND event.source_system='churchtools' THEN event.source_id END
@@ -118,6 +122,44 @@ export function registerChurchToolsRecordedEventFacts(routes: FastifyInstance, c
         ORDER BY lower(fact.label),fact.source_fact_id`, [departmentId, request.params.id],
     );
     return { facts: result.rows };
+  });
+
+  routes.get<{ Querystring: { period: string } }>(basePath + "/recorded-event-facts-summary", {
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["period"], properties: {
+      period: { type: "string", pattern: "^(?:19[1-9][0-9]|2[0-9]{3})-(?:0[1-9]|1[0-2])$" },
+    } } },
+  }, async (request, reply) => {
+    const departmentId = await scope(request, reply, false);
+    if (!departmentId) return reply;
+    const { period } = request.query;
+    const previous = String(Number(period.slice(0, 4)) - 1) + period.slice(4);
+    const { rows } = await pool!.query<SummaryRow>(
+      `WITH selected AS (
+         SELECT fact.source_fact_id AS id,fact.label,fact.kind,fact.unit,
+                CASE WHEN fact.kind='select' THEN fact.value END AS option,
+                CASE WHEN fact.kind='number' AND fact.value ~ $4 THEN fact.value::numeric END AS number_value,
+                event.event_date, event.id AS event_id, fact.imported_at, to_char(event.event_date,'YYYY-MM') AS period
+           ${storedFactsFrom} AND event.cancelled_at IS NULL
+            AND ((event.event_date >= $2::date AND event.event_date < $2::date + interval '1 month')
+              OR (event.event_date >= $3::date AND event.event_date < $3::date + interval '1 month'))
+       )
+       SELECT id,kind,unit,option,period,(array_agg(label ORDER BY imported_at DESC,event_date DESC,event_id))[1] AS label,
+              CASE WHEN kind='number' THEN sum(number_value)::text ELSE count(*)::text END AS total
+         FROM selected WHERE kind='select' OR number_value IS NOT NULL
+        GROUP BY id,kind,unit,option,period
+        ORDER BY period DESC,id,kind,unit,option LIMIT ${maxSummaryRows + 1}`,
+      [departmentId, period + "-01", previous + "-01", numericValueSql],
+    );
+    if (rows.length > maxSummaryRows) return reply.code(422).send({ error: "This comparison contains too many ChurchTools fact values. Use the CSV export for these dates." });
+    const metrics = new Map<string, SummaryMetric>();
+    for (const { period: date, total, ...row } of rows) {
+      const key = JSON.stringify([row.id, row.kind, row.unit, row.option]);
+      const existing = metrics.get(key);
+      if (existing) existing.values[date] = total;
+      else metrics.set(key, { ...row, values: { [date]: total } });
+    }
+    return { periods: [period, previous], metrics: [...metrics.values()].sort((a, b) =>
+      a.label.localeCompare(b.label) || (a.unit ?? "").localeCompare(b.unit ?? "") || (a.option ?? "").localeCompare(b.option ?? "")) };
   });
 
   routes.get<{ Querystring: { from: string; to: string; includeCancelled?: boolean } }>(basePath + "/recorded-event-facts-export", {

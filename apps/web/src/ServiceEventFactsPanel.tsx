@@ -6,6 +6,10 @@ const numberPattern = "-?(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,3})?";
 
 type SavedFacts = { facts: ServiceEventFacts; editable: boolean; importedEvent?: boolean };
 type ChurchToolsFact = { id: string; label: string; kind: "number" | "select"; unit?: string | null; value: string };
+type ImportedComparison = {
+  periods: string[];
+  metrics: Array<{ id: string; label: string; kind: "number" | "select"; unit: string | null; option: string | null; values: Record<string, string> }>;
+};
 type Draft = { visitors: string; firstTimeVisitors: string; amount: string; currency: string };
 
 function toDraft(facts: ServiceEventFacts): Draft {
@@ -131,6 +135,37 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable }: { d
     {error && <p role="alert">{error}</p>}
   </form>;
 }
+function ImportedEventFactsComparison({ departmentId, period }: { departmentId: string; period: string }) {
+  const [summary, setSummary] = useState<ImportedComparison | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setSummary(null);
+    setError("");
+    const params = new URLSearchParams({ period });
+    void fetch("/api/modules/sync/churchtools/recorded-event-facts-summary?" + params, {
+      headers: { "x-department-id": departmentId }, signal: controller.signal,
+    }).then(readJson<ImportedComparison>).then((value) => {
+      if (!Array.isArray(value.periods) || !Array.isArray(value.metrics)) throw new Error("The ChurchTools comparison is unavailable.");
+      if (!controller.signal.aborted) setSummary(value);
+    }).catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); });
+    return () => controller.abort();
+  }, [departmentId, period]);
+
+  if (error) return <p role="alert">{error}</p>;
+  if (!summary) return <p role="status">Loading the ChurchTools comparison…</p>;
+  if (!summary.metrics.length) return <p>No imported ChurchTools facts for these months.</p>;
+  return <table>
+    <caption>Imported ChurchTools facts compared with the same month last year</caption>
+    <thead><tr><th scope="col">Fact</th>{summary.periods.map((month) => <th key={month} scope="col">{month}</th>)}</tr></thead>
+    <tbody>{summary.metrics.map((metric) => <tr key={JSON.stringify([metric.id, metric.kind, metric.unit, metric.option])}>
+      <th scope="row">{metric.label}{metric.unit ? ` (${metric.unit})` : ""}{metric.option !== null ? ` · ${metric.option}` : ""}</th>
+      {summary.periods.map((month) => <td key={month}>{metric.values[month] ?? "—"}</td>)}
+    </tr>)}</tbody>
+  </table>;
+}
+
 export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, eventDate }: {
   departmentId: string; csrfToken: string; eventId: string; eventDate: string;
 }) {
@@ -270,6 +305,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
           })}
         </tr>)}</tbody>
       </table>}
+      {period && importedFacts !== null && <ImportedEventFactsComparison key={`${departmentId}:${period}`} departmentId={departmentId} period={period} />}
     </>}
     {open && <ExportEventFacts departmentId={departmentId} eventDate={eventDate} churchToolsAvailable={importedFacts !== null} />}
   </details>;
