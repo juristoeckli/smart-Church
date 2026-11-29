@@ -4,6 +4,7 @@ import { StaffingRoleCatalog, StaffingRolePicker, useServiceStaffingRoles, type 
 import { ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
 import { EventDutyRequestHistory } from "./EventDutyRequestHistory";
 import { EventDutyPreferences, type DutyPreferenceTarget } from "./EventDutyPreferences";
+import { EventStaffingSuggestions } from "./EventStaffingSuggestions";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, Link2, LockKeyhole, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
 import { scheduleServicePlan, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
@@ -461,6 +462,10 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
   const selectedPositions = isReplacement && targetPosition ? [targetPosition]
     : unfilled.filter(({ positionIndex }) => selectedIndices.includes(positionIndex)).map(({ position }) => position);
   const requiredForSelection = [...new Set(selectedPositions.flatMap((position) => position.qualificationIds ?? []))];
+  const suggestedPositions = isReplacement && targetPosition && directRoleIndex !== undefined
+    ? [{ index: directRoleIndex, name: targetPosition.name }]
+    : unfilled.filter(({ positionIndex }) => selectedIndices.includes(positionIndex))
+      .map(({ positionIndex, position }) => ({ index: positionIndex, name: position.name }));
   const groupFilter = staffingGroups.find((group) => group.id === staffingGroupId);
   const eligibleContacts = contacts.filter((person) => !person.archivedAt && (!isReplacement || person.id !== expectedContactId) && (!staffingGroupId || groupFilter?.memberIds.has(person.id))
     && hasQualifications(person.id, requiredForSelection, qualifications, event.eventDate));
@@ -499,6 +504,9 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
       {staffingGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
     </select></label>}
     {staffingGroupId && !eligibleContacts.length && <p role="status">No eligible volunteers match this group and the selected roles.</p>}
+    {canManage && suggestedPositions.length > 0 && <EventStaffingSuggestions departmentId={departmentId} eventId={event.id} positions={suggestedPositions}
+      groupId={staffingGroupId || undefined} contacts={eligibleContacts} selectedId={contactId}
+      disabled={busy || staleReplacement} onChoose={setContactId} t={translateEventText} />}
     <label>{isReplacement ? "Replacement volunteer" : "Volunteer"}<select autoFocus={directRoleIndex !== undefined} value={contactId} onChange={(change) => setContactId(change.target.value)}><option value="">Choose a volunteer</option>
       <ServiceVolunteerOptions contacts={eligibleContacts} positions={selectedPositions} roles={staffingRoles} groups={staffingGroups}
         unavailableContact={contactId && !candidate ? { id: contactId,

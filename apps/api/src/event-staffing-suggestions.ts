@@ -1,0 +1,243 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { Pool, PoolClient } from "pg";
+import type { ServicePosition } from "@smart-church/contracts";
+import { canonicalTimeZone } from "./calendar-time.js";
+import { isServerModuleEnabled } from "./modules/module-sdk.js";
+import { volunteerEventWindow } from "./volunteer-absence-time.js";
+
+type Dependencies = {
+  pool: Pool | null;
+  available: () => boolean;
+  resolveScope: (request: FastifyRequest, reply: FastifyReply) => Promise<string | null>;
+};
+type Event = {
+  date: string; allDay: boolean; start: string; end: string | null; zone: string; cancelled: boolean;
+  source: string | null; positions: Array<ServicePosition & { churchToolsAgendaGroup?: unknown }>; reasonedAbsencesEnabled: boolean;
+};
+type Workload = { twoMonthsAgo: number; previousMonth: number; currentMonth: number; nextMonth: number };
+type Signals = Workload & {
+  contactId: string; name: string; absent: boolean; declined: boolean; overlap: boolean; closestDays: number | null;
+  maxReached: boolean; outsideRequiredTime: boolean; outsidePreferredTime: boolean; partnerTogether: boolean; partnerApart: boolean;
+  matchedGroups: number;
+};
+type Reason = { code: "absence" | "declined" | "monthly-limit" | "time-restricted" | "time-preferred"
+  | "partner-together" | "partner-apart" | "duty-within-week" | "duty-within-two-weeks" | "overlapping-duty" | "candidate-group" | "workload";
+  points: number; value?: number };
+const uuid = { type: "string", format: "uuid" } as const;
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const topCandidates = 50;
+
+export function rankStaffingCandidate(signals: Signals) {
+  const { twoMonthsAgo, previousMonth, currentMonth, nextMonth } = signals;
+  const workload = { twoMonthsAgo, previousMonth, currentMonth, nextMonth };
+  const weightedWorkload = twoMonthsAgo + 2 * previousMonth + 3 * currentMonth + 2 * nextMonth;
+  const reasons: Reason[] = [];
+  if (signals.absent) reasons.push({ code: "absence", points: -1000 });
+  if (signals.declined) reasons.push({ code: "declined", points: -500 });
+  if (signals.overlap) reasons.push({ code: "overlapping-duty", points: -200 });
+  if (signals.maxReached) reasons.push({ code: "monthly-limit", points: -100 });
+  if (signals.outsideRequiredTime) reasons.push({ code: "time-restricted", points: -100 });
+  else if (signals.outsidePreferredTime) reasons.push({ code: "time-preferred", points: -20 });
+  if (signals.partnerApart) reasons.push({ code: "partner-apart", points: -100 });
+  else if (signals.partnerTogether) reasons.push({ code: "partner-together", points: 10 });
+  if (signals.closestDays !== null && signals.closestDays <= 7) reasons.push({ code: "duty-within-week", points: -50, value: signals.closestDays });
+  else if (signals.closestDays !== null && signals.closestDays <= 14) reasons.push({ code: "duty-within-two-weeks", points: -10, value: signals.closestDays });
+  if (signals.matchedGroups) reasons.push({ code: "candidate-group", points: 25, value: signals.matchedGroups });
+  if (weightedWorkload) reasons.push({ code: "workload", points: -weightedWorkload });
+  return { contactId: signals.contactId, score: reasons.reduce((total, reason) => total + reason.points, 0), reasons, workload };
+}
+
+async function staffingSignals(client: PoolClient, departmentId: string, eventId: string, event: Event, indices: number[], groupId: string | undefined) {
+  const roleCounts = new Map<string, number>();
+  const requiredQualifications = new Set<string>();
+  const replacedVolunteers = new Set<string>();
+  for (const index of indices) {
+    const position = event.positions[index];
+    if (position.contactId && uuidPattern.test(position.contactId)) replacedVolunteers.add(position.contactId.toLowerCase());
+    const roleId = position.staffingRoleId?.toLowerCase();
+    if (roleId && uuidPattern.test(roleId)) roleCounts.set(roleId, (roleCounts.get(roleId) ?? 0) + 1);
+    for (const id of position.qualificationIds ?? []) requiredQualifications.add(id.toLowerCase());
+  }
+  const zone = canonicalTimeZone(event.zone);
+  const window = zone ? volunteerEventWindow(event.date, event.allDay, event.start, event.end, zone) : undefined;
+  const hasReasonedAbsences = event.reasonedAbsencesEnabled && isServerModuleEnabled("event-absences");
+  const reasonedAbsences = hasReasonedAbsences ? `
+    OR EXISTS (SELECT 1 FROM event_person_absences personal
+      WHERE personal.department_id=$1 AND personal.contact_id=person.id AND personal.status='active'
+        AND bounds.event_date BETWEEN personal.starts_on AND personal.ends_on)` : "";
+  const { rows } = await client.query<Signals>(`
+    WITH bounds AS (
+      SELECT $3::date AS event_date,date_trunc('month',$3::date)::date AS month_start,
+             $9::boolean AS all_day,$10::time AS event_start,$11::time AS event_end
+    ), roles AS (
+      SELECT selection.role_id,selection.amount FROM jsonb_to_recordset($5::jsonb) selection(role_id uuid,amount int)
+      JOIN service_staffing_roles role ON role.department_id=$1 AND role.id=selection.role_id
+    ), candidates AS MATERIALIZED (
+      SELECT person.id,btrim(concat_ws(' ',person.first_name,person.last_name)) AS name
+       FROM contacts person
+       WHERE person.department_id=$1 AND person.archived_at IS NULL AND person.id<>ALL($13::uuid[])
+        AND ($6::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM group_members member JOIN church_groups group_record ON group_record.id=member.group_id
+           WHERE group_record.department_id=$1 AND group_record.id=$6 AND group_record.status='active'
+             AND member.contact_id=person.id AND member.status='active'
+        ))
+        AND (cardinality($4::uuid[])=0 OR (person.status='member' AND NOT EXISTS (
+          SELECT 1 FROM unnest($4::uuid[]) need(id)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM service_volunteer_qualifications qualification
+            JOIN contact_service_qualifications credential ON credential.department_id=qualification.department_id
+             AND credential.qualification_id=qualification.id AND credential.contact_id=person.id
+            WHERE qualification.department_id=$1 AND qualification.id=need.id AND qualification.active
+              AND (NOT qualification.requires_verification OR credential.verified_at IS NOT NULL)
+              AND (credential.expires_on IS NULL OR credential.expires_on>=$3::date)
+          )
+        )))
+    ), duties AS MATERIALIZED (
+      SELECT other.id AS event_id,other.event_date,other.is_all_day,other.start_time,other.end_time,
+             LOWER(slot.item->>'contactId') AS person_id,LOWER(slot.item->>'staffingRoleId') AS role_id
+        FROM bounds JOIN service_events other ON other.department_id=$1
+         AND other.event_date>=bounds.month_start-INTERVAL '2 months' AND other.event_date<bounds.month_start+INTERVAL '2 months'
+        CROSS JOIN LATERAL jsonb_array_elements(other.positions) WITH ORDINALITY slot(item,ordinal)
+        LEFT JOIN event_position_responses response ON response.event_id=other.id AND response.position_index=slot.ordinal-1
+         AND response.contact_id::text=LOWER(slot.item->>'contactId')
+       WHERE other.cancelled_at IS NULL AND NULLIF(slot.item->>'contactId','') IS NOT NULL
+         AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending')<>'declined'
+         AND NOT (other.id=$2 AND (slot.ordinal-1)=ANY($12::int[]))
+    ), workloads AS (
+      SELECT duty.person_id,
+        COUNT(*) FILTER(WHERE duty.event_date<bounds.month_start-INTERVAL '1 month')::int AS earlier,
+        COUNT(*) FILTER(WHERE duty.event_date>=bounds.month_start-INTERVAL '1 month' AND duty.event_date<bounds.month_start)::int AS previous,
+        COUNT(*) FILTER(WHERE duty.event_date>=bounds.month_start AND duty.event_date<bounds.month_start+INTERVAL '1 month')::int AS current,
+        COUNT(*) FILTER(WHERE duty.event_date>=bounds.month_start+INTERVAL '1 month')::int AS later,
+        MIN(abs(duty.event_date-bounds.event_date)) FILTER(WHERE duty.event_id<>$2) AS closest,
+        bool_or(duty.event_id<>$2 AND duty.event_date=bounds.event_date AND CASE
+          WHEN duty.is_all_day OR bounds.all_day THEN true
+          WHEN duty.end_time IS NULL AND bounds.event_end IS NULL THEN duty.start_time=bounds.event_start
+          WHEN duty.end_time IS NULL THEN duty.start_time>=bounds.event_start AND duty.start_time<bounds.event_end
+          WHEN bounds.event_end IS NULL THEN bounds.event_start>=duty.start_time AND bounds.event_start<duty.end_time
+          ELSE duty.start_time<bounds.event_end AND bounds.event_start<duty.end_time END) AS overlaps
+      FROM duties duty CROSS JOIN bounds GROUP BY duty.person_id
+    ), role_counts AS (
+      SELECT duty.person_id,duty.role_id,COUNT(*)::int AS total FROM duties duty CROSS JOIN bounds
+       WHERE duty.event_date>=bounds.month_start AND duty.event_date<bounds.month_start+INTERVAL '1 month'
+         AND duty.role_id IN (SELECT role_id::text FROM roles)
+       GROUP BY duty.person_id,duty.role_id
+    ), relevant_preferences AS (
+      SELECT preference.*,roles.amount FROM service_duty_preferences preference
+        JOIN roles ON roles.role_id=preference.staffing_role_id
+        JOIN candidates ON candidates.id=preference.contact_id
+       WHERE preference.department_id=$1
+    ), paired_today AS (
+      SELECT DISTINCT candidate.contact_id FROM (
+        SELECT DISTINCT contact_id FROM relevant_preferences WHERE spouse_preference<>'either'
+      ) candidate
+      JOIN department_memberships home ON home.department_id=$1 AND home.contact_id=candidate.contact_id
+      JOIN user_relationships spouse ON spouse.relationship='spouse' AND (spouse.user_id=home.user_id OR spouse.related_user_id=home.user_id)
+      JOIN department_memberships partner ON partner.department_id=$1
+        AND partner.user_id=CASE WHEN spouse.user_id=home.user_id THEN spouse.related_user_id ELSE spouse.user_id END
+      JOIN contacts partner_contact ON partner_contact.department_id=$1 AND partner_contact.id=partner.contact_id AND partner_contact.archived_at IS NULL
+      JOIN duties duty ON duty.person_id=partner.contact_id::text AND duty.event_date=$3::date
+    ), preference_flags AS (
+      SELECT preference.contact_id,
+             bool_or(COALESCE(counts.total,0)+preference.amount>preference.maximum_per_month) AS max_reached,
+             bool_or(NOT bounds.all_day AND ((preference.time_preference='mornings_only' AND bounds.event_start>=TIME '12:00')
+               OR (preference.time_preference='evenings_only' AND bounds.event_start<TIME '17:00'))) AS outside_required_time,
+             bool_or(NOT bounds.all_day AND ((preference.time_preference='prefer_mornings' AND bounds.event_start>=TIME '12:00')
+               OR (preference.time_preference='prefer_evenings' AND bounds.event_start<TIME '17:00'))) AS outside_preferred_time,
+             bool_or(paired_today.contact_id IS NOT NULL AND preference.spouse_preference='together') AS partner_together,
+             bool_or(paired_today.contact_id IS NOT NULL AND preference.spouse_preference='apart') AS partner_apart
+        FROM relevant_preferences preference CROSS JOIN bounds
+        LEFT JOIN role_counts counts ON counts.person_id=preference.contact_id::text AND counts.role_id=preference.staffing_role_id::text
+        LEFT JOIN paired_today ON paired_today.contact_id=preference.contact_id
+       GROUP BY preference.contact_id
+    ), candidate_groups AS (
+      SELECT member.contact_id,COUNT(DISTINCT link.staffing_role_id)::int AS matched
+        FROM roles JOIN service_staffing_role_candidate_groups link ON link.department_id=$1 AND link.staffing_role_id=roles.role_id
+        JOIN church_groups group_record ON group_record.id=link.group_id AND group_record.department_id=$1 AND group_record.status='active'
+        JOIN group_members member ON member.group_id=link.group_id AND member.status='active'
+        JOIN candidates ON candidates.id=member.contact_id
+       GROUP BY member.contact_id
+    ), declines AS (
+      SELECT contact_id FROM event_staffing_request_history WHERE department_id=$1 AND event_id=$2 AND status='declined'
+      UNION SELECT contact_id FROM event_position_responses WHERE event_id=$2 AND status='declined'
+    )
+    SELECT person.id AS "contactId",person.name,
+           COALESCE(load.earlier,0) AS "twoMonthsAgo",COALESCE(load.previous,0) AS "previousMonth",
+           COALESCE(load.current,0) AS "currentMonth",COALESCE(load.later,0) AS "nextMonth",
+           load.closest AS "closestDays",COALESCE(load.overlaps,false) AS overlap,
+           EXISTS (SELECT 1 FROM declines WHERE contact_id=person.id) AS declined,
+           (EXISTS (
+             SELECT 1 FROM event_volunteer_absences absence
+              WHERE absence.department_id=$1 AND absence.contact_id=person.id
+                AND bounds.event_date BETWEEN absence.starts_on AND absence.ends_on
+                AND (absence.starts_at IS NULL OR ($7::timestamptz IS NOT NULL AND absence.ends_at>$7
+                  AND (CASE WHEN $8::timestamptz IS NULL THEN absence.starts_at<=$7 ELSE absence.starts_at<$8 END)))
+           ) ${reasonedAbsences}) AS absent,
+           COALESCE(preference.max_reached,false) AS "maxReached",
+           COALESCE(preference.outside_required_time,false) AS "outsideRequiredTime",
+           COALESCE(preference.outside_preferred_time,false) AS "outsidePreferredTime",
+           COALESCE(preference.partner_together,false) AS "partnerTogether",COALESCE(preference.partner_apart,false) AS "partnerApart",
+           COALESCE(groups.matched,0) AS "matchedGroups"
+      FROM candidates person CROSS JOIN bounds
+      LEFT JOIN workloads load ON load.person_id=person.id::text
+      LEFT JOIN preference_flags preference ON preference.contact_id=person.id
+      LEFT JOIN candidate_groups groups ON groups.contact_id=person.id`, [
+    departmentId, eventId, event.date, [...requiredQualifications],
+    JSON.stringify([...roleCounts].map(([role_id, amount]) => ({ role_id, amount }))), groupId ?? null,
+    window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, event.allDay, event.start, event.end, indices, [...replacedVolunteers],
+  ]);
+  return rows;
+}
+
+export function registerStaffingSuggestions(app: FastifyInstance, deps: Dependencies) {
+  const { pool } = deps;
+  app.get<{ Params: { id: string }; Querystring: { positions: string; groupId?: string } }>("/api/events/:id/staffing-suggestions", {
+    schema: { params: { type: "object", required: ["id"], properties: { id: uuid } },
+      querystring: { type: "object", additionalProperties: false, required: ["positions"], properties: {
+        positions: { type: "string", maxLength: 159, pattern: "^(?:0|[1-9][0-9]{0,2})(?:,(?:0|[1-9][0-9]{0,2})){0,39}$" }, groupId: uuid,
+      } } },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    if (!pool || !deps.available()) return reply.code(503).send({ error: "Staffing suggestions are unavailable." });
+    const departmentId = await deps.resolveScope(request, reply);
+    if (!departmentId) return reply;
+    if (request.activeDepartmentRole !== "site_admin" && !(request.activeDepartmentPermissions ?? []).includes("events_manage")) {
+      return reply.code(403).send({ error: "Event management access is required to suggest staffing." });
+    }
+    const eventId = request.params.id.toLowerCase();
+    const indices = request.query.positions.split(",").map(Number);
+    if (new Set(indices).size !== indices.length) return reply.code(400).send({ error: "Choose each staffing role only once." });
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const { rows: [event] } = await client.query<Event>(`
+        SELECT event.event_date::text AS date,event.is_all_day AS "allDay",to_char(event.start_time,'HH24:MI:SS') AS start,
+               to_char(event.end_time,'HH24:MI:SS') AS end,site.time_zone AS zone,event.positions,event.source_system AS source,
+               event.cancelled_at IS NOT NULL AS cancelled,
+               'event-absences'=ANY(site.enabled_modules) AND to_regclass('public.event_person_absences') IS NOT NULL AS "reasonedAbsencesEnabled"
+          FROM service_events event JOIN departments site ON site.id=event.department_id
+         WHERE event.department_id=$1 AND event.id=$2`, [departmentId, eventId]);
+      if (!event || event.cancelled || event.source) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "This event is unavailable for staffing suggestions." });
+      }
+      if (indices.some(index => {
+        const role = event.positions?.[index];
+        return !role?.name?.trim() || role.churchToolsManaged || role.churchToolsAgendaGroup || role.sourceAssigneeName || role.sourcePastorName
+          || Boolean(role.contactId && role.sourceResponseStatus);
+      })) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "One or more staffing roles changed. Refresh the event and choose again." });
+      }
+      const candidates = await staffingSignals(client, departmentId, eventId, event, indices, request.query.groupId);
+      await client.query("COMMIT");
+      const ranked = candidates.map(person => ({ name: person.name, ...rankStaffingCandidate(person) }))
+        .sort((first, second) => second.score - first.score || first.name.localeCompare(second.name) || first.contactId.localeCompare(second.contactId));
+      return { positions: indices.map(index => ({ index, name: event.positions[index].name })), total: ranked.length,
+        candidates: ranked.slice(0, topCandidates).map(({ name: _name, ...person }) => person) };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+  });
+}
