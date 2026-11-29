@@ -180,6 +180,7 @@ export interface ServiceEvent {
   canManageAttachments?: boolean;
   canViewAttachments?: boolean;
   responsibleContactId?: string | null;
+  responsibleContactIds?: string[];
   id: string;
   title: string;
   kind: ServiceEventKind;

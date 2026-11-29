@@ -697,16 +697,20 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     roleCategoryMatches(position) && (!showUnfilledRoles || (!position.contactId && !position.assigneeName))
     && (!showMyDuties || Boolean(position.canRespond))
     && (!showMyRequests || (position.responseStatus ?? "pending") === "pending");
+  const responsibleIdsForEvent = (event: ServiceEvent) =>
+    event.responsibleContactIds ?? (event.responsibleContactId ? [event.responsibleContactId] : []);
   const responsibleContacts = useMemo(() => {
-    const responsibleIds = new Set(events.flatMap((event) => event.responsibleContactId ? [event.responsibleContactId] : []));
-    return contacts.filter((contact) => responsibleIds.has(contact.id));
+    const responsibleIds = new Set(events.flatMap(responsibleIdsForEvent));
+    return contacts.filter((contact) => responsibleIds.has(contact.id) && !contact.archivedAt);
   }, [contacts, events]);
   const responsibleName = (event: ServiceEvent) => {
-    const contact = responsibleContacts.find((person) => person.id === event.responsibleContactId);
-    return contact ? `${contact.firstName} ${contact.lastName}` : "";
+    return responsibleIdsForEvent(event).flatMap((id) => {
+      const contact = responsibleContacts.find((person) => person.id === id);
+      return contact ? [`${contact.firstName} ${contact.lastName}`] : [];
+    }).join(", ");
   };
   const responsibleMatches = (event: ServiceEvent) => !canManage || !responsibleFilter
-    || (responsibleFilter === "unassigned" ? !event.responsibleContactId : event.responsibleContactId === responsibleFilter);
+    || (responsibleFilter === "unassigned" ? responsibleIdsForEvent(event).length === 0 : responsibleIdsForEvent(event).includes(responsibleFilter));
   useEffect(() => setResponsibleFilter(""), [departmentId]);
   const matchingResponsibleEvents = filteredEvents.filter(responsibleMatches);
   const dutyRosterEvents = roleCategoryFilter || showUnfilledRoles || showMyDuties

@@ -13,10 +13,20 @@ const snapshotTableNames = [
 type SnapshotTable = typeof snapshotTableNames[number];
 type CoreSnapshot = { version: number; sourceDepartmentId: string; department: { name: string; time_zone: string }; tables: Partial<Record<SnapshotTable, Array<Record<string, unknown>>>> };
 
+function activeSnapshotContacts(rows: ReadonlyArray<Record<string, unknown>> | undefined, departmentId: string) {
+  return new Set((rows ?? []).flatMap(row =>
+    row?.department_id === departmentId && row.archived_at == null && typeof row.id === "string" ? [row.id] : []));
+}
+
+function normalizeResponsibleContacts(value: unknown, activeContacts: ReadonlySet<string>) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.flatMap(id => typeof id === "string" && activeContacts.has(id) ? [id] : []))];
+}
+
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 43 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 44 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -39,7 +49,9 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   tables.event_volunteer_absences = (tables.event_volunteer_absences ?? []).map((row) => ({ ...row, starts_at: row.starts_at ?? null, ends_at: row.ends_at ?? null }));
   tables.contacts = (tables.contacts ?? []).map((row) => ({ ...row, postal_address: row.postal_address ?? {}, archived_at: row.archived_at ?? null }));
   if (snapshot.version >= 43 && snapshot.tables.service_events.some(row => !row || typeof row.agenda_locked !== "boolean")) return null;
-  tables.service_events = (tables.service_events ?? []).map((row) => ({ ...row, agenda_locked: snapshot.version >= 43 ? row.agenda_locked : false, responsible_contact_id: row.responsible_contact_id ?? null, recorded_facts: row.recorded_facts ?? null, registration_form_revision: row.registration_form_revision ?? null, registration_questions: row.registration_questions ?? [], live_run_sheet: row.live_run_sheet ?? null, shared_agenda_source_id: row.shared_agenda_source_id ?? null, shared_agenda_hidden_item_ids: row.shared_agenda_hidden_item_ids ?? [] }));
+  if (snapshot.version >= 44 && snapshot.tables.service_events.some(row => !Array.isArray(row.churchtools_responsible_contact_ids))) return null;
+  const activeContactIds = activeSnapshotContacts(tables.contacts, snapshot.sourceDepartmentId);
+  tables.service_events = (tables.service_events ?? []).map((row) => ({ ...row, churchtools_responsible_contact_ids: normalizeResponsibleContacts(snapshot.version >= 44 && row.department_id === snapshot.sourceDepartmentId ? row.churchtools_responsible_contact_ids : undefined, activeContactIds), agenda_locked: snapshot.version >= 43 ? row.agenda_locked : false, responsible_contact_id: row.responsible_contact_id ?? null, recorded_facts: row.recorded_facts ?? null, registration_form_revision: row.registration_form_revision ?? null, registration_questions: row.registration_questions ?? [], live_run_sheet: row.live_run_sheet ?? null, shared_agenda_source_id: row.shared_agenda_source_id ?? null, shared_agenda_hidden_item_ids: row.shared_agenda_hidden_item_ids ?? [] }));
   const eventsById = new Map(tables.service_events.map((row) => [row.id, row]));
   function legacyItemId(sourceId: unknown, index: number) {
     const hex = createHash("sha256").update("shared-agenda-item:" + String(sourceId) + ":" + index).digest("hex");
@@ -228,9 +240,13 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
       else if (table === "department_memberships" || table === "user_phone_numbers") rows = rows.filter((row) => replicatedUserIds.has(String(row.user_id)));
       else if (table === "user_relationships") rows = rows.filter((row) => replicatedUserIds.has(String(row.user_id)) && replicatedUserIds.has(String(row.related_user_id)));
     }
+    if (table === "service_events") {
+      const activeContacts = activeSnapshotContacts(tables.contacts, departmentId);
+      rows = rows.map(row => ({ ...row, churchtools_responsible_contact_ids: normalizeResponsibleContacts(row.churchtools_responsible_contact_ids, activeContacts) }));
+    }
     tables[table] = rows;
   }
-  return { version: 43, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 44, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -307,7 +323,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "34",
+    schemaVersion: "35",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -492,6 +508,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       const snapshot = normalizeSnapshot(input);
       if (!snapshot) return { ready: false, blockers: ["No verified core-site snapshot is available."] };
       const userIdMap = context?.userIdMap ?? new Map<string, string>();
+      let activeContacts: ReadonlySet<string> = new Set<string>();
       for (const table of snapshotTableNames) {
         const expectedRows = snapshot.tables[table] ?? [];
         let actualRows = (await client.query(exportQueries[table], [departmentId])).rows as Array<Record<string, unknown>>;
@@ -501,6 +518,8 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           else if (table === "department_memberships" || table === "user_phone_numbers") actualRows = actualRows.filter((row) => replicatedUserIds.has(String(row.user_id)));
           else if (table === "user_relationships") actualRows = actualRows.filter((row) => replicatedUserIds.has(String(row.user_id)) && replicatedUserIds.has(String(row.related_user_id)));
         }
+        if (table === "contacts") activeContacts = activeSnapshotContacts(actualRows, departmentId);
+        if (table === "service_events") actualRows = actualRows.map(row => ({ ...row, churchtools_responsible_contact_ids: normalizeResponsibleContacts(row.churchtools_responsible_contact_ids, activeContacts) }));
         if (actualRows.length !== expectedRows.length) return { ready: false, blockers: [`${table} has ${actualRows.length} rows; expected ${expectedRows.length}.`] };
         if (table === "app_users") {
           for (const source of expectedRows) {

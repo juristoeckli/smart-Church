@@ -10,6 +10,7 @@ import { applyArrangementMedia, ArrangementMediaReviewError, buildArrangementMed
 import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGroupCatalog, churchToolsAgendaGroupGrants,
   saveChurchToolsAgendaGroupNotes, verifiedAgendaGroupContacts, type AgendaGroupGrant, type StoredAgendaGroupNote } from "./agenda-group-notes.js";
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
+import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
 import { importChurchToolsMemberships, readChurchToolsGroupMemberships, readChurchToolsGroupRoles, type ChurchToolsGroupMembership } from "./group-membership.js";
 import { readChurchToolsMembershipFieldDefinitions, type ChurchToolsMembershipCustomValue } from "./group-membership-custom-fields.js";
 import { ChurchToolsFinanceRangeError, compareChurchToolsFinanceCodes, financeDay, readChurchToolsFinanceCodes, readChurchToolsFinanceJournal, readChurchToolsFinancePeriods } from "./finance-preview.js";
@@ -1195,18 +1196,19 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
     // The event index can contain just part of the roster even when eventServices is present.
     const id = idOf(row);
     if (!id) return row;
-    return { ...row, eventServices: await readChurchToolsEventStaffing(config, token, id) };
+    const { data, assignments } = await readChurchToolsEventDetails(config, token, id);
+    return { ...row, eventServices: assignments, sourceResponsiblePersonIds: churchToolsEventResponsibleIds(data) };
   });
 }
 
-async function readChurchToolsEventStaffing(config: Settings, token: string, id: string): Promise<JsonObject[]> {
+async function readChurchToolsEventDetails(config: Settings, token: string, id: string) {
   const { data } = await get(config.instance_url, token, `events/${encodeURIComponent(id)}`);
   const assignments = data?.eventServices ?? data?.event_services ?? data?.services;
   if (!data || idOf(data) !== id || !Array.isArray(assignments)
     || assignments.some(item => !item || typeof item !== "object" || Array.isArray(item))) {
     throw new Error("ChurchTools did not return event staffing. Check the integration account's event access.");
   }
-  return objectRows(assignments);
+  return { data, assignments: objectRows(assignments) };
 }
 
 type ChurchToolsEventRole = { name: string; category?: string };
@@ -1329,6 +1331,7 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
       location: firstText(row.location?.name, row.location, row.place, row.calendarName, row.calendar?.name) || "ChurchTools",
       room: firstText(row.room?.name, row.room), description: firstText(row.description, row.note).slice(0, 2000),
       positions: mapChurchToolsEventPositions(assignments, serviceRoles),
+      sourceResponsiblePersonIds: normalizeChurchToolsResponsibleIds(row.sourceResponsiblePersonIds),
       hasEmbeddedAgenda: Array.isArray(row.agenda?.items) || Array.isArray(row.agendaItems),
       timePlan: agenda.flatMap((item) => {
         const song = item.song && typeof item.song === "object" ? item.song as JsonObject : {};
@@ -1517,6 +1520,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               FOR UPDATE OF local`, [departmentId, config.instance_url, event.sourceId]);
             if (migrated) {
               await applyChurchToolsEventCancellation(db, departmentId, migrated.id, event.cancelled);
+              await saveChurchToolsEventResponsibles(db, departmentId, migrated.id, config.instance_url, event.sourceResponsiblePersonIds, personMap);
               // Reviewed migration events are editable locally. Only empty rosters and rosters
               // written by this sync are eligible for a staffing refresh.
               const grants = protectedAgenda.grants.get(event.sourceId);
@@ -1551,14 +1555,18 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             if (found.rowCount) {
               await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=$11::jsonb,time_plan=COALESCE($12::jsonb,time_plan),updated_at=now() WHERE id=$1 AND department_id=$2", [found.rows[0].id, departmentId, ...data.slice(1, 11)]);
               await applyChurchToolsEventCancellation(db, departmentId, found.rows[0].id, event.cancelled);
+              await saveChurchToolsEventResponsibles(db, departmentId, found.rows[0].id, config.instance_url, event.sourceResponsiblePersonIds, personMap);
             } else {
               const matching = await db.query<{ id: string }>("SELECT id FROM service_events WHERE department_id=$1 AND source_system IS NULL AND lower(title)=lower($2) AND event_date=$3 AND start_time=$4 ORDER BY created_at LIMIT 1 FOR UPDATE", [departmentId, event.title.slice(0, 160), event.date, event.start]);
               if (matching.rowCount && event.cancelled === true) continue;
               if (matching.rowCount) await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=$11::jsonb,time_plan=COALESCE($12::jsonb,time_plan),source_system='churchtools',source_id=$13,updated_at=now() WHERE id=$1 AND department_id=$2", [matching.rows[0].id, departmentId, ...data.slice(1)]);
-              if (matching.rowCount) await applyChurchToolsEventCancellation(db, departmentId, matching.rows[0].id, event.cancelled);
-              else {
+              if (matching.rowCount) {
+                await applyChurchToolsEventCancellation(db, departmentId, matching.rows[0].id, event.cancelled);
+                await saveChurchToolsEventResponsibles(db, departmentId, matching.rows[0].id, config.instance_url, event.sourceResponsiblePersonIds, personMap);
+              } else {
                 const { rows: [inserted] } = await db.query<{ id: string }>("INSERT INTO service_events (id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,positions,time_plan,source_system,source_id) VALUES (gen_random_uuid(),$1,$2,'service',$3,$4,$5,$6,$7,$8,$9,$10::jsonb,COALESCE($11::jsonb,'[]'::jsonb),'churchtools',$12) RETURNING id", data);
                 await applyChurchToolsEventCancellation(db, departmentId, inserted.id, event.cancelled);
+                await saveChurchToolsEventResponsibles(db, departmentId, inserted.id, config.instance_url, event.sourceResponsiblePersonIds, personMap);
               }
             }
           }
@@ -1868,8 +1876,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 const configured = await db.query("SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 FOR SHARE", [dept, instanceUrl]);
                 if (!configured.rowCount) throw new Error("ChurchTools connection changed after preview.");
               }
-              let linked = await db.query<{ id: string; source_system: string | null }>("SELECT link.local_record_id::text AS id,local.source_system FROM churchtools_migration_links link JOIN contacts local ON local.id=link.local_record_id AND local.department_id=link.department_id WHERE link.department_id=$1 AND link.area='person' AND link.source_id=$2 FOR UPDATE OF local", [dept, sourceId]);
-              if (!linked.rowCount) linked = await db.query<{ id: string; source_system: string | null }>("SELECT id,source_system FROM contacts WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE", [dept, sourceId]);
+              let linked = await db.query<{ id: string; source_system: string | null; source_id: string | null }>("SELECT link.local_record_id::text AS id,local.source_system,local.source_id FROM churchtools_migration_links link JOIN contacts local ON local.id=link.local_record_id AND local.department_id=link.department_id WHERE link.department_id=$1 AND link.area='person' AND link.source_id=$2 FOR UPDATE OF local", [dept, sourceId]);
+              if (!linked.rowCount) linked = await db.query<{ id: string; source_system: string | null; source_id: string | null }>("SELECT id,source_system,source_id FROM contacts WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE", [dept, sourceId]);
               if (linked.rowCount) {
                 const prior = await db.query<{ instance_url: string; source_person_id: string }>(
                   "SELECT instance_url,source_person_id FROM churchtools_migration_person_provenance WHERE contact_id=$1", [linked.rows[0].id]);
@@ -1891,7 +1899,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               if (linked.rowCount) {
                 await db.query("UPDATE contacts SET first_name=$3,last_name=$4,email=$5,phone=$6,status='member',churchtools_profile=$7::jsonb,updated_at=now() WHERE id=$1 AND department_id=$2", [linked.rows[0].id, dept, record.firstName || "ChurchTools", record.lastName || `Person ${sourceId}`, record.email, record.phone, JSON.stringify(record.sourceProfile ?? {})]);
                 await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'person',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, linked.rows[0].id]);
-                if (linked.rows[0].source_system === null) await recordPersonSource(linked.rows[0].id);
+                if (linked.rows[0].source_system === null || (linked.rows[0].source_system === "churchtools" && linked.rows[0].source_id === sourceId)) {
+                  await recordPersonSource(linked.rows[0].id);
+                }
                 batchUpdated += 1;
               } else {
                 const inserted = await db.query<{ id: string }>("INSERT INTO contacts (id,department_id,first_name,last_name,email,phone,status,churchtools_profile) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,'member',$6::jsonb) ON CONFLICT DO NOTHING RETURNING id", [dept, record.firstName || "ChurchTools", record.lastName || `Person ${sourceId}`, record.email, record.phone, JSON.stringify(record.sourceProfile ?? {})]);
@@ -1950,8 +1960,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 const configured = await db.query("SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 FOR SHARE", [dept, instanceUrl]);
                 if (!configured.rowCount) throw new Error("ChurchTools connection changed after preview.");
               }
-              let linked = await db.query<{ id: string; source_system: string | null }>("SELECT link.local_record_id::text AS id, local.source_system FROM churchtools_migration_links link JOIN service_events local ON local.id=link.local_record_id AND local.department_id=link.department_id WHERE link.department_id=$1 AND link.area='event' AND link.source_id=$2 FOR UPDATE OF local", [dept, sourceId]);
-              if (!linked.rowCount) linked = await db.query<{ id: string; source_system: string | null }>("SELECT id,source_system FROM service_events WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE", [dept, sourceId]);
+              let linked = await db.query<{ id: string; source_system: string | null; source_id: string | null }>("SELECT link.local_record_id::text AS id, local.source_system, local.source_id FROM churchtools_migration_links link JOIN service_events local ON local.id=link.local_record_id AND local.department_id=link.department_id WHERE link.department_id=$1 AND link.area='event' AND link.source_id=$2 FOR UPDATE OF local", [dept, sourceId]);
+              if (!linked.rowCount) linked = await db.query<{ id: string; source_system: string | null; source_id: string | null }>("SELECT id,source_system,source_id FROM service_events WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE", [dept, sourceId]);
               let verifiedEvent = !linked.rowCount;
               let sourceOwnsRoster = !linked.rowCount;
               let existingAgendaLocked = false;
@@ -2028,10 +2038,14 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                   WHERE churchtools_service_event_provenance.event_id=EXCLUDED.event_id`, [dept, instanceUrl, sourceId, eventId, appointmentId]);
                 if (!verified.rowCount) throw new Error("This ChurchTools event already has another verified local record.");
               }
+              const sourceResponsiblePersonIds = normalizeChurchToolsResponsibleIds(record.sourceResponsiblePersonIds);
               if (linked.rowCount) {
                 await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=COALESCE($11::jsonb,positions),time_plan=COALESCE($12::jsonb,time_plan),updated_at=now() WHERE id=$1 AND department_id=$2", [linked.rows[0].id, ...values.slice(0, 11)]);
                 await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'event',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, linked.rows[0].id]);
                 if (linked.rows[0].source_system === null) await recordProvenance(linked.rows[0].id);
+                if (instanceUrl && (linked.rows[0].source_system === null || (linked.rows[0].source_system === "churchtools" && linked.rows[0].source_id === sourceId))) {
+                  await saveChurchToolsEventResponsibles(db, dept, linked.rows[0].id, instanceUrl, sourceResponsiblePersonIds);
+                }
                 await saveGroupNotes(linked.rows[0].id);
                 await applyChurchToolsEventCancellation(db, dept, linked.rows[0].id, typeof record.cancelled === "boolean" ? record.cancelled : undefined);
                 batchUpdated += 1;
@@ -2040,6 +2054,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 if (inserted.rowCount) {
                   await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'event',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, inserted.rows[0].id]);
                   await recordProvenance(inserted.rows[0].id);
+                  if (instanceUrl) await saveChurchToolsEventResponsibles(db, dept, inserted.rows[0].id, instanceUrl, sourceResponsiblePersonIds);
                   await saveGroupNotes(inserted.rows[0].id);
                   await applyChurchToolsEventCancellation(db, dept, inserted.rows[0].id, typeof record.cancelled === "boolean" ? record.cancelled : undefined);
                   batchCreated += 1;
@@ -3481,7 +3496,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       let positions: ReturnType<typeof mapEvents>[number]["positions"];
       try {
         const token = decrypt(config.encrypted_login_token);
-        const eventServices = await readChurchToolsEventStaffing(config, token, event.source_id);
+        const { assignments: eventServices } = await readChurchToolsEventDetails(config, token, event.source_id);
         positions = mapChurchToolsEventPositions(eventServices, await churchToolsEventRoles(config, token, [{ eventServices }]));
       } catch {
         return reply.code(502).send({ error: "ChurchTools staffing is unavailable. Check the integration’s event permissions." });

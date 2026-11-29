@@ -570,6 +570,7 @@ type StoredServicePosition = NonNullable<ServiceEvent["positions"]>[number] & { 
 
 type ServiceEventRow = {
   responsible_contact_id?: string | null;
+  responsible_contact_ids?: string[];
   id: string;
   title: string;
   kind: ServiceEvent["kind"];
@@ -694,6 +695,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     registrationEnabled: row.registration_enabled ?? false,
     ...(row.registration_capacity ? { registrationCapacity: row.registration_capacity } : {}),
     ...(row.responsible_contact_id ? { responsibleContactId: row.responsible_contact_id } : {}),
+    ...(row.responsible_contact_ids ? { responsibleContactIds: row.responsible_contact_ids } : {}),
     ...(row.registration_enabled && row.registration_token ? { registrationToken: row.registration_token } : {}),
     registrationCount: row.registration_count ?? 0,
     ...(row.cancelled_at ? { cancelledAt: new Date(row.cancelled_at).toISOString() } : {}),
@@ -2788,7 +2790,15 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
             location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id,
             COALESCE((SELECT owner.agenda_locked FROM service_events owner
               WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
-             registration_enabled, registration_capacity, registration_token, responsible_contact_id, cancelled_at, cancellation_reason,
+             registration_enabled, registration_capacity, registration_token, responsible_contact_id,
+            ARRAY(
+              SELECT person.id
+              FROM unnest(array_prepend(service_events.responsible_contact_id,service_events.churchtools_responsible_contact_ids))
+                WITH ORDINALITY assigned(contact_id,sequence)
+              JOIN contacts person ON person.id=assigned.contact_id AND person.department_id=service_events.department_id AND person.archived_at IS NULL
+              GROUP BY person.id ORDER BY min(assigned.sequence)
+            ) AS responsible_contact_ids,
+            cancelled_at, cancellation_reason,
             (SELECT display_name FROM app_users WHERE id=service_events.cancelled_by) AS cancelled_by_name,
             (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count
        FROM service_events
