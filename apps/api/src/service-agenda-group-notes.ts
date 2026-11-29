@@ -72,7 +72,7 @@ export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Depe
                 AND lower(role->>'contactId')=person_proof.contact_id::text
              ))
         ) AS "importedNotes",
-        ($4 AND target.cancelled_at IS NULL AND owner.cancelled_at IS NULL
+        ($4 AND NOT owner.agenda_locked AND target.cancelled_at IS NULL AND owner.cancelled_at IS NULL
           AND target.source_system IS NULL AND owner.source_system IS NULL) AS "canManage"
        FROM target JOIN service_events owner ON owner.id=target.owner_id AND owner.department_id=target.department_id`,
     [departmentId, request.params.id, request.authenticatedUser?.id ?? null, manager]);
@@ -110,9 +110,9 @@ export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Depe
       }
       // Shared agenda writes lock the source before the linked event.
       await client.query("SELECT id FROM service_events WHERE department_id=$1 AND id=$2 FOR UPDATE", [departmentId, target.owner_id]);
-      const { rows: [valid] } = await client.query<{ category: string }>(`
+      const { rows: [valid] } = await client.query<{ category: string | null; locked: boolean }>(`
         SELECT (SELECT min(btrim(role->>'category')) FROM jsonb_array_elements(event.positions) role
-                 WHERE lower(btrim(role->>'category'))=lower($4)) AS category
+                 WHERE lower(btrim(role->>'category'))=lower($4)) AS category, owner.agenda_locked AS locked
           FROM service_events event
           JOIN service_events owner ON owner.id=COALESCE(event.shared_agenda_source_id,event.id) AND owner.department_id=event.department_id
          WHERE event.department_id=$1 AND event.id=$2 AND owner.id=$5 AND owner.shared_agenda_source_id IS NULL
@@ -123,6 +123,10 @@ export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Depe
       if (!valid?.category) {
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "This agenda item or staffing category changed. Reload the event." });
+      }
+      if (valid.locked) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "Unlock the run sheet before changing group notes." });
       }
       if (note) await client.query(`
         INSERT INTO service_agenda_group_notes(department_id,event_id,agenda_item_id,category_key,note)

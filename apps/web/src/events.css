@@ -112,3 +112,8 @@
 [data-run-sheet-drop="before"]{box-shadow:inset 0 2px var(--green)}
 [data-run-sheet-drop="after"]{box-shadow:inset 0 -2px var(--green)}
 .service-timeplan-order,.worship-plan-item-heading>div{flex-wrap:wrap}
+.event-agenda-status{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.event-agenda-status>div{display:grid;gap:3px}
+.event-agenda-status small{color:var(--muted)}
+.event-plan-editor-fieldset{min-width:0;margin:0;padding:0;border:0}
+.event-plan-editor-fieldset:disabled{opacity:.72}

@@ -4,6 +4,7 @@ import { captureSignupAnswers, prepareSignupQuestions, signupAnswerFields, signu
 import { isResourceBookingManager } from "./resource-booking-policy.js";
 import { servicePlanContactsBelongToLocation, servicePlanPositionsMatch } from "./service-plan-responsibility.js";
 import { registerServiceAgendaGroupNotes } from "./service-agenda-group-notes.js";
+import { registerEventAgendaStatus } from "./event-agenda-status.js";
 import { registerSharedEventAgenda } from "./event-shared-agenda.js";
 import { registerLiveRunSheetRoutes } from "./event-live-run-sheet.js";
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
@@ -583,6 +584,7 @@ type ServiceEventRow = {
   positions: CreateServiceEvent["positions"];
   time_plan: CreateServiceEvent["timePlan"];
   shared_agenda_source_id?: string | null;
+  agenda_locked?: boolean;
   attendance_adults?: number;
   attendance_children?: number;
   attendance_recorded_at?: string | null;
@@ -684,6 +686,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     positions: (row.positions ?? []).map(({ churchToolsAgendaGroup: _privateProof, ...position }: StoredServicePosition) => position),
     timePlan: row.time_plan ?? [],
     ...(row.shared_agenda_source_id ? { sharedAgendaSourceId: row.shared_agenda_source_id } : {}),
+    agendaStatus: { locked: row.agenda_locked === true },
     attendanceAdults: row.attendance_adults ?? 0,
     attendanceChildren: row.attendance_children ?? 0,
     registrationEnabled: row.registration_enabled ?? false,
@@ -2772,7 +2775,9 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const result = await pool.query<ServiceEventRow>(
     `SELECT id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
             CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
-            location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
+            location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id,
+            COALESCE((SELECT owner.agenda_locked FROM service_events owner
+              WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
              registration_enabled, registration_capacity, registration_token, responsible_contact_id, cancelled_at, cancellation_reason,
             (SELECT display_name FROM app_users WHERE id=service_events.cancelled_by) AS cancelled_by_name,
             (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count
@@ -3007,31 +3012,40 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
               JOIN bookable_resources resource ON resource.id=saved.asset_id AND resource.department_id=$2
               WHERE NOT (saved.asset_id=ANY($12::uuid[]))
                 AND NOT can_view_bookable_resource(resource.department_id,resource.visibility_group_id,$20,$21)
-            ), positions = $13::jsonb, time_plan = CASE WHEN shared_agenda_source_id IS NULL THEN $14::jsonb ELSE time_plan END,
+            ), positions = $13::jsonb, time_plan = CASE WHEN shared_agenda_source_id IS NULL THEN COALESCE($14::jsonb,time_plan) ELSE time_plan END,
             registration_enabled = $15, registration_capacity = $16,
             registration_token = CASE WHEN $15 THEN COALESCE(registration_token, $17::uuid) ELSE NULL END,
             responsible_contact_id = CASE WHEN $19::boolean THEN $18::uuid ELSE responsible_contact_id END, updated_at = now()
       WHERE id = $1 AND department_id = $2
       RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                 CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
-                location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
+                location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
                  registration_enabled, registration_capacity, registration_token, responsible_contact_id, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), JSON.stringify(event.timePlan ?? []), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, event.responsibleContactId ?? null, event.responsibleContactId !== undefined, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"))],
+    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, event.responsibleContactId ?? null, event.responsibleContactId !== undefined, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"))],
   );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
     await syncEventPositionResponses(client, request.params.id, event.positions, previousPositionsResult.rows[0].positions);
     const updatedEvent = result.rows[0];
     if (updatedEvent.shared_agenda_source_id) {
-      const { rows: [agenda] } = await client.query<{ shared_agenda_source_id: string | null }>(
-        "SELECT shared_agenda_source_id FROM service_events WHERE id=$1 AND department_id=$2",
-        [request.params.id, selectedDepartmentId],
+      const { rows: [agenda] } = await client.query<{ shared_agenda_source_id: string | null; agenda_locked: boolean }>(
+        `SELECT event.shared_agenda_source_id,COALESCE(owner.agenda_locked,event.agenda_locked) AS agenda_locked
+          FROM service_events event LEFT JOIN service_events owner
+            ON owner.id=event.shared_agenda_source_id AND owner.department_id=event.department_id
+         WHERE event.id=$1 AND event.department_id=$2`, [request.params.id, selectedDepartmentId],
       );
       updatedEvent.shared_agenda_source_id = agenda.shared_agenda_source_id;
+      updatedEvent.agenda_locked = agenda.agenda_locked;
     }
     await client.query("COMMIT");
     return mapServiceEvent({ ...updatedEvent, asset_ids: event.assetIds ?? [] });
-  } catch (error) { await client.query("ROLLBACK"); throw error; }
+  } catch (error) {
+    await client.query("ROLLBACK");
+    if ((error as { constraint?: string }).constraint === "service_event_agenda_locked") {
+      return reply.code(423).send({ error: "Unlock the run sheet before editing it." });
+    }
+    throw error;
+  }
   finally { client.release(); }
 });
 
@@ -3074,23 +3088,29 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id/s
               JOIN bookable_resources resource ON resource.id=saved.asset_id AND resource.department_id=$1
               WHERE NOT (saved.asset_id=ANY($12::uuid[]))
                 AND NOT can_view_bookable_resource(resource.department_id,resource.visibility_group_id,$19,$20)
-            ), positions=$13::jsonb, time_plan=$14::jsonb,
+            ), positions=$13::jsonb, time_plan=COALESCE($14::jsonb,time_plan),
        registration_enabled=$15, registration_capacity=$16,
        registration_token=CASE WHEN $15 THEN COALESCE(registration_token, gen_random_uuid()) ELSE NULL END,
        responsible_contact_id=CASE WHEN $18::boolean THEN $17::uuid ELSE responsible_contact_id END, updated_at=now()
      WHERE department_id=$1 AND recurrence_id=$2
      RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
        CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
-       location,description,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
+       location,description,room,asset_ids,positions,time_plan,agenda_locked,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
        registration_enabled,registration_capacity,registration_token,responsible_contact_id,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), JSON.stringify(event.timePlan ?? []), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.responsibleContactId ?? null, event.responsibleContactId !== undefined, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"))],
+    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.responsibleContactId ?? null, event.responsibleContactId !== undefined, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"))],
   );
     const previousPositionsByEvent = new Map(previousSeries.rows.map((row) => [row.id, row.positions]));
     for (const row of result.rows) await syncEventPositionResponses(client, row.id, event.positions, previousPositionsByEvent.get(row.id));
     await client.query("COMMIT");
     return result.rows.map((row) => mapServiceEvent({ ...row, asset_ids: event.assetIds ?? [] }));
-  } catch (error) { await client.query("ROLLBACK"); throw error; }
+  } catch (error) {
+    await client.query("ROLLBACK");
+    if ((error as { constraint?: string }).constraint === "service_event_agenda_locked") {
+      return reply.code(423).send({ error: "Unlock the run sheet before editing it." });
+    }
+    throw error;
+  }
   finally { client.release(); }
 });
 
@@ -3813,6 +3833,10 @@ registerSharedEventAgenda(app, { pool: pool ?? null, available: () => databaseRe
 
 registerServiceAgendaGroupNotes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerEventAgendaStatus(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerLiveRunSheetRoutes(app, { pool: pool ?? null, available: () => databaseReady,

@@ -25,6 +25,10 @@ const fixture = { data: { items: [
   { type: "unknown", title: "Unknown future type" },
 ] } };
 const agenda = normalizeChurchToolsAgenda(fixture, "1", "Europe/Zurich", ["Leader", "Band"]);
+assert.equal(agenda.locked, false);
+assert.equal(normalizeChurchToolsAgenda({ data: { items: [], isLocked: true } }, "1", "Europe/Zurich", []).locked, true);
+assert.equal(normalizeChurchToolsAgenda({ data: { items: [], isLocked: false, isFinal: true } }, "1", "Europe/Zurich", []).locked, false);
+assert.equal(normalizeChurchToolsAgenda({ data: { items: [], isFinal: true } }, "1", "Europe/Zurich", []).locked, true);
 assert.deepEqual(agenda.items.map((item) => item.plan), [
   { title: "Welcome", startTime: "09:00" },
   { title: "Morning Song", startTime: "09:05", durationMinutes: 2, notes: "Opening line", position: "Leader", responsiblePositions: ["Leader"] },

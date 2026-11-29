@@ -11,7 +11,7 @@ const text = (value: unknown, max: number) => typeof value === "string" ? value.
 type AgendaItem = { plan: ServicePlanItem; sourceSongId: string | null; sourceArrangementId: string | null };
 type AgendaSourceItem = { sourceAgendaId: string; sourceItemId: string };
 type AgendaGroupNote = AgendaSourceItem & { sourceGroupId: string; note: string };
-type AgendaSnapshot = { items: AgendaItem[]; groupNotes: Array<AgendaGroupNote & { planIndex: number }>; sourceItemIds: Array<AgendaSourceItem & { planIndex: number }>; groupNotesSkipped: number; hidden: number; unsupported: number; unmappedFields: string[] };
+type AgendaSnapshot = { locked: boolean; items: AgendaItem[]; groupNotes: Array<AgendaGroupNote & { planIndex: number }>; sourceItemIds: Array<AgendaSourceItem & { planIndex: number }>; groupNotesSkipped: number; hidden: number; unsupported: number; unmappedFields: string[] };
 
 export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, timeZone: string, positionNames: string[]): AgendaSnapshot {
   const data = object(object(payload)?.data);
@@ -175,7 +175,8 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     const identity = identityByItem.get(item);
     return identity ? [{ ...identity, planIndex }] : [];
   });
-  return { items, groupNotes, sourceItemIds, groupNotesSkipped, hidden, unsupported, unmappedFields: [...unmappedFields] };
+  const locked = typeof data.isLocked === "boolean" ? data.isLocked : data.isFinal === true;
+  return { locked, items, groupNotes, sourceItemIds, groupNotesSkipped, hidden, unsupported, unmappedFields: [...unmappedFields] };
 }
 
 export async function resolveChurchToolsAgendaSongs(db: Pick<PoolClient, "query">, departmentId: string, instanceUrl: string, items: AgendaItem[]): Promise<ServicePlanItem[]> {

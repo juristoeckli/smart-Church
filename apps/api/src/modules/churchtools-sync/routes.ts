@@ -1681,6 +1681,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           return detail ? {
             area: "event", ...event, ...provenance, ...staffingProof, agendaState: detail.state, agendaItems: detail.agenda?.items,
             agendaInstanceUrl: config.instance_url, agendaSourceItems: detail.verifiedEvent ? detail.agenda?.sourceItemIds : undefined,
+            agendaSourceLocked: detail.verifiedEvent && detail.agenda?.locked === true,
             ...(agendaGroupNotes && detail.verifiedEvent && protectedAgenda.catalog ? { agendaGroupNotes: groupNotes } : {}),
             unmappedFields: detail.agenda ? [...detail.agenda.unmappedFields, ...(detail.agenda.unsupported ? ["agenda.unsupportedItems"] : [])] : event.unmappedFields,
           } : { area: "event", ...event, ...provenance, ...staffingProof };
@@ -1936,9 +1937,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               if (!linked.rowCount) linked = await db.query<{ id: string; source_system: string | null }>("SELECT id,source_system FROM service_events WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE", [dept, sourceId]);
               let verifiedEvent = !linked.rowCount;
               let sourceOwnsRoster = !linked.rowCount;
+              let existingAgendaLocked = false;
               if (linked.rowCount) {
-                const { rows: [prior] } = await db.query<{ instance_url: string; source_event_id: string; shared_agenda_source_id: string | null; source_owns_roster: boolean }>(`
-                  SELECT proof.instance_url,proof.source_event_id,event.shared_agenda_source_id,
+                const { rows: [prior] } = await db.query<{ instance_url: string; source_event_id: string; shared_agenda_source_id: string | null; source_owns_roster: boolean; agenda_locked: boolean }>(`
+                  SELECT proof.instance_url,proof.source_event_id,event.shared_agenda_source_id,event.agenda_locked,
                     NOT EXISTS (SELECT 1 FROM jsonb_array_elements(event.positions) slot
                       WHERE slot->'churchToolsManaged' IS DISTINCT FROM 'true'::jsonb) AS source_owns_roster
                     FROM churchtools_service_event_provenance proof JOIN service_events event ON event.id=proof.event_id
@@ -1946,6 +1948,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 if (prior && prior.instance_url !== instanceUrl) throw new Error("This event already belongs to another verified ChurchTools connection.");
                 verifiedEvent = Boolean(prior && prior.source_event_id === sourceId && !prior.shared_agenda_source_id);
                 sourceOwnsRoster = verifiedEvent && prior?.source_owns_roster === true;
+                existingAgendaLocked = prior?.agenda_locked === true;
                 if (prior && prior.source_event_id !== sourceId) throw new Error("The event has a different verified ChurchTools source ID.");
               }
               if (!linked.rowCount) {
@@ -1991,6 +1994,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               const timePlan = agendaPlan ? JSON.stringify(agendaPlan) : record.agendaState && linked.rowCount ? null : JSON.stringify(record.timePlan ?? []);
               async function saveGroupNotes(eventId: string) {
                 if (!verifiedEvent || !instanceUrl || !agendaPlan || !Array.isArray(record.agendaGroupNotes)) return;
+                if (existingAgendaLocked) throw new Error("Unlock the run sheet before replacing its imported agenda notes.");
                 await db.query(`DELETE FROM churchtools_migration_agenda_group_notes
                   WHERE department_id=$1 AND instance_url=$2 AND source_event_id=$3 AND event_id=$4`, [dept, instanceUrl, sourceId, eventId]);
                 await saveChurchToolsAgendaGroupNotes(db, dept!, eventId, instanceUrl, sourceId, agendaPlan, record.agendaGroupNotes);
@@ -2015,7 +2019,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 await applyChurchToolsEventCancellation(db, dept, linked.rows[0].id, typeof record.cancelled === "boolean" ? record.cancelled : undefined);
                 batchUpdated += 1;
               } else {
-                const inserted = await db.query<{ id: string }>("INSERT INTO service_events (id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,positions,time_plan) VALUES (gen_random_uuid(),$1,$2,'service',$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb) ON CONFLICT DO NOTHING RETURNING id", values.slice(0, 11));
+                const inserted = await db.query<{ id: string }>("INSERT INTO service_events (id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,positions,time_plan,agenda_locked) VALUES (gen_random_uuid(),$1,$2,'service',$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12) ON CONFLICT DO NOTHING RETURNING id", [...values.slice(0, 11), record.agendaSourceLocked === true && Boolean(agendaPlan?.length)]);
                 if (inserted.rowCount) {
                   await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'event',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, inserted.rows[0].id]);
                   await recordProvenance(inserted.rows[0].id);

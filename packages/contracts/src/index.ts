@@ -157,6 +157,7 @@ export interface ServiceEvent {
   positions?: ServicePosition[];
   timePlan?: ServicePlanItem[];
   sharedAgendaSourceId?: string;
+  agendaStatus?: { locked: boolean };
   attendanceAdults?: number;
   attendanceChildren?: number;
   attendanceRecordedAt?: string;

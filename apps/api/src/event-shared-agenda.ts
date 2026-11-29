@@ -10,20 +10,20 @@ type Dependencies = {
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
 type AgendaEvent = { source_system: string | null; cancelled_at: Date | null; recurrence_id: string | null;
-  event_date: string; is_all_day: boolean; shared_agenda_source_id: string | null; items: number };
+  event_date: string; is_all_day: boolean; shared_agenda_source_id: string | null; agenda_locked: boolean; items: number };
 type Params = { id: string };
 type Body = { sourceId: string | null; expectedSourceId: string | null };
 const path = "/api/events/:id/shared-agenda";
 type VisibilityParams = { id: string; itemId: string };
 type VisibilityBody = { expectedSourceId: string; hidden: boolean };
-type VisibilityRow = { sourceId: string; sourcePlan: ServicePlanItem[]; hiddenIds: string[] };
+type VisibilityRow = { sourceId: string; sourcePlan: ServicePlanItem[]; hiddenIds: string[]; locked: boolean };
 const visibilityPath = path + "/visibility";
-const visibilityQuery = `SELECT source.id AS "sourceId",source.time_plan AS "sourcePlan",target.shared_agenda_hidden_item_ids AS "hiddenIds"
+const visibilityQuery = `SELECT source.id AS "sourceId",source.time_plan AS "sourcePlan",target.shared_agenda_hidden_item_ids AS "hiddenIds",source.agenda_locked AS locked
   FROM service_events target JOIN service_events source
     ON source.id=target.shared_agenda_source_id AND source.department_id=target.department_id
   WHERE target.department_id=$1 AND target.id=$2 AND target.cancelled_at IS NULL AND source.cancelled_at IS NULL`;
 function visibilityData(row: VisibilityRow) {
-  return { sourceId: row.sourceId, items: row.sourcePlan.flatMap(({ agendaItemId, title, startTime }) => agendaItemId
+  return { sourceId: row.sourceId, locked: row.locked, items: row.sourcePlan.flatMap(({ agendaItemId, title, startTime }) => agendaItemId
     ? [{ id: agendaItemId, title, startTime, hidden: row.hiddenIds.includes(agendaItemId) }] : []) };
 }
 const uuid = { type: "string", format: "uuid" } as const;
@@ -76,6 +76,10 @@ export function registerSharedEventAgenda(app: FastifyInstance, {
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "The shared agenda changed. Reload the event and try again." });
       }
+      if (row.locked) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "Unlock the shared run sheet before changing item visibility.", locked: true });
+      }
       const ids = new Set(row.hiddenIds);
       if (hidden) ids.add(itemId);
       else ids.delete(itemId);
@@ -114,7 +118,7 @@ export function registerSharedEventAgenda(app: FastifyInstance, {
         return reply.code(423).send({ error: "This location is read-only." });
       }
       const readEvent = async (id: string) => (await client.query<AgendaEvent>(
-        "SELECT source_system,cancelled_at,recurrence_id,event_date::text,is_all_day,shared_agenda_source_id," +
+        "SELECT source_system,cancelled_at,recurrence_id,event_date::text,is_all_day,shared_agenda_source_id,agenda_locked," +
         "jsonb_array_length(time_plan) AS items FROM service_events WHERE department_id=$1 AND id=$2 FOR UPDATE",
         [departmentId, id],
       )).rows[0];
@@ -133,6 +137,10 @@ export function registerSharedEventAgenda(app: FastifyInstance, {
         || (source && (source.event_date !== target.event_date || source.is_all_day !== target.is_all_day))) {
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "Choose active events of the same schedule type and date, then try again." });
+      }
+      if (sourceId && target.agenda_locked) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "Unlock this event’s run sheet before replacing it with a shared run sheet." });
       }
       if (sourceId) {
         const { rows: [limits] } = await client.query<{ targetIsSource: boolean; linkedCount: number }>(

@@ -48,7 +48,7 @@ export function SharedEventAgenda({ target, events, canManage, departmentId, csr
         {translate("events.sharedAgendaUnlink")}
       </button>}
       {canChange && <AgendaItemVisibility key={current} targetId={target.id} sourceId={current}
-        departmentId={departmentId} csrfToken={csrfToken} onPlanChanged={onPlanChanged} />}
+        departmentId={departmentId} csrfToken={csrfToken} locked={Boolean(target.agendaStatus?.locked)} onPlanChanged={onPlanChanged} />}
     </> : <>
       <label>{translate("events.sharedAgendaChoose")}<select value={selected} disabled={busy} onChange={(event) => select(event.target.value)}>
         <option value="">{translate("events.copyAgendaChoose")}</option>
