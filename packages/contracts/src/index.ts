@@ -102,6 +102,9 @@ export interface WorshipSongArrangement {
   id: string;
   name: string;
   key?: string;
+  bpm?: number | null;
+  timeSignature?: string | null;
+  source?: string;
   chartUrl?: string;
   audioUrl?: string;
   active: boolean;
@@ -112,6 +115,9 @@ export interface WorshipSong {
   title: string;
   authors?: string;
   defaultKey?: string;
+  ccliNumber?: string;
+  categories?: string[];
+  tags?: string[];
   bpm?: number;
   timeSignature?: string;
   notes?: string;

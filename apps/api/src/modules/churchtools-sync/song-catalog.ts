@@ -113,9 +113,9 @@ export async function importChurchToolsSong(db: Pick<PoolClient, "query">, depar
     const arrangementCrosswalk = `${crosswalk}/${arrangement.sourceId}`;
     const arrangementId = linked.get(arrangementCrosswalk);
     if (arrangementId) {
-      await db.query("UPDATE worship_song_arrangements SET name=$2,musical_key=$3,updated_at=now() WHERE id=$1", [arrangementId, arrangement.name, arrangement.key]);
+      await db.query("UPDATE worship_song_arrangements SET name=$2,musical_key=$3,bpm=COALESCE($4,bpm),time_signature=COALESCE($5,time_signature),updated_at=now() WHERE id=$1", [arrangementId, arrangement.name, arrangement.key, arrangement.bpm, arrangement.timeSignature]);
     } else if (!localNames.has(arrangement.name.toLocaleLowerCase())) {
-      const inserted = await db.query<{ id: string }>("INSERT INTO worship_song_arrangements (id,song_id,name,musical_key) VALUES (gen_random_uuid(),$1,$2,$3) RETURNING id", [songId, arrangement.name, arrangement.key]);
+      const inserted = await db.query<{ id: string }>("INSERT INTO worship_song_arrangements (id,song_id,name,musical_key,bpm,time_signature) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5) RETURNING id", [songId, arrangement.name, arrangement.key, arrangement.bpm, arrangement.timeSignature]);
       await db.query(`INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'song_arrangement',$2,$3)
         ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id`, [departmentId, arrangementCrosswalk, inserted.rows[0].id]);
     }
