@@ -364,7 +364,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                      SELECT 1 FROM event_position_swap_requests swap
                      JOIN department_memberships member ON member.department_id=notification.department_id AND member.user_id=notification.recipient_user_id
                      JOIN contacts person ON person.id=member.contact_id AND person.department_id=member.department_id AND person.archived_at IS NULL
-                     WHERE swap.id=notification.related_swap_id AND swap.event_id=notification.related_event_id
+                     WHERE swap.id=notification.related_swap_id AND notification.related_event_id=CASE
+                       WHEN swap.status IN ('pending','cancelled') THEN COALESCE(swap.target_event_id,swap.event_id) ELSE swap.event_id END
                        AND swap.status=notification.swap_notice_state AND account.is_enabled AND NOT account.is_service_user
                        AND person.id=CASE WHEN swap.status IN ('pending','cancelled') THEN swap.target_contact_id ELSE swap.requester_contact_id END
                    ))) AS email_enabled,

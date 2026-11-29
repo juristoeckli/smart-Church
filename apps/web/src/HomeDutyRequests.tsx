@@ -4,7 +4,7 @@ import { formatUserDate } from "./date-format";
 import { translate } from "./i18n";
 
 type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string };
-type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
+type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle?: string; sourceDate?: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
 type DutyRequests = { assignments: Assignment[]; swaps: Swap[]; hasMore: boolean };
 
 export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenSchedule }: {
@@ -77,6 +77,8 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
           <div>
             <button className="button button-secondary" type="button" onClick={() => onOpenEvent(item.eventId)}>{item.title}</button>
             <small>{swap ? translate("overview.dutySwapDescription").replace("{person}", item.requesterName)
+              + (item.sourceDate && item.sourceTitle && (item.sourceDate !== item.date || item.sourceTitle !== item.title)
+                ? ` · ${formatUserDate(item.sourceDate)} · ${item.sourceTitle}` : "")
               .replace("{from}", item.fromPositionName).replace("{to}", item.toPositionName) : item.positionName}</small>
           </div>
           <div className="home-duty-actions">

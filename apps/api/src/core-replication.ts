@@ -15,7 +15,7 @@ type CoreSnapshot = { version: number; sourceDepartmentId: string; department: {
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 39 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 40 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -23,6 +23,14 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
     row.pickup_tag_ids.some(id => typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)),
   )) return null;
   const tables = Object.fromEntries(snapshotTableNames.map((table) => [table, Array.isArray(snapshot.tables[table]) ? snapshot.tables[table] : []])) as CoreSnapshot["tables"];
+  const eventIds = new Set(snapshot.tables.service_events.map(row => row?.id));
+  if (snapshot.version >= 40 && (!Array.isArray(snapshot.tables.event_position_swap_requests)
+    || snapshot.tables.event_position_swap_requests.some(row => !row || typeof row !== "object" || !("target_event_id" in row)
+      || !eventIds.has(row.event_id) || (row.target_event_id !== null
+        && (row.target_event_id === row.event_id || !eventIds.has(row.target_event_id)))))) return null;
+  tables.event_position_swap_requests = (tables.event_position_swap_requests ?? []).map(row => ({
+    ...row, target_event_id: snapshot.version < 40 ? null : row.target_event_id,
+  }));
   tables.check_in_label_templates = (tables.check_in_label_templates ?? []).map(row => ({ ...row, pickup_tag_ids: row.pickup_tag_ids ?? [] }));
   tables.event_registrations = (tables.event_registrations ?? []).map((row) => ({ ...row, cancellation_token_hash: row.cancellation_token_hash ?? null, additional_attendee: row.additional_attendee ?? false, party_id: row.party_id ?? null, answer_snapshot: row.answer_snapshot ?? [] }));
   tables.resource_bookings = (tables.resource_bookings ?? []).map((row) => ({ ...row, is_intake_request: row.is_intake_request ?? false, subtitle: row.subtitle ?? "", description: row.description ?? "", beneficiary_contact_id: row.beneficiary_contact_id ?? null }));
@@ -187,7 +195,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 39, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 40, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -259,7 +267,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "30",
+    schemaVersion: "31",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -344,6 +352,10 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       // services reachable only from one installation. Replicate the site's
       // identity and schedule timezone without enabling source modules here.
       await client.query("UPDATE departments SET name=$2,time_zone=$3 WHERE id=$1", [targetDepartmentId, snapshot.department.name, snapshot.department.time_zone]);
+      if (snapshot.version < 40 && (await client.query(
+        `SELECT 1 FROM event_position_swap_requests swap JOIN service_events event ON event.id=swap.event_id
+          WHERE event.department_id=$1 AND swap.target_event_id IS NOT NULL LIMIT 1`, [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's cross-event service swaps.");
       if (snapshot.version < 39 && (await client.query(
         "SELECT 1 FROM check_in_label_templates WHERE department_id=$1 AND cardinality(pickup_tag_ids)>0", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's configured pickup print tags.");
