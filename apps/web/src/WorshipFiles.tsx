@@ -1,10 +1,45 @@
 import { useEffect, useState } from "react";
-import { Download, Paperclip, Upload, X } from "lucide-react";
+import { Download, Headphones, Paperclip, Upload, X } from "lucide-react";
 import { translate } from "./i18n";
 
 type WorshipFile = { fileId: string; fileName: string; fileSize: number };
 type FileList = { attached: WorshipFile[]; available?: WorshipFile[] };
+const canPreviewAudio = (file: WorshipFile) => file.fileName.toLowerCase().endsWith(".mp3");
 const maxUploadBytes = 25 * 1024 * 1024;
+
+function AudioPreview({ downloadPath, departmentId, label }: { downloadPath: string; departmentId: string; label: string }) {
+  const [source, setSource] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const request = new AbortController();
+    let objectUrl: string | undefined;
+    void (async () => {
+      try {
+        const response = await fetch(downloadPath, {
+          headers: { "x-department-id": departmentId }, cache: "no-store", signal: request.signal,
+        });
+        if (!response.ok) throw new Error();
+        const bytes = await response.blob();
+        if (!request.signal.aborted) {
+          objectUrl = URL.createObjectURL(bytes.slice(0, bytes.size, "audio/mpeg"));
+          setSource(objectUrl);
+        }
+      } catch {
+        if (!request.signal.aborted) setFailed(true);
+      }
+    })();
+    return () => {
+      request.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [downloadPath, departmentId]);
+
+  if (failed) return <p role="alert">{translate("events.worshipAudioPreviewFailed")}</p>;
+  return source
+    ? <audio controls preload="metadata" src={source} aria-label={label} onError={() => setFailed(true)} />
+    : <p role="status">{translate("events.worshipAudioPreviewLoading")}</p>;
+}
 
 export function WorshipFiles({ target, id, departmentId, csrfToken, canManage, canUpload }: {
   target: "songs" | "arrangements";
@@ -17,6 +52,7 @@ export function WorshipFiles({ target, id, departmentId, csrfToken, canManage, c
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [fileId, setFileId] = useState("");
+  const [previewId, setPreviewId] = useState<string>();
   const [localFile, setLocalFile] = useState<File>();
   const [files, setFiles] = useState<FileList>();
   const [revision, setRevision] = useState(0);
@@ -24,6 +60,7 @@ export function WorshipFiles({ target, id, departmentId, csrfToken, canManage, c
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const path = `/api/worship/${target}/${encodeURIComponent(id)}/files`;
+  const downloadPath = (id: string) => `${path}/${encodeURIComponent(id)}/download`;
   const available = files?.available?.filter(file => !files.attached.some(attached => attached.fileId === file.fileId)) ?? [];
 
   useEffect(() => {
@@ -38,7 +75,10 @@ export function WorshipFiles({ target, id, departmentId, csrfToken, canManage, c
       }).then(async response => {
         if (!response.ok) throw new Error();
         const result = await response.json() as FileList;
-        if (!controller.signal.aborted) setFiles(result);
+        if (!controller.signal.aborted) {
+          setFiles(result);
+          setPreviewId(current => result.attached.some(file => file.fileId === current && canPreviewAudio(file)) ? current : undefined);
+        }
       }).catch(() => {
         if (!controller.signal.aborted) {
           setFiles(undefined);
@@ -64,6 +104,7 @@ export function WorshipFiles({ target, id, departmentId, csrfToken, canManage, c
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken },
       });
       if (!response.ok) throw new Error();
+      if (!attach) setPreviewId(current => current === id ? undefined : current);
       refreshFiles();
     } catch {
       setError(translate("events.worshipFilesUpdateFailed"));
@@ -119,7 +160,7 @@ export function WorshipFiles({ target, id, departmentId, csrfToken, canManage, c
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`${path}/${encodeURIComponent(file.fileId)}/download`, {
+      const response = await fetch(downloadPath(file.fileId), {
         headers: { "x-department-id": departmentId }, cache: "no-store",
       });
       if (!response.ok) throw new Error();
@@ -136,7 +177,11 @@ export function WorshipFiles({ target, id, departmentId, csrfToken, canManage, c
     } finally { setBusy(false); }
   }
 
-  return <details className="worship-files" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="worship-files" onToggle={event => {
+    const expanded = event.currentTarget.open;
+    setOpen(expanded);
+    if (!expanded) setPreviewId(undefined);
+  }}>
     <summary>{translate(target === "songs" ? "events.worshipSongFiles" : "events.worshipArrangementFiles")}</summary>
     {open && <div className="stack">
       {error && <p role="alert">{error}</p>}
@@ -147,10 +192,18 @@ export function WorshipFiles({ target, id, departmentId, csrfToken, canManage, c
           aria-label={`${translate("events.worshipDownloadFile")} · ${file.fileName}`} onClick={() => void download(file)}>
           <Download size={14} />{translate("events.worshipDownloadFile")}
         </button>
+        {canPreviewAudio(file) && <button type="button" className="button button-quiet"
+          aria-expanded={previewId === file.fileId}
+          aria-label={`${translate(previewId === file.fileId ? "events.worshipCloseAudioPreview" : "events.worshipPreviewAudio")} · ${file.fileName}`}
+          onClick={() => setPreviewId(current => current === file.fileId ? undefined : file.fileId)}>
+          <Headphones size={14} />{translate(previewId === file.fileId ? "events.worshipCloseAudioPreview" : "events.worshipPreviewAudio")}
+        </button>}
         {canManage && <button type="button" className="button button-quiet" disabled={busy || loading}
           aria-label={`${translate("events.worshipDetachFile")} · ${file.fileName}`} onClick={() => void change(file.fileId, false)}>
           <X size={14} />{translate("events.worshipDetachFile")}
         </button>}
+        {previewId === file.fileId && <AudioPreview key={file.fileId} downloadPath={downloadPath(file.fileId)}
+          departmentId={departmentId} label={`${translate("events.worshipPreviewAudio")} · ${file.fileName}`} />}
       </li>)}</ul> : files && <p>{translate("events.worshipNoAttachedFiles")}</p>}
       {canUpload && <div className="worship-file-upload" onDragOver={event => {
         if (event.dataTransfer.types.includes("Files")) {

@@ -2,14 +2,21 @@ import type { ServiceEvent } from "@smart-church/contracts";
 
 type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime">;
 
-export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: string, days: number | null) {
-  const start = new Date(today + "T00:00:00Z");
-  if (days !== null) start.setUTCDate(start.getUTCDate() - days);
-  const since = days === null ? "" : start.toISOString().slice(0, 10);
+export type SongUsageRange = { from?: string; to?: string };
+
+export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: string, period: number | SongUsageRange | null) {
+  let range: SongUsageRange = {};
+  if (typeof period === "number") {
+    const start = new Date(today + "T00:00:00Z");
+    start.setUTCDate(start.getUTCDate() - period);
+    range = { from: start.toISOString().slice(0, 10) };
+  } else if (period) range = period;
+  const { from, to } = range;
   const usage = new Map<string, SongUsageEvent[]>();
   const seen = new Set<string>();
   for (const event of events) {
-    if (event.cancelledAt || event.eventDate >= today || event.eventDate < since || seen.has(event.id)) continue;
+    if (event.cancelledAt || event.eventDate >= today || seen.has(event.id)) continue;
+    if ((from && event.eventDate < from) || (to && event.eventDate > to)) continue;
     seen.add(event.id);
     for (const id of new Set(event.timePlan?.map(item => item.songId))) {
       if (!id) continue;

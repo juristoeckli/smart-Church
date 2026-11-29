@@ -93,10 +93,18 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
   const [keyFilter, setKeyFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [usagePeriod, setUsagePeriod] = useState("all");
+  const [usageFrom, setUsageFrom] = useState("");
+  const [usageTo, setUsageTo] = useState("");
   const [usageFilter, setUsageFilter] = useState("all");
   const [usageOrder, setUsageOrder] = useState("name");
   const [expandedUsage, setExpandedUsage] = useState<string>();
-  const usage = useMemo(() => usageEvents && buildWorshipSongUsage(usageEvents, today, usagePeriod === "all" ? null : Number(usagePeriod)), [usageEvents, today, usagePeriod]);
+  const customUsage = usagePeriod === "custom";
+  const usageRangeInvalid = customUsage && usageFrom !== "" && usageTo !== "" && usageFrom > usageTo;
+  const usage = useMemo(() => {
+    if (!usageEvents || usageRangeInvalid) return undefined;
+    const period = customUsage ? { from: usageFrom, to: usageTo } : usagePeriod === "all" ? null : Number(usagePeriod);
+    return buildWorshipSongUsage(usageEvents, today, period);
+  }, [usageEvents, today, usagePeriod, customUsage, usageFrom, usageTo, usageRangeInvalid]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -133,7 +141,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     if (song) {
       setTab("songs");
       setSearch(song.title);
-      setCategoryFilter(""); setTagFilter(""); setUsageFilter("all");
+      setCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all");
       setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false);
       setSongStatus(song.active ? "active" : "archived");
       setLinkedSongId(song.id);
@@ -146,7 +154,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     if (!directorySearch) return;
     setTab("songs");
     setSearch(directorySearch.query);
-    setCategoryFilter(""); setTagFilter(""); setUsageFilter("all");
+    setCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all");
     setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false);
     setSongStatus("active");
     setLinkedSongId("");
@@ -365,20 +373,30 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
             {arrangementFilters.sources.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>}
         </div>}
-        {!songDraft && usage && <div className="form-row">
+        {!songDraft && usageEvents && <div className="form-row">
           <label>{translate("events.songUsagePeriod")}<select value={usagePeriod} onChange={event => setUsagePeriod(event.target.value)}>
             <option value="all">{translate("events.songUsageAllPast")}</option><option value="90">{translate("events.songUsage90")}</option>
             <option value="365">{translate("events.songUsage365")}</option>
+            <option value="custom">{translate("events.songUsageCustom")}</option>
           </select></label>
-          <label>{translate("events.songUsage")}<select value={usageFilter} onChange={event => { setUsageFilter(event.target.value); setLinkedSongId(""); }}>
+          <label>{translate("events.songUsage")}<select disabled={usageRangeInvalid} value={usageFilter} onChange={event => { setUsageFilter(event.target.value); setLinkedSongId(""); }}>
             <option value="all">{translate("events.songUsageAny")}</option><option value="used">{translate("events.songUsageScheduled")}</option>
             <option value="unused">{translate("events.songUsageUnused")}</option>
           </select></label>
-          {!planned && <label>{translate("events.songUsageOrder")}<select value={usageOrder} onChange={event => setUsageOrder(event.target.value)}>
+          {!planned && <label>{translate("events.songUsageOrder")}<select disabled={usageRangeInvalid} value={usageOrder} onChange={event => setUsageOrder(event.target.value)}>
             <option value="name">{translate("events.songTitle")}</option><option value="most">{translate("events.songUsageMost")}</option>
             <option value="recent">{translate("events.songUsageRecent")}</option>
           </select></label>}
         </div>}
+        {!songDraft && usageEvents && customUsage && <>
+          <div className="form-row">
+            <label>{translate("events.songUsageFrom")}<input type="date" value={usageFrom} onChange={event => setUsageFrom(event.currentTarget.value)}
+              aria-invalid={usageRangeInvalid} aria-describedby={usageRangeInvalid ? "song-usage-range-error" : undefined} /></label>
+            <label>{translate("events.songUsageTo")}<input type="date" value={usageTo} onChange={event => setUsageTo(event.currentTarget.value)}
+              aria-invalid={usageRangeInvalid} aria-describedby={usageRangeInvalid ? "song-usage-range-error" : undefined} /></label>
+          </div>
+          {usageRangeInvalid && <p id="song-usage-range-error" role="alert" className="user-access-feedback user-access-feedback-error">{translate("events.songUsageRangeInvalid")}</p>}
+        </>}
         {songDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void saveSong(event)}>
           <div className="worship-editor-heading"><h3>{songDraft.id ? translate("events.songTitle") : translate("events.addSong")}</h3><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={() => setSongDraft(null)}><X size={17} /></button></div>
           <div className="form-row"><label>{translate("events.songTitle")}<input required maxLength={200} value={songDraft.title} onChange={(event) => setSongDraft((current) => current ? { ...current, title: event.target.value } : current)} /></label><label>{translate("events.authors")}<input maxLength={500} value={songDraft.authors ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, authors: event.target.value } : current)} /></label><label>{translate("events.defaultKey")}<input maxLength={16} value={songDraft.defaultKey ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, defaultKey: event.target.value } : current)} /></label></div>
@@ -419,7 +437,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
             {arrangement.id && <WorshipProjectionFiles key={arrangement.id} arrangementId={arrangement.id} departmentId={departmentId} csrfToken={csrfToken} />}
           </fieldset>)}
           <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
-        </form> : <div className="worship-list">{filteredSongs.map((song) => {
+        </form> : usageRangeInvalid ? null : <div className="worship-list">{filteredSongs.map((song) => {
           const history = usage?.get(song.id) ?? [];
           return <article id={`worship-song-${song.id}`} tabIndex={-1} className="worship-list-item" key={song.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{song.title}</strong>{!song.active && <small>{translate("events.songArchivedStatus")}</small>}{(song.authors || song.ccliNumber) && <small>{[song.authors, song.ccliNumber && `CCLI #${song.ccliNumber}`].filter(Boolean).join(" · ")}</small>}
           {usage && (history.length ? <details onToggle={event => {
@@ -466,4 +484,3 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
     </section>
   </div>;
 }
-
