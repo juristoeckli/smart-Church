@@ -19,6 +19,7 @@ import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.
 import { registerWorshipCatalogFileRoutes } from "./worship-catalog-files.js";
 import { registerWorshipCommentRoutes } from "./worship-song-comments.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
+import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
 import { registerRegistrationReceiptRoutes } from "./event-registration-notices.js";
 import { completedCheckInError, writeCoreEventAttendance } from "./event-attendance.js";
@@ -32,7 +33,7 @@ import { fileURLToPath } from "node:url";
 import type { PoolClient } from "pg";
 import { createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { wikiAttachmentSignInLocation } from "@smart-church/contracts";
-import type { AuthStatus, AuthenticatedUser, Contact, ContactRelationship, CreateAdminAccount, CreateContact, CreateDepartment, CreateServiceEvent, CreateSiteUser, DepartmentProfile, EventRegistration, HttpAccessMode, LocationPermission, LoginCredentials, PublicRegistrationEvent, ServerPermission, ServiceEvent, ServiceEventCheckIn, ServicePlanTemplate, SiteUser, UpdateDepartmentProfile, UserPhoneNumber, UserRelationshipInput, UserRelationshipKind, VisitorFollowUp, WorshipSong } from "@smart-church/contracts";
+import type { AuthStatus, AuthenticatedUser, Contact, ContactRelationship, CreateAdminAccount, CreateContact, CreateDepartment, CreateServiceEvent, CreateSiteUser, DepartmentProfile, EventRegistration, HttpAccessMode, LocationPermission, LoginCredentials, PublicRegistrationEvent, ServerPermission, ServiceEvent, ServiceEventCheckIn, ServicePlanTemplate, ServicePosition, SiteUser, UpdateDepartmentProfile, UserPhoneNumber, UserRelationshipInput, UserRelationshipKind, VisitorFollowUp, WorshipSong } from "@smart-church/contracts";
 import { closeDatabase, departmentId, departmentName, initializeDatabase, installationId, pool } from "./database.js";
 import { VideoWorkerSupervisor } from "./modules/video-steffisburg/worker-supervisor.js";
 import { getRegisteredServerModuleCatalog, getRegisteredServerModuleIds, getRequiredModuleDependencies, getRequiredServerModuleIds, installSiteWriteFenceTriggers, isServerModuleEnabled, onServerModuleActivationChange, registerServerModules, setServerModuleEnabled } from "./modules/module-sdk.js";
@@ -1188,7 +1189,14 @@ app.get("/api/service-plan-templates", async (request, reply): Promise<ServicePl
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply);
   if (!selectedDepartmentId) return reply;
-  return listServicePlanTemplates(selectedDepartmentId);
+  reply.header("Cache-Control", "private, no-store");
+  const templates = await listServicePlanTemplates(selectedDepartmentId);
+  const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
+  if (canManage) return templates;
+  const categories = await readStaffingCategoryMap(pool, selectedDepartmentId);
+  const visible = (position: ServicePosition) => canViewStaffingPosition(categories, position);
+  return templates.map(template => ({ ...template, positions: template.positions.filter(visible),
+    items: redactStaffingAgenda(template.items, template.positions, visible) }));
 });
 
 app.post<{ Body: ServicePlanTemplateInput }>("/api/service-plan-templates", { schema: { body: servicePlanTemplateBodySchema } }, async (request, reply): Promise<ServicePlanTemplate | { error: string }> => {
@@ -2955,6 +2963,7 @@ app.delete<{ Params: { id: string } }>("/api/contacts/:id", {
 });
 
 app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error: string }> => {
+  reply.header("Cache-Control", "private, no-store");
   if (!databaseReady || !pool) {
     return reply.code(503).send({ error: "Configure DATABASE_URL to enable saved services and events." });
   }
@@ -3001,15 +3010,20 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   ) : { rows: [] };
   const assigneesById = new Map(assignees.rows.map(({ id, name }) => [id, name]));
   const responsesByPosition = new Map(responseRows.rows.map((row) => [`${row.event_id}:${row.position_index}`, row]));
+  const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
+  const staffingCategories = canManageRegistrations ? null : await readStaffingCategoryMap(pool, selectedDepartmentId);
   return result.rows.map((row) => {
     const event = mapServiceEvent({ ...row, asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
-    const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
     const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
     const openLocalEvent = !row.source_system && !row.cancelled_at;
-    const canFillEventRoles = openLocalEvent && row.delegate_staffing && currentContactId
+    const canFillEventRoles = openLocalEvent && row.delegate_staffing && currentContactId && linkedContact.rows[0]?.active_contact
       && !request.headers.authorization && !request.authenticatedUser?.isServiceUser
       && row.local_responsible_contact_ids?.includes(currentContactId);
-    const positions = (visibleEvent.positions ?? []).map((position, index) => {
+    const visibleStaffing = (position: ServicePosition) => Boolean(!staffingCategories || canFillEventRoles
+      || canViewStaffingPosition(staffingCategories, position, currentContactId));
+    const positions = (visibleEvent.positions ?? []).map<ServicePosition>((position, index) => {
+      // Preserve the persisted slot number used by duty responses and assignment routes.
+      if (!visibleStaffing(position)) return { name: "" };
       const { sourceAssigneeName, sourcePastorName, sourceResponseStatus, canDecline: _canDecline, ...role } = position;
       const response = responsesByPosition.get(`${event.id}:${index}`);
       const assignedToCurrentUser = Boolean(currentContactId && position.contactId === currentContactId);
@@ -3027,7 +3041,10 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
     return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}),
       ...(row.churchtools_attachment_source ? { churchToolsAttachmentSource: true } : {}),
       ...(churchToolsSavedFiles.has(event.id) ? { churchToolsSavedAttachmentSource: true } : {}),
-      ...(canFillEventRoles ? { canFillEventRoles: true } : {}), pastorNames, positions };
+      ...(canFillEventRoles ? { canFillEventRoles: true } : {}),
+      ...(staffingCategories && !canFillEventRoles ? {
+        timePlan: redactStaffingAgenda(visibleEvent.timePlan ?? [], visibleEvent.positions ?? [], visibleStaffing),
+      } : {}), pastorNames, positions };
   });
 });
 
@@ -3835,7 +3852,12 @@ app.post<{ Params: { id: string }; Body: { fromPositionIndex: number; toPosition
     const from = source.positions?.[request.body.fromPositionIndex];
     const to = target.positions?.[request.body.toPositionIndex];
     if (!from || from.contactId !== contactId) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "You may request a swap only for your own assigned position." }); }
-    if (!to?.contactId || to.contactId === contactId) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose a different assigned volunteer to request the swap from." }); }
+    const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
+    if (!to?.contactId || to.contactId === contactId
+      || (!canManage && !canViewStaffingPosition(await readStaffingCategoryMap(client, selectedDepartmentId), to, contactId))) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: "Choose a different assigned volunteer to request the swap from." });
+    }
     if (from.swapAllowed === false || to.swapAllowed === false) {
       await client.query("ROLLBACK"); return reply.code(409).send({ error: "Volunteer swaps are disabled for one of these roles." });
     }
@@ -4295,6 +4317,10 @@ registerWorshipCommentRoutes(app, { pool: pool ?? null, available: () => databas
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerEventStaffingRoleRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerEventStaffingCategories(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 

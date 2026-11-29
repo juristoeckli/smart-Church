@@ -25,6 +25,7 @@ import { VolunteerQualificationReview, type VolunteerQualification } from "./Vol
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./VolunteerAvailability";
 import { buildStaffingMatrix, StaffingRosterMatrix, CompareStaffingEvent } from "./StaffingRosterMatrix";
+import { StaffingCategorySettings, staffingCategoryKey, useStaffingCategories } from "./StaffingCategorySettings";
 import { csvCell, printHtml } from "./service-exports";
 import { openServicePlanPrint, servicePlanSectionHeading, servicePlanSongDetails } from "./service-plan-print";
 import { LiveRunSheet } from "./LiveRunSheet";
@@ -346,7 +347,7 @@ function EventPositionSwapControls({ event, rosterEvents, contacts, swaps, selec
 }) {
   if (event.cancelledAt || event.importedFrom) return null;
   const today = new Date().toISOString().slice(0, 10);
-  const matchesCategory = (position: ServicePosition | undefined) => categoryFilter === "" || (categoryFilter === UNCATEGORIZED_ROLE_FILTER ? !position?.category?.trim() : position?.category?.trim().toLocaleLowerCase() === categoryFilter.toLocaleLowerCase());
+  const matchesCategory = (position: ServicePosition | undefined) => categoryFilter === "" || (categoryFilter === UNCATEGORIZED_ROLE_FILTER ? !staffingCategoryKey(position?.category) : staffingCategoryKey(position?.category) === categoryFilter);
   const eventSwaps = swaps.filter((swap) =>
     (swap.event_id === event.id && matchesCategory(event.positions?.[swap.from_position_index]))
     || (swap.target_event_id === event.id && matchesCategory(event.positions?.[swap.to_position_index])));
@@ -567,6 +568,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   return <>{props.openDuties && <MyDutyRequests event={event} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3>{translate("events.positions")}</h3>
     <ul>{positions.map((position, index) => {
+      if (!position.name) return null;
       const person = contacts.find((contact) => contact.id === position.contactId);
       return <li key={index}>
         <strong>{position.name}</strong>
@@ -647,6 +649,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [qualificationManagerOpen, setQualificationManagerOpen] = useState(false);
   const [staffingRoleCatalogOpen, setStaffingRoleCatalogOpen] = useState(false);
   const staffingRoleCatalog = useServiceStaffingRoles(departmentId, canManage);
+  const staffingCategoryDirectory = useStaffingCategories(departmentId);
+  const [staffingCategorySettingsOpen, setStaffingCategorySettingsOpen] = useState(false);
+  const [showHiddenStaffingColumns, setShowHiddenStaffingColumns] = useState(false);
   const [swapTargetByPosition, setSwapTargetByPosition] = useState<Record<string, string>>({});
   const [resources, setResources] = useState<BookableResource[]>([]);
   const [servicePlanTemplates, setServicePlanTemplates] = useState<ServicePlanTemplate[]>([]);
@@ -837,15 +842,36 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
   }, [events, filter, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
-  const roleCategoryOptions = useMemo(() => [...new Set(events.flatMap((event) => (event.positions ?? []).map((position) => position.category?.trim()).filter((category): category is string => Boolean(category))))].sort((a, b) => a.localeCompare(b)), [events]);
-  const hasUncategorizedRoles = useMemo(() => events.some((event) => (event.positions ?? []).some((position) => !position.category?.trim())), [events]);
-  const roleCategoryMatches = (position: ServicePosition) => roleCategoryFilter === ""
-    || (roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? !position.category?.trim() : position.category?.trim().toLocaleLowerCase() === roleCategoryFilter.toLocaleLowerCase());
+  const staffingCategories = new Map(staffingCategoryDirectory.categories.map(category => [category.key, category]));
+  const assignedCategoryNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const event of events) for (const position of event.positions ?? []) {
+      const name = position.category?.trim();
+      if (name) names.set(staffingCategoryKey(name), name);
+    }
+    return names;
+  }, [events]);
+  function categoryOrder(key: string) {
+    return staffingCategories.get(key)?.sortOrder ?? 0;
+  }
+  const roleCategoryOptions = [...assignedCategoryNames].map(([key, name]) => ({ key, name: staffingCategories.get(key)?.name ?? name }))
+    .sort((first, second) => categoryOrder(first.key) - categoryOrder(second.key) || first.name.localeCompare(second.name));
+  const hasHiddenStaffingCategories = roleCategoryOptions.some(({ key }) => staffingCategories.get(key)?.hiddenByDefault);
+  const hasUncategorizedRoles = useMemo(() => events.some(event =>
+    event.positions?.some(position => position.name && !position.category?.trim())), [events]);
+  const roleCategoryMatches = (position: ServicePosition) => Boolean(position.name) && (roleCategoryFilter === ""
+    || (roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? !staffingCategoryKey(position.category) : staffingCategoryKey(position.category) === roleCategoryFilter));
+  useEffect(() => {
+    setRoleCategoryFilter("");
+    setShowHiddenStaffingColumns(false);
+  }, [departmentId]);
   const showUnfilledRoles = canManage && staffingFilter === "unfilled";
   const showMyDuties = staffingFilter === "mine" || staffingFilter === "requested";
   const showMyRequests = staffingFilter === "requested";
   const dutyPositionMatches = (position: ServicePosition) =>
-    roleCategoryMatches(position) && (!showUnfilledRoles || (!position.contactId && !position.assigneeName))
+    roleCategoryMatches(position)
+    && (showMyDuties || Boolean(roleCategoryFilter) || showHiddenStaffingColumns || !staffingCategories.get(staffingCategoryKey(position.category))?.hiddenByDefault)
+    && (!showUnfilledRoles || (!position.contactId && !position.assigneeName))
     && (!showMyDuties || Boolean(position.canRespond))
     && (!showMyRequests || (position.responseStatus ?? "pending") === "pending");
   const responsibleIdsForEvent = (event: ServiceEvent) =>
@@ -893,7 +919,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     ? buildOwnDutyRows(dutyRosterEvents, dutyPositionMatches, showMyRequests, eventTimeLabel)
     : [];
   const staffingMatrix = canManage && scheduleView === "roster" && eventsDepartmentId === departmentId
-    ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel) : null;
+    ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel, staffingCategories) : null;
   const attendanceDatesInvalid = Boolean(attendanceFrom && attendanceTo && attendanceFrom > attendanceTo);
   const attendanceEvents = attendanceDatesInvalid ? [] : filterAttendanceDates(filteredEvents, attendanceFrom, attendanceTo);
   const attendanceCounts = sumAttendance(attendanceEvents);
@@ -1309,7 +1335,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     popup.document.open();
     popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Event staffing roster</title><style>
       @page{size:auto;margin:14mm}body{font:12px/1.4 Arial,sans-serif;color:#17211a;margin:0}h1{font-size:21px;margin:0 0 4px}p{margin:0 0 16px;color:#526057;font-size:11px}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{break-inside:avoid}th,td{padding:7px 6px;border:1px solid #cfd6d0;text-align:left;vertical-align:top}th{background:#edf2ed;font-weight:700}.cancelled{color:#a32626;font-size:10px}.print-actions{margin:0 0 14px}@media print{.print-actions{display:none}}
-      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : roleCategoryFilter : "All role categories")}${showUnfilledRoles ? " · Unfilled roles only" : showMyRequests ? " · My pending requests" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
+      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${showUnfilledRoles ? " · Unfilled roles only" : showMyRequests ? " · My pending requests" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
     popup.document.close();
   }
 
@@ -1474,7 +1500,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           <h1>{translate("events.title")}</h1>
           <p className="page-subtitle">{translate("events.subtitle")}</p>
         </div>
-        <div className="event-heading-actions"><button className="button button-secondary" type="button" onClick={() => setIsWorshipLibraryOpen(true)}><Music2 size={16} /> {translate("events.worshipLibrary")}</button>{canManage && <><button className="button button-secondary" type="button" onClick={() => void openVisitorFollowUps()}><ClipboardList size={17} /> {translate("events.visitorFollowups")}</button><button className="button button-secondary" type="button" onClick={() => setQualificationManagerOpen(true)}><Users size={16} /> Volunteer qualifications</button><button className="button button-secondary" type="button" onClick={() => setStaffingRoleCatalogOpen(true)}>Staffing roles</button><button className="button button-primary" type="button" onClick={openCreateModal}><Plus size={18} /> {translate("events.addEvent")}</button></>}</div>
+        <div className="event-heading-actions"><button className="button button-secondary" type="button" onClick={() => setIsWorshipLibraryOpen(true)}><Music2 size={16} /> {translate("events.worshipLibrary")}</button>{canManage && <><button className="button button-secondary" type="button" onClick={() => void openVisitorFollowUps()}><ClipboardList size={17} /> {translate("events.visitorFollowups")}</button><button className="button button-secondary" type="button" onClick={() => setQualificationManagerOpen(true)}><Users size={16} /> Volunteer qualifications</button><button className="button button-secondary" type="button" onClick={() => setStaffingRoleCatalogOpen(true)}>Staffing roles</button><button className="button button-secondary" type="button" onClick={() => setStaffingCategorySettingsOpen(true)}>{translateEventText("Staffing categories")}</button><button className="button button-primary" type="button" onClick={openCreateModal}><Plus size={18} /> {translate("events.addEvent")}</button></>}</div>
       </section>
       <VolunteerAvailability key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         onChanged={() => setAbsenceRevision((current) => current + 1)}
@@ -1495,7 +1521,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       <section className="directory-card">
         <div className="directory-heading"><div><h2>{translate("events.schedule")}</h2><p>{translate("events.scheduleDescription")}</p></div></div>
         <div className="directory-toolbar event-toolbar">
-          <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{canManage && (scheduleView === "list" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => setRoleCategoryFilter(event.target.value)}><option value="">All role categories</option>{roleCategoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
+          <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{canManage && (scheduleView === "list" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => setRoleCategoryFilter(event.target.value)}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
           <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
           <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} />
           {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
@@ -1512,6 +1538,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
             {canManage && <button className={scheduleView === "workload" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "workload"} onClick={() => setScheduleView("workload")}>Workload</button>}
           </div>
           {(scheduleView === "list" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={!canManage && staffingFilter === "unfilled" ? "all" : staffingFilter} onChange={(event) => setStaffingFilter(event.target.value as typeof staffingFilter)}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option>{canManage && <option value="unfilled">Unfilled roles only</option>}</select></label>}
+          {hasHiddenStaffingCategories && !roleCategoryFilter && (scheduleView === "list" || scheduleView === "roster") && !showMyDuties && <button className="button button-secondary" type="button" aria-pressed={showHiddenStaffingColumns} onClick={() => setShowHiddenStaffingColumns(current => !current)}>{translateEventText("Show hidden staffing categories")}</button>}
           {canManage && (scheduleView === "list" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option><option value="unassigned">No responsible person</option>{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
           {comparisonAvailable && staffingComparison.marked.size > 0 && <>
             <button className="button button-secondary" type="button"
@@ -1580,7 +1607,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       </section>
 
       <footer className="page-footer"><span>{translate("events.footer")}</span><span>© 2026 Smart Church</span></footer>
-      {staffingRoleCatalogOpen && canManage && <StaffingRoleCatalog key={departmentId} departmentId={departmentId} csrfToken={csrfToken} catalog={staffingRoleCatalog} groups={groupDirectory} t={translateEventText} onDeclinePolicyChanged={() => void loadEvents()} onClose={() => setStaffingRoleCatalogOpen(false)} />}
+      {staffingCategorySettingsOpen && canManage && <StaffingCategorySettings key={departmentId} departmentId={departmentId} location={departmentLocation} csrfToken={csrfToken} directory={staffingCategoryDirectory} knownNames={[...assignedCategoryNames.values(), ...staffingRoleCatalog.roles.flatMap(role => role.category ? [role.category] : [])]} onClose={() => setStaffingCategorySettingsOpen(false)} onChanged={() => void loadEvents()} t={translateEventText} />}
+      {staffingRoleCatalogOpen && canManage && <StaffingRoleCatalog key={departmentId} departmentId={departmentId} csrfToken={csrfToken} catalog={staffingRoleCatalog} categoryNames={staffingCategoryDirectory.categories.map(category => category.name)} groups={groupDirectory} t={translateEventText} onDeclinePolicyChanged={() => void loadEvents()} onClose={() => setStaffingRoleCatalogOpen(false)} />}
       {qualificationManagerOpen && canManage && <VolunteerQualificationSettings departmentId={departmentId} csrfToken={csrfToken} today={today} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning key={departmentId} csrfToken={csrfToken} today={today} agenda={worshipAgenda} worshipFileAccess={worshipFileAccess}
         calendarIndex={calendarIndex} usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
         onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}

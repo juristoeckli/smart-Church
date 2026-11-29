@@ -94,10 +94,11 @@ export function StaffingRolePicker({ roles, selectedId, onChange }: {
   </select></label>;
 }
 
-export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, t, onDeclinePolicyChanged, onClose }: {
+export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, categoryNames, groups, t, onDeclinePolicyChanged, onClose }: {
   departmentId: string;
   csrfToken: string;
   catalog: ReturnType<typeof useServiceStaffingRoles>;
+  categoryNames: readonly string[];
   groups?: readonly StaffingGroupChoice[];
   t: (message: string) => string;
   onDeclinePolicyChanged?: () => void;
@@ -183,8 +184,9 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
       <div className="qualification-manager-fields">
         <label>Name<input required maxLength={80} value={draft.name} disabled={busy}
           onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} /></label>
-        <label>Category<input maxLength={80} value={draft.category} disabled={busy}
+        <label>Category<input list="staffing-category-names" maxLength={80} value={draft.category} disabled={busy}
           onChange={event => setDraft(current => ({ ...current, category: event.target.value }))} /></label>
+        <datalist id="staffing-category-names">{categoryNames.map(name => <option key={name} value={name} />)}</datalist>
         <label className="qualification-manager-active"><input type="checkbox" checked={draft.eventChatAllowed} disabled={busy}
           onChange={event => setDraft(current => ({ ...current, eventChatAllowed: event.target.checked }))} />Allow access to event chat</label>
       </div>

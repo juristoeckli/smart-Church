@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
+import { canViewStaffingPosition, readStaffingCategoryMap } from "./event-staffing-categories.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -62,7 +63,9 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
         ARRAY(SELECT link.group_id FROM service_staffing_role_candidate_groups link
           WHERE $2::boolean AND link.department_id=role.department_id AND link.staffing_role_id=role.id ORDER BY link.group_id) AS "candidateGroupIds"
       FROM service_staffing_roles role WHERE department_id=$1 ORDER BY archived_at IS NOT NULL,lower(category),lower(name),id`, [departmentId, canManage]);
-    return { roles: rows.map(({ category, ...row }) => ({ ...row, ...(category ? { category } : {}) })) };
+    const categories = canManage ? null : await readStaffingCategoryMap(pool!, departmentId);
+    return { roles: rows.filter(role => !categories || canViewStaffingPosition(categories, role))
+      .map(({ category, ...row }) => ({ ...row, ...(category ? { category } : {}) })) };
   });
 
   async function save(request: FastifyRequest, reply: FastifyReply, id?: string, input?: RoleInput) {

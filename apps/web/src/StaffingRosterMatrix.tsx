@@ -15,6 +15,7 @@ export function buildStaffingMatrix(
   matchesPosition: (position: ServicePosition) => boolean,
   formatDate: (date: string) => string,
   formatTime: (event: ServiceEvent) => string,
+  settings: ReadonlyMap<string, { name: string; sortOrder: number }> = new Map(),
 ): Matrix {
   const names = new Map(contacts.map((person) => [person.id, `${person.firstName} ${person.lastName}`]));
   const categories = new Map<string, string>();
@@ -24,7 +25,7 @@ export function buildStaffingMatrix(
       if (!matchesPosition(position)) return;
       const category = position.category?.trim() ?? "";
       const key = category.toLowerCase();
-      if (!categories.has(key)) categories.set(key, category || "No role category");
+      if (!categories.has(key)) categories.set(key, settings.get(key)?.name ?? (category || "No role category"));
       const assignee = names.get(position.contactId ?? "") ?? position.assigneeName ?? (position.contactId ? "Assigned person unavailable" : "");
       const status = position.responseStatus === "accepted" ? "Confirmed"
         : position.responseStatus === "declined" ? "Declined" : position.contactId ? "Requested" : assignee ? "Assigned" : "Unfilled";
@@ -37,7 +38,8 @@ export function buildStaffingMatrix(
     return [{ event, date: formatDate(event.eventDate), time: formatTime(event), location: [event.location, event.room].filter(Boolean).join(" · "),
       responsible: names.get(event.responsibleContactId ?? "") ?? "", roles }];
   });
-  return { categories: [...categories].map(([key, name]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name)), rows };
+  return { categories: [...categories].map(([key, name]) => ({ key, name })).sort((a, b) =>
+    (settings.get(a.key)?.sortOrder ?? 0) - (settings.get(b.key)?.sortOrder ?? 0) || a.name.localeCompare(b.name)), rows };
 }
 
 const roleSummary = (role: Role) => [role.assignee, role.status].filter(Boolean).join(" · ");
