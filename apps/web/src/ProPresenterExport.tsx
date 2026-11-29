@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { Download } from "lucide-react";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
+import { savedProjectionFiles } from "./worship-projection-files";
 import { proPresenter7Playlist } from "./pro-presenter-playlist";
 
-export function ProPresenterExport({ event, songs }: {
+export function ProPresenterExport({ event, songs, departmentId }: {
   event: Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
   songs: WorshipSong[];
+  departmentId: string;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
@@ -19,7 +21,8 @@ export function ProPresenterExport({ event, songs }: {
     setError("");
     setResult(undefined);
     try {
-      const { blob, embeddedCount, missingSongs } = await proPresenter7Playlist(event, songs, files);
+      const source = await savedProjectionFiles(event, songs, departmentId, "propresenter7", true, files);
+      const { blob, embeddedCount, missingSongs } = await proPresenter7Playlist(event, songs, source);
       const title = event.title.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, "-").trim().slice(0, 100);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -40,7 +43,7 @@ export function ProPresenterExport({ event, songs }: {
   return <details className="event-projection-export">
     <summary className="button button-secondary"><Download size={15} /> ProPresenter 7</summary>
     <form onSubmit={eventSubmit => void download(eventSubmit)}>
-      <p>Choose presentation files named Song Title.pro or Song Title - Arrangement.pro. Songs without matching files become playlist placeholders.</p>
+      <p>Saved arrangement files are included when available. To supply a file for this download, use Song Title.pro or Song Title - Arrangement.pro.</p>
       <label>Presentation files<input type="file" accept=".pro" multiple disabled={busy}
         onChange={change => { setFiles(Array.from(change.currentTarget.files ?? [])); setError(""); setResult(undefined); }} /></label>
       <button className="button button-secondary" type="submit" disabled={busy}>

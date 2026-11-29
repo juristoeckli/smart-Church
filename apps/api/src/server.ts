@@ -10,6 +10,7 @@ import { registerLiveRunSheetRoutes } from "./event-live-run-sheet.js";
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
 import { normalizedWorshipLabels, validWorshipArrangementSource, worshipCcliSchema, worshipLabelsSchema, worshipMeterSchema, worshipTempoSchema } from "./worship-catalog-metadata.js";
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
+import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
 import { registerRegistrationReceiptRoutes } from "./event-registration-notices.js";
@@ -4048,6 +4049,10 @@ registerLiveRunSheetRoutes(app, { pool: pool ?? null, available: () => databaseR
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerEventVolunteerAbsenceRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerWorshipProjectionFileRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 

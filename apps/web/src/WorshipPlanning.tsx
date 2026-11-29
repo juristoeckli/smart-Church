@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Music2, Plus, Search, Trash2, X } from "lucide-react";
 import type { Contact, ServicePlanItem, ServicePlanTemplate, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
+import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { effectiveServicePlanRoles, servicePlanContactNames } from "./service-plan-responsibility-ui";
 import { getActiveLanguage, translate } from "./i18n";
@@ -38,7 +39,7 @@ function editSongDraft(song: WorshipSong): SongDraft {
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles }: { departmentId: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
   const [tab, setTab] = useState<Tab>(canManage && initialTemplate ? "plans" : "songs");
   const [songs, setSongs] = useState<WorshipSong[]>([]);
   const [plans, setPlans] = useState<ServicePlanTemplate[]>([]);
@@ -285,6 +286,7 @@ export function WorshipPlanning({ departmentId, canManage, onClose, onChanged, o
               <button className="button button-secondary" type="button" onClick={() => setSongDraft(current => current && { ...current,
                 arrangements: current.arrangements.filter((_, itemIndex) => itemIndex !== index) })}><Trash2 size={14} />{translate("events.removeArrangement")}</button>
             </div>
+            {arrangement.id && <WorshipProjectionFiles key={arrangement.id} arrangementId={arrangement.id} departmentId={departmentId} csrfToken={csrfToken} />}
           </fieldset>)}
           <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
         </form> : <div className="worship-list">{filteredSongs.map((song) => <article id={`worship-song-${song.id}`} tabIndex={-1} className="worship-list-item" key={song.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{song.title}</strong><small>{[song.authors, song.defaultKey, song.bpm && `${song.bpm} BPM`, song.timeSignature, song.ccliNumber && `CCLI #${song.ccliNumber}`].filter(Boolean).join(" · ") || translate("events.arrangements")}</small>

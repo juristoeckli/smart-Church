@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
+import { savedProjectionFiles } from "./worship-projection-files";
 import { downloadSongBeamerSchedule, downloadSongBeamerBundle } from "./song-beamer-schedule";
 
-export function SongBeamerExport({ event, songs }: {
+export function SongBeamerExport({ event, songs, departmentId }: {
   event: Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
   songs: WorshipSong[];
+  departmentId: string;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [includeArrangements, setIncludeArrangements] = useState(false);
@@ -19,7 +21,8 @@ export function SongBeamerExport({ event, songs }: {
     setError("");
     setResult(undefined);
     try {
-      setResult(await downloadSongBeamerBundle(event, songs, includeArrangements, files));
+      const source = await savedProjectionFiles(event, songs, departmentId, "songbeamer", includeArrangements, files);
+      setResult(await downloadSongBeamerBundle(event, songs, includeArrangements, source));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create the SongBeamer bundle.");
     } finally {
@@ -38,7 +41,7 @@ export function SongBeamerExport({ event, songs }: {
     <div className="form-actions">
       <button className="button button-secondary" type="button" disabled={busy}
         onClick={() => downloadSongBeamerSchedule(event, songs, includeArrangements)}>Download schedule</button>
-      <button className="button button-secondary" type="button" disabled={!files.length || busy}
+      <button className="button button-secondary" type="button" disabled={busy}
         onClick={() => void bundle()}>{busy ? "Preparing ZIP…" : "Download schedule with songs"}</button>
     </div>
     {error && <p role="alert">{error}</p>}
