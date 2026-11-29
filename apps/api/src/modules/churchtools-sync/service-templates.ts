@@ -3,6 +3,13 @@ import type { ServiceEventTemplateDefaults } from "@smart-church/contracts";
 import type { PoolClient } from "pg";
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { normalizeChurchToolsResponsibleIds } from "./event-responsibles.js";
+import { churchToolsTemplateCalendarKey, reviewChurchToolsTemplateCalendars, ServiceTemplateReviewError,
+  type TemplateCalendarMapping } from "./service-template-calendars.js";
+
+import { resolveChurchToolsTemplateStaffingPositions, reviewChurchToolsTemplateStaffing,
+  type TemplateStaffingRoleMapping, type TemplateStaffingSourceSlot } from "./service-template-staffing.js";
+
+export { ServiceTemplateReviewError, type TemplateCalendarMapping } from "./service-template-calendars.js";
 
 export type ChurchToolsTemplateKind = "event" | "agenda";
 type Db = Pick<PoolClient, "query">;
@@ -10,7 +17,9 @@ type Scope = { departmentId: string; instanceUrl: string; kind: ChurchToolsTempl
 type Raw = Record<string, unknown>;
 type Template = { sourceId: string; name: string; description: string; positions: Array<{ name: string }>;
   sourceItems: ReturnType<typeof normalizeChurchToolsAgenda>["items"]; omitted: string[]; blocked: string[];
-  eventDefaults?: ServiceEventTemplateDefaults; sourceAdminIds?: string[]; unsupportedTime?: boolean; unsupportedAdministrators?: boolean };
+  eventDefaults?: ServiceEventTemplateDefaults; sourceAdminIds?: string[]; sourceCalendarId?: string;
+  sourceStaffingSlots?: TemplateStaffingSourceSlot[];
+  unsupportedTime?: boolean; unsupportedAdministrators?: boolean };
 const object = (value: unknown): Raw | null => value && typeof value === "object" && !Array.isArray(value) ? value as Raw : null;
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const plain = (value: unknown) => text(value).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
@@ -36,6 +45,7 @@ function readItems(payload: unknown, limit: number, label: string) {
 
 function eventDefaults(row: Raw, roles: Map<string, string>, template: Template) {
   const roleRows = row.services;
+  const sourceSlots: TemplateStaffingSourceSlot[] = [];
   let count = 0;
   const seen = new Set<string>();
   if (!Array.isArray(roleRows)) template.blocked.push("invalid_service_roles");
@@ -50,11 +60,13 @@ function eventDefaults(row: Raw, roles: Map<string, string>, template: Template)
       }
       seen.add(serviceId);
       count += slots;
-      const name = roles.get(serviceId);
+      const name = roles.get(serviceId) ?? "";
+      if (slots) sourceSlots.push({ sourceServiceId: serviceId, sourceName: name, count: slots });
       if (slots && (!name || name.length > 80)) template.omitted.push("unavailable_role_names");
       else if (name && count <= 40) template.positions.push(...Array.from({ length: slots }, () => ({ name })));
     }
   }
+  if (sourceSlots.length) template.sourceStaffingSlots = sourceSlots;
   if (count > 40) template.blocked.push("too_many_volunteer_slots");
   template.description = plain(row.description);
   if (template.description.length > 1000) {
@@ -128,6 +140,7 @@ export function readChurchToolsServiceTemplates(kind: ChurchToolsTemplateKind, p
   return readItems(payload, 100, "templates").map(({ id, row }) => {
     const name = text(kind === "event" ? row.templateName : row.name);
     const template: Template = { sourceId: id, name: name.slice(0, 160), description: "", positions: [], sourceItems: [], omitted: [], blocked: [] };
+    template.sourceCalendarId = churchToolsAgendaSourceId(row.calendarId) ?? undefined;
     if (!name || name.length > 160) template.blocked.push("invalid_template_name");
     if (kind === "event") eventDefaults(row, roles, template);
     else agendaDefaults(row, template);
@@ -136,7 +149,13 @@ export function readChurchToolsServiceTemplates(kind: ChurchToolsTemplateKind, p
   });
 }
 
-export async function reviewChurchToolsServiceTemplates(db: Db, scope: Scope, templates: Template[], lock = false) {
+export async function reviewChurchToolsServiceTemplates(db: Db, scope: Scope, templates: Template[], lock = false,
+  calendarMappings: readonly TemplateCalendarMapping[] = [], staffingRoleMappings: readonly TemplateStaffingRoleMapping[] = []) {
+  const calendars = await reviewChurchToolsTemplateCalendars(db, scope,
+    templates.flatMap(template => template.sourceCalendarId ? [template.sourceCalendarId] : []), calendarMappings, lock);
+  const staffing = await reviewChurchToolsTemplateStaffing(db, scope,
+    templates.flatMap(template => (template.sourceStaffingSlots ?? []).map(slot => slot.sourceServiceId)), staffingRoleMappings, lock);
+  if (lock) await db.query("LOCK TABLE service_plan_templates IN SHARE ROW EXCLUSIVE MODE");
   const [local, links] = await Promise.all([
     db.query<{ id: string; name: string }>("SELECT id,name FROM service_plan_templates WHERE department_id=$1", [scope.departmentId]),
     db.query<{ source_id: string; source_hash: string; template_id: string; active: boolean }>(`SELECT receipt.source_id,receipt.source_hash,receipt.template_id,target.active
@@ -159,7 +178,7 @@ export async function reviewChurchToolsServiceTemplates(db: Db, scope: Scope, te
   )).rows.map(row => [row.source_person_id, row.id] as const) : []);
   const resolved = await resolveChurchToolsAgendaSongs(db, scope.departmentId, scope.instanceUrl, templates.flatMap(({ sourceItems }) => sourceItems));
   let offset = 0;
-  const rows = templates.map(({ sourceItems, eventDefaults, sourceAdminIds, unsupportedTime, unsupportedAdministrators, ...template }) => {
+  const rows = templates.map(({ sourceItems, eventDefaults, sourceAdminIds, sourceCalendarId, sourceStaffingSlots, unsupportedTime, unsupportedAdministrators, ...template }) => {
     const items = resolved.slice(offset, offset + sourceItems.length);
     offset += sourceItems.length;
     const localResponsibleContactIds = (sourceAdminIds ?? []).flatMap(id => {
@@ -174,31 +193,43 @@ export async function reviewChurchToolsServiceTemplates(db: Db, scope: Scope, te
     else if (defaults.startTime) omissions.delete("default_event_time_and_duration");
     if (unsupportedAdministrators) omissions.add("default_event_administrators");
     else if (sourceAdminIds?.length === localResponsibleContactIds.length) omissions.delete("default_event_administrators");
+    const sourceCalendarKey = sourceCalendarId && churchToolsTemplateCalendarKey(scope, sourceCalendarId);
+    const selectedCalendar = sourceCalendarKey ? calendars.selected.get(sourceCalendarKey) : undefined;
+    const calendarMapping = sourceCalendarKey ? { sourceCalendarKey, calendarId: selectedCalendar?.id ?? null,
+      calendarName: selectedCalendar?.name ?? null, calendarScope: selectedCalendar?.scope ?? null } : undefined;
+    if (selectedCalendar) omissions.delete("default_calendar");
+    const resolvedStaffing = sourceStaffingSlots && resolveChurchToolsTemplateStaffingPositions(scope, sourceStaffingSlots, staffing.selected);
+    if (resolvedStaffing && !resolvedStaffing.unavailableRoleNames) omissions.delete("unavailable_role_names");
     if (sourceItems.some(({ sourceSongId, sourceArrangementId }, index) =>
       (sourceSongId && !items[index].songId) || (sourceArrangementId && !items[index].arrangementId))) omissions.add("unlinked_songs_or_arrangements");
     const legacySourceHash = hash([template, sourceItems, items]);
     const hasDefaults = Object.keys(defaults).length > 0;
-    const sourceHash = hasDefaults || sourceAdminIds ? hash([legacySourceHash, sourceAdminIds, defaults, unsupportedTime]) : legacySourceHash;
-    const blocked = hasDefaults ? template.blocked.filter(reason => reason !== "nothing_importable") : template.blocked;
+    const defaultsSourceHash = hasDefaults || sourceAdminIds ? hash([legacySourceHash, sourceAdminIds, defaults, unsupportedTime]) : legacySourceHash;
+    const calendarSourceHash = sourceCalendarId ? hash([defaultsSourceHash, sourceCalendarId]) : defaultsSourceHash;
+    // Receipts track source changes. The review revision separately binds local mapping choices.
+    const sourceHash = sourceStaffingSlots ? hash([calendarSourceHash, sourceStaffingSlots]) : calendarSourceHash;
+    const positions = resolvedStaffing?.positions ?? template.positions;
+    const blocked = hasDefaults || selectedCalendar || positions.length ? template.blocked.filter(reason => reason !== "nothing_importable") : template.blocked;
     const prior = mapped.get(template.sourceId);
-    const status = prior ? !prior.active ? "archived_local_copy" : prior.source_hash === sourceHash || prior.source_hash === legacySourceHash ? "already_imported" : "source_changed"
+    const unchanged = prior && [sourceHash, calendarSourceHash, defaultsSourceHash, legacySourceHash].includes(prior.source_hash);
+    const status = prior ? !prior.active ? "archived_local_copy" : unchanged ? "already_imported" : "source_changed"
       : blocked.length ? "unsupported"
       : localNames.has(nameKey(template.name)) || (names.get(nameKey(template.name)) ?? 0) > 1 ? "name_conflict" : "create";
-    return { ...template, items, omitted: [...omissions], blocked, eventDefaults: hasDefaults ? defaults : null, sourceHash, status };
+    return { ...template, positions, items, omitted: [...omissions], blocked, eventDefaults: hasDefaults ? defaults : null,
+      calendarMapping, staffingMappings: resolvedStaffing?.sourceRoles, sourceHash, status };
   });
-  return { rows, reviewHash: hash([scope, rows]) };
+  return { rows, calendarChoices: calendars.choices, staffingRoleChoices: staffing.choices, reviewHash: hash([scope, rows]) };
 }
 
 type Review = Awaited<ReturnType<typeof reviewChurchToolsServiceTemplates>>;
 export function publicChurchToolsServiceTemplateReview(review: Review) {
-  return { reviewHash: review.reviewHash, rows: review.rows.map(({ eventDefaults, sourceHash: _sourceHash, ...row }) => ({
+  return { reviewHash: review.reviewHash, calendarChoices: review.calendarChoices, staffingRoleChoices: review.staffingRoleChoices, rows: review.rows.map(({ eventDefaults, sourceHash: _sourceHash, ...row }) => ({
     ...row,
     defaults: eventDefaults ? { title: eventDefaults.title, startTime: eventDefaults.startTime, endTime: eventDefaults.endTime,
       administratorCount: eventDefaults.localResponsibleContactIds?.length ?? 0 } : null,
   })) };
 }
 
-export class ServiceTemplateReviewError extends Error {}
 export async function applyChurchToolsServiceTemplates(db: Db, scope: Scope, review: Review, reviewHash: string, sourceIds: string[]) {
   const byId = new Map(review.rows.map((row) => [row.sourceId, row]));
   const selected = sourceIds.map((id) => byId.get(id));
@@ -210,9 +241,9 @@ export async function applyChurchToolsServiceTemplates(db: Db, scope: Scope, rev
   if (reviewHash !== review.reviewHash) throw new ServiceTemplateReviewError("Source templates or local copies changed. Open a fresh review.");
   for (const row of pending) {
     const templateId = randomUUID();
-    await db.query(`INSERT INTO service_plan_templates(id,department_id,name,description,positions,items,event_defaults)
-      VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb)`, [templateId, scope.departmentId, row.name, row.description,
-      JSON.stringify(row.positions), JSON.stringify(row.items), row.eventDefaults ? JSON.stringify(row.eventDefaults) : null]);
+    await db.query(`INSERT INTO service_plan_templates(id,department_id,name,description,positions,items,event_defaults,calendar_id)
+      VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8)`, [templateId, scope.departmentId, row.name, row.description,
+      JSON.stringify(row.positions), JSON.stringify(row.items), row.eventDefaults ? JSON.stringify(row.eventDefaults) : null, row.calendarMapping?.calendarId ?? null]);
     const result = await db.query(`INSERT INTO churchtools_migration_service_templates(department_id,instance_url,kind,source_id,source_hash,template_id)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
       [scope.departmentId, scope.instanceUrl, scope.kind, row.sourceId, row.sourceHash, templateId]);

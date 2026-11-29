@@ -22,7 +22,11 @@ assert.equal(event.description,"Default event description");
 assert.deepEqual(event.positions.map(({ name }) => name), ["Vocalist", "Vocalist", "Sound"]);
 assert.ok(event.omitted.includes("unavailable_role_names"));
 assert.ok(event.omitted.includes("default_event_facts"));
-assert.doesNotMatch(JSON.stringify(event), /12345|Confidential source value|Actual event title/);
+assert.deepEqual(event.eventDefaults, { title: "Actual event title", startTime: "09:30", endTime: "11:30" });
+assert.deepEqual(event.sourceAdminIds, ["12345"]);
+assert.equal(event.sourceCalendarId, "3");
+assert.deepEqual(event.sourceStaffingSlots.map(({ sourceServiceId, count }) => [sourceServiceId, count]), [["1", 2], ["2", 1], ["3", 1]]);
+assert.doesNotMatch(JSON.stringify(event), /Confidential source value/);
 const [oversized] = readChurchToolsServiceTemplates("event", list([{ ...sourceEvent, services: [{ serviceId: 1, count: 41 }] }]), roles);
 assert.ok(oversized.blocked.includes("too_many_volunteer_slots"));
 

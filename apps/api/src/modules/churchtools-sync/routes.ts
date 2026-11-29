@@ -26,7 +26,9 @@ import { readChurchToolsAllDaySeriesDates, reviewChurchToolsCalendarSeries } fro
 import { applyCalendarServiceEventLinks, calendarServiceEventLinkFingerprint, reviewCalendarServiceEventLinks } from "./calendar-series-event-links.js";
 import { applyChurchToolsFinanceMasterData, ChurchToolsFinanceReviewError, financeBatchId, financeMappingHash, planChurchToolsFinanceMasterData, readChurchToolsFinanceReceipt, type FinanceSelection } from "./finance-masterdata.js";
 
-import { applyChurchToolsServiceTemplates, publicChurchToolsServiceTemplateReview, readChurchToolsServiceTemplates, reviewChurchToolsServiceTemplates, ServiceTemplateReviewError, type ChurchToolsTemplateKind } from "./service-templates.js";
+import { applyChurchToolsServiceTemplates, publicChurchToolsServiceTemplateReview, readChurchToolsServiceTemplates,
+  reviewChurchToolsServiceTemplates, ServiceTemplateReviewError, type ChurchToolsTemplateKind, type TemplateCalendarMapping } from "./service-templates.js";
+import type { TemplateStaffingRoleMapping } from "./service-template-staffing.js";
 
 import { applyChurchToolsVolunteerResponses, readChurchToolsVolunteerResponses, reviewChurchToolsVolunteerResponses, VolunteerResponseReviewError } from "./volunteer-responses.js";
 
@@ -2348,18 +2350,27 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       } finally { db.release(); }
     });
 
-    type TemplateImportBody = { kind: ChurchToolsTemplateKind; reviewHash?: string; sourceIds?: string[] };
+    type TemplateImportBody = { kind: ChurchToolsTemplateKind; reviewHash?: string; sourceIds?: string[];
+      calendarMappings?: TemplateCalendarMapping[]; staffingRoleMappings?: TemplateStaffingRoleMapping[] };
     routes.post<{ Body: TemplateImportBody }>("/api/modules/sync/churchtools/service-templates", {
       schema: { body: { type: "object", additionalProperties: false, required: ["kind"], properties: {
         kind: { type: "string", enum: ["event", "agenda"] }, reviewHash: { type: "string", pattern: "^[a-f0-9]{64}$" },
         sourceIds: { type: "array", minItems: 1, maxItems: 25, uniqueItems: true, items: { type: "string", pattern: "^[1-9][0-9]{0,15}$" } },
+        calendarMappings: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false,
+          required: ["sourceCalendarKey", "calendarId"], properties: {
+            sourceCalendarKey: { type: "string", pattern: "^[a-f0-9]{64}$" }, calendarId: { type: "string", format: "uuid" },
+          } } },
+        staffingRoleMappings: { type: "array", maxItems: 1000, items: { type: "object", additionalProperties: false,
+          required: ["sourceStaffingRoleKey", "staffingRoleId"], properties: {
+            sourceStaffingRoleKey: { type: "string", pattern: "^[a-f0-9]{64}$" }, staffingRoleId: { type: "string", format: "uuid" },
+          } } },
       } } },
     }, async (request, reply) => {
       const departmentId = await department(request, reply, true);
       if (!departmentId || !deps.validateMutation(request, reply)) return reply;
       const config = await settings(departmentId);
       if (!config) return reply.code(404).send({ error: "Configure ChurchTools before reviewing service templates." });
-      const { kind, reviewHash, sourceIds } = request.body;
+      const { kind, reviewHash, sourceIds, calendarMappings, staffingRoleMappings } = request.body;
       if (!!reviewHash !== !!sourceIds) return reply.code(400).send({ error: "Select reviewed templates before importing." });
       const scope = { departmentId, instanceUrl: config.instance_url, kind };
       let templates: ReturnType<typeof readChurchToolsServiceTemplates>;
@@ -2376,8 +2387,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         return reply.code(status).send({ error: error instanceof Error ? error.message : "Could not read ChurchTools service templates." });
       }
       if (!reviewHash || !sourceIds) {
-        const review = await reviewChurchToolsServiceTemplates(pool!, scope, templates);
-        return reply.header("Cache-Control", "private, no-store").send(publicChurchToolsServiceTemplateReview(review));
+        try {
+          const review = await reviewChurchToolsServiceTemplates(pool!, scope, templates, false, calendarMappings, staffingRoleMappings);
+          return reply.header("Cache-Control", "private, no-store").send(publicChurchToolsServiceTemplateReview(review));
+        } catch (error) {
+          if (error instanceof ServiceTemplateReviewError) return reply.code(409).send({ error: error.message });
+          throw error;
+        }
       }
       const db = await pool!.connect();
       try {
@@ -2391,8 +2407,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           WHERE department_id=$1 AND instance_url=$2 AND encrypted_login_token=$3 FOR SHARE`,
         [departmentId, config.instance_url, config.encrypted_login_token]);
         if (!current.rowCount) throw new ServiceTemplateReviewError("The ChurchTools connection changed. Open a fresh review.");
-        await db.query("LOCK TABLE service_plan_templates IN SHARE ROW EXCLUSIVE MODE");
-        const review = await reviewChurchToolsServiceTemplates(db, scope, templates, true);
+        const review = await reviewChurchToolsServiceTemplates(db, scope, templates, true, calendarMappings, staffingRoleMappings);
         const result = await applyChurchToolsServiceTemplates(db, scope, review, reviewHash, sourceIds);
         await db.query("COMMIT");
         return reply.header("Cache-Control", "private, no-store").send(result);
