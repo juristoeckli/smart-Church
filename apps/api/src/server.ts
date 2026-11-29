@@ -975,7 +975,7 @@ async function persistWorshipSong(departmentId: string, id: string, input: Worsh
       throw new Error("This location is read-only.");
     }
     if (id) {
-      const updated = await client.query("UPDATE worship_songs SET title=$3,authors=$4,default_key=$5,notes=$6,bpm=CASE WHEN $7 THEN $8 ELSE bpm END,time_signature=CASE WHEN $9 THEN $10 ELSE time_signature END,ccli_number=CASE WHEN $11 THEN $12 ELSE ccli_number END,categories=COALESCE($13,categories),tags=COALESCE($14,tags),active=true,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id",
+      const updated = await client.query("UPDATE worship_songs SET title=$3,authors=$4,default_key=$5,notes=$6,bpm=CASE WHEN $7 THEN $8 ELSE bpm END,time_signature=CASE WHEN $9 THEN $10 ELSE time_signature END,ccli_number=CASE WHEN $11 THEN $12 ELSE ccli_number END,categories=COALESCE($13,categories),tags=COALESCE($14,tags),updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id",
         [id, departmentId, clean.title, clean.authors, clean.defaultKey, clean.notes, input.bpm !== undefined, input.bpm ?? null,
           input.timeSignature !== undefined, input.timeSignature ?? null, input.ccliNumber !== undefined, input.ccliNumber ?? null,
           input.categories === undefined ? null : clean.categories, input.tags === undefined ? null : clean.tags]);
@@ -1044,11 +1044,12 @@ async function persistServicePlanTemplate(departmentId: string, id: string, inpu
   return { id };
 }
 
-app.get("/api/worship/songs", async (request, reply): Promise<WorshipSong[] | { error: string }> => {
+app.get<{ Querystring: { includeArchived?: string } }>("/api/worship/songs", async (request, reply): Promise<WorshipSong[] | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The worship library is unavailable." });
-  const selectedDepartmentId = await activeDepartmentId(request, reply);
+  const includeArchived = request.query.includeArchived === "true";
+  const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, includeArchived ? "events_manage" : undefined);
   if (!selectedDepartmentId) return reply;
-  return listWorshipSongs(selectedDepartmentId);
+  return listWorshipSongs(selectedDepartmentId, includeArchived);
 });
 
 app.post<{ Body: WorshipSongInput }>("/api/worship/songs", { schema: { body: worshipSongBodySchema } }, async (request, reply): Promise<WorshipSong | { error: string }> => {
@@ -1077,14 +1078,45 @@ app.put<{ Params: { id: string }; Body: WorshipSongInput }>("/api/worship/songs/
   } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not save this song." }); }
 });
 
-app.delete<{ Params: { id: string } }>("/api/worship/songs/:id", { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } }, async (request, reply): Promise<{ archived: true } | { error: string }> => {
-  if (!databaseReady || !pool) return reply.code(503).send({ error: "The worship library is unavailable." });
-  const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
-  if (!selectedDepartmentId) return reply;
-  const result = await pool.query("UPDATE worship_songs SET active=false,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id", [request.params.id, selectedDepartmentId]);
-  if (!result.rowCount) return reply.code(404).send({ error: "Song not found." });
-  return { archived: true };
+const worshipSongIdSchema = { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } } as const;
+
+app.delete<{ Params: { id: string } }>("/api/worship/songs/:id", worshipSongIdSchema, async (request, reply): Promise<{ archived: true } | { error: string }> => {
+  const changed = await setWorshipSongActive(request, reply, false);
+  return changed ? { archived: true } : reply;
 });
+
+app.post<{ Params: { id: string } }>("/api/worship/songs/:id/restore", worshipSongIdSchema, async (request, reply): Promise<{ restored: true } | { error: string }> => {
+  const changed = await setWorshipSongActive(request, reply, true);
+  return changed ? { restored: true } : reply;
+});
+
+async function setWorshipSongActive(request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, active: boolean) {
+  if (!databaseReady || !pool) {
+    reply.code(503).send({ error: "The worship library is unavailable." });
+    return false;
+  }
+  const departmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
+  if (!departmentId) return false;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (!await lockDepartmentForWrite(client, departmentId)) {
+      await client.query("ROLLBACK");
+      reply.code(423).send({ error: "This location is read-only while it is a redundancy standby or fenced site." });
+      return false;
+    }
+    const result = await client.query("UPDATE worship_songs SET active=$3,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id", [request.params.id, departmentId, active]);
+    await client.query("COMMIT");
+    if (result.rowCount) return true;
+    reply.code(404).send({ error: "Song not found." });
+    return false;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 app.get("/api/service-plan-templates", async (request, reply): Promise<ServicePlanTemplate[] | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
