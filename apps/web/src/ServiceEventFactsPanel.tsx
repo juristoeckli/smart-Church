@@ -69,10 +69,13 @@ function ManageFactDefinitions({ departmentId, csrfToken, definitions, onChanged
   </details>;
 }
 
-function ExportEventFacts({ departmentId, eventDate }: { departmentId: string; eventDate: string }) {
+function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable }: { departmentId: string; eventDate: string; churchToolsAvailable: boolean }) {
   const [from, setFrom] = useState(eventDate.slice(0, 7) + "-01");
   const [to, setTo] = useState(eventDate.slice(0, 10));
   const [calendarId, setCalendarId] = useState("");
+  const [exportSource, setExportSource] = useState("local");
+  const [includeCancelled, setIncludeCancelled] = useState(false);
+  const exportChurchTools = churchToolsAvailable && exportSource === "churchtools";
   const [calendars, setCalendars] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -90,13 +93,16 @@ function ExportEventFacts({ departmentId, eventDate }: { departmentId: string; e
     setError("");
     setBusy(true);
     try {
-      const parameters = new URLSearchParams({ from, to, ...(calendarId ? { calendarId } : {}) });
-      const response = await fetch("/api/events/recorded-facts-export?" + parameters, { headers: { "x-department-id": departmentId } });
+      const parameters = new URLSearchParams({ from, to });
+      if (exportChurchTools && includeCancelled) parameters.set("includeCancelled", "true");
+      if (!exportChurchTools && calendarId) parameters.set("calendarId", calendarId);
+      const path = exportChurchTools ? "/api/modules/sync/churchtools/recorded-event-facts-export" : "/api/events/recorded-facts-export";
+      const response = await fetch(path + "?" + parameters, { headers: { "x-department-id": departmentId } });
       if (!response.ok) await readJson(response);
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = `event-facts-${from}-to-${to}.csv`;
+      link.download = `${exportChurchTools ? "churchtools-" : ""}event-facts-${from}-to-${to}.csv`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (failure) {
@@ -110,7 +116,12 @@ function ExportEventFacts({ departmentId, eventDate }: { departmentId: string; e
       <label>From<input type="date" required value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} /></label>
       <label>To<input type="date" required value={to} min={from || undefined} onChange={event => setTo(event.target.value)} /></label>
     </div>
-    {calendars.length > 0 && <label>Calendar<select value={calendarId} onChange={event => setCalendarId(event.target.value)}>
+    {churchToolsAvailable && <label>Values<select value={exportSource} onChange={event => setExportSource(event.currentTarget.value)}>
+      <option value="local">Smart-Church recorded facts</option>
+      <option value="churchtools">Imported ChurchTools facts</option>
+    </select></label>}
+    {exportChurchTools && <label className="event-registration-toggle"><input type="checkbox" checked={includeCancelled} onChange={event => setIncludeCancelled(event.currentTarget.checked)} /><span>Include cancelled events</span></label>}
+    {!exportChurchTools && calendars.length > 0 && <label>Calendar<select value={calendarId} onChange={event => setCalendarId(event.target.value)}>
       <option value="">All events</option>
       {calendars.map(calendar => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
     </select></label>}
@@ -128,7 +139,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
   const [definitionError, setDefinitionError] = useState("");
   const [custom, setCustom] = useState<Record<string, string | null>>({});
   const [entry, setEntry] = useState<SavedFacts>();
-  const [importedFacts, setImportedFacts] = useState<ChurchToolsFact[]>([]);
+  const [importedFacts, setImportedFacts] = useState<ChurchToolsFact[] | null>(null);
   const [draft, setDraft] = useState(() => toDraft({}));
   const [period, setPeriod] = useState(eventDate.slice(0, 7));
   const [summary, setSummary] = useState<ServiceEventFactsPeriod[]>();
@@ -148,8 +159,8 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       }).catch((failure: Error) => { if (!controller.signal.aborted) setDefinitionError(failure.message); });
     void fetch(`/api/modules/sync/churchtools/events/${eventId}/imported-facts`, { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then((response) => response.ok ? response.json() as Promise<{ facts: ChurchToolsFact[] }> : undefined)
-      .then((value) => { if (!controller.signal.aborted) setImportedFacts(Array.isArray(value?.facts) ? value.facts : []); })
-      .catch(() => { if (!controller.signal.aborted) setImportedFacts([]); });
+      .then((value) => { if (!controller.signal.aborted) setImportedFacts(Array.isArray(value?.facts) ? value.facts : null); })
+      .catch(() => { if (!controller.signal.aborted) setImportedFacts(null); });
     void fetch(endpoint, { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(readJson<SavedFacts>).then((value) => {
         if (!controller.signal.aborted) { setEntry(value); setDraft(toDraft(value.facts)); setCustom({}); setError(""); }
@@ -197,7 +208,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     <summary>Recorded event facts</summary>
     {open && <>
       <p>Enter visitor counts and collections recorded at the event. Collection figures are for event reporting.</p>
-      {importedFacts.length > 0 && <section className="event-details-section">
+      {importedFacts && importedFacts.length > 0 && <section className="event-details-section">
         <h3>Facts imported from ChurchTools</h3>
         <dl className="event-details-grid">{importedFacts.map(({ id, label, value, unit }) => <div key={id}>
           <dt>{label}</dt><dd>{value}{unit ? ` ${unit}` : ""}</dd>
@@ -260,6 +271,6 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
         </tr>)}</tbody>
       </table>}
     </>}
-    {open && <ExportEventFacts departmentId={departmentId} eventDate={eventDate} />}
+    {open && <ExportEventFacts departmentId={departmentId} eventDate={eventDate} churchToolsAvailable={importedFacts !== null} />}
   </details>;
 }

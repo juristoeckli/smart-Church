@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
+import { csvDocument } from "../../csv-export.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 
 type Source = {
@@ -14,12 +15,17 @@ type Fact = FactDefinition & { event_id: string; source_event_id: string; source
 const basePath = "/api/modules/sync/churchtools";
 const maxEvents = 1000;
 const maxFacts = 25000;
-const eventLink = (instanceReference: "$2" | "settings.instance_url") => `SELECT event.id AS event_id,COALESCE(
+const sourceEventId = (instanceReference: "$2" | "settings.instance_url") => `COALESCE(
     CASE WHEN provenance.instance_url=${instanceReference} THEN provenance.source_event_id END,
     CASE WHEN provenance.event_id IS NULL AND event.source_system='churchtools' THEN event.source_id END
-  ) AS source_id
-  FROM service_events event LEFT JOIN churchtools_service_event_provenance provenance
+  )`;
+const provenanceJoin = `LEFT JOIN churchtools_service_event_provenance provenance
     ON provenance.department_id=event.department_id AND provenance.event_id=event.id`;
+const storedFactsFrom = `FROM churchtools_event_recorded_facts fact
+  JOIN churchtools_sync_settings settings ON settings.department_id=fact.department_id AND settings.instance_url=fact.instance_url
+  JOIN service_events event ON event.department_id=fact.department_id AND event.id=fact.event_id
+  ${provenanceJoin}
+  WHERE fact.department_id=$1 AND fact.source_event_id=${sourceEventId("settings.instance_url")}`;
 
 function records(payload: Record<string, unknown>): Record<string, unknown>[] {
   if (!Array.isArray(payload.data) || payload.data.some(row => !row || typeof row !== "object" || Array.isArray(row))) {
@@ -93,7 +99,8 @@ export function registerChurchToolsRecordedEventFacts(routes: FastifyInstance, c
   };
 
   async function links(db: Pick<PoolClient, "query">, departmentId: string, instanceUrl: string, from: string, to: string, lock = false) {
-    return (await db.query<EventLink>(`SELECT candidate.event_id,candidate.source_id FROM (${eventLink("$2")}
+    return (await db.query<EventLink>(`SELECT candidate.event_id,candidate.source_id FROM (
+        SELECT event.id AS event_id,${sourceEventId("$2")} AS source_id FROM service_events event ${provenanceJoin}
         WHERE event.department_id=$1 AND event.event_date BETWEEN $3::date AND $4::date
         ORDER BY event.id${lock ? " FOR SHARE OF event" : ""}
       ) candidate WHERE candidate.source_id ~ '^[1-9][0-9]{0,15}$' ORDER BY candidate.event_id LIMIT ${maxEvents + 1}`,
@@ -107,14 +114,43 @@ export function registerChurchToolsRecordedEventFacts(routes: FastifyInstance, c
     if (!departmentId) return reply;
     const result = await pool!.query(
       `SELECT fact.source_fact_id AS id,fact.label,fact.kind,fact.unit,fact.value
-         FROM churchtools_event_recorded_facts fact
-         JOIN churchtools_sync_settings settings ON settings.department_id=fact.department_id AND settings.instance_url=fact.instance_url
-         JOIN LATERAL (${eventLink("settings.instance_url")} WHERE event.department_id=fact.department_id AND event.id=fact.event_id) linked
-           ON linked.source_id=fact.source_event_id
-        WHERE fact.department_id=$1 AND fact.event_id=$2
+         ${storedFactsFrom} AND fact.event_id=$2
         ORDER BY lower(fact.label),fact.source_fact_id`, [departmentId, request.params.id],
     );
     return { facts: result.rows };
+  });
+
+  routes.get<{ Querystring: { from: string; to: string; includeCancelled?: boolean } }>(basePath + "/recorded-event-facts-export", {
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
+      from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, includeCancelled: { type: "boolean" },
+    } } },
+  }, async (request, reply) => {
+    const departmentId = await scope(request, reply, false);
+    if (!departmentId) return reply;
+    const { from, to, includeCancelled = false } = request.query;
+    if (from > to) return reply.code(400).send({ error: "The end date must be on or after the start date." });
+    const { rows } = await pool!.query<{
+      event_id: string; title: string; event_date: string; cancelled: boolean;
+      source_event_id: string; source_fact_id: string; label: string; kind: "number" | "select"; unit: string | null; value: string;
+    }>(
+      `SELECT event.id AS event_id,event.title,event.event_date::text,event.cancelled_at IS NOT NULL AS cancelled,
+              fact.source_event_id,fact.source_fact_id,fact.label,fact.kind,fact.unit,fact.value
+         ${storedFactsFrom} AND event.event_date BETWEEN $2::date AND $3::date
+          AND ($4::boolean OR event.cancelled_at IS NULL)
+        ORDER BY event.event_date,event.id,lower(fact.label),fact.source_fact_id LIMIT ${maxFacts + 1}`,
+      [departmentId, from, to, includeCancelled],
+    );
+    if (rows.length > maxFacts) return reply.code(422).send({ error: "Choose a shorter date range to export up to 25,000 ChurchTools fact values." });
+    return reply.type("text/csv; charset=utf-8")
+      .header("Content-Disposition", `attachment; filename="churchtools-event-facts-${from}-to-${to}.csv"`)
+      .send(csvDocument(
+        ["Event ID", "Date", "Event", "Status", "ChurchTools event ID", "ChurchTools fact ID", "Fact", "Type", "Unit", "Value"],
+        rows.map((row) => [
+          row.event_id, row.event_date, row.title, row.cancelled ? "Cancelled" : "Active",
+          row.source_event_id, row.source_fact_id, row.label, row.kind, row.unit,
+          row.kind === "number" && Number.isFinite(Number(row.value)) ? Number(row.value) : row.value,
+        ]),
+      ));
   });
 
   routes.post<{ Body: { from: string; to: string } }>(basePath + "/recorded-event-facts", {
