@@ -1201,18 +1201,44 @@ async function readChurchToolsEventAssignments(config: Settings, token: string, 
     return { ...row, eventServices: detail.eventServices };
   });
 }
-async function churchToolsEventServiceNames(config: Settings, token: string, events: JsonObject[]) {
-  if (!events.some(row => churchToolsAssignments(row).some(item => item.serviceId && !firstText(item.serviceName, item.service?.name)))) return new Map<string, string>();
-  const catalog = await listComplete(config.instance_url, token, "services");
-  if (!catalog.complete) throw new Error("ChurchTools returned too many service definitions to resolve event assignments.");
-  return new Map(catalog.items.flatMap((role) => {
+type ChurchToolsEventRole = { name: string; category?: string };
+
+async function churchToolsEventRoles(config: Settings, token: string, events: JsonObject[]) {
+  const assignments = events.flatMap(churchToolsAssignments);
+  const needsRoleName = assignments.some(item => item.serviceId && !firstText(item.serviceName, item.service?.name));
+  const needsCategory = assignments.some(item => item.serviceId && !firstText(item.serviceGroupName, item.serviceGroup?.name, item.service?.serviceGroup?.name));
+  if (!needsRoleName && !needsCategory) return new Map<string, ChurchToolsEventRole>();
+  let catalog: Awaited<ReturnType<typeof listComplete>>;
+  try {
+    catalog = await listComplete(config.instance_url, token, "services");
+  } catch (error) {
+    if (!needsRoleName && error instanceof ChurchToolsReadError && [403, 404].includes(error.status)) return new Map<string, ChurchToolsEventRole>();
+    throw error;
+  }
+  if (!catalog.complete && needsRoleName) throw new Error("ChurchTools returned too many service definitions to resolve event assignments.");
+  const groupId = (role: JsonObject) => String(role.serviceGroupId ?? role.serviceGroup?.id ?? "");
+  const groups = new Map<string, string>();
+  if (catalog.items.some(role => groupId(role) && !firstText(role.serviceGroupName, role.serviceGroup?.name))) {
+    try {
+      const result = await listComplete(config.instance_url, token, "servicegroups");
+      for (const row of result.items) {
+        const id = idOf(row);
+        const name = firstText(row.name, row.title);
+        if (id && name) groups.set(id, name);
+      }
+    } catch (error) {
+      if (!(error instanceof ChurchToolsReadError) || ![403, 404].includes(error.status)) throw error;
+    }
+  }
+  return new Map(catalog.items.flatMap(role => {
     const id = idOf(role);
     const name = firstText(role.name, role.title);
-    return id && name ? [[id, name] as const] : [];
+    const category = firstText(role.serviceGroupName, role.serviceGroup?.name, groups.get(groupId(role)));
+    return id && name ? [[id, { name, ...(category ? { category } : {}) }] as const] : [];
   }));
 }
 
-function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceNames = new Map<string, string>()) {
+function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>()) {
   return events.flatMap((row) => {
     const sourceId = idOf(row);
     const start = parseChurchToolsEventDateTime(row.startDate ?? row.start ?? row.startDateTime ?? row.date, row.date, row.startTime, timeZone);
@@ -1235,18 +1261,19 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceName
       room: firstText(row.room?.name, row.room), description: firstText(row.description, row.note).slice(0, 2000),
       positions: assignments.flatMap((item) => {
         const serviceId = String(item.serviceId ?? item.service?.id ?? "");
-        const roleName = firstText(item.serviceName, item.service?.name, serviceNames.get(serviceId), item.title);
+        const roleName = firstText(item.serviceName, item.service?.name, serviceRoles.get(serviceId)?.name, item.title);
         const name = roleName || (!serviceId ? firstText(item.name) : "");
         const domainPersonId = item.person?.domainType === "person" ? item.person.domainIdentifier : undefined;
         const personId = item.personId ?? domainPersonId ?? item.person?.id;
         if (!name || item.isValid === false) return [];
+        const category = firstText(item.serviceGroupName, item.serviceGroup?.name, item.service?.serviceGroup?.name, serviceRoles.get(serviceId)?.category).slice(0, 80);
         const sourceAssigneeName = firstText(
           item.personName, item.person?.name, item.person?.displayName,
           item.person?.domainType === "person" ? item.person.title : undefined,
           [item.person?.firstName, item.person?.lastName].filter(Boolean).join(" "),
           roleName ? item.name : undefined,
         ).slice(0, 160);
-        return [{ name, ...(personId ? { personId: String(personId) } : {}), ...(sourceAssigneeName ? { sourceAssigneeName } : {}) }];
+        return [{ name, ...(category ? { category } : {}), ...(personId ? { personId: String(personId) } : {}), ...(sourceAssigneeName ? { sourceAssigneeName } : {}) }];
       }),
       timePlan: agenda.flatMap((item) => {
         const song = item.song && typeof item.song === "object" ? item.song as JsonObject : {};
@@ -1334,7 +1361,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         });
         const departmentProfile = await pool!.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [departmentId]);
         const staffedEvents = await readChurchToolsEventAssignments(config, token, events);
-        const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich", await churchToolsEventServiceNames(config, token, staffedEvents));
+        const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich", await churchToolsEventRoles(config, token, staffedEvents));
         const db = await pool.connect();
         try {
           await db.query("BEGIN");
@@ -1418,7 +1445,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             await db.query("DELETE FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])", [departmentId, resources.map(idOf).filter(Boolean)]);
           }
           for (const event of services) {
-            const positions = event.positions.map((item: any) => ({ name: item.name, ...(item.sourceAssigneeName ? { sourceAssigneeName: item.sourceAssigneeName } : {}), ...(item.personId && personMap.has(item.personId) ? { contactId: personMap.get(item.personId) } : {}) }));
+            const positions = event.positions.map((item: any) => ({ name: item.name, ...(item.category ? { category: item.category } : {}), ...(item.sourceAssigneeName ? { sourceAssigneeName: item.sourceAssigneeName } : {}), ...(item.personId && personMap.has(item.personId) ? { contactId: personMap.get(item.personId) } : {}) }));
             const { rows: [migrated] } = await db.query<{ id: string }>(`
               SELECT local.id FROM churchtools_service_event_provenance provenance
               JOIN service_events local ON local.id=provenance.event_id AND local.department_id=provenance.department_id
@@ -1524,7 +1551,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const departmentProfile = await pool!.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [dept]);
         const timeZone = departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich";
         const staffedEvents = await readChurchToolsEventAssignments(config, token, eventsResult.items);
-        const events = mapEvents(staffedEvents, timeZone, await churchToolsEventServiceNames(config, token, staffedEvents));
+        const events = mapEvents(staffedEvents, timeZone, await churchToolsEventRoles(config, token, staffedEvents));
         const mappedEvents = request.body.includeEventAgendas
           ? events.filter((event) => event.date >= request.body.startDate && event.date <= request.body.endDate)
           : events;
@@ -1806,7 +1833,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               const linkedPositionContacts = sourcePersonIds.length ? await db.query<{ source_id: string; id: string }>(`SELECT source_id,local_record_id::text AS id FROM churchtools_migration_links WHERE department_id=$1 AND area='person' AND source_id=ANY($2::text[])
                 UNION SELECT source_id,id::text FROM contacts WHERE department_id=$1 AND source_system='churchtools' AND source_id=ANY($2::text[])`, [dept, sourcePersonIds]) : { rows: [] as Array<{ source_id: string; id: string }> };
               const contactsBySource = new Map(linkedPositionContacts.rows.map((contact) => [contact.source_id, contact.id]));
-              const positions = sourcePositions.map((position) => ({ name: position.name, ...(position.sourceAssigneeName ? { sourceAssigneeName: position.sourceAssigneeName } : {}), ...(position.personId && contactsBySource.has(String(position.personId)) ? { contactId: contactsBySource.get(String(position.personId)) } : {}) }));
+              const positions = sourcePositions.map((position) => ({ name: position.name, ...(position.category ? { category: position.category } : {}), ...(position.sourceAssigneeName ? { sourceAssigneeName: position.sourceAssigneeName } : {}), ...(position.personId && contactsBySource.has(String(position.personId)) ? { contactId: contactsBySource.get(String(position.personId)) } : {}) }));
               if (record.agendaState) {
                 const configured = await db.query("SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 FOR SHARE", [dept, record.agendaInstanceUrl]);
                 if (!configured.rowCount) throw new Error("ChurchTools connection changed after preview.");
@@ -3282,7 +3309,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         if (!data || idOf(data) !== event.source_id || !Array.isArray(data.eventServices)) {
           return reply.code(502).send({ error: "ChurchTools did not return staffing for this event." });
         }
-        positions = mapEvents([data], event.time_zone, await churchToolsEventServiceNames(config, token, [data]))[0]?.positions ?? [];
+        positions = mapEvents([data], event.time_zone, await churchToolsEventRoles(config, token, [data]))[0]?.positions ?? [];
       } catch {
         return reply.code(502).send({ error: "ChurchTools staffing is unavailable. Check the integration’s event permissions." });
       }
