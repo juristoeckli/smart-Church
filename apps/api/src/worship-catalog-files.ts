@@ -1,17 +1,20 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { canManageStoredFileWikiAudience, storedFileWikiAudienceFor, wikiFileAudienceSchema } from "./stored-file-wiki-access.js";
-import { storedFileUploadLimit } from "./modules/file-storage/upload.js";
+import { canManageStoredFiles, registerStoredFileUploadParser, storedFileUploadLimit, storedFileUploadMetadata } from "./modules/file-storage/upload.js";
 
 type Dependencies = {
   pool: Pool | null;
   available: () => boolean;
+  uploadEnabled: () => boolean;
   resolveScope: (request: FastifyRequest, reply: FastifyReply, manage: boolean) => Promise<string | null>;
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
 type Target = { song_id: string; arrangement_id: string | null };
 type FileMetadata = { fileId: string; fileName: string; fileSize: number };
+type AttachmentChange = { type: "link" | "unlink"; fileId: string } | { type: "upload"; data: Buffer; filename: string };
 type Scope = { departmentId: string; wikiManager: boolean; userId: string; enforceWiki: boolean };
 
 const uuid = { type: "string", format: "uuid" } as const;
@@ -103,11 +106,15 @@ export function registerWorshipCatalogFileRoutes(app: FastifyInstance, deps: Dep
         .header("Content-Disposition", "attachment; filename*=UTF-8''" + filename).send(file.file_data);
     });
 
-    async function changeAttachment(request: FastifyRequest<{ Params: { id: string; fileId: string } }>, reply: FastifyReply, attach: boolean) {
+    async function changeAttachment(request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, change: AttachmentChange) {
       if (!deps.validateMutation(request, reply)) return reply;
       const access = await scope(request, reply, true);
       if (!access) return reply;
-      const { id, fileId } = request.params;
+      if (change.type === "upload") {
+        if (!deps.uploadEnabled()) return reply.code(404).send({ error: "File Storage is not enabled for this installation." });
+        if (!canManageStoredFiles(request)) return reply.code(403).send({ error: "File storage management access is required." });
+      }
+      const { id } = request.params;
       const client = await pool!.connect();
       try {
         await client.query("BEGIN");
@@ -120,19 +127,29 @@ export function registerWorshipCatalogFileRoutes(app: FastifyInstance, deps: Dep
           await client.query("ROLLBACK");
           return reply.code(404).send({ error: "Active song or arrangement not found." });
         }
-        const audience = fileAudience(access, 3);
-        const file = await client.query(
-          `SELECT id FROM stored_files stored WHERE stored.department_id=$1 AND stored.id=$2 AND ${availableFile} ${audience.sql} FOR SHARE OF stored`,
-          [access.departmentId, fileId, ...audience.values]);
-        if (!file.rowCount) {
-          await client.query("ROLLBACK");
-          return reply.code(404).send({ error: "File not found or unavailable." });
+        const fileId = change.type === "upload" ? randomUUID() : change.fileId;
+        let uploadedFile: FileMetadata | undefined;
+        if (change.type === "upload") {
+          const { fileName, title, contentType } = storedFileUploadMetadata({ filename: change.filename }, request.headers["x-resource-content-type"]);
+          await client.query(
+            "INSERT INTO stored_files(id,department_id,title,category,file_name,content_type,file_size,file_data) VALUES($1,$2,$3,'General',$4,$5,$6,$7)",
+            [fileId, access.departmentId, title, fileName, contentType, change.data.length, change.data]);
+          uploadedFile = { fileId, fileName, fileSize: change.data.length };
+        } else {
+          const audience = fileAudience(access, 3);
+          const file = await client.query(
+            `SELECT id FROM stored_files stored WHERE stored.department_id=$1 AND stored.id=$2 AND ${availableFile} ${audience.sql} FOR SHARE OF stored`,
+            [access.departmentId, fileId, ...audience.values]);
+          if (!file.rowCount) {
+            await client.query("ROLLBACK");
+            return reply.code(404).send({ error: "File not found or unavailable." });
+          }
         }
         const values = [access.departmentId, item.song_id, item.arrangement_id, fileId];
-        if (attach) await client.query("INSERT INTO worship_catalog_files(department_id,song_id,arrangement_id,file_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", values);
-        else await client.query("DELETE FROM worship_catalog_files WHERE department_id=$1 AND song_id=$2 AND arrangement_id IS NOT DISTINCT FROM $3::uuid AND file_id=$4", values);
+        if (change.type === "unlink") await client.query("DELETE FROM worship_catalog_files WHERE department_id=$1 AND song_id=$2 AND arrangement_id IS NOT DISTINCT FROM $3::uuid AND file_id=$4", values);
+        else await client.query("INSERT INTO worship_catalog_files(department_id,song_id,arrangement_id,file_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", values);
         await client.query("COMMIT");
-        return reply.code(204).send();
+        return uploadedFile ? reply.code(201).send(uploadedFile) : reply.code(204).send();
       } catch (error) {
         await client.query("ROLLBACK");
         throw error;
@@ -140,8 +157,21 @@ export function registerWorshipCatalogFileRoutes(app: FastifyInstance, deps: Dep
     }
 
     app.put<{ Params: { id: string; fileId: string } }>(path + "/:fileId", { schema: { params: fileParams } },
-      (request, reply) => changeAttachment(request, reply, true));
+      (request, reply) => changeAttachment(request, reply, { type: "link", fileId: request.params.fileId }));
     app.delete<{ Params: { id: string; fileId: string } }>(path + "/:fileId", { schema: { params: fileParams } },
-      (request, reply) => changeAttachment(request, reply, false));
+      (request, reply) => changeAttachment(request, reply, { type: "unlink", fileId: request.params.fileId }));
+
+    app.register(async routes => {
+      registerStoredFileUploadParser(routes);
+      routes.post<{ Params: { id: string }; Body: Buffer; Querystring: { filename: string } }>(path, {
+        bodyLimit: storedFileUploadLimit,
+        schema: { params, querystring: { type: "object", additionalProperties: false, required: ["filename"], properties: {
+          filename: { type: "string", minLength: 1, maxLength: 255 },
+        } } },
+      }, async (request, reply) => {
+        if (!Buffer.isBuffer(request.body) || !request.body.length) return reply.code(400).send({ error: "Choose a file to upload." });
+        return changeAttachment(request, reply, { type: "upload", data: request.body, filename: request.query.filename });
+      });
+    });
   }
 }

@@ -4221,7 +4221,7 @@ registerWorshipProjectionFileRoutes(app, { pool: pool ?? null, available: () => 
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
-registerWorshipCatalogFileRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+registerWorshipCatalogFileRoutes(app, { pool: pool ?? null, available: () => databaseReady, uploadEnabled: () => isServerModuleEnabled("file-storage"),
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 

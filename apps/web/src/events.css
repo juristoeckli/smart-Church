@@ -109,6 +109,7 @@
 .worship-files .stack{padding:8px 0}
 .worship-files ul{padding:0;margin:0;list-style:none}
 .worship-files li{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.worship-file-upload{display:grid;justify-items:start;gap:6px;padding:10px;border:1px dashed var(--line);border-radius:7px;overflow-wrap:anywhere}
 .event-comparison-toggle{display:inline-flex;align-items:center;align-self:flex-start;gap:6px;min-height:26px;font-size:12px;font-weight:400;cursor:pointer}
 .event-comparison-toggle input{margin:0}
 .staffing-roster-matrix{display:grid;gap:8px}

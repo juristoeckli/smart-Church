@@ -6,7 +6,7 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { canManageStoredFileWikiAudience, wikiFileAudienceSchema, storedFileWikiAudienceSql } from "../../stored-file-wiki-access.js";
 
-import { storedFileUploadLimit as resourceLimit, storedFileUploadMetadata } from "./upload.js";
+import { canManageStoredFiles, registerStoredFileUploadParser, storedFileUploadLimit as resourceLimit, storedFileUploadMetadata } from "./upload.js";
 import { isSnapshotRow, isSnapshotUuid, storedWikiAttachmentFingerprint, validateStoredWikiAttachmentEvidence } from "../wiki/replication-access.js";
 function canonical(value: unknown): string {
   if (value instanceof Date) return JSON.stringify(value.toISOString());
@@ -260,7 +260,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     },
   });
   app.register(async (routes) => {
-    routes.addContentTypeParser("application/vnd.smart-church.resource", { parseAs: "buffer", bodyLimit: resourceLimit }, (_request, body, done) => done(null, body));
+    registerStoredFileUploadParser(routes);
     async function department(request: FastifyRequest, reply: FastifyReply, requireManage = false) {
       reply.header("Cache-Control", "private, no-store");
       if (!isDatabaseReady() || !pool) {
@@ -269,9 +269,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       const departmentId = await resolveDepartmentId(request, reply);
       if (!departmentId) return null;
-      const hasManageAccess = request.activeDepartmentRole === "site_admin"
-        || (request.activeDepartmentModulePermissions?.["file-storage"] ?? []).includes("manage");
-      if (requireManage && !hasManageAccess) {
+      if (requireManage && !canManageStoredFiles(request)) {
         reply.code(403).send({ error: "File storage management access is required." });
         return null;
       }

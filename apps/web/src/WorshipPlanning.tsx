@@ -42,7 +42,7 @@ function editSongDraft(song: WorshipSong): SongDraft {
 
 function SongArrangementDetails({ song, arrangements, files }: {
   song: WorshipSong; arrangements: readonly WorshipSongArrangement[];
-  files?: { departmentId: string; csrfToken: string; canManage: boolean };
+  files?: { departmentId: string; csrfToken: string; canManage: boolean; canUpload: boolean };
 }) {
   const [selectedId, setSelectedId] = useState<string>();
   const selected = arrangements.find(arrangement => arrangement.id === selectedId) ?? arrangements[0];
@@ -74,7 +74,10 @@ function SongArrangementDetails({ song, arrangements, files }: {
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, today, onOpenUsageEvent, agenda, worshipFilesEnabled }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; today: string; worshipFilesEnabled?: boolean; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, today, onOpenUsageEvent, agenda, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+  const filePermissions = worshipFileAccess ? {
+    departmentId, csrfToken, canManage, canUpload: canManage && worshipFileAccess.canUpload,
+  } : undefined;
   const [tab, setTab] = useState<Tab>(canManage && initialTemplate ? "plans" : "songs");
   const [songs, setSongs] = useState<WorshipSong[]>([]);
   const [plans, setPlans] = useState<ServicePlanTemplate[]>([]);
@@ -429,9 +432,9 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
           </details> : <small>{translate("events.songUsageUnused")}</small>)}
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
-          {worshipFilesEnabled && song.active && <WorshipFiles id={song.id} target="songs" departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
+          {filePermissions && song.active && <WorshipFiles id={song.id} target="songs" {...filePermissions} />}
           <SongArrangementDetails song={song} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter)}
-            files={worshipFilesEnabled && song.active ? { departmentId, csrfToken, canManage } : undefined} />
+            files={song.active ? filePermissions : undefined} />
           </div>{canManage && (song.active ? <button className="button button-secondary" type="button" onClick={() => setSongDraft(editSongDraft(song))}>{translate("events.editSong")}</button> : <button className="button button-secondary" type="button" disabled={busy} onClick={() => void restoreSong(song)}>{translate("events.restoreSong")}</button>)}</article>;
         })}{filteredSongs.length === 0 && <p className="community-empty">{translate("events.noSongs")}</p>}</div>}
       </div> : <div className="worship-content">
