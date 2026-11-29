@@ -7,6 +7,7 @@ import type { UserLanguage } from "@smart-church/contracts";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { deliverEventRegistrationEmails } from "../../event-registration-emails.js";
 import { deliverOpenDutyDigests } from "../../open-duty-digest.js";
+import { loadConfirmedDutyReminder, queueConfirmedDutyReminders } from "./confirmed-duty-reminders.js";
 import { deliverCalendarReminders } from "../../calendar-reminders.js";
 import type { PoolClient } from "pg";
 import { renderNotificationEmail, type NotificationEmailTemplate } from "./email-templates.js";
@@ -27,7 +28,7 @@ function activeCalendarMeetingRequestNotice() {
 
 type NotificationRow = {
   id: string;
-  kind: "announcement" | "event_reminder" | "service_request" | "follow_up_assignment" | "follow_up_reminder" | "community_feed" | "report_ready" | "resource_booking" | "resource_booking_request" | "calendar_appointment_updated" | "calendar_meeting_request" | "calendar_new_appointments";
+  kind: "announcement" | "event_reminder" | "confirmed_duty_reminder" | "service_request" | "follow_up_assignment" | "follow_up_reminder" | "community_feed" | "report_ready" | "resource_booking" | "resource_booking_request" | "calendar_appointment_updated" | "calendar_meeting_request" | "calendar_new_appointments";
   title: string;
   body: string;
   event_id: string | null;
@@ -38,7 +39,7 @@ type NotificationRow = {
   read_at: Date | string | null;
 };
 
-type PendingEmail = { duty_request_event_id: string | null; staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
+type PendingEmail = { duty_request_event_id: string | null; confirmed_duty_event_id: string | null; staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
 type ResendWebhookPayload = { type?: string; data?: { email_id?: string; to?: string[]; [key: string]: unknown } };
 type StoredResendEvent = { provider_event_id: string; event_type: string; provider_email_id: string };
 type StoredWebhookEvent = { provider_event_id: string; event_type: string; provider_email_id: string; received_at: Date | string; processed_at: Date | string | null };
@@ -138,7 +139,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
 
   context.replication.register({
-    schemaVersion: "18",
+    schemaVersion: "19",
     inspect: async (departmentId) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Notifications database is unavailable."], recordCount: 0 };
       try {
@@ -164,7 +165,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     },
     exportSnapshot: async (client: PoolClient, departmentId) => {
       const notifications = await client.query("SELECT id,recipient_user_id,sender_user_id,kind,title,body,event_id,related_event_id,related_contact_id,in_app_enabled,email_enabled,created_at,read_at,announcement_batch_id,related_swap_id,swap_notice_state,resource_request_booking_ids,staff_email_context,duty_request_assigned_at FROM module_notifications WHERE department_id=$1 ORDER BY created_at,id", [departmentId]);
-      const preferences = await client.query("SELECT user_id,event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled,updated_at FROM module_notification_preferences WHERE department_id=$1 ORDER BY user_id", [departmentId]);
+      const preferences = await client.query("SELECT user_id,event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled,confirmed_duty_reminders_enabled,updated_at FROM module_notification_preferences WHERE department_id=$1 ORDER BY user_id", [departmentId]);
       const homeWidgetPreferences = await client.query("SELECT user_id,widget_order,visible_widgets,updated_at FROM overview_widget_preferences WHERE department_id=$1 ORDER BY user_id", [departmentId]);
       const deliveries = await client.query("SELECT d.notification_id,d.recipient_email,d.provider_email_id,d.status,d.attempt_count,d.next_attempt_at,d.last_error,d.sent_at,d.created_at,d.updated_at FROM module_notification_email_deliveries d JOIN module_notifications n ON n.id=d.notification_id WHERE n.department_id=$1 ORDER BY d.notification_id", [departmentId]);
       const suppressions = await client.query("SELECT email,reason,provider_event_id,created_at FROM module_notification_email_suppressions ORDER BY email");
@@ -173,11 +174,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const announcementBatches = await client.query("SELECT id,sent_at,sender_name,title,audience,group_names,recipient_count,email_queued_count,sender_user_id,staff_preview_key FROM module_notification_announcement_batches WHERE department_id=$1 ORDER BY sent_at,id", [departmentId]);
       const homeWelcome = await client.query("SELECT heading,subtitle,links,notice FROM overview_location_welcome WHERE department_id=$1", [departmentId]);
       const homeLayout = await client.query("SELECT widget_order,visible_widgets FROM overview_location_layouts WHERE department_id=$1", [departmentId]);
-      return { version: 17, homeLayout: homeLayout.rows, homeWelcome: homeWelcome.rows, announcementBatches: announcementBatches.rows, notifications: notifications.rows, preferences: preferences.rows, homeWidgetPreferences: homeWidgetPreferences.rows, deliveries: deliveries.rows, suppressions: suppressions.rows, webhookEvents: webhookEvents.rows, emailTemplates: emailTemplates.rows };
+      return { version: 18, homeLayout: homeLayout.rows, homeWelcome: homeWelcome.rows, announcementBatches: announcementBatches.rows, notifications: notifications.rows, preferences: preferences.rows, homeWidgetPreferences: homeWidgetPreferences.rows, deliveries: deliveries.rows, suppressions: suppressions.rows, webhookEvents: webhookEvents.rows, emailTemplates: emailTemplates.rows };
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>> };
-      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || snapshot.notifications.length > 250000 || !Array.isArray(snapshot.preferences) || snapshot.preferences.length > 250000 || (Number(snapshot.version) >= 4 && (!Array.isArray(snapshot.homeWidgetPreferences) || snapshot.homeWidgetPreferences.length > 250000)) || !Array.isArray(snapshot.deliveries) || snapshot.deliveries.length > 250000 || !Array.isArray(snapshot.suppressions) || snapshot.suppressions.length > 250000 || !Array.isArray(snapshot.webhookEvents) || snapshot.webhookEvents.length > 250000 || (Number(snapshot.version) >= 5 && (!Array.isArray(snapshot.emailTemplates) || snapshot.emailTemplates.length > 100)) || (Number(snapshot.version) >= 6 && (!Array.isArray(snapshot.announcementBatches) || snapshot.announcementBatches.length > 250000)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) throw new Error("The Notifications snapshot is invalid or exceeds supported limits.");
+      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || snapshot.notifications.length > 250000 || !Array.isArray(snapshot.preferences) || snapshot.preferences.length > 250000 || (Number(snapshot.version) >= 4 && (!Array.isArray(snapshot.homeWidgetPreferences) || snapshot.homeWidgetPreferences.length > 250000)) || !Array.isArray(snapshot.deliveries) || snapshot.deliveries.length > 250000 || !Array.isArray(snapshot.suppressions) || snapshot.suppressions.length > 250000 || !Array.isArray(snapshot.webhookEvents) || snapshot.webhookEvents.length > 250000 || (Number(snapshot.version) >= 5 && (!Array.isArray(snapshot.emailTemplates) || snapshot.emailTemplates.length > 100)) || (Number(snapshot.version) >= 6 && (!Array.isArray(snapshot.announcementBatches) || snapshot.announcementBatches.length > 250000)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) throw new Error("The Notifications snapshot is invalid or exceeds supported limits.");
+      if (Number(snapshot.version) >= 18 && snapshot.preferences.some(row => typeof row?.confirmed_duty_reminders_enabled !== "boolean"))
+        throw new Error("The Notifications snapshot is missing confirmed duty reminder preferences.");
+      if (Number(snapshot.version) < 18 && (await client.query(
+        "SELECT 1 FROM module_notification_preferences WHERE department_id=$1 AND confirmed_duty_reminders_enabled LIMIT 1", [departmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's confirmed duty reminder preferences.");
       if (Number(snapshot.version) >= 17 && snapshot.notifications.some(row => !validDutyRequestSnapshotRow(row))) throw new Error("The duty request assignment in this Notifications snapshot is invalid.");
       if (Number(snapshot.version) >= 12 && (snapshot.homeWelcome ?? []).some((row) => !normalizeHomeLinks(row?.links))) throw new Error("The Home links snapshot is invalid.");
       if (Number(snapshot.version) >= 13 && (snapshot.homeWelcome ?? []).some((row) => normalizeHomeNotice(row?.notice) === null)) throw new Error("The Home notice snapshot is invalid.");
@@ -219,7 +225,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       for (const row of snapshot.preferences) {
         const userId = restoreContext.userIdMap.get(String(row.user_id));
         if (!userId) throw new Error("A notification preference has no matching account on the standby server.");
-        await client.query("INSERT INTO module_notification_preferences(department_id,user_id,event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7)", [departmentId, userId, row.event_reminders_enabled, row.service_requests_enabled, row.follow_ups_enabled, row.email_notifications_enabled, row.updated_at]);
+        await client.query("INSERT INTO module_notification_preferences(department_id,user_id,event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled,confirmed_duty_reminders_enabled,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", [departmentId, userId, row.event_reminders_enabled, row.service_requests_enabled, row.follow_ups_enabled, row.email_notifications_enabled, row.confirmed_duty_reminders_enabled ?? false, row.updated_at]);
       }
       for (const row of snapshot.homeWidgetPreferences ?? []) {
         const userId = restoreContext.userIdMap.get(String(row.user_id));
@@ -242,10 +248,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>> };
-      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || !Array.isArray(snapshot.preferences) || (Number(snapshot.version) >= 4 && !Array.isArray(snapshot.homeWidgetPreferences)) || !Array.isArray(snapshot.deliveries) || !Array.isArray(snapshot.suppressions) || !Array.isArray(snapshot.webhookEvents) || (Number(snapshot.version) >= 5 && !Array.isArray(snapshot.emailTemplates)) || (Number(snapshot.version) >= 6 && !Array.isArray(snapshot.announcementBatches)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) return { ready: false, blockers: ["No verified Notifications snapshot is available."] };
+      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || !Array.isArray(snapshot.preferences) || (Number(snapshot.version) >= 4 && !Array.isArray(snapshot.homeWidgetPreferences)) || !Array.isArray(snapshot.deliveries) || !Array.isArray(snapshot.suppressions) || !Array.isArray(snapshot.webhookEvents) || (Number(snapshot.version) >= 5 && !Array.isArray(snapshot.emailTemplates)) || (Number(snapshot.version) >= 6 && !Array.isArray(snapshot.announcementBatches)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) return { ready: false, blockers: ["No verified Notifications snapshot is available."] };
+      if (Number(snapshot.version) >= 18 && snapshot.preferences.some(row => typeof row?.confirmed_duty_reminders_enabled !== "boolean"))
+        return { ready: false, blockers: ["The Notifications snapshot is missing confirmed duty reminder preferences."] };
       if (Number(snapshot.version) >= 17 && snapshot.notifications.some(row => !validDutyRequestSnapshotRow(row))) return { ready: false, blockers: ["The Notifications snapshot contains an invalid duty request assignment."] };
       const actualNotifications = (await client.query("SELECT id,recipient_user_id,sender_user_id,kind,title,body,event_id,related_event_id,related_contact_id,in_app_enabled,email_enabled,created_at,read_at,announcement_batch_id,related_swap_id,swap_notice_state,resource_request_booking_ids,staff_email_context,duty_request_assigned_at FROM module_notifications WHERE department_id=$1 ORDER BY created_at,id", [departmentId])).rows as Array<Record<string, unknown>>;
-      const actualPreferences = (await client.query("SELECT user_id,event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled,updated_at FROM module_notification_preferences WHERE department_id=$1 ORDER BY user_id", [departmentId])).rows as Array<Record<string, unknown>>;
+      const actualPreferences = (await client.query("SELECT user_id,event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled,confirmed_duty_reminders_enabled,updated_at FROM module_notification_preferences WHERE department_id=$1 ORDER BY user_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualHomeWidgetPreferences = (await client.query("SELECT user_id,widget_order,visible_widgets,updated_at FROM overview_widget_preferences WHERE department_id=$1 ORDER BY user_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualEmailTemplates = (await client.query("SELECT kind,subject_template,body_template,updated_by,updated_at FROM module_notification_email_templates WHERE department_id=$1 ORDER BY kind", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualDeliveries = (await client.query("SELECT d.notification_id,d.recipient_email,d.provider_email_id,d.status,d.attempt_count,d.next_attempt_at,d.last_error,d.sent_at,d.created_at,d.updated_at FROM module_notification_email_deliveries d JOIN module_notifications n ON n.id=d.notification_id WHERE n.department_id=$1 ORDER BY d.notification_id", [departmentId])).rows as Array<Record<string, unknown>>;
@@ -273,7 +281,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         || !same(expectedBatches, actualAnnouncementBatches)
         || !same((snapshot.homeWelcome ?? []).map((row) => ({ ...row, links: normalizeHomeLinks(row.links) ?? [], notice: normalizeHomeNotice(row.notice) ?? "" })), actualHomeWelcome)
         || !same(snapshot.homeLayout ?? [], actualHomeLayout)
-        || !same(remap(snapshot.preferences, ["user_id"]), actualPreferences)
+        || !same(remap(snapshot.preferences, ["user_id"]).map(row => ({ ...row, confirmed_duty_reminders_enabled: row.confirmed_duty_reminders_enabled ?? false })), actualPreferences)
         || !same(remap(snapshot.homeWidgetPreferences ?? [], ["user_id"]), actualHomeWidgetPreferences)
         || (Number(snapshot.version) >= 5 && !same(remap(snapshot.emailTemplates ?? [], ["updated_by"]), actualEmailTemplates))
         || !same(snapshot.deliveries, actualDeliveries)
@@ -296,6 +304,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!pool || !isDatabaseReady()) return;
     const writableIds = await writableDepartmentIds();
     if (!writableIds.length) return;
+    try { await queueConfirmedDutyReminders(pool, writableIds); }
+    catch (error) { app.log.error({ err: error }, "Could not queue confirmed duty reminder emails."); }
     await pool.query(
       `INSERT INTO module_notifications (id, department_id, recipient_user_id, kind, title, body, event_id)
        SELECT gen_random_uuid(), e.department_id, m.user_id, 'event_reminder',
@@ -422,6 +432,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                    ))) AS email_enabled,
                   notification.email_enabled AS notification_email_enabled,
                   CASE WHEN ${ordinaryServiceDutyNotice} THEN ${serviceDutyNoticeEventId} END AS duty_request_event_id,
+                  CASE WHEN notification.kind='confirmed_duty_reminder' THEN notification.event_id END AS confirmed_duty_event_id,
                   notification.kind='calendar_new_appointments' AS calendar_email_update,
                   (suppressed.email IS NOT NULL) AS email_suppressed,
                   COALESCE(batch.audience='people',false) AS personal_announcement,
@@ -444,7 +455,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         );
         if (!result.rowCount) { await client.query("COMMIT"); break; }
         const delivery = result.rows[0];
-        if ((delivery.personal_announcement || delivery.calendar_email_update || delivery.duty_request_event_id)
+        if ((delivery.personal_announcement || delivery.calendar_email_update || delivery.duty_request_event_id || delivery.confirmed_duty_event_id)
           && !await context.lockDepartmentForWrite(client, delivery.department_id)) {
           await client.query("ROLLBACK");
           break;
@@ -453,7 +464,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             || (delivery.personal_announcement && !delivery.personal_recipient_current)
             || (delivery.calendar_email_update && !await canDeliverCalendarEmail(client, delivery.notification_id,
               delivery.department_id, delivery.recipient_user_id, delivery.recipient_email))) {
-          await client.query("UPDATE module_notification_email_deliveries SET status='skipped',last_error=CASE WHEN $2 THEN 'Address suppressed after a bounce or complaint.' ELSE NULL END,updated_at=now() WHERE notification_id=$1", [delivery.notification_id, delivery.email_suppressed]);
+          if (delivery.confirmed_duty_event_id) await client.query("DELETE FROM module_notifications WHERE id=$1", [delivery.notification_id]);
+          else await client.query("UPDATE module_notification_email_deliveries SET status='skipped',last_error=CASE WHEN $2 THEN 'Address suppressed after a bounce or complaint.' ELSE NULL END,updated_at=now() WHERE notification_id=$1", [delivery.notification_id, delivery.email_suppressed]);
           await client.query("COMMIT");
           continue;
         }
@@ -489,7 +501,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             actions.push({ label: "Review my duty requests",
               url: dutyOrigin + "/#services-events/" + delivery.department_id + "/" + delivery.duty_request_event_id + "/duties" });
           }
-          const emailContent = renderNotificationEmail(duty?.title ?? delivery.title, duty?.body ?? delivery.body,
+          const confirmed = delivery.confirmed_duty_event_id
+            ? await loadConfirmedDutyReminder(client, delivery.department_id, delivery.confirmed_duty_event_id, delivery.recipient_user_id, delivery.recipient_language)
+            : null;
+          if (delivery.confirmed_duty_event_id && !confirmed) {
+            // An unsent reminder must not prevent a new reminder after rescheduling.
+            await client.query("DELETE FROM module_notifications WHERE id=$1", [delivery.notification_id]);
+            await client.query("COMMIT");
+            continue;
+          }
+          const confirmedOrigin = confirmed ? eventStaffMailOrigin(process.env.SMART_CHURCH_WEB_ORIGIN) : null;
+          if (confirmed && confirmedOrigin && delivery.confirmed_duty_event_id)
+            actions.push({ label: confirmed.action, url: confirmedOrigin + "/#services-events/" + delivery.department_id + "/" + delivery.confirmed_duty_event_id });
+          const emailContent = renderNotificationEmail(confirmed?.title ?? duty?.title ?? delivery.title, confirmed?.body ?? duty?.body ?? delivery.body,
             process.env.SMART_CHURCH_WEB_ORIGIN, delivery.recipient_language, { subjectTemplate: delivery.template_subject, bodyTemplate: delivery.template_body }, actions);
           const recipient = delivery.personal_announcement || delivery.calendar_email_update ? { recipientEmail: delivery.recipient_email.trim() } : { recipientUserId: delivery.recipient_user_id };
           const sent = await context.email.send({ ...recipient, ...emailContent }, delivery.department_id);
@@ -619,7 +643,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           department_id UUID NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
           recipient_user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
           sender_user_id UUID REFERENCES app_users(id) ON DELETE SET NULL,
-          kind TEXT NOT NULL CHECK (kind IN ('announcement', 'event_reminder', 'service_request', 'follow_up_assignment', 'follow_up_reminder', 'community_feed', 'report_ready', 'resource_booking', 'resource_booking_request','calendar_appointment_updated','calendar_meeting_request','calendar_new_appointments')),
+          kind TEXT NOT NULL CHECK (kind IN ('announcement', 'event_reminder', 'service_request', 'follow_up_assignment', 'follow_up_reminder', 'community_feed', 'report_ready', 'resource_booking', 'resource_booking_request','calendar_appointment_updated','calendar_meeting_request','calendar_new_appointments','confirmed_duty_reminder')),
           title TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120),
           body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 2000),
           event_id UUID REFERENCES service_events(id) ON DELETE CASCADE,
@@ -694,7 +718,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         END $$;
         CREATE INDEX IF NOT EXISTS idx_module_notifications_announcement_batch
           ON module_notifications (department_id, announcement_batch_id) WHERE announcement_batch_id IS NOT NULL;
-        ALTER TABLE module_notifications ADD CONSTRAINT module_notifications_kind_check CHECK (kind IN ('announcement','event_reminder','service_request','follow_up_assignment','follow_up_reminder','community_feed','report_ready','resource_booking','resource_booking_request','calendar_appointment_updated','calendar_meeting_request','calendar_new_appointments'));
+        ALTER TABLE module_notifications ADD CONSTRAINT module_notifications_kind_check CHECK (kind IN ('announcement','event_reminder','service_request','follow_up_assignment','follow_up_reminder','community_feed','report_ready','resource_booking','resource_booking_request','calendar_appointment_updated','calendar_meeting_request','calendar_new_appointments','confirmed_duty_reminder'));
         DROP INDEX IF EXISTS module_notifications_follow_up_unique_idx;
         CREATE UNIQUE INDEX IF NOT EXISTS module_notifications_follow_up_unique_idx
           ON module_notifications (department_id,recipient_user_id,kind,related_event_id,related_contact_id)
@@ -702,6 +726,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ALTER TABLE module_notification_preferences ADD COLUMN IF NOT EXISTS service_requests_enabled BOOLEAN NOT NULL DEFAULT true;
         ALTER TABLE module_notification_preferences ADD COLUMN IF NOT EXISTS follow_ups_enabled BOOLEAN NOT NULL DEFAULT true;
         ALTER TABLE module_notification_preferences ADD COLUMN IF NOT EXISTS email_notifications_enabled BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE module_notification_preferences ADD COLUMN IF NOT EXISTS confirmed_duty_reminders_enabled BOOLEAN NOT NULL DEFAULT false;
         CREATE TABLE IF NOT EXISTS module_notification_email_deliveries (
           notification_id UUID PRIMARY KEY REFERENCES module_notifications(id) ON DELETE CASCADE,
           recipient_email TEXT NOT NULL,
@@ -837,7 +862,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         [departmentId, request.authenticatedUser!.id],
       );
       const preferences = await pool!.query(
-        `SELECT event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled FROM module_notification_preferences WHERE department_id = $1 AND user_id = $2`,
+        `SELECT event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled,confirmed_duty_reminders_enabled FROM module_notification_preferences WHERE department_id = $1 AND user_id = $2`,
         [departmentId, request.authenticatedUser!.id],
       );
       const account = await pool!.query<{ email: string | null }>("SELECT email FROM app_users WHERE id=$1", [request.authenticatedUser!.id]);
@@ -858,6 +883,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         notifications,
         unreadCount: notifications.filter((item) => !item.readAt).length,
         eventRemindersEnabled: preferences.rows[0]?.event_reminders_enabled ?? true,
+        confirmedDutyRemindersEnabled: preferences.rows[0]?.confirmed_duty_reminders_enabled ?? false,
         serviceRequestsEnabled: preferences.rows[0]?.service_requests_enabled ?? true,
         followUpsEnabled: preferences.rows[0]?.follow_ups_enabled ?? true,
         emailEnabled: preferences.rows[0]?.email_notifications_enabled ?? false,
@@ -934,8 +960,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       return { read: true };
     });
 
-    routes.put<{ Body: { eventRemindersEnabled: boolean; serviceRequestsEnabled: boolean; followUpsEnabled: boolean; emailEnabled: boolean } }>("/api/modules/notifications/preferences", {
-      schema: { body: { type: "object", additionalProperties: false, required: ["eventRemindersEnabled", "serviceRequestsEnabled", "followUpsEnabled", "emailEnabled"], properties: { eventRemindersEnabled: { type: "boolean" }, serviceRequestsEnabled: { type: "boolean" }, followUpsEnabled: { type: "boolean" }, emailEnabled: { type: "boolean" } } } },
+    routes.put<{ Body: { eventRemindersEnabled: boolean; serviceRequestsEnabled: boolean; followUpsEnabled: boolean; emailEnabled: boolean; confirmedDutyRemindersEnabled?: boolean } }>("/api/modules/notifications/preferences", {
+      schema: { body: { type: "object", additionalProperties: false, required: ["eventRemindersEnabled", "serviceRequestsEnabled", "followUpsEnabled", "emailEnabled"], properties: { eventRemindersEnabled: { type: "boolean" }, confirmedDutyRemindersEnabled: { type: "boolean" }, serviceRequestsEnabled: { type: "boolean" }, followUpsEnabled: { type: "boolean" }, emailEnabled: { type: "boolean" } } } },
     }, async (request, reply) => {
       if (!validateMutation(request, reply)) return reply;
       const departmentId = await department(request, reply);
@@ -948,13 +974,18 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const account = await pool!.query<{ email: string | null }>("SELECT email FROM app_users WHERE id=$1", [request.authenticatedUser!.id]);
         if (!account.rows[0]?.email) return reply.code(400).send({ error: "Add an email address to your account before enabling email notifications." });
       }
-      await pool!.query(
-        `INSERT INTO module_notification_preferences (department_id,user_id,event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled)
-         VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT (department_id,user_id) DO UPDATE SET event_reminders_enabled=EXCLUDED.event_reminders_enabled,service_requests_enabled=EXCLUDED.service_requests_enabled,follow_ups_enabled=EXCLUDED.follow_ups_enabled,email_notifications_enabled=EXCLUDED.email_notifications_enabled,updated_at=now()`,
-        [departmentId, request.authenticatedUser!.id, request.body.eventRemindersEnabled, request.body.serviceRequestsEnabled, request.body.followUpsEnabled, request.body.emailEnabled],
+      const { rows: [saved] } = await pool!.query<{ confirmed_duty_reminders_enabled: boolean }>(
+        `INSERT INTO module_notification_preferences (department_id,user_id,event_reminders_enabled,service_requests_enabled,follow_ups_enabled,email_notifications_enabled,confirmed_duty_reminders_enabled)
+         VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7,false))
+         ON CONFLICT (department_id,user_id) DO UPDATE SET event_reminders_enabled=EXCLUDED.event_reminders_enabled,service_requests_enabled=EXCLUDED.service_requests_enabled,
+           follow_ups_enabled=EXCLUDED.follow_ups_enabled,email_notifications_enabled=EXCLUDED.email_notifications_enabled,
+           confirmed_duty_reminders_enabled=COALESCE($7,module_notification_preferences.confirmed_duty_reminders_enabled),updated_at=now()
+         RETURNING confirmed_duty_reminders_enabled`,
+        [departmentId, request.authenticatedUser!.id, request.body.eventRemindersEnabled, request.body.serviceRequestsEnabled, request.body.followUpsEnabled,
+          request.body.emailEnabled, request.body.confirmedDutyRemindersEnabled ?? null],
       );
-      return { eventRemindersEnabled: request.body.eventRemindersEnabled, serviceRequestsEnabled: request.body.serviceRequestsEnabled, followUpsEnabled: request.body.followUpsEnabled, emailEnabled: request.body.emailEnabled };
+      return { eventRemindersEnabled: request.body.eventRemindersEnabled, serviceRequestsEnabled: request.body.serviceRequestsEnabled, followUpsEnabled: request.body.followUpsEnabled,
+        emailEnabled: request.body.emailEnabled, confirmedDutyRemindersEnabled: saved.confirmed_duty_reminders_enabled };
     });
 
     async function resolveAnnouncement(request: FastifyRequest<{ Body: Announcement }>, reply: FastifyReply) {

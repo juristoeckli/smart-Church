@@ -7,13 +7,28 @@ export type ServiceStaffingRole = {
   name: string;
   category?: string;
   eventChatAllowed: boolean;
+  dutyReminderEmailEnabled?: boolean;
   candidateGroupIds?: string[];
   archivedAt?: string | null;
 };
 
-type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & { category: string; candidateGroupIds: string[] };
-const emptyDraft: RoleDraft = { name: "", category: "", eventChatAllowed: true, candidateGroupIds: [] };
+type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & {
+  category: string;
+  candidateGroupIds: string[];
+  dutyReminderEmailEnabled: boolean;
+};
+const emptyDraft: RoleDraft = { name: "", category: "", eventChatAllowed: true, candidateGroupIds: [], dutyReminderEmailEnabled: false };
 const endpoint = "/api/events/staffing-roles";
+
+function roleDraft(role: ServiceStaffingRole): RoleDraft {
+  return {
+    name: role.name,
+    category: role.category ?? "",
+    eventChatAllowed: role.eventChatAllowed,
+    candidateGroupIds: role.candidateGroupIds ?? [],
+    dutyReminderEmailEnabled: role.dutyReminderEmailEnabled ?? false,
+  };
+}
 
 export function useServiceStaffingRoles(departmentId: string, enabled: boolean) {
   const [directory, setDirectory] = useState<{ departmentId: string; roles: ServiceStaffingRole[] }>();
@@ -94,7 +109,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
   function selectRole(id: string) {
     const role = catalog.roles.find(item => item.id === id);
     setSelectedId(id);
-    setDraft(role ? { name: role.name, category: role.category ?? "", eventChatAllowed: role.eventChatAllowed, candidateGroupIds: role.candidateGroupIds ?? [] } : emptyDraft);
+    setDraft(role ? roleDraft(role) : emptyDraft);
     setNotice("");
     setError("");
   }
@@ -111,11 +126,15 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
     try {
       const response = await fetch(endpoint + (selectedId ? "/" + encodeURIComponent(selectedId) : ""), {
         method,
-        headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
+        headers: {
+          "x-department-id": departmentId, "x-csrf-token": csrfToken,
+          ...(method !== "DELETE" ? { "content-type": "application/json" } : {}),
+        },
         ...(method === "DELETE" ? {} : { body: JSON.stringify({
           name: (restore ? selected?.name ?? "" : draft.name).trim(),
           category: (restore ? selected?.category ?? "" : draft.category).trim(),
           eventChatAllowed: restore ? selected?.eventChatAllowed : draft.eventChatAllowed,
+          ...(restore ? {} : { dutyReminderEmailEnabled: draft.dutyReminderEmailEnabled }),
           ...(restore ? { archived: false } : candidateGroupsChanged ? { candidateGroupIds: draft.candidateGroupIds } : {}),
         }) }),
       });
@@ -123,7 +142,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? "Could not save staffing role." : "Could not save staffing role.");
       catalog.onSaved(result);
       setSelectedId(result.id);
-      setDraft({ name: result.name, category: result.category ?? "", eventChatAllowed: result.eventChatAllowed, candidateGroupIds: result.candidateGroupIds ?? [] });
+      setDraft(roleDraft(result));
       setNotice(method === "DELETE" ? "Staffing role archived." : restore ? "Staffing role restored." : "Staffing role saved.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save staffing role.");
@@ -157,6 +176,10 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, groups, 
         <label className="qualification-manager-active"><input type="checkbox" checked={draft.eventChatAllowed} disabled={busy}
           onChange={event => setDraft(current => ({ ...current, eventChatAllowed: event.target.checked }))} />Allow access to event chat</label>
       </div>
+      <label className="qualification-manager-active"><input type="checkbox" checked={draft.dutyReminderEmailEnabled} disabled={busy}
+        onChange={(event) => setDraft((current) => ({ ...current, dutyReminderEmailEnabled: event.target.checked }))} />
+        {t("Send confirmed duty reminder emails")}</label>
+      <p>{t("Volunteers who have confirmed this role can receive reminder emails when they opt in.")}</p>
       <StaffingGroupChecklist groups={groups} selectedIds={draft.candidateGroupIds} savedIds={savedGroupIds}
         disabled={busy} legend={t("Candidate groups")}
         explanation={t("Suggest eligible active group members when scheduling this role. Other eligible volunteers remain available.")}

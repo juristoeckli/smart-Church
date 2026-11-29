@@ -25,13 +25,22 @@ type Notification = {
   readAt?: string;
 };
 
-type NotificationResponse = {
-  notifications: Notification[];
-  unreadCount: number;
+type NotificationPreferences = {
   eventRemindersEnabled: boolean;
+  confirmedDutyRemindersEnabled: boolean;
   serviceRequestsEnabled: boolean;
   followUpsEnabled: boolean;
   emailEnabled: boolean;
+};
+
+const defaultPreferences: NotificationPreferences = {
+  eventRemindersEnabled: true, confirmedDutyRemindersEnabled: false, serviceRequestsEnabled: true, followUpsEnabled: true, emailEnabled: false,
+};
+
+type NotificationResponse = Omit<NotificationPreferences, "confirmedDutyRemindersEnabled"> & {
+  notifications: Notification[];
+  unreadCount: number;
+  confirmedDutyRemindersEnabled?: boolean;
   emailAddress: string | null;
   emailDeliveryConfigured: boolean;
   emailSuppressed: boolean;
@@ -46,7 +55,7 @@ type AnnouncementPreview = {
   emailConfigured: boolean;
   sampleEmail: { subject: string; text: string };
 };
-type NotificationMutationResult = { eventRemindersEnabled?: boolean; serviceRequestsEnabled?: boolean; followUpsEnabled?: boolean; emailEnabled?: boolean; recipientCount?: number; emailQueuedCount?: number };
+type NotificationMutationResult = Partial<NotificationPreferences> & { recipientCount?: number; emailQueuedCount?: number };
 const emailTemplateKinds: Array<{ kind: EmailTemplateKind; label: string }> = [
   { kind: "announcement", label: "Church announcements" },
   { kind: "event_reminder", label: "Event reminders" },
@@ -63,10 +72,10 @@ export function NotificationsModule({ departmentId, csrfToken, language, onNavig
     : undefined;
   const format = (key: string, values: Record<string, string>) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(key));
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [eventRemindersEnabled, setEventRemindersEnabled] = useState(true);
-  const [serviceRequestsEnabled, setServiceRequestsEnabled] = useState(true);
-  const [followUpsEnabled, setFollowUpsEnabled] = useState(true);
-  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [preferenceState, setPreferenceState] = useState<{ departmentId: string; values: NotificationPreferences }>();
+  const preferenceControlsDisabled = preferenceState?.departmentId !== departmentId;
+  const preferences = preferenceState?.departmentId === departmentId ? preferenceState.values : defaultPreferences;
+  const { eventRemindersEnabled, confirmedDutyRemindersEnabled, serviceRequestsEnabled, followUpsEnabled, emailEnabled } = preferences;
   const [emailAddress, setEmailAddress] = useState<string | null>(null);
   const [emailDeliveryConfigured, setEmailDeliveryConfigured] = useState(false);
   const [emailSuppressed, setEmailSuppressed] = useState(false);
@@ -103,27 +112,35 @@ export function NotificationsModule({ departmentId, csrfToken, language, onNavig
     setComposeOpen(false);
   }, [departmentId]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setError("");
     try {
-      const response = await fetch("/api/modules/notifications", { headers: { "x-department-id": departmentId } });
+      const response = await fetch("/api/modules/notifications", { headers: { "x-department-id": departmentId }, signal });
       const result = await response.json() as NotificationResponse | { error?: string };
       if (!response.ok || !("notifications" in result)) throw new Error("error" in result ? result.error ?? "Could not load notifications." : "Could not load notifications.");
+      if (signal?.aborted) return;
       setNotifications(result.notifications);
-      setEventRemindersEnabled(result.eventRemindersEnabled);
-      setServiceRequestsEnabled(result.serviceRequestsEnabled);
-      setFollowUpsEnabled(result.followUpsEnabled);
-      setEmailEnabled(result.emailEnabled);
+      setPreferenceState({ departmentId, values: {
+        eventRemindersEnabled: result.eventRemindersEnabled,
+        confirmedDutyRemindersEnabled: result.confirmedDutyRemindersEnabled ?? false,
+        serviceRequestsEnabled: result.serviceRequestsEnabled,
+        followUpsEnabled: result.followUpsEnabled,
+        emailEnabled: result.emailEnabled,
+      } });
       setEmailAddress(result.emailAddress);
       setEmailDeliveryConfigured(result.emailDeliveryConfigured);
       setEmailSuppressed(result.emailSuppressed);
       setCanSend(result.canSend);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not load notifications.");
-    } finally { setLoading(false); }
+      if (!signal?.aborted) setError(reason instanceof Error ? reason.message : "Could not load notifications.");
+    } finally { if (!signal?.aborted) setLoading(false); }
   }, [departmentId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
   useEffect(() => {
     if (!canSend) return;
@@ -196,14 +213,13 @@ export function NotificationsModule({ departmentId, csrfToken, language, onNavig
     finally { setBusy(false); }
   }
 
-  async function savePreferences(eventReminders: boolean, serviceRequests: boolean, followUps: boolean, email: boolean) {
+  async function savePreferences(changes: Partial<NotificationPreferences>) {
+    if (busy || preferenceControlsDisabled) return;
+    const next = { ...preferences, ...changes };
     setBusy(true); setError(""); setFeedback("");
     try {
-      await mutate("/api/modules/notifications/preferences", "PUT", { eventRemindersEnabled: eventReminders, serviceRequestsEnabled: serviceRequests, followUpsEnabled: followUps, emailEnabled: email });
-      setEventRemindersEnabled(eventReminders);
-      setServiceRequestsEnabled(serviceRequests);
-      setFollowUpsEnabled(followUps);
-      setEmailEnabled(email);
+      await mutate("/api/modules/notifications/preferences", "PUT", next);
+      setPreferenceState((current) => current?.departmentId === departmentId ? { departmentId, values: next } : current);
       setFeedback("Notification preferences saved.");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save notification preferences."); }
     finally { setBusy(false); }
@@ -313,22 +329,34 @@ export function NotificationsModule({ departmentId, csrfToken, language, onNavig
     <section className="notification-preference-card" aria-label="Notification preferences">
       <div className="notification-preference-icon"><Settings2 size={17} /></div>
       <div className="notification-preference-copy"><strong>Event reminders</strong><span>Get an in-app reminder about scheduled services and events one day ahead.</span></div>
-      <label className="notification-toggle"><input type="checkbox" checked={eventRemindersEnabled} disabled={busy} onChange={(event) => void savePreferences(event.target.checked, serviceRequestsEnabled, followUpsEnabled, emailEnabled)} /><span>{eventRemindersEnabled ? "On" : "Off"}</span></label>
+      <label className="notification-toggle"><input type="checkbox" checked={eventRemindersEnabled} disabled={busy || preferenceControlsDisabled} onChange={(event) => void savePreferences({ eventRemindersEnabled: event.target.checked })} /><span>{eventRemindersEnabled ? "On" : "Off"}</span></label>
+    </section>
+    <section className="notification-preference-card" aria-label={t("Confirmed duty email reminders")}>
+      <div className="notification-preference-icon"><CalendarClock size={17} /></div>
+      <div className="notification-preference-copy"><strong>{t("Confirmed duty email reminders")}</strong>
+        <span id="confirmed-duty-reminder-help">{t("Get an email before a confirmed duty when reminders are enabled for the role. Email notifications and delivery are required.")}</span>
+      </div>
+      <label className="notification-toggle">
+        <input type="checkbox" aria-label={t("Confirmed duty email reminders")} aria-describedby="confirmed-duty-reminder-help"
+          checked={confirmedDutyRemindersEnabled} disabled={busy || preferenceControlsDisabled}
+          onChange={(event) => void savePreferences({ confirmedDutyRemindersEnabled: event.target.checked })} />
+        <span>{t(confirmedDutyRemindersEnabled ? "On" : "Off")}</span>
+      </label>
     </section>
     <section className="notification-preference-card" aria-label="Volunteer request preferences">
       <div className="notification-preference-icon"><ClipboardCheck size={17} /></div>
       <div className="notification-preference-copy"><strong>Service position requests</strong><span>Get an in-app message for upcoming assignments and service swaps. Email also requires email notifications to be enabled.</span></div>
-      <label className="notification-toggle"><input type="checkbox" checked={serviceRequestsEnabled} disabled={busy} onChange={(event) => void savePreferences(eventRemindersEnabled, event.target.checked, followUpsEnabled, emailEnabled)} /><span>{serviceRequestsEnabled ? "On" : "Off"}</span></label>
+      <label className="notification-toggle"><input type="checkbox" checked={serviceRequestsEnabled} disabled={busy || preferenceControlsDisabled} onChange={(event) => void savePreferences({ serviceRequestsEnabled: event.target.checked })} /><span>{serviceRequestsEnabled ? "On" : "Off"}</span></label>
     </section>
     <section className="notification-preference-card" aria-label="Visitor follow-up preferences">
       <div className="notification-preference-icon"><UserCheck size={17} /></div>
       <div className="notification-preference-copy"><strong>Visitor follow-ups</strong><span>Get an in-app notice when you are assigned a visitor follow-up and a reminder near its due date.</span></div>
-      <label className="notification-toggle"><input type="checkbox" checked={followUpsEnabled} disabled={busy} onChange={(event) => void savePreferences(eventRemindersEnabled, serviceRequestsEnabled, event.target.checked, emailEnabled)} /><span>{followUpsEnabled ? "On" : "Off"}</span></label>
+      <label className="notification-toggle"><input type="checkbox" checked={followUpsEnabled} disabled={busy || preferenceControlsDisabled} onChange={(event) => void savePreferences({ followUpsEnabled: event.target.checked })} /><span>{followUpsEnabled ? "On" : "Off"}</span></label>
     </section>
     <section className="notification-preference-card" aria-label="Email notification preferences">
       <div className="notification-preference-icon"><Send size={17} /></div>
       <div className="notification-preference-copy"><strong>Email notifications</strong><span>{emailSuppressed ? "This address was suppressed after a bounce or complaint. Update your account email before expecting further delivery." : emailAddress ? format("Send inbox notifications to {email}.", { email: emailAddress }) : "Add an email address to your account to enable email notifications."}{!emailDeliveryConfigured && " Email delivery also needs to be configured by your administrator."}</span></div>
-      <label className="notification-toggle"><input type="checkbox" checked={emailEnabled} disabled={busy || (!emailEnabled && (!emailDeliveryConfigured || !emailAddress || emailSuppressed))} onChange={(event) => void savePreferences(eventRemindersEnabled, serviceRequestsEnabled, followUpsEnabled, event.target.checked)} /><span>{emailEnabled ? "On" : "Off"}</span></label>
+      <label className="notification-toggle"><input type="checkbox" checked={emailEnabled} disabled={busy || preferenceControlsDisabled || (!emailEnabled && (!emailDeliveryConfigured || !emailAddress || emailSuppressed))} onChange={(event) => void savePreferences({ emailEnabled: event.target.checked })} /><span>{emailEnabled ? "On" : "Off"}</span></label>
     </section>
 
     {feedback && <p className="notification-feedback" role="status"><Check size={14} />{feedback}</p>}

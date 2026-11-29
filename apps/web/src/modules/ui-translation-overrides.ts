@@ -273,6 +273,8 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
   },
   "core-events": {
     de: {
+      "Send confirmed duty reminder emails": "Erinnerungs-E-Mails für bestätigte Dienste senden",
+      "Volunteers who have confirmed this role can receive reminder emails when they opt in.": "Freiwillige, die diesen Dienst bestätigt haben, können sich für Erinnerungs-E-Mails anmelden.",
       "Weekly open-duty email": "Wöchentliche E-Mail zu offenen Diensten",
       "Every Monday at 08:00 local time, get a list of unfilled or declined duties for the next seven days. The email includes roles linked to the groups you select.": "Erhalte montags um 08:00 Uhr Ortszeit eine Liste der unbesetzten oder abgelehnten Dienste für die nächsten sieben Tage. Die E-Mail enthält Dienste, die mit den ausgewählten Gruppen verknüpft sind.",
       "Loading weekly duty email settings…": "Einstellungen für die wöchentliche Dienst-E-Mail werden geladen…",
@@ -327,6 +329,8 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
       "No eligible volunteers match this group and the selected roles.": "In dieser Gruppe gibt es keine geeigneten Freiwilligen für die ausgewählten Dienste.",
     },
     fr: {
+      "Send confirmed duty reminder emails": "Envoyer des rappels par e-mail pour les services confirmés",
+      "Volunteers who have confirmed this role can receive reminder emails when they opt in.": "Les bénévoles ayant confirmé ce rôle peuvent choisir de recevoir des rappels par e-mail.",
       "Weekly open-duty email": "E-mail hebdomadaire des services ouverts",
       "Every Monday at 08:00 local time, get a list of unfilled or declined duties for the next seven days. The email includes roles linked to the groups you select.": "Chaque lundi à 8 h, heure locale, recevez la liste des services vacants ou refusés pour les sept prochains jours. L’e-mail inclut les rôles associés aux groupes sélectionnés.",
       "Loading weekly duty email settings…": "Chargement des paramètres de l’e-mail hebdomadaire…",
@@ -381,6 +385,8 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
       "No eligible volunteers match this group and the selected roles.": "Aucun bénévole de ce groupe ne répond aux critères des rôles sélectionnés.",
     },
     it: {
+      "Send confirmed duty reminder emails": "Invia promemoria via e-mail per i servizi confermati",
+      "Volunteers who have confirmed this role can receive reminder emails when they opt in.": "I volontari che hanno confermato questo ruolo possono scegliere di ricevere promemoria via e-mail.",
       "Weekly open-duty email": "E-mail settimanale dei servizi scoperti",
       "Every Monday at 08:00 local time, get a list of unfilled or declined duties for the next seven days. The email includes roles linked to the groups you select.": "Ogni lunedì alle 08:00, ora locale, ricevi un elenco dei servizi scoperti o rifiutati nei sette giorni successivi. L’e-mail include i ruoli collegati ai gruppi selezionati.",
       "Loading weekly duty email settings…": "Caricamento delle impostazioni dell’e-mail settimanale…",
@@ -764,6 +770,8 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
   },
   notifications: {
     de: {
+      "Confirmed duty email reminders": "E-Mail-Erinnerungen für bestätigte Dienste",
+      "Get an email before a confirmed duty when reminders are enabled for the role. Email notifications and delivery are required.": "Erhalte vor einem bestätigten Dienst eine E-Mail, wenn Erinnerungen für diesen Dienst aktiviert sind. E-Mail-Benachrichtigungen und E-Mail-Versand müssen aktiviert sein.",
       "A short announcement": "Eine kurze Mitteilung",
       "Announcements, event reminders, volunteer requests, and visitor follow-ups.": "Mitteilungen, Terminerinnerungen, Anfragen für Freiwillige und Nachfassaktionen bei Besuchenden.",
       Audience: "Empfängerkreis", "Church announcement": "Mitteilung an die Gemeinde",
@@ -792,6 +800,8 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
       delayed: "verzögert", delivered: "zugestellt", bounced: "unzustellbar", complained: "beanstandet", suppressed: "unterdrückt", failed: "fehlgeschlagen", skipped: "übersprungen",
     },
     fr: {
+      "Confirmed duty email reminders": "Rappels par e-mail pour les services confirmés",
+      "Get an email before a confirmed duty when reminders are enabled for the role. Email notifications and delivery are required.": "Recevez un e-mail avant un service confirmé si les rappels sont activés pour ce rôle. Les notifications et l’envoi par e-mail doivent être activés.",
       "A short announcement": "Une courte annonce",
       "Announcements, event reminders, volunteer requests, and visitor follow-ups.": "Annonces, rappels d’événements, demandes de bénévoles et suivi des visiteurs.",
       Audience: "Destinataires", "Church announcement": "Annonce à l’église",
@@ -820,6 +830,8 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
       delayed: "retardé", delivered: "distribué", bounced: "non distribué", complained: "signalé", suppressed: "bloqué", failed: "échoué", skipped: "ignoré",
     },
     it: {
+      "Confirmed duty email reminders": "Promemoria via e-mail per i servizi confermati",
+      "Get an email before a confirmed duty when reminders are enabled for the role. Email notifications and delivery are required.": "Ricevi un’e-mail prima di un servizio confermato se i promemoria sono attivi per quel ruolo. Le notifiche e l’invio via e-mail devono essere attivi.",
       "A short announcement": "Un breve annuncio",
       "Announcements, event reminders, volunteer requests, and visitor follow-ups.": "Annunci, promemoria degli eventi, richieste di volontari e ricontatti dei visitatori.",
       Audience: "Destinatari", "Church announcement": "Annuncio della chiesa",

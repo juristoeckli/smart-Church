@@ -9,7 +9,7 @@ type Dependencies = {
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
-type RoleInput = { name: string; category?: string; eventChatAllowed?: boolean; archived?: boolean; candidateGroupIds?: string[] };
+type RoleInput = { name: string; category?: string; eventChatAllowed?: boolean; archived?: boolean; candidateGroupIds?: string[]; dutyReminderEmailEnabled?: boolean };
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const path = "/api/events/staffing-roles";
@@ -18,10 +18,11 @@ const roleProperties = {
   name: { type: "string", minLength: 1, maxLength: 80 },
   category: { type: "string", maxLength: 80 },
   eventChatAllowed: { type: "boolean" },
+  dutyReminderEmailEnabled: { type: "boolean" },
   candidateGroupIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
 } as const;
 const roleBody = { type: "object", additionalProperties: false, required: ["name"], properties: roleProperties } as const;
-const roleColumns = `id,name,NULLIF(category,'') AS category,event_chat_allowed AS "eventChatAllowed",archived_at AS "archivedAt"`;
+const roleColumns = `id,name,NULLIF(category,'') AS category,event_chat_allowed AS "eventChatAllowed",duty_reminder_email_enabled AS "dutyReminderEmailEnabled",archived_at AS "archivedAt"`;
 
 export async function serviceStaffingRolesBelongToDepartment(
   db: Pick<PoolClient, "query">,
@@ -93,15 +94,15 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
       }
       let result;
       if (!id && input) {
-        result = await db.query(`INSERT INTO service_staffing_roles(id,department_id,name,category,event_chat_allowed)
-          VALUES($1,$2,$3,$4,$5) RETURNING ${roleColumns}`,
-        [randomUUID(), departmentId, name, input.category?.trim() ?? "", input.eventChatAllowed ?? true]);
+        result = await db.query(`INSERT INTO service_staffing_roles(id,department_id,name,category,event_chat_allowed,duty_reminder_email_enabled)
+          VALUES($1,$2,$3,$4,$5,$6) RETURNING ${roleColumns}`,
+        [randomUUID(), departmentId, name, input.category?.trim() ?? "", input.eventChatAllowed ?? true, input.dutyReminderEmailEnabled ?? false]);
       } else if (input) {
         result = await db.query(`UPDATE service_staffing_roles SET name=$3,category=COALESCE($4,category),
-          event_chat_allowed=COALESCE($5,event_chat_allowed),
+          event_chat_allowed=COALESCE($5,event_chat_allowed),duty_reminder_email_enabled=COALESCE($7,duty_reminder_email_enabled),
           archived_at=CASE WHEN $6::boolean IS NULL THEN archived_at WHEN $6 THEN COALESCE(archived_at,now()) ELSE NULL END,
           updated_at=now() WHERE department_id=$1 AND id=$2 RETURNING ${roleColumns}`,
-        [departmentId, id, name, input.category?.trim() ?? null, input.eventChatAllowed ?? null, input.archived ?? null]);
+        [departmentId, id, name, input.category?.trim() ?? null, input.eventChatAllowed ?? null, input.archived ?? null, input.dutyReminderEmailEnabled ?? null]);
       } else {
         result = await db.query(`UPDATE service_staffing_roles SET archived_at=COALESCE(archived_at,now()),updated_at=now()
           WHERE department_id=$1 AND id=$2 RETURNING ${roleColumns}`, [departmentId, id]);
