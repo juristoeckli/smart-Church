@@ -255,6 +255,7 @@ function eventPayload(form: HTMLFormElement): CreateServiceEvent {
     ...(description ? { description } : {}),
     registrationEnabled: values.get("registrationEnabled") === "on",
     ...(values.get("registrationCapacity") ? { registrationCapacity: Number(values.get("registrationCapacity")) } : {}),
+    delegateStaffing: values.get("delegateStaffing") === "on",
     ...(recurrenceInterval ? { recurrence: { interval: recurrenceInterval as "weekly" | "biweekly" | "monthly", endDate: String(values.get("recurrenceEndDate")) } } : {}),
   };
 }
@@ -390,13 +391,15 @@ type EventRoleAssignmentProps = {
   qualifications: VolunteerQualification[];
   staffingGroups: StaffingGroup[];
   canManage: boolean;
+  canDelegate?: boolean;
+  csrfToken?: string;
   departmentId: string;
   categoryFilter: string;
   directRoleIndex?: number;
   onAssigned: (event: ServiceEvent) => void;
 };
 
-function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications, staffingGroups, canManage, departmentId, categoryFilter, directRoleIndex, onAssigned }: EventRoleAssignmentProps) {
+function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications, staffingGroups, canManage, canDelegate = false, csrfToken, departmentId, categoryFilter, directRoleIndex, onAssigned }: EventRoleAssignmentProps) {
   const [contactId, setContactId] = useState("");
   const [staffingGroupId, setStaffingGroupId] = useState("");
   const [bulkSelectedIndices, setSelectedIndices] = useState<number[]>([]);
@@ -409,9 +412,9 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
     .filter(({ position, positionIndex }) => !position.contactId && !position.assigneeName && matchesCategory(position) && (directRoleIndex === undefined || positionIndex === directRoleIndex));
   const requiredForSelection = [...new Set(unfilled.filter(({ positionIndex }) => selectedIndices.includes(positionIndex)).flatMap(({ position }) => position.qualificationIds ?? []))];
   const groupFilter = staffingGroups.find((group) => group.id === staffingGroupId);
-  const eligibleContacts = contacts.filter((person) => (!staffingGroupId || groupFilter?.memberIds.has(person.id))
+  const eligibleContacts = contacts.filter((person) => !person.archivedAt && (!staffingGroupId || groupFilter?.memberIds.has(person.id))
     && hasQualifications(person.id, requiredForSelection, qualifications));
-  if (!canManage || event.importedFrom || event.cancelledAt || !unfilled.length) return null;
+  if ((!canManage && !canDelegate) || event.importedFrom || event.cancelledAt || !unfilled.length) return null;
   const candidate = eligibleContacts.find((person) => person.id === contactId);
   const context = candidate ? buildDutyCandidateContext(rosterEvents, candidate.id, event.eventDate) : undefined;
 
@@ -422,7 +425,7 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
     setBusy(true);
     try {
       const response = await fetch(`/api/events/${event.id}/positions/bulk-assign`, {
-        method: "POST", headers: { "content-type": "application/json", "x-department-id": departmentId },
+        method: "POST", headers: { "content-type": "application/json", "x-department-id": departmentId, ...(csrfToken ? { "x-csrf-token": csrfToken } : {}) },
         body: JSON.stringify({ contactId, assignments: selectedIndices.map((positionIndex) => ({ positionIndex, positionName: event.positions?.[positionIndex]?.name ?? "" })) }),
       });
       const result = await response.json() as ServiceEvent | { error?: string };
@@ -436,14 +439,14 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
 
   return <form className="event-bulk-role-assignment" onSubmit={(eventSubmit) => void assign(eventSubmit)}>
     <strong>{directRoleIndex === undefined ? "Fill several unassigned roles" : "Fill " + unfilled[0].position.name}</strong>
-    {staffingGroups.length > 0 && <label>Candidate group<select value={staffingGroupId} disabled={busy}
+    {canManage && staffingGroups.length > 0 && <label>Candidate group<select value={staffingGroupId} disabled={busy}
       onChange={(change) => { setStaffingGroupId(change.target.value); setContactId(""); }}>
       <option value="">All eligible volunteers</option>
       {staffingGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
     </select></label>}
     {staffingGroupId && !eligibleContacts.length && <p role="status">No eligible volunteers match this group and the selected roles.</p>}
     <label>Volunteer<select autoFocus={directRoleIndex !== undefined} value={contactId} onChange={(change) => setContactId(change.target.value)}><option value="">Choose a volunteer</option>{eligibleContacts.map((person) => <option key={person.id} value={person.id}>{person.firstName} {person.lastName}</option>)}</select>{requiredForSelection.length > 0 && <small>Showing only volunteers with every qualification needed for the selected roles.</small>}</label>
-    {context && <details className="event-duty-candidate-context" open>
+    {canManage && context && <details className="event-duty-candidate-context" open>
       <summary>Selected volunteer’s duty history</summary>
       <p>{context.monthlyCount} assigned {context.monthlyCount === 1 ? "role" : "roles"} in the service month, excluding declined requests.</p>
       <p>{context.nextDuty ? <>Next duty from this service date: {formatEventDate(context.nextDuty.event.eventDate)} · {context.nextDuty.event.title} · {context.nextDuty.position.name}</> : "No duty from this service date in the loaded roster."}</p>
@@ -463,6 +466,9 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   const positions = event.positions ?? [];
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState("");
+  const [delegateQualifications, setDelegateQualifications] = useState<VolunteerQualification[]>([]);
+  const [loadingQualifications, setLoadingQualifications] = useState(false);
+  const [qualificationError, setQualificationError] = useState("");
   async function refreshStaffing() {
     setRefreshing(true);
     setRefreshMessage("");
@@ -486,7 +492,26 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
       onClick={() => void refreshStaffing()} disabled={refreshing}>{refreshing ? "Refreshing staffing…" : "Refresh ChurchTools staffing"}</button>}
     {refreshMessage && <p role="status">{refreshMessage}</p>}
   </section>;
-  const editable = canManage && !event.importedFrom && !event.cancelledAt;
+  const assignable = (canManage || event.canFillEventRoles) && !event.importedFrom && !event.cancelledAt;
+  async function openRoleAssignment(index: number) {
+    setRoleIndex(undefined);
+    setQualificationError("");
+    if (!canManage && event.canFillEventRoles) {
+      setLoadingQualifications(true);
+      try {
+        const response = await fetch(`/api/events/${event.id}/position-qualifications`, { headers: { "x-department-id": props.departmentId } });
+        const result = await response.json() as VolunteerQualification[] | { error?: string };
+        if (!response.ok || !Array.isArray(result)) throw new Error(!Array.isArray(result) ? result.error ?? "Could not load role qualifications." : "Could not load role qualifications.");
+        setDelegateQualifications(result);
+      } catch (cause) {
+        setQualificationError(cause instanceof Error ? cause.message : "Could not load role qualifications.");
+        setLoadingQualifications(false);
+        return;
+      }
+      setLoadingQualifications(false);
+    }
+    setRoleIndex(index);
+  }
   return <section className="event-details-section">
     <h3>{translate("events.positions")}</h3>
     <ul>{positions.map((position, index) => {
@@ -494,13 +519,14 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
       return <li key={index}>
         <strong>{position.name}</strong>
         <span>{person ? person.firstName + " " + person.lastName : position.assigneeName ?? translate("events.unassigned")}</span>
-        {editable && !position.contactId && !position.assigneeName && <button className="button button-secondary" type="button"
+        {assignable && !position.contactId && !position.assigneeName && <button className="button button-secondary" type="button"
           aria-expanded={roleIndex === index} aria-label={"Fill role " + position.name}
-          onClick={() => setRoleIndex(roleIndex === index ? undefined : index)}>Fill role</button>}
+          onClick={() => roleIndex === index ? setRoleIndex(undefined) : void openRoleAssignment(index)} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Fill role"}</button>}
       </li>;
     })}</ul>
-    {editable && roleIndex !== undefined && positions[roleIndex] && !positions[roleIndex].contactId && !positions[roleIndex].assigneeName && <>
-      <EventBulkRoleAssignment {...props} key={roleIndex} categoryFilter="" directRoleIndex={roleIndex}
+    {qualificationError && <p role="alert">{qualificationError}</p>}
+    {assignable && roleIndex !== undefined && positions[roleIndex] && !positions[roleIndex].contactId && !positions[roleIndex].assigneeName && <>
+      <EventBulkRoleAssignment {...props} key={roleIndex} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex}
         onAssigned={(result) => { setRoleIndex(undefined); onAssigned(result); }} />
       <button className="button button-secondary" type="button" onClick={() => setRoleIndex(undefined)}>Cancel role assignment</button>
     </>}
@@ -826,7 +852,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     const responsibleIdsChanged = localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
       || localResponsibleContactIds.some((id) => !initialLocalResponsibleContactIds.includes(id));
     const safeResponsibleIds = [...new Set(localResponsibleContactIds)].slice(0, 20);
-    const payload: CreateServiceEvent = { ...eventPayload(form), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, qualificationIds, swapAllowed }) => ({
+    const { delegateStaffing = false, ...formPayload } = eventPayload(form);
+    const includeDelegation = !editingEvent || Boolean(editingEvent.delegateStaffing) !== delegateStaffing;
+    const payload: CreateServiceEvent = { ...formPayload, ...(includeDelegation ? { delegateStaffing } : {}), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, qualificationIds, swapAllowed }) => ({
       name, ...(swapAllowed === false ? { swapAllowed: false } : {}), ...(category?.trim() ? { category: category.trim() } : {}), ...(contactId ? { contactId } : {}), ...(qualificationIds?.length ? { qualificationIds } : {}) })),
       ...(!editingEvent?.agendaStatus?.locked ? { timePlan: timePlan.filter((item) => item.title.trim()).map((item) => ({ ...item, section: item.section?.trim() || undefined, durationMinutes: item.durationMinutes ? Number(item.durationMinutes) : undefined })) } : {}) };
     setIsSaving(true);
@@ -1392,6 +1420,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
             return syncManagedNames.length ? <small>ChurchTools-synced: {syncManagedNames.join(", ")}</small> : null;
           })()}
         </fieldset>
+        <label className="event-all-day-toggle"><input type="checkbox" name="delegateStaffing" defaultChecked={editingEvent?.delegateStaffing ?? false} /><span>Allow responsible people to fill vacant roles</span><small>Grants locally assigned responsible people permission to assign volunteers to vacant roles on this event only.</small></label>
         <div className="form-row event-time-row"><label>{translate("events.dateField")}<input type="date" name="eventDate" required defaultValue={editingEvent?.eventDate ?? departmentDateString(departmentTimeZone)}
           onChange={(event) => setAgendaCopyDate(event.target.value)} /></label>{!isAllDay && <><label>{translate("events.startsAt")}<input type="time" name="startTime" required defaultValue={editingEvent?.startTime ?? "10:00"} /></label><label>{translate("events.endsAt")} <span className="optional-label">{translate("events.optional")}</span><input type="time" name="endTime" defaultValue={editingEvent?.endTime ?? ""} /></label></>}</div>
         <label className="event-all-day-toggle"><input type="checkbox" name="isAllDay" checked={isAllDay} onChange={(event) => setIsAllDay(event.target.checked)} />{translate("events.allDay")}</label>

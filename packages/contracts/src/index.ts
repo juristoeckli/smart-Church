@@ -182,6 +182,8 @@ export interface ServiceEvent {
   responsibleContactId?: string | null;
   responsibleContactIds?: string[];
   localResponsibleContactIds?: string[];
+  delegateStaffing?: boolean;
+  canFillEventRoles?: boolean;
   id: string;
   title: string;
   kind: ServiceEventKind;

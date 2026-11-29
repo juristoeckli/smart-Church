@@ -572,6 +572,7 @@ type ServiceEventRow = {
   responsible_contact_id?: string | null;
   responsible_contact_ids?: string[];
   local_responsible_contact_ids?: string[];
+  delegate_staffing?: boolean;
   id: string;
   title: string;
   kind: ServiceEvent["kind"];
@@ -614,6 +615,10 @@ function serviceResponsibleIdsSql(extraIds: string) {
 const serviceEventResponsiblesSql = `${serviceResponsibleIdsSql("")} AS local_responsible_contact_ids,
   ${serviceResponsibleIdsSql("||service_events.churchtools_responsible_contact_ids")} AS responsible_contact_ids`;
 
+function serviceEventMemberView({ registrationToken: _registrationToken, canManageAttachments: _attachments, delegateStaffing: _delegateStaffing, ...event }: ServiceEvent) {
+  return event;
+}
+
 function localServiceResponsibles(event: CreateServiceEvent) {
   const local = event.localResponsibleContactIds;
   return {
@@ -626,6 +631,7 @@ function localServiceResponsibles(event: CreateServiceEvent) {
 const serviceEventProperties = {
   responsibleContactId: { type: ["string", "null"], format: "uuid" },
   localResponsibleContactIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
+  delegateStaffing: { type: "boolean" },
   title: { type: "string", minLength: 1, maxLength: 160 },
   kind: { type: "string", enum: ["service", "meeting", "community", "other"] },
   eventDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
@@ -721,6 +727,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     ...(row.responsible_contact_id ? { responsibleContactId: row.responsible_contact_id } : {}),
     ...(row.responsible_contact_ids ? { responsibleContactIds: row.responsible_contact_ids } : {}),
     ...(row.local_responsible_contact_ids ? { localResponsibleContactIds: row.local_responsible_contact_ids } : {}),
+    ...(row.delegate_staffing !== undefined ? { delegateStaffing: row.delegate_staffing } : {}),
     ...(row.registration_enabled && row.registration_token ? { registrationToken: row.registration_token } : {}),
     registrationCount: row.registration_count ?? 0,
     ...(row.cancelled_at ? { cancelledAt: new Date(row.cancelled_at).toISOString() } : {}),
@@ -2827,7 +2834,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
             COALESCE((SELECT owner.agenda_locked FROM service_events owner
               WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
              registration_enabled, registration_capacity, registration_token, responsible_contact_id,
-            ${serviceEventResponsiblesSql},
+            ${serviceEventResponsiblesSql},delegate_staffing,
             cancelled_at, cancellation_reason,
             (SELECT display_name FROM app_users WHERE id=service_events.cancelled_by) AS cancelled_by_name,
             (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count
@@ -2856,7 +2863,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   return result.rows.map((row) => {
     const event = mapServiceEvent({ ...row, asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
     const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
-    const visibleEvent = canManageRegistrations ? event : (({ registrationToken: _registrationToken, canManageAttachments: _attachments, ...safeEvent }) => safeEvent)(event);
+    const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
     const positions = (visibleEvent.positions ?? []).map((position, index) => {
       const { sourceAssigneeName, sourcePastorName, sourceResponseStatus, ...role } = position;
       const response = responsesByPosition.get(`${event.id}:${index}`);
@@ -2868,7 +2875,11 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
       isPastorServiceRole(position.name) && position.assigneeName ? [position.assigneeName] : []))];
     const canViewAttachments = !row.source_system && !row.cancelled_at && linkedContact.rows[0]?.active_contact
       && positions.some(position => position.canRespond && position.responseStatus !== "declined");
-    return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}), pastorNames, positions };
+    const canFillEventRoles = !row.source_system && !row.cancelled_at && row.delegate_staffing && currentContactId
+      && !request.headers.authorization && !request.authenticatedUser?.isServiceUser
+      && row.local_responsible_contact_ids?.includes(currentContactId);
+    return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}),
+      ...(canFillEventRoles ? { canFillEventRoles: true } : {}), pastorNames, positions };
   });
 });
 
@@ -3006,13 +3017,13 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
     const rows: ServiceEventRow[] = [];
     for (const date of dates) {
       const result = await client.query<ServiceEventRow>(
-        `INSERT INTO service_events (id, department_id, title, kind, event_date, is_all_day, start_time, end_time, location, description, room, asset_ids, positions, time_plan, recurrence_id, registration_enabled, registration_capacity, registration_token, responsible_contact_id, additional_responsible_contact_ids)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15, $16, $17, $18, $19, COALESCE($20::uuid[],'{}'::uuid[]))
+        `INSERT INTO service_events (id, department_id, title, kind, event_date, is_all_day, start_time, end_time, location, description, room, asset_ids, positions, time_plan, recurrence_id, registration_enabled, registration_capacity, registration_token, responsible_contact_id, additional_responsible_contact_ids, delegate_staffing)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15, $16, $17, $18, $19, COALESCE($20::uuid[],'{}'::uuid[]), $21)
          RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                    CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                    location, description, room, asset_ids, positions, time_plan, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id,
-                   registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, 0::int AS registration_count`,
-        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional],
+                   registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, 0::int AS registration_count`,
+        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false],
       );
       rows.push(result.rows[0]);
       await syncEventPositionResponses(client, result.rows[0].id, event.positions);
@@ -3074,14 +3085,15 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
             registration_enabled = $15, registration_capacity = $16,
             registration_token = CASE WHEN $15 THEN COALESCE(registration_token, $17::uuid) ELSE NULL END,
             responsible_contact_id = CASE WHEN $19::boolean THEN $18::uuid ELSE responsible_contact_id END,
-            additional_responsible_contact_ids=COALESCE($22::uuid[],additional_responsible_contact_ids), updated_at = now()
+            additional_responsible_contact_ids=COALESCE($22::uuid[],additional_responsible_contact_ids),
+            delegate_staffing=COALESCE($23::boolean,delegate_staffing), updated_at = now()
       WHERE id = $1 AND department_id = $2
       RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                 CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                 location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
-                 registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, cancelled_at, cancellation_reason,
+                 registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional],
+    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(event.timePlan), event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
   );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
     await syncEventPositionResponses(client, request.params.id, event.positions, previousPositionsResult.rows[0].positions);
@@ -3152,14 +3164,15 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id/s
        registration_enabled=$15, registration_capacity=$16,
        registration_token=CASE WHEN $15 THEN COALESCE(registration_token, gen_random_uuid()) ELSE NULL END,
        responsible_contact_id=CASE WHEN $18::boolean THEN $17::uuid ELSE responsible_contact_id END,
-       additional_responsible_contact_ids=COALESCE($21::uuid[],additional_responsible_contact_ids), updated_at=now()
+       additional_responsible_contact_ids=COALESCE($21::uuid[],additional_responsible_contact_ids),
+       delegate_staffing=COALESCE($22::boolean,delegate_staffing), updated_at=now()
      WHERE department_id=$1 AND recurrence_id=$2
      RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
        CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
        location,description,room,asset_ids,positions,time_plan,agenda_locked,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
-       registration_enabled,registration_capacity,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},cancelled_at,cancellation_reason,
+       registration_enabled,registration_capacity,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional],
+    [selectedDepartmentId, source.rows[0].recurrence_id, dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(event.positions ?? []), event.timePlan === undefined ? null : JSON.stringify(reusableServicePlan(event.timePlan)), event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null],
   );
     const previousPositionsByEvent = new Map(previousSeries.rows.map((row) => [row.id, row.positions]));
     for (const row of result.rows) await syncEventPositionResponses(client, row.id, event.positions, previousPositionsByEvent.get(row.id));
@@ -3333,6 +3346,49 @@ app.put<{ Params: { id: string }; Body: { contactIds: string[] } }>("/api/events
   finally { client.release(); }
 });
 
+// Delegation uses a local assignment, never the ChurchTools responsibility list.
+const delegatedStaffingContact = `SELECT 1 FROM department_memberships member
+  JOIN contacts person ON person.id=member.contact_id AND person.department_id=member.department_id AND person.archived_at IS NULL
+  WHERE member.department_id=event.department_id AND member.user_id=$3
+    AND (person.id=event.responsible_contact_id OR person.id=ANY(event.additional_responsible_contact_ids))`;
+
+app.get<{ Params: { id: string } }>("/api/events/:id/position-qualifications", {
+  schema: { params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
+}, async (request, reply) => {
+  reply.header("Cache-Control", "private, no-store");
+  if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
+  const departmentId = await activeDepartmentId(request, reply);
+  if (!departmentId) return reply;
+  if (request.headers.authorization || request.authenticatedUser?.isServiceUser) return reply.code(403).send({ error: "A browser session is required for delegated staffing." });
+  const { rows: [result] } = await pool.query<{ qualifications: Array<{ id: string; name: string; category: string; active: boolean; contactIds: string[] }> }>(`
+    WITH readable AS (
+      SELECT event.department_id,event.positions FROM service_events event
+      WHERE event.department_id=$1 AND event.id=$2 AND event.delegate_staffing AND event.cancelled_at IS NULL
+        AND event.source_system IS NULL AND EXISTS (${delegatedStaffingContact})
+    ), required AS (
+      SELECT DISTINCT requirement.id FROM readable
+      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(readable.positions)='array'
+        THEN readable.positions ELSE '[]'::jsonb END) position(item)
+      CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(position.item->'qualificationIds')='array'
+        THEN position.item->'qualificationIds' ELSE '[]'::jsonb END) requirement(id)
+      WHERE NULLIF(position.item->>'contactId','') IS NULL AND NULLIF(position.item->>'sourceAssigneeName','') IS NULL
+        AND NULLIF(position.item->>'sourcePastorName','') IS NULL
+    ), visible AS (
+      SELECT qualification.id,qualification.name,qualification.category,qualification.active,
+        ARRAY(SELECT person.id FROM contact_service_qualifications assignment
+          JOIN contacts person ON person.id=assignment.contact_id AND person.department_id=assignment.department_id
+            AND person.status='member' AND person.archived_at IS NULL
+          WHERE assignment.qualification_id=qualification.id AND assignment.department_id=qualification.department_id
+          ORDER BY person.id) AS "contactIds"
+      FROM required JOIN service_volunteer_qualifications qualification ON qualification.department_id=$1
+        AND qualification.id::text=required.id AND qualification.active
+    )
+    SELECT COALESCE((SELECT jsonb_agg(visible ORDER BY name,id) FROM visible),'[]'::jsonb) AS qualifications FROM readable`,
+  [departmentId, request.params.id, request.authenticatedUser!.id]);
+  if (!result) return reply.code(404).send({ error: "This event is unavailable for delegated staffing." });
+  return result.qualifications;
+});
+
 app.post<{ Params: { id: string }; Body: { contactId: string; assignments: Array<{ positionIndex: number; positionName: string }> } }>("/api/events/:id/positions/bulk-assign", {
   schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
@@ -3346,35 +3402,52 @@ app.post<{ Params: { id: string }; Body: { contactId: string; assignments: Array
   },
 }, async (request, reply): Promise<ServiceEvent | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
-  const departmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
+  const departmentId = await activeDepartmentId(request, reply);
   if (!departmentId) return reply;
+  const canManage = hasLocationPermission(request.activeDepartmentRole ?? null, request.activeDepartmentPermissions ?? null, "events_manage");
+  if (!canManage) {
+    if (request.headers.authorization || request.authenticatedUser?.isServiceUser) return reply.code(403).send({ error: "A browser session is required for delegated staffing." });
+    if (!validModuleMutation(request, reply)) return reply;
+  }
   const assignments = request.body.assignments;
   const indices = assignments.map((item) => item.positionIndex);
   if (new Set(indices).size !== indices.length || assignments.some((item) => !item.positionName.trim())) return reply.code(400).send({ error: "Choose each role once and include its current name." });
-  const volunteer = await pool.query<{ id: string }>("SELECT id FROM contacts WHERE id=$1 AND department_id=$2", [request.body.contactId, departmentId]);
-  if (!volunteer.rowCount) return reply.code(400).send({ error: "The selected volunteer is not in this location." });
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    if (!await lockDepartmentForWrite(client, departmentId)) {
+      await client.query("ROLLBACK");
+      return reply.code(423).send({ error: "This location is read-only." });
+    }
     const current = await client.query<ServiceEventRow>(
       `SELECT id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
               CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
               location,description,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
               attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,
-              registration_token,responsible_contact_id,cancelled_at,cancellation_reason,0::int AS registration_count
+              registration_token,responsible_contact_id,delegate_staffing,cancelled_at,cancellation_reason,0::int AS registration_count
          FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE`, [request.params.id, departmentId],
     );
     if (!current.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This gathering could not be found." }); }
     const row = current.rows[0];
+    if (!canManage) {
+      const permitted = row.delegate_staffing && !row.source_system && !row.cancelled_at && (await client.query(`
+        SELECT 1 FROM service_events event WHERE event.id=$1 AND event.department_id=$2
+          AND EXISTS (${delegatedStaffingContact} FOR SHARE OF member,person)`,
+      [request.params.id, departmentId, request.authenticatedUser!.id])).rowCount;
+      if (!permitted) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event is unavailable for delegated staffing." }); }
+    }
     if (row.cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Volunteer assignments are closed until it is restored." }); }
     if (row.source_system === "churchtools" || row.source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
+    const volunteer = await client.query("SELECT id FROM contacts WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR SHARE", [request.body.contactId, departmentId]);
+    if (!volunteer.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose an active volunteer from this location." }); }
     const event = mapServiceEvent(row);
-    const nextPositions = [...(event.positions ?? [])];
+    // Preserve verified source proofs on untouched positions in storage.
+    const nextPositions = [...(row.positions ?? [])] as StoredServicePosition[];
     for (const assignment of assignments) {
       const position = nextPositions[assignment.positionIndex];
       if (!position || position.name.trim().toLocaleLowerCase() !== assignment.positionName.trim().toLocaleLowerCase()) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "A selected role changed. Refresh the event and select the roles again." }); }
       if (position.contactId || position.sourceAssigneeName || position.sourcePastorName) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The ${position.name} role is no longer unfilled.` }); }
-      const { churchToolsManaged: _managed, sourceResponseStatus: _sourceResponse, ...localRole } = position;
+      const { churchToolsManaged: _managed, churchToolsAgendaGroup: _proof, sourceResponseStatus: _sourceResponse, ...localRole } = position;
       nextPositions[assignment.positionIndex] = { ...localRole, contactId: request.body.contactId };
     }
     const nextEvent = { ...event, positions: nextPositions };
@@ -3387,13 +3460,17 @@ app.post<{ Params: { id: string }; Body: { contactId: string; assignments: Array
                  CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
                  location,description,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
                  attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,
-                 registration_token,responsible_contact_id,0::int AS registration_count`,
+                 shared_agenda_source_id,COALESCE((SELECT owner.agenda_locked FROM service_events owner
+                   WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked,
+                 registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,
+                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
       [request.params.id, departmentId, JSON.stringify(nextPositions)],
     );
     await syncEventPositionResponses(client, request.params.id, nextPositions, event.positions);
     const visibleAssets = await visibleServiceResourceIds(departmentId, updated.rows[0].asset_ids ?? [], request, client);
     await client.query("COMMIT");
-    return mapServiceEvent({ ...updated.rows[0], asset_ids: (updated.rows[0].asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
+    const updatedEvent = mapServiceEvent({ ...updated.rows[0], asset_ids: (updated.rows[0].asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
+    return canManage ? updatedEvent : { ...serviceEventMemberView(updatedEvent), canFillEventRoles: true };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 });
