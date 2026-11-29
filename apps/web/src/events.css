@@ -111,6 +111,17 @@
 .worship-song-actions,.worship-song-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .worship-song-actions{justify-content:flex-end}
 .worship-files{margin-top:4px}
+.worship-song-comments{margin-top:4px}
+.worship-song-comments summary{cursor:pointer}
+.worship-comments-content{display:grid;gap:8px;margin-top:8px}
+.worship-comments-content ul{display:grid;gap:8px;list-style:none;margin:0;padding:0}
+.worship-comments-content li{display:grid;gap:4px;border-bottom:1px solid var(--line);padding:6px 0}
+.worship-comments-content li p{white-space:pre-wrap;overflow-wrap:anywhere}
+.worship-comments-content time{color:var(--muted);font-size:10px}
+.worship-comments-content :is(p,form){margin:0}
+.worship-comments-content form{display:grid;gap:8px}
+.worship-comments-content .button{justify-self:start}
+.worship-comment-actions{display:flex;gap:6px;flex-wrap:wrap}
 .worship-files summary{cursor:pointer}
 .worship-files .stack{padding:8px 0}
 .worship-files ul{padding:0;margin:0;list-style:none}

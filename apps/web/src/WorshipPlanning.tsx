@@ -4,6 +4,7 @@ import type { Contact, ServiceEvent, ServicePlanItem, ServicePlanTemplate, Worsh
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { WorshipFiles } from "./WorshipFiles";
+import { WorshipSongComments, type WorshipCommentAccess } from "./WorshipSongComments";
 import { formatArrangementDuration, parseArrangementDuration, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
@@ -43,8 +44,9 @@ function editSongDraft(song: WorshipSong): SongDraft {
     arrangements: song.arrangements.filter(arrangement => arrangement.active) };
 }
 
-function SongArrangementDetails({ song, arrangements, files }: {
+function SongArrangementDetails({ song, arrangements, files, comments }: {
   song: WorshipSong; arrangements: readonly WorshipSongArrangement[];
+  comments?: WorshipCommentAccess;
   files?: { departmentId: string; csrfToken: string; canManage: boolean; canUpload: boolean };
 }) {
   const [selectedId, setSelectedId] = useState<string>();
@@ -72,6 +74,8 @@ function SongArrangementDetails({ song, arrangements, files }: {
       {selected?.audioUrl && <>{(metadata || selected.chartUrl) && " · "}<a href={selected.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
     </small>}
     {files && selected?.active && <WorshipFiles key={selected.id} id={selected.id} target="arrangements" {...files} />}
+    {comments && selected?.active && <WorshipSongComments key={`${comments.departmentId}:${selected.id}`}
+      songId={song.id} arrangementId={selected.id} {...comments} />}
   </>;
 }
 
@@ -540,8 +544,10 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
           {filePermissions && song.active && <WorshipFiles id={song.id} target="songs" {...filePermissions} />}
+          {song.active && <WorshipSongComments key={`${departmentId}:${song.id}`} songId={song.id} departmentId={departmentId}
+            csrfToken={csrfToken} canManage={canManage} />}
           <SongArrangementDetails song={song} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter)}
-            files={song.active ? filePermissions : undefined} />
+            files={song.active ? filePermissions : undefined} comments={song.active ? { departmentId, csrfToken, canManage } : undefined} />
           </div><div className="worship-song-actions">
             {song.active && markedSongs && <button className="button button-secondary" type="button" disabled={markSaving || busy}
               aria-pressed={markedSongs.has(song.id)} aria-label={`${translate("events.worshipMarkSong")} · ${song.title}`}
