@@ -7,6 +7,8 @@ import { parseChurchToolsEventDateTime } from "./event-time.js";
 import { bookingSourceId, normalizeChurchToolsBookingHistory, type ChurchToolsBookingHistory } from "./booking-history.js";
 import { churchToolsSongCrosswalkId, importChurchToolsSong, readChurchToolsSongCatalog, type ChurchToolsSong } from "./song-catalog.js";
 import { applyArrangementMedia, ArrangementMediaReviewError, buildArrangementMediaReview, loadArrangementMediaTarget, readChurchToolsArrangementMedia } from "./arrangement-media.js";
+import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGroupCatalog, churchToolsAgendaGroupGrants,
+  saveChurchToolsAgendaGroupNotes, verifiedAgendaGroupContacts, type AgendaGroupGrant, type StoredAgendaGroupNote } from "./agenda-group-notes.js";
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { importChurchToolsMemberships, readChurchToolsGroupMemberships, readChurchToolsGroupRoles, type ChurchToolsGroupMembership } from "./group-membership.js";
 import { readChurchToolsMembershipFieldDefinitions, type ChurchToolsMembershipCustomValue } from "./group-membership-custom-fields.js";
@@ -1243,6 +1245,29 @@ async function churchToolsEventRoles(config: Settings, token: string, events: Js
   }));
 }
 
+async function readChurchToolsAgendaGroupCatalog(config: Settings, token: string) {
+  try {
+    const [groups, services] = await Promise.all([
+      listComplete(config.instance_url, token, "servicegroups"), listComplete(config.instance_url, token, "services"),
+    ]);
+    return groups.complete && services.complete ? churchToolsAgendaGroupCatalog(groups.items, services.items) : null;
+  } catch (cause) {
+    if (cause instanceof ChurchToolsReadError && [401, 403, 404].includes(cause.status)) return null;
+    throw cause;
+  }
+}
+
+async function churchToolsAgendaGrantLookup(db: Pick<Pool, "query">, config: Settings, token: string, events: JsonObject[], includeNew: boolean) {
+  const { rows } = await db.query<{ source_event_id: string }>(`SELECT DISTINCT source_event_id
+    FROM churchtools_migration_agenda_group_notes WHERE department_id=$1 AND instance_url=$2`, [config.department_id, config.instance_url]);
+  const protectedIds = new Set(rows.map(row => row.source_event_id));
+  const candidates = includeNew ? events : events.filter(event => protectedIds.has(idOf(event)));
+  const catalog = candidates.length ? await readChurchToolsAgendaGroupCatalog(config, token) : null;
+  const grants = new Map<string, Map<string, AgendaGroupGrant>>();
+  if (catalog) for (const event of candidates) grants.set(idOf(event), churchToolsAgendaGroupGrants(churchToolsAssignments(event), catalog));
+  return { protectedIds, catalog, grants };
+}
+
 async function applyChurchToolsEventCancellation(db: Pick<PoolClient, "query">, departmentId: string, eventId: string, cancelled: boolean | undefined) {
   if (cancelled === undefined) return;
   const reason = "Cancelled in ChurchTools";
@@ -1274,7 +1299,7 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
     ).slice(0, 160);
     const sourceResponseStatus = (personId || sourceAssigneeName) && typeof item.isAccepted === "boolean"
       ? (item.isAccepted ? "accepted" : "pending") as "accepted" | "pending" : undefined;
-    return [{ name, ...(category ? { category } : {}), ...(personId ? { personId: String(personId) } : {}),
+    return [{ name, sourceAssignmentId: churchToolsAgendaSourceId(item.id), ...(category ? { category } : {}), ...(personId ? { personId: String(personId) } : {}),
       ...(sourceAssigneeName ? { sourceAssigneeName } : {}), ...(sourceResponseStatus ? { sourceResponseStatus } : {}) }];
   });
 }
@@ -1390,6 +1415,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const departmentProfile = await pool!.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [departmentId]);
         const staffedEvents = await readChurchToolsEventAssignments(config, token, events);
         const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich", await churchToolsEventRoles(config, token, staffedEvents));
+        const protectedAgenda = await churchToolsAgendaGrantLookup(pool, config, token, staffedEvents, false);
         const db = await pool.connect();
         try {
           await db.query("BEGIN");
@@ -1472,6 +1498,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             await db.query("DELETE FROM resource_bookings WHERE department_id=$1 AND resource_id IN (SELECT id FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[]))", [departmentId, resources.map(idOf).filter(Boolean)]);
             await db.query("DELETE FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])", [departmentId, resources.map(idOf).filter(Boolean)]);
           }
+          const verifiedAgendaPeople = await verifiedAgendaGroupContacts(db, departmentId, config.instance_url,
+            [...protectedAgenda.grants.values()].flatMap(grants => [...grants.values()]));
           for (const event of services) {
             const positions = event.positions.map((item: any) => ({ name: item.name, ...(item.category ? { category: item.category } : {}), ...(item.sourceAssigneeName ? { sourceAssigneeName: item.sourceAssigneeName } : {}), ...(item.sourceResponseStatus ? { sourceResponseStatus: item.sourceResponseStatus } : {}), ...(item.personId && personMap.has(item.personId) ? { contactId: personMap.get(item.personId) } : {}) }));
             const { rows: [migrated] } = await db.query<{ id: string }>(`
@@ -1483,12 +1511,31 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               await applyChurchToolsEventCancellation(db, departmentId, migrated.id, event.cancelled);
               // Reviewed migration events are editable locally. Only empty rosters and rosters
               // written by this sync are eligible for a staffing refresh.
-              const syncedPositions = positions.map(position => ({ ...position, churchToolsManaged: true }));
+              const grants = protectedAgenda.grants.get(event.sourceId);
+              const syncedPositions = positions.map((position, index) => {
+                const source = event.positions[index];
+                const grant = grants?.get(source.sourceAssignmentId ?? "");
+                const trusted = grant?.sourcePersonId === source.personId && source.personId ? verifiedAgendaPeople.get(source.personId) : undefined;
+                return { ...position, ...(trusted ? { contactId: trusted } : {}), churchToolsManaged: true,
+                  ...agendaGroupProof(grant, config.instance_url, source.personId, trusted) };
+              });
               await db.query(`UPDATE service_events SET positions=$3::jsonb,updated_at=now()
                 WHERE id=$1 AND department_id=$2 AND cancelled_at IS NULL
                   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(positions,'[]'::jsonb)) AS slot
                     WHERE slot->'churchToolsManaged' IS DISTINCT FROM 'true'::jsonb)
                   AND positions IS DISTINCT FROM $3::jsonb`, [migrated.id, departmentId, JSON.stringify(syncedPositions)]);
+              if (protectedAgenda.protectedIds.has(event.sourceId)) {
+                // Locally edited rosters retain their assignments, but can lose an expired source grant.
+                await db.query(`UPDATE service_events event SET positions=(
+                  SELECT jsonb_agg(CASE WHEN slot ? 'churchToolsAgendaGroup' AND NOT EXISTS (
+                    SELECT 1 FROM jsonb_array_elements($3::jsonb) verified
+                     WHERE verified->'churchToolsAgendaGroup'=slot->'churchToolsAgendaGroup' AND verified->>'name'=slot->>'name'
+                  ) THEN slot-'churchToolsAgendaGroup' ELSE slot END ORDER BY index)
+                  FROM jsonb_array_elements(event.positions) WITH ORDINALITY entry(slot,index))
+                  WHERE event.id=$1 AND event.department_id=$2 AND EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(event.positions) current WHERE current ? 'churchToolsAgendaGroup'
+                  )`, [migrated.id, departmentId, JSON.stringify(syncedPositions)]);
+              }
               continue;
             }
             const found = await db.query<{ id: string }>("SELECT id FROM service_events WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE", [departmentId, event.sourceId]);
@@ -1519,11 +1566,12 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
     }
 
     if (integration === "churchtools") {
-    routes.post<{ Body: { startDate: string; endDate: string; includeBookingHistory?: boolean; includeSongCatalog?: boolean; includeEventAgendas?: boolean; includeMembershipDetails?: boolean; includeMembershipCustomFields?: boolean } }>("/api/modules/sync/churchtools/migration-preview", { schema: { body: { type: "object", additionalProperties: false, required: ["startDate", "endDate"], properties: { startDate: { type: "string", format: "date" }, endDate: { type: "string", format: "date" }, includeBookingHistory: { type: "boolean" }, includeSongCatalog: { type: "boolean" }, includeEventAgendas: { type: "boolean" }, includeMembershipDetails: { type: "boolean" }, includeMembershipCustomFields: { type: "boolean" } } } } }, async (request, reply) => {
+    routes.post<{ Body: { startDate: string; endDate: string; includeBookingHistory?: boolean; includeSongCatalog?: boolean; includeEventAgendas?: boolean; includeAgendaGroupNotes?: boolean; includeMembershipDetails?: boolean; includeMembershipCustomFields?: boolean } }>("/api/modules/sync/churchtools/migration-preview", { schema: { body: { type: "object", additionalProperties: false, required: ["startDate", "endDate"], properties: { startDate: { type: "string", format: "date" }, endDate: { type: "string", format: "date" }, includeBookingHistory: { type: "boolean" }, includeSongCatalog: { type: "boolean" }, includeEventAgendas: { type: "boolean" }, includeAgendaGroupNotes: { type: "boolean" }, includeMembershipDetails: { type: "boolean" }, includeMembershipCustomFields: { type: "boolean" } } } } }, async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
       if (running.has(dept)) return reply.code(409).send({ error: "Wait for the scheduled ChurchTools sync to finish before previewing a migration." });
       const config = await settings(dept); if (!config) return reply.code(404).send({ error: "Configure ChurchTools before preparing a migration." });
       if (request.body.startDate > request.body.endDate) return reply.code(400).send({ error: "The migration start date must be on or before its end date." });
+      if (request.body.includeAgendaGroupNotes && !request.body.includeEventAgendas) return reply.code(400).send({ error: "Select event agendas before including restricted service-group notes." });
       if (request.body.includeMembershipCustomFields && !request.body.includeMembershipDetails) return reply.code(400).send({ error: "Select detailed memberships before including custom membership values." });
       running.add(dept);
       try {
@@ -1584,6 +1632,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const timeZone = departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich";
         const staffedEvents = await readChurchToolsEventAssignments(config, token, eventsResult.items);
         const events = mapEvents(staffedEvents, timeZone, await churchToolsEventRoles(config, token, staffedEvents));
+        const protectedAgenda = await churchToolsAgendaGrantLookup(pool!, config, token, staffedEvents, request.body.includeAgendaGroupNotes === true);
+        const agendaGroupNotes = request.body.includeAgendaGroupNotes ? { eligible: 0, skipped: 0 } : null;
         const mappedEvents = request.body.includeEventAgendas
           ? events.filter((event) => event.date >= request.body.startDate && event.date <= request.body.endDate)
           : events;
@@ -1594,7 +1644,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             const agenda = normalizeChurchToolsAgenda(payload, event.sourceId, timeZone, event.positions.map((position) => position.name));
             if (agenda.items.length > 100) return { state: "oversized" as const, agenda: null };
             if (agenda.unsupported > 0 && agenda.items.length === 0) return { state: "unsupported" as const, agenda: null };
-            return { state: "available" as const, agenda };
+            const verifiedEvent = Array.isArray(payload.data?.eventIds) && payload.data.eventIds.some((id: unknown) => churchToolsAgendaSourceId(id) === event.sourceId);
+            return { state: "available" as const, agenda, verifiedEvent };
           } catch (error) {
             if (error instanceof ChurchToolsReadError && error.status === 404) return { state: "missing" as const, agenda: null };
             if (error instanceof ChurchToolsReadError && error.status === 403) return { state: "forbidden" as const, agenda: null };
@@ -1612,11 +1663,27 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const eventRecords = mappedEvents.map((event, index) => {
           const detail = detailedAgendas?.[index];
           const provenance = { eventInstanceUrl: config.instance_url, sourceAppointmentId: sourceAppointments.get(event.sourceId) ?? null };
+          const groupNotes: StoredAgendaGroupNote[] = [];
+          if (agendaGroupNotes && detail?.agenda) {
+            agendaGroupNotes.skipped += detail.agenda.groupNotesSkipped;
+            for (const note of detail.agenda.groupNotes) {
+              const groupLabel = detail.verifiedEvent ? protectedAgenda.catalog?.groups.get(note.sourceGroupId) : undefined;
+              if (groupLabel) groupNotes.push({ ...note, groupLabel });
+              else agendaGroupNotes.skipped += 1;
+            }
+            agendaGroupNotes.eligible += groupNotes.length;
+          }
+          const groupGrants = protectedAgenda.grants.get(event.sourceId);
+          const staffingProof = groupGrants ? {
+            agendaGroupGrants: [...groupGrants.values()],
+            agendaGroupConnection: createHash("sha256").update(config.encrypted_login_token).digest("hex"),
+          } : {};
           return detail ? {
-            area: "event", ...event, ...provenance, agendaState: detail.state, agendaItems: detail.agenda?.items,
-            agendaInstanceUrl: config.instance_url,
+            area: "event", ...event, ...provenance, ...staffingProof, agendaState: detail.state, agendaItems: detail.agenda?.items,
+            agendaInstanceUrl: config.instance_url, agendaSourceItems: detail.verifiedEvent ? detail.agenda?.sourceItemIds : undefined,
+            ...(agendaGroupNotes && detail.verifiedEvent && protectedAgenda.catalog ? { agendaGroupNotes: groupNotes } : {}),
             unmappedFields: detail.agenda ? [...detail.agenda.unmappedFields, ...(detail.agenda.unsupported ? ["agenda.unsupportedItems"] : [])] : event.unmappedFields,
-          } : { area: "event", ...event, ...provenance };
+          } : { area: "event", ...event, ...provenance, ...staffingProof };
         });
         const resourceRows = resourcesResult.items.map((resource) => {
           const capacityValue = Number(resource.capacity ?? resource.maxPersons ?? resource.max_persons);
@@ -1701,7 +1768,22 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             else { record.action = "create"; create += 1; }
           }
         }
+        if (agendaGroupNotes?.eligible) {
+          const { rows: verifiedTargets } = await pool!.query<{ source_event_id: string }>(`
+            SELECT proof.source_event_id FROM churchtools_service_event_provenance proof
+              JOIN service_events event ON event.id=proof.event_id AND event.department_id=proof.department_id
+             WHERE proof.department_id=$1 AND proof.instance_url=$2 AND event.shared_agenda_source_id IS NULL`, [dept, config.instance_url]);
+          const verifiedIds = new Set(verifiedTargets.map(row => row.source_event_id));
+          for (const record of records.filter(record => record.area === "event")) {
+            const notes = record.agendaGroupNotes;
+            if (!Array.isArray(notes) || record.action === "create" || (record.action === "update" && verifiedIds.has(record.sourceId))) continue;
+            record.agendaGroupNotes = undefined;
+            agendaGroupNotes.eligible -= notes.length;
+            agendaGroupNotes.skipped += notes.length;
+          }
+        }
         const serializedSnapshot = JSON.stringify(records);
+        if (agendaGroupNotes && Buffer.byteLength(serializedSnapshot) > 40 * 1024 * 1024) return reply.code(413).send({ error: "The restricted agenda notes migration preview exceeds 40 MiB. Narrow the event date range." });
         if (membershipRoles && Buffer.byteLength(serializedSnapshot) > 40 * 1024 * 1024) return reply.code(413).send({ error: "The detailed membership migration preview exceeds 40 MiB. Use a ChurchTools token scoped to fewer groups." });
         const encryptedSnapshot = encrypt(serializedSnapshot);
         const saved = await pool!.query(`INSERT INTO churchtools_migration_snapshots (department_id,encrypted_snapshot,start_date,end_date,preview_at,page,total,created_count,updated_count,skipped_count,complete,updated_at)
@@ -1728,7 +1810,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           }
           return summary;
         }, { members: 0, concealed: 0, unknownRoles: 0, withRestrictedDetails: 0, customFields: 0, eligibleCustomFields: 0, excludedCustomFields: 0 });
-        return { complete: true, total: records.length, create, update, review, invalid, unmappedFields, startDate: request.body.startDate, endDate: request.body.endDate, eventAgendas, groupMemberships, songCatalog: songCatalog && { songs: songCatalog.length, arrangements: songCatalog.reduce((total, song) => total + song.arrangements.length, 0), conflicts: records.filter((record) => record.action === "review_song_conflict").length }, bookingHistory: bookingHistory && { series: bookingHistory.length, occurrences: bookingHistory.reduce((total, booking) => total + booking.occurrences.length, 0), anonymized: bookingHistory.filter((booking) => booking.anonymized).length }, sample: records.slice(0, 40).map((record) => ({ area: record.area, name: record.area === "person" ? `${record.firstName} ${record.lastName}`.trim() : record.name ?? record.title, email: record.email, date: record.date, action: record.action, ...(record.area === "person" && Number(record.relationshipsCount) > 0 ? { relationshipsCount: Number(record.relationshipsCount) } : {}), ...(Array.isArray(record.unmappedFields) && record.unmappedFields.length ? { unmappedFields: record.unmappedFields.slice(0, 8) } : {}) })) };
+        return { complete: true, total: records.length, create, update, review, invalid, unmappedFields, startDate: request.body.startDate, endDate: request.body.endDate, eventAgendas, agendaGroupNotes, groupMemberships, songCatalog: songCatalog && { songs: songCatalog.length, arrangements: songCatalog.reduce((total, song) => total + song.arrangements.length, 0), conflicts: records.filter((record) => record.action === "review_song_conflict").length }, bookingHistory: bookingHistory && { series: bookingHistory.length, occurrences: bookingHistory.reduce((total, booking) => total + booking.occurrences.length, 0), anonymized: bookingHistory.filter((booking) => booking.anonymized).length }, sample: records.slice(0, 40).map((record) => ({ area: record.area, name: record.area === "person" ? `${record.firstName} ${record.lastName}`.trim() : record.name ?? record.title, email: record.email, date: record.date, action: record.action, ...(record.area === "person" && Number(record.relationshipsCount) > 0 ? { relationshipsCount: Number(record.relationshipsCount) } : {}), ...(Array.isArray(record.unmappedFields) && record.unmappedFields.length ? { unmappedFields: record.unmappedFields.slice(0, 8) } : {}) })) };
       } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not prepare the ChurchTools migration preview." }); }
       finally { running.delete(dept); }
     });
@@ -1852,9 +1934,19 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               }
               let linked = await db.query<{ id: string; source_system: string | null }>("SELECT link.local_record_id::text AS id, local.source_system FROM churchtools_migration_links link JOIN service_events local ON local.id=link.local_record_id AND local.department_id=link.department_id WHERE link.department_id=$1 AND link.area='event' AND link.source_id=$2 FOR UPDATE OF local", [dept, sourceId]);
               if (!linked.rowCount) linked = await db.query<{ id: string; source_system: string | null }>("SELECT id,source_system FROM service_events WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE", [dept, sourceId]);
+              let verifiedEvent = !linked.rowCount;
+              let sourceOwnsRoster = !linked.rowCount;
               if (linked.rowCount) {
-                const prior = await db.query<{ instance_url: string }>("SELECT instance_url FROM churchtools_service_event_provenance WHERE event_id=$1", [linked.rows[0].id]);
-                if (prior.rows[0] && prior.rows[0].instance_url !== instanceUrl) throw new Error("This event already belongs to another verified ChurchTools connection.");
+                const { rows: [prior] } = await db.query<{ instance_url: string; source_event_id: string; shared_agenda_source_id: string | null; source_owns_roster: boolean }>(`
+                  SELECT proof.instance_url,proof.source_event_id,event.shared_agenda_source_id,
+                    NOT EXISTS (SELECT 1 FROM jsonb_array_elements(event.positions) slot
+                      WHERE slot->'churchToolsManaged' IS DISTINCT FROM 'true'::jsonb) AS source_owns_roster
+                    FROM churchtools_service_event_provenance proof JOIN service_events event ON event.id=proof.event_id
+                   WHERE proof.event_id=$1 AND proof.department_id=$2`, [linked.rows[0].id, dept]);
+                if (prior && prior.instance_url !== instanceUrl) throw new Error("This event already belongs to another verified ChurchTools connection.");
+                verifiedEvent = Boolean(prior && prior.source_event_id === sourceId && !prior.shared_agenda_source_id);
+                sourceOwnsRoster = verifiedEvent && prior?.source_owns_roster === true;
+                if (prior && prior.source_event_id !== sourceId) throw new Error("The event has a different verified ChurchTools source ID.");
               }
               if (!linked.rowCount) {
                 const collision = await db.query("SELECT 1 FROM service_events WHERE department_id=$1 AND lower(title)=lower($2) AND event_date=$3 AND start_time=$4 LIMIT 1", [dept, record.title, record.date, record.start]);
@@ -1865,15 +1957,45 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               const linkedPositionContacts = sourcePersonIds.length ? await db.query<{ source_id: string; id: string }>(`SELECT source_id,local_record_id::text AS id FROM churchtools_migration_links WHERE department_id=$1 AND area='person' AND source_id=ANY($2::text[])
                 UNION SELECT source_id,id::text FROM contacts WHERE department_id=$1 AND source_system='churchtools' AND source_id=ANY($2::text[])`, [dept, sourcePersonIds]) : { rows: [] as Array<{ source_id: string; id: string }> };
               const contactsBySource = new Map(linkedPositionContacts.rows.map((contact) => [contact.source_id, contact.id]));
-              const positions = sourcePositions.map((position) => ({ name: position.name, ...(position.category ? { category: position.category } : {}), ...(position.sourceAssigneeName ? { sourceAssigneeName: position.sourceAssigneeName } : {}), ...(position.sourceResponseStatus ? { sourceResponseStatus: position.sourceResponseStatus } : {}), ...(position.personId && contactsBySource.has(String(position.personId)) ? { contactId: contactsBySource.get(String(position.personId)) } : {}) }));
+              if (verifiedEvent && instanceUrl && (Array.isArray(record.agendaGroupNotes) || Array.isArray(record.agendaGroupGrants))) {
+                const { rows: [connection] } = await db.query<{ encrypted_login_token: string }>(
+                  "SELECT encrypted_login_token FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 AND enabled FOR SHARE",
+                  [dept, instanceUrl],
+                );
+                if (!connection || record.agendaGroupConnection !== createHash("sha256").update(connection.encrypted_login_token).digest("hex")
+                  || Date.now() - new Date(saved.preview_at).getTime() > 60 * 60 * 1000) {
+                  throw new Error("Prepare a fresh restricted agenda preview with the current ChurchTools connection.");
+                }
+              }
+              const grants = verifiedEvent && instanceUrl && Array.isArray(record.agendaGroupGrants) ? record.agendaGroupGrants as AgendaGroupGrant[] : [];
+              const verifiedContacts = instanceUrl ? await verifiedAgendaGroupContacts(db, dept, instanceUrl, grants) : new Map<string, string>();
+              const grantsById = new Map(grants.map(grant => [grant.assignmentId, grant]));
+              const positions = sourcePositions.map((position) => {
+                const contactId = verifiedContacts.get(position.personId) ?? contactsBySource.get(position.personId);
+                const proof = instanceUrl ? agendaGroupProof(grantsById.get(position.sourceAssignmentId), instanceUrl, position.personId, verifiedContacts.get(position.personId)) : {};
+                return { name: position.name, ...(position.category ? { category: position.category } : {}),
+                  ...(position.sourceAssigneeName ? { sourceAssigneeName: position.sourceAssigneeName } : {}),
+                  ...(position.sourceResponseStatus ? { sourceResponseStatus: position.sourceResponseStatus } : {}),
+                  ...(contactId ? { contactId } : {}), ...proof };
+              });
               if (record.agendaState) {
                 const configured = await db.query("SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 FOR SHARE", [dept, record.agendaInstanceUrl]);
                 if (!configured.rowCount) throw new Error("ChurchTools connection changed after preview.");
               }
-              const timePlan = record.agendaState === "available"
-                ? JSON.stringify(await resolveChurchToolsAgendaSongs(db, dept, record.agendaInstanceUrl, record.agendaItems))
-                : record.agendaState && linked.rowCount ? null : JSON.stringify(record.timePlan ?? []);
-              const roster = linked.rowCount ? positions : positions.map(position => ({ ...position, churchToolsManaged: true }));
+              const agendaPlan = record.agendaState === "available"
+                ? await resolveChurchToolsAgendaSongs(db, dept, record.agendaInstanceUrl, record.agendaItems)
+                : null;
+              if (agendaPlan && instanceUrl && Array.isArray(record.agendaSourceItems)) {
+                assignChurchToolsAgendaItemIds(agendaPlan, instanceUrl, sourceId, record.agendaSourceItems);
+              }
+              const timePlan = agendaPlan ? JSON.stringify(agendaPlan) : record.agendaState && linked.rowCount ? null : JSON.stringify(record.timePlan ?? []);
+              async function saveGroupNotes(eventId: string) {
+                if (!verifiedEvent || !instanceUrl || !agendaPlan || !Array.isArray(record.agendaGroupNotes)) return;
+                await db.query(`DELETE FROM churchtools_migration_agenda_group_notes
+                  WHERE department_id=$1 AND instance_url=$2 AND source_event_id=$3 AND event_id=$4`, [dept, instanceUrl, sourceId, eventId]);
+                await saveChurchToolsAgendaGroupNotes(db, dept!, eventId, instanceUrl, sourceId, agendaPlan, record.agendaGroupNotes);
+              }
+              const roster = sourceOwnsRoster ? positions.map(position => ({ ...position, churchToolsManaged: true })) : positions;
               const values = [dept, record.title, record.date, record.isAllDay === true, record.start, record.end, record.location || "ChurchTools", record.description ?? null, record.room ?? "", timePlan === null ? null : JSON.stringify(roster), timePlan, sourceId];
               async function recordProvenance(eventId: string) {
                 if (!instanceUrl || !/^[1-9][0-9]*$/.test(sourceId)) return;
@@ -1889,6 +2011,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=COALESCE($11::jsonb,positions),time_plan=COALESCE($12::jsonb,time_plan),updated_at=now() WHERE id=$1 AND department_id=$2", [linked.rows[0].id, ...values.slice(0, 11)]);
                 await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'event',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, linked.rows[0].id]);
                 if (linked.rows[0].source_system === null) await recordProvenance(linked.rows[0].id);
+                await saveGroupNotes(linked.rows[0].id);
                 await applyChurchToolsEventCancellation(db, dept, linked.rows[0].id, typeof record.cancelled === "boolean" ? record.cancelled : undefined);
                 batchUpdated += 1;
               } else {
@@ -1896,6 +2019,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 if (inserted.rowCount) {
                   await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'event',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, inserted.rows[0].id]);
                   await recordProvenance(inserted.rows[0].id);
+                  await saveGroupNotes(inserted.rows[0].id);
                   await applyChurchToolsEventCancellation(db, dept, inserted.rows[0].id, typeof record.cancelled === "boolean" ? record.cancelled : undefined);
                   batchCreated += 1;
                 } else batchSkipped += 1;

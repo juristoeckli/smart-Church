@@ -9,13 +9,24 @@ export const churchToolsAgendaSourceId = (value: unknown) => typeof value === "n
 const text = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 
 type AgendaItem = { plan: ServicePlanItem; sourceSongId: string | null; sourceArrangementId: string | null };
-type AgendaSnapshot = { items: AgendaItem[]; hidden: number; unsupported: number; unmappedFields: string[] };
+type AgendaSourceItem = { sourceAgendaId: string; sourceItemId: string };
+type AgendaGroupNote = AgendaSourceItem & { sourceGroupId: string; note: string };
+type AgendaSnapshot = { items: AgendaItem[]; groupNotes: Array<AgendaGroupNote & { planIndex: number }>; sourceItemIds: Array<AgendaSourceItem & { planIndex: number }>; groupNotesSkipped: number; hidden: number; unsupported: number; unmappedFields: string[] };
 
 export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, timeZone: string, positionNames: string[]): AgendaSnapshot {
   const data = object(object(payload)?.data);
   if (!data || !Array.isArray(data.items)) throw new Error("ChurchTools returned an invalid event agenda.");
   const items: AgendaItem[] = [];
   const unmappedFields = new Set<string>();
+  const sourceAgendaId = churchToolsAgendaSourceId(data.id);
+  const itemIdCounts = new Map<string, number>();
+  for (const value of data.items) {
+    const id = churchToolsAgendaSourceId(object(value)?.id);
+    if (id) itemIdCounts.set(id, (itemIdCounts.get(id) ?? 0) + 1);
+  }
+  const notesByItem = new Map<AgendaItem, AgendaGroupNote[]>();
+  const identityByItem = new Map<AgendaItem, AgendaSourceItem>();
+  let groupNotesSkipped = 0;
   let hidden = 0;
   let unsupported = 0;
   let section: string | undefined;
@@ -27,6 +38,46 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
       pendingHeader = undefined;
     }
     section = undefined;
+  }
+
+  function readGroupNotes(item: SourceObject) {
+    if (item.serviceGroupNotes === undefined) return [];
+    if (!Array.isArray(item.serviceGroupNotes)) {
+      unmappedFields.add("agenda.serviceGroupNotes");
+      groupNotesSkipped += 1;
+      return [];
+    }
+    if (!item.serviceGroupNotes.length) return [];
+    const sourceItemId = churchToolsAgendaSourceId(item.id);
+    if (!sourceAgendaId || !sourceItemId || itemIdCounts.get(sourceItemId) !== 1) {
+      unmappedFields.add("agenda.serviceGroupNotes");
+      groupNotesSkipped += item.serviceGroupNotes.length;
+      return [];
+    }
+    const notes = new Map<string, string>();
+    const seen = new Set<string>();
+    for (const value of item.serviceGroupNotes) {
+      const entry = object(value);
+      const sourceGroupId = churchToolsAgendaSourceId(entry?.serviceGroupId);
+      if (!sourceGroupId) {
+        unmappedFields.add("agenda.serviceGroupNotes");
+        continue;
+      }
+      if (seen.has(sourceGroupId)) {
+        notes.delete(sourceGroupId);
+        unmappedFields.add("agenda.serviceGroupNotes");
+        continue;
+      }
+      seen.add(sourceGroupId);
+      const note = entry?.note;
+      if (typeof note !== "string" || !note.trim() || note.length > 4000 || note.includes("\0")) {
+        unmappedFields.add("agenda.serviceGroupNotes");
+        continue;
+      }
+      notes.set(sourceGroupId, note);
+    }
+    groupNotesSkipped += item.serviceGroupNotes.length - notes.size;
+    return [...notes].map(([sourceGroupId, note]) => ({ sourceAgendaId, sourceItemId, sourceGroupId, note }));
   }
 
   for (const [index, value] of data.items.entries()) {
@@ -63,7 +114,7 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     }
     const note = text(typeof item.note === "string" ? item.note.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ") : item.note, 500);
     if (note) plan.notes = note;
-    if (Array.isArray(item.serviceGroupNotes) && item.serviceGroupNotes.length) unmappedFields.add("agenda.serviceGroupNotes");
+    const groupNotes = readGroupNotes(item);
     const responsibility = object(item.responsible);
     const responsibilityText = text(responsibility?.text, 1000);
     const persons = Array.isArray(responsibility?.persons) ? responsibility.persons : [];
@@ -94,6 +145,11 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     const sourceSongId = churchToolsAgendaSourceId(song?.songId);
     const sourceArrangementId = churchToolsAgendaSourceId(song?.arrangementId);
     const entry = { plan, sourceSongId, sourceArrangementId };
+    if (groupNotes.length) notesByItem.set(entry, groupNotes);
+    const sourceItemId = churchToolsAgendaSourceId(item.id);
+    if (sourceAgendaId && sourceItemId && itemIdCounts.get(sourceItemId) === 1) {
+      identityByItem.set(entry, { sourceAgendaId, sourceItemId });
+    }
     if (item.type === "header") {
       pendingHeader = entry;
       const hasSeparateContent = title.length > 80 || /[\p{Cc}\p{Cf}]/u.test(title) || note
@@ -114,7 +170,12 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     items.push(entry);
   }
   finishSection();
-  return { items, hidden, unsupported, unmappedFields: [...unmappedFields] };
+  const groupNotes = items.flatMap((item, planIndex) => (notesByItem.get(item) ?? []).map(note => ({ ...note, planIndex })));
+  const sourceItemIds = items.flatMap((item, planIndex) => {
+    const identity = identityByItem.get(item);
+    return identity ? [{ ...identity, planIndex }] : [];
+  });
+  return { items, groupNotes, sourceItemIds, groupNotesSkipped, hidden, unsupported, unmappedFields: [...unmappedFields] };
 }
 
 export async function resolveChurchToolsAgendaSongs(db: Pick<PoolClient, "query">, departmentId: string, instanceUrl: string, items: AgendaItem[]): Promise<ServicePlanItem[]> {

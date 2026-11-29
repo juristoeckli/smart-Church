@@ -181,3 +181,6 @@
 .event-agenda-group-note p{white-space:pre-wrap;overflow-wrap:anywhere}
 .event-agenda-group-note textarea,.event-agenda-group-note-add textarea{width:100%;min-width:0;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit;font-size:11px}
 .event-agenda-group-note-add{display:grid;gap:9px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+
+.event-agenda-group-notes-imported{display:grid;gap:8px;margin:12px 0;padding:10px;border:1px solid var(--line);border-left:3px solid var(--blue,#4f7ea8);border-radius:8px;background:color-mix(in srgb,var(--panel) 90%,var(--blue,#4f7ea8))}
+.event-agenda-group-note-imported{background:transparent}

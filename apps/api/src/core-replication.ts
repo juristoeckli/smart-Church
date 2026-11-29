@@ -233,6 +233,11 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
 
 const dependentModuleRecords = [
   {
+    moduleId: "churchtools-sync",
+    tables: ["churchtools_migration_agenda_group_notes"],
+    message: "This location has restricted ChurchTools agenda notes. A matching ChurchTools Sync snapshot is required to preserve them.",
+  },
+  {
     moduleId: "group-operations",
     tables: ["group_automatic_routines", "group_automatic_routine_runs"],
     message: "This location has automatic group routines. A matching Group Operations snapshot is required to preserve them.",

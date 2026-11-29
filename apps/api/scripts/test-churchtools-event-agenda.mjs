@@ -98,6 +98,35 @@ assert.equal(responsibilityOnly.items[2].plan.responsibilityText.length, 1000);
 assert.ok(responsibilityOnly.items[2].plan.responsibilityText.startsWith("Guest\n  speaker "));
 assert.deepEqual(responsibilityOnly.unmappedFields, ["agenda.responsible"]);
 
+const restrictedAgenda = normalizeChurchToolsAgenda({ data: { id: 52, items: [
+  { id: 1, type: "text", title: "Visible", serviceGroupNotes: [
+    { serviceGroupId: 14, note: "  Run monitor check\n" },
+    { serviceGroupId: 15, note: "duplicate first note" },
+    { serviceGroupId: 15, note: "duplicate second note" },
+    { serviceGroupId: "17", note: "invalid group ID" },
+    { serviceGroupId: 18, note: "x".repeat(4001) },
+  ] },
+  { id: 2, type: "text", title: "Hidden", startTimes: { 1: null }, serviceGroupNotes: [{ serviceGroupId: 14, note: "hidden note" }] },
+  { id: 3, type: "text", title: "Ambiguous", serviceGroupNotes: [{ serviceGroupId: 14, note: "ambiguous note" }] },
+  { id: 3, type: "text", title: "Hidden duplicate item", startTimes: { 1: null } },
+  { id: 4, type: "text", title: "Visible footer", serviceGroupNotes: [{ serviceGroupId: 19, note: "Footer note" }] },
+  { id: 5, type: "header", title: "Derived section" },
+  { id: 6, type: "text", title: "No notes" },
+] } }, "1", "Europe/Zurich", []);
+assert.deepEqual(restrictedAgenda.groupNotes, [
+  { sourceAgendaId: "52", sourceItemId: "1", sourceGroupId: "14", note: "  Run monitor check\n", planIndex: 0 },
+  { sourceAgendaId: "52", sourceItemId: "4", sourceGroupId: "19", note: "Footer note", planIndex: 2 },
+]);
+assert.deepEqual(restrictedAgenda.sourceItemIds, [
+  { sourceAgendaId: "52", sourceItemId: "1", planIndex: 0 },
+  { sourceAgendaId: "52", sourceItemId: "4", planIndex: 2 },
+  { sourceAgendaId: "52", sourceItemId: "6", planIndex: 3 },
+]);
+assert.equal(restrictedAgenda.groupNotesSkipped, 5);
+assert.deepEqual(restrictedAgenda.unmappedFields, ["agenda.serviceGroupNotes"]);
+assert.doesNotMatch(JSON.stringify(restrictedAgenda.items), /monitor check|Footer note|hidden note|ambiguous note/);
+assert.deepEqual(agenda.groupNotes, []);
+
 const location = "location";
 const base = "https://catalog.church.tools";
 const songKey = base + "#17";

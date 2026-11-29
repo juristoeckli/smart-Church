@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { ServicePlanItem } from "@smart-church/contracts";
 
 type ItemNote = { itemId: string; category: string; note: string };
-type NotesPayload = { categories: string[]; notes: ItemNote[]; canManage: boolean; error?: string };
+type NotesPayload = { categories: string[]; notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: boolean; error?: string };
 
 function noteKey(itemId: string, category: string) {
   return `${itemId}:${category}`;
@@ -49,6 +49,7 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, timePl
   const planItems = useMemo(() => timePlan.flatMap((item) => item.agendaItemId ? [{ id: item.agendaItemId, title: item.title }] : []), [timePlan]);
   const itemsById = useMemo(() => new Map(planItems.map((item) => [item.id, item])), [planItems]);
   const notes = (payload?.notes ?? []).filter((note) => itemsById.has(note.itemId));
+  const importedNotes = (payload?.importedNotes ?? []).filter((note) => itemsById.has(note.itemId));
   const existingKeys = new Set(notes.map((note) => noteKey(note.itemId, note.category)));
 
   async function save(itemId: string, category: string, note: string) {
@@ -79,7 +80,7 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, timePl
     void save(newItemId, newCategory, drafts[noteKey(newItemId, newCategory)] ?? "");
   }
 
-  if (payload && !payload.canManage && payload.categories.length === 0 && notes.length === 0) return null;
+  if (payload && !payload.canManage && payload.categories.length === 0 && notes.length === 0 && importedNotes.length === 0) return null;
 
   return <section className="event-details-section event-agenda-group-notes">
     <h3>Service-group notes</h3>
@@ -97,6 +98,16 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, timePl
           </> : <p>{note.note}</p>}
         </article>;
       })}</div> : <p>No service-group notes are available for this run sheet.</p>}
+      {importedNotes.length > 0 && <div className="event-agenda-group-notes-imported" aria-label="Imported ChurchTools notes">
+        <strong>Imported ChurchTools notes · Read only</strong>
+        <div className="event-agenda-group-note-list">{importedNotes.map((note, index) => {
+          const item = itemsById.get(note.itemId)!;
+          return <article className="event-agenda-group-note event-agenda-group-note-imported" key={`${note.itemId}:${note.category}:${index}`}>
+            <div><strong>{item.title}</strong><small>{note.category} · Imported from ChurchTools</small></div>
+            <p>{note.note}</p>
+          </article>;
+        })}</div>
+      </div>}
       {payload.canManage && <form className="event-agenda-group-note-add" onSubmit={addNote}>
         <strong>Add a service-group note</strong>
         <div className="form-row">

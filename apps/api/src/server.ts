@@ -565,6 +565,8 @@ app.addHook("onResponse", async (request, reply) => {
 
 app.addHook("onClose", async () => { realtime.close(); });
 
+type StoredServicePosition = NonNullable<ServiceEvent["positions"]>[number] & { churchToolsAgendaGroup?: unknown };
+
 type ServiceEventRow = {
   responsible_contact_id?: string | null;
   id: string;
@@ -679,7 +681,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     room: row.room ?? "",
     ...(!row.source_system ? { canManageAttachments: true } : {}),
     assetIds: row.asset_ids ?? [],
-    positions: row.positions ?? [],
+    positions: (row.positions ?? []).map(({ churchToolsAgendaGroup: _privateProof, ...position }: StoredServicePosition) => position),
     timePlan: row.time_plan ?? [],
     ...(row.shared_agenda_source_id ? { sharedAgendaSourceId: row.shared_agenda_source_id } : {}),
     attendanceAdults: row.attendance_adults ?? 0,
@@ -3477,8 +3479,8 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
           || target.positions.some(position => position.contactId === row.requester_contact_id))) {
         await client.query("ROLLBACK"); return reply.code(409).send({ error: "The roles or volunteer schedule changed since this request was made." });
       }
-      const { sourceAssigneeName: _fromName, sourcePastorName: _fromPastor, sourceResponseStatus: _fromResponse, churchToolsManaged: _fromManaged, ...fromRole } = from;
-      const { sourceAssigneeName: _toName, sourcePastorName: _toPastor, sourceResponseStatus: _toResponse, churchToolsManaged: _toManaged, ...toRole } = to;
+      const { sourceAssigneeName: _fromName, sourcePastorName: _fromPastor, sourceResponseStatus: _fromResponse, churchToolsManaged: _fromManaged, churchToolsAgendaGroup: _fromProof, ...fromRole } = from as StoredServicePosition;
+      const { sourceAssigneeName: _toName, sourcePastorName: _toPastor, sourceResponseStatus: _toResponse, churchToolsManaged: _toManaged, churchToolsAgendaGroup: _toProof, ...toRole } = to as StoredServicePosition;
       source.positions[row.from_position_index] = { ...fromRole, contactId: row.target_contact_id };
       target.positions[row.to_position_index] = { ...toRole, contactId: row.requester_contact_id };
       for (const event of acrossEvents ? [source, target] : [source]) {
