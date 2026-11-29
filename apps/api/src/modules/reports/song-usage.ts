@@ -1,12 +1,24 @@
-const songEntries = `SELECT event.id AS event_id, event.event_date, song.id AS song_id, song.title
+function songEntries(ccli = false) {
+  return `SELECT event.id AS event_id, event.event_date, song.id AS song_id, song.title
+    ${ccli ? ",song.authors,song.ccli_number" : ""}
   FROM service_events event
+  ${ccli ? `JOIN departments department ON department.id=event.department_id
+  LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone` : ""}
   CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END) item(value)
   JOIN worship_songs song ON song.department_id=event.department_id AND song.id=CASE
     WHEN item.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (item.value->>'songId')::uuid END
   WHERE event.department_id=$1 AND ($2::date IS NULL OR event.event_date >= $2::date)
-    AND ($3::date IS NULL OR event.event_date <= $3::date)`;
+    AND ($3::date IS NULL OR event.event_date <= $3::date)
+    ${ccli ? `AND event.cancelled_at IS NULL
+    AND event.event_date < (now() AT TIME ZONE COALESCE(zone.name,'UTC'))::date` : ""}`;
+}
 
-export const overallSongUsageSql = `WITH entries AS (${songEntries})
+export const ccliSongUsageSql = `WITH entries AS (${songEntries(true)})
+  SELECT title AS "songTitle", authors, ccli_number AS "ccliNumber",
+    count(DISTINCT event_id)::int AS events,max(event_date)::text AS "latestUse"
+  FROM entries GROUP BY song_id,title,authors,ccli_number ORDER BY lower(title),song_id LIMIT 5001`;
+
+export const overallSongUsageSql = `WITH entries AS (${songEntries()})
   SELECT title AS "songTitle",count(*)::int AS uses,max(event_date)::text AS "latestUse"
   FROM entries GROUP BY song_id,title ORDER BY uses DESC,title,song_id LIMIT 2000`;
 
@@ -30,7 +42,7 @@ export function calendarSongUsageSql(appointments: boolean, generations: boolean
   const calendarLinks = !appointments ? "SELECT NULL::uuid AS event_id, NULL::uuid AS calendar_id, NULL::text AS calendar_name WHERE false"
     : generations ? `${direct} UNION ${generated}` : direct;
 
-  return `WITH entries AS (${songEntries}), relevant_events AS (SELECT DISTINCT event_id FROM entries),
+  return `WITH entries AS (${songEntries()}), relevant_events AS (SELECT DISTINCT event_id FROM entries),
     calendar_links AS (${calendarLinks})
     SELECT entries.title AS "songTitle",COALESCE(calendar_links.calendar_name,'No community calendar') AS "calendar",
       location.name AS campus,count(*)::int AS uses,max(entries.event_date)::text AS "latestUse"

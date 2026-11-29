@@ -1,6 +1,6 @@
 import { withChoiceDefinitionWrite } from "../people-records/choice-rename.js";
 import { peopleMembershipGrowthSql } from "./people-membership-growth.js";
-import { calendarSongUsageSql, overallSongUsageSql, songCalendarTablesSql } from "./song-usage.js";
+import { calendarSongUsageSql, ccliSongUsageSql, overallSongUsageSql, songCalendarTablesSql } from "./song-usage.js";
 import { groupTypeDevelopmentSql, historicalGroupTypeOptionsSql } from "./group-type-development.js";
 import { monthlyRecordedFactsSql } from "./monthly-recorded-facts.js";
 import { groupAttendanceByRoleSql } from "./group-attendance-by-role.js";
@@ -15,7 +15,7 @@ import { registerReportDesigner } from "./designer.js";
 import { groupGrowthSql, validGroupGrowthRange } from "./group-growth.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 
-type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-leaders" | "group-hierarchy" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
+type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-leaders" | "group-hierarchy" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
 type ReportFilters = { from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; songBreakdown?: "calendar" };
 type ReportRow = Record<string, string | number | boolean | null>;
 type SavedReport = { id: string; report_key: ReportKey; name: string; filters: ReportFilters; owner_user_id: string; updated_at: Date | string; share_scope: "private" | "department"; can_edit: boolean; schedule_days: number | null; notify_when_ready: boolean; next_run_at: Date | null; last_run_at: Date | null; last_run_status: string | null; run_history: { ranAt: string; status: string }[] };
@@ -48,6 +48,7 @@ const catalog = [
   { key: "check-in-trend" as const, title: "Check-in trend", description: "Daily check-in and first-time visitor totals.", permission: "events" as const },
   { key: "visitor-follow-up" as const, title: "Visitor follow-up", description: "First-time visitors and their follow-up state.", permission: "events" as const },
   { key: "worship-song-usage" as const, title: "Worship song usage", description: "Songs used in service plans, with an optional community calendar and campus breakdown.", permission: "events" as const },
+  { key: "worship-ccli-usage" as const, title: "CCLI song usage", description: "Songs in past, non-cancelled service plans, with their authors and CCLI numbers for manual reporting. Review the plans for changes to what was sung.", permission: "events" as const },
   { key: "resource-bookings" as const, title: "Resource bookings", description: "Booking volume and status by resource.", permission: "resources" as const },
   { key: "resource-utilization" as const, title: "Resource utilization", description: "Monthly approved/requested booking hours and booking status by resource.", permission: "resources" as const },
   { key: "finance-account-summary" as const, title: "Finance account summary", description: "Posted debit and credit totals by account and year.", permission: "finance" as const },
@@ -180,7 +181,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       && (item.key !== "event-service-plan" || state.eventServicePlan)
       && (item.key !== "event-recorded-facts-monthly" || state.monthlyFacts)
       && (!item.key.startsWith("event-registration-") || state.eventRegistrations)
-      && (item.key !== "worship-song-usage" || state.worship)
+      && (!item.key.startsWith("worship-") || state.worship)
       && (!item.key.startsWith("upcoming-") || state.personDates)
       && (item.key !== "event-absence-conflicts" || state.absenceConflicts)
       && (item.key !== "resource-bookings" || state.resources)
@@ -499,6 +500,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       columns = [{ key: "eventDate", label: "Event date" }, { key: "eventTitle", label: "Event" }, { key: "firstName", label: "First name" }, { key: "lastName", label: "Last name" }, { key: "followUpStatus", label: "Follow-up" }, { key: "checkedInAt", label: "Checked in" }];
       const result = await db.query("SELECT event.event_date::text AS \"eventDate\",event.title AS \"eventTitle\",contact.first_name AS \"firstName\",contact.last_name AS \"lastName\",checkin.follow_up_status AS \"followUpStatus\",checkin.checked_in_at AS \"checkedInAt\" FROM event_attendance_checkins checkin JOIN service_events event ON event.id=checkin.event_id JOIN contacts contact ON contact.id=checkin.contact_id WHERE event.department_id=$1 AND contact.department_id=$1 AND checkin.first_time_visitor=TRUE AND ($2::date IS NULL OR event.event_date >= $2::date) AND ($3::date IS NULL OR event.event_date <= $3::date) AND ($4::text IS NULL OR checkin.follow_up_status=$4) ORDER BY event.event_date DESC,contact.last_name,contact.first_name LIMIT 3000", [departmentId, filters.from ?? null, filters.to ?? null, filters.followUpStatus ?? null]);
       rows = result.rows.map((row) => ({ ...row, checkedInAt: row.checkedInAt instanceof Date ? row.checkedInAt.toISOString() : String(row.checkedInAt ?? "") }));
+    } else if (reportKey === "worship-ccli-usage") {
+      columns = [{ key: "songTitle", label: "Song title" }, { key: "authors", label: "Authors" },
+        { key: "ccliNumber", label: "CCLI number" }, { key: "events", label: "Events" }, { key: "latestUse", label: "Latest event date" }];
+      const result = await db.query(ccliSongUsageSql, [departmentId, filters.from ?? null, filters.to ?? null]);
+      if (result.rows.length > 5000) throw new Error("Choose a shorter date range. This report contains more than 5,000 songs.");
+      rows = result.rows;
     } else if (reportKey === "worship-song-usage") {
       const breakdown = filters.songBreakdown === "calendar";
       columns = [{ key: "songTitle", label: "Song" },
