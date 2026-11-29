@@ -1,6 +1,7 @@
 export function isPastorServiceRole(name: string) { return /^(?:pastor(?:in|e|a)?|pfarrer(?:in)?|pasteur(?:e)?|ministre)$/iu.test(name.trim()); }
 
 export { isWikiAttachmentDownloadPath, wikiAttachmentDownloadPath, wikiAttachmentSignInLocation } from "./wiki-download.js";
+export type { ServiceEventTemplateDefaults } from "./service-event-template-defaults.js";
 
 export type ContactStatus = "member" | "visitor";
 
@@ -224,6 +225,9 @@ export interface ServicePlanTemplate {
   id: string;
   name: string;
   description?: string;
+  calendarId?: string | null;
+  sermonSeries?: string;
+  eventDefaults?: import("./service-event-template-defaults.js").ServiceEventTemplateDefaults | null;
   positions: Array<Pick<ServicePosition, "name" | "category" | "qualificationIds" | "swapAllowed" | "staffingRoleId">>;
   items: ServicePlanItem[];
   active: boolean;

@@ -110,6 +110,9 @@
 .event-tag-filter input[type=checkbox]{margin:0}
 .worship-song-actions,.worship-song-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .worship-song-actions{justify-content:flex-end}
+.worship-arrangements-list{display:flex;flex-wrap:wrap;gap:5px;margin:0;padding:0;list-style:none}
+.worship-arrangements-list .button{white-space:normal;text-align:start}
+.worship-arrangements-list .button[aria-pressed=true]{background:var(--green-soft);color:var(--green)}
 .worship-files{margin-top:4px}
 .worship-song-comments{margin-top:4px}
 .worship-song-comments summary{cursor:pointer}

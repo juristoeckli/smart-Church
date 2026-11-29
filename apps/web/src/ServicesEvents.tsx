@@ -19,6 +19,7 @@ import { EventAgendaGroupNotes } from "./EventAgendaGroupNotes";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
 import { ServiceStaffEmail } from "./ServiceStaffEmail";
+import { applyServiceEventDefaults } from "./ServiceEventDefaultsFields";
 import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
 import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
@@ -47,6 +48,7 @@ import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
 
 import { templateFromServiceAgenda } from "./service-plan-template";
+import { serviceTemplateLabel } from "./service-plan-template-metadata";
 
 type EventFilter = "upcoming" | "all" | "past";
 type ScheduleView = "list" | "month" | "attendance" | "workload" | "roster";
@@ -981,10 +983,14 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setIsModalOpen(true);
   }
 
-  function applyServicePlanTemplate(templateId: string) {
+  const availablePlanTemplates = servicePlanTemplates.filter(template => !template.calendarId
+    || Boolean(editingEvent && calendarIndex?.eventsByCalendar.get(template.calendarId)?.has(editingEvent.id)));
+
+  function applyServicePlanTemplate(templateId: string, form?: HTMLFormElement | null) {
     setSelectedPlanTemplateId(templateId);
-    const template = servicePlanTemplates.find((item) => item.id === templateId);
+    const template = availablePlanTemplates.find((item) => item.id === templateId);
     if (!template) return;
+    if (!editingEvent && form && template.eventDefaults) applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
     setTimePlanRaw(template.items.map(({ sourceOffsetMinutes: _sourceOffsetMinutes, ...item }) => ({ ...item })));
     const matched = new Set<number>();
     setPositions(template.positions.map((position) => {
@@ -1719,7 +1725,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           </form>
         </section>
       </div>}
-      {isModalOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setIsModalOpen(false)}><section className="modal event-modal" role="dialog" aria-modal="true" aria-labelledby="event-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.scheduleFormEyebrow")}</span><h2 id="event-modal-title">{translate(editingEvent ? "events.editGathering" : "events.addGathering")}</h2><p>{translate("events.gatheringFormHelp")}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setIsModalOpen(false)}><X size={19} /></button></div><form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{servicePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value)}><option value="">{translate("events.chooseTemplate")}</option>{servicePlanTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : translate("events.selectPlanTemplate")}</small></label>}
+      {isModalOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setIsModalOpen(false)}><section className="modal event-modal" role="dialog" aria-modal="true" aria-labelledby="event-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.scheduleFormEyebrow")}</span><h2 id="event-modal-title">{translate(editingEvent ? "events.editGathering" : "events.addGathering")}</h2><p>{translate("events.gatheringFormHelp")}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setIsModalOpen(false)}><X size={19} /></button></div><form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{availablePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value, event.currentTarget.form)}><option value="">{translate("events.chooseTemplate")}</option>{availablePlanTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : translate("events.selectPlanTemplate")}</small></label>}
         <label>{translate("events.titleField")}<input name="title" autoFocus required maxLength={160} defaultValue={editingEvent?.title ?? ""} placeholder={translate("events.titlePlaceholder")} /></label>
         <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} defaultValue={editingEvent?.location ?? departmentLocation} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
         <fieldset className="event-responsible-picker" aria-describedby="event-responsible-help">

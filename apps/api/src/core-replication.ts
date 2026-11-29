@@ -1,8 +1,10 @@
 import { validWorshipArrangementDuration, validWorshipArrangementMetadata, validWorshipSongMetadata } from "./worship-catalog-metadata.js";
 import { validWorshipCommentSnapshot } from "./worship-song-comments.js";
+import { normalizeEventTemplateDefaults } from "./service-event-template-defaults.js";
 import { validDutyRequestHistorySnapshot } from "./event-staffing-request-history.js";
 import { validStaffingCategorySnapshot } from "./event-staffing-categories.js";
 import { validAgendaGroupColumns } from "./service-agenda-group-notes.js";
+import { validTemplateMetadataSnapshot } from "./service-plan-template-metadata.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { registerPlatformReplicationAdapter, type ReplicationExportContext, type ReplicationRestoreContext } from "./modules/module-sdk.js";
@@ -37,7 +39,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 65 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 67 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -109,6 +111,17 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
     linked.add(groupId);
     groupsByRole.set(roleId, linked);
   }
+  const templates = tables.service_plan_templates ?? [];
+  if (snapshot.version >= 66 && !Array.isArray(snapshot.tables.service_plan_templates)) return null;
+  if (templates.some(row => !row || (snapshot.version >= 66
+    ? row.department_id !== snapshot.sourceDepartmentId || !validTemplateMetadataSnapshot(row)
+    : row.calendar_id != null || Boolean(row.sermon_series)))) return null;
+  if (templates.some(row => snapshot.version >= 67
+    ? normalizeEventTemplateDefaults(row.event_defaults) === undefined ||
+      (row.event_defaults !== null && canonical(normalizeEventTemplateDefaults(row.event_defaults)) !== canonical(row.event_defaults))
+    : row.event_defaults != null)) return null;
+  tables.service_plan_templates = templates.map(row => ({ ...row, calendar_id: row.calendar_id ?? null,
+    sermon_series: row.sermon_series ?? "", event_defaults: row.event_defaults ?? null }));
   for (const row of [...snapshot.tables.service_events, ...tables.service_plan_templates ?? []]) {
     if (!Array.isArray(row?.positions)) continue;
     for (const position of row.positions) {
@@ -401,7 +414,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 65, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 67, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -483,7 +496,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "56",
+    schemaVersion: "58",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -624,6 +637,12 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 65 && (await client.query(
         "SELECT 1 FROM event_staffing_request_history WHERE department_id=$1 LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's staffing request history.");
+      if (snapshot.version < 66 && (await client.query(
+        "SELECT 1 FROM service_plan_templates WHERE department_id=$1 AND (calendar_id IS NOT NULL OR sermon_series<>'') LIMIT 1", [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's agenda template calendar or sermon series settings.");
+      if (snapshot.version < 67 && (await client.query(
+        "SELECT 1 FROM service_plan_templates WHERE department_id=$1 AND event_defaults IS NOT NULL LIMIT 1", [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's event template defaults.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))

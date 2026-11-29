@@ -18,9 +18,11 @@ import { registerOpenDutyDigest } from "./open-duty-digest.js";
 import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
 import { registerWorshipCatalogFileRoutes } from "./worship-catalog-files.js";
 import { registerWorshipCommentRoutes } from "./worship-song-comments.js";
+import { normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
 import { appendDutyRequestHistory, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
+import { listAgendaTemplateCalendars, validTemplateSermonSeries } from "./service-plan-template-metadata.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
 import { registerRegistrationReceiptRoutes } from "./event-registration-notices.js";
 import { completedCheckInError, writeCoreEventAttendance } from "./event-attendance.js";
@@ -683,7 +685,7 @@ const serviceEventProperties = {
 
 const songArrangementSchema = { type: "object", additionalProperties: false, required: ["name"], properties: { id: { type: "string", format: "uuid" }, name: { type: "string", minLength: 1, maxLength: 160 }, key: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, durationSeconds: worshipDurationSchema, source: { type: "string", maxLength: 160 }, chartUrl: { type: "string", maxLength: 2048 }, audioUrl: { type: "string", maxLength: 2048 }, active: { type: "boolean" } } };
 const worshipSongBodySchema = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string", minLength: 1, maxLength: 200 }, authors: { type: "string", maxLength: 500 }, copyright: { type: "string", maxLength: 500 }, practiceRequested: { type: "boolean" }, defaultKey: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, ccliNumber: worshipCcliSchema, categories: worshipLabelsSchema, tags: worshipLabelsSchema, notes: { type: "string", maxLength: 2000 }, active: { type: "boolean" }, arrangements: { type: "array", maxItems: 40, items: songArrangementSchema } } };
-const servicePlanTemplateBodySchema = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 160 }, description: { type: "string", maxLength: 1000 }, active: { type: "boolean" }, positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } }, items: { type: "array", maxItems: 100, items: serviceEventProperties.timePlan.items } } };
+const servicePlanTemplateBodySchema = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 160 }, description: { type: "string", maxLength: 1000 }, calendarId: { type: ["string", "null"], format: "uuid" }, sermonSeries: { type: "string", maxLength: 160 }, eventDefaults: serviceEventTemplateDefaultsSchema, active: { type: "boolean" }, positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } }, items: { type: "array", maxItems: 100, items: serviceEventProperties.timePlan.items } } };
 const serviceEventBodySchema = {
   type: "object",
   additionalProperties: false,
@@ -692,7 +694,7 @@ const serviceEventBodySchema = {
 };
 
 type WorshipSongInput = { title: string; authors?: string; copyright?: string; practiceRequested?: boolean; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; durationSeconds?: number | null; source?: string; chartUrl?: string; audioUrl?: string }> };
-type ServicePlanTemplateInput = { name: string; description?: string; positions?: ServicePlanTemplate["positions"]; items?: NonNullable<CreateServiceEvent["timePlan"]> };
+type ServicePlanTemplateInput = { name: string; description?: string; calendarId?: string | null; sermonSeries?: string; eventDefaults?: ServicePlanTemplate["eventDefaults"]; positions?: ServicePlanTemplate["positions"]; items?: NonNullable<CreateServiceEvent["timePlan"]> };
 
 function validHttpsLink(value: string | undefined) {
   if (!value?.trim()) return true;
@@ -1034,11 +1036,17 @@ async function persistWorshipSong(departmentId: string, id: string, input: Worsh
   finally { client.release(); }
 }
 
+const servicePlanTemplateColumns = 'id,name,description,calendar_id AS "calendarId",sermon_series AS "sermonSeries",event_defaults AS "eventDefaults",positions,items,active';
+function mapServicePlanTemplate({ calendarId, sermonSeries, description, eventDefaults, ...template }: ServicePlanTemplate): ServicePlanTemplate {
+  return { ...template, ...(description ? { description } : {}), ...(calendarId ? { calendarId } : {}),
+    ...(sermonSeries ? { sermonSeries } : {}), ...(eventDefaults ? { eventDefaults } : {}) };
+}
+
 async function listServicePlanTemplates(departmentId: string): Promise<ServicePlanTemplate[]> {
-  const result = await pool!.query<{ id: string; name: string; description: string; positions: ServicePlanTemplate["positions"]; items: ServicePlanTemplate["items"]; active: boolean }>(
-    "SELECT id,name,description,positions,items,active FROM service_plan_templates WHERE department_id=$1 AND active=true ORDER BY lower(name),id", [departmentId],
+  const result = await pool!.query<ServicePlanTemplate>(
+    `SELECT ${servicePlanTemplateColumns} FROM service_plan_templates WHERE department_id=$1 AND active=true ORDER BY lower(name),id`, [departmentId],
   );
-  return result.rows.map((row) => ({ ...row, ...(row.description ? {} : { description: undefined }) }));
+  return result.rows.map(mapServicePlanTemplate);
 }
 
 function reusableServicePlan(items: NonNullable<CreateServiceEvent["timePlan"]>) {
@@ -1047,27 +1055,54 @@ function reusableServicePlan(items: NonNullable<CreateServiceEvent["timePlan"]>)
   }));
 }
 
-async function persistServicePlanTemplate(departmentId: string, id: string, input: ServicePlanTemplateInput) {
+async function persistServicePlanTemplate(departmentId: string, id: string | null, input: ServicePlanTemplateInput, request: FastifyRequest) {
   const inputError = validateServicePlanTemplateInput(input);
-  if (inputError) return { error: inputError };
+  if (inputError) return { status: 400, error: inputError };
+  const eventDefaults = normalizeEventTemplateDefaults(input.eventDefaults);
+  if (input.eventDefaults !== undefined && eventDefaults === undefined) {
+    return { status: 400, error: "Enter valid event defaults. The end time needs a start time and must be later." };
+  }
+  if (input.sermonSeries !== undefined && !validTemplateSermonSeries(input.sermonSeries)) {
+    return { status: 400, error: "Enter a valid sermon series." };
+  }
   const qualificationError = await validatePositionRequirements(departmentId, input.positions ?? []);
-  if (qualificationError) return { error: qualificationError };
+  if (qualificationError) return { status: 400, error: qualificationError };
   const items = reusableServicePlan(input.items ?? []);
   const validationError = await validateServicePlanReferences(departmentId, items);
-  if (validationError) return { error: validationError };
-  if (id) {
-    const result = await pool!.query(
-      "UPDATE service_plan_templates SET name=$3,description=$4,positions=$5::jsonb,items=$6::jsonb,active=true,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id",
-      [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(positionsForStorage(input.positions)), JSON.stringify(items)],
-    );
-    return result.rowCount ? { id } : null;
-  }
-  id = randomUUID();
-  await pool!.query(
-    "INSERT INTO service_plan_templates (id,department_id,name,description,positions,items) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb)",
-    [id, departmentId, input.name.trim(), input.description?.trim() ?? "", JSON.stringify(positionsForStorage(input.positions)), JSON.stringify(items)],
-  );
-  return { id };
+  if (validationError) return { status: 400, error: validationError };
+  const client = await pool!.connect();
+  try {
+    await client.query("BEGIN");
+    if (!await lockDepartmentForWrite(client, departmentId)) {
+      await client.query("ROLLBACK");
+      return { status: 423, error: "This location is read-only." };
+    }
+    // Lock the chosen calendar before editing the template, matching calendar-default writes.
+    if (input.calendarId && !(await listAgendaTemplateCalendars(client, departmentId, request, input.calendarId, true)).length) {
+      await client.query("ROLLBACK");
+      return { status: 400, error: "Choose an active shared calendar from this location." };
+    }
+    const values = [id ?? randomUUID(), departmentId, input.name.trim(), input.description?.trim() ?? "",
+      JSON.stringify(positionsForStorage(input.positions)), JSON.stringify(items), input.calendarId ?? null, input.sermonSeries?.trim() ?? null,
+      eventDefaults ? JSON.stringify(eventDefaults) : null];
+    const { rows: [saved] } = id
+      ? await client.query<ServicePlanTemplate>(
+        `UPDATE service_plan_templates SET name=$3,description=$4,positions=$5::jsonb,items=$6::jsonb,
+           calendar_id=CASE WHEN $10 THEN $7::uuid ELSE calendar_id END,sermon_series=COALESCE($8,sermon_series),
+           event_defaults=CASE WHEN $11 THEN $9::jsonb ELSE event_defaults END,
+           active=true,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING ${servicePlanTemplateColumns}`,
+        [...values, input.calendarId !== undefined, input.eventDefaults !== undefined],
+      )
+      : await client.query<ServicePlanTemplate>(
+        `INSERT INTO service_plan_templates(id,department_id,name,description,positions,items,calendar_id,sermon_series,event_defaults)
+         VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,COALESCE($8,''),$9::jsonb) RETURNING ${servicePlanTemplateColumns}`, values,
+      );
+    await client.query("COMMIT");
+    return saved ? mapServicePlanTemplate(saved) : null;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally { client.release(); }
 }
 
 app.get<{ Querystring: { includeArchived?: string } }>("/api/worship/songs", async (request, reply): Promise<WorshipSong[] | { error: string }> => {
@@ -1206,6 +1241,14 @@ async function setWorshipSongActive(request: FastifyRequest<{ Params: { id: stri
   }
 }
 
+app.get("/api/service-plan-templates/calendar-choices", async (request, reply) => {
+  reply.header("Cache-Control", "private, no-store");
+  if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
+  const departmentId = await activeDepartmentId(request, reply);
+  if (!departmentId) return reply;
+  return listAgendaTemplateCalendars(pool, departmentId, request);
+});
+
 app.get("/api/service-plan-templates", async (request, reply): Promise<ServicePlanTemplate[] | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply);
@@ -1215,8 +1258,12 @@ app.get("/api/service-plan-templates", async (request, reply): Promise<ServicePl
   const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
   if (canManage) return templates;
   const categories = await readStaffingCategoryMap(pool, selectedDepartmentId);
+  const calendarIds = templates.some(template => template.calendarId)
+    ? new Set((await listAgendaTemplateCalendars(pool, selectedDepartmentId, request)).map(calendar => calendar.id))
+    : new Set<string>();
   const visible = (position: ServicePosition) => canViewStaffingPosition(categories, position);
-  return templates.map(template => ({ ...template, positions: template.positions.filter(visible),
+  return templates.filter(template => !template.calendarId || calendarIds.has(template.calendarId))
+    .map(({ eventDefaults: _eventDefaults, ...template }) => ({ ...template, positions: template.positions.filter(visible),
     items: redactStaffingAgenda(template.items, template.positions, visible) }));
 });
 
@@ -1224,22 +1271,22 @@ app.post<{ Body: ServicePlanTemplateInput }>("/api/service-plan-templates", { sc
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  const saved = await persistServicePlanTemplate(selectedDepartmentId, "", request.body);
+  if ((request.body.calendarId !== undefined || request.body.sermonSeries !== undefined) && !validModuleMutation(request, reply)) return reply;
+  const saved = await persistServicePlanTemplate(selectedDepartmentId, null, request.body, request);
   if (!saved) return reply.code(400).send({ error: "Could not save this service plan." });
-  if ("error" in saved) return reply.code(400).send(saved);
-  const result = (await listServicePlanTemplates(selectedDepartmentId)).find((item) => item.id === saved.id);
-  return reply.code(201).send(result!);
+  if ("error" in saved) return reply.code(saved.status).send({ error: saved.error });
+  return reply.code(201).send(saved);
 });
 
 app.put<{ Params: { id: string }; Body: ServicePlanTemplateInput }>("/api/service-plan-templates/:id", { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } }, body: servicePlanTemplateBodySchema } }, async (request, reply): Promise<ServicePlanTemplate | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Service-plan templates are unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  const saved = await persistServicePlanTemplate(selectedDepartmentId, request.params.id, request.body);
+  if ((request.body.calendarId !== undefined || request.body.sermonSeries !== undefined) && !validModuleMutation(request, reply)) return reply;
+  const saved = await persistServicePlanTemplate(selectedDepartmentId, request.params.id, request.body, request);
   if (!saved) return reply.code(404).send({ error: "Service-plan template not found." });
-  if ("error" in saved) return reply.code(400).send(saved);
-  const result = (await listServicePlanTemplates(selectedDepartmentId)).find((item) => item.id === saved.id);
-  return result ?? reply.code(404).send({ error: "Service-plan template not found." });
+  if ("error" in saved) return reply.code(saved.status).send({ error: saved.error });
+  return saved;
 });
 
 app.delete<{ Params: { id: string } }>("/api/service-plan-templates/:id", { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } }, async (request, reply): Promise<{ archived: true } | { error: string }> => {

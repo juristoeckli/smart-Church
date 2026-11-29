@@ -93,10 +93,13 @@ function validAppointmentTimes(input: Pick<AppointmentInput, "startsAt" | "endsA
   return !timeZone || input.allDay || appointmentInstants(input.startsAt, input.endsAt, timeZone)?.shifted === false;
 }
 
-async function loadCalendarEventTemplate(client: PoolClient, departmentId: string, templateId: string) {
-  const templateResult = await client.query<{ positions: unknown; items: unknown }>("SELECT positions,items FROM service_plan_templates WHERE id=$1 AND department_id=$2 AND active=true FOR SHARE", [templateId, departmentId]);
+async function loadCalendarEventTemplate(client: PoolClient, departmentId: string, templateId: string, calendarId: string) {
+  const templateResult = await client.query<{ positions: unknown; items: unknown }>(
+    "SELECT positions,items FROM service_plan_templates WHERE id=$1 AND department_id=$2 AND active=true AND (calendar_id IS NULL OR calendar_id=$3) FOR SHARE",
+    [templateId, departmentId, calendarId],
+  );
   const template = templateResult.rows[0];
-  if (!template) { return { status: 404, error: "Active service-plan template not found in this location." } as const; }
+  if (!template) { return { status: 404, error: "Active service-plan template not found for this calendar." } as const; }
   const validPosition = (item: unknown): item is ServicePlanTemplate["positions"][number] => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return false;
     const position = item as Record<string, unknown>;
@@ -602,7 +605,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const templatesInstalled = await context.pool.query<{ present: boolean }>("SELECT to_regclass('public.service_plan_templates') IS NOT NULL AS present");
     const canManageEvents = canManageServiceEvents(request);
     const servicePlanTemplates = canManageEvents && templatesInstalled.rows[0]?.present
-      ? (await context.pool.query<{ id: string; name: string; positions: ServicePlanTemplate["positions"] }>("SELECT id,name,positions FROM service_plan_templates WHERE department_id=$1 AND active=true ORDER BY lower(name),id LIMIT 250", [departmentId])).rows
+      ? (await context.pool.query<Pick<ServicePlanTemplate, "id" | "name" | "positions" | "calendarId" | "sermonSeries">>(
+        `SELECT id,name,positions,calendar_id AS "calendarId",NULLIF(sermon_series,'') AS "sermonSeries"
+          FROM service_plan_templates WHERE department_id=$1 AND active=true ORDER BY lower(name),id LIMIT 250`, [departmentId],
+      )).rows
       : [];
     const canSelectPeople = canSeePrivatePeople(request);
     const canManageGroups = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
@@ -809,10 +815,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             await client.query("ROLLBACK");
             return responseError(reply, 409, "Service-plan templates are unavailable.");
           }
-          const template = await client.query("SELECT id FROM service_plan_templates WHERE id=$1 AND department_id=$2 AND active=true FOR SHARE", [defaultTemplateId, departmentId]);
+          const template = await client.query(
+            "SELECT id FROM service_plan_templates WHERE id=$1 AND department_id=$2 AND active=true AND (calendar_id IS NULL OR calendar_id=$3) FOR SHARE",
+            [defaultTemplateId, departmentId, id],
+          );
           if (!template.rowCount) {
             await client.query("ROLLBACK");
-            return responseError(reply, 400, "Choose an active service-plan template from this location.");
+            return responseError(reply, 400, "Choose an active service-plan template available for this calendar.");
           }
         }
       }
@@ -1332,7 +1341,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 to_char(appointment.ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at,appointment.recurrence,appointment.all_day,
                 appointment.time_zone,department.time_zone AS location_time_zone,
                 appointment.subtitle,appointment.description,appointment.place,appointment.url,appointment.internal_only,appointment.tags,
-                appointment.linked_event_id,appointment.created_by,calendar.scope AS calendar_scope,calendar.name AS calendar_name,
+                appointment.linked_event_id,appointment.created_by,appointment.calendar_id,calendar.scope AS calendar_scope,calendar.name AS calendar_name,
                 calendar.owner_user_id,calendar.group_id
            FROM church_calendar_appointments appointment JOIN departments department ON department.id=appointment.department_id
            JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
@@ -1347,7 +1356,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const throughDate = request.body.throughDate;
       const maximum = new Date(`${startDate}T00:00:00Z`); maximum.setUTCFullYear(maximum.getUTCFullYear() + 5);
       if (throughDate < startDate || throughDate > maximum.toISOString().slice(0, 10)) { await client.query("ROLLBACK"); return responseError(reply, 400, "Choose an end date from the series start through five years ahead."); }
-      const template = await loadCalendarEventTemplate(client, departmentId, request.body.templateId);
+      const template = await loadCalendarEventTemplate(client, departmentId, request.body.templateId, row.calendar_id);
       if (template.error !== undefined) { await client.query("ROLLBACK"); return responseError(reply, template.status, template.error); }
       const { positions, items, qualificationIds } = template;
       const requestedAssignments = request.body.staffAssignments ?? [];
@@ -1794,16 +1803,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         }
       }
       if (createEventTemplateId) {
-        const eligible = await client.query<{ name: string; time_zone: string; services_enabled: boolean }>(
-          `SELECT calendar.name, department.time_zone, 'community'=ANY(department.enabled_modules) AS services_enabled
+        const eligible = await client.query<{ name: string; time_zone: string }>(
+          `SELECT calendar.name,department.time_zone
              FROM church_calendar_calendars calendar JOIN departments department ON department.id=calendar.department_id
             WHERE calendar.id=$1 AND calendar.department_id=$2 AND calendar.scope='community' AND calendar.archived_at IS NULL
              FOR SHARE OF calendar`, [normalized.calendarId, departmentId],
         );
         const target = eligible.rows[0];
-        if (!target?.services_enabled || !isServerModuleEnabled("community")) {
+        if (!target) {
           await client.query("ROLLBACK");
-          return responseError(reply, 409, "An active community calendar and Services & events are required at this location.");
+          return responseError(reply, 409, "An active community calendar is required to create a linked service event.");
         }
         const locationZone = canonicalTimeZone(target.time_zone) ?? "UTC";
         const authoredZone = normalized.timeZone ?? locationZone;
@@ -1820,7 +1829,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           await client.query("ROLLBACK");
           return responseError(reply, 400, "The appointment must fit on one location calendar day to create a linked event.");
         }
-        const template = await loadCalendarEventTemplate(client, departmentId, createEventTemplateId);
+        const template = await loadCalendarEventTemplate(client, departmentId, createEventTemplateId, normalized.calendarId);
         if (template.error !== undefined) {
           await client.query("ROLLBACK");
           return responseError(reply, template.status, template.error);
