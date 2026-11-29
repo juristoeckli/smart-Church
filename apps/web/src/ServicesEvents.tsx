@@ -28,7 +28,7 @@ import { SharedEventAgenda } from "./SharedEventAgenda";
 import { CopyEventAgenda } from "./CopyEventAgenda";
 import { OwnCalendarDuty } from "./OwnCalendarDuty";
 import { downloadOpenSongSet } from "./open-song-set";
-import { downloadSongBeamerSchedule } from "./song-beamer-schedule";
+import { SongBeamerExport } from "./SongBeamerExport";
 import { ProPresenterExport } from "./ProPresenterExport";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
 import { servicePlanLinkUrl } from "./service-plan-link";
@@ -1450,18 +1450,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         title={translate("events.openSongHelp")} onClick={() => downloadOpenSongSet(
           detailsEvent, worshipSongsDepartment === departmentId ? worshipSongs : [],
         )}><Download size={15} />{translate("events.downloadOpenSong")}</button>}
-      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <details className="event-projection-export" key={detailsEvent.id}>
-        <summary className="button button-secondary"><Download size={15} /> SongBeamer</summary>
-        <p>Open the .col schedule in SongBeamer. Linked songs use matching .sng filenames in its song library.</p>
-        <div className="form-actions">
-          <button className="button button-secondary" type="button" onClick={() => downloadSongBeamerSchedule(
-            detailsEvent, worshipSongsDepartment === departmentId ? worshipSongs : [], false,
-          )}>Download schedule</button>
-          <button className="button button-secondary" type="button" onClick={() => downloadSongBeamerSchedule(
-            detailsEvent, worshipSongsDepartment === departmentId ? worshipSongs : [], true,
-          )}>Download with arrangement filenames</button>
-        </div>
-      </details>}
+      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <SongBeamerExport key={detailsEvent.id}
+        event={detailsEvent} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenterExport key={detailsEvent.id}
         event={detailsEvent} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}{canManage && <button className="button button-secondary" type="button" onClick={() => {
         setNewWorshipTemplate(templateFromServiceAgenda(detailsEvent));
