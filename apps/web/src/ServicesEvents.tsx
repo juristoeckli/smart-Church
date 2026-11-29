@@ -991,7 +991,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
 
   async function updateEventCancellation(event: ServiceEvent, action: "cancel" | "restore") {
     const reason = action === "cancel"
-      ? window.prompt(`Reason for cancelling “${event.title}”:`)?.trim()
+      ? window.prompt(`Reason for cancelling “${event.title}”. The reason is included in cancellation notices.`)?.trim()
       : undefined;
     if (action === "cancel" && !reason) return;
     if (action === "restore" && !window.confirm(`Restore “${event.title}” and reopen its registrations and volunteer responses?`)) return;

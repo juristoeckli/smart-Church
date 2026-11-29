@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { UserLanguage } from "@smart-church/contracts";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
+import { deliverEventCancellationEmails } from "../../event-cancellation-emails.js";
 import { deliverCalendarReminders } from "../../calendar-reminders.js";
 import type { PoolClient } from "pg";
 import { renderNotificationEmail, type NotificationEmailTemplate } from "./email-templates.js";
@@ -391,6 +392,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const configuredIds: string[] = [];
     for (const departmentId of writableIds) if (await context.email.isConfigured(departmentId)) configuredIds.push(departmentId);
     if (!configuredIds.length) return;
+    try {
+      await deliverEventCancellationEmails(pool, configuredIds, context.email, context.lockDepartmentForWrite);
+    } catch (error) { app.log.error({ err: error }, "Could not deliver event cancellation emails."); }
     for (let sent = 0; sent < 20; sent += 1) {
       const client = await pool.connect();
       try {

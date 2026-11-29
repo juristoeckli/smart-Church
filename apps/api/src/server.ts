@@ -35,6 +35,7 @@ import { RealtimeHub, websocketRequestProtocol } from "./realtime.js";
 import { registerAccountSetupInvitations } from "./account-setup-invitations.js";
 import { canReadPrivateContactDetails, hasLocationPermission, readLocationGrant, registerLocationAccessPreview } from "./location-grants.js";
 import { followRuntimeLogFile, recentRuntimeLogs, recordRuntimeLog, registerRuntimeWorker, restartRuntimeWorker, runtimeWorkerDiagnostics, type RuntimeLogLevel } from "./runtime-diagnostics.js";
+import { queueEventCancellationEmails } from "./event-cancellation-emails.js";
 import { createEmailConnector } from "./modules/email-worker/service.js";
 import { allServerPermissions, hasServerPermission as userHasServerPermission, serverPermissionsForUser } from "./server-permissions.js";
 import { locationAccessWriteLock, lockLocationAccessAdministrator, readLocationAccessGrants, recordLocationAccessChanges, registerLocationAccessHistory } from "./location-access-audit.js";
@@ -2937,10 +2938,12 @@ app.post<{ Params: { id: string }; Body: { reason: string } }>("/api/events/:id/
       [request.params.id, selectedDepartmentId, request.authenticatedUser?.id ?? null, reason],
     );
     if (!changed.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event is already cancelled." }); }
+    const cancellationId = randomUUID();
     await client.query(
       "INSERT INTO service_event_lifecycle_audit(id,department_id,event_id,actor_user_id,action,reason) VALUES($1,$2,$3,$4,'cancelled',$5)",
-      [randomUUID(), selectedDepartmentId, request.params.id, request.authenticatedUser?.id ?? null, reason],
+      [cancellationId, selectedDepartmentId, request.params.id, request.authenticatedUser?.id ?? null, reason],
     );
+    await queueEventCancellationEmails(client, selectedDepartmentId, request.params.id, cancellationId);
     await client.query("UPDATE event_position_swap_requests SET status='cancelled',responded_at=now() WHERE (event_id=$1 OR target_event_id=$1) AND status='pending'", [request.params.id]);
     const notificationTable = await client.query<{ table_name: string | null }>("SELECT to_regclass('public.module_notifications')::text AS table_name");
     if (notificationTable.rows[0]?.table_name) {
