@@ -11,6 +11,7 @@ import { renderNotificationEmail, type NotificationEmailTemplate } from "./email
 import { getAnnouncementAudienceCounts, getAnnouncementRecipientIds, type AnnouncementAudience } from "./announcement-audience.js";
 import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, staffMailActions, type EventStaffMailScope } from "./event-staff-mail.js";
 import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "./event-staff-preview.js";
+import { currentServiceDutyNoticeSql, dutyNoticeTextSql, loadCurrentServiceDutyNotice, ordinaryServiceDutyNotice } from "./service-duty-notice.js";
 import { getHomeDutyRequests } from "./home-duty-requests.js";
 import { normalizeHomeLinks, normalizeHomeNotice, registerHomeWelcome } from "./home-welcome.js";
 import { registerHomeLayout } from "./home-layout.js";
@@ -33,7 +34,7 @@ type NotificationRow = {
   read_at: Date | string | null;
 };
 
-type PendingEmail = { staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
+type PendingEmail = { duty_request_event_id: string | null; staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
 type ResendWebhookPayload = { type?: string; data?: { email_id?: string; to?: string[]; [key: string]: unknown } };
 type StoredResendEvent = { provider_event_id: string; event_type: string; provider_email_id: string };
 type StoredWebhookEvent = { provider_event_id: string; event_type: string; provider_email_id: string; received_at: Date | string; processed_at: Date | string | null };
@@ -336,22 +337,22 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     await pool.query(
       `INSERT INTO module_notifications (id,department_id,recipient_user_id,kind,title,body,event_id)
        SELECT gen_random_uuid(),e.department_id,m.user_id,'service_request',
-              'Please respond: ' || e.title,
-              'You are assigned to ' || string_agg(DISTINCT p.position->>'name', ', ' ORDER BY p.position->>'name') ||
-                ' for ' || to_char(e.event_date,'FMDay, FMDD FMMonth') || ' at ' || to_char(e.start_time,'HH24:MI') ||
-                CASE WHEN COALESCE(e.room,'')<>'' THEN ' in ' || e.room ELSE '' END || '. Open Services & events to accept or decline.',
-              e.id
+              ${dutyNoticeTextSql},e.id
          FROM service_events e
          JOIN departments d ON d.id=e.department_id
-         CROSS JOIN LATERAL jsonb_array_elements(e.positions) WITH ORDINALITY AS p(position,ordinal)
-         JOIN event_position_responses r ON r.event_id=e.id AND r.position_index=(p.ordinal-1)::integer AND r.status='pending'
+         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array' THEN e.positions ELSE '[]'::jsonb END)
+           WITH ORDINALITY p(position,ordinal)
+         JOIN event_position_responses r ON r.event_id=e.id AND r.position_index=p.ordinal-1 AND r.status='pending'
+           AND r.contact_id::text=lower(p.position->>'contactId')
          JOIN department_memberships m ON m.department_id=e.department_id AND m.contact_id=r.contact_id
+         JOIN contacts person ON person.id=m.contact_id AND person.department_id=m.department_id AND person.archived_at IS NULL
+         JOIN app_users account ON account.id=m.user_id AND account.is_enabled AND NOT account.is_service_user
          LEFT JOIN module_notification_preferences preference ON preference.department_id=e.department_id AND preference.user_id=m.user_id
         WHERE ((e.event_date+e.start_time) AT TIME ZONE d.time_zone) > now()
           AND e.cancelled_at IS NULL
           AND e.department_id = ANY($1::uuid[])
           AND ((e.event_date+e.start_time) AT TIME ZONE d.time_zone) < now()+interval '30 days'
-          AND COALESCE(preference.service_requests_enabled,true)
+          AND COALESCE(preference.service_requests_enabled,true) AND NULLIF(trim(p.position->>'name'),'') IS NOT NULL
         GROUP BY e.department_id,m.user_id,e.id,e.title,e.event_date,e.start_time,e.room
        ON CONFLICT DO NOTHING`, [writableIds],
     );
@@ -371,7 +372,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const result = await client.query<PendingEmail>(
           `SELECT delivery.notification_id,notification.department_id,notification.recipient_user_id,delivery.recipient_email,account.email AS current_email,account.language AS recipient_language,
                   (COALESCE(preference.email_notifications_enabled,false)
-                   AND (notification.kind<>'service_request' OR COALESCE(preference.service_requests_enabled,true))
+                   AND (notification.kind<>'service_request' OR (COALESCE(preference.service_requests_enabled,true)
+                     AND account.is_enabled AND NOT account.is_service_user))
                    AND ${activeResourceBookingRequestNotice}
                    AND ${activeCalendarMeetingRequestNotice()}
                    AND (notification.kind<>'resource_booking' OR (account.is_enabled AND NOT account.is_service_user AND EXISTS (
@@ -388,6 +390,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                        AND person.id=CASE WHEN swap.status IN ('pending','cancelled') THEN swap.target_contact_id ELSE swap.requester_contact_id END
                    ))) AS email_enabled,
                   notification.email_enabled AS notification_email_enabled,
+                  CASE WHEN ${ordinaryServiceDutyNotice} THEN notification.event_id END AS duty_request_event_id,
                   notification.kind='calendar_new_appointments' AS calendar_email_update,
                   (suppressed.email IS NOT NULL) AS email_suppressed,
                   COALESCE(batch.audience='people',false) AS personal_announcement,
@@ -410,7 +413,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         );
         if (!result.rowCount) { await client.query("COMMIT"); break; }
         const delivery = result.rows[0];
-        if ((delivery.personal_announcement || delivery.calendar_email_update) && !await context.lockDepartmentForWrite(client, delivery.department_id)) {
+        if ((delivery.personal_announcement || delivery.calendar_email_update || delivery.duty_request_event_id)
+          && !await context.lockDepartmentForWrite(client, delivery.department_id)) {
           await client.query("ROLLBACK");
           break;
         }
@@ -442,7 +446,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             actions = staffMailActions(events, scope.eventIds, contactId, scope.includeAgendaLinks,
               process.env.SMART_CHURCH_WEB_ORIGIN, delivery.department_id, attachmentEvents?.get(delivery.recipient_user_id));
           }
-          const emailContent = renderNotificationEmail(delivery.title, delivery.body, process.env.SMART_CHURCH_WEB_ORIGIN, delivery.recipient_language, { subjectTemplate: delivery.template_subject, bodyTemplate: delivery.template_body }, actions);
+          const duty = delivery.duty_request_event_id
+            ? await loadCurrentServiceDutyNotice(client, delivery.department_id, delivery.duty_request_event_id, delivery.recipient_user_id) : null;
+          if (delivery.duty_request_event_id && !duty) {
+            await client.query("UPDATE module_notification_email_deliveries SET status='skipped',last_error=NULL,updated_at=now() WHERE notification_id=$1", [delivery.notification_id]);
+            await client.query("COMMIT");
+            continue;
+          }
+          const emailContent = renderNotificationEmail(duty?.title ?? delivery.title, duty?.body ?? delivery.body,
+            process.env.SMART_CHURCH_WEB_ORIGIN, delivery.recipient_language, { subjectTemplate: delivery.template_subject, bodyTemplate: delivery.template_body }, actions);
           const recipient = delivery.personal_announcement || delivery.calendar_email_update ? { recipientEmail: delivery.recipient_email.trim() } : { recipientUserId: delivery.recipient_user_id };
           const sent = await context.email.send({ ...recipient, ...emailContent }, delivery.department_id);
           await client.query("UPDATE module_notification_email_deliveries SET recipient_email=$2,provider_email_id=$3,status='sent',attempt_count=$4,sent_at=now(),last_error=NULL,updated_at=now() WHERE notification_id=$1", [delivery.notification_id, delivery.current_email, sent.messageId, attempts]);
@@ -753,14 +765,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
       const result = await pool!.query<NotificationRow>(
-        `SELECT notification.id, notification.kind, notification.title, notification.body,
-                COALESCE(notification.event_id,notification.related_event_id) AS event_id,
+        `SELECT notification.id, notification.kind, COALESCE(duty.title,notification.title) AS title,
+                COALESCE(duty.body,notification.body) AS body, COALESCE(notification.event_id,notification.related_event_id) AS event_id,
                 notification.related_contact_id,delivery.status AS email_delivery_status,notification.created_at,notification.read_at
            FROM module_notifications notification
            LEFT JOIN module_notification_email_deliveries delivery ON delivery.notification_id=notification.id
+           LEFT JOIN LATERAL (
+             SELECT current_duty.* FROM (${currentServiceDutyNoticeSql("notification.department_id", "notification.event_id", "notification.recipient_user_id")}) current_duty
+             WHERE ${ordinaryServiceDutyNotice}
+           ) duty ON true
           WHERE notification.department_id = $1 AND notification.recipient_user_id = $2 AND notification.in_app_enabled=true
+            AND (NOT ${ordinaryServiceDutyNotice} OR duty.title IS NOT NULL)
             AND ${activeResourceBookingRequestNotice}
-                   AND ${activeCalendarMeetingRequestNotice()}
+            AND ${activeCalendarMeetingRequestNotice()}
           ORDER BY notification.created_at DESC LIMIT 100`,
         [departmentId, request.authenticatedUser!.id],
       );
