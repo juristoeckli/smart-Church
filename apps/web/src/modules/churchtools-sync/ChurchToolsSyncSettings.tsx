@@ -130,7 +130,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
   }
 
   async function remove() {
-    if (!window.confirm(t("Remove ChurchTools sync and permanently delete all people, groups, services, and resources imported by this sync? Bookings attached to imported resources will also be removed."))) return;
+    if (!window.confirm(t("Remove ChurchTools sync and permanently delete all people, groups, services, and resources imported by this sync? Bookings attached to imported resources and facts recorded on imported services will also be removed."))) return;
     setBusy(true); setError(""); setFeedback("");
     try { await request("/api/modules/sync/churchtools", "DELETE"); setLoginToken(""); setFeedback(t("Sync settings and imported data removed.")); await load(); }
     catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not remove imported data.")); }

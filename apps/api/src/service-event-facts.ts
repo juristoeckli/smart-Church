@@ -114,7 +114,7 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     if (!departmentId) return reply;
     const { rows: [event] } = await pool!.query<EventRow>(eventFacts, [departmentId, request.params.id]);
     if (!event) return reply.code(404).send({ error: "Event could not be found." });
-    return { facts: event.facts ?? {}, editable: !event.source_system && !event.cancelled_at };
+    return { facts: event.facts ?? {}, editable: !event.cancelled_at, ...(event.source_system ? { importedEvent: true } : {}) };
   });
 
   app.put<{ Params: { id: string }; Body: FactsInput }>(path, { schema: { params, body } }, async (request, reply) => {
@@ -133,10 +133,10 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
         return reply.code(423).send({ error: "This location is read-only." });
       }
       const { rows: [event] } = await client.query<EventRow>(eventFacts + " FOR UPDATE", [departmentId, request.params.id]);
-      if (!event || event.source_system || event.cancelled_at) {
+      if (!event || event.cancelled_at) {
         await client.query("ROLLBACK");
         return !event ? reply.code(404).send({ error: "Event could not be found." })
-          : reply.code(409).send({ error: "Facts cannot be changed on imported or cancelled events." });
+          : reply.code(409).send({ error: "Facts cannot be changed on cancelled events." });
       }
       const custom = { ...event.facts?.custom };
       if (Object.keys(changes).length) {
@@ -158,7 +158,7 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
       await client.query("UPDATE service_events SET recorded_facts=$3::jsonb WHERE department_id=$1 AND id=$2",
         [departmentId, request.params.id, Object.keys(facts).length ? JSON.stringify(facts) : null]);
       await client.query("COMMIT");
-      return { facts, editable: true };
+      return { facts, editable: true, ...(event.source_system ? { importedEvent: true } : {}) };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

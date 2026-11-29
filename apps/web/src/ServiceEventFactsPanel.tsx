@@ -4,7 +4,7 @@ import type { ServiceEventFactDefinition, ServiceEventFacts, ServiceEventFactsPe
 const definitionsPath = "/api/events/recorded-fact-definitions";
 const numberPattern = "-?(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,3})?";
 
-type SavedFacts = { facts: ServiceEventFacts; editable: boolean };
+type SavedFacts = { facts: ServiceEventFacts; editable: boolean; importedEvent?: boolean };
 type Draft = { visitors: string; firstTimeVisitors: string; amount: string; currency: string };
 
 function toDraft(facts: ServiceEventFacts): Draft {
@@ -191,6 +191,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     <summary>Recorded event facts</summary>
     {open && <>
       <p>Enter visitor counts and collections recorded at the event. Collection figures are for event reporting.</p>
+      {entry?.importedEvent && <p>These facts are saved in Smart-Church for this event.</p>}
       {entry ? <form onSubmit={(event) => void save(event)}>
         <fieldset disabled={!entry.editable || saving}>
           <div className="form-row">
@@ -214,7 +215,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
           })}
         </fieldset>
         {entry.editable ? <button type="submit" className="button button-secondary" disabled={saving}>{saving ? "Saving…" : "Save facts"}</button>
-          : <p>Recorded facts are read-only for imported or cancelled events.</p>}
+          : <p>Recorded facts are read-only for cancelled events.</p>}
       </form> : !error && <p role="status">Loading event facts…</p>}
       {definitions.some((field) => field.archivedAt && entry?.facts.custom?.[field.id] !== undefined) && <dl>
         {definitions.filter((field) => field.archivedAt && entry?.facts.custom?.[field.id] !== undefined).map((field) => <div key={field.id}>
