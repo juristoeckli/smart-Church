@@ -12,7 +12,8 @@ import { deliverCalendarReminders } from "../../calendar-reminders.js";
 import type { PoolClient } from "pg";
 import { renderNotificationEmail, type NotificationEmailTemplate } from "./email-templates.js";
 import { getAnnouncementAudienceCounts, getAnnouncementRecipientIds, type AnnouncementAudience } from "./announcement-audience.js";
-import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, loadStaffSongLists, staffMailActions, staffSongListText, staffSongSections, type EventStaffMailScope } from "./event-staff-mail.js";
+import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, loadStaffEmailRecipients, loadStaffSongLists, staffMailActions, staffSongListText, staffSongSections, type EventStaffMailScope } from "./event-staff-mail.js";
+import type { StaffEmailRecipient } from "./staff-email-format.js";
 import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "./event-staff-preview.js";
 import { currentServiceDutyNoticeSql, dutyNoticeTextSql, latestServiceDutyNotice, loadCurrentServiceDutyNotice,
   ordinaryServiceDutyNotice, serviceDutyNoticeEventId } from "./service-duty-notice.js";
@@ -87,6 +88,7 @@ const announcementSchema = {
         includeAgendaLinks: { type: "boolean" },
         includeAttachmentLinks: { type: "boolean" },
         includeSongList: { type: "boolean" },
+        format: { type: "string", enum: ["rich"] },
         previewToken: { type: "string", minLength: 1, maxLength: 110 },
       } },
     },
@@ -474,6 +476,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         try {
           let actions: ReturnType<typeof staffMailActions> = [];
           let songText = "";
+          let staffRecipient: StaffEmailRecipient | undefined;
           if (delivery.staff_email_context != null) {
             const scope = normalizeStaffEmailScope(delivery.staff_email_context);
             const contactId = delivery.related_contact_id;
@@ -490,6 +493,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               ? await loadStaffAttachmentEvents(client, delivery.department_id, scope.eventIds, [delivery.recipient_user_id]) : null;
             actions = staffMailActions(events, scope.eventIds, contactId, scope.includeAgendaLinks,
               process.env.SMART_CHURCH_WEB_ORIGIN, delivery.department_id, attachmentEvents?.get(delivery.recipient_user_id));
+            if (scope.format === "rich") {
+              staffRecipient = (await loadStaffEmailRecipients(client, delivery.department_id, [contactId])).get(contactId);
+              if (!staffRecipient) {
+                await client.query("UPDATE module_notification_email_deliveries SET status='skipped',last_error=NULL,updated_at=now() WHERE notification_id=$1", [delivery.notification_id]);
+                await client.query("COMMIT");
+                continue;
+              }
+            }
             if (scope.includeSongList) {
               const eventIds = scope.eventIds.filter(id => events.get(id)?.staffIds.has(contactId));
               const lists = await loadStaffSongLists(client, delivery.department_id, eventIds);
@@ -521,7 +532,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           if (confirmed && confirmedOrigin && delivery.confirmed_duty_event_id)
             actions.push({ label: confirmed.action, url: confirmedOrigin + "/#services-events/" + delivery.department_id + "/" + delivery.confirmed_duty_event_id });
           const emailContent = renderNotificationEmail(confirmed?.title ?? duty?.title ?? delivery.title, confirmed?.body ?? duty?.body ?? delivery.body,
-            process.env.SMART_CHURCH_WEB_ORIGIN, delivery.recipient_language, { subjectTemplate: delivery.template_subject, bodyTemplate: delivery.template_body }, actions, songText);
+            process.env.SMART_CHURCH_WEB_ORIGIN, delivery.recipient_language, { subjectTemplate: delivery.template_subject, bodyTemplate: delivery.template_body }, actions, songText, staffRecipient);
           const recipient = delivery.personal_announcement || delivery.calendar_email_update ? { recipientEmail: delivery.recipient_email.trim() } : { recipientUserId: delivery.recipient_user_id };
           const sent = await context.email.send({ ...recipient, ...emailContent }, delivery.department_id);
           await client.query("UPDATE module_notification_email_deliveries SET recipient_email=$2,provider_email_id=$3,status='sent',attempt_count=$4,sent_at=now(),last_error=NULL,updated_at=now() WHERE notification_id=$1", [delivery.notification_id, delivery.current_email, sent.messageId, attempts]);
@@ -1059,15 +1070,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (events.size !== eventStaff.eventIds.length
         || personIds.some(contactId => ![...events.values()].some(event => event.staffIds.has(contactId)))) return null;
       const eligible = await getAnnouncementRecipientIds(db, departmentId, "people", [], personIds);
+      const staffNames = eventStaff.format === "rich" ? await loadStaffEmailRecipients(db, departmentId, personIds) : undefined;
       const attachmentEvents = eventStaff.includeAttachmentLinks
         ? await loadStaffAttachmentEvents(db, departmentId, eventStaff.eventIds, eligible.map(recipient => recipient.user_id)) : null;
       const songLists = eventStaff.includeSongList ? await loadStaffSongLists(db, departmentId, eventStaff.eventIds) : undefined;
       const recipients = eligible.flatMap(recipient => {
         const contactId = recipient.contact_id;
-        if (!contactId) return [];
+        if (!contactId || (staffNames && !staffNames.has(contactId))) return [];
         const eventIds = eventStaff.eventIds.filter(id => events.get(id)?.staffIds.has(contactId));
         return eventIds.length ? [{
           ...recipient, scope: { ...eventStaff, eventIds },
+          ...(staffNames ? { staffName: staffNames.get(contactId) } : {}),
           actions: staffMailActions(events, eventIds, contactId, eventStaff.includeAgendaLinks,
             process.env.SMART_CHURCH_WEB_ORIGIN, departmentId, attachmentEvents?.get(recipient.user_id)),
           ...(songLists ? { songSections: staffSongSections(events, eventIds, contactId, songLists) } : {}),
@@ -1130,10 +1143,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         countsByRecipient.agendaLinkCount = Math.max(countsByRecipient.agendaLinkCount, actions.length - attachmentLinks);
       }
       const language = request.authenticatedUser?.language ?? "en";
-      const { subject, text } = renderNotificationEmail(title, body, process.env.SMART_CHURCH_WEB_ORIGIN,
-        language, templates.rows[0], sampleRecipient?.actions, staffSongListText(sampleRecipient?.songSections ?? [], language));
+      const { subject, text, html } = renderNotificationEmail(title, body, process.env.SMART_CHURCH_WEB_ORIGIN,
+        language, templates.rows[0], sampleRecipient?.actions, staffSongListText(sampleRecipient?.songSections ?? [], language), sampleRecipient?.staffName);
       return reply.header("Cache-Control", "private, no-store").send({
-        ...counts, emailConfigured, sampleEmail: { subject, text },
+        ...counts, emailConfigured, sampleEmail: { subject, text, ...(sampleRecipient?.staffName ? { html } : {}) },
         ...(staff ? { emailEligibleCount: staff.recipients.length, agendaLinkCount: countsByRecipient.agendaLinkCount,
           attachmentLinkCount: countsByRecipient.attachmentLinkCount,
           ...(announcement.eventStaff?.includeSongList ? { songListCount: countsByRecipient.songListCount } : {}),

@@ -12,12 +12,14 @@ export function normalizeStaffEmailScope(value: unknown): EventStaffMailScope | 
   if (!Array.isArray(scope.eventIds) || !scope.eventIds.length || scope.eventIds.length > maxEvents
     || scope.eventIds.some(id => typeof id !== "string" || !uuid.test(id)) || typeof scope.includeAgendaLinks !== "boolean"
     || (scope.includeAttachmentLinks !== undefined && typeof scope.includeAttachmentLinks !== "boolean")
-    || (scope.includeSongList !== undefined && typeof scope.includeSongList !== "boolean")) return null;
+    || (scope.includeSongList !== undefined && typeof scope.includeSongList !== "boolean")
+    || (scope.format !== undefined && scope.format !== "rich")) return null;
   const eventIds = [...new Set(scope.eventIds.map(id => id.toLowerCase()))];
   return eventIds.length === scope.eventIds.length ? {
     eventIds, includeAgendaLinks: scope.includeAgendaLinks,
     ...(scope.includeAttachmentLinks ? { includeAttachmentLinks: true } : {}),
     ...(scope.includeSongList ? { includeSongList: true } : {}),
+    ...(scope.format ? { format: scope.format } : {}),
   } : null;
 }
 

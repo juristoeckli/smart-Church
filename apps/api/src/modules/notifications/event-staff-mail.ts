@@ -3,7 +3,18 @@ import type { UserLanguage } from "@smart-church/contracts";
 
 import { storedFileWikiAudienceFor, wikiFileAudienceSchema } from "../../stored-file-wiki-access.js";
 
-export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean };
+import type { StaffEmailRecipient } from "./staff-email-format.js";
+
+export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; format?: "rich" };
+
+export async function loadStaffEmailRecipients(db: Pick<PoolClient, "query">, departmentId: string, contactIds: readonly string[]) {
+  const { rows } = await db.query<StaffEmailRecipient & { id: string }>(
+    `SELECT id,first_name AS "firstName",last_name AS "lastName"
+       FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[]) AND archived_at IS NULL`,
+    [departmentId, contactIds],
+  );
+  return new Map(rows.map(({ id, firstName, lastName }) => [id, { firstName, lastName }]));
+}
 
 type EventStaffMail = { id: string; title: string; hasAgenda: boolean; staffIds: Set<string> };
 

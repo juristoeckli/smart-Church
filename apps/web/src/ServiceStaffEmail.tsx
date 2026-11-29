@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { translate } from "./i18n";
 
 type Preview = {
   emailEligibleCount: number;
   emailConfigured: boolean;
-  sampleEmail: { subject: string; text: string };
+  sampleEmail: { subject: string; text: string; html?: string };
   previewToken: string;
   agendaLinkCount?: number;
   attachmentLinkCount?: number;
@@ -41,6 +41,9 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const [includeSongList, setIncludeSongList] = useState(false);
   const [title, setTitle] = useState(() => event.title.slice(0, 120));
   const [body, setBody] = useState("");
+  const titleField = useRef<HTMLInputElement>(null);
+  const bodyField = useRef<HTMLTextAreaElement>(null);
+  const placeholderTarget = useRef<"subject" | "message">("message");
   const [preview, setPreview] = useState<(Preview & { requestKey: string })>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -114,6 +117,51 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     setPreview(undefined);
   }
 
+  function insertInComposer(target: "subject" | "message", kind: "firstName" | "lastName" | "bold" | "italic" | "bullet" | "link") {
+    const field = target === "subject" ? titleField.current : bodyField.current;
+    if (!field) return;
+    const value = field.value;
+    const start = field.selectionStart ?? value.length;
+    const end = field.selectionEnd ?? start;
+    const selection = value.slice(start, end);
+    let before = value.slice(0, start);
+    const after = value.slice(end);
+    let inserted = selection;
+    let selectionStart = start;
+    let selectionEnd = end;
+
+    if (kind === "firstName" || kind === "lastName") {
+      inserted = "{{person." + kind + "}}";
+      selectionStart = selectionEnd = start + inserted.length;
+    } else if (kind === "bullet") {
+      const lineStart = before.lastIndexOf("\n") + 1;
+      const lines = (value.slice(lineStart, start) + selection).split("\n");
+      before = value.slice(0, lineStart);
+      inserted = lines.map(line => line.startsWith("- ") ? line : "- " + line).join("\n");
+      selectionStart = selectionEnd = before.length + inserted.length;
+    } else if (kind === "link") {
+      const label = selection || translate("events.staffMailLink");
+      inserted = "[" + label + "](https://)";
+      selectionStart = start + label.length + 11;
+      selectionEnd = selectionStart;
+    } else {
+      const marker = kind === "bold" ? "**" : "*";
+      inserted = marker + selection + marker;
+      selectionStart = start + marker.length;
+      selectionEnd = selectionStart + selection.length;
+    }
+
+    const updated = before + inserted + after;
+    if (updated.length > field.maxLength) return;
+    if (target === "subject") setTitle(updated);
+    else setBody(updated);
+    setPreview(undefined);
+    requestAnimationFrame(() => {
+      field.focus();
+      field.setSelectionRange(selectionStart, selectionEnd);
+    });
+  }
+
   async function submit(send: boolean) {
     if (busy || !personIds.length || !title.trim() || !body.trim() ||
       (send && (!confirmedPreview?.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken))) return;
@@ -130,6 +178,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
             eventIds: selectedEventIds,
             includeAgendaLinks,
             includeAttachmentLinks,
+            format: "rich",
             ...(includeSongList ? { includeSongList: true } : {}),
             ...(send && confirmedPreview ? { previewToken: confirmedPreview.previewToken } : {}),
           },
@@ -191,8 +240,21 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}
             onChange={change => changeRecipients([person.id], change.currentTarget.checked)} />{person.firstName} {person.lastName}
         </label>)}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
-        <label>Subject<input required maxLength={120} value={title} onChange={(change) => { setTitle(change.target.value); setPreview(undefined); }} /></label>
-        <label>Message<textarea required maxLength={2000} value={body} onChange={(change) => { setBody(change.target.value); setPreview(undefined); }} /></label>
+        <label>Subject<input ref={titleField} required maxLength={120} value={title} onFocus={() => { placeholderTarget.current = "subject"; }}
+          onChange={(change) => { setTitle(change.target.value); setPreview(undefined); }} /></label>
+        <label>Message<textarea ref={bodyField} required maxLength={2000} value={body} onFocus={() => { placeholderTarget.current = "message"; }}
+          onChange={(change) => { setBody(change.target.value); setPreview(undefined); }} /></label>
+        <div className="event-staff-email-selection" role="group" aria-label={translate("events.staffMailFormat")}>
+          <button className="button button-secondary" type="button" onClick={() => insertInComposer("message", "bold")}><strong>{translate("events.staffMailBold")}</strong></button>
+          <button className="button button-secondary" type="button" onClick={() => insertInComposer("message", "italic")}><em>{translate("events.staffMailItalic")}</em></button>
+          <button className="button button-secondary" type="button" onClick={() => insertInComposer("message", "bullet")}>{translate("events.staffMailBullet")}</button>
+          <button className="button button-secondary" type="button" onClick={() => insertInComposer("message", "link")}>{translate("events.staffMailLink")}</button>
+        </div>
+        <div className="event-staff-email-selection" role="group" aria-label={translate("events.staffMailPlaceholders")}>
+          <small>{translate("events.staffMailPlaceholders")}</small>
+          <button className="button button-secondary" type="button" onClick={() => insertInComposer(placeholderTarget.current, "firstName")}>{translate("events.staffMailFirstName")}</button>
+          <button className="button button-secondary" type="button" onClick={() => insertInComposer(placeholderTarget.current, "lastName")}>{translate("events.staffMailLastName")}</button>
+        </div>
         <label><input type="checkbox" checked={includeAgendaLinks} onChange={(change) => { setIncludeAgendaLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in run-sheet links</label>
         <label><input type="checkbox" checked={includeAttachmentLinks} onChange={(change) => { setIncludeAttachmentLinks(change.target.checked); setPreview(undefined); }} /> Include signed-in event attachment links</label>
         <label><input type="checkbox" checked={includeSongList} onChange={change => {
@@ -208,7 +270,13 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         {includeAttachmentLinks && <p>{confirmedPreview.attachmentLinkCount ?? 0} event attachment links per recipient at most, only for files they can view. Signing in is required.</p>}
         {includeSongList && <p>{translate("events.staffMailSongListCount").replace("{count}", String(confirmedPreview.songListCount ?? 0))}</p>}
         <strong>{confirmedPreview.sampleEmail.subject}</strong>
-        <p style={{ whiteSpace: "pre-wrap" }}>{confirmedPreview.sampleEmail.text}</p>
+        {confirmedPreview.sampleEmail.html ? <>
+          <iframe className="event-staff-email-preview" sandbox="" referrerPolicy="no-referrer" srcDoc={confirmedPreview.sampleEmail.html}
+            title={translate("events.staffMailFormattedPreview")} />
+          <details><summary>{translate("events.staffMailPlainPreview")}</summary>
+            <p style={{ whiteSpace: "pre-wrap" }}>{confirmedPreview.sampleEmail.text}</p>
+          </details>
+        </> : <p style={{ whiteSpace: "pre-wrap" }}>{confirmedPreview.sampleEmail.text}</p>}
         <button className="button button-primary" type="button" disabled={busy || !confirmedPreview.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken}
           onClick={() => void submit(true)}>Queue email</button>
       </section>}
