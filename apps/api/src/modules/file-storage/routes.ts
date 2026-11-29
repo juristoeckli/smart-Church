@@ -28,21 +28,52 @@ function recordedWikiFingerprint(input: unknown) {
 }
 
 const readProjectionFiles = "SELECT arrangement_id,format,file_id FROM worship_arrangement_projection_files WHERE department_id=$1 ORDER BY arrangement_id,format";
+const readEventAttachments = "SELECT event_id,file_id,attached_by,attached_at FROM service_event_files WHERE department_id=$1 ORDER BY event_id,file_id";
 type ProjectionFileLink = { arrangement_id: string; format: string; file_id: string };
+type EventAttachment = { event_id: string; file_id: string; attached_by: string | null; attached_at: Date | string };
+type CoreFileDependencies = { sourceDepartmentId?: string; tables?: {
+  worship_songs?: { id: string; department_id: string }[];
+  worship_song_arrangements?: { id: string; song_id: string }[];
+  service_events?: { id: string; department_id: string }[];
+} };
+
+function eventAttachmentsIn(input: unknown) {
+  const snapshot = input as { version?: number; eventAttachments?: unknown };
+  if (snapshot.version !== 5) return [];
+  if (!Array.isArray(snapshot.eventAttachments)) throw new Error("The File Storage event attachments are missing.");
+  return snapshot.eventAttachments as EventAttachment[];
+}
+
+function validateEventAttachments(input: unknown, coreData: CoreFileDependencies | undefined) {
+  const attachments = eventAttachmentsIn(input);
+  if (!attachments.length) return;
+  const events = new Set((coreData?.tables?.service_events ?? [])
+    .filter(event => event.department_id === coreData?.sourceDepartmentId).map(event => event.id));
+  const files = new Set(((input as { files: { id: string }[] }).files ?? []).map(file => file.id));
+  const seen = new Set<string>();
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  for (const attachment of attachments) {
+    const key = attachment && attachment.event_id + ":" + attachment.file_id;
+    if (!attachment || !events.has(attachment.event_id) || !files.has(attachment.file_id) || seen.has(key)
+      || (attachment.attached_by !== null && (typeof attachment.attached_by !== "string" || !uuid.test(attachment.attached_by)))
+      || (typeof attachment.attached_at !== "string" && !(attachment.attached_at instanceof Date))
+      || !Number.isFinite(new Date(attachment.attached_at).getTime())) {
+      throw new Error("An event attachment refers to an unavailable event or file, or has invalid attribution.");
+    }
+    seen.add(key);
+  }
+}
 
 function projectionLinksIn(input: unknown) {
   const snapshot = input as { version?: number; projectionFiles?: unknown };
-  if (snapshot.version !== 4) return [];
+  if (snapshot.version !== 4 && snapshot.version !== 5) return [];
   if (!Array.isArray(snapshot.projectionFiles)) throw new Error("The File Storage projection links are missing.");
   return snapshot.projectionFiles as ProjectionFileLink[];
 }
 
-function validateProjectionLinks(input: unknown, core: unknown) {
+function validateProjectionLinks(input: unknown, coreData: CoreFileDependencies | undefined) {
   const links = projectionLinksIn(input);
   if (!links.length) return;
-  const coreData = core as { sourceDepartmentId?: string; tables?: {
-    worship_songs?: { id: string; department_id: string }[]; worship_song_arrangements?: { id: string; song_id: string }[];
-  } } | undefined;
   const songIds = new Set((coreData?.tables?.worship_songs ?? [])
     .filter(song => song.department_id === coreData?.sourceDepartmentId).map(song => song.id));
   const arrangements = new Set((coreData?.tables?.worship_song_arrangements ?? []).filter(row => songIds.has(row.song_id)).map(row => row.id));
@@ -61,10 +92,10 @@ function validateProjectionLinks(input: unknown, core: unknown) {
 export function registerModuleRoutes(app: FastifyInstance, context: ModuleServerContext) {
   const { pool, isDatabaseReady, resolveDepartmentId } = context;
   context.replication.register({
-    schemaVersion: "4",
+    schemaVersion: "5",
     inspect: async (departmentId, replication) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["The file storage database is unavailable."], recordCount: 0 };
-      const result = await pool.query<{ count: string; bytes: string }>("SELECT ((SELECT count(*) FROM stored_files WHERE department_id=$1)+(SELECT count(*) FROM stored_file_versions WHERE department_id=$1)+(SELECT count(*) FROM stored_file_folders WHERE department_id=$1)+(SELECT count(*) FROM worship_arrangement_projection_files WHERE department_id=$1))::text AS count,((SELECT COALESCE(sum(file_size),0) FROM stored_files WHERE department_id=$1)+(SELECT COALESCE(sum(file_size),0) FROM stored_file_versions WHERE department_id=$1))::text AS bytes", [departmentId]);
+      const result = await pool.query<{ count: string; bytes: string }>("SELECT ((SELECT count(*) FROM stored_files WHERE department_id=$1)+(SELECT count(*) FROM stored_file_versions WHERE department_id=$1)+(SELECT count(*) FROM stored_file_folders WHERE department_id=$1)+(SELECT count(*) FROM worship_arrangement_projection_files WHERE department_id=$1)+(SELECT count(*) FROM service_event_files WHERE department_id=$1))::text AS count,((SELECT COALESCE(sum(file_size),0) FROM stored_files WHERE department_id=$1)+(SELECT COALESCE(sum(file_size),0) FROM stored_file_versions WHERE department_id=$1))::text AS bytes", [departmentId]);
       const count = Number(result.rows[0].count);
       const bytes = Number(result.rows[0].bytes ?? 0);
       const blockers: string[] = [];
@@ -85,22 +116,30 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const folders = await client.query("SELECT id,name,parent_id,created_at FROM stored_file_folders WHERE department_id=$1 ORDER BY id", [departmentId]);
       const versions = await client.query("SELECT id,department_id,file_id,version_number,title,category,file_name,content_type,file_size,encode(file_data,'base64') AS file_data,uploaded_by,created_at FROM stored_file_versions WHERE department_id=$1 ORDER BY file_id,version_number", [departmentId]);
       const projectionFiles = (await client.query(readProjectionFiles, [departmentId])).rows;
-      return { version: 4, ...(files.rows.length || versions.rows.length ? { wikiAttachmentAccess } : {}), files: files.rows, folders: folders.rows, versions: versions.rows, projectionFiles };
+      const eventAttachments = (await client.query(readEventAttachments, [departmentId])).rows;
+      return { version: 5, ...(files.rows.length || versions.rows.length ? { wikiAttachmentAccess } : {}),
+        files: files.rows, folders: folders.rows, versions: versions.rows, projectionFiles, eventAttachments };
     },
     restoreDependencies: {
       moduleIds: ["wiki", "core-site"],
       validate: (snapshot, dependencies) => {
         validateStoredWikiAttachmentEvidence(snapshot, dependencies.get("wiki"));
-        validateProjectionLinks(snapshot, dependencies.get("core-site"));
+        const core = dependencies.get("core-site") as CoreFileDependencies | undefined;
+        validateProjectionLinks(snapshot, core);
+        validateEventAttachments(snapshot, core);
       },
     },
     prepareRestore: async (client, departmentId, snapshot, replication) => {
       if (snapshot === undefined) return;
+      if (isSnapshotRow(snapshot) && snapshot.version !== 5) {
+        const existing = await client.query("SELECT 1 FROM service_event_files WHERE department_id=$1 LIMIT 1", [departmentId]);
+        if (existing.rowCount) throw new Error("The incoming File Storage snapshot omits existing event attachments.");
+      }
       const current = await storedWikiAttachmentFingerprint(client, departmentId);
       if (current !== "none" && !replication?.moduleIds.has("wiki")) throw new Error(missingWikiSnapshot);
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      if (!input || typeof input !== "object" || ![1, 2, 3, 4].includes((input as { version?: number }).version ?? 0) || !Array.isArray((input as { files?: unknown }).files)) throw new Error("The File Storage snapshot is invalid.");
+      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5].includes((input as { version?: number }).version ?? 0) || !Array.isArray((input as { files?: unknown }).files)) throw new Error("The File Storage snapshot is invalid.");
       // Wiki prepareRestore must clear dependent links before File Storage replaces their files.
       if (await storedWikiAttachmentFingerprint(client, departmentId) !== "none") throw new Error(missingWikiSnapshot);
       const files = (input as { files: Array<Record<string, unknown>> }).files;
@@ -138,10 +177,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const projectionLinks = projectionLinksIn(input);
       for (const link of projectionLinks) await client.query("INSERT INTO worship_arrangement_projection_files(department_id,arrangement_id,format,file_id) VALUES($1,$2,$3,$4)",
         [departmentId, link.arrangement_id, link.format, link.file_id]);
-      return { recordCount: files.length + folders.length + versions.length + projectionLinks.length };
+      const eventAttachments = eventAttachmentsIn(input);
+      for (const attachment of eventAttachments) {
+        const actor = attachment.attached_by && restoreContext.userIdMap.get(attachment.attached_by) || null;
+        await client.query("INSERT INTO service_event_files(department_id,event_id,file_id,attached_by,attached_at) VALUES($1,$2,$3,$4,$5)",
+          [departmentId, attachment.event_id, attachment.file_id, actor, attachment.attached_at]);
+      }
+      return { recordCount: files.length + folders.length + versions.length + projectionLinks.length + eventAttachments.length };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      if (!input || typeof input !== "object" || ![1, 2, 3, 4].includes((input as { version?: number }).version ?? 0) || !Array.isArray((input as { files?: unknown }).files)) return { ready: false, blockers: ["No verified File Storage snapshot is available."] };
+      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5].includes((input as { version?: number }).version ?? 0) || !Array.isArray((input as { files?: unknown }).files)) return { ready: false, blockers: ["No verified File Storage snapshot is available."] };
       if (await storedWikiAttachmentFingerprint(client, departmentId) !== recordedWikiFingerprint(input)) {
         return { ready: false, blockers: ["Restored Wiki attachment access differs from the signed snapshot."] };
       }
@@ -161,6 +206,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (normalizedExpectedVersions.some((row, index) => row !== normalizedActualVersions[index])) return { ready: false, blockers: ["Stored file version metadata or binary content differs after restore."] };
       const projectionFiles = (await client.query(readProjectionFiles, [departmentId])).rows;
       if (canonical(projectionFiles) !== canonical(projectionLinksIn(input))) return { ready: false, blockers: ["Worship projection links differ after restore."] };
+      const eventAttachments = (await client.query(readEventAttachments, [departmentId])).rows;
+      const expectedAttachments = eventAttachmentsIn(input).map(row => ({
+        ...row,
+        attached_by: restoreContext && row.attached_by ? restoreContext.userIdMap.get(row.attached_by) ?? null : row.attached_by,
+      }));
+      if (canonical(eventAttachments) !== canonical(expectedAttachments)) return { ready: false, blockers: ["Event attachments differ after restore."] };
       const expectedFolders = (input as { folders?: Array<Record<string, unknown>> }).folders ?? [];
       const actualFolders = (await client.query("SELECT id,name,parent_id,created_at FROM stored_file_folders WHERE department_id=$1 ORDER BY id", [departmentId])).rows as Array<Record<string, unknown>>;
       const normalized = (rows: Array<Record<string, unknown>>) => rows.map((row) => canonical({ ...row, parent_id: row.parent_id ?? null })).sort();
