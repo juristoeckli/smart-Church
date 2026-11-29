@@ -770,23 +770,41 @@ function WorkspaceApp() {
     return () => window.removeEventListener("hashchange", restorePageFromUrl);
   }, []);
 
+  const switchDepartment = useCallback((id: string, destination: WorkspacePage = "People") => {
+    const selected = departments.find((item) => item.id === id);
+    if (!selected || (selected.role === "unassigned" && authUser?.role !== "server_admin")) return;
+    setDepartment(selected);
+    setDepartmentDraft(selected);
+    setContacts([]);
+    setPage(destination);
+    setPendingEventNavigation(null);
+    setQuery("");
+    setPendingDirectorySearch(null);
+    setStatusFilter("all");
+    setIsAddOpen(false);
+    try { localStorage.setItem("smart-church-location", selected.id); } catch { /* The selection remains active until the page reloads. */ }
+  }, [departments, authUser?.role]);
+
   useEffect(() => {
     const plan = servicePlanLinkFromHash(sharedPlanHash);
-    if (!plan) {
+    if (!authUser || !plan) {
       openedSharedPlan.current = "";
       return;
     }
-    if (!authUser || !department.id || !modulesReady || page !== "Services & events" || sharedPlanHash !== window.location.hash
+    if (!department.id || !modulesReady || page !== "Services & events" || sharedPlanHash !== window.location.hash
       || openedSharedPlan.current === sharedPlanHash) return;
-    openedSharedPlan.current = sharedPlanHash;
-    if (plan.departmentId !== department.id) {
-      setNotice(plan.openAttachments
-        ? "This event attachment link belongs to a different location. Select the location and open the link again."
-        : "This service plan link belongs to a different location. Select the location and open the link again.");
+    if (!departments.some(item => item.id === plan.departmentId && item.role !== "unassigned")) {
+      openedSharedPlan.current = sharedPlanHash;
+      setNotice("You do not have access to the location for this event link.");
       return;
     }
+    if (plan.departmentId !== department.id) {
+      switchDepartment(plan.departmentId, "Services & events");
+      return;
+    }
+    openedSharedPlan.current = sharedPlanHash;
     setPendingEventNavigation({ id: plan.eventId, requestId: ++entityNavigationRequestId.current, openAttachments: plan.openAttachments });
-  }, [authUser, department.id, modulesReady, page, sharedPlanHash]);
+  }, [authUser, department.id, departments, modulesReady, page, sharedPlanHash, switchDepartment]);
 
   useEffect(() => {
     if (authUser && department.id) {
@@ -870,9 +888,11 @@ function WorkspaceApp() {
 
   useEffect(() => {
     if (!authUser) return;
-    fetch("/api/departments")
+    const controller = new AbortController();
+    fetch("/api/departments", { signal: controller.signal })
       .then(async (response) => {
         const result = await response.json();
+        if (controller.signal.aborted) return;
         if (!response.ok || !Array.isArray(result)) throw new Error(result.error ?? "Could not load locations.");
         const availableDepartments = result as DepartmentProfile[];
         setDepartments(availableDepartments);
@@ -883,7 +903,10 @@ function WorkspaceApp() {
         if (selected) setDepartment(selected);
         else setDepartment(defaultDepartment);
       })
-      .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load locations."));
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "Could not load locations.");
+      });
+    return () => controller.abort();
   }, [authUser]);
 
   useEffect(() => setLogoUnavailable(false), [logoSrc]);
@@ -1010,20 +1033,6 @@ function WorkspaceApp() {
     window.setTimeout(() => setNotice(""), 4000);
   }
 
-
-  function switchDepartment(id: string) {
-    const selected = departments.find((item) => item.id === id);
-    if (!selected || (selected.role === "unassigned" && authUser?.role !== "server_admin")) return;
-    setDepartment(selected);
-    setDepartmentDraft(selected);
-    setContacts([]);
-    setPage("People");
-    setQuery("");
-    setPendingDirectorySearch(null);
-    setStatusFilter("all");
-    setIsAddOpen(false);
-    try { localStorage.setItem("smart-church-location", selected.id); } catch { /* The selection remains active until the page reloads. */ }
-  }
 
   async function saveDepartmentSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

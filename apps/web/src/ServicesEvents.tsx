@@ -568,7 +568,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [newWorshipTemplate, setNewWorshipTemplate] = useState<Omit<ServicePlanTemplate, "id">>();
   useEffect(() => { if (linkedSongNavigation || songSearchNavigation) setIsWorshipLibraryOpen(true); }, [linkedSongNavigation, songSearchNavigation]);
   useEffect(() => {
-    if (!linkedEventNavigation || isLoading || loadError) return;
+    if (!linkedEventNavigation || isLoading || loadError || eventsDepartmentId !== departmentId) return;
     const target = events.find((event) => event.id === linkedEventNavigation.id);
     if (target) {
       setDetailsEvent(target);
@@ -581,7 +581,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       }
     } else onNotice("This event is no longer available.");
     onLinkedEventHandled?.(linkedEventNavigation.requestId);
-  }, [linkedEventNavigation?.requestId, events, isLoading, loadError, onLinkedEventHandled, onNotice, canManage]);
+  }, [linkedEventNavigation?.requestId, departmentId, eventsDepartmentId, events, isLoading, loadError, onLinkedEventHandled, onNotice, canManage]);
   const [selectedPlanTemplateId, setSelectedPlanTemplateId] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [agendaStatusSaving, setAgendaStatusSaving] = useState(false);
