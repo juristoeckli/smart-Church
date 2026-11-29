@@ -3,6 +3,7 @@ import { validWorshipCommentSnapshot } from "./worship-song-comments.js";
 import { normalizeEventTemplateDefaults } from "./service-event-template-defaults.js";
 import { validDutyRequestHistorySnapshot } from "./event-staffing-request-history.js";
 import { validDutyPreferenceSnapshot } from "./service-duty-preferences.js";
+import { normalizeWorshipArrangementDefaults } from "./worship-arrangement-defaults.js";
 import { validStaffingCategorySnapshot } from "./event-staffing-categories.js";
 import { validAgendaGroupColumns } from "./service-agenda-group-notes.js";
 import { validTemplateMetadataSnapshot } from "./service-plan-template-metadata.js";
@@ -40,7 +41,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 68 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 69 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -254,6 +255,11 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
     ...row, bpm: snapshot.version >= 41 ? row.bpm : null, time_signature: snapshot.version >= 41 ? row.time_signature : null, source: snapshot.version >= 41 ? row.source : "",
     duration_seconds: snapshot.version >= 60 ? row.duration_seconds : null,
   }));
+  const songsWithArrangementDefaults = normalizeWorshipArrangementDefaults(
+    tables.worship_songs ?? [], tables.worship_song_arrangements ?? [], snapshot.version >= 69,
+  );
+  if (!songsWithArrangementDefaults) return null;
+  tables.worship_songs = songsWithArrangementDefaults;
   if (snapshot.version >= 62) {
     if (!validWorshipCommentSnapshot(snapshot.tables.worship_song_comments, snapshot.sourceDepartmentId,
       tables.worship_songs ?? [], tables.worship_song_arrangements ?? [])) return null;
@@ -421,7 +427,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 68, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 69, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -503,7 +509,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "59",
+    schemaVersion: "60",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -653,6 +659,12 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 68 && (await client.query(
         "SELECT 1 FROM service_duty_preferences WHERE department_id=$1 LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's duty preferences.");
+      if (snapshot.version < 69 && (await client.query(`
+        SELECT 1 FROM worship_songs song WHERE song.department_id=$1 AND song.default_arrangement_id IS DISTINCT FROM (
+          SELECT arrangement.id FROM worship_song_arrangements arrangement WHERE arrangement.song_id=song.id AND arrangement.active
+          ORDER BY date_trunc('milliseconds',arrangement.created_at AT TIME ZONE 'UTC'),arrangement.id LIMIT 1
+        ) LIMIT 1`, [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's selected worship arrangements.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))
@@ -664,8 +676,8 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         // Worship library rows are soft-deleted and referenced by the
         // ChurchTools/Elvanto integration module. Updating them in place keeps
         // those module-owned foreign keys valid across repeated snapshots.
-        worship_songs: `INSERT INTO worship_songs(id,department_id,title,authors,default_key,notes,active,created_at,updated_at,bpm,time_signature,ccli_number,categories,tags,copyright,copyright_edited,practice_requested)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT(id) DO UPDATE SET copyright=EXCLUDED.copyright,copyright_edited=EXCLUDED.copyright_edited,practice_requested=EXCLUDED.practice_requested,bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,ccli_number=EXCLUDED.ccli_number,categories=EXCLUDED.categories,tags=EXCLUDED.tags,department_id=EXCLUDED.department_id,title=EXCLUDED.title,authors=EXCLUDED.authors,default_key=EXCLUDED.default_key,notes=EXCLUDED.notes,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
+        worship_songs: `INSERT INTO worship_songs(id,department_id,title,authors,default_key,notes,active,created_at,updated_at,bpm,time_signature,ccli_number,categories,tags,copyright,copyright_edited,practice_requested,default_arrangement_id)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT(id) DO UPDATE SET default_arrangement_id=EXCLUDED.default_arrangement_id,copyright=EXCLUDED.copyright,copyright_edited=EXCLUDED.copyright_edited,practice_requested=EXCLUDED.practice_requested,bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,ccli_number=EXCLUDED.ccli_number,categories=EXCLUDED.categories,tags=EXCLUDED.tags,department_id=EXCLUDED.department_id,title=EXCLUDED.title,authors=EXCLUDED.authors,default_key=EXCLUDED.default_key,notes=EXCLUDED.notes,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
         worship_song_arrangements: `INSERT INTO worship_song_arrangements(id,song_id,name,musical_key,chart_url,audio_url,active,created_at,updated_at,bpm,time_signature,source,duration_seconds)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(id) DO UPDATE SET bpm=EXCLUDED.bpm,time_signature=EXCLUDED.time_signature,source=EXCLUDED.source,duration_seconds=EXCLUDED.duration_seconds,song_id=EXCLUDED.song_id,name=EXCLUDED.name,musical_key=EXCLUDED.musical_key,chart_url=EXCLUDED.chart_url,audio_url=EXCLUDED.audio_url,active=EXCLUDED.active,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`,
       };
@@ -709,7 +721,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
             row.ends_on ??= null;
           }
           const columns = table === "worship_songs"
-            ? ["id", "department_id", "title", "authors", "default_key", "notes", "active", "created_at", "updated_at", "bpm", "time_signature", "ccli_number", "categories", "tags", "copyright", "copyright_edited", "practice_requested"]
+            ? ["id", "department_id", "title", "authors", "default_key", "notes", "active", "created_at", "updated_at", "bpm", "time_signature", "ccli_number", "categories", "tags", "copyright", "copyright_edited", "practice_requested", "default_arrangement_id"]
             : table === "worship_song_arrangements"
               ? ["id", "song_id", "name", "musical_key", "chart_url", "audio_url", "active", "created_at", "updated_at", "bpm", "time_signature", "source", "duration_seconds"]
               : Object.keys(row);

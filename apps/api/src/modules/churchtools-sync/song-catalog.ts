@@ -111,6 +111,8 @@ export async function importChurchToolsSong(db: Pick<PoolClient, "query">, depar
     WHERE local.song_id=$2 FOR UPDATE OF local`, [departmentId, songId]);
   const linked = new Map(arrangements.rows.filter((row) => row.source_id).map((row) => [row.source_id, row.id]));
   const localNames = new Set(arrangements.rows.filter((row) => !row.source_id).map((row) => row.name.toLocaleLowerCase()));
+  const sourceDefaults = match ? [] : song.arrangements.filter(arrangement => arrangement.isDefault);
+  let importedDefaultId: string | undefined;
   for (const arrangement of song.arrangements) {
     const arrangementCrosswalk = `${crosswalk}/${arrangement.sourceId}`;
     const arrangementId = linked.get(arrangementCrosswalk);
@@ -118,9 +120,12 @@ export async function importChurchToolsSong(db: Pick<PoolClient, "query">, depar
       await db.query("UPDATE worship_song_arrangements SET name=$2,musical_key=$3,bpm=COALESCE($4,bpm),time_signature=COALESCE($5,time_signature),updated_at=now() WHERE id=$1", [arrangementId, arrangement.name, arrangement.key, arrangement.bpm, arrangement.timeSignature]);
     } else if (!localNames.has(arrangement.name.toLocaleLowerCase())) {
       const inserted = await db.query<{ id: string }>("INSERT INTO worship_song_arrangements (id,song_id,name,musical_key,bpm,time_signature) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5) RETURNING id", [songId, arrangement.name, arrangement.key, arrangement.bpm, arrangement.timeSignature]);
+      if (sourceDefaults.length === 1 && sourceDefaults[0].sourceId === arrangement.sourceId) importedDefaultId = inserted.rows[0].id;
       await db.query(`INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'song_arrangement',$2,$3)
         ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id`, [departmentId, arrangementCrosswalk, inserted.rows[0].id]);
     }
   }
+  if (importedDefaultId) await db.query("UPDATE worship_songs SET default_arrangement_id=$2 WHERE department_id=$1 AND id=$3",
+    [departmentId, importedDefaultId, songId]);
   return match ? "updated" : "created";
 }

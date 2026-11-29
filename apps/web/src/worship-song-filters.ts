@@ -11,6 +11,11 @@ export function collectAgendaSongs(items: readonly ServicePlanItem[]) {
   return songs;
 }
 
+export function activeDefaultArrangementId(song?: WorshipSong) {
+  const defaultId = song?.defaultArrangementId;
+  return song?.arrangements.find(arrangement => arrangement.active && arrangement.id === defaultId)?.id;
+}
+
 export const songFilterKey = (value: string) => value.trim().normalize("NFC").toLowerCase();
 
 export function availableSongArrangements(song: WorshipSong, planned?: ReadonlySet<string | undefined>, key = "", source = "") {

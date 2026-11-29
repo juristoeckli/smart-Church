@@ -1,6 +1,7 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.worshipDefaultArrangement": "Default arrangement",
   "events.worshipShowAllArrangements": "Show all arrangements",
   "events.serviceTemplateEventDefaults": "New event defaults",
   "events.staffMailFormat": "Message formatting", "events.staffMailBold": "Bold", "events.staffMailItalic": "Italic", "events.staffMailBullet": "Bullet list", "events.staffMailLink": "Link", "events.staffMailPlaceholders": "Recipient placeholders", "events.staffMailFirstName": "First name", "events.staffMailLastName": "Last name", "events.staffMailFormattedPreview": "Formatted email preview", "events.staffMailPlainPreview": "Plain-text version",
@@ -45,6 +46,7 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.worshipDefaultArrangement": "Standardarrangement",
   "events.worshipShowAllArrangements": "Alle Arrangements anzeigen",
   "events.serviceTemplateEventDefaults": "Vorgaben für neue Anlässe",
   "events.staffMailFormat": "Nachricht formatieren", "events.staffMailBold": "Fett", "events.staffMailItalic": "Kursiv", "events.staffMailBullet": "Aufzählung", "events.staffMailLink": "Link", "events.staffMailPlaceholders": "Empfänger-Platzhalter", "events.staffMailFirstName": "Vorname", "events.staffMailLastName": "Nachname", "events.staffMailFormattedPreview": "Formatierte E-Mail-Vorschau", "events.staffMailPlainPreview": "Nur Text",
@@ -89,6 +91,7 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.worshipDefaultArrangement": "Arrangement par défaut",
   "events.worshipShowAllArrangements": "Afficher tous les arrangements",
   "events.serviceTemplateEventDefaults": "Valeurs par défaut du nouvel événement",
   "events.staffMailFormat": "Mise en forme du message", "events.staffMailBold": "Gras", "events.staffMailItalic": "Italique", "events.staffMailBullet": "Liste à puces", "events.staffMailLink": "Lien", "events.staffMailPlaceholders": "Champs du destinataire", "events.staffMailFirstName": "Prénom", "events.staffMailLastName": "Nom", "events.staffMailFormattedPreview": "Aperçu de l’e-mail mis en forme", "events.staffMailPlainPreview": "Version texte",
@@ -133,6 +136,7 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.worshipDefaultArrangement": "Arrangiamento predefinito",
   "events.worshipShowAllArrangements": "Mostra tutti gli arrangiamenti",
   "events.serviceTemplateEventDefaults": "Impostazioni predefinite per il nuovo evento",
   "events.staffMailFormat": "Formattazione del messaggio", "events.staffMailBold": "Grassetto", "events.staffMailItalic": "Corsivo", "events.staffMailBullet": "Elenco puntato", "events.staffMailLink": "Collegamento", "events.staffMailPlaceholders": "Segnaposto del destinatario", "events.staffMailFirstName": "Nome", "events.staffMailLastName": "Cognome", "events.staffMailFormattedPreview": "Anteprima dell’e-mail formattata", "events.staffMailPlainPreview": "Versione in testo semplice",

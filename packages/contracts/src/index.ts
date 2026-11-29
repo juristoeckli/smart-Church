@@ -210,6 +210,7 @@ export interface WorshipSong {
   authors?: string;
   copyright?: string;
   practiceRequested?: boolean;
+  defaultArrangementId?: string | null;
   defaultKey?: string;
   ccliNumber?: string;
   categories?: string[];

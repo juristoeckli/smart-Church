@@ -685,7 +685,7 @@ const serviceEventProperties = {
   recurrence: { type: "object", additionalProperties: false, required: ["interval", "endDate"], properties: { interval: { type: "string", enum: ["weekly", "biweekly", "monthly"] }, endDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } } },
 };
 
-const songArrangementSchema = { type: "object", additionalProperties: false, required: ["name"], properties: { id: { type: "string", format: "uuid" }, name: { type: "string", minLength: 1, maxLength: 160 }, key: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, durationSeconds: worshipDurationSchema, source: { type: "string", maxLength: 160 }, chartUrl: { type: "string", maxLength: 2048 }, audioUrl: { type: "string", maxLength: 2048 }, active: { type: "boolean" } } };
+const songArrangementSchema = { type: "object", additionalProperties: false, required: ["name"], properties: { id: { type: "string", format: "uuid" }, name: { type: "string", minLength: 1, maxLength: 160 }, key: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, durationSeconds: worshipDurationSchema, source: { type: "string", maxLength: 160 }, chartUrl: { type: "string", maxLength: 2048 }, audioUrl: { type: "string", maxLength: 2048 }, isDefault: { type: "boolean" }, active: { type: "boolean" } } };
 const worshipSongBodySchema = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string", minLength: 1, maxLength: 200 }, authors: { type: "string", maxLength: 500 }, copyright: { type: "string", maxLength: 500 }, practiceRequested: { type: "boolean" }, defaultKey: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, ccliNumber: worshipCcliSchema, categories: worshipLabelsSchema, tags: worshipLabelsSchema, notes: { type: "string", maxLength: 2000 }, active: { type: "boolean" }, arrangements: { type: "array", maxItems: 40, items: songArrangementSchema } } };
 const servicePlanTemplateBodySchema = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 160 }, description: { type: "string", maxLength: 1000 }, calendarId: { type: ["string", "null"], format: "uuid" }, sermonSeries: { type: "string", maxLength: 160 }, eventDefaults: serviceEventTemplateDefaultsSchema, active: { type: "boolean" }, positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } }, items: { type: "array", maxItems: 100, items: serviceEventProperties.timePlan.items } } };
 const serviceEventBodySchema = {
@@ -695,7 +695,7 @@ const serviceEventBodySchema = {
   properties: serviceEventProperties,
 };
 
-type WorshipSongInput = { title: string; authors?: string; copyright?: string; practiceRequested?: boolean; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; durationSeconds?: number | null; source?: string; chartUrl?: string; audioUrl?: string }> };
+type WorshipSongInput = { title: string; authors?: string; copyright?: string; practiceRequested?: boolean; defaultKey?: string; bpm?: number | null; timeSignature?: string | null; ccliNumber?: string | null; categories?: string[]; tags?: string[]; notes?: string; arrangements?: Array<{ id?: string; name: string; key?: string; bpm?: number | null; timeSignature?: string | null; durationSeconds?: number | null; source?: string; chartUrl?: string; audioUrl?: string; isDefault?: boolean }> };
 type ServicePlanTemplateInput = { name: string; description?: string; calendarId?: string | null; sermonSeries?: string; eventDefaults?: ServicePlanTemplate["eventDefaults"]; positions?: ServicePlanTemplate["positions"]; items?: NonNullable<CreateServiceEvent["timePlan"]> };
 
 function validHttpsLink(value: string | undefined) {
@@ -715,8 +715,9 @@ function validateWorshipSongInput(input: WorshipSongInput) {
     return "Enter an arrangement source without control characters.";
   }
   if ((input.arrangements ?? []).some((arrangement) => !arrangement.name.trim())) return "Enter a name for each arrangement.";
-  const arrangementIds = (input.arrangements ?? []).flatMap((arrangement) => arrangement.id ? [arrangement.id] : []);
+  const arrangementIds = (input.arrangements ?? []).flatMap((arrangement) => arrangement.id ? [arrangement.id.toLowerCase()] : []);
   if (new Set(arrangementIds).size !== arrangementIds.length) return "Each arrangement can only appear once.";
+  if ((input.arrangements ?? []).filter((arrangement) => arrangement.isDefault).length > 1) return "Choose just one default arrangement.";
   if (!(input.arrangements ?? []).every((arrangement) => validHttpsLink(arrangement.chartUrl) && validHttpsLink(arrangement.audioUrl))) {
     return "Chart and audio links must use HTTPS.";
   }
@@ -977,8 +978,10 @@ async function syncEventPositionResponses(
 }
 
 async function listWorshipSongs(departmentId: string, includeArchived = false): Promise<WorshipSong[]> {
-  const result = await pool!.query<{ id: string; title: string; authors: string; copyright: string; practice_requested: boolean; default_key: string; bpm: number | null; time_signature: string | null; ccli_number: string | null; categories: string[]; tags: string[]; notes: string; active: boolean; arrangements: WorshipSong["arrangements"] }>(
+  const result = await pool!.query<{ id: string; title: string; authors: string; copyright: string; practice_requested: boolean; default_arrangement_id: string | null; default_key: string; bpm: number | null; time_signature: string | null; ccli_number: string | null; categories: string[]; tags: string[]; notes: string; active: boolean; arrangements: WorshipSong["arrangements"] }>(
     `SELECT song.id,song.title,song.authors,song.copyright,song.practice_requested,song.default_key,song.bpm,song.time_signature,song.ccli_number,song.categories,song.tags,song.notes,song.active,
+            (array_agg(arrangement.id ORDER BY (arrangement.id=song.default_arrangement_id) DESC NULLS LAST,
+              date_trunc('milliseconds',arrangement.created_at AT TIME ZONE 'UTC'),arrangement.id) FILTER (WHERE arrangement.active))[1] AS default_arrangement_id,
             COALESCE(json_agg(json_build_object('id',arrangement.id,'name',arrangement.name,'key',arrangement.musical_key,'chartUrl',arrangement.chart_url,'audioUrl',arrangement.audio_url,'bpm',arrangement.bpm,'timeSignature',arrangement.time_signature,'durationSeconds',arrangement.duration_seconds,'source',arrangement.source,'active',arrangement.active) ORDER BY lower(arrangement.name),arrangement.id) FILTER (WHERE arrangement.id IS NOT NULL),'[]'::json) AS arrangements
        FROM worship_songs song
        LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id
@@ -987,7 +990,7 @@ async function listWorshipSongs(departmentId: string, includeArchived = false): 
       ORDER BY lower(song.title),song.id`,
     [departmentId, includeArchived],
   );
-  return result.rows.map((row) => ({ id: row.id, title: row.title, ...(row.authors ? { authors: row.authors } : {}), ...(row.copyright ? { copyright: row.copyright } : {}), practiceRequested: row.practice_requested, ...(row.default_key ? { defaultKey: row.default_key } : {}), ...(row.bpm !== null ? { bpm: row.bpm } : {}), ...(row.time_signature ? { timeSignature: row.time_signature } : {}), ...(row.ccli_number ? { ccliNumber: row.ccli_number } : {}), categories: row.categories, tags: row.tags, ...(row.notes ? { notes: row.notes } : {}), arrangements: row.arrangements.filter((arrangement) => includeArchived || arrangement.active), active: row.active }));
+  return result.rows.map((row) => ({ id: row.id, title: row.title, ...(row.authors ? { authors: row.authors } : {}), ...(row.copyright ? { copyright: row.copyright } : {}), practiceRequested: row.practice_requested, defaultArrangementId: row.default_arrangement_id, ...(row.default_key ? { defaultKey: row.default_key } : {}), ...(row.bpm !== null ? { bpm: row.bpm } : {}), ...(row.time_signature ? { timeSignature: row.time_signature } : {}), ...(row.ccli_number ? { ccliNumber: row.ccli_number } : {}), categories: row.categories, tags: row.tags, ...(row.notes ? { notes: row.notes } : {}), arrangements: row.arrangements.filter((arrangement) => includeArchived || arrangement.active), active: row.active }));
 }
 
 async function persistWorshipSong(departmentId: string, id: string, input: WorshipSongInput) {
@@ -995,7 +998,6 @@ async function persistWorshipSong(departmentId: string, id: string, input: Worsh
     title: input.title.trim(), authors: input.authors?.trim() ?? "", defaultKey: input.defaultKey?.trim() ?? "", notes: input.notes?.trim() ?? "",
     categories: normalizedWorshipLabels(input.categories ?? []), tags: normalizedWorshipLabels(input.tags ?? []),
     copyright: input.copyright?.trim(),
-    arrangements: input.arrangements ?? [],
   };
   const client = await pool!.connect();
   try {
@@ -1004,34 +1006,42 @@ async function persistWorshipSong(departmentId: string, id: string, input: Worsh
       throw new Error("This location is read-only.");
     }
     if (id) {
-      const updated = await client.query("UPDATE worship_songs SET title=$3,authors=$4,default_key=$5,notes=$6,bpm=CASE WHEN $7 THEN $8 ELSE bpm END,time_signature=CASE WHEN $9 THEN $10 ELSE time_signature END,ccli_number=CASE WHEN $11 THEN $12 ELSE ccli_number END,categories=COALESCE($13,categories),tags=COALESCE($14,tags),copyright=COALESCE($15,copyright),copyright_edited=copyright_edited OR $15::TEXT IS NOT NULL,practice_requested=COALESCE($16,practice_requested),updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id",
+      const updated = await client.query<{ id: string; active: boolean }>("UPDATE worship_songs SET title=$3,authors=$4,default_key=$5,notes=$6,bpm=CASE WHEN $7 THEN $8 ELSE bpm END,time_signature=CASE WHEN $9 THEN $10 ELSE time_signature END,ccli_number=CASE WHEN $11 THEN $12 ELSE ccli_number END,categories=COALESCE($13,categories),tags=COALESCE($14,tags),copyright=COALESCE($15,copyright),copyright_edited=copyright_edited OR $15::TEXT IS NOT NULL,practice_requested=COALESCE($16,practice_requested),updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING id,active",
         [id, departmentId, clean.title, clean.authors, clean.defaultKey, clean.notes, input.bpm !== undefined, input.bpm ?? null,
           input.timeSignature !== undefined, input.timeSignature ?? null, input.ccliNumber !== undefined, input.ccliNumber ?? null,
           input.categories === undefined ? null : clean.categories, input.tags === undefined ? null : clean.tags, clean.copyright ?? null, input.practiceRequested ?? null]);
       if (!updated.rowCount) { await client.query("ROLLBACK"); return false; }
+      if (!updated.rows[0].active && input.arrangements?.some(arrangement => arrangement.isDefault)) throw new Error("Restore this song before choosing a default arrangement.");
     } else {
       const created = await client.query<{ id: string }>("INSERT INTO worship_songs (id,department_id,title,authors,default_key,notes,bpm,time_signature,ccli_number,categories,tags,copyright,copyright_edited,practice_requested) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
         [randomUUID(), departmentId, clean.title, clean.authors, clean.defaultKey, clean.notes, input.bpm ?? null, input.timeSignature ?? null, input.ccliNumber ?? null, clean.categories, clean.tags, clean.copyright ?? "", clean.copyright !== undefined, input.practiceRequested ?? false]);
       id = created.rows[0].id;
     }
-    const retainedIds: string[] = [];
-    for (const arrangement of clean.arrangements) {
-      const name = arrangement.name.trim();
-      if (arrangement.id) {
-        const updated = await client.query("UPDATE worship_song_arrangements SET name=$3,musical_key=$4,chart_url=$5,audio_url=$6,bpm=CASE WHEN $7 THEN $8 ELSE bpm END,time_signature=CASE WHEN $9 THEN $10 ELSE time_signature END,source=COALESCE($11,source),duration_seconds=CASE WHEN $12 THEN $13 ELSE duration_seconds END,active=true,updated_at=now() WHERE id=$1 AND song_id=$2 RETURNING id",
-          [arrangement.id, id, name, arrangement.key?.trim() ?? "", arrangement.chartUrl?.trim() ?? "", arrangement.audioUrl?.trim() ?? "",
-            arrangement.bpm !== undefined, arrangement.bpm ?? null, arrangement.timeSignature !== undefined, arrangement.timeSignature ?? null, arrangement.source?.trim() ?? null,
-            arrangement.durationSeconds !== undefined, arrangement.durationSeconds ?? null]);
-        if (!updated.rowCount) throw new Error("An arrangement does not belong to this song.");
-        retainedIds.push(arrangement.id);
-      } else {
-        const created = await client.query<{ id: string }>("INSERT INTO worship_song_arrangements (id,song_id,name,musical_key,chart_url,audio_url,bpm,time_signature,source,duration_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
-          [randomUUID(), id, name, arrangement.key?.trim() ?? "", arrangement.chartUrl?.trim() ?? "", arrangement.audioUrl?.trim() ?? "",
-            arrangement.bpm ?? null, arrangement.timeSignature ?? null, arrangement.source?.trim() ?? "", arrangement.durationSeconds ?? null]);
-        retainedIds.push(created.rows[0].id);
+    if (input.arrangements) {
+      const retainedIds: string[] = [];
+      let explicitDefault: string | undefined;
+      for (const arrangement of input.arrangements) {
+        const name = arrangement.name.trim();
+        let arrangementId: string;
+        if (arrangement.id) {
+          const updated = await client.query<{ id: string }>("UPDATE worship_song_arrangements SET name=$3,musical_key=$4,chart_url=$5,audio_url=$6,bpm=CASE WHEN $7 THEN $8 ELSE bpm END,time_signature=CASE WHEN $9 THEN $10 ELSE time_signature END,source=COALESCE($11,source),duration_seconds=CASE WHEN $12 THEN $13 ELSE duration_seconds END,active=true,updated_at=now() WHERE id=$1 AND song_id=$2 RETURNING id",
+            [arrangement.id, id, name, arrangement.key?.trim() ?? "", arrangement.chartUrl?.trim() ?? "", arrangement.audioUrl?.trim() ?? "",
+              arrangement.bpm !== undefined, arrangement.bpm ?? null, arrangement.timeSignature !== undefined, arrangement.timeSignature ?? null, arrangement.source?.trim() ?? null,
+              arrangement.durationSeconds !== undefined, arrangement.durationSeconds ?? null]);
+          if (!updated.rowCount) throw new Error("An arrangement does not belong to this song.");
+          arrangementId = updated.rows[0].id;
+        } else {
+          const created = await client.query<{ id: string }>("INSERT INTO worship_song_arrangements (id,song_id,name,musical_key,chart_url,audio_url,bpm,time_signature,source,duration_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
+            [randomUUID(), id, name, arrangement.key?.trim() ?? "", arrangement.chartUrl?.trim() ?? "", arrangement.audioUrl?.trim() ?? "",
+              arrangement.bpm ?? null, arrangement.timeSignature ?? null, arrangement.source?.trim() ?? "", arrangement.durationSeconds ?? null]);
+          arrangementId = created.rows[0].id;
+        }
+        retainedIds.push(arrangementId);
+        if (arrangement.isDefault) explicitDefault = arrangementId;
       }
+      await client.query("UPDATE worship_song_arrangements SET active=false,updated_at=now() WHERE song_id=$1 AND NOT (id=ANY($2::uuid[])) AND active=true", [id, retainedIds]);
+      if (explicitDefault) await selectWorshipArrangementDefault(client, id, explicitDefault);
     }
-    await client.query("UPDATE worship_song_arrangements SET active=false,updated_at=now() WHERE song_id=$1 AND NOT (id=ANY($2::uuid[])) AND active=true", [id, retainedIds]);
     await client.query("COMMIT");
     return id;
   } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -1122,6 +1132,7 @@ app.post<{ Body: WorshipSongInput }>("/api/worship/songs", { schema: { body: wor
   const invalid = validateWorshipSongInput(request.body);
   if (invalid) return reply.code(400).send({ error: invalid });
   try {
+    if (request.body.arrangements?.some(arrangement => arrangement.isDefault) && !validModuleMutation(request, reply)) return reply;
     const id = await persistWorshipSong(selectedDepartmentId, "", request.body);
     const song = (await listWorshipSongs(selectedDepartmentId, true)).find((item) => item.id === id);
     return reply.code(201).send(song!);
@@ -1135,6 +1146,7 @@ app.put<{ Params: { id: string }; Body: WorshipSongInput }>("/api/worship/songs/
   const invalid = validateWorshipSongInput(request.body);
   if (invalid) return reply.code(400).send({ error: invalid });
   try {
+    if (request.body.arrangements?.some(arrangement => arrangement.isDefault) && !validModuleMutation(request, reply)) return reply;
     const savedId = await persistWorshipSong(selectedDepartmentId, request.params.id, request.body);
     if (!savedId) return reply.code(404).send({ error: "Song not found." });
     return (await listWorshipSongs(selectedDepartmentId, true)).find((item) => item.id === savedId)!;
@@ -1202,6 +1214,48 @@ async function setWorshipSongMark(request: FastifyRequest<{ Params: { songId: st
     client.release();
   }
 }
+
+async function selectWorshipArrangementDefault(client: PoolClient, songId: string, arrangementId: string) {
+  await client.query("UPDATE worship_songs SET default_arrangement_id=$2,updated_at=now() WHERE id=$1 AND default_arrangement_id IS DISTINCT FROM $2::uuid",
+    [songId, arrangementId]);
+}
+
+app.patch<{ Params: { songId: string; arrangementId: string } }>("/api/worship/songs/:songId/arrangements/:arrangementId/default", {
+  schema: { params: { type: "object", required: ["songId", "arrangementId"], properties: {
+    songId: { type: "string", format: "uuid" }, arrangementId: { type: "string", format: "uuid" },
+  } } },
+}, async (request, reply) => {
+  if (!databaseReady || !pool) return reply.code(503).send({ error: "The worship library is unavailable." });
+  if (!validModuleMutation(request, reply)) return reply;
+  const departmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
+  if (!departmentId) return reply;
+  const { songId, arrangementId } = request.params;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (!await lockDepartmentForWrite(client, departmentId)) {
+      await client.query("ROLLBACK");
+      return reply.code(423).send({ error: "This location is read-only while it is a redundancy standby or fenced site." });
+    }
+    const song = await client.query("SELECT 1 FROM worship_songs WHERE department_id=$1 AND id=$2 AND active FOR UPDATE",
+      [departmentId, songId]);
+    const arrangement = song.rowCount && await client.query(
+      "SELECT 1 FROM worship_song_arrangements WHERE song_id=$1 AND id=$2 AND active FOR SHARE", [songId, arrangementId],
+    );
+    if (!arrangement || !arrangement.rowCount) {
+      await client.query("ROLLBACK");
+      return reply.code(404).send({ error: "An active arrangement for this song was not found." });
+    }
+    await selectWorshipArrangementDefault(client, songId, arrangementId);
+    await client.query("COMMIT");
+    return reply.code(204).send();
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+});
 
 const worshipSongIdSchema = { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } } as const;
 
