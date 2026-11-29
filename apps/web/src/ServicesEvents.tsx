@@ -61,6 +61,7 @@ import { subscribeRealtime } from "./realtime";
 import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
 import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
+import { DutyRequestReminderSettings } from "./DutyRequestReminderSettings";
 
 import { templateFromEventDraft, templateFromServiceAgenda } from "./service-plan-template";
 import { SaveEventDraftTemplate } from "./SaveEventDraftTemplate";
@@ -700,7 +701,7 @@ function MyDutyRequests({ event, onRespond }: { event: ServiceEvent; onRespond: 
   </section>;
 }
 
-export function ServicesEvents({ departmentId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, worshipFileAccess, canViewChurchToolsAttachments = false, canEmailStaff, canInviteEventChat, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenAbsenceConflicts?: () => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; openAttachments?: boolean; openDuties?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
+export function ServicesEvents({ departmentId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canEmailStaff, canInviteEventChat, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenAbsenceConflicts?: () => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; openAttachments?: boolean; openDuties?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
   const [events, setEvents] = useState<ServiceEvent[]>([]);
   const [positionSwaps, setPositionSwaps] = useState<EventPositionSwap[]>([]);
   const [volunteerQualifications, setVolunteerQualifications] = useState<VolunteerQualification[]>([]);
@@ -1649,6 +1650,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         t={translateEventText} />
       {canManage && <OpenDutyDigestSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         groups={groupDirectory} t={translateEventText} />}
+      {canConfigureDutyReminders && <DutyRequestReminderSettings key={departmentId} departmentId={departmentId}
+        csrfToken={csrfToken} t={translateEventText} />}
 
       <section className="stat-grid event-stat-grid" aria-label={translate("events.summaryLabel")}>
         <article className="stat-card"><div className="stat-icon stat-icon-green"><CalendarDays size={19} /></div><div className="stat-content"><span>{translate("events.upcoming")}</span><strong>{upcomingEvents.length}</strong><small>{translate("events.fromToday")}</small></div></article>

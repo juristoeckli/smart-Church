@@ -28,8 +28,9 @@ export const dutyNoticeTextSql = `left('Please respond: ' || e.title,120) AS tit
     left(string_agg(DISTINCT ${descriptionLine}, E'\\n' ORDER BY ${descriptionLine})
       FILTER (WHERE duty_role.description<>''),800)) AS body`;
 
-export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: string, recipientSql: string) {
+export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: string, recipientSql: string, nativePendingOnly = false) {
   return `SELECT ${dutyNoticeTextSql},e.source_system IS NULL AS action_available
+    ${nativePendingOnly ? ",max(response.updated_at) AS assigned_at" : ""}
     FROM service_events e JOIN departments d ON d.id=e.department_id
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array' THEN e.positions ELSE '[]'::jsonb END)
       WITH ORDINALITY p(position,ordinal)
@@ -41,6 +42,10 @@ export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: str
     WHERE e.department_id=${departmentSql} AND e.id=${eventSql} AND member.user_id=${recipientSql}
       AND e.cancelled_at IS NULL AND ((e.event_date+e.start_time) AT TIME ZONE d.time_zone)>now()
       AND NULLIF(trim(p.position->>'name'),'') IS NOT NULL
+      ${nativePendingOnly ? `AND p.position->'churchToolsManaged' IS DISTINCT FROM 'true'::jsonb
+        AND p.position->>'churchToolsAgendaGroup' IS NULL
+        AND NULLIF(p.position->>'sourceAssigneeName','') IS NULL AND NULLIF(p.position->>'sourcePastorName','') IS NULL
+        AND NULLIF(p.position->>'sourceResponseStatus','') IS NULL` : ""}
     GROUP BY e.id,e.title,e.event_date,e.start_time,e.room`;
 }
 
