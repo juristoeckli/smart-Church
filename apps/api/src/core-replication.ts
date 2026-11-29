@@ -1,6 +1,7 @@
 import { validWorshipArrangementDuration, validWorshipArrangementMetadata, validWorshipSongMetadata } from "./worship-catalog-metadata.js";
 import { validWorshipCommentSnapshot } from "./worship-song-comments.js";
 import { validStaffingCategorySnapshot } from "./event-staffing-categories.js";
+import { validAgendaGroupColumns } from "./service-agenda-group-notes.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { registerPlatformReplicationAdapter, type ReplicationExportContext, type ReplicationRestoreContext } from "./modules/module-sdk.js";
@@ -35,7 +36,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 63 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 64 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -145,9 +146,12 @@ function normalizeSnapshot(input: unknown): CoreSnapshot | null {
   if (snapshot.version >= 44 && snapshot.tables.service_events.some(row => !Array.isArray(row.churchtools_responsible_contact_ids))) return null;
   if (snapshot.version >= 45 && snapshot.tables.service_events.some(row => !Array.isArray(row.additional_responsible_contact_ids))) return null;
   if (snapshot.version >= 46 && snapshot.tables.service_events.some(row => typeof row.delegate_staffing !== "boolean")) return null;
+  if (snapshot.tables.service_events.some(row => !row || (snapshot.version >= 64
+    ? !validAgendaGroupColumns(row.agenda_group_columns)
+    : row.agenda_group_columns != null))) return null;
   const activeContactIds = activeSnapshotContacts(tables.contacts, snapshot.sourceDepartmentId);
   const noActiveContacts: ReadonlySet<string> = new Set();
-  tables.service_events = (tables.service_events ?? []).map((row) => ({ ...row, ...normalizeEventResponsibleContacts(row, row.department_id === snapshot.sourceDepartmentId ? activeContactIds : noActiveContacts, snapshot.version), agenda_locked: snapshot.version >= 43 ? row.agenda_locked : false, delegate_staffing: snapshot.version >= 46 ? row.delegate_staffing : false, responsible_contact_id: row.responsible_contact_id ?? null, recorded_facts: row.recorded_facts ?? null, registration_form_revision: row.registration_form_revision ?? null, registration_questions: row.registration_questions ?? [], live_run_sheet: row.live_run_sheet ?? null, shared_agenda_source_id: row.shared_agenda_source_id ?? null, shared_agenda_hidden_item_ids: row.shared_agenda_hidden_item_ids ?? [] }));
+  tables.service_events = (tables.service_events ?? []).map((row) => ({ ...row, ...normalizeEventResponsibleContacts(row, row.department_id === snapshot.sourceDepartmentId ? activeContactIds : noActiveContacts, snapshot.version), agenda_locked: snapshot.version >= 43 ? row.agenda_locked : false, delegate_staffing: snapshot.version >= 46 ? row.delegate_staffing : false, responsible_contact_id: row.responsible_contact_id ?? null, recorded_facts: row.recorded_facts ?? null, registration_form_revision: row.registration_form_revision ?? null, registration_questions: row.registration_questions ?? [], live_run_sheet: row.live_run_sheet ?? null, shared_agenda_source_id: row.shared_agenda_source_id ?? null, shared_agenda_hidden_item_ids: row.shared_agenda_hidden_item_ids ?? [], agenda_group_columns: row.agenda_group_columns ?? null }));
   const eventsById = new Map(tables.service_events.map((row) => [row.id, row]));
   function legacyItemId(sourceId: unknown, index: number) {
     const hex = createHash("sha256").update("shared-agenda-item:" + String(sourceId) + ":" + index).digest("hex");
@@ -388,7 +392,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 63, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 64, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -470,7 +474,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "54",
+    schemaVersion: "55",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -605,6 +609,9 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 63 && (await client.query(
         "SELECT 1 FROM service_staffing_categories WHERE department_id=$1 LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's staffing category settings.");
+      if (snapshot.version < 64 && (await client.query(
+        "SELECT 1 FROM service_events WHERE department_id=$1 AND agenda_group_columns IS NOT NULL LIMIT 1", [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's run-sheet column settings.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))
