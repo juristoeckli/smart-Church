@@ -12,6 +12,18 @@ An assigned volunteer can ask another volunteer assigned to the same upcoming ev
 
 An event manager can choose one location People record and assign that volunteer to multiple currently unfilled roles on a single event. The API checks event-management permission, locks the event, verifies each submitted role index and name still matches an unfilled role, checks that the volunteer belongs to the same location, and writes the position list and pending response rows in one transaction. If a role was filled or renamed after the page loaded, the entire request is rejected and the manager can refresh. Imported ChurchTools and Elvanto events remain read-only. Qualification matching for event positions is described in the next section.
 
+In the event list and roster matrix, managers can mark several events and assign one volunteer to a catalog role across them. The preview identifies unavailable events, occupied and repeated slots, and scheduling or qualification conflicts. Choose a slot for repeated roles, whether to skip or replace occupied slots, and whether to request or confirm the assignments. The server rechecks the preview before applying the batch. Replaced assignments preserve request history and cancel pending swaps for the replaced slots.
+
+## Staffing slot counts
+
+Set the number of people needed for each catalog role in an event or its reusable template. Additional slots inherit the first slot’s category, qualifications, and swap setting. Reducing a count removes unassigned slots first. Clear any additional assignments individually before reducing the count further. Run-sheet items stay linked to a role while any slot with that name remains. New recurring gatherings use the same slot counts throughout the series. When Calendar generates an event or a series from a service-plan template, the manager can adjust the role counts for that generation and keep the original template.
+
+## Recorded facts and agenda PDF
+
+Event and service-plan template editors can select which built-in and custom facts will be recorded. New events inherit the template’s selection, including events generated from Calendar. The recorded facts panel keeps previous values available after a selection changes or a fact is archived.
+
+Open a run sheet and choose **Download agenda PDF** to save a paginated copy with timings, song details, and responsibilities you can view. **Print run sheet** opens the browser’s printing controls.
+
 ## Volunteer qualifications
 
 Event managers can define location-scoped qualifications and free-text categories, then maintain which member records hold each qualification. A service-event role or reusable service-plan template role can require one or more active qualifications. Applying a template copies its requirements to the event while preserving matching volunteer assignments; generating service events from a calendar series copies requirements to every generated event. Direct assignment and bulk assignment filter candidates to volunteers who hold every selected requirement; the API independently checks qualifications on create, edit, bulk assignment, duty-swap acceptance, template save, and calendar-series generation. Removing a qualification from a volunteer or deactivating a qualification is blocked while a future service role or active template still requires it, so requirements cannot silently become invalid. Qualification definitions and volunteer mappings are included in core site replication snapshots.

@@ -23,6 +23,9 @@ import "./church-calendar.css";
 import { calendarPrintDocument } from "./calendar-print";
 import { AppointmentTemplates } from "./AppointmentTemplates";
 import { applyAppointmentTemplate } from "./appointment-template-draft";
+import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
+import { applyServiceRoleSlotCounts, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
+import { calendarRoleCounts, calendarSlotKeys } from "./calendar-role-slots";
 
 type Scope = "community" | "group" | "personal";
 type View = "day" | "week" | "month" | "year" | "list";
@@ -50,7 +53,7 @@ type Appointment = {
 };
 type ArchivedAppointment = { appointmentId: string; title: string; startsAt: string; calendarId: string; calendarName: string; calendarScope: Scope; ownerUserId: string | null };
 type ExtraDate = { startsAt: string; endsAt: string };
-type ChoiceSet = { registrationFormTemplates?: Array<{ id: string; name: string }>; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: Array<{ id: string; title: string; event_date: string }>; resourceBookings: Array<{ id: string; purpose: string; starts_at: string }>; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: Array<{ name: string; category?: string; qualificationIds?: string[] }> }>; canSelectPeople?: boolean };
+type ChoiceSet = { registrationFormTemplates?: Array<{ id: string; name: string }>; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: Array<{ id: string; title: string; event_date: string }>; resourceBookings: Array<{ id: string; purpose: string; starts_at: string }>; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: StaffingRoleSlotDefinition[]; canSelectPeople?: boolean };
 type PersonChoice = { id: string; name: string; qualificationIds?: string[] };
 type Draft = { timeZone: string; calendarId: string; title: string; subtitle: string; description: string; startsAt: string; endsAt: string; allDay: boolean; place: string; url: string; internalOnly: boolean; tags: string; repeat: boolean; frequency: Frequency; interval: number; weekdays: number[]; weekday: number; weekOfMonth: number; endsOn: string; count: string; manualDates: string; linkedEventId: string; resourceBookingIds: string[]; signupGroupId: string; responsibleContactId: string };
 const initialDraft = (): Draft => ({ timeZone: "", calendarId: "", title: "", subtitle: "", description: "", startsAt: "", endsAt: "", allDay: false, place: "", url: "", internalOnly: false, tags: "", repeat: false, frequency: "weekly", interval: 1, weekdays: [], weekday: 0, weekOfMonth: 1, endsOn: "", count: "", manualDates: "", linkedEventId: "", resourceBookingIds: [], signupGroupId: "", responsibleContactId: "" });
@@ -154,6 +157,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [view, setView] = useState<View>("month");
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [eventTemplateOverride, setEventTemplateOverride] = useState<string>();
+  const [appointmentRoleSlotCounts, setAppointmentRoleSlotCounts] = useState<StaffingRoleSlotCount[]>([]);
   const [newSignupGroup, setNewSignupGroup] = useState<{ templateGroupId: string; throughDate: string; scheduled: boolean; leadDays: string; autoPublish: boolean; deactivateAfterDays: string }>();
   const [newResourceBookings, setNewResourceBookings] = useState<CalendarDraftResource[]>([]);
   const layoutScope = JSON.stringify([accountId, departmentId]);
@@ -206,7 +210,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [eventKind, setEventKind] = useState<"service" | "meeting" | "community" | "other">("service");
   const [eventStaffSearch, setEventStaffSearch] = useState("");
   const [eventStaffChoices, setEventStaffChoices] = useState<PersonChoice[]>([]);
-  const [eventStaffAssignments, setEventStaffAssignments] = useState<Record<number, string>>({});
+  const [eventStaffAssignments, setEventStaffAssignments] = useState<Record<string, string>>({});
+  const [seriesRoleSlotCounts, setSeriesRoleSlotCounts] = useState<StaffingRoleSlotCount[]>([]);
   const [eventStaffLabels, setEventStaffLabels] = useState<Record<string, string>>({});
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imageMetadata, setImageMetadata] = useState(emptyAppointmentImageMetadata);
@@ -346,24 +351,46 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       || (templateCalendar.scope === "group" && (department.permissions ?? []).includes("groups_manage"))));
   const seriesTemplates = serviceTemplatesForCalendar(choices.servicePlanTemplates, editing?.calendarId);
   const selectedServiceTemplate = seriesTemplates.find(template => template.id === eventTemplateId);
+  const staffingRoles = (choices.staffingRoles ?? []).map(role => ({ ...role, category: role.category ?? undefined }));
+  const seriesPositions = selectedServiceTemplate
+    ? applyServiceRoleSlotCounts(selectedServiceTemplate.positions, staffingRoles, seriesRoleSlotCounts) : null;
+  const seriesKeys = calendarSlotKeys(seriesPositions ?? []);
+  const seriesPositionsWithStaff = (seriesPositions ?? []).map((position, index) =>
+    ({ ...position, contactId: eventStaffAssignments[seriesKeys[index]] }));
   const eventStaffOptions = [...eventStaffChoices];
   for (const contactId of Object.values(eventStaffAssignments)) {
     if (contactId && !eventStaffOptions.some((person) => person.id === contactId)) eventStaffOptions.push({ id: contactId, name: eventStaffLabels[contactId] ?? "Selected person" });
   }
   function selectEventTemplate(templateId: string) {
     setEventTemplateId(templateId);
+    setSeriesRoleSlotCounts([]);
     setEventStaffAssignments({});
     setEventStaffLabels({});
   }
   function assignEventStaff(positionIndex: number, contactId: string) {
+    const key = seriesKeys[positionIndex];
+    if (key === undefined) return;
     setEventStaffAssignments((current) => {
       const next = { ...current };
-      if (contactId) next[positionIndex] = contactId;
-      else delete next[positionIndex];
+      if (contactId) next[key] = contactId;
+      else delete next[key];
       return next;
     });
     const contact = eventStaffChoices.find((person) => person.id === contactId);
     if (contact) setEventStaffLabels((current) => ({ ...current, [contact.id]: contact.name }));
+  }
+  function changeSeriesRoleCount(role: StaffingRoleSlotDefinition, count: number) {
+    if (!selectedServiceTemplate) return;
+    const next = calendarRoleCounts(selectedServiceTemplate.positions, seriesRoleSlotCounts, role.id, count);
+    const slots = applyServiceRoleSlotCounts(selectedServiceTemplate.positions, staffingRoles, next);
+    if (!slots) return;
+    const retained = new Set(calendarSlotKeys(slots));
+    if (Object.keys(eventStaffAssignments).some(key => !retained.has(key))) {
+      setError("Clear the volunteer assignment from the slot being removed.");
+      return;
+    }
+    setError("");
+    setSeriesRoleSlotCounts(next);
   }
   function move(amount: number) {
     setAnchor((current) => {
@@ -388,6 +415,13 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const createEventTemplateId = canCreateEventWithAppointment &&
     draftTemplates.some(template => template.id === requestedEventTemplateId)
     ? requestedEventTemplateId ?? "" : "";
+  const appointmentEventTemplate = draftTemplates.find(template => template.id === createEventTemplateId);
+  const appointmentPositions = appointmentEventTemplate
+    ? applyServiceRoleSlotCounts(appointmentEventTemplate.positions, staffingRoles, appointmentRoleSlotCounts) : null;
+  function selectAppointmentEventTemplate(templateId?: string) {
+    setEventTemplateOverride(templateId);
+    setAppointmentRoleSlotCounts([]);
+  }
 
   const canCreateSignupGroup = !editing && canManageGroups && department.enabledModules?.includes("community")
     && draftCalendar && draftCalendar.scope !== "personal" && draftCalendar.canManage && !draft.internalOnly && !draft.signupGroupId;
@@ -401,7 +435,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const start = date ? new Date(date) : new Date(anchor);
     if (view === "month" || view === "year" || view === "list") start.setHours(18,0,0,0);
     const end = new Date(start); end.setMinutes(end.getMinutes()+60);
-    setEditing(null); setConfirmRemoval(false); setEventTemplateOverride(undefined); setNewSignupGroup(undefined); setNewResourceBookings([]); setNotifyCreator(false); setExtraDates([]); setImageFile(null); setScope("series");
+    setEditing(null); setConfirmRemoval(false); selectAppointmentEventTemplate(); setNewSignupGroup(undefined); setNewResourceBookings([]); setNotifyCreator(false); setExtraDates([]); setImageFile(null); setScope("series");
     setPersonSearch(""); setPersonChoices([]);
     setDraft({ ...initialDraft(), ...monthlyWeekdayParts(start), timeZone: viewerZone === locationTimeZone ? "" : viewerZone, calendarId: writableCalendars.find((item) => item.scope === "personal" && item.isOwner)?.id ?? writableCalendars.find((item) => item.scope === "community")?.id ?? writableCalendars[0].id, startsAt: dateTimeInput(start), endsAt: dateTimeInput(end) });
     setShowForm(true);
@@ -475,6 +509,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
 
   async function saveAppointment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (busy) return;
+    if (createEventTemplateId && !appointmentPositions) {
+      setError("The staffing roles changed. Select the service-plan template again and review the staffing counts.");
+      return;
+    }
     setBusy(true); setError(""); setNotice("");
     const manualDates = draft.manualDates.split(",").map((date) => date.trim()).filter(Boolean);
     const recurrence: Recurrence | null = draft.repeat ? { frequency: draft.frequency, interval: draft.interval, weekdays: draft.frequency === "weekly" ? draft.weekdays : [], ...(draft.frequency === "monthly_weekday" ? { weekday: draft.weekday, weekOfMonth: draft.weekOfMonth } : {}), ...(draft.endsOn ? { endsOn: draft.endsOn } : {}), ...(draft.count ? { count: Number(draft.count) } : {}), ...(draft.frequency === "manual" ? { dates: manualDates } : {}) } : null;
@@ -482,7 +520,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       linkedEventId: draft.linkedEventId || null,
       ...(canBookWithDraft && newResourceBookings.length ? { newResourceBookings } : {}),
       ...(createEventTemplateId
-        ? { createEventTemplateId } : {}),
+        ? { createEventTemplateId, ...(appointmentRoleSlotCounts.length ? { roleSlotCounts: appointmentRoleSlotCounts } : {}) } : {}),
       ...(!editing || scope === "future" || scope === "series" && draft.resourceBookingIds !== editing.resourceBookingIds ? { resourceBookingIds: draft.resourceBookingIds } : {}),
       ...(!editing?.recurrence || scope !== "series" || draft.signupGroupId !== (editing.signupGroupId ?? "")
         ? { signupGroupId: draft.signupGroupId || null } : {}),
@@ -537,29 +575,37 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   }
 
   async function generateServiceEvents() {
-    if (!editing?.recurrence || !eventGenerationThrough || !eventTemplateId || busy) return;
+    if (!editing?.recurrence || !eventGenerationThrough || !eventTemplateId || !seriesPositions || busy) return;
+    if (Object.keys(eventStaffAssignments).some(key => !seriesKeys.includes(key))) {
+      setError("The template roles changed. Select the template again and review the assignments.");
+      return;
+    }
     const registrationCapacity = eventRegistrationCapacity ? Number(eventRegistrationCapacity) : undefined;
     if (eventRegistrationEnabled && registrationCapacity !== undefined && (!Number.isInteger(registrationCapacity) || registrationCapacity < 1 || registrationCapacity > 100000)) {
       setError("Enter a registration capacity of 1 to 100,000, or leave it blank.");
       return;
     }
     setBusy(true); setError(""); setNotice("");
-    const staffAssignments = Object.entries(eventStaffAssignments).flatMap(([positionIndex, contactId]) => {
-      const index = Number(positionIndex);
-      const positionName = selectedServiceTemplate?.positions[index]?.name;
-      return contactId && positionName ? [{ positionIndex: index, positionName, contactId }] : [];
+    const staffAssignments = seriesPositions.flatMap((position, index) => {
+      const contactId = eventStaffAssignments[seriesKeys[index]];
+      return contactId ? [{ positionIndex: index, positionName: position.name, contactId,
+        expectedStaffingRoleId: position.staffingRoleId ?? null }] : [];
     });
-    const body = { throughDate: eventGenerationThrough, templateId: eventTemplateId, kind: eventKind, ...(eventRegistrationEnabled ? { registrationEnabled: true, registrationCapacity } : {}), ...(choices.canSelectPeople && staffAssignments.length ? { staffAssignments } : {}) };
+    const body = { throughDate: eventGenerationThrough, templateId: eventTemplateId, kind: eventKind,
+      ...(seriesRoleSlotCounts.length ? { roleSlotCounts: seriesRoleSlotCounts } : {}),
+      ...(eventRegistrationEnabled ? { registrationEnabled: true, registrationCapacity } : {}),
+      ...(choices.canSelectPeople && staffAssignments.length ? { staffAssignments } : {}) };
     try {
-      const preview = await api<{ planned: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, preview: true }) });
+      const preview = await api<{ planned: number; staffingSlotCount?: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...body, preview: true }) });
       if (preview.planned === 0) {
         setNotice(`Preview: no new events. ${preview.alreadyLinked} occurrences are already linked; ${preview.skippedCancelled} are cancelled.`);
         return;
       }
       const templateName = selectedServiceTemplate ? serviceTemplateLabel(selectedServiceTemplate) : "the selected template";
-      const assignmentSummary = staffAssignments.length ? ` ${staffAssignments.length} role assignments will be copied to each event.` : " Events will have no assigned volunteers.";
+      const staffingSummary = ` Each event will have ${preview.staffingSlotCount ?? seriesPositions.length} staffing slots.`;
+      const assignmentSummary = staffAssignments.length ? ` ${staffAssignments.length} role assignments will be copied to each event.` : "";
       const registrationSummary = eventRegistrationEnabled ? (registrationCapacity ? ` Each event will have public registration with ${registrationCapacity} places and a waitlist.` : " Each event will have public registration without a capacity limit.") : "";
-      if (!window.confirm(`Preview: create ${preview.planned} ${eventKind} events using “${templateName}” through ${eventGenerationThrough}?${assignmentSummary}${registrationSummary} ${preview.alreadyLinked} already-linked and ${preview.skippedCancelled} cancelled occurrences will be skipped.`)) return;
+      if (!window.confirm(`Preview: create ${preview.planned} ${eventKind} events using “${templateName}” through ${eventGenerationThrough}?${staffingSummary}${assignmentSummary}${registrationSummary} ${preview.alreadyLinked} already-linked and ${preview.skippedCancelled} cancelled occurrences will be skipped.`)) return;
       const result = await api<{ created: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/service-events`, { method: "POST", headers: mutationHeaders, body: JSON.stringify(body) });
       setNotice(`${result.created} service events created; ${result.alreadyLinked} already-linked occurrences and ${result.skippedCancelled} cancelled occurrences skipped.`);
       await load();
@@ -1001,7 +1047,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   <AppointmentTemplates key={`${departmentId}:${templateCalendar.id}:${editing?.appointmentId ?? "new"}:${editing?.occurrenceStartAt ?? ""}`}
     departmentId={departmentId} calendarId={templateCalendar.id} csrfToken={csrfToken} draft={editing ?? draft}
     apply={editing ? undefined : (template) => setDraft((current) => applyAppointmentTemplate(current, template))} />}
-<label className="wide">Title<input required maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>Calendar<select required value={draft.calendarId} onChange={(event) => { setEventTemplateOverride(undefined); setNewResourceBookings([]); setNewSignupGroup(undefined); setDraft({ ...draft, calendarId: event.target.value }); }}>{(editing ? writableCalendars.filter((calendar) => calendar.canManage) : writableCalendars).map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}</select></label><label>Subtitle<input maxLength={240} value={draft.subtitle} onChange={(event) => setDraft({ ...draft, subtitle: event.target.value })} /></label>{!contributorDraft && choices.canSelectPeople && <div className="church-calendar-person-picker"><label>On behalf of · search People<input type="search" minLength={2} maxLength={80} value={personSearch} onChange={(event) => { setPersonSearch(event.target.value); setDraft({ ...draft, responsibleContactId: "" }); }} placeholder="Enter a name" /></label><label>Person<select value={draft.responsibleContactId} onChange={(event) => setDraft({ ...draft, responsibleContactId: event.target.value })}><option value="">No person selected</option>{personChoices.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label><small>Only People records in this location are available. Contact details are not shared with other calendar viewers.</small></div>}{zoneField}<label>Starts<input type="datetime-local" required value={draft.startsAt} onChange={(event) => setDraft({ ...draft, startsAt: event.target.value })} /></label><label>Ends<input type="datetime-local" required value={draft.endsAt} onChange={(event) => setDraft({ ...draft, endsAt: event.target.value })} /></label><label>Place<input maxLength={200} value={draft.place} onChange={(event) => setDraft({ ...draft, place: event.target.value })} /></label><label>Web link<input type="url" maxLength={1000} value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="https://" /></label>{!contributorDraft && (!editing || editing.canManage) && <><label>Appointment image<input type="file" accept="image/jpeg,image/png,image/gif,image/webp" onChange={(event) => { const file = event.target.files?.[0] ?? null; setImageMetadata(emptyAppointmentImageMetadata); if (file && file.size > 1048576) { setError("Choose an image smaller than 1 MiB."); setImageFile(null); } else { setError(""); setImageFile(file); } }} /><small>JPEG, PNG, GIF or WebP, up to 1 MiB.</small></label></>}{imageFile && <NewAppointmentImage key={imageFile.name} file={imageFile} metadata={imageMetadata} onChange={setImageMetadata} disabled={busy} />}
+<label className="wide">Title<input required maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>Calendar<select required value={draft.calendarId} onChange={(event) => { selectAppointmentEventTemplate(); setNewResourceBookings([]); setNewSignupGroup(undefined); setDraft({ ...draft, calendarId: event.target.value }); }}>{(editing ? writableCalendars.filter((calendar) => calendar.canManage) : writableCalendars).map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}</select></label><label>Subtitle<input maxLength={240} value={draft.subtitle} onChange={(event) => setDraft({ ...draft, subtitle: event.target.value })} /></label>{!contributorDraft && choices.canSelectPeople && <div className="church-calendar-person-picker"><label>On behalf of · search People<input type="search" minLength={2} maxLength={80} value={personSearch} onChange={(event) => { setPersonSearch(event.target.value); setDraft({ ...draft, responsibleContactId: "" }); }} placeholder="Enter a name" /></label><label>Person<select value={draft.responsibleContactId} onChange={(event) => setDraft({ ...draft, responsibleContactId: event.target.value })}><option value="">No person selected</option>{personChoices.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label><small>Only People records in this location are available. Contact details are not shared with other calendar viewers.</small></div>}{zoneField}<label>Starts<input type="datetime-local" required value={draft.startsAt} onChange={(event) => setDraft({ ...draft, startsAt: event.target.value })} /></label><label>Ends<input type="datetime-local" required value={draft.endsAt} onChange={(event) => setDraft({ ...draft, endsAt: event.target.value })} /></label><label>Place<input maxLength={200} value={draft.place} onChange={(event) => setDraft({ ...draft, place: event.target.value })} /></label><label>Web link<input type="url" maxLength={1000} value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="https://" /></label>{!contributorDraft && (!editing || editing.canManage) && <><label>Appointment image<input type="file" accept="image/jpeg,image/png,image/gif,image/webp" onChange={(event) => { const file = event.target.files?.[0] ?? null; setImageMetadata(emptyAppointmentImageMetadata); if (file && file.size > 1048576) { setError("Choose an image smaller than 1 MiB."); setImageFile(null); } else { setError(""); setImageFile(file); } }} /><small>JPEG, PNG, GIF or WebP, up to 1 MiB.</small></label></>}{imageFile && <NewAppointmentImage key={imageFile.name} file={imageFile} metadata={imageMetadata} onChange={setImageMetadata} disabled={busy} />}
       {!imageFile && editing?.imageUrl && <SavedAppointmentImage
         key={JSON.stringify([departmentId, accountId, editing.appointmentId, editing.occurrenceStartAt])}
         imageUrl={editing.imageUrl} departmentId={departmentId} csrfToken={csrfToken} editable={editing.canManage}
@@ -1013,15 +1059,16 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           if (keys.length < 30 && !keys.some((tag) => tag.toLowerCase() === key)) keys.push(key);
           return { ...current, tags: keys.join(", ") };
         });
-      }}><option value="">Choose a tag</option>{activeTagDefinitions.map((tag) => <option key={tag.key} value={tag.key}>{tag.name}</option>)}</select></label>}{!contributorDraft && <><label>Link service/event<select value={draft.linkedEventId} onChange={(event) => { setEventTemplateOverride(event.target.value ? "" : undefined); setDraft({ ...draft, linkedEventId: event.target.value }); }}><option value="">No linked event</option>{choices.events.map((choice) => <option key={choice.id} value={choice.id}>{choice.event_date} · {choice.title}</option>)}</select></label>{canCreateEventWithAppointment && <label>Create linked service event from template
-        <select value={createEventTemplateId} onChange={(event) => setEventTemplateOverride(event.target.value)}>
+      }}><option value="">Choose a tag</option>{activeTagDefinitions.map((tag) => <option key={tag.key} value={tag.key}>{tag.name}</option>)}</select></label>}{!contributorDraft && <><label>Link service/event<select value={draft.linkedEventId} onChange={(event) => { selectAppointmentEventTemplate(event.target.value ? "" : undefined); setDraft({ ...draft, linkedEventId: event.target.value }); }}><option value="">No linked event</option>{choices.events.map((choice) => <option key={choice.id} value={choice.id}>{choice.event_date} · {choice.title}</option>)}</select></label>{canCreateEventWithAppointment && <><label>Create linked service event from template
+        <select value={createEventTemplateId} onChange={(event) => selectAppointmentEventTemplate(event.target.value)}>
           <option value="">Appointment only</option>
           {draftTemplates.map(template => <option key={template.id} value={template.id}>
             {serviceTemplateLabel(template)}{template.id === draftCalendar?.defaultServicePlanTemplateId ? " (Calendar default)" : ""}
           </option>)}
         </select>
         <small>The appointment title, time, place and description will appear in Services &amp; events.</small>
-      </label>}<label>Group signup<select value={draft.signupGroupId} onChange={(event) => { setNewSignupGroup(undefined); setDraft({ ...draft, signupGroupId: event.target.value }); }}><option value="">No signup link</option>
+      </label>{appointmentPositions && appointmentEventTemplate && <StaffingRoleSlotCounts roles={staffingRoles} positions={appointmentPositions}
+        onApply={(role, count) => setAppointmentRoleSlotCounts(current => calendarRoleCounts(appointmentEventTemplate.positions, current, role.id, count))} />}</>}<label>Group signup<select value={draft.signupGroupId} onChange={(event) => { setNewSignupGroup(undefined); setDraft({ ...draft, signupGroupId: event.target.value }); }}><option value="">No signup link</option>
         {editing?.signupGroupId && !choices.signupGroups.some(({ id }) => id === editing.signupGroupId) &&
           <option value={editing.signupGroupId}>{editing.signupGroupName ?? "Linked registration group"}</option>}
         {choices.signupGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select><small>Existing public group signup page.</small></label>{canCreateSignupGroup && <div className="church-calendar-extra-date wide">
@@ -1074,7 +1121,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         </select>
         <small>Copies questions, heading, default role and capacity. Each new group uses review before admission.</small>
       </label>}
-      <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={registrationThrough} onChange={(event) => setRegistrationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Generate groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small></div>}{editing?.recurrence && canManageEvents && <div className="church-calendar-extra-date wide"><strong>Generate service events from a template</strong><div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{choices.canSelectPeople && (selectedServiceTemplate?.positions?.length ?? 0) > 0 && <div className="church-calendar-staff-picker"><label className="wide">Search People to assign<input type="search" minLength={2} maxLength={80} value={eventStaffSearch} onChange={(event) => setEventStaffSearch(event.target.value)} placeholder="Enter at least two letters" /></label><div className="church-calendar-staff-roles">{selectedServiceTemplate!.positions.map((position, index) => <label className="church-calendar-staff-role" key={`${index}-${position.name}`}><span>{position.name}{position.category ? ` · ${position.category}` : ""}{position.qualificationIds?.length ? " · Qualified volunteers only" : ""}</span><select value={eventStaffAssignments[index] ?? ""} onChange={(event) => assignEventStaff(index, event.target.value)}><option value="">Unassigned</option>{eventStaffOptions.filter((person) => person.id === eventStaffAssignments[index] || (position.qualificationIds ?? []).every((id) => person.qualificationIds?.includes(id.toLowerCase()))).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>)}</div><small className="wide">Selected volunteers are assigned to the matching template role in every generated event. Leave a role unassigned to keep it open.</small></div>}<label>Event kind<select value={eventKind} onChange={(event) => setEventKind(event.target.value as typeof eventKind)}><option value="service">Service</option><option value="meeting">Meeting</option><option value="community">Community</option><option value="other">Other</option></select></label><label className="church-calendar-check"><input type="checkbox" checked={eventRegistrationEnabled} onChange={(event) => setEventRegistrationEnabled(event.target.checked)} /> Enable public event registration</label>{eventRegistrationEnabled && <label>Capacity per event<input type="number" min={1} max={100000} step={1} value={eventRegistrationCapacity} onChange={(event) => setEventRegistrationCapacity(event.target.value)} placeholder="Unlimited" /><small>Public registration requires a community appointment. Find each generated registration link in Services &amp; events.</small></label>}<label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={eventGenerationThrough} onChange={(event) => setEventGenerationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateServiceEvents()} disabled={!eventGenerationThrough || !selectedServiceTemplate || busy}><Plus size={14} /> Preview and generate</button></div><small>Shows a preview before creating events. Existing links and cancelled occurrences are skipped. Up to 500 occurrences are processed.</small></div>}{editing?.recurrence && <div className="church-calendar-extra-date wide"><strong>Add an extra date to this series</strong><div><input aria-label="Extra date starts" type="datetime-local" value={extraStart} onChange={(event) => setExtraStart(event.target.value)} /><input aria-label="Extra date ends" type="datetime-local" value={extraEnd} onChange={(event) => setExtraEnd(event.target.value)} /><button type="button" className="button button-secondary" onClick={() => void addExtraDate()} disabled={!extraStart || !extraEnd || busy}><Plus size={14} /> Add date</button></div>{extraDates.length ? <ul className="church-calendar-extra-date-list">{extraDates.map((date) => <li key={date.startsAt}><span>{date.startsAt.replace("T", " ").slice(0,16)} – {date.endsAt.slice(11,16)}</span><button type="button" className="button button-secondary" onClick={() => void removeExtraDate(date)} disabled={busy}>Remove</button></li>)}</ul> : <small>No extra dates have been added.</small>}</div>}</div>{confirmRemoval && editing?.canManage && <CalendarRemoval
+      <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={registrationThrough} onChange={(event) => setRegistrationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Generate groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small></div>}{editing?.recurrence && canManageEvents && <div className="church-calendar-extra-date wide"><strong>Generate service events from a template</strong><div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{seriesPositions && <StaffingRoleSlotCounts roles={staffingRoles} positions={seriesPositionsWithStaff}
+        onApply={changeSeriesRoleCount} disabled={busy} />}{choices.canSelectPeople && seriesPositions && seriesPositions.length > 0 && <div className="church-calendar-staff-picker"><label className="wide">Search People to assign<input type="search" minLength={2} maxLength={80} value={eventStaffSearch} onChange={(event) => setEventStaffSearch(event.target.value)} placeholder="Enter at least two letters" /></label><div className="church-calendar-staff-roles">{seriesPositions.map((position, index) => <label className="church-calendar-staff-role" key={seriesKeys[index]}><span>{position.name}{position.category ? ` · ${position.category}` : ""}{position.qualificationIds?.length ? " · Qualified volunteers only" : ""}</span><select value={eventStaffAssignments[seriesKeys[index]] ?? ""} onChange={(event) => assignEventStaff(index, event.target.value)}><option value="">Unassigned</option>{eventStaffOptions.filter((person) => person.id === eventStaffAssignments[seriesKeys[index]] || (position.qualificationIds ?? []).every((id) => person.qualificationIds?.includes(id.toLowerCase()))).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>)}</div><small className="wide">Selected volunteers are assigned to the matching template role in every generated event. Leave a role unassigned to keep it open.</small></div>}<label>Event kind<select value={eventKind} onChange={(event) => setEventKind(event.target.value as typeof eventKind)}><option value="service">Service</option><option value="meeting">Meeting</option><option value="community">Community</option><option value="other">Other</option></select></label><label className="church-calendar-check"><input type="checkbox" checked={eventRegistrationEnabled} onChange={(event) => setEventRegistrationEnabled(event.target.checked)} /> Enable public event registration</label>{eventRegistrationEnabled && <label>Capacity per event<input type="number" min={1} max={100000} step={1} value={eventRegistrationCapacity} onChange={(event) => setEventRegistrationCapacity(event.target.value)} placeholder="Unlimited" /><small>Public registration requires a community appointment. Find each generated registration link in Services &amp; events.</small></label>}<label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={eventGenerationThrough} onChange={(event) => setEventGenerationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateServiceEvents()} disabled={!eventGenerationThrough || !seriesPositions || busy}><Plus size={14} /> Preview and generate</button></div><small>Shows a preview before creating events. Existing links and cancelled occurrences are skipped. Up to 500 occurrences are processed.</small></div>}{editing?.recurrence && <div className="church-calendar-extra-date wide"><strong>Add an extra date to this series</strong><div><input aria-label="Extra date starts" type="datetime-local" value={extraStart} onChange={(event) => setExtraStart(event.target.value)} /><input aria-label="Extra date ends" type="datetime-local" value={extraEnd} onChange={(event) => setExtraEnd(event.target.value)} /><button type="button" className="button button-secondary" onClick={() => void addExtraDate()} disabled={!extraStart || !extraEnd || busy}><Plus size={14} /> Add date</button></div>{extraDates.length ? <ul className="church-calendar-extra-date-list">{extraDates.map((date) => <li key={date.startsAt}><span>{date.startsAt.replace("T", " ").slice(0,16)} – {date.endsAt.slice(11,16)}</span><button type="button" className="button button-secondary" onClick={() => void removeExtraDate(date)} disabled={busy}>Remove</button></li>)}</ul> : <small>No extra dates have been added.</small>}</div>}</div>{confirmRemoval && editing?.canManage && <CalendarRemoval
       key={JSON.stringify([departmentId,accountId,editing.appointmentId,scope,editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt])}
       appointmentId={editing.appointmentId} scope={scope} original={editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt}
       departmentId={departmentId} csrfToken={csrfToken} busy={busy} onBusy={setBusy} onBack={() => setConfirmRemoval(false)}

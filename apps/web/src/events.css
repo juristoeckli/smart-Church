@@ -47,6 +47,13 @@
 .event-registration-existing-link { overflow-wrap: anywhere; color: var(--muted-foreground); font-size: 0.82rem; }
 .event-registration-summary { color: var(--accent-strong, var(--accent)) !important; font-weight: 600; }
 .event-registration-roster { display: grid; gap: 0.5rem; padding: 0.9rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-muted, var(--surface)); }
+.event-multi-staffing[open]{flex:1 0 100%;min-width:0}
+.event-multi-staffing summary{cursor:pointer;list-style:none}
+.event-multi-staffing-body{display:grid;justify-items:start;gap:10px;padding:12px;margin-top:8px;border:1px solid var(--line);border-radius:8px}
+.event-multi-staffing-body form,.event-multi-staffing-body .table-scroll{width:100%}
+.event-multi-staffing-body :is(p,fieldset){margin:0 0 10px}
+.event-multi-staffing-body :is(td,th) small{display:block;margin-top:3px}
+.event-multi-staffing-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));align-items:end;gap:8px;border:0;padding:0}
 .event-agenda-title{display:grid;justify-items:start;gap:6px}
 .event-agenda-title form{display:grid;gap:8px;margin-top:4px}
 .event-agenda-title form p{margin:0}
@@ -207,3 +214,8 @@
 .staffing-role-picker{grid-column:1/-1;flex:0 0 100%;display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:var(--muted);font-size:11px}
 .staffing-role-picker select{width:min(100%,240px);min-height:33px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
 .worship-position:has(.staffing-role-picker){flex-wrap:wrap}
+.staffing-slot-counts{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:0 0 8px;padding:10px;border:1px solid var(--line);border-radius:8px}
+.staffing-slot-counts legend{padding:0 4px;color:var(--muted);font-weight:600}
+.staffing-slot-counts label:has(select){min-width:0;flex:1 1 200px}
+.staffing-slot-counts label:has(input){flex:0 1 110px}
+.staffing-slot-counts small{flex-basis:100%;color:var(--muted)}

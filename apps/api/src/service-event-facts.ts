@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { csvDocument } from "./csv-export.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import type { ServiceEventFactDefinition, ServiceEventFacts, ServiceEventFactsPeriod } from "@smart-church/contracts";
+import { serviceEventBuiltInFactKeys, type ServiceEventBuiltInFact, type ServiceEventFactDefinition, type ServiceEventFacts, type ServiceEventFactsPeriod } from "@smart-church/contracts";
 
 type Dependencies = {
   pool: Pool | null;
@@ -35,9 +35,20 @@ const body = { type: "object", additionalProperties: false, properties: {
     currency: { type: "string", pattern: "^[A-Z]{3}$" },
   } },
 } } as const;
-const eventFacts = `SELECT recorded_facts AS facts, source_system, cancelled_at
+const eventFacts = `SELECT recorded_facts AS facts, source_system, cancelled_at, fact_definition_ids, built_in_fact_keys
   FROM service_events WHERE department_id=$1 AND id=$2`;
-type EventRow = { facts: ServiceEventFacts | null; source_system: string | null; cancelled_at: Date | null };
+type EventRow = {
+  facts: ServiceEventFacts | null;
+  source_system: string | null;
+  cancelled_at: Date | null;
+  fact_definition_ids: string[] | null;
+  built_in_fact_keys: ServiceEventBuiltInFact[] | null;
+};
+
+function factEntry(event: EventRow, facts: ServiceEventFacts = event.facts ?? {}) {
+  return { facts, editable: !event.cancelled_at, factDefinitionIds: event.fact_definition_ids,
+    builtInFactKeys: event.built_in_fact_keys, ...(event.source_system ? { importedEvent: true } : {}) };
+}
 
 export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, available, resolveScope, validateMutation, lockDepartmentForWrite }: Dependencies) {
   async function scope(request: FastifyRequest, reply: FastifyReply) {
@@ -114,16 +125,13 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     if (!departmentId) return reply;
     const { rows: [event] } = await pool!.query<EventRow>(eventFacts, [departmentId, request.params.id]);
     if (!event) return reply.code(404).send({ error: "Event could not be found." });
-    return { facts: event.facts ?? {}, editable: !event.cancelled_at, ...(event.source_system ? { importedEvent: true } : {}) };
+    return factEntry(event);
   });
 
   app.put<{ Params: { id: string }; Body: FactsInput }>(path, { schema: { params, body } }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId || !validateMutation(request, reply)) return reply;
-    const { custom: changes = {}, ...fixed } = request.body;
-    if (fixed.visitors !== undefined && fixed.firstTimeVisitors !== undefined && fixed.firstTimeVisitors > fixed.visitors) {
-      return reply.code(400).send({ error: "First-time visitors cannot exceed total visitors." });
-    }
+    const { custom: changes = {}, ...submitted } = request.body;
 
     const client = await pool!.connect();
     try {
@@ -138,7 +146,23 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
         return !event ? reply.code(404).send({ error: "Event could not be found." })
           : reply.code(409).send({ error: "Facts cannot be changed on cancelled events." });
       }
-      const custom = { ...event.facts?.custom };
+      const activeBuiltIns: readonly ServiceEventBuiltInFact[] = event.built_in_fact_keys ?? serviceEventBuiltInFactKeys;
+      const selectedDefinitions = event.fact_definition_ids;
+      if (serviceEventBuiltInFactKeys.some(key => submitted[key] !== undefined && !activeBuiltIns.includes(key))
+        || (selectedDefinitions && Object.keys(changes).some(id => !selectedDefinitions.includes(id)))) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "The selected facts changed. Reload the event and try again." });
+      }
+      const fixed: Omit<ServiceEventFacts, "custom"> = { ...submitted };
+      const saved = event.facts;
+      if (!activeBuiltIns.includes("visitors") && saved?.visitors !== undefined) fixed.visitors = saved.visitors;
+      if (!activeBuiltIns.includes("firstTimeVisitors") && saved?.firstTimeVisitors !== undefined) fixed.firstTimeVisitors = saved.firstTimeVisitors;
+      if (!activeBuiltIns.includes("collection") && saved?.collection !== undefined) fixed.collection = saved.collection;
+      if (fixed.visitors !== undefined && fixed.firstTimeVisitors !== undefined && fixed.firstTimeVisitors > fixed.visitors) {
+        await client.query("ROLLBACK");
+        return reply.code(400).send({ error: "First-time visitors cannot exceed total visitors." });
+      }
+      const custom = { ...saved?.custom };
       if (Object.keys(changes).length) {
         const { rows } = await client.query<ServiceEventFactDefinition>(
           "SELECT " + definitionFields + " FROM service_event_fact_definitions WHERE department_id=$1 AND archived_at IS NULL AND id=ANY($2::uuid[]) FOR SHARE",
@@ -158,7 +182,7 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
       await client.query("UPDATE service_events SET recorded_facts=$3::jsonb WHERE department_id=$1 AND id=$2",
         [departmentId, request.params.id, Object.keys(facts).length ? JSON.stringify(facts) : null]);
       await client.query("COMMIT");
-      return { facts, editable: true, ...(event.source_system ? { importedEvent: true } : {}) };
+      return factEntry(event, facts);
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

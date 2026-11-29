@@ -24,6 +24,7 @@ import { EventAgendaGroupNotes } from "./EventAgendaGroupNotes";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
 import { ServiceStaffEmail } from "./ServiceStaffEmail";
+import { EventFactSelectionFields, useEventFactDefinitions } from "./EventFactSelectionFields";
 import { applyServiceEventDefaults } from "./ServiceEventDefaultsFields";
 import { ServiceEventFactsPanel } from "./ServiceEventFactsPanel";
 import { ServiceEventFilesPanel } from "./ServiceEventFilesPanel";
@@ -34,12 +35,14 @@ import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./Volu
 import { buildStaffingMatrix, StaffingRosterMatrix, CompareStaffingEvent } from "./StaffingRosterMatrix";
 import { StaffingCategorySettings, staffingCategoryKey, useStaffingCategories } from "./StaffingCategorySettings";
 import { csvCell, printHtml } from "./service-exports";
-import { openServicePlanPrint, servicePlanSectionHeading, servicePlanSongDetails } from "./service-plan-print";
+import { downloadServicePlanPdf, openServicePlanPrint, servicePlanSectionHeading, servicePlanSongDetails } from "./service-plan-print";
 import { LiveRunSheet } from "./LiveRunSheet";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
 import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
 import { SharedEventAgenda } from "./SharedEventAgenda";
 import { CopyEventAgenda } from "./CopyEventAgenda";
+import { MultiEventStaffing } from "./MultiEventStaffing";
+import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
 import { EventAgendaTitle } from "./EventAgendaTitle";
 import { EventAgendaDelete } from "./EventAgendaDelete";
 import { OwnCalendarDuty } from "./OwnCalendarDuty";
@@ -803,6 +806,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [responsibleSearch, setResponsibleSearch] = useState("");
   const [positions, setPositions] = useState<ServicePosition[]>([]);
   const [timePlan, setTimePlanRaw] = useState<ServicePlanItem[]>([]);
+  const [factSelection, setFactSelection] = useState<Pick<ServiceEvent, "factDefinitionIds" | "builtInFactKeys">>({});
   const setTimePlan = (action: SetStateAction<ServicePlanItem[]>) => setTimePlanRaw((current) => {
     const next = typeof action === "function" ? action(current) : action;
     const sameItems = next.length === current.length && current.every((item) => next.includes(item));
@@ -960,6 +964,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   useEffect(() => setResponsibleFilter(""), [departmentId]);
   const comparisonAvailable = scheduleView === "list" || scheduleView === "roster";
   const comparingStaffing = comparisonAvailable && staffingComparison.onlyMarked;
+  const markedStaffingEventIds = [...staffingComparison.marked].sort();
   const matchingResponsibleEvents = filteredEvents.filter(event => responsibleMatches(event)
     && (!comparingStaffing || staffingComparison.marked.has(event.id)));
 
@@ -1016,7 +1021,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setCalendarMonth(new Date(Date.UTC(year, month - 1 + amount, 1)).toISOString().slice(0, 7));
   }
 
+  const factDefinitions = useEventFactDefinitions(departmentId, isModalOpen);
+
   function openCreateModal() {
+    setFactSelection({});
     setDraftEventDate(departmentDateString(departmentTimeZone));
     setEditingEvent(null);
     setSelectedPlanTemplateId("");
@@ -1027,6 +1035,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   }
 
   function openEditModal(event: ServiceEvent) {
+    setFactSelection({ factDefinitionIds: event.factDefinitionIds, builtInFactKeys: event.builtInFactKeys });
     setEditingEvent(event);
     setDraftEventDate(event.eventDate);
     setSelectedPlanTemplateId("");
@@ -1044,7 +1053,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setSelectedPlanTemplateId(templateId);
     const template = availablePlanTemplates.find((item) => item.id === templateId);
     if (!template) return;
-    if (!editingEvent && form && template.eventDefaults) applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
+    if (!editingEvent) {
+      if (form && template.eventDefaults) applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
+      setFactSelection({ factDefinitionIds: template.eventDefaults?.factDefinitionIds, builtInFactKeys: template.eventDefaults?.builtInFactKeys });
+    }
     setTimePlanRaw(template.items.map(({ agendaItemId: _itemId, sourceOffsetMinutes: _sourceOffsetMinutes,
       songRestricted: _songRestricted, ...item }) => (
         item.durationMinutes === 0 && !item.songId ? { ...item, durationMinutes: undefined } : item
@@ -1075,15 +1087,23 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   }
 
   function updateEventPosition(index: number, name: string, catalogRole?: ServiceStaffingRole | null) {
-    const previousName = positions[index]?.name.trim().toLocaleLowerCase();
-    setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name, ...(catalogRole !== undefined ? { staffingRoleId: catalogRole?.id } : {}), ...(catalogRole ? { category: catalogRole.category } : {}) } : item));
-    if (previousName && positions[index]?.name !== name) setTimePlan((current) => current.map((item) => { const roles = effectiveServicePlanRoles(item).map((role) => role.trim().toLocaleLowerCase() === previousName ? name : role); return { ...item, position: roles.length === 1 ? roles[0] : undefined, responsiblePositions: roles.length ? roles : undefined }; }));
+    const next = positions.map((item, itemIndex) => itemIndex === index ? { ...item, name, ...(catalogRole !== undefined ? { staffingRoleId: catalogRole?.id } : {}), ...(catalogRole ? { category: catalogRole.category } : {}) } : item);
+    setPositions(next);
+    setTimePlan(current => updateServicePlanRoleReference(current, next, positions[index]?.name, name));
   }
 
   function removeEventPosition(index: number) {
-    const removedName = positions[index]?.name.trim().toLocaleLowerCase();
-    setPositions((current) => current.filter((_, itemIndex) => itemIndex !== index));
-    if (removedName) setTimePlan((current) => current.map((item) => { const roles = effectiveServicePlanRoles(item).filter((role) => role.trim().toLocaleLowerCase() !== removedName); return { ...item, position: roles.length === 1 ? roles[0] : undefined, responsiblePositions: roles.length ? roles : undefined }; }));
+    const next = positions.filter((_, itemIndex) => itemIndex !== index);
+    setPositions(next);
+    setTimePlan(current => updateServicePlanRoleReference(current, next, positions[index]?.name));
+  }
+
+  function setEventStaffingCount(role: ServiceStaffingRole, count: number) {
+    const next = updateStaffingSlotCount(positions, role, count);
+    if (next === positions) return;
+    setPositions(next);
+    setTimePlan(current => positions.filter(position => position.staffingRoleId === role.id)
+      .reduce((plan, position) => updateServicePlanRoleReference(plan, next, position.name), current));
   }
 
   async function refreshWorshipLibrary() {
@@ -1110,7 +1130,14 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     const safeResponsibleIds = [...new Set(localResponsibleContactIds)].slice(0, 20);
     const { delegateStaffing = false, ...formPayload } = eventPayload(form);
     const includeDelegation = !editingEvent || Boolean(editingEvent.delegateStaffing) !== delegateStaffing;
-    const payload: CreateServiceEvent = { ...formPayload, ...(includeDelegation ? { delegateStaffing } : {}), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, qualificationIds, swapAllowed, staffingRoleId }) => ({
+    const activeFacts = factDefinitions?.definitions?.filter(definition => !definition.archivedAt);
+    const selectedFacts = !editingEvent && activeFacts && factSelection.factDefinitionIds
+      ? factSelection.factDefinitionIds.filter(id => activeFacts.some(definition => definition.id === id)) : factSelection.factDefinitionIds;
+    const changedFacts = {
+      ...(JSON.stringify(selectedFacts ?? null) !== JSON.stringify(editingEvent?.factDefinitionIds ?? null) ? { factDefinitionIds: selectedFacts } : {}),
+      ...(JSON.stringify(factSelection.builtInFactKeys ?? null) !== JSON.stringify(editingEvent?.builtInFactKeys ?? null) ? { builtInFactKeys: factSelection.builtInFactKeys } : {}),
+    };
+    const payload: CreateServiceEvent = { ...formPayload, ...changedFacts, ...(includeDelegation ? { delegateStaffing } : {}), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, qualificationIds, swapAllowed, staffingRoleId }) => ({
       name, staffingRoleId, ...(swapAllowed === false ? { swapAllowed: false } : {}), ...(category?.trim() ? { category: category.trim() } : {}), ...(contactId ? { contactId } : {}), ...(qualificationIds?.length ? { qualificationIds } : {}) })),
       ...(!editingEvent?.agendaStatus?.locked ? { timePlan: timePlan.filter((item) => item.title.trim()).map((item) => ({ ...item, section: item.section?.trim() || undefined })) } : {}) };
     setIsSaving(true);
@@ -1374,25 +1401,38 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     }
   }
 
-  function printRunSheet(event: ServiceEvent) {
-    const plan = event.timePlan ?? [];
-    if (!plan.length) return;
+  function runSheetPrintOptions(event: ServiceEvent) {
     const context = [event.agendaTitle ? event.title : "", formatEventDate(event.eventDate), eventTimeLabel(event), departmentTimeZone, event.location, event.room].filter(Boolean).join(" · ");
-    const opened = openServicePlanPrint({
+    return {
       title: event.agendaTitle ?? event.title,
-      plan,
+      plan: event.timePlan ?? [],
       eventStartTime: event.isAllDay ? undefined : event.startTime,
-      songs: worshipSongs,
+      songs: worshipSongsDepartment === departmentId ? worshipSongs : [],
       context,
       cancelled: Boolean(event.cancelledAt),
       responsible: responsibleName(event),
-      responsiblesForItem: (item) => servicePlanContactNames(item, contacts),
-      assigneesForRole: (role) => (event.positions ?? []).filter((position) => position.name === role).flatMap((position) => {
+      responsiblesForItem: (item: ServicePlanItem) => servicePlanContactNames(item, contacts),
+      assigneesForRole: (role: string) => (event.positions ?? []).filter((position) => position.name === role).flatMap((position) => {
         const contact = contacts.find((candidate) => candidate.id === position.contactId);
         return contact ? [contact.firstName + " " + contact.lastName] : position.assigneeName ? [position.assigneeName] : [];
       }),
-    });
-    if (!opened) onNotice("Allow pop-ups to print the service run sheet.");
+    };
+  }
+
+  function printRunSheet(event: ServiceEvent) {
+    if (event.timePlan?.length && !openServicePlanPrint(runSheetPrintOptions(event))) {
+      onNotice("Allow pop-ups to print the service run sheet.");
+    }
+  }
+
+  async function downloadRunSheetPdf(event: ServiceEvent) {
+    if (eventsDepartmentId !== departmentId || !event.timePlan?.length) return;
+    try {
+      const options = runSheetPrintOptions(event);
+      await downloadServicePlanPdf(options, `${event.eventDate} - ${options.title}`);
+    } catch {
+      onNotice("Could not download the agenda PDF.");
+    }
   }
 
   function printStaffingReport() {
@@ -1625,6 +1665,14 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
               {translate("events.clearStaffingComparison")}
             </button>
           </>}
+          {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length >= 2 &&
+            <MultiEventStaffing key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
+              roles={staffingRoleCatalog.roles} contacts={contacts} groups={staffingGroups} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
+              onApplied={(result, keepSelection) => {
+                if (!keepSelection) setStaffingComparison({ marked: new Set(), onlyMarked: false });
+                onNotice(translate("events.multiStaffApplied").replace("{applied}", String(result.applied)).replace("{skipped}", String(result.skipped)));
+                void loadEvents();
+              }} />}
           {eventsDepartmentId === departmentId && <button className="button button-secondary" type="button" onClick={() => setDutyPreferencesOpen(true)}>{translateEventText("My duty preferences")}</button>}
           {onOpenAbsenceConflicts && <button className="button button-secondary" type="button" onClick={onOpenAbsenceConflicts}>Absence conflicts</button>}
           {showMyDuties && scheduleView === "list" && <OwnDutyExports rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
@@ -1735,6 +1783,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
             setEvents(current => current.map(clear));
             onNotice(translate("events.agendaDeleted"));
           }} />}{Boolean(detailsEvent.timePlan?.length) && <><button className="button button-secondary" type="button" onClick={() => void copyServicePlanLink(detailsEvent.id)}><Link2 size={15} />Copy plan link</button><button className="button button-secondary" type="button" onClick={() => printRunSheet(detailsEvent)}><Printer size={15} />Print run sheet</button>
+      {eventsDepartmentId === departmentId && <button className="button button-secondary" type="button" onClick={() => void downloadRunSheetPdf(detailsEvent)}><Download size={15} />Download agenda PDF</button>}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <button className="button button-secondary" type="button"
         title={translate("events.openSongHelp")} onClick={() => downloadOpenSongSet(
           projectionEvent ?? detailsEvent, worshipSongsDepartment === departmentId ? worshipSongs : [],
@@ -1850,10 +1899,13 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           </select>
         </label>}
         <section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.assetsHeading")}</h3><p>{translate("events.assetsDescription")}</p></div></div>{resources.length ? <div className="service-asset-list">{resources.map((resource) => <label key={resource.id}><input type="checkbox" checked={assetIds.includes(resource.id)} onChange={(event) => setAssetIds((current) => event.target.checked ? [...current, resource.id] : current.filter((id) => id !== resource.id))} /><span>{resource.name}<small>{resource.category}{resource.location ? " · " + resource.location : ""}</small></span></label>)}</div> : <p className="service-planning-empty">{translate("events.noAssets")}</p>}</section>
-        <section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.positionsHeading")}</h3><p>{translate("events.positionsDescription")}</p></div><button className="button button-secondary" type="button" onClick={() => setPositions((current) => [...current, { name: "" }])}><Plus size={14} />{translate("events.addPosition")}</button></div>{positions.length ? <div className="service-position-list">{positions.map((position, index) => <div className="service-position-row" key={index}><StaffingRolePicker roles={staffingRoleCatalog.roles} selectedId={position.staffingRoleId} onChange={(role) => updateEventPosition(index, role?.name ?? position.name, role)} /><input aria-label={translate("events.positionNamePlaceholder")} required placeholder={translate("events.positionNamePlaceholder")} value={position.name} onChange={(event) => updateEventPosition(index, event.target.value)} /><input aria-label="Role category" maxLength={80} placeholder="Optional category" value={position.category ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} />{volunteerQualifications.filter((item) => item.active).length > 0 && <select aria-label={`Required qualifications for ${position.name || "this role"}`} multiple value={position.qualificationIds ?? []} onChange={(event) => { const qualificationIds = Array.from(event.currentTarget.selectedOptions, (option) => option.value); setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, qualificationIds } : item)); }}>{volunteerQualifications.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.category} · {item.name}</option>)}</select>}<select aria-label={translate("events.assignedPerson")} value={position.contactId ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, contactId: event.target.value || undefined } : item))}><option value="">{translate("events.unassignedPerson")}</option>{eventVolunteerOptions(position)}</select><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removeEventPosition(index)}><Trash2 size={15} /></button>
+        <section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.positionsHeading")}</h3><p>{translate("events.positionsDescription")}</p></div><button className="button button-secondary" type="button" disabled={positions.length >= 40} onClick={() => setPositions((current) => [...current, { name: "" }])}><Plus size={14} />{translate("events.addPosition")}</button></div>
+          <StaffingRoleSlotCounts roles={staffingRoleCatalog.roles} positions={positions} onApply={setEventStaffingCount} />
+          {positions.length ? <div className="service-position-list">{positions.map((position, index) => <div className="service-position-row" key={index}><StaffingRolePicker roles={staffingRoleCatalog.roles} selectedId={position.staffingRoleId} onChange={(role) => updateEventPosition(index, role?.name ?? position.name, role)} /><input aria-label={translate("events.positionNamePlaceholder")} required placeholder={translate("events.positionNamePlaceholder")} value={position.name} onChange={(event) => updateEventPosition(index, event.target.value)} /><input aria-label="Role category" maxLength={80} placeholder="Optional category" value={position.category ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} />{volunteerQualifications.filter((item) => item.active).length > 0 && <select aria-label={`Required qualifications for ${position.name || "this role"}`} multiple value={position.qualificationIds ?? []} onChange={(event) => { const qualificationIds = Array.from(event.currentTarget.selectedOptions, (option) => option.value); setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, qualificationIds } : item)); }}>{volunteerQualifications.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.category} · {item.name}</option>)}</select>}<select aria-label={translate("events.assignedPerson")} value={position.contactId ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, contactId: event.target.value || undefined } : item))}><option value="">{translate("events.unassignedPerson")}</option>{eventVolunteerOptions(position)}</select><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removeEventPosition(index)}><Trash2 size={15} /></button>
         <label className="service-role-swap"><input type="checkbox" checked={position.swapAllowed !== false}
           onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index
             ? { ...item, swapAllowed: event.target.checked } : item))} />{translate("events.allowRoleSwaps")}</label></div>)}</div> : <p className="service-planning-empty">{translate("events.noPositions")}</p>}</section>
+        <EventFactSelectionFields value={factSelection} state={factDefinitions} onChange={setFactSelection} />
         {editingEvent?.sharedAgendaSourceId ? <p>{translate("events.sharedAgendaReadOnly")}</p> : <fieldset className="event-plan-editor-fieldset" disabled={Boolean(editingEvent?.agendaStatus?.locked)}><legend>Run sheet</legend>{editingEvent?.agendaStatus?.locked && <p className="service-planning-empty">This service plan is final and locked. Reopen and unlock it to edit run-sheet items.</p>}<section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.timePlan")}</h3><p>{translate("events.timePlanDescription")}</p></div><ServicePlanTimingBoundary items={timePlan} onChange={setTimePlan} /><button className="button button-secondary" type="button" onClick={() => setTimePlan((current) => [...current, { title: "" }])}><Plus size={14} />{translate("events.addPlanItemLabel")}</button></div>
           {editingEvent && canManage && eventsDepartmentId === departmentId && !editingEvent.cancelledAt && !editingEvent.importedFrom &&
             <CopyEventAgenda key={editingEvent.id + ":" + draftEventDate} events={events} targetId={editingEvent.id} date={draftEventDate} today={today}

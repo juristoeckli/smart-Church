@@ -1,11 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { ServiceEventFactDefinition, ServiceEventFacts, ServiceEventFactsPeriod } from "@smart-church/contracts";
+import { serviceEventBuiltInFactKeys, type ServiceEventFactSelection, type ServiceEventFactDefinition, type ServiceEventFacts, type ServiceEventFactsPeriod } from "@smart-church/contracts";
+import { builtInEventFactLabel } from "./EventFactSelectionFields";
+import { translate } from "./i18n";
 import { ImportedEventFactsComparison } from "./modules/churchtools-sync/ImportedEventFactsComparison";
 
 const definitionsPath = "/api/events/recorded-fact-definitions";
 const numberPattern = "-?(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,3})?";
 
-type SavedFacts = { facts: ServiceEventFacts; editable: boolean; importedEvent?: boolean };
+type SavedFacts = ServiceEventFactSelection & { facts: ServiceEventFacts; editable: boolean; importedEvent?: boolean };
 type ChurchToolsFact = { id: string; label: string; kind: "number" | "select"; unit?: string | null; value: string };
 type Draft = { visitors: string; firstTimeVisitors: string; amount: string; currency: string };
 
@@ -182,14 +184,20 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     return () => controller.abort();
   }, [departmentId, open, period, revision]);
 
+  const activeBuiltIns = entry?.builtInFactKeys ?? serviceEventBuiltInFactKeys;
+  const activeCustom = definitions.filter(field => !field.archivedAt && (entry?.factDefinitionIds == null || entry.factDefinitionIds.includes(field.id)));
+  const hiddenCustom = definitions.filter(field => entry?.facts.custom?.[field.id] !== undefined && !activeCustom.includes(field));
+  const hiddenBuiltIns = serviceEventBuiltInFactKeys.filter(key => !activeBuiltIns.includes(key) && entry?.facts[key] !== undefined);
+  const canRecordFacts = activeBuiltIns.length > 0 || activeCustom.length > 0;
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!entry?.editable || saving) return;
+    if (!entry?.editable || saving || !canRecordFacts) return;
     setStatus(""); setError(""); setSaving(true);
     const facts: ServiceEventFacts = {
-      ...(draft.visitors ? { visitors: Number(draft.visitors) } : {}),
-      ...(draft.firstTimeVisitors ? { firstTimeVisitors: Number(draft.firstTimeVisitors) } : {}),
-      ...(draft.amount && draft.currency ? { collection: { amount: draft.amount.trim(), currency: draft.currency.trim().toUpperCase() } } : {}),
+      ...(activeBuiltIns.includes("visitors") && draft.visitors ? { visitors: Number(draft.visitors) } : {}),
+      ...(activeBuiltIns.includes("firstTimeVisitors") && draft.firstTimeVisitors ? { firstTimeVisitors: Number(draft.firstTimeVisitors) } : {}),
+      ...(activeBuiltIns.includes("collection") && draft.amount && draft.currency ? { collection: { amount: draft.amount.trim(), currency: draft.currency.trim().toUpperCase() } } : {}),
     };
     try {
       const response = await fetch(endpoint, { method: "PUT", headers: {
@@ -216,17 +224,17 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
         </div>)}</dl>
       </section>}
       {entry?.importedEvent && <p>These facts are saved in Smart-Church for this event.</p>}
-      {entry ? <form onSubmit={(event) => void save(event)}>
+      {entry ? canRecordFacts ? <form onSubmit={(event) => void save(event)}>
         <fieldset disabled={!entry.editable || saving}>
-          <div className="form-row">
-            <label>Visitors<input type="number" min={0} max={1_000_000} step={1} value={draft.visitors} onChange={(event) => setDraft({ ...draft, visitors: event.target.value })} /></label>
-            <label>First-time visitors<input type="number" min={0} max={1_000_000} step={1} value={draft.firstTimeVisitors} onChange={(event) => setDraft({ ...draft, firstTimeVisitors: event.target.value })} /></label>
-          </div>
-          <div className="form-row">
+          {(activeBuiltIns.includes("visitors") || activeBuiltIns.includes("firstTimeVisitors")) && <div className="form-row">
+            {activeBuiltIns.includes("visitors") && <label>{builtInEventFactLabel("visitors")}<input type="number" min={0} max={1_000_000} step={1} value={draft.visitors} onChange={(event) => setDraft({ ...draft, visitors: event.target.value })} /></label>}
+            {activeBuiltIns.includes("firstTimeVisitors") && <label>{builtInEventFactLabel("firstTimeVisitors")}<input type="number" min={0} max={1_000_000} step={1} value={draft.firstTimeVisitors} onChange={(event) => setDraft({ ...draft, firstTimeVisitors: event.target.value })} /></label>}
+          </div>}
+          {activeBuiltIns.includes("collection") && <div className="form-row">
             <label>Collection amount<input inputMode="decimal" pattern={"(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,3})?"} required={!!draft.currency} maxLength={13} value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: event.target.value })} /></label>
             <label>Collection currency<input pattern="[A-Za-z]{3}" placeholder="CHF" maxLength={3} required={!!draft.amount} value={draft.currency} onChange={(event) => setDraft({ ...draft, currency: event.target.value })} /></label>
-          </div>
-          {definitions.filter((field) => !field.archivedAt).map((field) => {
+          </div>}
+          {activeCustom.map((field) => {
             const value = Object.hasOwn(custom, field.id) ? custom[field.id] ?? "" : entry.facts.custom?.[field.id] ?? "";
             const label = field.unit ? field.label + " (" + field.unit + ")" : field.label;
             return <label key={field.id}>{label}{field.kind === "number"
@@ -240,12 +248,17 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
         </fieldset>
         {entry.editable ? <button type="submit" className="button button-secondary" disabled={saving}>{saving ? "Saving…" : "Save facts"}</button>
           : <p>Recorded facts are read-only for cancelled events.</p>}
-      </form> : !error && <p role="status">Loading event facts…</p>}
-      {definitions.some((field) => field.archivedAt && entry?.facts.custom?.[field.id] !== undefined) && <dl>
-        {definitions.filter((field) => field.archivedAt && entry?.facts.custom?.[field.id] !== undefined).map((field) => <div key={field.id}>
-          <dt>{field.label} (archived)</dt><dd>{entry?.facts.custom?.[field.id]} {field.unit}</dd>
-        </div>)}
-      </dl>}
+      </form> : <p>{translate("events.factNoneSelected")}</p> : !error && <p role="status">Loading event facts…</p>}
+      {entry && (hiddenBuiltIns.length > 0 || hiddenCustom.length > 0) && <section className="event-details-section">
+        <h3>{translate("events.factHistoricalValues")}</h3>
+        <dl className="event-details-grid">
+          {hiddenBuiltIns.map(key => <div key={key}><dt>{builtInEventFactLabel(key)}</dt>
+            <dd>{key === "collection" ? entry.facts.collection?.amount + " " + entry.facts.collection?.currency : entry.facts[key]}</dd></div>)}
+          {hiddenCustom.map(field => <div key={field.id}>
+            <dt>{field.label}</dt><dd>{entry.facts.custom?.[field.id]} {field.unit}</dd>
+          </div>)}
+        </dl>
+      </section>}
       {definitionError && <p role="alert">{definitionError}</p>}
       <ManageFactDefinitions departmentId={departmentId} csrfToken={csrfToken} definitions={definitions} onChanged={(field) => {
         setDefinitions((current) => [...current.filter((item) => item.id !== field.id), field].sort((a, b) => a.label.localeCompare(b.label)));

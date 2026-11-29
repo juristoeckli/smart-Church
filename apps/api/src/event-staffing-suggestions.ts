@@ -123,6 +123,13 @@ export async function staffingLineupHasUnavailableCandidates(client: PoolClient,
   return availability.length !== contactIds.length || availability.some(candidate => candidate.absent || candidate.overlap);
 }
 
+export async function staffingAssignmentAvailability(client: PoolClient, departmentId: string, eventId: string, contactId: string) {
+  const event = await loadRankingEvent(client, departmentId, eventId);
+  if (!event || event.cancelled || event.source) return undefined;
+  const [availability] = await candidateAvailability(client, departmentId, eventId, event, [contactId]);
+  return availability;
+}
+
 async function staffingSignals(client: PoolClient, departmentId: string, eventId: string, event: Event, indices: number[],
   groupId: string | undefined, useTags: boolean,
 ) {

@@ -11,7 +11,8 @@ import { songSourcePath, WorshipSongSources, type SongSources } from "./WorshipS
 import { formatArrangementDuration, parseArrangementDuration, servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
-import { effectiveServicePlanRoles, servicePlanContactNames } from "./service-plan-responsibility-ui";
+import { servicePlanContactNames } from "./service-plan-responsibility-ui";
+import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
 import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 import { buildWorshipSongUsage } from "./worship-song-usage";
@@ -490,16 +491,27 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
   function updatePlanPosition(index: number, name: string, catalogRole?: ServiceStaffingRole | null) {
     setPlanDraft((current) => {
       if (!current) return current;
-      const previousName = current.positions[index]?.name.trim().toLocaleLowerCase();
-      return { ...current, positions: current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, name, ...(catalogRole !== undefined ? { staffingRoleId: catalogRole?.id } : {}), ...(catalogRole ? { category: catalogRole.category } : {}) } : item), items: previousName && current.positions[index]?.name !== name ? current.items.map((item) => { const roles = effectiveServicePlanRoles(item).map((role) => role.trim().toLocaleLowerCase() === previousName ? name : role); return { ...item, position: roles.length === 1 ? roles[0] : undefined, responsiblePositions: roles.length ? roles : undefined }; }) : current.items };
+      const positions = current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, name, ...(catalogRole !== undefined ? { staffingRoleId: catalogRole?.id } : {}), ...(catalogRole ? { category: catalogRole.category } : {}) } : item);
+      return { ...current, positions, items: updateServicePlanRoleReference(current.items, positions, current.positions[index]?.name, name) };
     });
   }
 
   function removePlanPosition(index: number) {
     setPlanDraft((current) => {
       if (!current) return current;
-      const removedName = current.positions[index]?.name.trim().toLocaleLowerCase();
-      return { ...current, positions: current.positions.filter((_, itemIndex) => itemIndex !== index), items: removedName ? current.items.map((item) => { const roles = effectiveServicePlanRoles(item).filter((role) => role.trim().toLocaleLowerCase() !== removedName); return { ...item, position: roles.length === 1 ? roles[0] : undefined, responsiblePositions: roles.length ? roles : undefined }; }) : current.items };
+      const positions = current.positions.filter((_, itemIndex) => itemIndex !== index);
+      return { ...current, positions, items: updateServicePlanRoleReference(current.items, positions, current.positions[index]?.name) };
+    });
+  }
+
+  function setTemplateStaffingCount(role: ServiceStaffingRole, count: number) {
+    setPlanDraft(current => {
+      if (!current) return current;
+      const positions = updateStaffingSlotCount(current.positions, role, count);
+      if (positions === current.positions) return current;
+      const items = current.positions.filter(position => position.staffingRoleId === role.id)
+        .reduce((plan, position) => updateServicePlanRoleReference(plan, positions, position.name), current.items);
+      return { ...current, positions, items };
     });
   }
 
@@ -736,7 +748,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
         {planDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void savePlan(event)}>
           <div className="worship-editor-heading"><h3>{planDraft.id ? planDraft.name : translate("events.addTemplate")}</h3><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={() => setPlanDraft(null)}><X size={17} /></button></div>
           <label>{translate("events.templateName")}<input required maxLength={160} value={planDraft.name} onChange={(event) => setPlanDraft((current) => current ? { ...current, name: event.target.value } : current)} /></label>
-          <ServiceEventDefaultsFields value={planDraft.eventDefaults}
+          <ServiceEventDefaultsFields departmentId={departmentId} value={planDraft.eventDefaults}
             onChange={eventDefaults => setPlanDraft(current => current && { ...current, eventDefaults })} />
           <label>{translate("events.templateDescription")}<textarea rows={2} maxLength={1000} value={planDraft.description ?? ""} onChange={(event) => setPlanDraft((current) => current ? { ...current, description: event.target.value } : current)} /></label>
           <div className="form-row">
@@ -757,7 +769,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
           </div>
           {planCalendars.failed && <p role="status">{translate("events.templateCalendarsLoadFailed")} <button type="button" className="button button-secondary"
             onClick={planCalendars.retry}>{translate("events.tryAgain")}</button></p>}
-          <div className="worship-section-heading"><strong>{translate("events.planPositions")}</strong><button className="button button-secondary" type="button" onClick={() => setPlanDraft((current) => current ? { ...current, positions: [...current.positions, { name: "" }] } : current)}><Plus size={14} />{translate("events.addPosition")}</button></div>
+          <div className="worship-section-heading"><strong>{translate("events.planPositions")}</strong><button className="button button-secondary" type="button" disabled={planDraft.positions.length >= 40} onClick={() => setPlanDraft((current) => current ? { ...current, positions: [...current.positions, { name: "" }] } : current)}><Plus size={14} />{translate("events.addPosition")}</button></div>
+          <StaffingRoleSlotCounts roles={staffingRoles} positions={planDraft.positions} onApply={setTemplateStaffingCount} disabled={busy} />
           {planDraft.positions.map((position, index) => <div className="worship-position" key={index}><StaffingRolePicker roles={staffingRoles} selectedId={position.staffingRoleId} onChange={(role) => updatePlanPosition(index, role?.name ?? position.name, role)} /><input aria-label={translate("events.planPositions")} required maxLength={80} value={position.name} onChange={(event) => updatePlanPosition(index, event.target.value)} /><input aria-label="Role category" maxLength={80} placeholder="Optional category" value={position.category ?? ""} onChange={(event) => setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item) } : current)} />{qualifications.length > 0 && <label className="worship-position-qualifications">Required qualifications<select multiple aria-label={`Required qualifications for ${position.name || "this role"}`} value={position.qualificationIds ?? []} onChange={(event) => { const qualificationIds = Array.from(event.currentTarget.selectedOptions, (option) => option.value); setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, qualificationIds } : item) } : current); }}>{qualifications.map((item) => <option key={item.id} value={item.id}>{item.category} · {item.name}</option>)}</select></label>}<button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removePlanPosition(index)}><Trash2 size={14} /></button>
             <label className="worship-position-swap"><input type="checkbox" checked={position.swapAllowed !== false}
               onChange={(event) => setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) =>

@@ -26,24 +26,64 @@ export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipS
   const meter = arrangement?.timeSignature || song.timeSignature;
   return [song.title, arrangement?.name, key && `Key: ${key}`, bpm && `${bpm} BPM`, meter].filter(Boolean).join(" · ");
 }
-export function servicePlanPrintHtml({ title, plan, eventStartTime, songs, context, cancelled, responsible, assigneesForRole, responsiblesForItem }: ServicePlanPrintOptions): string {
+function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, responsiblesForItem }: ServicePlanPrintOptions) {
   const timing = scheduleServicePlan(plan, eventStartTime);
-  const rows = plan.map((item, index) => {
-    const section = servicePlanSectionHeading(plan, index);
-    const group = section ? `${index === 0 ? "" : "</tbody><tbody>"}<tr><th scope="rowgroup" colspan="6">${printHtml(section)}</th></tr>` : "";
-    const song = songs.find((candidate) => candidate.id === item.songId);
+  const songById = new Map(songs.map(song => [song.id, song]));
+  return plan.map((item, index) => {
+    const song = item.songRestricted || !item.songId ? undefined : songById.get(item.songId);
     const arrangement = song?.arrangements.find((candidate) => candidate.id === item.arrangementId);
     const songDetails = song ? [servicePlanSongDetails(song, arrangement), song.authors].filter(Boolean).join(" · ") : "";
     const roles = effectiveServicePlanRoles(item);
     const assignedNames = [...new Set([...roles.flatMap((role) => assigneesForRole?.(role) ?? []), ...(responsiblesForItem?.(item) ?? [])])];
     const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);
     const scheduled = timing?.[index];
-    const startLabel = scheduled ? `${scheduled.dayOffset ? `${scheduled.dayOffset > 0 ? "+" : ""}${scheduled.dayOffset}d ` : ""}${scheduled.startTime}`
+    const start = scheduled ? `${scheduled.dayOffset ? `${scheduled.dayOffset > 0 ? "+" : ""}${scheduled.dayOffset}d ` : ""}${scheduled.startTime}`
       : item.timing ? item.timing === "before-service" ? "Before service" : "Service" : item.startTime ?? "";
-    return `${group}<tr><td>${index + 1}</td><td>${printHtml(startLabel)}</td>
-      <td>${printHtml(item.durationMinutes ?? "")}</td><td><strong>${printHtml(item.title)}</strong>${item.notes ? `<div class="notes">${printHtml(item.notes)}</div>` : ""}</td>
-      <td>${printHtml(roles.join(", "))}${assignedNames.length ? `<div>${printHtml(assignedNames.join(", "))}</div>` : ""}${responsibilityText ? `<div class="notes">${printHtml(responsibilityText)}</div>` : ""}</td>
-      <td>${printHtml(songDetails)}</td></tr>`;
+    return {
+      number: index + 1,
+      section: servicePlanSectionHeading(plan, index),
+      start,
+      minutes: item.durationMinutes ?? "",
+      title: item.songRestricted ? "Restricted song" : item.title,
+      notes: item.songRestricted ? undefined : item.notes,
+      roles: roles.join(", "),
+      assignedNames: assignedNames.join(", "),
+      responsibilityText,
+      songDetails,
+    };
+  });
+}
+
+const agendaColumns = ["#", "Start", "Minutes", "Item", "Responsibility", "Song"];
+
+export async function downloadServicePlanPdf(options: ServicePlanPrintOptions, filename: string) {
+  const { downloadServiceTablePdf } = await import("./service-table-pdf");
+  await downloadServiceTablePdf({
+    title: options.title,
+    context: [options.context ?? "", options.responsible ? "Responsible person: " + options.responsible : ""],
+    notice: options.cancelled ? "Cancelled" : undefined,
+    headings: agendaColumns,
+    widths: ["5%", "8%", "7%", "36%", "23%", "21%"],
+    rows: servicePlanPrintRows(options).flatMap(row => [
+      ...(row.section ? [{ section: row.section }] : []),
+      { cells: [
+        String(row.number), row.start, String(row.minutes),
+        { main: row.title, detail: row.notes ? [row.notes] : [] },
+        [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"),
+        row.songDetails,
+      ] },
+    ]),
+  }, filename);
+}
+
+export function servicePlanPrintHtml(options: ServicePlanPrintOptions): string {
+  const { title, context, cancelled, responsible } = options;
+  const rows = servicePlanPrintRows(options).map((row, index) => {
+    const group = row.section ? `${index === 0 ? "" : "</tbody><tbody>"}<tr><th scope="rowgroup" colspan="6">${printHtml(row.section)}</th></tr>` : "";
+    return `${group}<tr><td>${row.number}</td><td>${printHtml(row.start)}</td>
+      <td>${printHtml(row.minutes)}</td><td><strong>${printHtml(row.title)}</strong>${row.notes ? `<div class="notes">${printHtml(row.notes)}</div>` : ""}</td>
+      <td>${printHtml(row.roles)}${row.assignedNames ? `<div>${printHtml(row.assignedNames)}</div>` : ""}${row.responsibilityText ? `<div class="notes">${printHtml(row.responsibilityText)}</div>` : ""}</td>
+      <td>${printHtml(row.songDetails)}</td></tr>`;
   });
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Service run sheet</title>
       <style>
@@ -62,7 +102,7 @@ export function servicePlanPrintHtml({ title, plan, eventStartTime, songs, conte
       <h1>${printHtml(title)}</h1>${context ? `<p>${printHtml(context)}</p>` : ""}
       ${cancelled ? "<p><strong>Cancelled</strong></p>" : ""}
       ${responsible ? `<p>Responsible person: ${printHtml(responsible)}</p>` : ""}
-      <table><caption>Service run sheet</caption><thead><tr><th scope="col">#</th><th scope="col">Start</th><th scope="col">Minutes</th><th scope="col">Item</th><th scope="col">Responsibility</th><th scope="col">Song</th></tr></thead>
+      <table><caption>Service run sheet</caption><thead><tr>${agendaColumns.map(heading => `<th scope="col">${heading}</th>`).join("")}</tr></thead>
       <tbody>${rows.join("")}</tbody></table></body></html>`;
 }
 

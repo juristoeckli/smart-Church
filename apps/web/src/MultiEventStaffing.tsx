@@ -1,0 +1,192 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import type { Contact } from "@smart-church/contracts";
+import { formatUserDate } from "./date-format";
+import { translate } from "./i18n";
+import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
+import { ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
+
+const endpoint = "/api/events/staffing-bulk";
+const maxEvents = 40;
+type OccupiedMode = "skip" | "replace";
+type Status = "ready" | "missing-role" | "choose-slot" | "occupied" | "already-assigned" | "ineligible" | "unavailable";
+type PreviewRow = {
+  eventId: string;
+  title?: string;
+  eventDate?: string;
+  status: Status;
+  positionIndex?: number;
+  positions?: Array<{ positionIndex: number; name: string; contactName?: string; occupied: boolean }>;
+  reasons?: string[];
+};
+type Preview = { revision: string; rows: PreviewRow[]; readyCount: number };
+type Applied = { applied: number; skipped: number };
+
+const statusKey = {
+  ready: "events.multiStaffReady", "missing-role": "events.multiStaffMissing", "choose-slot": "events.multiStaffChooseSlot",
+  occupied: "events.multiStaffOccupied", "already-assigned": "events.multiStaffAlreadyAssigned",
+  ineligible: "events.multiStaffIneligible", unavailable: "events.multiStaffUnavailable",
+} as const;
+const reasonKey = {
+  "protected-slot": "events.multiStaffProtected", qualification: "events.multiStaffQualification",
+  absence: "events.multiStaffAbsence", overlap: "events.multiStaffOverlap",
+  "batch-overlap": "events.multiStaffBatchOverlap", "invalid-choice": "events.multiStaffInvalidSlot",
+} as const;
+const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
+
+export function MultiEventStaffing({ eventIds, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+  eventIds: readonly string[];
+  roles: readonly ServiceStaffingRole[];
+  contacts: readonly Contact[];
+  groups: readonly StaffingCandidateGroup[];
+  departmentId: string;
+  csrfToken: string;
+  t: (message: string) => string;
+  onApplied: (result: Applied, keepSelection: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [staffingRoleId, setStaffingRoleId] = useState("");
+  const [contactId, setContactId] = useState("");
+  const [contactSearch, setContactSearch] = useState("");
+  const [occupied, setOccupied] = useState<OccupiedMode>("skip");
+  const [confirm, setConfirm] = useState(false);
+  const [keepSelection, setKeepSelection] = useState(true);
+  const [slots, setSlots] = useState<Record<string, number>>({});
+  const [review, setReview] = useState<{ key: string; result: Preview }>();
+  const [busy, setBusy] = useState<"preview" | "apply">();
+  const [error, setError] = useState("");
+  const pending = useRef<AbortController | null>(null);
+
+  useEffect(() => () => pending.current?.abort(), []);
+
+  const availablePeople = useMemo(() => contacts.filter(person => !person.archivedAt)
+    .sort((a, b) => personName(a).localeCompare(personName(b)) || a.id.localeCompare(b.id)), [contacts]);
+  const filteredPeople = availablePeople.filter(person => person.id === contactId || personName(person).toLocaleLowerCase()
+    .includes(contactSearch.toLocaleLowerCase().trim()));
+  const roleOptions = roles.filter(role => !role.archivedAt);
+  const input = { eventIds, staffingRoleId, contactId, occupied, confirm,
+    slotChoices: Object.entries(slots).map(([eventId, positionIndex]) => ({ eventId, positionIndex })) };
+  const key = JSON.stringify(input);
+  const canReview = eventIds.length >= 2 && eventIds.length <= maxEvents && roleOptions.some(role => role.id === staffingRoleId)
+    && availablePeople.some(contact => contact.id === contactId);
+  const canApply = canReview && review?.key === key && review.result.readyCount > 0;
+
+  function clearReview() {
+    setSlots({});
+    setReview(undefined);
+    setError("");
+  }
+
+  async function request(kind: "preview" | "apply") {
+    if (pending.current || !canReview || (kind === "apply" && !canApply)) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setError("");
+    setBusy(kind);
+    try {
+      const response = await fetch(endpoint + "/" + kind, {
+        method: "POST", signal: controller.signal,
+        headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
+        body: JSON.stringify(kind === "preview" ? input : { ...input, expectedRevision: review?.result.revision }),
+      });
+      const result = await response.json() as (Preview | Applied) & { error?: string };
+      if (controller.signal.aborted) return;
+      if (!response.ok) {
+        if (kind === "apply" && response.status === 409) setReview(undefined);
+        throw new Error(result.error ?? translate("events.multiStaffFailed"));
+      }
+      if (kind === "preview" && "revision" in result) setReview({ key, result });
+      else if (kind === "apply" && "applied" in result) {
+        setReview(undefined);
+        setSlots({});
+        onApplied(result, keepSelection);
+      } else throw new Error(translate("events.multiStaffFailed"));
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : translate("events.multiStaffFailed"));
+    } finally {
+      if (!controller.signal.aborted) {
+        pending.current = null;
+        setBusy(undefined);
+      }
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void request("preview");
+  }
+
+  return <details className="event-multi-staffing" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="button button-secondary">{translate("events.multiStaffOpen")}</summary>
+    {open && <div className="event-multi-staffing-body">
+      <form onSubmit={submit}>
+        <p>{translate("events.multiStaffSelection").replace("{count}", String(eventIds.length))}</p>
+        {eventIds.length > maxEvents && <p role="status">{translate("events.multiStaffLimit").replace("{count}", String(maxEvents))}</p>}
+        <fieldset disabled={Boolean(busy)} className="event-multi-staffing-fields">
+          <label>{translate("events.multiStaffRole")}<select required value={staffingRoleId} onChange={event => {
+            setStaffingRoleId(event.currentTarget.value); clearReview();
+          }}>
+            <option value="">{translate("events.multiStaffChooseRole")}</option>
+            {roleOptions.map(role => <option value={role.id} key={role.id}>{role.name}{role.category ? " · " + role.category : ""}</option>)}
+          </select></label>
+          <label>{translate("events.multiStaffFindPerson")}<input type="search" value={contactSearch} maxLength={120}
+            onChange={event => setContactSearch(event.currentTarget.value)} /></label>
+          <label>{translate("events.multiStaffVolunteer")}<select required value={contactId} onChange={event => {
+            setContactId(event.currentTarget.value); clearReview();
+          }}>
+            <option value="">{translate("events.multiStaffChoosePerson")}</option>
+            <ServiceVolunteerOptions contacts={filteredPeople} positions={[{ staffingRoleId }]} roles={roleOptions} groups={groups} t={t} />
+          </select></label>
+          <label>{translate("events.multiStaffOccupied")}<select value={occupied} onChange={event => {
+            setOccupied(event.currentTarget.value === "replace" ? "replace" : "skip");
+            setReview(undefined);
+          }}>
+            <option value="skip">{translate("events.multiStaffSkip")}</option>
+            <option value="replace">{translate("events.multiStaffReplace")}</option>
+          </select></label>
+          <label>{translate("events.multiStaffOutcome")}<select value={confirm ? "confirmed" : "requested"} onChange={event => {
+            setConfirm(event.currentTarget.value === "confirmed"); setReview(undefined);
+          }}>
+            <option value="requested">{translate("events.multiStaffRequest")}</option>
+            <option value="confirmed">{translate("events.multiStaffConfirm")}</option>
+          </select></label>
+          <label className="qualification-manager-active"><input type="checkbox" checked={keepSelection}
+            onChange={event => setKeepSelection(event.currentTarget.checked)} />{translate("events.multiStaffKeep")}</label>
+        </fieldset>
+        <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
+      </form>
+      {error && <p role="alert" className="user-access-feedback user-access-feedback-error">{error}</p>}
+      {review && <>
+        <div className="table-scroll"><table className="people-table">
+          <thead><tr><th scope="col">{translate("events.gathering")}</th><th scope="col">{translate("events.multiStaffPosition")}</th><th scope="col">{translate("events.multiStaffResult")}</th></tr></thead>
+          <tbody>{review.result.rows.map(row => <tr key={row.eventId}>
+            <th scope="row">{row.title ?? translate("events.multiStaffUnavailable")}{row.eventDate && <small>{formatUserDate(row.eventDate)}</small>}</th>
+            <td>{row.positions && (row.positions.length > 1 || row.status === "choose-slot")
+              ? <select aria-label={translate("events.multiStaffPosition") + " · " + (row.title ?? "")}
+                  value={slots[row.eventId] ?? ""} disabled={Boolean(busy)} onChange={event => {
+                    const value = event.currentTarget.value;
+                    setSlots(current => {
+                      const next = { ...current };
+                      if (value === "") delete next[row.eventId];
+                      else next[row.eventId] = Number(value);
+                      return next;
+                    });
+                  }}>
+                  <option value="">{translate("events.multiStaffChooseSlot")}</option>
+                  {row.positions.map(position => <option value={position.positionIndex} key={position.positionIndex}>
+                    {position.name} · #{position.positionIndex + 1}{position.contactName ? " · " + position.contactName
+                      : position.occupied ? " · " + translate("events.multiStaffOccupied") : ""}
+                  </option>)}
+                </select> : row.positions?.[0] ? <>{row.positions[0].name}{row.positions[0].contactName && <small>{row.positions[0].contactName}</small>}</> : "—"}</td>
+            <td>{translate(statusKey[row.status])}
+              {row.reasons?.map(reason => reasonKey[reason as keyof typeof reasonKey]).filter(Boolean).map((label, i) => <small key={i}>{translate(label)}</small>)}</td>
+          </tr>)}</tbody>
+        </table></div>
+        <p role="status">{review.key === key
+          ? translate("events.multiStaffReadyCount").replace("{count}", String(review.result.readyCount))
+          : translate("events.multiStaffReviewAgain")}</p>
+        <button className="button button-primary" type="button" disabled={!canApply || Boolean(busy)}
+          onClick={() => void request("apply")}>{translate(confirm ? "events.multiStaffApplyConfirm" : "events.multiStaffApplyRequest")}</button>
+      </>}
+    </div>}
+  </details>;
+}

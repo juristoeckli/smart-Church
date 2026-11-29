@@ -1,4 +1,5 @@
 import type { ServiceEventTemplateDefaults } from "@smart-church/contracts";
+import { factSelectionProperties, normalizeEventFactSelection } from "./service-event-fact-selection.js";
 
 const eventKinds = ["service", "meeting", "community", "other"] as const;
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -8,6 +9,7 @@ export const serviceEventTemplateDefaultsSchema = {
   type: ["object", "null"],
   additionalProperties: false,
   properties: {
+    ...factSelectionProperties,
     title: { type: "string", maxLength: textLimit.title },
     kind: { type: "string", enum: eventKinds },
     location: { type: "string", maxLength: textLimit.location },
@@ -20,11 +22,13 @@ export const serviceEventTemplateDefaultsSchema = {
 export function normalizeEventTemplateDefaults(input: unknown): ServiceEventTemplateDefaults | null | undefined {
   if (input === null) return null;
   if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
-  const known = ["title", "kind", "location", "description", "startTime", "endTime"];
+  const known = ["title", "kind", "location", "description", "startTime", "endTime", ...Object.keys(factSelectionProperties)];
   const values = input as Record<string, unknown>;
   if (Object.keys(values).some(key => !known.includes(key))) return undefined;
 
-  const result: ServiceEventTemplateDefaults = {};
+  const facts = normalizeEventFactSelection(values);
+  if (!facts) return undefined;
+  const result: ServiceEventTemplateDefaults = { ...facts };
   for (const field of ["title", "location", "description"] as const) {
     const value = values[field];
     if (value === undefined) continue;

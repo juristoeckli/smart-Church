@@ -1,4 +1,5 @@
 import type { ServiceEventTemplateDefaults } from "@smart-church/contracts";
+import { EventFactSelectionFields, useEventFactDefinitions } from "./EventFactSelectionFields";
 import { translate } from "./i18n";
 
 const eventKinds = ["service", "meeting", "community", "other"] as const;
@@ -15,11 +16,13 @@ export function applyServiceEventDefaults(form: HTMLFormElement, defaults: Servi
   }
 }
 
-export function ServiceEventDefaultsFields({ value, onChange }: {
+export function ServiceEventDefaultsFields({ departmentId, value, onChange }: {
+  departmentId: string;
   value?: ServiceEventTemplateDefaults | null;
   onChange: (defaults: ServiceEventTemplateDefaults) => void;
 }) {
   const defaults = value ?? {};
+  const definitions = useEventFactDefinitions(departmentId, true);
   function update<K extends keyof ServiceEventTemplateDefaults>(field: K, next: ServiceEventTemplateDefaults[K]) {
     onChange({ ...defaults, [field]: next || undefined });
   }
@@ -45,5 +48,7 @@ export function ServiceEventDefaultsFields({ value, onChange }: {
     </div>
     <label>{translate("events.descriptionField")}<textarea rows={2} maxLength={2000} value={defaults.description ?? ""}
       onChange={event => update("description", event.currentTarget.value)} /></label>
+    <EventFactSelectionFields value={{ factDefinitionIds: defaults.factDefinitionIds, builtInFactKeys: defaults.builtInFactKeys }}
+      onChange={selection => onChange({ ...defaults, ...selection })} state={definitions} />
   </fieldset>;
 }
