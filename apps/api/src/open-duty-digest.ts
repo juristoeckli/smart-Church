@@ -92,7 +92,7 @@ export function registerOpenDutyDigest(app: FastifyInstance, context: Context) {
 const pendingRecipients = `
   SELECT subscription.department_id,subscription.user_id,subscription.group_ids,
     lower(btrim(account.email)) AS email, account.language,
-    clock.week::text AS week, clock.local_now::text AS local_now,
+    clock.week::text AS week, clock.local_now::text AS local_now, COALESCE(zone.name,'UTC') AS time_zone,
     CASE WHEN subscription.attempt_week=clock.week THEN subscription.attempt_count ELSE 0 END AS attempts
   FROM open_duty_digest_subscriptions subscription
   JOIN department_memberships member USING (department_id,user_id)
@@ -109,27 +109,63 @@ const pendingRecipients = `
 
 type DigestRecipient = {
   department_id: string; user_id: string; group_ids: string[]; email: string; language: string;
-  week: string; local_now: string; attempts: number;
+  week: string; local_now: string; time_zone: string; attempts: number;
 };
-type OpenDuty = { title: string; date: string; time: string; role: string; declined: boolean };
+type DutyActivity = { title: string; date: string; time: string; role: string; status: "open" | "declined" | "swapped" };
 
 const openDuties = `
+  WITH accepted_swap_assignments AS MATERIALIZED (
+    SELECT assignment.event_id,assignment.position_index,assignment.contact_id
+    FROM event_position_swap_requests swap
+    JOIN service_events source ON source.id=swap.event_id AND source.department_id=$1
+      AND source.source_system IS NULL
+    JOIN service_events target ON target.id=COALESCE(swap.target_event_id,swap.event_id) AND target.department_id=$1
+      AND target.source_system IS NULL
+    JOIN contacts requester ON requester.id=swap.requester_contact_id AND requester.department_id=$1
+    JOIN contacts partner ON partner.id=swap.target_contact_id AND partner.department_id=$1
+    CROSS JOIN LATERAL (VALUES
+      (source.id,swap.from_position_index,partner.id,partner.archived_at IS NULL),
+      (target.id,swap.to_position_index,requester.id,requester.archived_at IS NULL)
+    ) assignment(event_id,position_index,contact_id,contact_active)
+    WHERE swap.status='accepted' AND requester.id<>partner.id AND assignment.contact_active
+      AND swap.responded_at>=swap.created_at
+      AND swap.responded_at BETWEEN (($3::timestamp - interval '7 days') AT TIME ZONE $4) AND now()
+      -- The swap records a departure for the previous assignee, so check only the incoming assignee's history.
+      AND NOT EXISTS (
+        SELECT 1 FROM event_staffing_request_history history
+        WHERE history.department_id=$1 AND history.event_id=assignment.event_id
+          AND history.position_index=assignment.position_index AND history.contact_id=assignment.contact_id
+          AND history.recorded_at>swap.responded_at AND history.status IN ('cleared','reassigned')
+      )
+  )
   SELECT event.title,event.event_date::text AS date,
     CASE WHEN event.is_all_day THEN '' ELSE to_char(event.start_time,'HH24:MI') END AS time,
-    btrim(position.item->>'name') AS role, COALESCE(response.status,position.item->>'sourceResponseStatus','')='declined' AS declined
+    btrim(position.item->>'name') AS role, activity.status
   FROM service_events event
   CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
     WITH ORDINALITY position(item,ordinal)
   LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=position.ordinal-1
     AND response.contact_id::text=lower(position.item->>'contactId')
+  CROSS JOIN LATERAL (SELECT CASE
+    WHEN COALESCE(response.status,position.item->>'sourceResponseStatus','')='declined' THEN 'declined'
+    WHEN NULLIF(position.item->>'contactId','') IS NULL
+      AND NULLIF(btrim(position.item->>'sourceAssigneeName'),'') IS NULL
+      AND NULLIF(btrim(position.item->>'sourcePastorName'),'') IS NULL THEN 'open'
+    WHEN event.source_system IS NULL
+      AND position.item->>'churchToolsManaged' IS DISTINCT FROM 'true'
+      AND position.item->>'churchToolsAgendaGroup' IS NULL
+      AND NULLIF(position.item->>'sourceAssigneeName','') IS NULL
+      AND NULLIF(position.item->>'sourcePastorName','') IS NULL
+      AND NULLIF(position.item->>'sourceResponseStatus','') IS NULL
+      AND EXISTS (SELECT 1 FROM accepted_swap_assignments assignment
+        WHERE assignment.event_id=event.id AND assignment.position_index=position.ordinal-1
+          AND assignment.contact_id::text=lower(position.item->>'contactId')) THEN 'swapped'
+  END AS status) activity
   WHERE event.department_id=$1 AND event.cancelled_at IS NULL
     AND event.event_date BETWEEN $3::timestamp::date AND $3::timestamp::date+6
     AND (event.is_all_day OR event.event_date+event.start_time>$3::timestamp)
     AND NULLIF(btrim(position.item->>'name'),'') IS NOT NULL
-    AND (COALESCE(response.status,position.item->>'sourceResponseStatus','')='declined'
-      OR (NULLIF(position.item->>'contactId','') IS NULL
-        AND NULLIF(btrim(position.item->>'sourceAssigneeName'),'') IS NULL
-        AND NULLIF(btrim(position.item->>'sourcePastorName'),'') IS NULL))
+    AND activity.status IS NOT NULL
     AND EXISTS (SELECT 1 FROM service_staffing_role_candidate_groups link
       JOIN church_groups candidate ON candidate.department_id=link.department_id AND candidate.id=link.group_id AND candidate.status='active'
       WHERE link.department_id=$1 AND link.group_id=ANY($2::uuid[])
@@ -137,10 +173,10 @@ const openDuties = `
   ORDER BY event.event_date,event.start_time,event.id,position.ordinal LIMIT 101`;
 
 const copy = {
-  en: { subject: "Open volunteer duties this week", open: "Unfilled", declined: "Declined", allDay: "All day", more: "Open Services & Events to see additional duties." },
-  de: { subject: "Offene Dienste in dieser Woche", open: "Unbesetzt", declined: "Abgesagt", allDay: "Ganztägig", more: "Öffne Gottesdienste & Veranstaltungen für weitere Dienste." },
-  fr: { subject: "Services à pourvoir cette semaine", open: "À pourvoir", declined: "Refusé", allDay: "Toute la journée", more: "Ouvrez Services et événements pour voir les autres services." },
-  it: { subject: "Ruoli da coprire questa settimana", open: "Da coprire", declined: "Rifiutato", allDay: "Tutto il giorno", more: "Apri Servizi ed eventi per vedere gli altri ruoli." },
+  en: { subject: "Open volunteer duties this week", open: "Unfilled", declined: "Declined", swapped: "Swapped", allDay: "All day", more: "Open Services & Events to see additional duties." },
+  de: { subject: "Offene Dienste in dieser Woche", open: "Unbesetzt", declined: "Abgesagt", swapped: "Getauscht", allDay: "Ganztägig", more: "Öffne Gottesdienste & Veranstaltungen für weitere Dienste." },
+  fr: { subject: "Services à pourvoir cette semaine", open: "À pourvoir", declined: "Refusé", swapped: "Échangé", allDay: "Toute la journée", more: "Ouvrez Services et événements pour voir les autres services." },
+  it: { subject: "Ruoli da coprire questa settimana", open: "Da coprire", declined: "Rifiutato", swapped: "Scambiato", allDay: "Tutto il giorno", more: "Apri Servizi ed eventi per vedere gli altri ruoli." },
 } as const;
 
 export async function deliverOpenDutyDigests(pool: Pool, departmentIds: string[], email: ModuleServerContext["email"],
@@ -170,13 +206,15 @@ export async function deliverOpenDutyDigests(pool: Pool, departmentIds: string[]
         continue;
       }
       const suppressed = await client.query("SELECT 1 FROM module_notification_email_suppressions WHERE email=$1", [recipient.email]);
-      const duties = suppressed.rowCount ? [] : (await client.query<OpenDuty>(openDuties, [departmentId, recipient.group_ids, recipient.local_now])).rows;
+      const duties = suppressed.rowCount ? [] : (await client.query<DutyActivity>(
+        openDuties, [departmentId, recipient.group_ids, recipient.local_now, recipient.time_zone],
+      )).rows;
       let retry = false;
       if (duties.length) {
         const language = Object.hasOwn(copy, recipient.language) ? recipient.language as keyof typeof copy : "en";
         const labels = copy[language];
         const lines = duties.slice(0, 100).map(duty =>
-          `${duty.date} · ${duty.time || labels.allDay} · ${duty.title} · ${duty.role} (${duty.declined ? labels.declined : labels.open})`);
+          `${duty.date} · ${duty.time || labels.allDay} · ${duty.title} · ${duty.role} (${labels[duty.status]})`);
         if (duties.length > lines.length) lines.push("", labels.more);
         if (eventsUrl) lines.push("", eventsUrl);
         try {

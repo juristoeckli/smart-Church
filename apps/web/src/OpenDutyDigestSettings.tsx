@@ -69,7 +69,7 @@ export function OpenDutyDigestSettings({ departmentId, csrfToken, groups, t }: {
   return <details className="directory-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{t("Weekly open-duty email")}</summary>
     {open && <div className="stack" aria-busy={busy}>
-      <p>{t("Every Monday at 08:00 local time, get a list of unfilled or declined duties for the next seven days. The email includes roles linked to the groups you select.")}</p>
+      <p>{t("Every Monday at 08:00 local time, receive a list of unfilled, declined, or recently swapped duties in the next seven days for your selected groups.")}</p>
       {!preferences && !error && <p role="status">{t("Loading weekly duty email settings…")}</p>}
       {!preferences && error && <button className="button button-secondary" type="button" onClick={() => setRetry((value) => value + 1)}>{t("Retry")}</button>}
       {preferences && <>
