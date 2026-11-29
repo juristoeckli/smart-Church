@@ -1,15 +1,17 @@
 import type { Pool, PoolClient } from "pg";
 import type { EmailConnector, ModuleServerContext } from "./modules/module-sdk.js";
 
-export async function queueEventCancellationEmails(client: PoolClient, departmentId: string, eventId: string, cancellationId: string) {
+export async function queueEventCancellationEmails(client: PoolClient, departmentId: string, cancellationIds: string[]) {
   await client.query(
     `INSERT INTO event_cancellation_emails(cancellation_id,department_id,recipient_email)
-     SELECT DISTINCT $3::uuid,$1::uuid,lower(btrim(registration.email))
-       FROM event_registrations registration
-       JOIN service_events event ON event.id=registration.event_id
+     SELECT DISTINCT audit.id,audit.department_id,lower(btrim(registration.email))
+       FROM service_event_lifecycle_audit audit
+       JOIN service_events event ON event.id=audit.event_id AND event.department_id=audit.department_id
+       JOIN event_registrations registration ON registration.event_id=event.id
        JOIN departments department ON department.id=event.department_id
        LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
-      WHERE event.department_id=$1 AND event.id=$2 AND registration.status IN ('registered','waitlisted')
+      WHERE audit.department_id=$1 AND audit.id=ANY($2::uuid[]) AND audit.action='cancelled'
+        AND registration.status IN ('registered','waitlisted')
         AND event.event_date >= (now() AT TIME ZONE COALESCE(zone.name,'UTC'))::date
         AND length(btrim(registration.email)) BETWEEN 3 AND 254
         AND NOT EXISTS (
@@ -17,7 +19,7 @@ export async function queueEventCancellationEmails(client: PoolClient, departmen
           JOIN app_users account ON account.id=membership.user_id
           WHERE membership.department_id=$1 AND lower(btrim(account.email))=lower(btrim(registration.email))
         )`,
-    [departmentId, eventId, cancellationId],
+    [departmentId, cancellationIds],
   );
 }
 

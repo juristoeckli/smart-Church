@@ -2593,6 +2593,10 @@ const coreStaticAuditTranslations: ModuleLocales = {
     "This gathering": "Diese Veranstaltung",
     "This and following gatherings": "Diese und folgende Veranstaltungen",
     "All gatherings in this series": "Alle Veranstaltungen dieser Serie",
+    "Cancel gathering": "Veranstaltung absagen",
+    "Cancellation reason": "Absagegrund",
+    "The reason is included in cancellation notices.": "Der Grund wird in den Absagehinweisen aufgeführt.",
+    "Confirm cancellation": "Absage bestätigen",
     "gatherings in this series": "Veranstaltungen dieser Serie",
     "e.g. Welcome and opening song": "z. B. Begrüßung und Eröffnungslied"
   },
@@ -2639,6 +2643,10 @@ const coreStaticAuditTranslations: ModuleLocales = {
     "This gathering": "Cette rencontre",
     "This and following gatherings": "Cette rencontre et les suivantes",
     "All gatherings in this series": "Toutes les rencontres de cette série",
+    "Cancel gathering": "Annuler la rencontre",
+    "Cancellation reason": "Motif de l’annulation",
+    "The reason is included in cancellation notices.": "Le motif est indiqué dans les avis d’annulation.",
+    "Confirm cancellation": "Confirmer l’annulation",
     "gatherings in this series": "rencontres de cette série",
     "e.g. Welcome and opening song": "p. ex. accueil et chant d’ouverture"
   },
@@ -2685,6 +2693,10 @@ const coreStaticAuditTranslations: ModuleLocales = {
     "This gathering": "Questo incontro",
     "This and following gatherings": "Questo incontro e i successivi",
     "All gatherings in this series": "Tutti gli incontri della serie",
+    "Cancel gathering": "Annulla incontro",
+    "Cancellation reason": "Motivo dell’annullamento",
+    "The reason is included in cancellation notices.": "Il motivo è incluso nelle notifiche di annullamento.",
+    "Confirm cancellation": "Conferma annullamento",
     "gatherings in this series": "le riunioni di questa serie",
     "e.g. Welcome and opening song": "ad es. benvenuto e canto iniziale"
   }

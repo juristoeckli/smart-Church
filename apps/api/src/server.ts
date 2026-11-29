@@ -2914,12 +2914,24 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   });
 });
 
-app.post<{ Params: { id: string }; Body: { reason: string } }>("/api/events/:id/cancel", {
+async function lockServiceSeries(client: PoolClient, departmentId: string, seriesId: string) {
+  const { rows } = await client.query<{
+    id: string; event_date: string; start_time: string; source_system: string | null;
+    positions: ServiceEvent["positions"]; cancelled_at: Date | null;
+  }>(
+    `SELECT id,event_date::text,start_time::text,source_system,positions,cancelled_at
+       FROM service_events WHERE department_id=$1 AND recurrence_id=$2 ORDER BY id FOR UPDATE`,
+    [departmentId, seriesId],
+  );
+  return rows.sort((a, b) => a.event_date.localeCompare(b.event_date) || a.start_time.localeCompare(b.start_time) || a.id.localeCompare(b.id));
+}
+
+app.post<{ Params: { id: string }; Body: { reason: string; scope?: "single" | "following" | "all" } }>("/api/events/:id/cancel", {
   schema: {
     params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string", minLength: 1, maxLength: 1000 } } },
+    body: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string", minLength: 1, maxLength: 1000 }, scope: { type: "string", enum: ["single", "following", "all"] } } },
   },
-}, async (request, reply): Promise<{ cancelled: true; cancelledAt: string } | { error: string }> => {
+}, async (request, reply): Promise<{ cancelled: true; cancelledAt: string; cancelledEventIds?: string[] } | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
@@ -2929,30 +2941,48 @@ app.post<{ Params: { id: string }; Body: { reason: string } }>("/api/events/:id/
   try {
     await client.query("BEGIN");
     if (!await lockDepartmentForWrite(client, selectedDepartmentId)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This location is read-only while it is a redundancy standby or fenced site." }); }
-    const event = await client.query<{ id: string; title: string; event_date: string; source_system: string | null }>(
-      "SELECT id,title,event_date::text,source_system FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, selectedDepartmentId],
+    const scope = request.body.scope ?? "single";
+    const anchor = (await client.query<{ id: string; recurrence_id: string | null; source_system: string | null }>(
+      "SELECT id,recurrence_id,source_system FROM service_events WHERE id=$1 AND department_id=$2" + (scope === "single" ? " FOR UPDATE" : ""),
+      [request.params.id, selectedDepartmentId],
+    )).rows[0];
+    if (!anchor) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
+    if (anchor.source_system) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported events are read-only. Cancel them in the source system and sync again." }); }
+    let targetIds = [anchor.id];
+    if (scope !== "single") {
+      if (!anchor.recurrence_id) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "This gathering is not part of a recurring series." }); }
+      const series = await lockServiceSeries(client, selectedDepartmentId, anchor.recurrence_id);
+      const index = series.findIndex((row) => row.id === anchor.id);
+      if (index < 0) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This series changed while you were editing it. Refresh the schedule and try again." }); }
+      const targets = scope === "following" ? series.slice(index) : series;
+      if (targets.some((target) => target.source_system)) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported events are read-only. Cancel them in the source system and sync again." }); }
+      targetIds = targets.map((target) => target.id);
+    }
+    const actor = request.authenticatedUser?.id ?? null;
+    const changed = await client.query<{ id: string; cancelled_at: Date | string }>(
+      `UPDATE service_events SET cancelled_at=now(),cancelled_by=$3,cancellation_reason=$4,updated_at=now()
+        WHERE id=ANY($1::uuid[]) AND department_id=$2 AND cancelled_at IS NULL RETURNING id,cancelled_at`,
+      [targetIds, selectedDepartmentId, actor, reason],
     );
-    if (!event.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
-    if (event.rows[0].source_system) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported events are read-only. Cancel them in the source system and sync again." }); }
-    const changed = await client.query<{ cancelled_at: Date | string }>(
-      "UPDATE service_events SET cancelled_at=now(),cancelled_by=$3,cancellation_reason=$4,updated_at=now() WHERE id=$1 AND department_id=$2 AND cancelled_at IS NULL RETURNING cancelled_at",
-      [request.params.id, selectedDepartmentId, request.authenticatedUser?.id ?? null, reason],
+    if (!changed.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: scope === "single" ? "This event is already cancelled." : "All selected gatherings are already cancelled." }); }
+    const changedIds = changed.rows.map((row) => row.id);
+    const audit = await client.query<{ id: string }>(
+      `INSERT INTO service_event_lifecycle_audit(id,department_id,event_id,actor_user_id,action,reason)
+       SELECT gen_random_uuid(),$1::uuid,event_id,$3::uuid,'cancelled',$4::text FROM unnest($2::uuid[]) AS affected(event_id) RETURNING id`,
+      [selectedDepartmentId, changedIds, actor, reason],
     );
-    if (!changed.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event is already cancelled." }); }
-    const cancellationId = randomUUID();
+    await queueEventCancellationEmails(client, selectedDepartmentId, audit.rows.map((row) => row.id));
     await client.query(
-      "INSERT INTO service_event_lifecycle_audit(id,department_id,event_id,actor_user_id,action,reason) VALUES($1,$2,$3,$4,'cancelled',$5)",
-      [cancellationId, selectedDepartmentId, request.params.id, request.authenticatedUser?.id ?? null, reason],
+      `UPDATE event_position_swap_requests SET status='cancelled',responded_at=now()
+        WHERE (event_id=ANY($1::uuid[]) OR target_event_id=ANY($1::uuid[])) AND status='pending'`, [changedIds],
     );
-    await queueEventCancellationEmails(client, selectedDepartmentId, request.params.id, cancellationId);
-    await client.query("UPDATE event_position_swap_requests SET status='cancelled',responded_at=now() WHERE (event_id=$1 OR target_event_id=$1) AND status='pending'", [request.params.id]);
     const notificationTable = await client.query<{ table_name: string | null }>("SELECT to_regclass('public.module_notifications')::text AS table_name");
     if (notificationTable.rows[0]?.table_name) {
       // Keep notification records for audit, but prevent any queued reminder
       // email from sending after this transaction commits.
       await client.query(
-        "UPDATE module_notifications SET read_at=COALESCE(read_at,now()),email_enabled=false WHERE department_id=$1 AND (event_id=$2 OR related_event_id=$2) AND kind IN ('event_reminder','service_request','follow_up_assignment','follow_up_reminder')",
-        [selectedDepartmentId, request.params.id],
+        "UPDATE module_notifications SET read_at=COALESCE(read_at,now()),email_enabled=false WHERE department_id=$1 AND (event_id=ANY($2::uuid[]) OR related_event_id=ANY($2::uuid[])) AND kind IN ('event_reminder','service_request','follow_up_assignment','follow_up_reminder')",
+        [selectedDepartmentId, changedIds],
       );
       const deliveryTable = await client.query<{ table_name: string | null }>("SELECT to_regclass('public.module_notification_email_deliveries')::text AS table_name");
       if (deliveryTable.rows[0]?.table_name) {
@@ -2960,34 +2990,38 @@ app.post<{ Params: { id: string }; Body: { reason: string } }>("/api/events/:id/
           `UPDATE module_notification_email_deliveries delivery SET status='skipped',last_error='Event cancelled.',updated_at=now()
             WHERE delivery.status IN ('pending','failed') AND delivery.notification_id IN (
               SELECT notification.id FROM module_notifications notification
-               WHERE notification.department_id=$1 AND (notification.event_id=$2 OR notification.related_event_id=$2)
+               WHERE notification.department_id=$1 AND (notification.event_id=ANY($2::uuid[]) OR notification.related_event_id=ANY($2::uuid[]))
                  AND notification.kind IN ('event_reminder','service_request','follow_up_assignment','follow_up_reminder'))`,
-          [selectedDepartmentId, request.params.id],
+          [selectedDepartmentId, changedIds],
         );
       }
       await client.query(
-        `INSERT INTO module_notifications(id,department_id,recipient_user_id,kind,title,body,related_event_id,sender_user_id,in_app_enabled,email_enabled)
-         SELECT gen_random_uuid(),$1,recipients.user_id,'announcement',left('Event cancelled: ' || $2,120),left($3,2000),$4,$5,true,true
-           FROM (
-             SELECT DISTINCT membership.user_id
-               FROM service_events event
-               CROSS JOIN LATERAL jsonb_array_elements(event.positions) AS position
-               JOIN department_memberships membership ON membership.department_id=event.department_id AND membership.contact_id=(position->>'contactId')::uuid
-              WHERE event.id=$4
-             UNION
-             SELECT DISTINCT membership.user_id
-               FROM event_registrations registration
-               JOIN service_events event ON event.id=registration.event_id
-               JOIN app_users account ON lower(btrim(account.email))=lower(btrim(registration.email))
-               JOIN department_memberships membership ON membership.department_id=event.department_id AND membership.user_id=account.id
-              WHERE event.id=$4 AND registration.status IN ('registered','waitlisted')
-           ) recipients
+        `WITH affected AS (
+           SELECT id,department_id,title,event_date,positions FROM service_events WHERE department_id=$1 AND id=ANY($2::uuid[])
+         ), recipients AS (
+           SELECT event.id AS event_id,membership.user_id
+             FROM affected event
+             CROSS JOIN LATERAL jsonb_array_elements(event.positions) AS position
+             JOIN department_memberships membership ON membership.department_id=event.department_id AND membership.contact_id::text=lower(position->>'contactId')
+           UNION
+           SELECT event.id,membership.user_id
+             FROM affected event
+             JOIN event_registrations registration ON registration.event_id=event.id
+             JOIN app_users account ON lower(btrim(account.email))=lower(btrim(registration.email))
+             JOIN department_memberships membership ON membership.department_id=event.department_id AND membership.user_id=account.id
+            WHERE registration.status IN ('registered','waitlisted')
+         )
+         INSERT INTO module_notifications(id,department_id,recipient_user_id,kind,title,body,related_event_id,sender_user_id,in_app_enabled,email_enabled)
+         SELECT gen_random_uuid(),event.department_id,recipient.user_id,'announcement',left('Event cancelled: ' || event.title,120),
+                left('“' || event.title || '” on ' || event.event_date::text || ' has been cancelled. Reason: ' || $3::text,2000),
+                event.id,$4::uuid,true,true
+           FROM affected event JOIN recipients recipient ON recipient.event_id=event.id
          ON CONFLICT DO NOTHING`,
-        [selectedDepartmentId, event.rows[0].title, `“${event.rows[0].title}” on ${event.rows[0].event_date} has been cancelled. Reason: ${reason}`, request.params.id, request.authenticatedUser?.id ?? null],
+        [selectedDepartmentId, changedIds, reason, actor],
       );
     }
     await client.query("COMMIT");
-    return { cancelled: true, cancelledAt: new Date(changed.rows[0].cancelled_at).toISOString() };
+    return { cancelled: true, cancelledAt: new Date(changed.rows[0].cancelled_at).toISOString(), ...(request.body.scope ? { cancelledEventIds: changedIds } : {}) };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 });
@@ -3184,11 +3218,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
       if (source.source_system) return reply.code(403).send({ error: "Imported gatherings are read-only. Edit them in the source system and sync again." });
       return reply.code(400).send({ error: "This gathering is not part of a recurring series." });
     }
-    const series = (await client.query<{ id: string; event_date: string; start_time: string; source_system: string | null; positions: ServiceEvent["positions"]; cancelled_at: Date | null }>(
-      "SELECT id,event_date::text,start_time::text,source_system,positions,cancelled_at FROM service_events WHERE department_id=$1 AND recurrence_id=$2 ORDER BY id FOR UPDATE",
-      [selectedDepartmentId, source.recurrence_id],
-    )).rows;
-    series.sort((a, b) => a.event_date.localeCompare(b.event_date) || a.start_time.localeCompare(b.start_time) || a.id.localeCompare(b.id));
+    const series = await lockServiceSeries(client, selectedDepartmentId, source.recurrence_id);
     const selectedIndex = series.findIndex((row) => row.id === request.params.id.toLowerCase());
     if (selectedIndex < 0) {
       await client.query("ROLLBACK");

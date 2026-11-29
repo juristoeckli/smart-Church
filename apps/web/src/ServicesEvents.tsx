@@ -634,6 +634,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [scheduleView, setScheduleView] = useState<ScheduleView>("list");
   const [calendarMonth, setCalendarMonth] = useState(() => departmentDateString(departmentTimeZone).slice(0, 7));
   const [detailsEvent, setDetailsEvent] = useState<ServiceEvent | null>(null);
+  const [cancellationEvent, setCancellationEvent] = useState<ServiceEvent | null>(null);
+  const [cancellationSaving, setCancellationSaving] = useState(false);
+  const [cancellationError, setCancellationError] = useState("");
   const [myDutiesEventId, setMyDutiesEventId] = useState<string | null>(null);
   const [attachmentNavigation, setAttachmentNavigation] = useState<{ eventId: string; requestId: number } | null>(null);
   const [query, setQuery] = useState("");
@@ -1009,29 +1012,63 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     }
   }
 
-  async function updateEventCancellation(event: ServiceEvent, action: "cancel" | "restore") {
-    const reason = action === "cancel"
-      ? window.prompt(`Reason for cancelling “${event.title}”. The reason is included in cancellation notices.`)?.trim()
-      : undefined;
-    if (action === "cancel" && !reason) return;
-    if (action === "restore" && !window.confirm(`Restore “${event.title}” and reopen its registrations and volunteer responses?`)) return;
+  function openEventCancellation(event: ServiceEvent) {
+    setCancellationError("");
+    setCancellationEvent(event);
+    setDetailsEvent(null);
+    setAttachmentNavigation(null);
+  }
+
+  function closeEventCancellation() {
+    if (cancellationSaving) return;
+    setDetailsEvent(cancellationEvent);
+    setCancellationEvent(null);
+  }
+
+  async function submitEventCancellation(submission: FormEvent<HTMLFormElement>) {
+    submission.preventDefault();
+    if (!cancellationEvent || cancellationSaving) return;
+    const fields = new FormData(submission.currentTarget);
+    const scope = fields.get("scope") ?? "single";
+    const reason = String(fields.get("reason") ?? "").trim();
+    setCancellationError("");
+    setCancellationSaving(true);
     try {
-      const response = await fetch(`/api/events/${event.id}/${action === "cancel" ? "cancel" : "restore"}`, {
+      const response = await fetch(`/api/events/${cancellationEvent.id}/cancel`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId },
-        ...(action === "cancel" ? { body: JSON.stringify({ reason }) } : {}),
+        body: JSON.stringify({ reason, scope }),
       });
-      const result = await response.json() as { error?: string; cancelledAt?: string };
-      if (!response.ok) throw new Error(result.error ?? `Could not ${action} this event.`);
-      const updated = { ...event, ...(action === "cancel" ? { cancelledAt: result.cancelledAt, cancellationReason: reason, sharedAgendaSourceId: undefined } : { cancelledAt: undefined, cancellationReason: undefined }) };
+      const result = await response.json() as { error?: string; cancelledAt?: string; cancelledEventIds?: string[] };
+      if (!response.ok) throw new Error(result.error ?? "Could not cancel the selected gatherings.");
+      const ids = new Set(result.cancelledEventIds ?? [cancellationEvent.id]);
       setEvents((current) => current.map((item) => {
-        if (item.id === event.id) return updated;
-        return action === "cancel" && item.sharedAgendaSourceId === event.id ? { ...item, sharedAgendaSourceId: undefined } : item;
+        if (ids.has(item.id)) return { ...item, cancelledAt: result.cancelledAt, cancellationReason: reason, sharedAgendaSourceId: undefined };
+        return item.sharedAgendaSourceId && ids.has(item.sharedAgendaSourceId) ? { ...item, sharedAgendaSourceId: undefined } : item;
       }));
-      setDetailsEvent((current) => current?.id === event.id ? updated : current);
-      onNotice(action === "cancel" ? `${event.title} was cancelled. Registrations and assignments were retained.` : `${event.title} was restored.`);
+      setCancellationEvent(null);
+      setScheduleRevision((current) => current + 1);
+      onNotice(scope === "single" ? `${cancellationEvent.title} was cancelled.` : `Cancelled ${ids.size} gatherings.`);
     } catch (error) {
-      onNotice(error instanceof Error ? error.message : `Could not ${action} this event.`);
+      setCancellationError(error instanceof Error ? error.message : "Could not cancel the selected gatherings.");
+    } finally { setCancellationSaving(false); }
+  }
+
+  async function restoreEvent(event: ServiceEvent) {
+    if (!window.confirm(`Restore “${event.title}” and reopen its registrations and volunteer responses?`)) return;
+    try {
+      const response = await fetch(`/api/events/${event.id}/restore`, {
+        method: "POST",
+        headers: { "x-department-id": departmentId },
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Could not restore this event.");
+      const updated = { ...event, cancelledAt: undefined, cancellationReason: undefined };
+      setEvents((current) => current.map((item) => item.id === event.id ? updated : item));
+      setDetailsEvent((current) => current?.id === event.id ? updated : current);
+      onNotice(`${event.title} was restored.`);
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : "Could not restore this event.");
     }
   }
 
@@ -1485,7 +1522,34 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         const roles = effectiveServicePlanRoles(item);
         const assignees = [...new Set([...servicePlanRoleAssignees(item, detailsEvent.positions ?? [], contacts), ...servicePlanContactNames(item, contacts)])];
         const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts));
-        return <Fragment key={`${item.title}-${index}`}>{section && <li className="event-details-plan-section"><strong>{section}</strong></li>}<li><span className="event-details-plan-time">{item.startTime ?? ""}</span><div><strong>{item.title}</strong>{roles.length > 0 && <span>{translate("events.responsiblePosition")}: {roles.join(", ")}</span>}{assignees.length > 0 && <span>Assigned: {assignees.join(", ")}</span>}{responsibilityText && <span>{responsibilityText}</span>}{item.durationMinutes && <span>{item.durationMinutes} {translate("events.minuteSuffix")}</span>}{song && <span>{servicePlanSongDetails(song, arrangement)}</span>}</div></li></Fragment>; })}</ul></section>}{Boolean(detailsEvent.assetIds?.length) && <p className="event-details-summary">{translate("events.assets").replace("{assets}", resources.filter((resource) => detailsEvent.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</p>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}>{translate("events.close")}</button>{canManage && !detailsEvent.importedFrom && <button className="button button-primary" type="button" onClick={() => { const event = detailsEvent; setDetailsEvent(null); setAttachmentNavigation(null); openEditModal(event); }}><Pencil size={14} />{translate("events.editEvent").replace("{title}", detailsEvent.title)}</button>}{canManage && !detailsEvent.importedFrom && <button className="button button-secondary" type="button" onClick={() => void updateEventCancellation(detailsEvent, detailsEvent.cancelledAt ? "restore" : "cancel")}>{detailsEvent.cancelledAt ? "Restore event" : "Cancel event"}</button>}</div></section></div>}      {isModalOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setIsModalOpen(false)}><section className="modal event-modal" role="dialog" aria-modal="true" aria-labelledby="event-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.scheduleFormEyebrow")}</span><h2 id="event-modal-title">{translate(editingEvent ? "events.editGathering" : "events.addGathering")}</h2><p>{translate("events.gatheringFormHelp")}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setIsModalOpen(false)}><X size={19} /></button></div><form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{servicePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value)}><option value="">{translate("events.chooseTemplate")}</option>{servicePlanTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : translate("events.selectPlanTemplate")}</small></label>}
+        return <Fragment key={`${item.title}-${index}`}>{section && <li className="event-details-plan-section"><strong>{section}</strong></li>}<li><span className="event-details-plan-time">{item.startTime ?? ""}</span><div><strong>{item.title}</strong>{roles.length > 0 && <span>{translate("events.responsiblePosition")}: {roles.join(", ")}</span>}{assignees.length > 0 && <span>Assigned: {assignees.join(", ")}</span>}{responsibilityText && <span>{responsibilityText}</span>}{item.durationMinutes && <span>{item.durationMinutes} {translate("events.minuteSuffix")}</span>}{song && <span>{servicePlanSongDetails(song, arrangement)}</span>}</div></li></Fragment>; })}</ul></section>}{Boolean(detailsEvent.assetIds?.length) && <p className="event-details-summary">{translate("events.assets").replace("{assets}", resources.filter((resource) => detailsEvent.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</p>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}>{translate("events.close")}</button>{canManage && !detailsEvent.importedFrom && <button className="button button-primary" type="button" onClick={() => { const event = detailsEvent; setDetailsEvent(null); setAttachmentNavigation(null); openEditModal(event); }}><Pencil size={14} />{translate("events.editEvent").replace("{title}", detailsEvent.title)}</button>}{canManage && !detailsEvent.importedFrom && <button className="button button-secondary" type="button" onClick={() => detailsEvent.cancelledAt ? void restoreEvent(detailsEvent) : openEventCancellation(detailsEvent)}>{detailsEvent.cancelledAt ? "Restore event" : "Cancel event"}</button>}</div></section></div>}
+      {cancellationEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEventCancellation(); }}>
+        <section className="modal" role="dialog" aria-modal="true" aria-labelledby="cancel-event-title">
+          <div className="modal-heading">
+            <div><h2 id="cancel-event-title">{translateModuleText("Cancel gathering", eventTranslations, getActiveLanguage())}</h2><p>{cancellationEvent.title} · {formatEventDate(cancellationEvent.eventDate)}</p></div>
+            <button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={closeEventCancellation} disabled={cancellationSaving}><X size={19} /></button>
+          </div>
+          <form onSubmit={(event) => void submitEventCancellation(event)}>
+            {cancellationEvent.seriesId && <label>{translateModuleText("Cancel", eventTranslations, getActiveLanguage())}
+              <select name="scope" defaultValue="single">
+                <option value="single">{translateModuleText("This gathering", eventTranslations, getActiveLanguage())}</option>
+                <option value="following">{translateModuleText("This and following gatherings", eventTranslations, getActiveLanguage())}</option>
+                <option value="all">{translateModuleText("All gatherings in this series", eventTranslations, getActiveLanguage())}</option>
+              </select>
+            </label>}
+            <label>{translateModuleText("Cancellation reason", eventTranslations, getActiveLanguage())}
+              <textarea name="reason" required maxLength={1000} rows={3} aria-describedby="cancel-event-help" />
+            </label>
+            <p id="cancel-event-help">{translateModuleText("The reason is included in cancellation notices.", eventTranslations, getActiveLanguage())}</p>
+            {cancellationError && <p role="alert">{cancellationError}</p>}
+            <div className="form-actions">
+              <button className="button button-secondary" type="button" onClick={closeEventCancellation} disabled={cancellationSaving}>{translate("events.close")}</button>
+              <button className="button button-primary" type="submit" disabled={cancellationSaving}>{translateModuleText("Confirm cancellation", eventTranslations, getActiveLanguage())}</button>
+            </div>
+          </form>
+        </section>
+      </div>}
+      {isModalOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setIsModalOpen(false)}><section className="modal event-modal" role="dialog" aria-modal="true" aria-labelledby="event-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.scheduleFormEyebrow")}</span><h2 id="event-modal-title">{translate(editingEvent ? "events.editGathering" : "events.addGathering")}</h2><p>{translate("events.gatheringFormHelp")}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setIsModalOpen(false)}><X size={19} /></button></div><form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{servicePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value)}><option value="">{translate("events.chooseTemplate")}</option>{servicePlanTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : translate("events.selectPlanTemplate")}</small></label>}
         <label>{translate("events.titleField")}<input name="title" autoFocus required maxLength={160} defaultValue={editingEvent?.title ?? ""} placeholder={translate("events.titlePlaceholder")} /></label>
         <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} defaultValue={editingEvent?.location ?? departmentLocation} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
         <fieldset className="event-responsible-picker" aria-describedby="event-responsible-help">
