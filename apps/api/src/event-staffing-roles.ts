@@ -9,7 +9,7 @@ type Dependencies = {
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
-type RoleInput = { name: string; category?: string; eventChatAllowed?: boolean; archived?: boolean };
+type RoleInput = { name: string; category?: string; eventChatAllowed?: boolean; archived?: boolean; candidateGroupIds?: string[] };
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const path = "/api/events/staffing-roles";
@@ -18,6 +18,7 @@ const roleProperties = {
   name: { type: "string", minLength: 1, maxLength: 80 },
   category: { type: "string", maxLength: 80 },
   eventChatAllowed: { type: "boolean" },
+  candidateGroupIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
 } as const;
 const roleBody = { type: "object", additionalProperties: false, required: ["name"], properties: roleProperties } as const;
 const roleColumns = `id,name,NULLIF(category,'') AS category,event_chat_allowed AS "eventChatAllowed",archived_at AS "archivedAt"`;
@@ -53,8 +54,11 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
   app.get(path, async (request, reply) => {
     const departmentId = await scope(request, reply, false);
     if (!departmentId) return reply;
-    const { rows } = await pool!.query(`SELECT ${roleColumns} FROM service_staffing_roles
-      WHERE department_id=$1 ORDER BY archived_at IS NOT NULL,lower(category),lower(name),id`, [departmentId]);
+    const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
+    const { rows } = await pool!.query(`SELECT ${roleColumns},
+        ARRAY(SELECT link.group_id FROM service_staffing_role_candidate_groups link
+          WHERE $2::boolean AND link.department_id=role.department_id AND link.staffing_role_id=role.id ORDER BY link.group_id) AS "candidateGroupIds"
+      FROM service_staffing_roles role WHERE department_id=$1 ORDER BY archived_at IS NOT NULL,lower(category),lower(name),id`, [departmentId, canManage]);
     return { roles: rows.map(({ category, ...row }) => ({ ...row, ...(category ? { category } : {}) })) };
   });
 
@@ -62,13 +66,30 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
     const departmentId = await scope(request, reply, true);
     if (!departmentId || !deps.validateMutation(request, reply)) return reply;
     const name = input?.name.trim();
+    const groupIds = input?.candidateGroupIds?.map((groupId) => groupId.toLowerCase());
     if (input && !name) return reply.code(400).send({ error: "Enter a staffing role name." });
+    if (groupIds && new Set(groupIds).size !== groupIds.length) return reply.code(400).send({ error: "Select each candidate group only once." });
     const db = await pool!.connect();
     try {
       await db.query("BEGIN");
       if (!await deps.lockDepartmentForWrite(db, departmentId)) {
         await db.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
+      }
+      if (id && groupIds && !(await db.query("SELECT id FROM service_staffing_roles WHERE department_id=$1 AND id=$2 FOR UPDATE", [departmentId, id])).rowCount) {
+        await db.query("ROLLBACK");
+        return reply.code(404).send({ error: "Staffing role not found." });
+      }
+      if (groupIds?.length) {
+        const groups = await db.query(`SELECT candidate.id FROM church_groups candidate
+          WHERE candidate.department_id=$1 AND candidate.id=ANY($2::uuid[])
+            AND (candidate.status='active' OR EXISTS (SELECT 1 FROM service_staffing_role_candidate_groups saved
+              WHERE saved.department_id=$1 AND saved.staffing_role_id=$3 AND saved.group_id=candidate.id))
+          ORDER BY candidate.id FOR SHARE OF candidate`, [departmentId, groupIds, id ?? null]);
+        if (groups.rowCount !== groupIds.length) {
+          await db.query("ROLLBACK");
+          return reply.code(400).send({ error: "Select active candidate groups from this location." });
+        }
       }
       let result;
       if (!id && input) {
@@ -89,9 +110,17 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
         await db.query("ROLLBACK");
         return reply.code(404).send({ error: "Staffing role not found." });
       }
-      await db.query("COMMIT");
       const { category, ...row } = result.rows[0];
-      return reply.code(id ? 200 : 201).send({ ...row, ...(category ? { category } : {}) });
+      if (groupIds !== undefined) {
+        await db.query(`DELETE FROM service_staffing_role_candidate_groups
+          WHERE department_id=$1 AND staffing_role_id=$2 AND NOT (group_id=ANY($3::uuid[]))`, [departmentId, row.id, groupIds]);
+        if (groupIds.length) await db.query(`INSERT INTO service_staffing_role_candidate_groups(department_id,staffing_role_id,group_id)
+          SELECT $1,$2,group_id FROM unnest($3::uuid[]) AS selected(group_id) ORDER BY group_id ON CONFLICT DO NOTHING`, [departmentId, row.id, groupIds]);
+      }
+      const links = await db.query<{ group_id: string }>(`SELECT group_id FROM service_staffing_role_candidate_groups
+        WHERE department_id=$1 AND staffing_role_id=$2 ORDER BY group_id`, [departmentId, row.id]);
+      await db.query("COMMIT");
+      return reply.code(id ? 200 : 201).send({ ...row, ...(category ? { category } : {}), candidateGroupIds: links.rows.map(({ group_id }) => group_id) });
     } catch (error) {
       await db.query("ROLLBACK");
       if (error && typeof error === "object" && "constraint" in error && error.constraint === "service_staffing_roles_active_key") {
