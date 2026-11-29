@@ -4,6 +4,7 @@ import { worshipSongCategoryAccessEnabled } from "../../worship-song-category-ac
 import { calendarSongUsageSql, ccliSongUsageSql, overallSongUsageSql, servicePlanReportSql, songCalendarTablesSql } from "./song-usage.js";
 import { groupTypeDevelopmentSql, historicalGroupTypeOptionsSql } from "./group-type-development.js";
 import { monthlyRecordedFactsSql } from "./monthly-recorded-facts.js";
+import { recordedEventFactsSchemaAvailableSql } from "./recorded-event-fact-values.js";
 import { groupAttendanceByRoleSql } from "./group-attendance-by-role.js";
 import { firstContactTrendSql } from "./first-contact-trend.js";
 import { canManagePeopleFields } from "../people-records/field-privacy.js";
@@ -150,9 +151,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               to_regclass('public.group_hierarchy_history') IS NOT NULL AS "groupLifecycle",
               (SELECT count(*)=4 FROM information_schema.columns WHERE table_schema='public' AND table_name='church_groups' AND column_name=ANY(ARRAY['parent_group_id','status','starts_on','ends_on'])) AS "groupHierarchy",
               to_regclass('public.service_events') IS NOT NULL AND to_regclass('public.worship_songs') IS NOT NULL AS "eventServicePlan",
-              to_regclass('public.service_event_fact_definitions') IS NOT NULL
-                AND (SELECT count(*)=2 FROM information_schema.columns WHERE table_schema='public'
-                  AND table_name='service_events' AND column_name=ANY(ARRAY['recorded_facts','cancelled_at'])) AS "monthlyFacts",
+              (${recordedEventFactsSchemaAvailableSql}) AS "monthlyFacts",
               to_regclass('public.service_events') IS NOT NULL AND to_regclass('public.event_registrations') IS NOT NULL AS "eventRegistrations",
               to_regclass('public.worship_songs') IS NOT NULL AND to_regclass('public.service_events') IS NOT NULL AS worship,
               to_regclass('public.bookable_resources') IS NOT NULL AND to_regclass('public.resource_bookings') IS NOT NULL AS resources,
@@ -814,7 +813,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             await client.query("SAVEPOINT generate_report");
             try {
               const report = candidate.kind === "designer"
-                ? await designer.runSavedDesign(access, candidate.department_id, saved.definition, client)
+                ? await designer.runSavedDesign(access, candidate.department_id, saved.definition, client, saved.owner_user_id)
                 : (await installedReports(candidate.department_id, access, client)).some((entry) => entry.key === saved.report_key)
                   ? await runReport(candidate.department_id, saved.report_key, saved.filters, access, saved.owner_user_id, client)
                   : null;

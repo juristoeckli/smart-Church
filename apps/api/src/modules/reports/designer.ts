@@ -7,10 +7,11 @@ import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.j
 import { canManagePeopleFields } from "../people-records/field-privacy.js";
 
 import { normalizePeopleLocalDateTime } from "../people-records/local-datetime.js";
+import { designerRecordedEventFactFieldsSql, designerRecordedEventFactsSql, recordedEventFactsSchemaAvailableSql } from "./recorded-event-fact-values.js";
 
 type FieldType = "text" | "number" | "date" | "datetime" | "multiselect";
-type DatasetKey = "people" | "groups" | "memberships" | "events" | "finance" | "resourceBookings";
-type Field = { key: string; label: string; type: FieldType; options?: string[] };
+type DatasetKey = "people" | "groups" | "memberships" | "events" | "eventFacts" | "finance" | "resourceBookings";
+type Field = { key: string; label: string; type: FieldType; options?: string[]; fractional?: boolean; recordedMeasure?: true };
 type Filter = { field: string; operator: "equals" | "includes" | "contains" | "gt" | "gte" | "lt" | "lte"; value: string | number };
 type ChartType = "table" | "column" | "line";
 type Axis = string | string[];
@@ -32,6 +33,11 @@ const datasetDefinitions: DataSet[] = [
   { key: "events", title: "Events and attendance", permission: "events", description: "Service dates, attendance totals, and check-in counts.", fields: [
     { key: "eventDate", label: "Date", type: "date" }, { key: "title", label: "Title", type: "text" }, { key: "kind", label: "Type", type: "text" }, { key: "location", label: "Location", type: "text" }, { key: "adults", label: "Adults", type: "number" }, { key: "children", label: "Children", type: "number" }, { key: "checkIns", label: "Check-ins", type: "number" }, { key: "firstTimeVisitors", label: "First-time visitors", type: "number" },
   ], sql: `SELECT event.event_date::text AS "eventDate",event.title,event.kind,event.location,event.attendance_adults AS adults,event.attendance_children AS children,COUNT(checkin.contact_id)::int AS "checkIns",COUNT(checkin.contact_id) FILTER(WHERE checkin.first_time_visitor)::int AS "firstTimeVisitors" FROM service_events event LEFT JOIN event_attendance_checkins checkin ON checkin.event_id=event.id LEFT JOIN contacts contact ON contact.id=checkin.contact_id AND contact.department_id=event.department_id WHERE event.department_id=$1 AND (checkin.contact_id IS NULL OR contact.id IS NOT NULL) GROUP BY event.id ORDER BY event.event_date DESC,event.start_time DESC LIMIT ${MAX_ROWS}` },
+  { key: "eventFacts", title: "Event facts", permission: "events", description: "Local facts recorded for non-cancelled events, including archived custom facts. Collections use a separate field for each currency and averages use recorded values.", fields: [
+    { key: "eventDate", label: "Date", type: "date" }, { key: "title", label: "Event", type: "text" }, { key: "kind", label: "Type", type: "text" },
+    { key: "visitors", label: "Visitors", type: "number", recordedMeasure: true },
+    { key: "firstTimeVisitors", label: "First-time visitors", type: "number", recordedMeasure: true },
+  ], sql: designerRecordedEventFactsSql(MAX_ROWS) },
   { key: "resourceBookings", title: "Resource bookings", permission: "resources", description: "Booking dates, status, and duration by resource. Dates use the location time zone.", fields: [
     { key: "resourceName", label: "Resource", type: "text" },
     { key: "category", label: "Resource category", type: "text" },
@@ -56,7 +62,9 @@ const datasetDefinitions: DataSet[] = [
 ];
 const uuid = { type: "string", format: "uuid" };
 
-type DesignerAccess = Pick<FastifyRequest, "activeDepartmentRole" | "activeDepartmentPermissions" | "activeDepartmentModulePermissions">;
+type DesignerAccess = Pick<FastifyRequest, "activeDepartmentRole" | "activeDepartmentPermissions" | "activeDepartmentModulePermissions"> &
+  Partial<Pick<FastifyRequest, "authenticatedUser">>;
+
 
 function permitted(request: DesignerAccess, permission: DataSet["permission"]) {
   if (request.activeDepartmentRole === "site_admin") return true;
@@ -108,7 +116,7 @@ function cleanDefinition(input: unknown, fields: Field[]): Definition | string {
       filterValue = f.value;
     } else if (field.type === "number") {
       if (typeof f.value !== "number" || !Number.isFinite(f.value) ||
-          (field.key.startsWith("custom_") ? Math.abs(f.value) > Number.MAX_SAFE_INTEGER : !Number.isSafeInteger(f.value))) {
+          (field.fractional || field.key.startsWith("custom_") ? Math.abs(f.value) > Number.MAX_SAFE_INTEGER : !Number.isSafeInteger(f.value))) {
         return "Enter a numeric value within the supported range for this field.";
       }
       filterValue = f.value;
@@ -166,6 +174,13 @@ class PivotWidthError extends Error {
 
 function aggregateRecords(records: Array<Record<string, unknown>>, operation: NonNullable<Definition["aggregate"]>["operation"], field: Field | undefined) {
   if (operation === "count") return records.length;
+  if (field?.recordedMeasure) {
+    const values = records.flatMap(row => typeof row[field.key] === "number" ? [row[field.key] as number] : []);
+    if (!values.length) return null;
+    // Fact values have up to three decimal places and the source row cap keeps the scaled total safe.
+    const sum = values.reduce((total, value) => total + Math.round(value * 1000), 0) / 1000;
+    return operation === "average" ? sum / values.length : sum;
+  }
   const values = field ? records.map((row) => row[field.key] ?? 0) : [];
   if (operation === "sum" && values.every((value) => /^-?\d+$/.test(String(value)))) {
     return values.reduce<bigint>((sum, value) => sum + BigInt(String(value)), 0n).toString();
@@ -238,7 +253,7 @@ function applyDefinition(inputRows: Array<Record<string, unknown>>, definition: 
   const filtered = inputRows.filter((row) => definition.filters.every((filter) => {
     const field = byKey.get(filter.field)!;
     const raw = row[field.key];
-    if ((field.type === "datetime" || (field.type === "number" && field.key.startsWith("custom_"))) && raw == null) return false;
+    if ((field.recordedMeasure || field.type === "datetime" || (field.type === "number" && field.key.startsWith("custom_"))) && raw == null) return false;
     if (filter.operator === "includes") return Array.isArray(raw) && raw.includes(filter.value);
     if (filter.operator === "equals") return field.type === "text" ? String(raw ?? "").toLocaleLowerCase() === String(filter.value).toLocaleLowerCase() : compare(raw, filter.value, field.type) === 0;
     if (filter.operator === "contains") return String(raw ?? "").toLocaleLowerCase().includes(String(filter.value).toLocaleLowerCase());
@@ -259,6 +274,12 @@ function applyDefinition(inputRows: Array<Record<string, unknown>>, definition: 
   return { columns, rows: filtered.slice(0, maxOutputRows).map((row) => Object.fromEntries(definition.columns.map((key) => [key, row[key] as string | number | boolean | null]))), totalRows: filtered.length, capped: inputRows.length === MAX_ROWS };
 }
 
+async function queryDataset(database: Pool | PoolClient, departmentId: string, dataset: DataSet) {
+  const result = await database.query<Record<string, unknown>>(dataset.sql, [departmentId]);
+  if (dataset.key !== "eventFacts") return result.rows;
+  return result.rows.map(({ factValues, ...event }) => ({ ...event, ...factValues as Record<string, unknown> }));
+}
+
 export function registerReportDesigner(app: FastifyInstance, context: ModuleServerContext) {
   const { pool, isDatabaseReady, resolveDepartmentId, validateMutation } = context;
   const canViewReports = (request: FastifyRequest) => request.activeDepartmentRole === "site_admin" || (request.activeDepartmentModulePermissions?.reports ?? []).some((grant) => grant === "view" || grant === "manage");
@@ -269,11 +290,12 @@ export function registerReportDesigner(app: FastifyInstance, context: ModuleServ
     if (!canViewReports(request)) { reply.code(403).send({ error: "Reports view access is required." }); return null; }
     return departmentId;
   }
-  async function datasets(request: DesignerAccess, departmentId: string, database: Pool | PoolClient = pool!): Promise<DataSet[]> {
-    const presence = await database.query<{ finance: boolean; people: boolean; memberships: boolean; resources: boolean }>(
+  async function datasets(request: DesignerAccess, departmentId: string, database: Pool | PoolClient = pool!, viewerId = request.authenticatedUser?.id): Promise<DataSet[]> {
+    const presence = await database.query<{ finance: boolean; people: boolean; memberships: boolean; resources: boolean; eventFacts: boolean }>(
       `SELECT to_regclass('public.finance_transactions') IS NOT NULL AS finance,
               to_regclass('public.people_record_fields') IS NOT NULL AS people,
               to_regclass('public.group_membership_custom_fields') IS NOT NULL AS memberships,
+              (${recordedEventFactsSchemaAvailableSql}) AS "eventFacts",
               to_regclass('public.bookable_resources') IS NOT NULL
                 AND to_regclass('public.resource_bookings') IS NOT NULL AS resources`,
     );
@@ -291,7 +313,18 @@ export function registerReportDesigner(app: FastifyInstance, context: ModuleServ
         "SELECT DISTINCT jsonb_object_keys(custom_fields) AS key FROM group_membership_custom_fields WHERE department_id=$1 ORDER BY key LIMIT 40", [departmentId],
       )
       : { rows: [] };
+    const eventFactFields = permitted(request, "events") && present?.eventFacts
+      ? await database.query<{ key: string; label: string; type: "number" | "text"; fractional: boolean }>(
+        designerRecordedEventFactFieldsSql, [departmentId, viewerId ?? null],
+      )
+      : { rows: [] };
     const definitions = datasetDefinitions.map((item) => {
+      if (item.key === "eventFacts") {
+        const fields: Field[] = eventFactFields.rows.map(({ key, label, type, fractional }) => ({
+          key, label, type, ...(type === "number" ? { fractional, recordedMeasure: true } : {}),
+        }));
+        return { ...item, fields: [...item.fields, ...fields] };
+      }
       if (item.key === "memberships" && membershipCustomKeys.rows.length) {
         const additions = membershipCustomKeys.rows.map(({ key }) => ({ key: `memberCustom_${createHash("sha256").update(key).digest("hex").slice(0, 16)}`, label: `Membership custom: ${key.slice(0, 100)}`, type: "text" as const }));
         const expressions = membershipCustomKeys.rows.map(({ key }, index) => {
@@ -316,16 +349,17 @@ export function registerReportDesigner(app: FastifyInstance, context: ModuleServ
     });
     return definitions.filter((item) => permitted(request, item.permission)
       && (item.key !== "finance" || present?.finance)
+      && (item.key !== "eventFacts" || present?.eventFacts)
       && (item.key !== "resourceBookings" || present?.resources)
       && (item.key !== "memberships" || permitted(request, "people")));
   }
-  async function runSavedDesign(access: DesignerAccess, departmentId: string, input: Record<string, unknown>, database: PoolClient) {
-    const dataset = (await datasets(access, departmentId, database)).find((item) => item.key === input?.dataset);
+  async function runSavedDesign(access: DesignerAccess, departmentId: string, input: Record<string, unknown>, database: PoolClient, ownerId: string) {
+    const dataset = (await datasets(access, departmentId, database, ownerId)).find((item) => item.key === input?.dataset);
     if (!dataset) return null;
     const definition = cleanDefinition(input, dataset.fields);
     if (typeof definition === "string") return null;
-    const raw = await database.query<Record<string, unknown>>(dataset.sql, [departmentId]);
-    return { dataset: dataset.key, title: `${dataset.title} report`, generatedAt: new Date().toISOString(), ...applyDefinition(raw.rows, definition, dataset, MAX_ROWS) };
+    const rows = await queryDataset(database, departmentId, dataset);
+    return { dataset: dataset.key, title: `${dataset.title} report`, generatedAt: new Date().toISOString(), ...applyDefinition(rows, definition, dataset, MAX_ROWS) };
   }
   app.get("/api/modules/reports/designer/catalog", async (request, reply) => {
     const departmentId = await scope(request, reply); if (!departmentId) return reply;
@@ -341,8 +375,9 @@ export function registerReportDesigner(app: FastifyInstance, context: ModuleServ
     const definition = cleanDefinition(input, dataset.fields);
     if (typeof definition === "string") return reply.code(400).send({ error: definition });
     try {
-      const raw = await pool!.query(dataset.sql, [departmentId]);
-      const result = applyDefinition(raw.rows as Array<Record<string, unknown>>, definition, dataset);
+      const rows = await queryDataset(pool!, departmentId, dataset);
+      const result = applyDefinition(rows, definition, dataset);
+      if (dataset.key === "eventFacts") reply.header("Cache-Control", "private, no-store");
       const report = { dataset: dataset.key, title: `${dataset.title} report`, generatedAt: new Date().toISOString(), ...result };
       return request.query.format === "xlsx" ? sendReportWorkbook(reply, report, "ad-hoc-" + dataset.key) : report;
     } catch (error) {
