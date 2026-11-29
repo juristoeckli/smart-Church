@@ -615,6 +615,11 @@ function serviceResponsibleIdsSql(extraIds: string) {
 const serviceEventResponsiblesSql = `${serviceResponsibleIdsSql("")} AS local_responsible_contact_ids,
   ${serviceResponsibleIdsSql("||service_events.churchtools_responsible_contact_ids")} AS responsible_contact_ids`;
 
+function isLocalRoleAssignment(position: StoredServicePosition | undefined) {
+  return Boolean(position?.contactId && !position.churchToolsManaged && !position.churchToolsAgendaGroup
+    && !position.sourceAssigneeName && !position.sourcePastorName && !position.sourceResponseStatus);
+}
+
 function serviceEventMemberView({ registrationToken: _registrationToken, canManageAttachments: _attachments, delegateStaffing: _delegateStaffing, ...event }: ServiceEvent) {
   return event;
 }
@@ -2864,20 +2869,24 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
     const event = mapServiceEvent({ ...row, asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
     const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
     const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
+    const openLocalEvent = !row.source_system && !row.cancelled_at;
+    const canFillEventRoles = openLocalEvent && row.delegate_staffing && currentContactId
+      && !request.headers.authorization && !request.authenticatedUser?.isServiceUser
+      && row.local_responsible_contact_ids?.includes(currentContactId);
     const positions = (visibleEvent.positions ?? []).map((position, index) => {
       const { sourceAssigneeName, sourcePastorName, sourceResponseStatus, ...role } = position;
       const response = responsesByPosition.get(`${event.id}:${index}`);
       const assignedToCurrentUser = Boolean(currentContactId && position.contactId === currentContactId);
       const assigneeName = (position.contactId && assigneesById.get(position.contactId)) || sourceAssigneeName || sourcePastorName;
-      return { ...role, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser };
+      const canEditAssignment = openLocalEvent && (canManageRegistrations || canFillEventRoles)
+        && isLocalRoleAssignment(row.positions?.[index]);
+      return { ...role, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
+        ...(canEditAssignment ? { canEditAssignment: true } : {}) };
     });
     const pastorNames = [...new Set(positions.flatMap((position) =>
       isPastorServiceRole(position.name) && position.assigneeName ? [position.assigneeName] : []))];
     const canViewAttachments = !row.source_system && !row.cancelled_at && linkedContact.rows[0]?.active_contact
       && positions.some(position => position.canRespond && position.responseStatus !== "declined");
-    const canFillEventRoles = !row.source_system && !row.cancelled_at && row.delegate_staffing && currentContactId
-      && !request.headers.authorization && !request.authenticatedUser?.isServiceUser
-      && row.local_responsible_contact_ids?.includes(currentContactId);
     return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}),
       ...(canFillEventRoles ? { canFillEventRoles: true } : {}), pastorNames, positions };
   });
@@ -3371,8 +3380,11 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-qualifications", {
         THEN readable.positions ELSE '[]'::jsonb END) position(item)
       CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(position.item->'qualificationIds')='array'
         THEN position.item->'qualificationIds' ELSE '[]'::jsonb END) requirement(id)
-      WHERE NULLIF(position.item->>'contactId','') IS NULL AND NULLIF(position.item->>'sourceAssigneeName','') IS NULL
-        AND NULLIF(position.item->>'sourcePastorName','') IS NULL
+      WHERE NULLIF(position.item->>'sourceAssigneeName','') IS NULL AND NULLIF(position.item->>'sourcePastorName','') IS NULL
+        AND (NULLIF(position.item->>'contactId','') IS NULL OR (
+          position.item->'churchToolsManaged' IS DISTINCT FROM 'true'::jsonb AND position.item->>'churchToolsAgendaGroup' IS NULL
+          AND NULLIF(position.item->>'sourceResponseStatus','') IS NULL
+        ))
     ), visible AS (
       SELECT qualification.id,qualification.name,qualification.category,qualification.active,
         ARRAY(SELECT person.id FROM contact_service_qualifications assignment
@@ -3389,14 +3401,17 @@ app.get<{ Params: { id: string } }>("/api/events/:id/position-qualifications", {
   return result.qualifications;
 });
 
-app.post<{ Params: { id: string }; Body: { contactId: string; assignments: Array<{ positionIndex: number; positionName: string }> } }>("/api/events/:id/positions/bulk-assign", {
+app.post<{ Params: { id: string }; Body: { contactId: string | null; assignments: Array<{ positionIndex: number; positionName: string; expectedContactId?: string }> } }>("/api/events/:id/positions/bulk-assign", {
   schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
     body: {
       type: "object", additionalProperties: false, required: ["contactId", "assignments"],
       properties: {
-        contactId: { type: "string", format: "uuid" },
-        assignments: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName"], properties: { positionIndex: { type: "integer", minimum: 0, maximum: 100 }, positionName: { type: "string", minLength: 1, maxLength: 80 } } } },
+        contactId: { type: ["string", "null"], format: "uuid" },
+        assignments: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName"], properties: {
+          positionIndex: { type: "integer", minimum: 0, maximum: 100 }, positionName: { type: "string", minLength: 1, maxLength: 80 },
+          expectedContactId: { type: "string", format: "uuid" },
+        } } },
       },
     },
   },
@@ -3411,7 +3426,12 @@ app.post<{ Params: { id: string }; Body: { contactId: string; assignments: Array
   }
   const assignments = request.body.assignments;
   const indices = assignments.map((item) => item.positionIndex);
+  const contactId = request.body.contactId?.toLowerCase() ?? null;
   if (new Set(indices).size !== indices.length || assignments.some((item) => !item.positionName.trim())) return reply.code(400).send({ error: "Choose each role once and include its current name." });
+  if (!contactId && assignments.some(item => !item.expectedContactId)) return reply.code(400).send({ error: "Include the current volunteer for each role you clear." });
+  const revised = assignments.flatMap(item => item.expectedContactId
+    ? [{ position_index: item.positionIndex, contact_id: item.expectedContactId.toLowerCase() }] : []);
+  if (revised.some(item => item.contact_id === contactId)) return reply.code(400).send({ error: "Choose a different volunteer for the role." });
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -3437,21 +3457,33 @@ app.post<{ Params: { id: string }; Body: { contactId: string; assignments: Array
       if (!permitted) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event is unavailable for delegated staffing." }); }
     }
     if (row.cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Volunteer assignments are closed until it is restored." }); }
-    if (row.source_system === "churchtools" || row.source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
-    const volunteer = await client.query("SELECT id FROM contacts WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR SHARE", [request.body.contactId, departmentId]);
-    if (!volunteer.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose an active volunteer from this location." }); }
+    if (row.source_system && (revised.length || row.source_system === "churchtools" || row.source_system === "elvanto")) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
+    if (contactId) {
+      const volunteer = await client.query("SELECT id FROM contacts WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR SHARE", [contactId, departmentId]);
+      if (!volunteer.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose an active volunteer from this location." }); }
+    }
     const event = mapServiceEvent(row);
     // Preserve verified source proofs on untouched positions in storage.
     const nextPositions = [...(row.positions ?? [])] as StoredServicePosition[];
     for (const assignment of assignments) {
       const position = nextPositions[assignment.positionIndex];
       if (!position || position.name.trim().toLocaleLowerCase() !== assignment.positionName.trim().toLocaleLowerCase()) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "A selected role changed. Refresh the event and select the roles again." }); }
-      if (position.contactId || position.sourceAssigneeName || position.sourcePastorName) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The ${position.name} role is no longer unfilled.` }); }
-      const { churchToolsManaged: _managed, churchToolsAgendaGroup: _proof, sourceResponseStatus: _sourceResponse, ...localRole } = position;
-      nextPositions[assignment.positionIndex] = { ...localRole, contactId: request.body.contactId };
+      if (assignment.expectedContactId) {
+        if (position.contactId?.toLowerCase() !== assignment.expectedContactId.toLowerCase() || !isLocalRoleAssignment(position)) {
+          await client.query("ROLLBACK");
+          return reply.code(409).send({ error: "This assignment changed or is managed by an import. Refresh the event before editing." });
+        }
+      } else if (position.contactId || position.sourceAssigneeName || position.sourcePastorName) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: `The ${position.name} role is no longer unfilled.` });
+      }
+      const { contactId: _previous, churchToolsManaged: _managed, churchToolsAgendaGroup: _proof, sourceResponseStatus: _sourceResponse, ...localRole } = position;
+      nextPositions[assignment.positionIndex] = contactId ? { ...localRole, contactId } : localRole;
     }
     const nextEvent = { ...event, positions: nextPositions };
-    const assignmentError = await validateServiceAssignments(departmentId, { ...nextEvent, assetIds: [] }, request, client);
+    const assignmentError = revised.length
+      ? contactId ? await validatePositionQualifications(departmentId, indices.map(index => nextPositions[index]), client) : null
+      : await validateServiceAssignments(departmentId, { ...nextEvent, assetIds: [] }, request, client);
     if (assignmentError) { await client.query("ROLLBACK"); return reply.code(400).send({ error: assignmentError }); }
     const updated = await client.query<ServiceEventRow>(
       `UPDATE service_events SET positions=$3::jsonb,updated_at=now()
@@ -3467,6 +3499,14 @@ app.post<{ Params: { id: string }; Body: { contactId: string; assignments: Array
       [request.params.id, departmentId, JSON.stringify(nextPositions)],
     );
     await syncEventPositionResponses(client, request.params.id, nextPositions, event.positions);
+    if (revised.length) {
+      await client.query(`UPDATE event_position_swap_requests swap SET status='cancelled',responded_at=now()
+        FROM jsonb_to_recordset($2::jsonb) changed(position_index integer,contact_id uuid)
+        WHERE swap.status='pending' AND (
+          (swap.event_id=$1 AND swap.from_position_index=changed.position_index AND swap.requester_contact_id=changed.contact_id)
+          OR (COALESCE(swap.target_event_id,swap.event_id)=$1 AND swap.to_position_index=changed.position_index AND swap.target_contact_id=changed.contact_id)
+        )`, [request.params.id, JSON.stringify(revised)]);
+    }
     const visibleAssets = await visibleServiceResourceIds(departmentId, updated.rows[0].asset_ids ?? [], request, client);
     await client.query("COMMIT");
     const updatedEvent = mapServiceEvent({ ...updated.rows[0], asset_ids: (updated.rows[0].asset_ids ?? []).filter((id) => visibleAssets.has(id)) });

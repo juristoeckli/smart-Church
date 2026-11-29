@@ -396,10 +396,13 @@ type EventRoleAssignmentProps = {
   departmentId: string;
   categoryFilter: string;
   directRoleIndex?: number;
+  replacement?: boolean;
+  expectedContactId?: string;
+  expectedPositionName?: string;
   onAssigned: (event: ServiceEvent) => void;
 };
 
-function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications, staffingGroups, canManage, canDelegate = false, csrfToken, departmentId, categoryFilter, directRoleIndex, onAssigned }: EventRoleAssignmentProps) {
+function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications, staffingGroups, canManage, canDelegate = false, csrfToken, departmentId, categoryFilter, directRoleIndex, replacement = false, expectedContactId, expectedPositionName, onAssigned }: EventRoleAssignmentProps) {
   const [contactId, setContactId] = useState("");
   const [staffingGroupId, setStaffingGroupId] = useState("");
   const [bulkSelectedIndices, setSelectedIndices] = useState<number[]>([]);
@@ -410,42 +413,46 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
   const matchesCategory = (position: ServicePosition) => categoryFilter === "" || (categoryFilter === UNCATEGORIZED_ROLE_FILTER ? !position.category?.trim() : position.category?.trim().toLocaleLowerCase() === categoryFilter.toLocaleLowerCase());
   const unfilled = (event.positions ?? []).map((position, positionIndex) => ({ position, positionIndex }))
     .filter(({ position, positionIndex }) => !position.contactId && !position.assigneeName && matchesCategory(position) && (directRoleIndex === undefined || positionIndex === directRoleIndex));
-  const requiredForSelection = [...new Set(unfilled.filter(({ positionIndex }) => selectedIndices.includes(positionIndex)).flatMap(({ position }) => position.qualificationIds ?? []))];
+  const targetPosition = directRoleIndex === undefined ? undefined : event.positions?.[directRoleIndex];
+  const isReplacement = replacement && Boolean(targetPosition?.contactId && targetPosition.canEditAssignment);
+  const requiredForSelection = [...new Set((isReplacement && targetPosition ? [targetPosition] : unfilled.filter(({ positionIndex }) => selectedIndices.includes(positionIndex)).map(({ position }) => position)).flatMap((position) => position.qualificationIds ?? []))];
   const groupFilter = staffingGroups.find((group) => group.id === staffingGroupId);
-  const eligibleContacts = contacts.filter((person) => !person.archivedAt && (!staffingGroupId || groupFilter?.memberIds.has(person.id))
+  const eligibleContacts = contacts.filter((person) => !person.archivedAt && (!isReplacement || person.id !== expectedContactId) && (!staffingGroupId || groupFilter?.memberIds.has(person.id))
     && hasQualifications(person.id, requiredForSelection, qualifications));
-  if ((!canManage && !canDelegate) || event.importedFrom || event.cancelledAt || !unfilled.length) return null;
+  const staleReplacement = Boolean(isReplacement && targetPosition && (targetPosition.contactId !== expectedContactId || targetPosition.name !== expectedPositionName));
+  if ((!canManage && !canDelegate) || event.importedFrom || event.cancelledAt || (isReplacement ? !targetPosition?.contactId : !unfilled.length)) return null;
   const candidate = eligibleContacts.find((person) => person.id === contactId);
   const context = candidate ? buildDutyCandidateContext(rosterEvents, candidate.id, event.eventDate) : undefined;
 
-  async function assign(eventSubmit: FormEvent<HTMLFormElement>) {
-    eventSubmit.preventDefault();
+  async function assign(clear = false) {
     setError(""); setFeedback("");
-    if (!candidate || !selectedIndices.length) { setError("Choose an eligible volunteer and at least one unfilled role."); return; }
+    if (staleReplacement) { setError("This role changed while you were editing it. Close this form and reopen Change volunteer."); return; }
+    if ((!clear && !candidate) || !selectedIndices.length || (isReplacement && !expectedContactId)) { setError("Choose an eligible volunteer and at least one role."); return; }
     setBusy(true);
     try {
       const response = await fetch(`/api/events/${event.id}/positions/bulk-assign`, {
         method: "POST", headers: { "content-type": "application/json", "x-department-id": departmentId, ...(csrfToken ? { "x-csrf-token": csrfToken } : {}) },
-        body: JSON.stringify({ contactId, assignments: selectedIndices.map((positionIndex) => ({ positionIndex, positionName: event.positions?.[positionIndex]?.name ?? "" })) }),
+        body: JSON.stringify({ contactId: clear ? null : contactId, assignments: selectedIndices.map((positionIndex) => ({ positionIndex, positionName: isReplacement ? expectedPositionName : event.positions?.[positionIndex]?.name ?? "", ...(isReplacement ? { expectedContactId } : {}) })) }),
       });
       const result = await response.json() as ServiceEvent | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? "Could not fill these roles." : "Could not fill these roles.");
       const count = selectedIndices.length;
-      setSelectedIndices([]); setContactId(""); setFeedback(`Assigned the volunteer to ${count} ${count === 1 ? "role" : "roles"}.`);
+      setSelectedIndices([]); setContactId(""); setFeedback(clear ? "The volunteer was cleared from this role." : `${isReplacement ? "Replaced" : "Assigned"} the volunteer for ${count} ${count === 1 ? "role" : "roles"}.`);
       onAssigned(result);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not fill these roles."); }
     finally { setBusy(false); }
   }
 
-  return <form className="event-bulk-role-assignment" onSubmit={(eventSubmit) => void assign(eventSubmit)}>
-    <strong>{directRoleIndex === undefined ? "Fill several unassigned roles" : "Fill " + unfilled[0].position.name}</strong>
+  return <form className="event-bulk-role-assignment" onSubmit={(eventSubmit) => { eventSubmit.preventDefault(); void assign(); }}>
+    <strong>{isReplacement ? "Change " + targetPosition?.name : directRoleIndex === undefined ? "Fill several unassigned roles" : "Fill " + unfilled[0].position.name}</strong>
+    {isReplacement && <p>Changes apply only to this event.</p>}{staleReplacement && <p role="alert">This role changed while this form was open. Close it and reopen Change volunteer.</p>}
     {canManage && staffingGroups.length > 0 && <label>Candidate group<select value={staffingGroupId} disabled={busy}
       onChange={(change) => { setStaffingGroupId(change.target.value); setContactId(""); }}>
       <option value="">All eligible volunteers</option>
       {staffingGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
     </select></label>}
     {staffingGroupId && !eligibleContacts.length && <p role="status">No eligible volunteers match this group and the selected roles.</p>}
-    <label>Volunteer<select autoFocus={directRoleIndex !== undefined} value={contactId} onChange={(change) => setContactId(change.target.value)}><option value="">Choose a volunteer</option>{eligibleContacts.map((person) => <option key={person.id} value={person.id}>{person.firstName} {person.lastName}</option>)}</select>{requiredForSelection.length > 0 && <small>Showing only volunteers with every qualification needed for the selected roles.</small>}</label>
+    <label>{isReplacement ? "Replacement volunteer" : "Volunteer"}<select autoFocus={directRoleIndex !== undefined} value={contactId} onChange={(change) => setContactId(change.target.value)}><option value="">Choose a volunteer</option>{eligibleContacts.map((person) => <option key={person.id} value={person.id}>{person.firstName} {person.lastName}</option>)}</select>{requiredForSelection.length > 0 && <small>Showing only volunteers with every qualification needed for the selected roles.</small>}</label>
     {canManage && context && <details className="event-duty-candidate-context" open>
       <summary>Selected volunteer’s duty history</summary>
       <p>{context.monthlyCount} assigned {context.monthlyCount === 1 ? "role" : "roles"} in the service month, excluding declined requests.</p>
@@ -455,7 +462,8 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
       </li>)}</ul>}
     </details>}
     {directRoleIndex === undefined && <fieldset><legend>Select roles</legend>{unfilled.map(({ position, positionIndex }) => <label key={positionIndex}><input type="checkbox" checked={selectedIndices.includes(positionIndex)} disabled={Boolean(contactId) && !hasQualifications(contactId, position.qualificationIds ?? [], qualifications)} onChange={(change) => setSelectedIndices((current) => change.target.checked ? [...current, positionIndex] : current.filter((index) => index !== positionIndex))} />{position.name}{position.qualificationIds?.length ? <small> · Requires {position.qualificationIds.map((id) => qualifications.find((item) => item.id === id)?.name ?? "Qualification").join(", ")}</small> : null}</label>)}</fieldset>}
-    <button className="button button-secondary" type="submit" disabled={busy || !candidate || !selectedIndices.length}>{busy ? "Assigning…" : directRoleIndex === undefined ? "Assign selected roles" : "Assign volunteer"}</button>
+    <button className="button button-secondary" type="submit" disabled={busy || staleReplacement || !candidate || !selectedIndices.length}>{busy ? "Saving…" : isReplacement ? "Replace volunteer" : directRoleIndex === undefined ? "Assign selected roles" : "Assign volunteer"}</button>
+    {isReplacement && <button className="button button-secondary" type="button" disabled={busy || staleReplacement} onClick={() => void assign(true)}>{busy ? "Saving…" : "Clear volunteer from this role"}</button>}
     {feedback && <p role="status">{feedback}</p>}{error && <p role="alert">{error}</p>}
   </form>;
 }
@@ -463,6 +471,8 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
 function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void> }) {
   const { event, contacts, canManage, onAssigned } = props;
   const [roleIndex, setRoleIndex] = useState<number>();
+  const [assignmentMode, setAssignmentMode] = useState<"fill" | "replace">("fill");
+  const [assignmentSnapshot, setAssignmentSnapshot] = useState<{ contactId: string; positionName: string }>();
   const positions = event.positions ?? [];
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState("");
@@ -496,6 +506,8 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   async function openRoleAssignment(index: number) {
     setRoleIndex(undefined);
     setQualificationError("");
+    const position = positions[index];
+    setAssignmentSnapshot(position?.contactId ? { contactId: position.contactId, positionName: position.name } : undefined);
     if (!canManage && event.canFillEventRoles) {
       setLoadingQualifications(true);
       try {
@@ -520,13 +532,16 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         <strong>{position.name}</strong>
         <span>{person ? person.firstName + " " + person.lastName : position.assigneeName ?? translate("events.unassigned")}</span>
         {assignable && !position.contactId && !position.assigneeName && <button className="button button-secondary" type="button"
-          aria-expanded={roleIndex === index} aria-label={"Fill role " + position.name}
-          onClick={() => roleIndex === index ? setRoleIndex(undefined) : void openRoleAssignment(index)} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Fill role"}</button>}
+          aria-expanded={roleIndex === index && assignmentMode === "fill"} aria-label={"Fill role " + position.name}
+          onClick={() => { if (roleIndex === index && assignmentMode === "fill") setRoleIndex(undefined); else { setAssignmentMode("fill"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Fill role"}</button>}
+        {assignable && position.canEditAssignment && position.contactId && <button className="button button-secondary" type="button"
+          aria-expanded={roleIndex === index && assignmentMode === "replace"} aria-label={"Change volunteer for " + position.name}
+          onClick={() => { if (roleIndex === index && assignmentMode === "replace") setRoleIndex(undefined); else { setAssignmentMode("replace"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Change volunteer"}</button>}
       </li>;
     })}</ul>
     {qualificationError && <p role="alert">{qualificationError}</p>}
-    {assignable && roleIndex !== undefined && positions[roleIndex] && !positions[roleIndex].contactId && !positions[roleIndex].assigneeName && <>
-      <EventBulkRoleAssignment {...props} key={roleIndex} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex}
+    {assignable && roleIndex !== undefined && positions[roleIndex] && (assignmentMode === "replace" ? Boolean(positions[roleIndex].contactId && positions[roleIndex].canEditAssignment) : !positions[roleIndex].contactId && !positions[roleIndex].assigneeName) && <>
+      <EventBulkRoleAssignment {...props} key={`${roleIndex}:${assignmentMode}:${assignmentSnapshot?.contactId ?? ""}`} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex} replacement={assignmentMode === "replace"} expectedContactId={assignmentSnapshot?.contactId} expectedPositionName={assignmentSnapshot?.positionName}
         onAssigned={(result) => { setRoleIndex(undefined); onAssigned(result); }} />
       <button className="button button-secondary" type="button" onClick={() => setRoleIndex(undefined)}>Cancel role assignment</button>
     </>}
@@ -1361,7 +1376,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }}
         onAssigned={(updated) => {
           setDetailsEvent((current) => current?.id === updated.id ? updated : current);
-          onNotice("Volunteer assigned.");
+          onNotice("Staffing updated.");
           void loadEvents();
         }} />{canManage && !detailsEvent.cancelledAt && <EventVolunteerAvailabilityWarning key={`${departmentId}:${detailsEvent.id}`} departmentId={departmentId} eventId={detailsEvent.id} t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />}{canManage && <ServiceEventFactsPanel key={"facts:" + departmentId + ":" + detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} eventDate={detailsEvent.eventDate} />}{detailsEvent.cancelledAt && <p className="event-details-summary"><strong>Cancelled</strong> · {detailsEvent.cancellationReason || "No reason provided"} · {new Date(detailsEvent.cancelledAt).toLocaleString()}{detailsEvent.cancelledBy ? ` · by ${detailsEvent.cancelledBy}` : ""}</p>}{detailsEvent.description && <p className="event-details-description">{detailsEvent.description}</p>}{detailsEvent.registrationEnabled && <p className="event-details-summary">{translate("events.registration").replace("{count}", String(detailsEvent.registrationCount ?? 0))}{detailsEvent.registrationCapacity ? ` / ${detailsEvent.registrationCapacity}` : ` ${translate("events.registered")}`}{detailsEvent.registrationCapacity && (detailsEvent.registrationCount ?? 0) >= detailsEvent.registrationCapacity ? translate("events.waitlistOpen") : ""}</p>}{canManage && !detailsEvent.importedFrom && <EventRegistrationFormSettings key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} readOnly={Boolean(detailsEvent.cancelledAt)} />}{detailsEvent.attendanceRecordedAt && <p className="event-details-summary">{translate("events.attendance").replace("{adults}", String(detailsEvent.attendanceAdults ?? 0)).replace("{children}", String(detailsEvent.attendanceChildren ?? 0))}</p>}
       {eventsDepartmentId === departmentId && <SharedEventAgenda key={departmentId + ":" + detailsEvent.id} target={detailsEvent}
@@ -1420,7 +1435,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
             return syncManagedNames.length ? <small>ChurchTools-synced: {syncManagedNames.join(", ")}</small> : null;
           })()}
         </fieldset>
-        <label className="event-all-day-toggle"><input type="checkbox" name="delegateStaffing" defaultChecked={editingEvent?.delegateStaffing ?? false} /><span>Allow responsible people to fill vacant roles</span><small>Grants locally assigned responsible people permission to assign volunteers to vacant roles on this event only.</small></label>
+        <label className="event-all-day-toggle"><input type="checkbox" name="delegateStaffing" defaultChecked={editingEvent?.delegateStaffing ?? false} /><span>Allow responsible people to manage event roles</span><small>Locally assigned responsible people can fill vacancies, replace volunteers, or clear local assignments on this event only. Source-managed assignments stay protected.</small></label>
         <div className="form-row event-time-row"><label>{translate("events.dateField")}<input type="date" name="eventDate" required defaultValue={editingEvent?.eventDate ?? departmentDateString(departmentTimeZone)}
           onChange={(event) => setAgendaCopyDate(event.target.value)} /></label>{!isAllDay && <><label>{translate("events.startsAt")}<input type="time" name="startTime" required defaultValue={editingEvent?.startTime ?? "10:00"} /></label><label>{translate("events.endsAt")} <span className="optional-label">{translate("events.optional")}</span><input type="time" name="endTime" defaultValue={editingEvent?.endTime ?? ""} /></label></>}</div>
         <label className="event-all-day-toggle"><input type="checkbox" name="isAllDay" checked={isAllDay} onChange={(event) => setIsAllDay(event.target.checked)} />{translate("events.allDay")}</label>

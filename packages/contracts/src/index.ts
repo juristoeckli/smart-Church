@@ -34,6 +34,7 @@ export type ServiceEventKind = "service" | "meeting" | "community" | "other";
 export interface ServicePosition {
   sourcePastorName?: string;
   churchToolsManaged?: boolean;
+  canEditAssignment?: boolean;
   sourceAssigneeName?: string;
   sourceResponseStatus?: "pending" | "accepted";
   assigneeName?: string;
