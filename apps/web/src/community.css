@@ -4,6 +4,16 @@
 .community-stat-card:hover{border-color:#9bbda4;transform:translateY(-1px)}
 .community-stat-arrow{margin-left:auto;align-self:center;color:var(--muted)}
 .community-upcoming-card{overflow:hidden}
+.home-upcoming-staffing ul{list-style:none;margin:0}
+.home-upcoming-staffing li{border-bottom:1px solid var(--line);padding-bottom:8px}
+.home-upcoming-staffing li:last-child{border-bottom:0}
+.home-upcoming-staffing details{padding:0 8px 4px}
+.home-upcoming-staffing summary{cursor:pointer;color:var(--muted);font-size:11px}
+.home-upcoming-staffing-roles{display:grid;gap:4px;margin:4px 8px 8px;font-size:11px}
+.home-upcoming-staffing-roles>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);align-items:start;gap:8px}
+.home-upcoming-staffing-roles dt,.home-upcoming-staffing-roles dd{min-width:0;overflow-wrap:anywhere;margin:0}
+.home-upcoming-staffing-roles dd{display:flex;flex-wrap:wrap;gap:3px 7px}
+.home-upcoming-staffing-roles small{color:var(--muted)}
 .community-upcoming-list{padding:0 20px 8px}
 .home-welcome-actions{display:flex;justify-content:flex-end;gap:7px;flex-wrap:wrap}
 .home-welcome-copy{min-width:0;overflow-wrap:anywhere}

@@ -5,6 +5,7 @@ import type { BookableResource, ChurchGroup, Contact, ServiceEvent } from "@smar
 import { formatUserDate } from "./date-format";
 import { HomeDutyRequests } from "./HomeDutyRequests";
 import { HomeUpcomingDuties } from "./HomeUpcomingDuties";
+import { HomeUpcomingStaffing } from "./HomeUpcomingStaffing";
 import { HomeLinks } from "./HomeLinks";
 import { HomeWelcome } from "./HomeWelcome";
 import { HomeCurrentPosts } from "./HomeCurrentPosts";
@@ -19,7 +20,7 @@ type GroupAppointment = { appointmentId: string; occurrenceStartAt: string; occu
 type ResourceBooking = { id: string; resourceName: string; location: string; purpose: string; requesterName: string; startsAt: string; endsAt: string; isIntakeRequest?: boolean };
 type HomeBookings = { current: ResourceBooking[]; pending: ResourceBooking[] | null };
 type RecentEventFact = { eventDate: string; title: string; adults: number; children: number; checkedIn: number; firstTimeVisitors: number };
-const dashboardWidgetIds = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "currentPosts", "homeLinks", "personalFollowups"] as const;
+const dashboardWidgetIds = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "upcomingStaffing", "currentPosts", "homeLinks", "personalFollowups"] as const;
 type DashboardWidgetId = typeof dashboardWidgetIds[number];
 const defaultDashboardWidgets = { order: [...dashboardWidgetIds], visible: [...dashboardWidgetIds] };
 type WidgetLayout = typeof defaultDashboardWidgets;
@@ -44,6 +45,7 @@ const dashboardWidgetLabels: Record<DashboardWidgetId, TranslationKey> = {
   currentBookings: "overview.widgetCurrentBookings", resourceApprovals: "overview.resourceApprovals", recentEventFacts: "overview.widgetRecentEventFacts",
   dutyRequests: "overview.dutyRequests",
   upcomingDuties: "overview.upcomingDuties",
+  upcomingStaffing: "overview.upcomingStaffing",
   currentPosts: "overview.currentPosts",
   homeLinks: "overview.homeLinks",
   personalFollowups: "overview.personalFollowups",
@@ -109,6 +111,7 @@ export function Overview({ departmentId, departmentLocation, timeZone, contacts,
   const bookingDateTime = new Intl.DateTimeFormat(getActiveLanguage(), { timeZone, dateStyle: "short", timeStyle: "short" });
 
   useEffect(() => {
+    if (!departmentId) return;
     const controller = new AbortController();
     const headers = { "x-department-id": departmentId };
     const localClock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
@@ -161,18 +164,20 @@ export function Overview({ departmentId, departmentLocation, timeZone, contacts,
         const prior = await loadFacts(previousYearDate(factsFrom), previousYearDate(new Date(`${today}T12:00:00Z`)));
         if (!controller.signal.aborted) setPriorEventFacts(prior);
       }).catch(() => undefined);
-    Promise.all([
-      fetch("/api/events", { headers, signal: controller.signal }),
-      fetch("/api/groups", { headers, signal: controller.signal }),
-      fetch("/api/resources", { headers, signal: controller.signal }),
-    ]).then(async ([eventResponse, groupResponse, resourceResponse]) => {
-      const [eventData, groupData, resourceData] = await Promise.all([eventResponse.json(), groupResponse.json(), resourceResponse.json()]);
-      const failed = [eventResponse, groupResponse, resourceResponse].find((response) => !response.ok);
-      if (failed) throw new Error("Some overview information could not be loaded.");
-      setEvents(eventData as ServiceEvent[]);
-      setGroups(groupData as ChurchGroup[]);
-      setResources(resourceData as BookableResource[]);
-    }).catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load overview."); });
+    async function readOverviewList<T>(path: string, update: (items: T[]) => void) {
+      try {
+        const response = await fetch(path, { headers, signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const data = await response.json() as T[];
+        if (!Array.isArray(data)) throw new Error();
+        if (!controller.signal.aborted) update(data);
+      } catch {
+        if (!controller.signal.aborted) setError("Some overview information could not be loaded.");
+      }
+    }
+    void readOverviewList("/api/events", setEvents);
+    void readOverviewList("/api/groups", setGroups);
+    void readOverviewList("/api/resources", setResources);
     return () => controller.abort();
   }, [departmentId, timeZone, today]);
 
@@ -256,6 +261,9 @@ export function Overview({ departmentId, departmentLocation, timeZone, contacts,
       onOpenSchedule={() => onNavigate("Services & events")} onResponse={() => setDutiesRevision(revision => revision + 1)} />,
     upcomingDuties: <HomeUpcomingDuties departmentId={departmentId} revision={dutiesRevision} onOpenEvent={onOpenEvent}
       onOpenSchedule={() => onNavigate("Services & events")} />,
+    upcomingStaffing: events.some(event => !event.cancelledAt && event.eventDate >= today && event.positions?.some(position => position.name.trim()))
+      ? <HomeUpcomingStaffing departmentId={departmentId} events={events} today={today} timeZone={timeZone} onOpenEvent={onOpenEvent}
+        onOpenSchedule={() => onNavigate("Services & events")} /> : null,
     stats: <section className="stat-grid community-overview-stats" aria-label={translate("overview.sectionLabel")}>
       {stats.map(({ label, value, detail, icon: Icon, page }) => <button className="stat-card community-stat-card" type="button" key={label} onClick={() => onNavigate(page)}><div className="stat-icon stat-icon-green"><Icon size={19} /></div><div className="stat-content"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div><ArrowRight className="community-stat-arrow" size={15} /></button>)}
     </section>,
