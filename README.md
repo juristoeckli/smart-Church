@@ -2,6 +2,8 @@
 
 A modular application for Churches, with one shared web/desktop interface, optional offline operation, trusted server-to-server sharing and extensible worker processes.
 
+**Public demo:** [demo.smart-church.s-vt.ch](https://demo.smart-church.s-vt.ch/) — content and accounts reset daily at 03:00 (Europe/Zurich); email sending is disabled.
+
 **Status: early self-hosted release candidate.** The repository includes Docker development and deployment paths, location-scoped access controls, and published-image release automation. Production operations still need clean-host validation and backup/restore drills before a church relies on them for irreplaceable records. For local development, keep the API bound to localhost and use fictional data. A deployment may use an existing reverse proxy or the optional bundled Caddy service for automatic HTTPS.
 
 ## Start here
