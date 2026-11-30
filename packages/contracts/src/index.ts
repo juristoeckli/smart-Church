@@ -41,6 +41,7 @@ export interface ServicePosition {
   sourceAssigneeName?: string;
   sourceResponseStatus?: "pending" | "accepted";
   assigneeName?: string;
+  guestAssigneeName?: string;
   name: string;
   swapAllowed?: boolean;
   category?: string;
@@ -342,7 +343,10 @@ export interface EventRecurrence {
   endDate: string;
 }
 
-export type CreateServiceEvent = Omit<ServiceEvent, "id" | "seriesId" | "registrationToken" | "registrationCount"> & { recurrence?: EventRecurrence };
+export type CreateServiceEvent = Omit<ServiceEvent, "id" | "seriesId" | "registrationToken" | "registrationCount" | "positions"> & {
+  positions?: (Omit<ServicePosition, "guestAssigneeName"> & { guestAssigneeName?: string | null })[];
+  recurrence?: EventRecurrence;
+};
 
 export interface EventRegistration {
   partyId?: string | null;

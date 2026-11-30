@@ -149,6 +149,7 @@ const openDuties = `
   CROSS JOIN LATERAL (SELECT CASE
     WHEN COALESCE(response.status,position.item->>'sourceResponseStatus','')='declined' THEN 'declined'
     WHEN NULLIF(position.item->>'contactId','') IS NULL
+      AND NULLIF(btrim(position.item->>'guestAssigneeName'),'') IS NULL
       AND NULLIF(btrim(position.item->>'sourceAssigneeName'),'') IS NULL
       AND NULLIF(btrim(position.item->>'sourcePastorName'),'') IS NULL THEN 'open'
     WHEN event.source_system IS NULL

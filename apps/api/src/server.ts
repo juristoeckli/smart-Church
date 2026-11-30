@@ -37,6 +37,7 @@ import { cancelReplacedPositionSwaps, isSourceManagedServicePosition, registerMu
 import { registerStaffingCandidateTagRoutes } from "./event-staffing-candidate-tags.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
 import { reviewedStaffingLineup, staffingLineupSlotMatches, type StaffingBulkAssignment } from "./event-staffing-lineup.js";
+import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
 import { listAgendaTemplateCalendars, validTemplateSermonSeries } from "./service-plan-template-metadata.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
@@ -625,7 +626,7 @@ type ServiceEventRow = {
   description: string | null;
   room: string;
   asset_ids: string[];
-  positions: CreateServiceEvent["positions"];
+  positions: ServiceEvent["positions"];
   time_plan: CreateServiceEvent["timePlan"];
   shared_agenda_source_id?: string | null;
   agenda_locked?: boolean;
@@ -665,7 +666,7 @@ const serviceEventAgendaTitleSql = "CASE WHEN service_events.shared_agenda_sourc
   " WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id) END AS agenda_title";
 
 function isLocalRoleAssignment(position: StoredServicePosition | undefined) {
-  return Boolean(position?.contactId && !isSourceManagedServicePosition(position));
+  return Boolean((position?.contactId || position?.guestAssigneeName) && position && !isSourceManagedServicePosition(position));
 }
 
 function serviceEventMemberView({ registrationToken: _registrationToken, canManageAttachments: _attachments, delegateStaffing: _delegateStaffing,
@@ -697,7 +698,7 @@ const serviceEventProperties = {
   description: { type: "string", maxLength: 2000 },
   room: { type: "string", maxLength: 160 },
   assetIds: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", format: "uuid" } },
-  positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, contactId: { type: "string", format: "uuid" }, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } },
+  positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, contactId: { type: "string", format: "uuid" }, guestAssigneeName: {}, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } },
   // Keep null and booleans intact so domain validation can reject them without coercing to zero.
   timePlan: { type: "array", maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: { agendaItemId: { type: "string", format: "uuid" }, section: { type: "string", maxLength: 80 }, title: { type: "string", minLength: 1, maxLength: 160 }, startTime: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }, durationMinutes: { type: ["integer", "null", "boolean"], minimum: 0, maximum: 1440 }, notes: { type: "string", maxLength: 500 }, songId: { type: "string", format: "uuid" }, arrangementId: { type: "string", format: "uuid" }, position: { type: "string", maxLength: 80 },
     responsiblePositions: { type: "array", uniqueItems: true, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 80 } },
@@ -779,7 +780,9 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     assetIds: row.asset_ids ?? [],
     positions: (row.positions ?? []).map(({
       churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, ...position
-    }: StoredServicePosition & { churchToolsStaffingRef?: string; sourceAssignmentId?: string }) => position),
+    }: StoredServicePosition & { churchToolsStaffingRef?: string; sourceAssignmentId?: string }) => ({
+      ...position, ...(position.guestAssigneeName ? { assigneeName: position.guestAssigneeName } : {}),
+    })),
     timePlan: row.time_plan ?? [],
     ...(row.shared_agenda_source_id ? { sharedAgendaSourceId: row.shared_agenda_source_id } : {}),
     agendaStatus: { locked: row.agenda_locked === true },
@@ -859,13 +862,32 @@ async function validateServicePlanItems(departmentId: string, items: NonNullable
   return null;
 }
 
-function positionsForStorage<T extends { staffingRoleId?: string }>(positions: readonly T[] = []) {
-  return positions.map((position) => position.staffingRoleId
-    ? { ...position, staffingRoleId: position.staffingRoleId.toLowerCase() }
-    : position);
+function positionsForStorage<T extends { staffingRoleId?: string; guestAssigneeName?: string | null }>(positions: readonly T[] = []) {
+  return positions.map(({ guestAssigneeName, ...position }) => ({
+    ...position,
+    ...(position.staffingRoleId ? { staffingRoleId: position.staffingRoleId.toLowerCase() } : {}),
+    ...(guestAssigneeName ? { guestAssigneeName: guestAssigneeName.trim() } : {}),
+  }));
+}
+
+function preserveGuestAssignments(previous: readonly StoredServicePosition[], submitted: NonNullable<CreateServiceEvent["positions"]>) {
+  const stored = positionsForStorage(submitted);
+  return stored.map((position, index) => {
+    const prior = previous[index];
+    if (submitted[index].guestAssigneeName === undefined && !position.contactId && !position.qualificationIds?.length && prior?.guestAssigneeName
+      && prior.name === position.name && prior.staffingRoleId?.toLowerCase() === position.staffingRoleId) {
+      return { ...position, guestAssigneeName: prior.guestAssigneeName };
+    }
+    return position;
+  });
 }
 
 async function validatePositionRequirements(departmentId: string, positions: NonNullable<CreateServiceEvent["positions"]>, client?: PoolClient, eventDate?: string, lock = Boolean(client)) {
+  for (const position of positions) {
+    if (position.guestAssigneeName == null) continue;
+    if (!normalizeGuestAssigneeName(position.guestAssigneeName) || position.contactId) return "Enter a guest name or choose a volunteer for each role.";
+    if (position.qualificationIds?.length) return "Choose a linked volunteer for a role that requires qualifications.";
+  }
   const query: Pick<PoolClient, "query"> = client ?? pool!;
   if (!await serviceStaffingRolesBelongToDepartment(query, departmentId, positions)) {
     return "One or more selected staffing roles do not belong to this location.";
@@ -942,8 +964,8 @@ async function syncEventPositionResponses(
   client: PoolClient,
   departmentId: string,
   eventId: string,
-  positions: CreateServiceEvent["positions"],
-  previousPositions: CreateServiceEvent["positions"] = [],
+  positions: ServiceEvent["positions"],
+  previousPositions: ServiceEvent["positions"] = [],
   confirmedPositions: ReadonlySet<number> = new Set(),
 ) {
   const currentPositions = positions ?? [];
@@ -975,7 +997,7 @@ async function syncEventPositionResponses(
     if (nextIndex < 0) {
       const replacement = currentPositions[response.position_index];
       history.push({ contactId: response.contact_id, positionIndex: response.position_index, positionName: previous.name,
-        status: replacement?.contactId && replacement.name.trim().toLocaleLowerCase() === oldName ? "reassigned" : "cleared" });
+        status: (replacement?.contactId || replacement?.guestAssigneeName) && replacement.name.trim().toLocaleLowerCase() === oldName ? "reassigned" : "cleared" });
       continue;
     }
     retained.set(nextIndex, response);
@@ -3264,7 +3286,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
         || canViewStaffingPosition(staffingCategories, { category: metadata.category, contactId: position.contactId }, currentContactId)) ? metadata : undefined;
       const response = responsesByPosition.get(`${event.id}:${index}`);
       const assignedToCurrentUser = Boolean(currentContactId && position.contactId === currentContactId);
-      const assigneeName = (position.contactId && assigneesById.get(position.contactId)) || sourceAssigneeName || sourcePastorName;
+      const assigneeName = (position.contactId && assigneesById.get(position.contactId)) || position.guestAssigneeName || sourceAssigneeName || sourcePastorName;
       const canEditAssignment = openLocalEvent && (canManageRegistrations || canFillEventRoles)
         && isLocalRoleAssignment(row.positions?.[index]);
       return { ...role, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
@@ -3475,7 +3497,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
         [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false, factSelection.factDefinitionIds ?? null, factSelection.builtInFactKeys ?? null],
       );
       rows.push(result.rows[0]);
-      await syncEventPositionResponses(client, selectedDepartmentId, result.rows[0].id, event.positions);
+      await syncEventPositionResponses(client, selectedDepartmentId, result.rows[0].id, result.rows[0].positions);
     }
     await client.query("COMMIT");
     if (seriesId) return reply.code(201).send({ seriesId, events: rows.map(mapServiceEvent) });
@@ -3515,8 +3537,8 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const previousPositionsResult = await client.query<{ id: string; positions: ServiceEvent["positions"]; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null; fact_definition_ids: string[] | null }>(
-      "SELECT id,positions,time_plan,cancelled_at,fact_definition_ids FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
+    const previousPositionsResult = await client.query<{ id: string; positions: ServiceEvent["positions"]; source_system: string | null; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null; fact_definition_ids: string[] | null }>(
+      "SELECT id,positions,source_system,time_plan,cancelled_at,fact_definition_ids FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
       [request.params.id, selectedDepartmentId],
     );
     if (!previousPositionsResult.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
@@ -3532,7 +3554,12 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
       event.timePlan, [{ id: previous.id, items: previous.time_plan ?? [] }]);
     if (songPlan?.error) { await client.query("ROLLBACK"); return reply.code(400).send({ error: songPlan.error }); }
     const timePlan = songPlan?.plans?.[0];
-    const positions = preserveUnchangedChurchToolsStaffing(previous.positions ?? [], positionsForStorage(event.positions));
+    if (event.positions?.some((position, index) => position.guestAssigneeName != null
+      && (previous.source_system || isSourceManagedServicePosition(previous.positions?.[index])))) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "Imported service assignments are read-only." });
+    }
+    const positions = preserveUnchangedChurchToolsStaffing(previous.positions ?? [], preserveGuestAssignments(previous.positions ?? [], event.positions ?? []));
     const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
     `UPDATE service_events
@@ -3634,6 +3661,11 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "The selected gatherings include cancelled or imported events. Restore cancelled gatherings or choose a different scope." });
     }
+    if (affected.some(row => event.positions?.some((position, index) => position.guestAssigneeName != null
+      && isSourceManagedServicePosition(row.positions?.[index])))) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "Imported service assignments are read-only." });
+    }
     const utcDate = (date: string) => Date.parse(`${date}T00:00:00Z`);
     const dateShift = utcDate(event.eventDate) - utcDate(series[selectedIndex].event_date);
     const dayDelta = dateShift / 86400000;
@@ -3649,6 +3681,8 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
       reusableServicePlan(event.timePlan), affected.map(row => ({ id: row.id, items: row.time_plan ?? [] })), series[selectedIndex].id);
     if (songPlan?.error) { await client.query("ROLLBACK"); return reply.code(400).send({ error: songPlan.error }); }
     const plansByEvent = songPlan?.plans && Object.fromEntries(affected.map((row, index) => [row.id, songPlan.plans![index]]));
+    const positionsByEvent = Object.fromEntries(affected.map(row => [row.id, preserveUnchangedChurchToolsStaffing(
+      row.positions ?? [], preserveGuestAssignments(row.positions ?? [], event.positions ?? []))]));
     const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
     `UPDATE service_events SET event_date=event_date + $3::integer, title=$4, kind=$5, is_all_day=$6, start_time=$7, end_time=$8,
@@ -3657,7 +3691,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
               JOIN bookable_resources resource ON resource.id=saved.asset_id AND resource.department_id=$1
               WHERE NOT (saved.asset_id=ANY($12::uuid[]))
                 AND NOT can_view_bookable_resource(resource.department_id,resource.visibility_group_id,$19,$20)
-            ), positions=$13::jsonb, time_plan=COALESCE(($14::jsonb)->(service_events.id::text),time_plan),
+            ), positions=($13::jsonb)->(service_events.id::text), time_plan=COALESCE(($14::jsonb)->(service_events.id::text),time_plan),
        registration_enabled=$15, registration_capacity=$16,
        registration_token=CASE WHEN $15 THEN COALESCE(registration_token, gen_random_uuid()) ELSE NULL END,
        responsible_contact_id=CASE WHEN $18::boolean THEN $17::uuid ELSE responsible_contact_id END,
@@ -3671,12 +3705,12 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
        location,description,room,asset_ids,positions,time_plan,agenda_locked,agenda_title,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
        registration_enabled,registration_capacity,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,fact_definition_ids,built_in_fact_keys,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), plansByEvent ? JSON.stringify(plansByEvent) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id,
+    [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsByEvent), plansByEvent ? JSON.stringify(plansByEvent) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id,
       factSelection.factDefinitionIds !== undefined, factSelection.factDefinitionIds ?? null,
       factSelection.builtInFactKeys !== undefined, factSelection.builtInFactKeys ?? null],
   );
     const previousPositionsByEvent = new Map(affected.map((row) => [row.id, row.positions]));
-    for (const row of result.rows) await syncEventPositionResponses(client, selectedDepartmentId, row.id, event.positions, previousPositionsByEvent.get(row.id));
+    for (const row of result.rows) await syncEventPositionResponses(client, selectedDepartmentId, row.id, positionsByEvent[row.id], previousPositionsByEvent.get(row.id));
     const access = await readWorshipAgendaSongAccess(client, selectedDepartmentId, request.authenticatedUser!.id, result.rows.map(row => row.time_plan ?? []));
     await client.query("COMMIT");
     return result.rows.map((row) => mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], access, row.id),
@@ -3978,11 +4012,13 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
       type: "object", additionalProperties: false, required: ["contactId", "assignments"],
       properties: {
         contactId: { type: ["string", "null"], format: "uuid" },
+        guestAssigneeName: {},
         confirm: { type: "boolean" },
         lineupCategory: { type: "string", minLength: 1, maxLength: 80 },
         assignments: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false, required: ["positionIndex", "positionName"], properties: {
           positionIndex: { type: "integer", minimum: 0, maximum: 100 }, positionName: { type: "string", minLength: 1, maxLength: 80 },
           expectedContactId: { type: "string", format: "uuid" },
+          expectedGuestAssigneeName: {},
           contactId: { type: "string", format: "uuid" },
           expectedStaffingRoleId: { type: ["string", "null"], format: "uuid" },
         } } },
@@ -4009,10 +4045,23 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
   const { lineup, error: lineupError } = reviewedStaffingLineup(request.body);
   if (lineupError) return reply.code(400).send({ error: lineupError });
   const assignments = request.body.assignments;
+  const guestChange = request.body.guestAssigneeName !== undefined || assignments.some(item => item.expectedGuestAssigneeName !== undefined);
+  if (guestChange && canManage && !validModuleMutation(request, reply)) return reply;
   const indices = assignments.map((item) => item.positionIndex);
   const contactId = request.body.contactId?.toLowerCase() ?? null;
+  const guestAssigneeName = normalizeGuestAssigneeName(request.body.guestAssigneeName);
+  if ((request.body.guestAssigneeName !== undefined && !guestAssigneeName) || guestAssigneeName && contactId) {
+    return reply.code(400).send({ error: "Enter a guest name or choose a volunteer for each role." });
+  }
+  if (assignments.some(item => item.expectedGuestAssigneeName !== undefined &&
+    (item.expectedContactId || normalizeGuestAssigneeName(item.expectedGuestAssigneeName) !== item.expectedGuestAssigneeName))) {
+    return reply.code(400).send({ error: "Include the current guest name for the role you change." });
+  }
+  if (assignments.some(item => (guestAssigneeName || item.expectedGuestAssigneeName !== undefined) && item.expectedStaffingRoleId === undefined)) {
+    return reply.code(400).send({ error: "Include the current staffing role before changing a guest assignment." });
+  }
   if (new Set(indices).size !== indices.length || assignments.some((item) => !item.positionName.trim())) return reply.code(400).send({ error: "Choose each role once and include its current name." });
-  if (!lineup && !contactId && assignments.some(item => !item.expectedContactId)) return reply.code(400).send({ error: "Include the current volunteer for each role you clear." });
+  if (!lineup && !contactId && !guestAssigneeName && assignments.some(item => !item.expectedContactId && !item.expectedGuestAssigneeName)) return reply.code(400).send({ error: "Include the current volunteer for each role you clear." });
   const revised = assignments.flatMap(item => item.expectedContactId
     ? [{ position_index: item.positionIndex, contact_id: item.expectedContactId.toLowerCase() }] : []);
   if (revised.some(item => item.contact_id === contactId)) return reply.code(400).send({ error: "Choose a different volunteer for the role." });
@@ -4041,7 +4090,11 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
       if (!permitted) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event is unavailable for delegated staffing." }); }
     }
     if (row.cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Volunteer assignments are closed until it is restored." }); }
-    if (row.source_system && (lineup || revised.length || row.source_system === "churchtools" || row.source_system === "elvanto")) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
+    if (row.source_system && (guestAssigneeName || assignments.some(item => item.expectedGuestAssigneeName !== undefined)
+      || lineup || revised.length || row.source_system === "churchtools" || row.source_system === "elvanto")) {
+      await client.query("ROLLBACK");
+      return reply.code(403).send({ error: "Imported service assignments are read-only." });
+    }
     const selectedVolunteers = lineup?.contactIds ?? (contactId ? [contactId] : []);
     if (selectedVolunteers.length) {
       const volunteers = await client.query(
@@ -4064,26 +4117,34 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
     for (const assignment of assignments) {
       const position = nextPositions[assignment.positionIndex];
       if (!position || position.name.trim().toLocaleLowerCase() !== assignment.positionName.trim().toLocaleLowerCase()) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "A selected role changed. Refresh the event and select the roles again." }); }
+      if (!lineup && assignment.expectedStaffingRoleId !== undefined && (position.name !== assignment.positionName
+        || (position.staffingRoleId?.toLowerCase() ?? null) !== (assignment.expectedStaffingRoleId?.toLowerCase() ?? null))) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "A selected role changed. Refresh the event and select the roles again." });
+      }
       if (lineup && !staffingLineupSlotMatches(lineup, assignment, position)) {
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "A selected role changed category or staffing role. Review the lineup again." });
       }
-      if (assignment.expectedContactId) {
-        if (position.contactId?.toLowerCase() !== assignment.expectedContactId.toLowerCase() || !isLocalRoleAssignment(position)) {
+      if (assignment.expectedContactId || assignment.expectedGuestAssigneeName !== undefined) {
+        if (!isLocalRoleAssignment(position) || (assignment.expectedContactId
+          ? position.contactId?.toLowerCase() !== assignment.expectedContactId.toLowerCase()
+          : position.guestAssigneeName !== assignment.expectedGuestAssigneeName)) {
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "This assignment changed or is managed by an import. Refresh the event before editing." });
         }
-      } else if (position.contactId || position.sourceAssigneeName || position.sourcePastorName) {
+      } else if (position.contactId || position.guestAssigneeName || isSourceManagedServicePosition(position)) {
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: `The ${position.name} role is no longer unfilled.` });
       }
-      const { contactId: _previous, churchToolsManaged: _managed, churchToolsAgendaGroup: _proof, sourceResponseStatus: _sourceResponse, ...localRole } = position;
+      const { contactId: _previous, guestAssigneeName: _previousGuest, churchToolsManaged: _managed, churchToolsAgendaGroup: _proof, sourceResponseStatus: _sourceResponse, ...localRole } = position;
       const selectedContactId = lineup ? assignment.contactId!.toLowerCase() : contactId;
-      nextPositions[assignment.positionIndex] = selectedContactId ? { ...localRole, contactId: selectedContactId } : localRole;
+      nextPositions[assignment.positionIndex] = selectedContactId ? { ...localRole, contactId: selectedContactId }
+        : guestAssigneeName ? { ...localRole, guestAssigneeName } : localRole;
     }
     const nextEvent = { ...event, positions: nextPositions };
     const assignmentError = revised.length
-      ? contactId ? await validatePositionRequirements(departmentId, indices.map(index => nextPositions[index]), client, event.eventDate) : null
+      ? contactId || guestAssigneeName ? await validatePositionRequirements(departmentId, indices.map(index => nextPositions[index]), client, event.eventDate) : null
       : await validateServiceAssignments(departmentId, { ...nextEvent, assetIds: [] }, request, client);
     if (assignmentError) { await client.query("ROLLBACK"); return reply.code(400).send({ error: assignmentError }); }
     if (lineup && await staffingLineupHasUnavailableCandidates(client, departmentId, row.id, selectedVolunteers)) {

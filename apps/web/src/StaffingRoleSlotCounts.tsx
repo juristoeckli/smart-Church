@@ -4,7 +4,7 @@ import { effectiveServicePlanRoles } from "./service-plan-responsibility-ui";
 import { translate } from "./i18n";
 
 function isOccupied(position: ServicePosition) {
-  return Boolean(position.contactId || position.churchToolsManaged || position.sourceAssigneeName
+  return Boolean(position.contactId || position.guestAssigneeName?.trim() || position.churchToolsManaged || position.sourceAssigneeName
     || position.sourcePastorName || position.sourceResponseStatus || position.assigneeName);
 }
 

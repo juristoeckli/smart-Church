@@ -25,12 +25,21 @@ export function renderStaffingCalendarTitleAddition(template: string, firstName:
   }).replace(/\s+/gu, " ").trim();
 }
 
+export function renderGuestStaffingCalendarTitleAddition(template: string, guestName: string) {
+  if (!validStaffingCalendarTitleAddition(template)) return "";
+  // A free-text guest can be shown only when the format calls for a full name.
+  const fullName = /\[\s*(?:first name|vorname)\s*\]\s+\[\s*(?:last name|nachname)\s*\]/iu;
+  if (!fullName.test(template) || /[\[\]]/u.test(template.replace(fullName, ""))) return "";
+  return template.replace(fullName, () => guestName).replace(/\s+/gu, " ").trim();
+}
+
 type StaffingAdditionRow = {
   eventId: string;
   template: string;
-  firstName: string;
-  lastName: string;
-  contactId: string;
+  firstName: string | null;
+  lastName: string | null;
+  contactId: string | null;
+  guestName: string | null;
   category: string | null;
   viewerContactId: string | null;
 };
@@ -42,6 +51,7 @@ export async function loadCalendarStaffingTitleAdditions(db: Pick<Pool, "query">
   const { rows } = await db.query<StaffingAdditionRow>(`
     SELECT event.id AS "eventId", role.calendar_title_addition AS template,
            person.first_name AS "firstName", person.last_name AS "lastName", person.id AS "contactId",
+           guest.name AS "guestName",
            COALESCE(NULLIF(trim(slot.item->>'category'),''),role.category) AS category,
            viewer.contact_id AS "viewerContactId"
       FROM service_events event
@@ -49,20 +59,24 @@ export async function loadCalendarStaffingTitleAdditions(db: Pick<Pool, "query">
         THEN event.positions ELSE '[]'::jsonb END) WITH ORDINALITY slot(item,ordinal)
       JOIN service_staffing_roles role ON role.department_id=event.department_id
         AND role.id::text=lower(slot.item->>'staffingRoleId') AND role.archived_at IS NULL AND role.calendar_title_addition<>''
-      JOIN contacts person ON person.department_id=event.department_id AND person.archived_at IS NULL
+      LEFT JOIN contacts person ON person.department_id=event.department_id AND person.archived_at IS NULL
         AND person.id::text=lower(slot.item->>'contactId')
+      CROSS JOIN LATERAL (SELECT CASE WHEN event.source_system IS NULL AND NULLIF(slot.item->>'contactId','') IS NULL
+        THEN NULLIF(trim(slot.item->>'guestAssigneeName'),'') END AS name) guest
       LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=slot.ordinal-1
         AND response.contact_id=person.id
       LEFT JOIN department_memberships viewer ON viewer.department_id=event.department_id AND viewer.user_id=$3
      WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
+       AND (person.id IS NOT NULL OR guest.name IS NOT NULL)
        AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending')<>'declined'
      ORDER BY event.id,slot.ordinal`, [departmentId, eventIds, viewerId]);
   const categories = !canManage && rows.length ? await readStaffingCategoryMap(db, departmentId) : undefined;
   const additions = new Map<string, Set<string>>();
   for (const row of rows) {
-    const position = { contactId: row.contactId, category: row.category ?? undefined };
+    const position = { contactId: row.contactId ?? undefined, category: row.category ?? undefined };
     if (categories && !canViewStaffingPosition(categories, position, row.viewerContactId)) continue;
-    const suffix = renderStaffingCalendarTitleAddition(row.template, row.firstName, row.lastName);
+    const suffix = row.guestName ? renderGuestStaffingCalendarTitleAddition(row.template, row.guestName)
+      : renderStaffingCalendarTitleAddition(row.template, row.firstName ?? "", row.lastName ?? "");
     if (!suffix) continue;
     const existing = additions.get(row.eventId) ?? new Set<string>();
     existing.add(suffix);

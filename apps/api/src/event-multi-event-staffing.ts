@@ -58,9 +58,9 @@ function normalizeSelection(input: Input): Selection | undefined {
     occupied: input.occupied, confirm: input.confirm === true, slotChoices };
 }
 
-export function isSourceManagedServicePosition(position: StoredServicePosition) {
-  return Boolean(position.churchToolsManaged || position.churchToolsAgendaGroup
-    || position.sourceAssigneeName || position.sourcePastorName || position.sourceResponseStatus);
+export function isSourceManagedServicePosition(position?: StoredServicePosition) {
+  return Boolean(position && (position.churchToolsManaged || position.churchToolsAgendaGroup
+    || position.sourceAssigneeName || position.sourcePastorName || position.sourceResponseStatus));
 }
 
 export async function cancelReplacedPositionSwaps(client: PoolClient, eventId: string, replacements: readonly ReplacedPosition[]) {
@@ -135,8 +135,8 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
     }
     row.positions = matches.map(positionIndex => {
       const position = event.positions[positionIndex];
-      const contactName = position.contactId ? names.get(position.contactId.toLowerCase()) : undefined;
-      return { positionIndex, name: position.name, occupied: Boolean(position.contactId || isSourceManagedServicePosition(position)),
+      const contactName = position.contactId ? names.get(position.contactId.toLowerCase()) : position.guestAssigneeName;
+      return { positionIndex, name: position.name, occupied: Boolean(position.contactId || position.guestAssigneeName || isSourceManagedServicePosition(position)),
         ...(contactName ? { contactName } : {}) };
     });
     const choice = operatorChoices.get(event.id);
@@ -148,7 +148,7 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
     const positionIndex = choice ?? matches[0];
     row.positionIndex = positionIndex;
     const position = event.positions[positionIndex];
-    if (isSourceManagedServicePosition(position)) {
+    if (isSourceManagedServicePosition(position) || position.guestAssigneeName && occupied === "replace") {
       row.status = "ineligible";
       row.reasons = ["protected-slot"];
       continue;
@@ -157,7 +157,7 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
       row.status = "already-assigned";
       continue;
     }
-    if (position.contactId && occupied === "skip") {
+    if (position.guestAssigneeName || position.contactId && occupied === "skip") {
       row.status = "occupied";
       continue;
     }

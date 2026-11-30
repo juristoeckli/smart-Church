@@ -457,12 +457,15 @@ type EventRoleAssignmentProps = {
   directRoleIndex?: number;
   replacement?: boolean;
   expectedContactId?: string;
+  expectedGuestAssigneeName?: string;
+  expectedStaffingRoleId?: string | null;
   expectedPositionName?: string;
   onAssigned: (event: ServiceEvent) => void;
 };
 
-function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications, staffingGroups, staffingRoles, canManage, canDelegate = false, csrfToken, departmentId, categoryFilter, directRoleIndex, replacement = false, expectedContactId, expectedPositionName, onAssigned }: EventRoleAssignmentProps) {
+function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications, staffingGroups, staffingRoles, canManage, canDelegate = false, csrfToken, departmentId, categoryFilter, directRoleIndex, replacement = false, expectedContactId, expectedGuestAssigneeName, expectedStaffingRoleId, expectedPositionName, onAssigned }: EventRoleAssignmentProps) {
   const [contactId, setContactId] = useState("");
+  const [guestName, setGuestName] = useState(expectedGuestAssigneeName ?? "");
   const [staffingGroupId, setStaffingGroupId] = useState("");
   const [candidatePreferences, setCandidatePreferences] = useState<DutyPreferenceTarget>();
   const [bulkSelectedIndices, setSelectedIndices] = useState<number[]>([]);
@@ -474,7 +477,7 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
   const unfilled = (event.positions ?? []).map((position, positionIndex) => ({ position, positionIndex }))
     .filter(({ position, positionIndex }) => !position.contactId && !position.assigneeName && matchesCategory(position) && (directRoleIndex === undefined || positionIndex === directRoleIndex));
   const targetPosition = directRoleIndex === undefined ? undefined : event.positions?.[directRoleIndex];
-  const isReplacement = replacement && Boolean(targetPosition?.contactId && targetPosition.canEditAssignment);
+  const isReplacement = replacement;
   const selectedPositions = isReplacement && targetPosition ? [targetPosition]
     : unfilled.filter(({ positionIndex }) => selectedIndices.includes(positionIndex)).map(({ position }) => position);
   const requiredForSelection = [...new Set(selectedPositions.flatMap((position) => position.qualificationIds ?? []))];
@@ -485,38 +488,57 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
   const groupFilter = staffingGroups.find((group) => group.id === staffingGroupId);
   const eligibleContacts = contacts.filter((person) => !person.archivedAt && (!isReplacement || person.id !== expectedContactId) && (!staffingGroupId || groupFilter?.memberIds.has(person.id))
     && hasQualifications(person.id, requiredForSelection, qualifications, event.eventDate));
-  const staleReplacement = Boolean(isReplacement && targetPosition && (targetPosition.contactId !== expectedContactId || targetPosition.name !== expectedPositionName));
+  const guest = guestName.trim();
+  const canSetGuest = directRoleIndex !== undefined && Boolean(targetPosition && !targetPosition.churchToolsManaged) && !requiredForSelection.length;
+  const guestMutation = Boolean(canSetGuest && guest);
+  const staleReplacement = Boolean((isReplacement || guestMutation) && (!targetPosition
+    || targetPosition.contactId !== expectedContactId || targetPosition.guestAssigneeName !== expectedGuestAssigneeName
+    || targetPosition.name !== expectedPositionName || (targetPosition.staffingRoleId ?? null) !== expectedStaffingRoleId));
   const candidate = eligibleContacts.find((person) => person.id === contactId);
   const canAssign = (canManage || canDelegate) && !event.importedFrom && !event.cancelledAt &&
-    (isReplacement ? Boolean(targetPosition?.contactId) : unfilled.length > 0);
+    (isReplacement ? Boolean(targetPosition?.canEditAssignment && (targetPosition.contactId || targetPosition.guestAssigneeName)) : unfilled.length > 0);
   const availability = useStaffingAvailability(departmentId, event.id, canAssign && canManage ? candidate?.id : undefined);
   const checkingAvailability = availability?.kind === "checking";
   if (!canAssign) return null;
   const unavailableCandidate = contactId && !candidate ? contacts.find((person) => person.id === contactId) : undefined;
   const context = candidate ? buildDutyCandidateContext(rosterEvents, candidate.id, event.eventDate) : undefined;
 
-  async function assign(action: "request" | "confirm" | "clear") {
+  function chooseContact(id: string) {
+    setContactId(id);
+    if (id) setGuestName("");
+  }
+
+  async function assign(action: "request" | "confirm" | "clear" | "guest") {
     const clear = action === "clear";
-    if (!clear && checkingAvailability) return;
+    const withGuest = action === "guest";
+    if (!clear && !withGuest && checkingAvailability) return;
     setError(""); setFeedback("");
     if (staleReplacement) { setError("This role changed while you were editing it. Close this form and reopen Change volunteer."); return; }
-    if ((!clear && !candidate) || !selectedIndices.length || (isReplacement && !expectedContactId)) { setError("Choose an eligible volunteer and at least one role."); return; }
+    if (!selectedIndices.length || (withGuest ? !guestMutation : !clear && !candidate)) { setError("Choose an eligible volunteer and at least one role."); return; }
     setBusy(true);
     try {
       const response = await fetch(`/api/events/${event.id}/positions/bulk-assign`, {
         method: "POST", headers: { "content-type": "application/json", "x-department-id": departmentId, ...(csrfToken ? { "x-csrf-token": csrfToken } : {}) },
-        body: JSON.stringify({ contactId: clear ? null : contactId, ...(action === "confirm" ? { confirm: true } : {}), assignments: selectedIndices.map((positionIndex) => ({ positionIndex, positionName: isReplacement ? expectedPositionName : event.positions?.[positionIndex]?.name ?? "", ...(isReplacement ? { expectedContactId } : {}) })) }),
+        body: JSON.stringify({ contactId: clear || withGuest ? null : contactId,
+          ...(withGuest ? { guestAssigneeName: guest } : {}), ...(action === "confirm" ? { confirm: true } : {}),
+          assignments: selectedIndices.map((positionIndex) => ({ positionIndex,
+            positionName: isReplacement || withGuest ? expectedPositionName : event.positions?.[positionIndex]?.name ?? "",
+            ...(isReplacement && expectedContactId ? { expectedContactId } : {}),
+            ...(isReplacement && expectedGuestAssigneeName ? { expectedGuestAssigneeName } : {}),
+            ...(withGuest || expectedGuestAssigneeName ? { expectedStaffingRoleId: expectedStaffingRoleId ?? null } : {}) })) }),
       });
       const result = await response.json() as ServiceEvent | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? "Could not fill these roles." : "Could not fill these roles.");
       const count = selectedIndices.length;
-      setSelectedIndices([]); setContactId(""); setFeedback(clear ? "The volunteer was cleared from this role." : `${action === "confirm" ? "Confirmed" : "Requested"} the volunteer for ${count} ${count === 1 ? "role" : "roles"}.`);
+      setSelectedIndices([]); setContactId(""); setGuestName("");
+      setFeedback(withGuest ? translateEventText("Guest assigned.") : clear ? translateEventText("Assignment cleared.")
+        : `${action === "confirm" ? "Confirmed" : "Requested"} the volunteer for ${count} ${count === 1 ? "role" : "roles"}.`);
       onAssigned(result);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not fill these roles."); }
     finally { setBusy(false); }
   }
 
-  return <><form className="event-bulk-role-assignment" onSubmit={(eventSubmit) => { eventSubmit.preventDefault(); void assign("request"); }}>
+  return <><form className="event-bulk-role-assignment" onSubmit={(eventSubmit) => { eventSubmit.preventDefault(); void assign(guestMutation ? "guest" : "request"); }}>
     <strong>{isReplacement ? "Change " + targetPosition?.name : directRoleIndex === undefined ? "Fill several unassigned roles" : "Fill " + unfilled[0].position.name}</strong>
     {isReplacement && <p>Changes apply only to this event.</p>}{staleReplacement && <p role="alert">This role changed while this form was open. Close it and reopen Change volunteer.</p>}
     {canManage && staffingGroups.length > 0 && <label>Candidate group<select value={staffingGroupId} disabled={busy}
@@ -527,13 +549,16 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
     {staffingGroupId && !eligibleContacts.length && <p role="status">No eligible volunteers match this group and the selected roles.</p>}
     {canManage && suggestedPositions.length > 0 && <EventStaffingSuggestions departmentId={departmentId} eventId={event.id} positions={suggestedPositions}
       groupId={staffingGroupId || undefined} contacts={eligibleContacts} selectedId={contactId}
-      disabled={busy || staleReplacement} onChoose={setContactId} t={translateEventText} />}
-    <label>{isReplacement ? "Replacement volunteer" : "Volunteer"}<select autoFocus={directRoleIndex !== undefined} value={contactId} onChange={(change) => setContactId(change.target.value)}><option value="">Choose a volunteer</option>
+      disabled={busy || staleReplacement} onChoose={chooseContact} t={translateEventText} />}
+    <label>{isReplacement ? "Replacement volunteer" : "Volunteer"}<select autoFocus={directRoleIndex !== undefined} value={contactId} onChange={(change) => chooseContact(change.target.value)}><option value="">Choose a volunteer</option>
       <ServiceVolunteerOptions contacts={eligibleContacts} positions={selectedPositions} roles={staffingRoles} groups={staffingGroups}
         unavailableContact={contactId && !candidate ? { id: contactId,
           name: unavailableCandidate ? unavailableCandidate.firstName + " " + unavailableCandidate.lastName : translateEventText("Selected volunteer"),
           reason: "Unavailable" } : undefined} t={translateEventText} />
     </select>{requiredForSelection.length > 0 && <small>Showing only volunteers with every qualification needed for the selected roles.</small>}</label>
+    {canSetGuest && <label>{translateEventText("Guest name")}<input maxLength={160} value={guestName} disabled={busy}
+      onChange={change => { setGuestName(change.target.value); setContactId(""); }} />
+      <small>{translateEventText("Guest assignments do not send duty requests.")}</small></label>}
     {checkingAvailability && <p role="status">{translateEventText("Checking volunteer availability…")}</p>}
     {availability?.kind === "failed" && <p role="status">{translateEventText("Could not check volunteer availability.")}</p>}
     {availability?.kind === "ready" && (availability.absent || availability.overlap) && <p role="status" className="user-access-feedback">
@@ -556,9 +581,11 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
       </details>}
     </div>}
     {directRoleIndex === undefined && <fieldset><legend>Select roles</legend>{unfilled.map(({ position, positionIndex }) => <label key={positionIndex}><input type="checkbox" checked={selectedIndices.includes(positionIndex)} disabled={Boolean(contactId) && !hasQualifications(contactId, position.qualificationIds ?? [], qualifications, event.eventDate)} onChange={(change) => setSelectedIndices((current) => change.target.checked ? [...current, positionIndex] : current.filter((index) => index !== positionIndex))} />{position.name}{position.qualificationIds?.length ? <small> · Requires {position.qualificationIds.map((id) => qualifications.find((item) => item.id === id)?.name ?? "Qualification").join(", ")}</small> : null}</label>)}</fieldset>}
-    <button className="button button-secondary" type="submit" disabled={busy || checkingAvailability || staleReplacement || !candidate || !selectedIndices.length}>{translateEventText(busy ? "Saving…" : isReplacement ? "Request replacement volunteer" : directRoleIndex === undefined ? "Request selected roles" : "Request volunteer")}</button>
+    <button className="button button-secondary" type="submit" disabled={busy || staleReplacement || !selectedIndices.length
+      || (!guestMutation && (checkingAvailability || !candidate))}>{translateEventText(busy ? "Saving…" : guestMutation ? "Assign guest"
+        : isReplacement ? "Request replacement volunteer" : directRoleIndex === undefined ? "Request selected roles" : "Request volunteer")}</button>
     {canManage && csrfToken && <button className="button button-secondary" type="button" disabled={busy || checkingAvailability || staleReplacement || !candidate || !selectedIndices.length} onClick={() => void assign("confirm")}>{translateEventText("Confirm assignment directly")}</button>}
-    {isReplacement && <button className="button button-secondary" type="button" disabled={busy || staleReplacement} onClick={() => void assign("clear")}>{busy ? "Saving…" : "Clear volunteer from this role"}</button>}
+    {isReplacement && <button className="button button-secondary" type="button" disabled={busy || staleReplacement} onClick={() => void assign("clear")}>{busy ? "Saving…" : expectedGuestAssigneeName ? translateEventText("Clear guest from this role") : "Clear volunteer from this role"}</button>}
     {feedback && <p role="status">{feedback}</p>}{error && <p role="alert">{error}</p>}
   </form>{canManage && csrfToken && candidatePreferences && <EventDutyPreferences departmentId={departmentId} csrfToken={csrfToken}
     target={candidatePreferences} close={() => setCandidatePreferences(undefined)} t={translateEventText} />}</>;
@@ -572,7 +599,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   const [roleIndex, setRoleIndex] = useState<number>();
   const [lineupCategoryKey, setLineupCategoryKey] = useState("");
   const [assignmentMode, setAssignmentMode] = useState<"fill" | "replace">("fill");
-  const [assignmentSnapshot, setAssignmentSnapshot] = useState<{ contactId: string; positionName: string }>();
+  const [assignmentSnapshot, setAssignmentSnapshot] = useState<{ contactId?: string; guestAssigneeName?: string; staffingRoleId: string | null; positionName: string }>();
   const positions = event.positions ?? [];
   const [delegateQualifications, setDelegateQualifications] = useState<VolunteerQualification[]>([]);
   const [loadingQualifications, setLoadingQualifications] = useState(false);
@@ -599,7 +626,8 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     setRoleIndex(undefined);
     setQualificationError("");
     const position = positions[index];
-    setAssignmentSnapshot(position?.contactId ? { contactId: position.contactId, positionName: position.name } : undefined);
+    setAssignmentSnapshot(position ? { contactId: position.contactId, guestAssigneeName: position.guestAssigneeName,
+      staffingRoleId: position.staffingRoleId ?? null, positionName: position.name } : undefined);
     if (!canManage && event.canFillEventRoles) {
       setLoadingQualifications(true);
       try {
@@ -628,9 +656,9 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         {assignable && !position.contactId && !position.assigneeName && <button className="button button-secondary" type="button"
           aria-expanded={roleIndex === index && assignmentMode === "fill"} aria-label={"Fill role " + position.name}
           onClick={() => { if (roleIndex === index && assignmentMode === "fill") setRoleIndex(undefined); else { setAssignmentMode("fill"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Fill role"}</button>}
-        {assignable && position.canEditAssignment && position.contactId && <button className="button button-secondary" type="button"
-          aria-expanded={roleIndex === index && assignmentMode === "replace"} aria-label={"Change volunteer for " + position.name}
-          onClick={() => { if (roleIndex === index && assignmentMode === "replace") setRoleIndex(undefined); else { setAssignmentMode("replace"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Change volunteer"}</button>}
+        {assignable && position.canEditAssignment && (position.contactId || position.guestAssigneeName) && <button className="button button-secondary" type="button"
+          aria-expanded={roleIndex === index && assignmentMode === "replace"} aria-label={position.guestAssigneeName ? translateEventText("Change guest") + " · " + position.name : "Change volunteer for " + position.name}
+          onClick={() => { if (roleIndex === index && assignmentMode === "replace") setRoleIndex(undefined); else { setAssignmentMode("replace"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : position.guestAssigneeName ? translateEventText("Change guest") : "Change volunteer"}</button>}
       </li>;
     })}</ul>
     {staffingRefresh}
@@ -644,8 +672,8 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         onApplied={result => { setRoleIndex(undefined); onAssigned(result); }} t={translateEventText} />
     </>}
     {qualificationError && <p role="alert">{qualificationError}</p>}
-    {assignable && roleIndex !== undefined && positions[roleIndex] && (assignmentMode === "replace" ? Boolean(positions[roleIndex].contactId && positions[roleIndex].canEditAssignment) : !positions[roleIndex].contactId && !positions[roleIndex].assigneeName) && <>
-      <EventBulkRoleAssignment {...props} key={`${roleIndex}:${assignmentMode}:${assignmentSnapshot?.contactId ?? ""}`} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex} replacement={assignmentMode === "replace"} expectedContactId={assignmentSnapshot?.contactId} expectedPositionName={assignmentSnapshot?.positionName}
+    {assignable && roleIndex !== undefined && positions[roleIndex] && (assignmentMode === "replace" ? Boolean((positions[roleIndex].contactId || positions[roleIndex].guestAssigneeName) && positions[roleIndex].canEditAssignment) : !positions[roleIndex].contactId && !positions[roleIndex].assigneeName) && <>
+      <EventBulkRoleAssignment {...props} key={`${roleIndex}:${assignmentMode}:${assignmentSnapshot?.contactId ?? assignmentSnapshot?.guestAssigneeName ?? ""}`} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex} replacement={assignmentMode === "replace"} expectedContactId={assignmentSnapshot?.contactId} expectedGuestAssigneeName={assignmentSnapshot?.guestAssigneeName} expectedStaffingRoleId={assignmentSnapshot?.staffingRoleId} expectedPositionName={assignmentSnapshot?.positionName}
         onAssigned={(result) => { setRoleIndex(undefined); onAssigned(result); }} />
       <button className="button button-secondary" type="button" onClick={() => setRoleIndex(undefined)}>Cancel role assignment</button>
     </>}
@@ -1070,7 +1098,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         : !item.staffingRoleId && item.name.trim().toLocaleLowerCase() === position.name.trim().toLocaleLowerCase()));
       if (previousIndex >= 0) matched.add(previousIndex);
       const previous = positions[previousIndex];
-      return { name: position.name, staffingRoleId: position.staffingRoleId, ...(position.category?.trim() ? { category: position.category.trim() } : {}), ...(previous?.contactId ? { contactId: previous.contactId } : {}), ...(position.swapAllowed === false || previous?.swapAllowed === false ? { swapAllowed: false } : {}), ...(position.qualificationIds?.length ? { qualificationIds: [...position.qualificationIds] } : {}) };
+      return { name: position.name, staffingRoleId: position.staffingRoleId, ...(position.category?.trim() ? { category: position.category.trim() } : {}), ...(previous?.contactId ? { contactId: previous.contactId } : {}), ...(previous?.guestAssigneeName ? { guestAssigneeName: previous.guestAssigneeName } : {}), ...(position.swapAllowed === false || previous?.swapAllowed === false ? { swapAllowed: false } : {}), ...(position.qualificationIds?.length ? { qualificationIds: [...position.qualificationIds] } : {}) };
     }));
   }
 
@@ -1139,8 +1167,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       ...(JSON.stringify(selectedFacts ?? null) !== JSON.stringify(editingEvent?.factDefinitionIds ?? null) ? { factDefinitionIds: selectedFacts } : {}),
       ...(JSON.stringify(factSelection.builtInFactKeys ?? null) !== JSON.stringify(editingEvent?.builtInFactKeys ?? null) ? { builtInFactKeys: factSelection.builtInFactKeys } : {}),
     };
-    const payload: CreateServiceEvent = { ...formPayload, ...changedFacts, ...(includeDelegation ? { delegateStaffing } : {}), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, qualificationIds, swapAllowed, staffingRoleId }) => ({
-      name, staffingRoleId, ...(swapAllowed === false ? { swapAllowed: false } : {}), ...(category?.trim() ? { category: category.trim() } : {}), ...(contactId ? { contactId } : {}), ...(qualificationIds?.length ? { qualificationIds } : {}) })),
+    const payload: CreateServiceEvent = { ...formPayload, ...changedFacts, ...(includeDelegation ? { delegateStaffing } : {}), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, guestAssigneeName, qualificationIds, swapAllowed, staffingRoleId }) => ({
+      name, staffingRoleId, ...(guestAssigneeName !== undefined ? { guestAssigneeName: guestAssigneeName.trim() || null } : {}), ...(swapAllowed === false ? { swapAllowed: false } : {}), ...(category?.trim() ? { category: category.trim() } : {}), ...(contactId ? { contactId } : {}), ...(qualificationIds?.length ? { qualificationIds } : {}) })),
       ...(!editingEvent?.agendaStatus?.locked ? { timePlan: timePlan.filter((item) => item.title.trim()).map((item) => ({ ...item, section: item.section?.trim() || undefined })) } : {}) };
     setIsSaving(true);
     try {
@@ -1905,7 +1933,12 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         <section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.assetsHeading")}</h3><p>{translate("events.assetsDescription")}</p></div></div>{resources.length ? <div className="service-asset-list">{resources.map((resource) => <label key={resource.id}><input type="checkbox" checked={assetIds.includes(resource.id)} onChange={(event) => setAssetIds((current) => event.target.checked ? [...current, resource.id] : current.filter((id) => id !== resource.id))} /><span>{resource.name}<small>{resource.category}{resource.location ? " · " + resource.location : ""}</small></span></label>)}</div> : <p className="service-planning-empty">{translate("events.noAssets")}</p>}</section>
         <section className="service-planning-section"><div className="service-planning-heading"><div><h3>{translate("events.positionsHeading")}</h3><p>{translate("events.positionsDescription")}</p></div><button className="button button-secondary" type="button" disabled={positions.length >= 40} onClick={() => setPositions((current) => [...current, { name: "" }])}><Plus size={14} />{translate("events.addPosition")}</button></div>
           <StaffingRoleSlotCounts roles={staffingRoleCatalog.roles} positions={positions} onApply={setEventStaffingCount} />
-          {positions.length ? <div className="service-position-list">{positions.map((position, index) => <div className="service-position-row" key={index}><StaffingRolePicker roles={staffingRoleCatalog.roles} selectedId={position.staffingRoleId} onChange={(role) => updateEventPosition(index, role?.name ?? position.name, role)} /><input aria-label={translate("events.positionNamePlaceholder")} required placeholder={translate("events.positionNamePlaceholder")} value={position.name} onChange={(event) => updateEventPosition(index, event.target.value)} /><input aria-label="Role category" maxLength={80} placeholder="Optional category" value={position.category ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} />{volunteerQualifications.filter((item) => item.active).length > 0 && <select aria-label={`Required qualifications for ${position.name || "this role"}`} multiple value={position.qualificationIds ?? []} onChange={(event) => { const qualificationIds = Array.from(event.currentTarget.selectedOptions, (option) => option.value); setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, qualificationIds } : item)); }}>{volunteerQualifications.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.category} · {item.name}</option>)}</select>}<select aria-label={translate("events.assignedPerson")} value={position.contactId ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, contactId: event.target.value || undefined } : item))}><option value="">{translate("events.unassignedPerson")}</option>{eventVolunteerOptions(position)}</select><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removeEventPosition(index)}><Trash2 size={15} /></button>
+          {positions.length ? <div className="service-position-list">{positions.map((position, index) => <div className="service-position-row" key={index}><StaffingRolePicker roles={staffingRoleCatalog.roles} selectedId={position.staffingRoleId} onChange={(role) => updateEventPosition(index, role?.name ?? position.name, role)} /><input aria-label={translate("events.positionNamePlaceholder")} required placeholder={translate("events.positionNamePlaceholder")} value={position.name} onChange={(event) => updateEventPosition(index, event.target.value)} /><input aria-label="Role category" maxLength={80} placeholder="Optional category" value={position.category ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} />{volunteerQualifications.filter((item) => item.active).length > 0 && <select aria-label={`Required qualifications for ${position.name || "this role"}`} multiple value={position.qualificationIds ?? []} onChange={(event) => { const qualificationIds = Array.from(event.currentTarget.selectedOptions, (option) => option.value); setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, qualificationIds } : item)); }}>{volunteerQualifications.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.category} · {item.name}</option>)}</select>}<select aria-label={translate("events.assignedPerson")} value={position.contactId ?? ""} onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, contactId: event.target.value || undefined, guestAssigneeName: event.target.value ? undefined : item.guestAssigneeName } : item))}><option value="">{position.guestAssigneeName ? translateEventText("Guest assignment") : translate("events.unassignedPerson")}</option>{eventVolunteerOptions(position)}</select><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removeEventPosition(index)}><Trash2 size={15} /></button>
+        {!position.contactId && !position.churchToolsManaged && (!position.qualificationIds?.length || position.guestAssigneeName) && <label className="service-role-guest">
+          {translateEventText("Guest name")}<input maxLength={160} value={position.guestAssigneeName ?? ""}
+            onChange={event => setPositions(current => current.map((item, itemIndex) => itemIndex === index
+              ? { ...item, guestAssigneeName: event.target.value } : item))} />
+        </label>}
         <label className="service-role-swap"><input type="checkbox" checked={position.swapAllowed !== false}
           onChange={(event) => setPositions((current) => current.map((item, itemIndex) => itemIndex === index
             ? { ...item, swapAllowed: event.target.checked } : item))} />{translate("events.allowRoleSwaps")}</label></div>)}</div> : <p className="service-planning-empty">{translate("events.noPositions")}</p>}</section>

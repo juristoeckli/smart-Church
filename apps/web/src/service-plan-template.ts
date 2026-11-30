@@ -1,6 +1,10 @@
-import type { CreateServiceEvent, ServiceEvent, ServicePlanTemplate } from "@smart-church/contracts";
+import type { CreateServiceEvent, ServiceEvent, ServicePlanTemplate, ServicePosition } from "@smart-church/contracts";
 
-export function templateFromServiceAgenda(event: Pick<ServiceEvent, "agendaTitle" | "title" | "positions" | "timePlan">): Omit<ServicePlanTemplate, "id"> {
+type TemplateSource = Pick<ServiceEvent, "agendaTitle" | "title" | "timePlan"> & {
+  positions?: ReadonlyArray<Pick<ServicePosition, "name" | "category" | "qualificationIds" | "swapAllowed" | "staffingRoleId">>;
+};
+
+export function templateFromServiceAgenda(event: TemplateSource): Omit<ServicePlanTemplate, "id"> {
   return {
     name: Array.from(event.agendaTitle ?? event.title).slice(0, 160).join(""),
     positions: (event.positions ?? []).map(({ name, category, qualificationIds, swapAllowed, staffingRoleId }) => ({

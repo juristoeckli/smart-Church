@@ -15,6 +15,7 @@ import { validStaffingCandidateTagSnapshot } from "./event-staffing-candidate-ta
 import { validStoredAgendaTitle } from "./event-agenda-status.js";
 import { validAgendaGroupColumns } from "./service-agenda-group-notes.js";
 import { validTemplateMetadataSnapshot } from "./service-plan-template-metadata.js";
+import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { registerPlatformReplicationAdapter, type ReplicationExportContext, type ReplicationRestoreContext } from "./modules/module-sdk.js";
@@ -241,6 +242,18 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     for (const position of row.positions) {
       const id: unknown = position?.staffingRoleId;
       if (id !== undefined && (row.department_id !== snapshot.sourceDepartmentId || typeof id !== "string" || !roleIds.has(id.toLowerCase()))) return null;
+    }
+  }
+  if (tables.service_plan_templates.some(row => Array.isArray(row.positions) && row.positions.some(position => position?.guestAssigneeName !== undefined))) return null;
+  for (const event of snapshot.tables.service_events) {
+    if (!Array.isArray(event?.positions)) continue;
+    for (const position of event.positions) {
+      const name: unknown = position?.guestAssigneeName;
+      if (name === undefined) continue;
+      if (!name || normalizeGuestAssigneeName(name) !== name || event.department_id !== snapshot.sourceDepartmentId || event.source_system
+        || position.contactId || position.qualificationIds?.length || position.churchToolsManaged || position.churchToolsAgendaGroup
+        || position.churchToolsStaffingRef || position.sourceAssignmentId || position.sourceAssigneeName || position.sourcePastorName
+        || position.sourceResponseStatus) return null;
     }
   }
   const eventIds = new Set(snapshot.tables.service_events.map(row => row?.id));

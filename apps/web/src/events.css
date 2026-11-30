@@ -170,6 +170,8 @@
 .schedule-calendar-own-duty .is-requested{color:var(--ink);border-style:dashed}
 .schedule-calendar-absence{display:block;margin-top:3px;border-inline-start:2px solid currentColor;padding-inline-start:3px;color:#a82d3e;font-size:8px;font-weight:650;overflow-wrap:anywhere}
 .service-position-row .service-role-swap{grid-column:1/-1;display:flex;align-items:center;gap:6px}
+.service-position-row .service-role-guest{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:7px}
+.service-role-guest input,.event-bulk-role-assignment>label>input{min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit}
 .worship-position .worship-position-swap{display:flex;align-items:center;gap:6px}
 
 .run-sheet-drag-handle{display:inline-grid;place-items:center;min-width:23px;color:var(--muted);cursor:grab}

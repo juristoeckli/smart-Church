@@ -273,7 +273,7 @@ function rankCandidates(candidates: readonly Signals[]) {
 
 async function suggestCategoryLineup({ client, departmentId, eventId, event, useTags }: RankingScope, category: string, groupId?: string) {
   const wantedCategory = staffingCategoryKey(category);
-  const positions = event.positions.flatMap((role, index) => localSuggestionRole(role) && !role.contactId
+  const positions = event.positions.flatMap((role, index) => localSuggestionRole(role) && !role.contactId && !role.guestAssigneeName
       && staffingCategoryKey(role.category) === wantedCategory ? [{ role, index }] : []);
   if (positions.length > 40) return null;
   const assigned = new Set(event.positions.flatMap(role => role.contactId ? [role.contactId.toLowerCase()] : []));
