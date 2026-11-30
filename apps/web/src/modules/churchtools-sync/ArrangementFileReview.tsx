@@ -71,7 +71,7 @@ export function ArrangementFileReview({ review, selected, busy, onToggle, onImpo
         })}</tbody>
       </table></div> : <p>{t("There are no uploaded files available to review.")}</p>}
       {review.files.some(file => file.status === "eligible") && <>
-        <p>{t("Choose up to 5 PDF, MP3, TXT, SNG, ChordPro or ProPresenter 7 (.pro) files. Each file can be up to 10 MiB, with a 20 MiB total limit.")}</p>
+        <p>{t("Choose up to 5 PDF, MP3, TXT, SNG, ChordPro, ProPresenter 6 (.pro6) or ProPresenter 7 (.pro) files. Each file can be up to 10 MiB, with a 20 MiB total limit.")}</p>
         <button className="button button-primary" type="submit" disabled={!selected.length || selected.length > arrangementFileBatchLimit || selectedBytes > arrangementFileByteLimit}>
           {t("Import selected files")}{selected.length ? ` (${selected.length})` : ""}
         </button>

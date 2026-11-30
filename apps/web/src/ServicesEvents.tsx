@@ -1965,7 +1965,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.timePlan?.some(item => item.songId) && <ProPresenter5Export key={detailsEvent.id}
         event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenter6Export key={detailsEvent.id}
-        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
+        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []}
+        useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenterExport key={detailsEvent.id}
         event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []}
         useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}{canManage && <button className="button button-secondary" type="button" onClick={() => {

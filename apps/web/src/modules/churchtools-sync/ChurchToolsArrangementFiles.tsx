@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, Headphones, X } from "lucide-react";
 import { translate } from "../../i18n";
 import { AudioPreview } from "../../WorshipFiles";
-import { churchToolsArrangementFilesPath, churchToolsProPresenter7Path, churchToolsSongBeamerPath } from "./arrangement-file-endpoints";
+import { churchToolsArrangementFilesPath, churchToolsProPresenter6Path, churchToolsProPresenter7Path, churchToolsSongBeamerPath } from "./arrangement-file-endpoints";
 import { translateArrangementFile } from "./arrangement-file-translations";
 
 type LocalFile = { fileId: string; fileName: string; fileSize: number };
@@ -11,6 +11,8 @@ type LocalCopies = {
   canRemove?: boolean;
   songBeamerFileId?: string | null;
   canSelectSongBeamer?: boolean;
+  proPresenter6FileId?: string | null;
+  canSelectProPresenter6?: boolean;
   proPresenter7FileId?: string | null;
   canSelectProPresenter7?: boolean;
 };
@@ -19,6 +21,8 @@ const isMp3 = (file: LocalFile) => file.fileName.toLowerCase().endsWith(".mp3");
 const fallbackFormats = [
   { name: "SongBeamer", suffix: ".sng", path: churchToolsSongBeamerPath,
     selectedId: "songBeamerFileId", capability: "canSelectSongBeamer" },
+  { name: "ProPresenter 6", suffix: ".pro6", path: churchToolsProPresenter6Path,
+    selectedId: "proPresenter6FileId", capability: "canSelectProPresenter6" },
   { name: "ProPresenter 7", suffix: ".pro", path: churchToolsProPresenter7Path,
     selectedId: "proPresenter7FileId", capability: "canSelectProPresenter7" },
 ] as const;
@@ -101,11 +105,11 @@ export function ChurchToolsArrangementFiles({ departmentId, csrfToken, arrangeme
       if (remove) {
         if (signal.aborted) return;
         setPreviewId(current => current === file.fileId ? undefined : current);
+        const format = fallbackFormats.find(item => formatMatches(file, item));
         setCopies(current => current && {
           ...current,
           files: current.files.filter(item => item.fileId !== file.fileId),
-          songBeamerFileId: current.songBeamerFileId === file.fileId ? null : current.songBeamerFileId,
-          proPresenter7FileId: current.proPresenter7FileId === file.fileId ? null : current.proPresenter7FileId,
+          ...(format && current[format.selectedId] === file.fileId ? { [format.selectedId]: null } : {}),
         });
         setRevision(current => current + 1);
         return;

@@ -254,16 +254,19 @@ export function registerChurchToolsArrangementFiles(
     const { rows: [target] } = await pool!.query<{ canEdit: boolean }>(`
       SELECT ${worshipSongCategoryAccessSql("song", "$1", "$3", "edit")} AS "canEdit" ${visibleTarget} AND ${access}`, values);
     if (!target) return replyError(reply, 404, "source_unavailable", "Arrangement not found.");
-    const { rows } = await pool!.query<SavedFile & { songbeamer_selected: boolean; propresenter7_selected: boolean }>(`SELECT ${savedColumns},copy.songbeamer_selected,copy.propresenter7_selected
+    const { rows } = await pool!.query<SavedFile & { songbeamer_selected: boolean; propresenter7_selected: boolean; propresenter6_selected: boolean }>(
+      `SELECT ${savedColumns},copy.songbeamer_selected,copy.propresenter7_selected,copy.propresenter6_selected
       ${fromSaved} AND ${access} ORDER BY lower(copy.name),copy.id`, values);
     const canManageFiles = target.canEdit && request.activeDepartmentRole === "site_admin" && fileStorageEnabled() && canManageStoredFiles(request);
     return {
-      files: rows.map(({ songbeamer_selected: _songBeamer, propresenter7_selected: _proPresenter7, ...file }) => file),
+      files: rows.map(({ songbeamer_selected: _songBeamer, propresenter7_selected: _proPresenter7, propresenter6_selected: _proPresenter6, ...file }) => file),
       canRemove: canManageFiles,
       canSelectSongBeamer: canManageFiles,
       songBeamerFileId: rows.find(file => file.songbeamer_selected)?.fileId ?? null,
       proPresenter7FileId: rows.find(file => file.propresenter7_selected)?.fileId ?? null,
       canSelectProPresenter7: canManageFiles,
+      proPresenter6FileId: rows.find(file => file.propresenter6_selected)?.fileId ?? null,
+      canSelectProPresenter6: canManageFiles,
     };
   });
 
@@ -308,7 +311,7 @@ export function registerChurchToolsArrangementFiles(
         return replyError(reply, 403, "storage_access_denied", "File Storage management access is required.");
       }
       if (change.type === "remove") {
-        const { rowCount } = await client.query(`UPDATE ${arrangementAttachmentTable} SET file_data=NULL,songbeamer_selected=false,propresenter7_selected=false
+        const { rowCount } = await client.query(`UPDATE ${arrangementAttachmentTable} SET file_data=NULL,songbeamer_selected=false,propresenter7_selected=false,propresenter6_selected=false
           WHERE id IN (SELECT copy.id ${fromSaved} AND ${visibleSavedFilePolicy("edit")} AND copy.id=$4)`, [...values, change.fileId]);
         if (!rowCount) return replyError(reply, 404, "source_unavailable", "Saved arrangement file not found.");
       } else {

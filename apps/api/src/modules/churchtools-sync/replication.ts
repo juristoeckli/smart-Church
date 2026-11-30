@@ -9,7 +9,7 @@ type Table = { name: string; columns: Column[]; binaryColumns: string[] };
 type SnapshotTable = { name: string; columns: string[]; binaryColumns: string[]; rows: Array<Record<string, unknown>> };
 type Snapshot = { version: ArrangementAttachmentSnapshotVersion; tables: SnapshotTable[] };
 const projections = Object.values(arrangementProjectionFormats);
-const supportedVersions = [1, 2, 3];
+const supportedVersions = [1, ...projections.map(projection => projection.snapshotVersion)];
 
 function attachmentSnapshotVersion(columns: readonly string[] = []): ArrangementAttachmentSnapshotVersion {
   let version: ArrangementAttachmentSnapshotVersion = 1;
@@ -170,12 +170,13 @@ async function protectExistingProjectionSelections(client: Pick<PoolClient, "que
     );
     if (protectedChoice.rowCount) throw new Error("The older ChurchTools snapshot omits this location's " + projection.label + " selections.");
   }
-  if (incomingVersion < arrangementProjectionFormats.propresenter7.snapshotVersion) {
+  for (const projection of projections) {
+    if (!projection.protectCopies || projection.snapshotVersion <= incomingVersion || projection.snapshotVersion > localVersion) continue;
     const activePresentations = await client.query(
       `SELECT 1 FROM ${arrangementAttachmentTable}
-        WHERE department_id=$1 AND file_data IS NOT NULL AND lower(name) LIKE '%.pro' LIMIT 1`, [departmentId],
+        WHERE department_id=$1 AND file_data IS NOT NULL AND lower(name) LIKE $2 LIMIT 1`, [departmentId, "%." + projection.extension],
     );
-    if (activePresentations.rowCount) throw new Error("The older ChurchTools snapshot omits protected ProPresenter 7 files for this location.");
+    if (activePresentations.rowCount) throw new Error("The older ChurchTools snapshot omits protected " + projection.label + " files for this location.");
   }
 }
 
@@ -202,7 +203,7 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
     },
     validateRestoreTarget: async (client, departmentId, input) => {
       const version = (input as Snapshot | undefined)?.version;
-      if (version === 3) return;
+      if (version === arrangementProjectionFormats.propresenter6.snapshotVersion) return;
       const tableName = "public." + arrangementAttachmentTable;
       if (!input) {
         const { rows: [table] } = await client.query<{ present: boolean }>("SELECT to_regclass($1) IS NOT NULL AS present", [tableName]);
