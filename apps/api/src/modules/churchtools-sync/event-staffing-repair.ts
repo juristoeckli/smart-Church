@@ -1,0 +1,183 @@
+import { createHash } from "node:crypto";
+import { concealedChurchToolsAssigneeLabel } from "./event-assignee.js";
+import { churchToolsAgendaSourceId } from "./event-agenda.js";
+
+export type StoredChurchToolsStaffingPosition = Record<string, unknown> & {
+  name: string;
+  category?: string;
+  contactId?: string;
+  sourceAssigneeName?: string;
+  sourcePastorName?: string;
+  churchToolsManaged?: boolean;
+  churchToolsStaffingRef?: string;
+};
+
+export type ChurchToolsStaffingCandidate = {
+  ref?: string;
+  concealed: boolean;
+  unresolvedAssignee?: boolean;
+  position?: StoredChurchToolsStaffingPosition;
+};
+
+export function churchToolsStaffingAssignmentId(value: unknown) {
+  return typeof value === "string" && /^[1-9][0-9]{0,15}$/.test(value)
+    ? churchToolsAgendaSourceId(Number(value)) ?? undefined
+    : churchToolsAgendaSourceId(value) ?? undefined;
+}
+
+export function churchToolsStaffingRef(instance: string, eventId: string, assignmentId: unknown) {
+  const id = churchToolsStaffingAssignmentId(assignmentId);
+  if (id) return createHash("sha256").update(JSON.stringify([instance, eventId, id])).digest("hex");
+}
+
+export function uniqueChurchToolsStaffingRefs<T extends { ref?: string }>(candidates: readonly T[]) {
+  const counts = new Map<string, number>();
+  for (const { ref } of candidates) if (ref) counts.set(ref, (counts.get(ref) ?? 0) + 1);
+  return new Set([...counts].filter(([, count]) => count === 1).map(([ref]) => ref));
+}
+
+function label(value: unknown) {
+  return typeof value === "string" ? value.normalize("NFC").trim().toLowerCase() : "";
+}
+
+function sameRole(left: StoredChurchToolsStaffingPosition, right: StoredChurchToolsStaffingPosition) {
+  const a = label(left.category), b = label(right.category);
+  return label(left.name) === label(right.name) && (!a || !b || a === b);
+}
+
+function sameVisibleAssignee(left: StoredChurchToolsStaffingPosition, right: StoredChurchToolsStaffingPosition) {
+  const a = label(left.sourceAssigneeName ?? left.sourcePastorName), b = label(right.sourceAssigneeName);
+  if (a === label(concealedChurchToolsAssigneeLabel) || b === label(concealedChurchToolsAssigneeLabel)) return false;
+  if (left.contactId && right.contactId) return left.contactId === right.contactId;
+  if (a && b) return a === b;
+  return !left.contactId && !right.contactId && !a && !b;
+}
+
+export function reconcileChurchToolsStaffing(
+  current: readonly StoredChurchToolsStaffingPosition[],
+  candidates: readonly ChurchToolsStaffingCandidate[],
+  sourceOwnsRoster: boolean,
+  legacyScope?: { instanceUrl: string; sourceEventId: string },
+) {
+  const positions = [...current];
+  const refs = uniqueChurchToolsStaffingRefs(candidates);
+  const storedRefs = new Map<string, number[]>();
+  for (const [index, row] of current.entries()) {
+    if (!sourceOwnsRoster && !row.churchToolsManaged) continue;
+    const ref = row.churchToolsStaffingRef ?? (legacyScope && row.churchToolsManaged
+      ? churchToolsStaffingRef(legacyScope.instanceUrl, legacyScope.sourceEventId, row.sourceAssignmentId) : undefined);
+    if (!ref) continue;
+    const matches = storedRefs.get(ref) ?? [];
+    matches.push(index);
+    storedRefs.set(ref, matches);
+  }
+
+  const matched = new Set<number>();
+  const unmatched: ChurchToolsStaffingCandidate[] = [];
+  const concealedIndexes: number[] = [];
+  let redacted = 0;
+  let adopted = 0;
+  let reviewRequired = 0;
+  for (const candidate of candidates) {
+    const { ref, concealed, position } = candidate;
+    const indexes = ref ? storedRefs.get(ref) ?? [] : [];
+    if ((ref && !refs.has(ref)) || indexes.length > 1) {
+      reviewRequired++;
+      continue;
+    }
+    if (!indexes.length) {
+      unmatched.push(candidate);
+      continue;
+    }
+    const [index] = indexes;
+    matched.add(index);
+    const currentPosition = current[index];
+    if (concealed) {
+      const { contactId, sourceAssigneeName, sourcePastorName, sourceResponseStatus, churchToolsAgendaGroup,
+        assigneeName, responseStatus, ...role } = currentPosition;
+      const currentSourceStatus = position?.sourceResponseStatus;
+      concealedIndexes.push(index);
+      if (contactId || sourceAssigneeName !== concealedChurchToolsAssigneeLabel || sourcePastorName || sourceResponseStatus !== currentSourceStatus
+        || churchToolsAgendaGroup || assigneeName || responseStatus) {
+        positions[index] = { ...role, sourceAssigneeName: concealedChurchToolsAssigneeLabel,
+          ...(currentSourceStatus ? { sourceResponseStatus: currentSourceStatus } : {}) };
+        redacted++;
+      }
+    }
+    if (ref && !currentPosition.churchToolsStaffingRef) {
+      const { sourceAssignmentId: _legacyId, ...role } = positions[index];
+      positions[index] = { ...role, churchToolsStaffingRef: ref };
+      adopted++;
+    }
+  }
+
+  // Older imports omit assignment IDs. Match only isolated one-to-one candidates and never
+  // claim a local slot. Any remaining overlapping role could be a prior source assignment.
+  const legacy = current.flatMap((row, index) => !matched.has(index) ? [{ row, index }] : []);
+  const exact = unmatched.map(({ concealed, position, unresolvedAssignee }) => concealed || !position || unresolvedAssignee ? [] : legacy.filter(({ row }) =>
+    !row.churchToolsStaffingRef && (sourceOwnsRoster || row.churchToolsManaged)
+    && sameRole(row, position) && sameVisibleAssignee(row, position)));
+  const exactUses = new Map<number, number>();
+  for (const rows of exact) for (const { index } of rows) exactUses.set(index, (exactUses.get(index) ?? 0) + 1);
+  const represented = new Set<number>();
+  for (const [i, rows] of exact.entries()) {
+    if (rows.length === 1 && exactUses.get(rows[0].index) === 1
+      && !unmatched.some((other, j) => j !== i && other.concealed
+        && (!other.position || label(rows[0].row.name) === label(other.position.name)))) {
+      const [{ row, index }] = rows;
+      represented.add(i);
+      matched.add(index);
+      const { ref, position } = unmatched[i];
+      if (ref && position && label(row.category) === label(position.category)) {
+        const { sourceAssignmentId: _legacyId, ...role } = row;
+        positions[index] = { ...role, churchToolsManaged: true, churchToolsStaffingRef: ref };
+        adopted++;
+      }
+    }
+  }
+
+  let imported = 0;
+  for (const [i, candidate] of unmatched.entries()) {
+    if (represented.has(i)) continue;
+    const { ref, concealed, position } = candidate;
+    if (!position || legacy.some(({ row, index }) => !matched.has(index)
+      && (concealed ? label(row.name) === label(position.name) : sameRole(row, position)))) {
+      reviewRequired++;
+      continue;
+    }
+    positions.push({ ...position, churchToolsManaged: true, ...(ref ? { churchToolsStaffingRef: ref } : {}) });
+    imported++;
+  }
+  return { positions, imported, redacted, adopted, reviewRequired, concealedIndexes };
+}
+
+type EditableStaffingPosition = {
+  name: string;
+  category?: string;
+  contactId?: string;
+  staffingRoleId?: string;
+  qualificationIds?: string[];
+  swapAllowed?: boolean;
+  churchToolsManaged?: boolean;
+};
+
+function editableStaffingFingerprint(position: EditableStaffingPosition) {
+  return JSON.stringify([position.name, position.category?.trim() || null, position.contactId?.toLowerCase() ?? null,
+    position.staffingRoleId?.toLowerCase() ?? null, [...(position.qualificationIds ?? [])].sort(), position.swapAllowed !== false]);
+}
+
+export function preserveUnchangedChurchToolsStaffing<T extends EditableStaffingPosition>(
+  previous: readonly T[],
+  next: readonly T[],
+) {
+  const before = previous.map(editableStaffingFingerprint);
+  const after = next.map(editableStaffingFingerprint);
+  const sameRoster = before.length === after.length && before.every((value, index) => value === after[index]);
+  return next.map((position, index) => {
+    const saved = previous[index];
+    const key = after[index];
+    if (saved?.churchToolsManaged && key === before[index] && (sameRoster
+      || (before.indexOf(key) === before.lastIndexOf(key) && after.indexOf(key) === after.lastIndexOf(key)))) return saved;
+    return position;
+  });
+}

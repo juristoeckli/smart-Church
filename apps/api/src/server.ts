@@ -15,6 +15,7 @@ import { registerServiceEventFilesRoutes } from "./service-event-files.js";
 import { activeChurchToolsAttachmentLinkSql } from "./modules/churchtools-sync/event-attachments.js";
 import { churchToolsSavedAttachmentEvents } from "./modules/churchtools-sync/event-attachment-copies.js";
 import { concealedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/event-assignee.js";
+import { preserveUnchangedChurchToolsStaffing } from "./modules/churchtools-sync/event-staffing-repair.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
 import { registerUpcomingDuties } from "./event-upcoming-duties.js";
 import { registerOpenDutyDigest } from "./open-duty-digest.js";
@@ -776,7 +777,9 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     room: row.room ?? "",
     ...(!row.source_system ? { canManageAttachments: true } : {}),
     assetIds: row.asset_ids ?? [],
-    positions: (row.positions ?? []).map(({ churchToolsAgendaGroup: _privateProof, ...position }: StoredServicePosition) => position),
+    positions: (row.positions ?? []).map(({
+      churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, ...position
+    }: StoredServicePosition & { churchToolsStaffingRef?: string; sourceAssignmentId?: string }) => position),
     timePlan: row.time_plan ?? [],
     ...(row.shared_agenda_source_id ? { sharedAgendaSourceId: row.shared_agenda_source_id } : {}),
     agendaStatus: { locked: row.agenda_locked === true },
@@ -983,6 +986,7 @@ async function syncEventPositionResponses(
     const contactId = currentPositions[index].contactId;
     if (!contactId) continue;
     const previousResponse = retained.get(index);
+    if (!previousResponse && isSourceManagedServicePosition(currentPositions[index])) continue;
     const changedAt = new Date();
     const status = previousResponse?.status ?? (confirmedPositions.has(index) ? "accepted" : "pending");
     const respondedAt = previousResponse ? previousResponse.responded_at : status === "accepted" ? changedAt : null;
@@ -3528,6 +3532,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
       event.timePlan, [{ id: previous.id, items: previous.time_plan ?? [] }]);
     if (songPlan?.error) { await client.query("ROLLBACK"); return reply.code(400).send({ error: songPlan.error }); }
     const timePlan = songPlan?.plans?.[0];
+    const positions = preserveUnchangedChurchToolsStaffing(previous.positions ?? [], positionsForStorage(event.positions));
     const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
     `UPDATE service_events
@@ -3551,12 +3556,12 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
                 location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, agenda_title, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
                  registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
-    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), timePlan ? JSON.stringify(timePlan) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null,
+    [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positions), timePlan ? JSON.stringify(timePlan) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null,
       factSelection.factDefinitionIds !== undefined, factSelection.factDefinitionIds ?? null,
       factSelection.builtInFactKeys !== undefined, factSelection.builtInFactKeys ?? null],
   );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
-    await syncEventPositionResponses(client, selectedDepartmentId, request.params.id, event.positions, previousPositionsResult.rows[0].positions);
+    await syncEventPositionResponses(client, selectedDepartmentId, request.params.id, positions, previous.positions);
     const updatedEvent = result.rows[0];
     if (updatedEvent.shared_agenda_source_id) {
       const { rows: [agenda] } = await client.query<{ shared_agenda_source_id: string | null; agenda_locked: boolean; agenda_title: string | null }>(

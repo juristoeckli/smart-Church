@@ -62,6 +62,7 @@ import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
 import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
 import { DutyEmailSettings } from "./DutyEmailSettings";
+import { EventStaffingRefresh } from "./modules/churchtools-sync/EventStaffingRefresh";
 
 import { templateFromEventDraft, templateFromServiceAgenda } from "./service-plan-template";
 import { SaveEventDraftTemplate } from "./SaveEventDraftTemplate";
@@ -566,40 +567,25 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
 type RespondToDuty = (event: ServiceEvent, positionIndex: number, status: "accepted" | "declined",
   expectedPositionName: string, declineReason?: string) => Promise<boolean>;
 
-function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void>; openDuties?: boolean; onRespondPosition: RespondToDuty }) {
+function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void>; openDuties?: boolean; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty }) {
   const { event, contacts, canManage, onAssigned } = props;
   const [roleIndex, setRoleIndex] = useState<number>();
   const [lineupCategoryKey, setLineupCategoryKey] = useState("");
   const [assignmentMode, setAssignmentMode] = useState<"fill" | "replace">("fill");
   const [assignmentSnapshot, setAssignmentSnapshot] = useState<{ contactId: string; positionName: string }>();
   const positions = event.positions ?? [];
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshMessage, setRefreshMessage] = useState("");
   const [delegateQualifications, setDelegateQualifications] = useState<VolunteerQualification[]>([]);
   const [loadingQualifications, setLoadingQualifications] = useState(false);
   const [qualificationError, setQualificationError] = useState("");
-  async function refreshStaffing() {
-    setRefreshing(true);
-    setRefreshMessage("");
-    try {
-      const response = await fetch("/api/modules/sync/churchtools/events/" + event.id + "/staffing", {
-        method: "POST",
-        headers: { "x-department-id": props.departmentId, "x-csrf-token": props.csrfToken },
-      });
-      const result = await response.json() as { imported?: number; error?: string };
-      if (!response.ok) throw new Error(result.error ?? "Could not refresh ChurchTools staffing.");
-      if (result.imported) await props.onRefreshed();
-      else setRefreshMessage("ChurchTools returned no visible staffing positions for this event.");
-    } catch (error) {
-      setRefreshMessage(error instanceof Error ? error.message : "Could not refresh ChurchTools staffing.");
-    } finally { setRefreshing(false); }
-  }
-  if (!positions.length) return <>{props.openDuties && <MyDutyRequests event={event} onRespond={props.onRespondPosition} />}<section className="event-details-section">
+  const staffingRefresh = props.mayRefreshChurchToolsStaffing && !event.cancelledAt
+    && (event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)
+    ? <EventStaffingRefresh eventId={event.id} departmentId={props.departmentId} csrfToken={props.csrfToken}
+        onRefreshed={props.onRefreshed} t={translateEventText} />
+    : null;
+  if (!positions.some(position => position.name)) return <>{props.openDuties && <MyDutyRequests event={event} onRespond={props.onRespondPosition} />}<section className="event-details-section">
     <h3>{translate("events.positions")}</h3>
     <p>{event.importedFrom === "churchtools" ? "No staffing positions were imported from ChurchTools for this event." : "No staffing positions are recorded for this event."}</p>
-    {canManage && !event.cancelledAt && event.importedFrom !== "elvanto" && <button type="button" className="button button-secondary"
-      onClick={() => void refreshStaffing()} disabled={refreshing}>{refreshing ? "Refreshing staffing…" : "Refresh ChurchTools staffing"}</button>}
-    {refreshMessage && <p role="status">{refreshMessage}</p>}
+    {staffingRefresh}
     {canManage && !event.importedFrom && <EventDutyRequestHistory departmentId={props.departmentId} eventId={event.id} revision={event} t={translateEventText} />}
   </section></>;
   const assignable = (canManage || event.canFillEventRoles) && !event.importedFrom && !event.cancelledAt;
@@ -647,6 +633,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
           onClick={() => { if (roleIndex === index && assignmentMode === "replace") setRoleIndex(undefined); else { setAssignmentMode("replace"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Change volunteer"}</button>}
       </li>;
     })}</ul>
+    {staffingRefresh}
     {canManage && assignable && selectedLineupCategory && <>
       {lineupCategories.length > 1 && <label>{translateEventText("Staffing category")}<select
         value={selectedLineupCategory[0]} onChange={change => setLineupCategoryKey(change.currentTarget.value)}>
@@ -1777,7 +1764,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           csrfToken={csrfToken} canView={canViewChurchToolsAttachments} canViewSaved={Boolean(detailsEvent.churchToolsSavedAttachmentSource)}
           t={translateEventText} />}
         {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd>{responsibleName(detailsEvent)}</dd></div>}</dl>{onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} />}{canEmailStaff && !detailsEvent.cancelledAt && <ServiceStaffEmail key={detailsEvent.id} event={detailsEvent} events={events} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} />}{onOpenEventChat && !detailsEvent.cancelledAt && !detailsEvent.importedFrom && <ServiceEventChat key={departmentId + ":" + detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} canInvite={canInviteEventChat} onOpen={onOpenEventChat} />}<EventDetailStaffing key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
-        qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
+        qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }} mayRefreshChurchToolsStaffing={canViewChurchToolsAttachments} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
         onAssigned={(updated) => {
           setDetailsEvent((current) => current?.id === updated.id ? preservePositionResponses(updated, current, staffingRoleCatalog.roles) : current);
           onNotice("Staffing updated.");
