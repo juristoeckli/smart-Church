@@ -74,6 +74,7 @@ import { queueEventCancellationEmails, sendPublicRegistrationReceipt } from "./e
 import { createEmailConnector } from "./modules/email-worker/service.js";
 import { allServerPermissions, hasServerPermission as userHasServerPermission, serverPermissionsForUser } from "./server-permissions.js";
 import { locationAccessWriteLock, lockLocationAccessAdministrator, readLocationAccessGrants, recordLocationAccessChanges, registerLocationAccessHistory } from "./location-access-audit.js";
+import { demoAccountId, demoModeEnabled, demoRoles, initializeDemo, millisecondsUntilDemoReset, resetDemo, type DemoRole } from "./demo-mode.js";
 
 if (process.env.SMART_CHURCH_VIDEO_STEFFISBURG_ENABLED === "0") {
   delete process.env.STREAMING_CONFIG_FILE;
@@ -134,6 +135,7 @@ function sessionCookieNameFor(request: FastifyRequest) {
 const sessionLifetimeSeconds = 24 * 60 * 60;
 const failedLogins = new Map<string, { count: number; resetAt: number }>();
 const maxFailedLoginBuckets = 10_000;
+const demoLoginAttempts = new Map<string, { count: number; resetAt: number }>();
 let videoWorker: VideoWorkerSupervisor | null = null;
 let removeVideoActivationListener: (() => void) | null = null;
 
@@ -1647,6 +1649,7 @@ app.get("/api/auth/status", async (request, reply): Promise<AuthStatus | { error
   return {
     setupRequired: count.rows[0].total === 0,
     authenticated: user !== null,
+    demoMode: demoModeEnabled,
     selfSignupEnabled: selfSignupSites.length > 0,
     selfSignupSites,
     httpAccessMode,
@@ -1655,6 +1658,33 @@ app.get("/api/auth/status", async (request, reply): Promise<AuthStatus | { error
     ...(user ? { csrfToken: moduleCsrfToken(cookieValue(request.headers.cookie, sessionCookieNameFor(request))!) } : {}),
     ...(user ? { user } : {}),
   };
+});
+
+app.post<{ Body: { role: DemoRole } }>("/api/demo/login", {
+  schema: { body: { type: "object", additionalProperties: false, required: ["role"], properties: { role: { type: "string", enum: [...demoRoles] } } } },
+}, async (request, reply): Promise<{ user: AuthenticatedUser } | { error: string }> => {
+  reply.header("Cache-Control", "no-store");
+  if (!demoModeEnabled || !databaseReady || !pool) return reply.code(404).send({ error: "Not found." });
+  const origin = request.headers.origin;
+  if (origin && origin !== `${request.protocol}://${request.headers.host}`) return reply.code(403).send({ error: "Sign in from the demo website." });
+  const attempt = demoLoginAttempts.get(request.ip);
+  const now = Date.now();
+  if (attempt && attempt.resetAt > now && attempt.count >= 30) return reply.code(429).send({ error: "Too many demo sign-in attempts. Try again later." });
+  const activeAttempt = attempt && attempt.resetAt > now ? attempt : { count: 0, resetAt: now + 60_000 };
+  demoLoginAttempts.set(request.ip, { count: activeAttempt.count + 1, resetAt: activeAttempt.resetAt });
+  if (demoLoginAttempts.size > maxFailedLoginBuckets) {
+    for (const [key, bucket] of demoLoginAttempts) if (bucket.resetAt <= now || demoLoginAttempts.size > maxFailedLoginBuckets) demoLoginAttempts.delete(key);
+  }
+  const accountId = demoAccountId(request.body.role);
+  const result = await pool.query(
+    `SELECT id,email,username,display_name,role,server_permissions,must_change_password,can_change_password,date_time_format,language,language_is_custom,menu_preferences,password_hash,is_enabled,is_service_user
+       FROM app_users WHERE id=$1 AND is_demo_account=true`, [accountId],
+  );
+  const row = result.rows[0];
+  if (!row || !row.is_enabled || row.is_service_user) return reply.code(503).send({ error: "The demo account is unavailable." });
+  const user: AuthenticatedUser = { id: row.id, email: row.email, username: row.username, displayName: row.display_name, role: row.role, mustChangePassword: row.must_change_password && row.can_change_password, canChangePassword: row.can_change_password, dateTimeFormat: row.date_time_format, language: row.language, languageIsCustom: row.language_is_custom, menuPreferences: row.menu_preferences, serverPermissions: serverPermissionsForUser(row.role, row.server_permissions) };
+  if (!await createSession(user.id, request, reply, request.protocol === "https", row.password_hash)) return reply.code(503).send({ error: "The demo account is unavailable." });
+  return { user };
 });
 
 app.get("/api/auth/api-key", async (request, reply) => {
@@ -2461,10 +2491,14 @@ app.put<{ Params: { id: string }; Body: Pick<CreateSiteUser, "email" | "username
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(1196571730, 2)");
     await client.query(locationAccessWriteLock);
-    const current = await client.query("SELECT role, is_service_user, server_permissions, service_user_owner_id, is_enabled, can_change_password, email, username, display_name, first_name, last_name FROM app_users WHERE id = $1 FOR UPDATE", [request.params.id]);
+    const current = await client.query("SELECT role, is_service_user, is_demo_account, server_permissions, service_user_owner_id, is_enabled, can_change_password, email, username, display_name, first_name, last_name FROM app_users WHERE id = $1 FOR UPDATE", [request.params.id]);
     if (!current.rowCount) {
       await client.query("ROLLBACK");
       return reply.code(404).send({ error: "This local user could not be found." });
+    }
+    if (current.rows[0].is_demo_account) {
+      await client.query("ROLLBACK");
+      return reply.code(403).send({ error: "Demo accounts are managed by the public demo and cannot be changed." });
     }
     if (current.rows[0].is_service_user && request.authenticatedUser?.role !== "server_admin") {
       await client.query("ROLLBACK");
@@ -2609,10 +2643,14 @@ app.delete<{ Params: { id: string } }>("/api/users/:id", {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(1196571730, 2)");
     await client.query(locationAccessWriteLock);
-    const target = await client.query("SELECT id, role, is_service_user, display_name FROM app_users WHERE id = $1 FOR UPDATE", [request.params.id]);
+    const target = await client.query("SELECT id, role, is_service_user, is_demo_account, display_name FROM app_users WHERE id = $1 FOR UPDATE", [request.params.id]);
     if (!target.rowCount) {
       await client.query("ROLLBACK");
       return reply.code(404).send({ error: "This local user could not be found." });
+    }
+    if (target.rows[0].is_demo_account) {
+      await client.query("ROLLBACK");
+      return reply.code(403).send({ error: "Demo accounts are managed by the public demo and cannot be deleted." });
     }
     if (target.rows[0].is_service_user && request.authenticatedUser?.role !== "server_admin") {
       await client.query("ROLLBACK");
@@ -2671,10 +2709,14 @@ app.post<{ Params: { id: string }; Body: { password: string; mustChangePassword?
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const target = await client.query("SELECT id,role,is_service_user,can_change_password FROM app_users WHERE id = $1 FOR UPDATE", [request.params.id]);
+    const target = await client.query("SELECT id,role,is_service_user,is_demo_account,can_change_password FROM app_users WHERE id = $1 FOR UPDATE", [request.params.id]);
     if (!target.rowCount) {
       await client.query("ROLLBACK");
       return reply.code(404).send({ error: "This local user could not be found." });
+    }
+    if (target.rows[0].is_demo_account) {
+      await client.query("ROLLBACK");
+      return reply.code(403).send({ error: "Demo account passwords cannot be changed." });
     }
     if (target.rows[0].is_service_user && request.authenticatedUser?.role !== "server_admin") {
       await client.query("ROLLBACK");
@@ -5248,6 +5290,7 @@ try {
   try {
     databaseReady = await initializeDatabase();
     if (databaseReady && pool) {
+      if (demoModeEnabled) await initializeDemo(pool);
       const accessSettings = await pool.query<{ access_mode: HttpAccessMode }>(
         `SELECT settings.access_mode
            FROM installation_http_settings settings
@@ -5313,6 +5356,24 @@ try {
   // fence before binding the HTTP listener so no request can race startup.
   await app.ready();
   if (pool && databaseReady) await installSiteWriteFenceTriggers(pool);
+  if (pool && databaseReady && demoModeEnabled) {
+    const runDemoResetIfDue = async () => {
+      const now = new Date();
+      const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+      const localTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+      const state = await pool!.query("SELECT last_reset_date::text FROM demo_reset_state WHERE id=true");
+      if (localTime >= "03:00" && (!state.rows[0]?.last_reset_date || state.rows[0].last_reset_date < localDate)) {
+        await resetDemo(pool!);
+        app.log.info({ date: localDate }, "Public demo content reset completed.");
+      }
+    };
+    const scheduleDemoReset = () => setTimeout(() => {
+      void runDemoResetIfDue().catch(error => app.log.error({ err: error }, "Public demo content reset failed."))
+        .finally(scheduleDemoReset);
+    }, millisecondsUntilDemoReset());
+    void runDemoResetIfDue().catch(error => app.log.error({ err: error }, "Public demo content reset failed at startup."));
+    scheduleDemoReset();
+  }
   await app.listen({ host, port });
   const shutdown = () => { void app.close().catch((error) => { app.log.error({ err: error }, "Server shutdown failed."); process.exitCode = 1; }); };
   process.once("SIGTERM", shutdown);

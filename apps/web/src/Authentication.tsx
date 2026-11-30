@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Church, LockKeyhole } from "lucide-react";
 import type { AuthenticatedUser, UserLanguage } from "@smart-church/contracts";
 import { AuthLanguageSelect, useAuthLanguage } from "./auth-language";
+import "./auth-demo.css";
 
 const smartChurchLogoUrl = "/smart-church-mark.svg";
 const usernamePattern = "[A-Za-z0-9][A-Za-z0-9._-]{2,31}";
@@ -123,6 +124,27 @@ export function Authentication({
   const [error, setError] = useState("");
   const [showSignup, setShowSignup] = useState(false);
   const [signupFeedback, setSignupFeedback] = useState("");
+  const [demoMode, setDemoMode] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/auth/status", { cache: "no-store" }).then(response => response.json())
+      .then((result: { demoMode?: boolean }) => setDemoMode(result.demoMode === true)).catch(() => setDemoMode(false));
+  }, []);
+
+  async function directDemoLogin(role: "server_admin" | "site_admin" | "user") {
+    setIsSubmitting(true);
+    setError("");
+    try {
+      const response = await fetch("/api/demo/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ role }) });
+      const result = await response.json() as { user?: AuthenticatedUser };
+      if (!response.ok || !result.user) throw new Error("Sign in failed.");
+      onAuthenticated(result.user);
+    } catch {
+      setError(t("signInError"));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
 
   async function requestSignup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -226,6 +248,13 @@ export function Authentication({
             {!isSubmitting && <ArrowRight size={17} />}
           </button>
         </form>}
+
+        {!setupRequired && demoMode && !showSignup && <div className="auth-demo-logins" aria-label="Demo accounts">
+          <p>Explore the public demo</p>
+          <button type="button" disabled={isSubmitting} onClick={() => void directDemoLogin("server_admin")}>Continue as Server Admin</button>
+          <button type="button" disabled={isSubmitting} onClick={() => void directDemoLogin("site_admin")}>Continue as Site Admin</button>
+          <button type="button" disabled={isSubmitting} onClick={() => void directDemoLogin("user")}>Continue as User</button>
+        </div>}
 
         {!setupRequired && selfSignupEnabled && !showSignup && <button className="auth-link-button" type="button" onClick={() => { setShowSignup(true); setError(""); }}>{t("createAccount")}</button>}
 

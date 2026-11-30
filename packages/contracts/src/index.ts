@@ -643,6 +643,7 @@ export interface UserRelationshipInput {
 export interface AuthStatus {
   setupRequired: boolean;
   authenticated: boolean;
+  demoMode?: boolean;
   selfSignupEnabled?: boolean;
   selfSignupSites?: Array<{ id: string; name: string }>;
   httpAccessMode?: HttpAccessMode;
