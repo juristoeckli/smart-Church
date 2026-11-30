@@ -2,9 +2,31 @@
 	auto_https disable_redirects
 }
 
+(maintenance_page) {
+	handle_errors 502 503 504 {
+		header Content-Type "text/html; charset=utf-8"
+		header Cache-Control "no-store"
+		header Retry-After "60"
+		respond <<HTML
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Wartungsarbeiten · Smart-Church</title>
+  <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f6f3;color:#25332a;font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}.card{box-sizing:border-box;width:min(92vw,560px);padding:40px;border:1px solid #dfe6df;border-radius:16px;background:white;box-shadow:0 16px 48px #17291b12}h1{margin:0 0 14px;font-size:clamp(27px,5vw,38px);line-height:1.15}p{margin:10px 0;color:#526156}.mark{display:inline-block;margin-bottom:22px;color:#286c4b;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.notice{margin-top:24px;padding:14px 16px;border-radius:10px;background:#f0f5ef;font-size:14px}</style>
+</head>
+<body><main class="card"><span class="mark">Smart-Church</span><h1>Wartungsarbeiten</h1><p>Smart-Church wird gerade aktualisiert und ist kurzzeitig nicht verfügbar.</p><div class="notice">Bitte laden Sie diese Seite in einigen Minuten erneut. · Please try again in a few minutes.</div></main></body>
+</html>
+HTML 503
+	}
+}
+
 {$SMART_CHURCH_DOMAIN} {
 	tls internal
 	encode zstd gzip
+	import maintenance_page
 
 	handle /api/* {
 		reverse_proxy api:3001
@@ -17,6 +39,7 @@
 
 :80 {
 	encode zstd gzip
+	import maintenance_page
 
 	handle /api/* {
 		reverse_proxy api:3001

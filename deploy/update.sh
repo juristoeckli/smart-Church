@@ -75,8 +75,6 @@ display_version="$current_version"
 if [[ "$display_version" =~ ^[0-9a-f]{40}$ ]]; then display_version="${display_version:0:7}"; fi
 echo "Current version: ${display_version:-unknown} ($update_branch); target: $target_version"
 
-bash ./deploy/backup.sh
-
 sync_deployment_files() {
   local temp_dir source_url tag file mode local_path
   local files=(
@@ -140,7 +138,14 @@ sync_deployment_files() {
     [[ -f "$local_path" ]] || { echo "Deployment package is missing $file." >&2; return 1; }
     mode=644
     [[ "$file" == deploy/*.sh ]] && mode=755
-    install -D -m "$mode" "$local_path" "$root/$file"
+    if [[ "$file" == deploy/Caddyfile || "$file" == deploy/Caddyfile.self-signed ]] && [[ -f "$root/$file" ]]; then
+      # These files are bind-mounted into Caddy. Write in place so its mount
+      # keeps seeing the new content when the updater hot-reloads the config.
+      cat "$local_path" > "$root/$file"
+      chmod "$mode" "$root/$file"
+    else
+      install -D -m "$mode" "$local_path" "$root/$file"
+    fi
   done
 
   local config_file="apps/api/src/modules/video-steffisburg/streaming.steffisburg.json"
@@ -157,6 +162,23 @@ sync_deployment_files() {
 }
 
 sync_deployment_files || exit 1
+
+reload_bundled_proxy() {
+  [[ "$(sed -n 's/^SMART_CHURCH_USE_BUNDLED_PROXY=//p' .env | tail -n 1)" == 1 ]] || return 0
+  local compose_args=(-f compose.yaml)
+  [[ -f deploy/compose.direct.yaml ]] && compose_args+=(-f deploy/compose.direct.yaml)
+  local caddy_id
+  caddy_id="$(docker compose "${compose_args[@]}" --profile bundled-proxy ps --quiet caddy)"
+  if [[ -z "$caddy_id" ]] || [[ "$(docker inspect --format '{{.State.Running}}' "$caddy_id" 2>/dev/null || true)" != true ]]; then
+    echo "Bundled Caddy is not running; its startup is deferred until app services are healthy."
+    return 0
+  fi
+  docker compose "${compose_args[@]}" --profile bundled-proxy exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  docker compose "${compose_args[@]}" --profile bundled-proxy exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+}
+
+reload_bundled_proxy
+bash ./deploy/backup.sh
 
 sync_video_module() {
   local module_dir="apps/api/src/modules/video-steffisburg"
@@ -249,7 +271,7 @@ if grep -q '^SMART_CHURCH_USE_REMOTE_DESKTOP=1' .env; then profile_args+=(--prof
 pull_services=(db api web)
 if grep -q '^SMART_CHURCH_USE_AMX_MODULE=1' .env; then pull_services+=(amx-module); fi
 if grep -q '^SMART_CHURCH_REMOTE_DESKTOP_MODULE_INSTALLED=1' .env; then pull_services+=(remote-desktop-module); fi
-if grep -q '^SMART_CHURCH_USE_BUNDLED_PROXY=1' .env; then pull_services+=(caddy); fi
+# Keep the always-on front proxy on its existing image during app updates.
 if grep -q '^SMART_CHURCH_USE_REMOTE_DESKTOP=1' .env; then
   pull_services+=(remote-desktop-guacamole)
   guacd_image="$(sed -n 's/^REMOTE_DESKTOP_GUACD_IMAGE=//p' .env | tail -n 1)"
@@ -263,7 +285,49 @@ if grep -q '^SMART_CHURCH_USE_REMOTE_DESKTOP=1' .env; then
   fi
 fi
 docker compose "${compose_files[@]}" "${profile_args[@]}" pull "${pull_services[@]}"
-docker compose "${compose_files[@]}" "${profile_args[@]}" up -d
+docker compose "${compose_files[@]}" "${profile_args[@]}" up -d "${pull_services[@]}"
+
+wait_for_services_healthy() {
+  local timeout_seconds=600 interval_seconds=5 elapsed=0 service container_id state health
+  local -a containers=()
+  while (( elapsed < timeout_seconds )); do
+    local all_healthy=true
+    for service in "${pull_services[@]}"; do
+      mapfile -t containers < <(docker compose "${compose_files[@]}" "${profile_args[@]}" ps --all --quiet "$service")
+      if ((${#containers[@]} == 0)); then
+        echo "Waiting for $service container to be created..."
+        all_healthy=false
+        continue
+      fi
+      for container_id in "${containers[@]}"; do
+        read -r state health < <(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' "$container_id")
+        if [[ "$state" != running ]] || [[ "$health" != healthy && "$health" != no-healthcheck ]]; then
+          echo "Waiting for $service ($container_id): state=$state health=$health"
+          all_healthy=false
+        fi
+      done
+    done
+    if [[ "$all_healthy" == true ]]; then
+      echo "All updated services are running and healthy where health checks are configured."
+      return 0
+    fi
+    sleep "$interval_seconds"
+    elapsed=$((elapsed + interval_seconds))
+  done
+  echo "Updated services did not become healthy within ${timeout_seconds}s; leaving the existing proxy untouched." >&2
+  return 1
+}
+
+wait_for_services_healthy || exit 1
+
+# Keep the existing proxy container out of the app restart. If Compose needs to
+# create or recreate it for the new deployment config, do that only after the
+# updated app services have recovered.
+if grep -q '^SMART_CHURCH_USE_BUNDLED_PROXY=1' .env; then
+  docker compose "${compose_files[@]}" "${profile_args[@]}" up -d caddy
+  docker compose "${compose_files[@]}" "${profile_args[@]}" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  docker compose "${compose_files[@]}" "${profile_args[@]}" exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+fi
 # Remove containers left behind by the pre-Remote-desktop Compose service names.
 project_name="${COMPOSE_PROJECT_NAME:-$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env | tail -n 1)}"
 project_name="${project_name:-$(basename -- "$root")}"

@@ -107,7 +107,7 @@ Pin a specific release:
 ./deploy/update.sh 1.2.3
 ```
 
-The updater first creates a database and file backup, then pulls the image and starts the selected version. Database migrations may make a release incompatible with older code; if an update fails, restore the full pre-update backup and return `.env` to the previous `SMART_CHURCH_VERSION`.
+The updater refreshes and validates the bundled Caddy configuration before creating a database and file backup, then pulls and starts the app services without including Caddy in that restart. It waits up to ten minutes for each updated service to be running and healthy where a health check is configured. Only after that recovery does Compose apply any pending Caddy container changes. When an API or web upstream is temporarily unavailable, bundled Caddy displays a maintenance page instead of its raw gateway error. Installations using an external Nginx proxy can apply the same fallback from `deploy/nginx-central-example.conf`. The direct API port 81 bypasses Caddy, so it cannot show the proxy maintenance page while the API itself is stopped. Database migrations may make a release incompatible with older code; if an update fails, restore the full pre-update backup and return `.env` to the previous `SMART_CHURCH_VERSION`.
 
 ## Operations
 
