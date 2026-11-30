@@ -4,6 +4,8 @@ import type { Pool, PoolClient } from "pg";
 import { lockWorshipSongForCategoryEdit, worshipSongCategoryAccessSql } from "./worship-song-category-access.js";
 import { canManageStoredFileWikiAudience, storedFileWikiAudienceFor, wikiFileAudienceSchema } from "./stored-file-wiki-access.js";
 import { canManageStoredFiles, registerStoredFileUploadParser, storedFileUploadLimit, storedFileUploadMetadata } from "./modules/file-storage/upload.js";
+import { hasLocationPermission, readLocationGrant } from "./location-grants.js";
+import { transposeWorshipMp3, validWorshipAudioShift, WorshipAudioTransposeError } from "./worship-audio-transpose.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -17,6 +19,7 @@ type Target = { song_id: string; arrangement_id: string | null };
 type FileMetadata = { fileId: string; fileName: string; fileSize: number };
 type AttachmentChange = { type: "link" | "unlink"; fileId: string } | { type: "upload"; data: Buffer; filename: string };
 type Scope = { departmentId: string; wikiManager: boolean; userId: string; enforceWiki: boolean };
+type TransposeSource = { song_id: string; file_name: string; version: string; wiki_linked: boolean; file_data?: Buffer | null };
 
 const uuid = { type: "string", format: "uuid" } as const;
 const params = { type: "object", required: ["id"], properties: { id: uuid } } as const;
@@ -43,8 +46,26 @@ function fileAudience(scope: Scope, parameterIndex: number) {
   };
 }
 
+async function findTransposeSource(db: Pick<Pool, "query">, access: Scope, arrangementId: string, fileId: string, readBytes = false) {
+  const audience = fileAudience(access, 5);
+  const wikiLinked = access.enforceWiki ? `EXISTS (SELECT 1 FROM wiki_page_files attachment
+    WHERE attachment.department_id=stored.department_id AND attachment.file_id=stored.id)` : "false";
+  const data = readBytes ? `, CASE WHEN NOT (${wikiLinked}) AND right(lower(stored.file_name),4)='.mp3'
+    AND octet_length(stored.file_data)=stored.file_size THEN stored.file_data END AS file_data` : "";
+  const { rows: [source] } = await db.query<TransposeSource>(
+    `WITH target AS (${targets.arrangements.query} AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "edit")})
+    SELECT target.song_id,stored.file_name,stored.xmin::text AS version,${wikiLinked} AS wiki_linked ${data}
+      FROM target JOIN worship_catalog_files link ON ${attachedToTarget} AND link.file_id=$3
+      JOIN stored_files stored ON stored.department_id=link.department_id AND stored.id=link.file_id
+     WHERE ${availableFile} ${audience.sql}`,
+    [access.departmentId, arrangementId, fileId, access.userId, ...audience.values],
+  );
+  return source;
+}
+
 export function registerWorshipCatalogFileRoutes(app: FastifyInstance, deps: Dependencies) {
   const { pool } = deps;
+  let transpositionsInProgress = 0;
 
   async function scope(request: FastifyRequest, reply: FastifyReply, manage: boolean): Promise<Scope | null> {
     reply.header("Cache-Control", "private, no-store");
@@ -61,6 +82,102 @@ export function registerWorshipCatalogFileRoutes(app: FastifyInstance, deps: Dep
     }
     return { departmentId, userId: request.authenticatedUser!.id, wikiManager: canManageStoredFileWikiAudience(request), enforceWiki: wikiSchema === "complete" };
   }
+
+  app.post<{ Params: { id: string; fileId: string }; Body: { semitones?: unknown } | null }>(
+    "/api/worship/arrangements/:id/files/:fileId/transpose", { schema: { params: fileParams }, bodyLimit: 1024 },
+    async (request, reply) => {
+      if (!deps.validateMutation(request, reply)) return reply;
+      const access = await scope(request, reply, true);
+      if (!access) return reply;
+      if (!deps.uploadEnabled()) return reply.code(404).send({ code: "storage_disabled", error: "File Storage is not enabled for this installation." });
+      if (!canManageStoredFiles(request)) return reply.code(403).send({ code: "file_edit_denied", error: "File Storage management access is required." });
+      const semitones = request.body?.semitones;
+      if (!validWorshipAudioShift(semitones) || Object.keys(request.body!).length !== 1) {
+        return reply.code(400).send({ code: "invalid_shift", error: "Choose a pitch shift of one to six semitones." });
+      }
+      if (transpositionsInProgress >= 2) {
+        return reply.header("Retry-After", "10").code(429).send({ code: "audio_processing_busy", error: "Audio processing is busy. Try again in a moment." });
+      }
+      const { id, fileId } = request.params;
+      transpositionsInProgress++;
+      try {
+        const source = await findTransposeSource(pool!, access, id, fileId, true);
+        if (!source) return reply.code(404).send({ code: "source_unavailable", error: "The attached audio file is unavailable." });
+        if (source.wiki_linked) {
+          return reply.code(409).send({ code: "source_file_restricted", error: "This file is shared through Wiki. Upload an arrangement-only MP3 to transpose it." });
+        }
+        if (!source.file_data?.length) {
+          return reply.code(422).send({ code: "invalid_mp3", error: "Choose a valid attached MP3 up to 25 MiB." });
+        }
+        const output = await transposeWorshipMp3(source.file_data, semitones);
+        const client = await pool!.connect();
+        let committed = false;
+        try {
+          await client.query("BEGIN");
+          await client.query("SET LOCAL lock_timeout = '5s'");
+          if (!await deps.lockDepartmentForWrite(client, access.departmentId)) {
+            return reply.code(423).send({ code: "location_read_only", error: "This location is read-only." });
+          }
+          if (!deps.uploadEnabled()) return reply.code(404).send({ code: "storage_disabled", error: "File Storage is not enabled for this installation." });
+          const categoryAccess = await lockWorshipSongForCategoryEdit(client, {
+            departmentId: access.departmentId, songId: source.song_id, userId: access.userId,
+          });
+          if (!categoryAccess) return reply.code(409).send({ code: "source_changed", error: "The arrangement or source file changed. Try again." });
+          const arrangement = await client.query(`${targets.arrangements.query} AND song.id=$3 ${targets.arrangements.lock}`,
+            [access.departmentId, id, source.song_id]);
+          if (!arrangement.rowCount) return reply.code(409).send({ code: "source_changed", error: "The arrangement or source file changed. Try again." });
+          const lockedFile = await client.query(`SELECT 1 FROM worship_catalog_files link
+            JOIN stored_files stored ON stored.department_id=link.department_id AND stored.id=link.file_id
+            WHERE link.department_id=$1 AND link.song_id=$2 AND link.arrangement_id=$3 AND stored.id=$4 AND ${availableFile}
+            FOR UPDATE OF stored,link`, [access.departmentId, source.song_id, id, fileId]);
+          if (!lockedFile.rowCount) return reply.code(409).send({ code: "source_changed", error: "The arrangement or source file changed. Try again." });
+          // Lock the actor and their location grant before rechecking access at the write boundary.
+          await client.query(`SELECT 1 FROM department_memberships membership JOIN app_users actor ON actor.id=membership.user_id
+            WHERE membership.department_id=$1 AND membership.user_id=$2 FOR SHARE OF membership,actor`, [access.departmentId, access.userId]);
+          const grant = await readLocationGrant(client, access.departmentId, access.userId);
+          if (!grant?.is_enabled || (!grant.is_service_user && grant.requires_password_change)
+            || !hasLocationPermission(grant.role, grant.permissions, "events_manage")
+            || (grant.role !== "site_admin" && !grant.module_permissions?.["file-storage"]?.includes("manage"))) {
+            return reply.code(403).send({ code: "file_edit_denied", error: "Permission to edit the arrangement or file changed." });
+          }
+          const wikiSchema = await wikiFileAudienceSchema(client);
+          if (wikiSchema === "partial") {
+            return reply.code(503).send({ code: "file_audience_unavailable", error: "File sharing permissions are unavailable." });
+          }
+          const current = await findTransposeSource(client, {
+            ...access, wikiManager: grant.role === "site_admin" || Boolean(grant.module_permissions?.wiki?.includes("manage")),
+            enforceWiki: wikiSchema === "complete",
+          }, id, fileId);
+          if (!current || current.version !== source.version || current.wiki_linked) {
+            return reply.code(409).send({ code: "source_changed", error: "The arrangement or source file changed. Try again." });
+          }
+          const suffix = (semitones > 0 ? "+" : "") + semitones + ".mp3";
+          const stem = source.file_name.slice(0, -4).slice(0, 255 - suffix.length);
+          const { fileName, title, contentType } = storedFileUploadMetadata({ filename: stem + suffix }, "audio/mpeg");
+          const newFileId = randomUUID();
+          await client.query(`INSERT INTO stored_files(id,department_id,title,category,file_name,content_type,file_size,file_data)
+            VALUES($1,$2,$3,'General',$4,$5,$6,$7)`, [newFileId, access.departmentId, title, fileName, contentType, output.length, output]);
+          await client.query(`INSERT INTO worship_catalog_files(department_id,song_id,arrangement_id,file_id)
+            VALUES($1,$2,$3,$4)`, [access.departmentId, source.song_id, id, newFileId]);
+          await client.query("COMMIT");
+          committed = true;
+          return reply.code(201).send({ fileId: newFileId, fileName, fileSize: output.length });
+        } finally {
+          if (!committed) await client.query("ROLLBACK").catch(() => {});
+          client.release();
+        }
+      } catch (error) {
+        if (error instanceof WorshipAudioTransposeError) return reply.code(error.status).send({ code: error.code, error: error.message });
+        if ((error as { code?: string }).code === "55P03") {
+          return reply.code(409).send({ code: "source_busy", error: "The source file or arrangement is being updated. Try again." });
+        }
+        request.log.error({ err: error }, "Could not create transposed rehearsal audio.");
+        return reply.code(500).send({ code: "audio_transpose_failed", error: "The transposed MP3 could not be saved." });
+      } finally {
+        transpositionsInProgress--;
+      }
+    },
+  );
 
   for (const [kind, target] of Object.entries(targets)) {
     const path = "/api/worship/" + kind + "/:id/files";
