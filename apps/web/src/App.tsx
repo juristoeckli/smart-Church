@@ -20,14 +20,12 @@ import {
   Menu,
   MessageCircle,
   GripVertical,
-  Moon,
   Plus,
   Pencil,
   Search,
   Server,
   Settings2,
   SlidersHorizontal,
-  Sun,
   Trash2,
   UsersRound,
   X,
@@ -62,6 +60,7 @@ import { OwnedServiceUsers } from "./OwnedServiceUsers";
 import { configureRealtime, isRealtimeConnected, sendRealtime, subscribeRealtime } from "./realtime";
 import { defaultDateTimeFormat, formatUserDate, setUserDateTimeFormat } from "./date-format";
 import { browserDefaultLanguage, setActiveLanguage, translate, translateFor } from "./i18n";
+import { ThemeControl, type ThemePreference } from "./ThemeControl";
 
 const navigation = [
   { label: "Overview", icon: LayoutDashboard },
@@ -99,7 +98,8 @@ const locationPermissionOptions: Array<{ value: LocationPermission; label: strin
   { value: "groups_manage", label: "Manage groups", description: "Create groups and manage their membership." },
   { value: "resources_manage", label: "Manage resources", description: "Manage rooms, equipment and booking approvals." },
 ];
-const defaultLogoUrl = "/gfc-logo.svg";
+const defaultLogoUrl = "/smart-church-mark.svg";
+const THEME_PREFERENCE_STORAGE_KEY = "smart-church-theme-preference";
 const initialPasswordCharacters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
 const defaultDepartment: DepartmentProfile = {
   id: "",
@@ -259,13 +259,21 @@ function generateInitialPassword() {
 }
 
 function WorkspaceApp() {
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() => {
     try {
-      return localStorage.getItem("smart-church-theme") === "dark" ? "dark" : "light";
+      const saved = localStorage.getItem(THEME_PREFERENCE_STORAGE_KEY);
+      if (saved === "dark" || saved === "light" || saved === "system") return saved;
+      // Older versions stored the system's current light theme as an explicit
+      // choice. Preserve old dark preferences, but let old light values follow
+      // the browser/system setting.
+      if (localStorage.getItem("smart-church-theme") === "dark") return "dark";
+      return "system";
     } catch {
-      return "light";
+      return "system";
     }
   });
+  const [systemPrefersDark, setSystemPrefersDark] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches === true);
+  const theme = themePreference === "system" ? systemPrefersDark ? "dark" : "light" : themePreference;
   const [systemNotificationsEnabled, setSystemNotificationsEnabled] = useState(() => {
     try { return localStorage.getItem(SYSTEM_NOTIFICATIONS_STORAGE_KEY) === "true" && typeof Notification !== "undefined" && Notification.permission === "granted"; }
     catch { return false; }
@@ -646,13 +654,22 @@ function WorkspaceApp() {
   }, [authUser, csrfToken]);
 
   useEffect(() => {
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!media) return;
+    const updateSystemTheme = (event: MediaQueryListEvent) => setSystemPrefersDark(event.matches);
+    media.addEventListener("change", updateSystemTheme);
+    return () => media.removeEventListener("change", updateSystemTheme);
+  }, []);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#191b23" : "#f6f7f4");
     try {
-      localStorage.setItem("smart-church-theme", theme);
+      localStorage.setItem(THEME_PREFERENCE_STORAGE_KEY, themePreference);
     } catch {
       // The theme remains usable when storage is disabled.
     }
-  }, [theme]);
+  }, [theme, themePreference]);
 
   async function saveDateTimeFormat(dateTimeFormat: AuthenticatedUser["dateTimeFormat"]) {
     if (!authUser) return;
@@ -892,7 +909,7 @@ function WorkspaceApp() {
         setLogoDataUrl(result.logoDataUrl);
       })
       .catch(() => {
-        // The supplied GfC logo remains the default when local settings are unavailable.
+        // The Smart-Church mark remains the default when local settings are unavailable.
       });
   }, [authUser]);
 
@@ -1431,8 +1448,8 @@ function WorkspaceApp() {
   if (window.location.pathname === "/signup" || window.location.pathname === "/signup/") return <SelfSignupPage confirmation={false} />;
   if (window.location.pathname === "/signup/confirm") return <SelfSignupPage confirmation />;
   if (authLoading) return <main className="auth-page"><section className="auth-card auth-loading" role="status"><span className="eyebrow">GFC WORKSPACE</span><p>Checking your sign-in…</p></section></main>;
-  if (!authUser) return <Authentication setupRequired={setupRequired} setupLocation={setupLocation} selfSignupEnabled={selfSignupEnabled} selfSignupSites={selfSignupSites} unavailableMessage={authUnavailableMessage} onAuthenticated={(user) => { setAuthUnavailableMessage(""); setSetupRequired(false); setAuthUser(user); void fetch("/api/auth/status").then((response) => response.json()).then((result: AuthStatus) => { setCsrfToken(result.csrfToken ?? ""); setSelfSignupEnabled(result.selfSignupEnabled ?? false); setSelfSignupSites(result.selfSignupSites ?? []); }).catch(() => setCsrfToken("")); }} />;
-  if (authUser.mustChangePassword) return <PasswordChangeRequired onChanged={setAuthUser} />;
+  if (!authUser) return <Authentication setupRequired={setupRequired} setupLocation={setupLocation} selfSignupEnabled={selfSignupEnabled} selfSignupSites={selfSignupSites} unavailableMessage={authUnavailableMessage} themePreference={themePreference} onThemeChange={setThemePreference} language={activeLanguage} onAuthenticated={(user) => { setAuthUnavailableMessage(""); setSetupRequired(false); setAuthUser(user); void fetch("/api/auth/status").then((response) => response.json()).then((result: AuthStatus) => { setCsrfToken(result.csrfToken ?? ""); setSelfSignupEnabled(result.selfSignupEnabled ?? false); setSelfSignupSites(result.selfSignupSites ?? []); }).catch(() => setCsrfToken("")); }} />;
+  if (authUser.mustChangePassword) return <PasswordChangeRequired onChanged={setAuthUser} themePreference={themePreference} onThemeChange={setThemePreference} language={activeLanguage} />;
   const wikiDownload = new URLSearchParams(window.location.search).get("wikiDownload");
   if (wikiDownload && isWikiAttachmentDownloadPath(wikiDownload)) return <WikiAttachmentDownload key={wikiDownload} path={wikiDownload} />;
 
@@ -1897,7 +1914,7 @@ function WorkspaceApp() {
       <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <div className="brand-header">
           <a className="brand" href="#people" aria-label="Church home">
-            {logoUnavailable ? <><span className="brand-mark"><Church size={21} strokeWidth={1.8} /></span><span className="brand-name">smart<span>church</span></span></> : <img className="brand-custom-logo" src={logoSrc} alt="GfC logo" onError={() => setLogoUnavailable(true)} />}
+            {logoUnavailable ? <><span className="brand-mark"><Church size={21} strokeWidth={1.8} /></span><span className="brand-name">smart<span>church</span></span></> : <img className="brand-custom-logo" src={logoSrc} alt="Smart-Church logo" onError={() => setLogoUnavailable(true)} />}
           </a>
           <button className="brand-location" type="button" aria-label={`Switch site. Current site: ${department.location}`} onClick={() => { setServerSettingsTab("switch"); setPage("Settings"); }}><span>{department.location}</span><ChevronDown size={15} aria-hidden="true" /></button>
         </div>
@@ -1940,7 +1957,7 @@ function WorkspaceApp() {
         <header className="topbar">
           <button className="icon-button mobile-menu-button" type="button" aria-label="Open menu" onClick={() => setMenuOpen(true)}><Menu size={21} /></button>
           <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-slash">/</span><strong>{moduleForPage(page) ? moduleTranslation(moduleForPage(page)!.translations, activeLanguage, "name", moduleForPage(page)!.name) : page}</strong></div>
-          <div className="topbar-actions"><GlobalSearch key={`${department.id}:${authUser.id}`} departmentId={department.id} userId={authUser.id} onNavigateEntity={moduleContext.onNavigateEntity} quickCreateActions={[...(canManagePeople ? [{ type: "person" as const, label: "Person", description: "Create a person record" }] : []), ...(canManageGroups ? [{ type: "group" as const, label: "Group", description: "Create a group" }] : []), ...(canQuickCreateWiki ? [{ type: "wiki" as const, label: "Wiki page", description: "Create a Wiki page" }] : [])]} onQuickCreate={startGlobalQuickCreate} navigationActions={globalNavigationActions} fullSearchDestinations={fullSearchDestinations} onFullSearch={openFullSearch} /><span className="date-label">{today}</span><button className="icon-button topbar-bell" aria-label={translate("nav.notifications")} type="button" onClick={() => setNotice("You’re all caught up.")}><Bell size={19} /></button><div className="topbar-language-control"><button className="topbar-language-button" type="button" aria-label={translate("language.menu")} aria-haspopup="menu" aria-expanded={isLanguageMenuOpen} onClick={() => setIsLanguageMenuOpen((open) => !open)}><Languages size={16} /><span>{activeLanguage.toUpperCase()}</span><ChevronDown size={13} /></button>{isLanguageMenuOpen && <div className="topbar-language-menu" role="menu" aria-label={translate("language.menu")}><button type="button" role="menuitemradio" aria-checked={!authUser.languageIsCustom} disabled={isSavingLanguage} onClick={() => void selectHeaderLanguage(null)}>{translate("language.browserDefault")} · {browserDefaultLanguage().toUpperCase()}</button>{(["en", "de", "fr", "it"] as const).map((language) => <button key={language} type="button" role="menuitemradio" aria-checked={authUser.languageIsCustom && authUser.language === language} disabled={isSavingLanguage} onClick={() => void selectHeaderLanguage(language)}>{translate(`language.${({ en: "english", de: "german", fr: "french", it: "italian" } as const)[language]}`)}</button>)}</div>}</div><div className="topbar-account"><div className="topbar-avatar" aria-hidden="true">{userInitials}</div><div className="topbar-account-copy"><strong title={authUser.displayName}>{authUser.displayName}</strong><small title={authUser.username}>{authUser.username}</small></div></div><button className="icon-button topbar-sign-out" type="button" aria-label={translate("nav.signOut")} title={translate("nav.signOut")} onClick={() => void signOut()}><LogOut size={16} /></button></div>
+          <div className="topbar-actions"><GlobalSearch key={`${department.id}:${authUser.id}`} departmentId={department.id} userId={authUser.id} onNavigateEntity={moduleContext.onNavigateEntity} quickCreateActions={[...(canManagePeople ? [{ type: "person" as const, label: "Person", description: "Create a person record" }] : []), ...(canManageGroups ? [{ type: "group" as const, label: "Group", description: "Create a group" }] : []), ...(canQuickCreateWiki ? [{ type: "wiki" as const, label: "Wiki page", description: "Create a Wiki page" }] : [])]} onQuickCreate={startGlobalQuickCreate} navigationActions={globalNavigationActions} fullSearchDestinations={fullSearchDestinations} onFullSearch={openFullSearch} /><span className="date-label">{today}</span><button className="icon-button topbar-bell" aria-label={translate("nav.notifications")} type="button" onClick={() => setNotice("You’re all caught up.")}><Bell size={19} /></button><ThemeControl preference={themePreference} onChange={setThemePreference} language={activeLanguage} /><div className="topbar-language-control"><button className="topbar-language-button" type="button" aria-label={translate("language.menu")} aria-haspopup="menu" aria-expanded={isLanguageMenuOpen} onClick={() => setIsLanguageMenuOpen((open) => !open)}><Languages size={16} /><span>{activeLanguage.toUpperCase()}</span><ChevronDown size={13} /></button>{isLanguageMenuOpen && <div className="topbar-language-menu" role="menu" aria-label={translate("language.menu")}><button type="button" role="menuitemradio" aria-checked={!authUser.languageIsCustom} disabled={isSavingLanguage} onClick={() => void selectHeaderLanguage(null)}>{translate("language.browserDefault")} · {browserDefaultLanguage().toUpperCase()}</button>{(["en", "de", "fr", "it"] as const).map((language) => <button key={language} type="button" role="menuitemradio" aria-checked={authUser.languageIsCustom && authUser.language === language} disabled={isSavingLanguage} onClick={() => void selectHeaderLanguage(language)}>{translate(`language.${({ en: "english", de: "german", fr: "french", it: "italian" } as const)[language]}`)}</button>)}</div>}</div><div className="topbar-account"><div className="topbar-avatar" aria-hidden="true">{userInitials}</div><div className="topbar-account-copy"><strong title={authUser.displayName}>{authUser.displayName}</strong><small title={authUser.username}>{authUser.username}</small></div></div><button className="icon-button topbar-sign-out" type="button" aria-label={translate("nav.signOut")} title={translate("nav.signOut")} onClick={() => void signOut()}><LogOut size={16} /></button></div>
         </header>
 
         <div className={`page-wrap${moduleForPage(page)?.pageClassName ? ` ${moduleForPage(page)?.pageClassName}` : ""}${moduleForPage(page)?.id === "video-steffisburg" && ["Routing", "Names & locks"].includes(activeModuleState) ? " page-wrap-video-routing" : ""}`}>
@@ -2002,7 +2019,7 @@ function WorkspaceApp() {
       {detailsContact && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDetailsContact(null)}><section className="modal item-details-modal" role="dialog" aria-modal="true" aria-labelledby="person-details-title"><div className="modal-heading"><div><span className="eyebrow">PEOPLE DIRECTORY</span><h2 id="person-details-title">{detailsContact.firstName} {detailsContact.lastName}</h2><p>{detailsContact.importedFrom ? `${detailsContact.importedFrom === "churchtools" ? "ChurchTools" : "Elvanto"} · read-only` : detailsContact.status === "member" ? "Member" : "Visitor"}</p></div><button className="icon-button" type="button" aria-label="Close dialog" onClick={() => setDetailsContact(null)}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>Status</dt><dd>{detailsContact.status === "member" ? "Member" : "Visitor"}</dd></div><div><dt>Location</dt><dd>{department.location}</dd></div><div><dt>Email address</dt><dd>{detailsContact.email || "—"}</dd></div><div><dt>Phone</dt><dd>{detailsContact.phone || "—"}</dd></div></dl>{Boolean(detailsContact.churchtoolsRelationships?.length) && <section className="event-details-section"><h3>Related people</h3><ul>{detailsContact.churchtoolsRelationships!.map((relationship, index) => <li key={`${relationship.relatedContactId}-${index}`}><strong>{relationship.relationshipName || "Related person"}</strong><span>{relationship.relatedFirstName} {relationship.relatedLastName}{relationship.degreeOfRelationship ? ` · ${relationship.degreeOfRelationship}` : ""}</span></li>)}</ul></section>}{authUser.role === "server_admin" && department.role === "site_admin" && !detailsContact.importedFrom && <PersonAccountOnboarding key={`${department.id}:${detailsContact.id}`} personId={detailsContact.id} departmentId={department.id} locationName={department.location} refreshCsrfToken={refreshCsrfToken} />}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setDetailsContact(null)}>Close</button>{canManagePeople && !detailsContact.importedFrom && <button className="button button-primary" type="button" onClick={() => { setEditingContact(detailsContact); setDetailsContact(null); setIsAddOpen(true); }}><Pencil size={14} /> Edit person</button>}</div></section></div>}
       {isAddOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && (setIsAddOpen(false), setEditingContact(null))}><ModuleTranslationHost translations={mergeModuleTranslationOverrides("core-people", translationsForModule("core-people"))} language={activeLanguage}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="add-person-title"><div className="modal-heading"><div><span className="eyebrow">PEOPLE DIRECTORY</span><h2 id="add-person-title">{editingContact ? "Edit person" : "Add a person"}</h2><p>{editingContact ? "Update this person’s contact details." : "Start with the details you have. You can add more later."}</p></div><button className="icon-button" type="button" aria-label="Close dialog" onClick={() => { setIsAddOpen(false); setEditingContact(null); }}><X size={19} /></button></div><form key={editingContact?.id ?? "new-contact"} onSubmit={addContact}><div className="form-row"><label>First name<input name="firstName" autoFocus autoComplete="given-name" required maxLength={80} defaultValue={editingContact?.firstName ?? ""} /></label><label>Last name<input name="lastName" autoComplete="family-name" required maxLength={80} defaultValue={editingContact?.lastName ?? ""} /></label></div><label>Email address <span className="optional-label">Optional</span><input type="email" name="email" autoComplete="email" maxLength={254} placeholder="name@example.com" defaultValue={editingContact?.email ?? ""} /></label><label>Phone number <span className="optional-label">Optional</span><input type="tel" name="phone" autoComplete="tel" maxLength={40} placeholder="+41 00 000 00 00" defaultValue={editingContact?.phone ?? ""} /></label><label>Status<select name="status" defaultValue={editingContact?.status ?? "member"}><option value="member">Member</option><option value="visitor">Visitor</option></select></label><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => { setIsAddOpen(false); setEditingContact(null); }}>Cancel</button><button className="button button-primary" type="submit" disabled={isSaving}>{editingContact ? <Check size={17} /> : <Plus size={17} />} {isSaving ? "Saving…" : editingContact ? "Save changes" : "Add person"}</button></div></form></section></ModuleTranslationHost></div>}
 
-      {isBrandingOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setIsBrandingOpen(false)}><section className="modal branding-modal" role="dialog" aria-modal="true" aria-labelledby="branding-title"><div className="modal-heading"><div><span className="eyebrow">SITE ADMINISTRATION</span><h2 id="branding-title">Site logo</h2><p>Choose the logo shown at the top of the sidebar.</p></div><button className="icon-button" type="button" aria-label="Close dialog" onClick={() => setIsBrandingOpen(false)}><X size={19} /></button></div><div className="branding-preview"><img src={brandingDraft || defaultLogoUrl} alt="Logo preview" onError={(event) => { event.currentTarget.style.display = "none"; }} /></div><label className="branding-upload">Upload a logo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => selectBrandingLogo(event.currentTarget.files?.[0])} /></label><p className="branding-help">PNG, JPEG, or WebP · up to 2 MB. The GfC logo is used by default.</p><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setBrandingDraft(null)}>Use GfC default</button><button className="button button-secondary" type="button" onClick={() => setIsBrandingOpen(false)}>Cancel</button><button className="button button-primary" type="button" disabled={isBrandingSaving} onClick={saveBranding}>{isBrandingSaving ? "Saving…" : "Save logo"}</button></div><p className="modal-demo-footnote">Your signed-in account can update the logo for this installation.</p></section></div>}
+      {isBrandingOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setIsBrandingOpen(false)}><section className="modal branding-modal" role="dialog" aria-modal="true" aria-labelledby="branding-title"><div className="modal-heading"><div><span className="eyebrow">SITE ADMINISTRATION</span><h2 id="branding-title">Site logo</h2><p>Choose the logo shown at the top of the sidebar.</p></div><button className="icon-button" type="button" aria-label="Close dialog" onClick={() => setIsBrandingOpen(false)}><X size={19} /></button></div><div className="branding-preview"><img src={brandingDraft || defaultLogoUrl} alt="Logo preview" onError={(event) => { event.currentTarget.style.display = "none"; }} /></div><label className="branding-upload">Upload a logo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => selectBrandingLogo(event.currentTarget.files?.[0])} /></label><p className="branding-help">PNG, JPEG, or WebP · up to 2 MB. The Smart-Church logo is used by default.</p><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setBrandingDraft(null)}>Use Smart-Church default</button><button className="button button-secondary" type="button" onClick={() => setIsBrandingOpen(false)}>Cancel</button><button className="button button-primary" type="button" disabled={isBrandingSaving} onClick={saveBranding}>{isBrandingSaving ? "Saving…" : "Save logo"}</button></div><p className="modal-demo-footnote">Your signed-in account can update the logo for this installation.</p></section></div>}
 
       <DemoResetBanner />
     </div>

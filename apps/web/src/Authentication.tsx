@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Church, LockKeyhole } from "lucide-react";
 import type { AuthenticatedUser, UserLanguage } from "@smart-church/contracts";
 import { AuthLanguageSelect, useAuthLanguage } from "./auth-language";
+import { ThemeControl, type ThemePreference } from "./ThemeControl";
 import "./auth-demo.css";
 
 const smartChurchLogoUrl = "/smart-church-mark.svg";
@@ -78,7 +79,7 @@ function AuthBackdrop({ language }: { language: UserLanguage }) {
   </>;
 }
 
-export function PasswordChangeRequired({ onChanged }: { onChanged: (user: AuthenticatedUser) => void }) {
+export function PasswordChangeRequired({ onChanged, themePreference, onThemeChange }: { onChanged: (user: AuthenticatedUser) => void; themePreference: ThemePreference; onThemeChange: (preference: ThemePreference) => void }) {
   const { language, selectLanguage, t } = useAuthLanguage();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -110,7 +111,7 @@ export function PasswordChangeRequired({ onChanged }: { onChanged: (user: Authen
     }
   }
 
-  return <main className="auth-page"><AuthBackdrop language={language} /><section className="auth-card" aria-labelledby="password-change-title"><div className="auth-language-row"><AuthLanguageSelect language={language} onChange={selectLanguage} label={t("language")} /></div><a className="auth-brand" href="#home" aria-label={t("brandHome")}><img src={smartChurchLogoUrl} alt="" /><span className="auth-brand-name"><span>smart</span>-Church</span></a><div className="auth-icon"><LockKeyhole size={20} /></div><div className="auth-heading"><span className="eyebrow">{t("accountSecurity")}</span><h1 id="password-change-title">{t("choosePassword")}</h1><p>{t("choosePasswordHelp")}</p></div>{error && <div className="auth-message auth-message-error" role="alert">{error}</div>}<form className="auth-form" onSubmit={submit}><label>{t("newPassword")}<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" autoFocus /></label><p className="auth-hint">{t("passwordMin")}</p><label>{t("confirmPassword")}<input name="confirmation" type="password" required minLength={12} maxLength={128} autoComplete="new-password" /></label><button className="button button-primary" type="submit" disabled={isSubmitting}>{isSubmitting ? t("updating") : t("setPassword")}<ArrowRight size={16} /></button></form><p className="auth-footer">{t("accountStored")}</p></section></main>;
+  return <main className="auth-page"><AuthBackdrop language={language} /><section className="auth-card" aria-labelledby="password-change-title"><div className="auth-language-row"><ThemeControl preference={themePreference} onChange={onThemeChange} language={language} /><AuthLanguageSelect language={language} onChange={selectLanguage} label={t("language")} /></div><a className="auth-brand" href="#home" aria-label={t("brandHome")}><img src={smartChurchLogoUrl} alt="" /><span className="auth-brand-name"><span>smart</span>-Church</span></a><div className="auth-icon"><LockKeyhole size={20} /></div><div className="auth-heading"><span className="eyebrow">{t("accountSecurity")}</span><h1 id="password-change-title">{t("choosePassword")}</h1><p>{t("choosePasswordHelp")}</p></div>{error && <div className="auth-message auth-message-error" role="alert">{error}</div>}<form className="auth-form" onSubmit={submit}><label>{t("newPassword")}<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" autoFocus /></label><p className="auth-hint">{t("passwordMin")}</p><label>{t("confirmPassword")}<input name="confirmation" type="password" required minLength={12} maxLength={128} autoComplete="new-password" /></label><button className="button button-primary" type="submit" disabled={isSubmitting}>{isSubmitting ? t("updating") : t("setPassword")}<ArrowRight size={16} /></button></form><p className="auth-footer">{t("accountStored")}</p></section></main>;
 }
 
 export function Authentication({
@@ -119,6 +120,8 @@ export function Authentication({
   selfSignupEnabled,
   selfSignupSites = [],
   unavailableMessage,
+  themePreference,
+  onThemeChange,
   onAuthenticated,
 }: {
   setupRequired: boolean;
@@ -126,6 +129,8 @@ export function Authentication({
   selfSignupEnabled?: boolean;
   selfSignupSites?: Array<{ id: string; name: string }>;
   unavailableMessage: string;
+  themePreference: ThemePreference;
+  onThemeChange: (preference: ThemePreference) => void;
   onAuthenticated: (user: AuthenticatedUser) => void;
 }) {
   const { language, selectLanguage, t } = useAuthLanguage();
@@ -218,7 +223,7 @@ export function Authentication({
     <main className="auth-page">
       <AuthBackdrop language={language} />
       <section className="auth-card" aria-labelledby="auth-title">
-        <div className="auth-language-row"><AuthLanguageSelect language={language} onChange={selectLanguage} label={t("language")} /></div>
+        <div className="auth-language-row"><ThemeControl preference={themePreference} onChange={onThemeChange} language={language} /><AuthLanguageSelect language={language} onChange={selectLanguage} label={t("language")} /></div>
         <a className="auth-brand" href="#home" aria-label={t("brandHome")}>
           <img src={smartChurchLogoUrl} alt="" />
           <span className="auth-brand-name"><span>smart</span>-Church</span>

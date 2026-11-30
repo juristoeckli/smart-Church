@@ -7,6 +7,19 @@
     <meta name="theme-color" content="#f6f7f4" />
     <meta name="description" content="A thoughtful workspace for your church community." />
     <title>Smart Church</title>
+    <script>
+      try {
+        const preference = localStorage.getItem("smart-church-theme-preference");
+        const legacyPreference = localStorage.getItem("smart-church-theme");
+        const savedPreference = preference === "light" || preference === "dark" || preference === "system"
+          ? preference
+          : legacyPreference === "dark" ? "dark" : "system";
+        const theme = savedPreference === "system"
+          ? matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
+          : savedPreference;
+        document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
     <script type="importmap">
       {"imports":{"react":"/optional-modules/runtime/react.js","react/jsx-runtime":"/optional-modules/runtime/jsx-runtime.js","react-dom":"/optional-modules/runtime/react.js","react-dom/client":"/optional-modules/runtime/react.js"}}
     </script>

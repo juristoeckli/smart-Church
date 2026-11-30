@@ -2572,8 +2572,8 @@ const coreStaticAuditTranslations: ModuleLocales = {
     "Choose the logo shown at the top of the sidebar.": "Wähle das Logo aus, das oben in der Seitenleiste angezeigt wird.",
     "Logo preview": "Logovorschau",
     "Upload a logo": "Logo hochladen",
-    "PNG, JPEG, or WebP · up to 2 MB. The GfC logo is used by default.": "PNG, JPEG oder WebP · bis zu 2 MB. Standardmäßig wird das GfC-Logo verwendet.",
-    "Use GfC default": "GfC-Standard verwenden",
+    "PNG, JPEG, or WebP · up to 2 MB. The Smart-Church logo is used by default.": "PNG, JPEG oder WebP · bis zu 2 MB. Standardmäßig wird das Smart-Church-Logo verwendet.",
+    "Use Smart-Church default": "Smart-Church-Standard verwenden",
     "Your signed-in account can update the logo for this installation.": "Mit deinem angemeldeten Konto kannst du das Logo dieser Installation ändern.",
     "Close dialog": "Dialog schließen",
     "Loading people…": "Personen werden geladen…",
@@ -2622,8 +2622,8 @@ const coreStaticAuditTranslations: ModuleLocales = {
     "Choose the logo shown at the top of the sidebar.": "Choisissez le logo affiché en haut de la barre latérale.",
     "Logo preview": "Aperçu du logo",
     "Upload a logo": "Téléverser un logo",
-    "PNG, JPEG, or WebP · up to 2 MB. The GfC logo is used by default.": "PNG, JPEG ou WebP · jusqu’à 2 Mo. Le logo GfC est utilisé par défaut.",
-    "Use GfC default": "Utiliser le logo GfC par défaut",
+    "PNG, JPEG, or WebP · up to 2 MB. The Smart-Church logo is used by default.": "PNG, JPEG ou WebP · jusqu’à 2 Mo. La marque Smart-Church est utilisée par défaut.",
+    "Use Smart-Church default": "Utiliser la marque Smart-Church par défaut",
     "Your signed-in account can update the logo for this installation.": "Votre compte connecté peut modifier le logo de cette installation.",
     "Close dialog": "Fermer la boîte de dialogue",
     "Loading people…": "Chargement des personnes…",
@@ -2672,8 +2672,8 @@ const coreStaticAuditTranslations: ModuleLocales = {
     "Choose the logo shown at the top of the sidebar.": "Scegli il logo mostrato in cima alla barra laterale.",
     "Logo preview": "Anteprima del logo",
     "Upload a logo": "Carica un logo",
-    "PNG, JPEG, or WebP · up to 2 MB. The GfC logo is used by default.": "PNG, JPEG o WebP · fino a 2 MB. Il logo GfC viene usato per impostazione predefinita.",
-    "Use GfC default": "Usa il logo GfC predefinito",
+    "PNG, JPEG, or WebP · up to 2 MB. The Smart-Church logo is used by default.": "PNG, JPEG o WebP · fino a 2 MB. Il marchio Smart-Church viene usato per impostazione predefinita.",
+    "Use Smart-Church default": "Usa il marchio Smart-Church predefinito",
     "Your signed-in account can update the logo for this installation.": "Il tuo account connesso può aggiornare il logo di questa installazione.",
     "Close dialog": "Chiudi finestra di dialogo",
     "Loading people…": "Caricamento delle persone…",
@@ -2710,7 +2710,7 @@ const coreShellBrandTranslations: ModuleLocales = {
     "People & access": "Personen und Zugriff",
     "Manage who can use": "Verwalte, wer",
     "and what each person can do.": "und was jede Person tun kann.",
-    "GfC logo": "GfC-Logo",
+    "Smart-Church logo": "Smart-Church-Logo",
     "settings": "Einstellungen"
   },
   "fr": {
@@ -2720,7 +2720,7 @@ const coreShellBrandTranslations: ModuleLocales = {
     "People & access": "Personnes et accès",
     "Manage who can use": "Gérer qui peut utiliser",
     "and what each person can do.": "et ce que chaque personne peut faire.",
-    "GfC logo": "Logo GfC",
+    "Smart-Church logo": "Logo Smart-Church",
     "settings": "Paramètres"
   },
   "it": {
@@ -2730,7 +2730,7 @@ const coreShellBrandTranslations: ModuleLocales = {
     "People & access": "Persone e accesso",
     "Manage who can use": "Gestisci chi può usare",
     "and what each person can do.": "e cosa può fare ogni persona.",
-    "GfC logo": "Logo GfC",
+    "Smart-Church logo": "Logo Smart-Church",
     "settings": "Impostazioni"
   }
 };
