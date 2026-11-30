@@ -8,6 +8,7 @@ import { ServiceEventDefaultsFields } from "./ServiceEventDefaultsFields";
 import { WorshipSongComments, type WorshipCommentAccess } from "./WorshipSongComments";
 import { songCategoryPath, WorshipSongCategories, type SongCategories } from "./WorshipSongCategories";
 import { songSourcePath, WorshipSongSources, type SongSources } from "./WorshipSongSources";
+import { SongSelectLookup } from "./modules/churchtools-sync/SongSelectLookup";
 import { formatArrangementDuration, parseArrangementDuration, servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
 import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
@@ -107,7 +108,7 @@ function SongArrangementDetails({ song, arrangements, files, comments, showAll }
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupSongSelect, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; canLookupSongSelect?: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
   const filePermissions = worshipFileAccess ? {
     departmentId, csrfToken, canManage, canUpload: canManage && worshipFileAccess.canUpload,
   } : undefined;
@@ -622,6 +623,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onClose, o
         </>}
         {songDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void saveSong(event)}>
           <div className="worship-editor-heading"><h3>{songDraft.id ? translate("events.songTitle") : translate("events.addSong")}</h3><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={() => setSongDraft(null)}><X size={17} /></button></div>
+          {canLookupSongSelect && <SongSelectLookup key={departmentId + ":" + (songDraft.id ?? "new")} departmentId={departmentId}
+            title={songDraft.title} ccliNumber={songDraft.ccliNumber} onUse={metadata => setSongDraft(current => current && { ...current, ...metadata })} />}
           <div className="form-row"><label>{translate("events.songTitle")}<input required maxLength={200} value={songDraft.title} onChange={(event) => setSongDraft((current) => current ? { ...current, title: event.target.value } : current)} /></label><label>{translate("events.authors")}<input maxLength={500} value={songDraft.authors ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, authors: event.target.value } : current)} /></label><label>{translate("events.defaultKey")}<input maxLength={16} value={songDraft.defaultKey ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, defaultKey: event.target.value } : current)} /></label></div>
           <div className="form-row">
             <label>Tempo (BPM)<input type="number" min={1} max={400} step={1} value={songDraft.bpm ?? ""} onChange={(event) => { const bpm = event.currentTarget.valueAsNumber; setSongDraft((current) => current ? { ...current, bpm: Number.isFinite(bpm) ? bpm : undefined } : current); }} /></label>

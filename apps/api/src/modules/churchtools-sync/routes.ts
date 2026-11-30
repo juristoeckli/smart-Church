@@ -39,6 +39,7 @@ import { applyChurchToolsVolunteerResponses, readChurchToolsVolunteerResponses, 
 import { validVolunteerAbsenceRange } from "../../event-volunteer-absences.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 import { registerChurchToolsEventAttachments } from "./event-attachments.js";
+import { registerChurchToolsSongSelectRoutes } from "./songselect.js";
 import { readChurchToolsAbsencePreview } from "./absence-preview.js";
 import { AbsenceImportReviewError, applyChurchToolsAbsenceImport, reviewChurchToolsAbsenceImport, verifiedAbsenceContact } from "./absence-import.js";
 
@@ -836,11 +837,14 @@ class ChurchToolsReadError extends Error {
     this.status = status;
   }
 }
-async function get(base: string, token: string, path: string, signal = AbortSignal.timeout(20_000)): Promise<JsonObject> {
-  const response = await fetch(base.replace(/\/+$/, "") + "/api/" + path.replace(/^\/+/, ""), {
+function fetchChurchTools(base: string, token: string, path: string, signal: AbortSignal) {
+  return fetch(base.replace(/\/+$/, "") + "/api/" + path.replace(/^\/+/, ""), {
     headers: { Authorization: "Login " + token, Accept: "application/json" },
     signal, redirect: "error",
   });
+}
+async function get(base: string, token: string, path: string, signal = AbortSignal.timeout(20_000)): Promise<JsonObject> {
+  const response = await fetchChurchTools(base, token, path, signal);
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) throw new ChurchToolsReadError(response.status, "ChurchTools rejected the token or does not grant read access to " + path.split("?")[0] + ".");
     throw new ChurchToolsReadError(response.status, "ChurchTools returned HTTP " + response.status + " for " + path.split("?")[0] + ".");
@@ -1415,6 +1419,14 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const result = await pool!.query<Settings>("SELECT department_id,instance_url,encrypted_login_token,enabled FROM churchtools_sync_settings WHERE department_id=$1", [departmentId]);
       return result.rows[0] ?? null;
     }
+    if (integration === "churchtools") registerChurchToolsSongSelectRoutes(routes, deps, async departmentId => {
+      const config = await settings(departmentId);
+      if (!config) return null;
+      return {
+        instanceUrl: config.instance_url, encryptedToken: config.encrypted_login_token, enabled: config.enabled,
+        read: (path, signal) => fetchChurchTools(config.instance_url, decrypt(config.encrypted_login_token), path, signal),
+      };
+    });
     if (integration === "churchtools") registerChurchToolsRecordedEventFacts(routes, deps, async (departmentId) => {
       const config = await settings(departmentId);
       if (!config) return null;
