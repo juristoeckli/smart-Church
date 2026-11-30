@@ -16,6 +16,7 @@ export type ServiceStaffingRole = {
   volunteerSwapAllowed?: boolean;
   dutyReminderEmailEnabled?: boolean;
   selfDeclineAllowed?: boolean;
+  allowCommentOnConfirmation?: boolean;
   liveRunSheetAllowed?: boolean;
   candidateGroupIds?: string[];
   onlyAssignFromGroups?: boolean;
@@ -38,9 +39,10 @@ type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & {
   volunteerSwapAllowed: boolean;
   dutyReminderEmailEnabled: boolean;
   selfDeclineAllowed: boolean;
+  allowCommentOnConfirmation: boolean;
   liveRunSheetAllowed: boolean;
 };
-const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], onlyAssignFromGroups: false, allowSelfClaim: false, selfClaimGroupIds: [], sendServiceRequestEmails: true, volunteerSwapAllowed: true, dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
+const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], onlyAssignFromGroups: false, allowSelfClaim: false, selfClaimGroupIds: [], sendServiceRequestEmails: true, volunteerSwapAllowed: true, dutyReminderEmailEnabled: false, selfDeclineAllowed: true, allowCommentOnConfirmation: false, liveRunSheetAllowed: false };
 const endpoint = "/api/events/staffing-roles";
 
 function roleDraft(role: ServiceStaffingRole): RoleDraft {
@@ -59,6 +61,7 @@ function roleDraft(role: ServiceStaffingRole): RoleDraft {
     volunteerSwapAllowed: role.volunteerSwapAllowed ?? true,
     dutyReminderEmailEnabled: role.dutyReminderEmailEnabled ?? false,
     selfDeclineAllowed: role.selfDeclineAllowed ?? true,
+    allowCommentOnConfirmation: role.allowCommentOnConfirmation ?? false,
     liveRunSheetAllowed: role.liveRunSheetAllowed ?? false,
   };
 }
@@ -187,6 +190,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
             volunteerSwapAllowed: draft.volunteerSwapAllowed,
             dutyReminderEmailEnabled: draft.dutyReminderEmailEnabled,
             selfDeclineAllowed: draft.selfDeclineAllowed,
+            allowCommentOnConfirmation: draft.allowCommentOnConfirmation,
             liveRunSheetAllowed: draft.liveRunSheetAllowed,
             onlyAssignFromGroups: draft.onlyAssignFromGroups,
             ...(selfClaimChanged ? { allowSelfClaim: draft.allowSelfClaim } : {}),
@@ -202,6 +206,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? "Could not save staffing role." : "Could not save staffing role.");
       catalog.onSaved(result);
       if ((selected?.selfDeclineAllowed ?? true) !== (result.selfDeclineAllowed ?? true)
+        || (selected?.allowCommentOnConfirmation ?? false) !== (result.allowCommentOnConfirmation ?? false)
         || (selected?.onlyAssignFromGroups ?? false) !== (result.onlyAssignFromGroups ?? false) || candidateGroupsChanged
         || (selected?.allowSelfClaim ?? false) !== (result.allowSelfClaim ?? false) || claimGroupIdsChanged
         || selected?.description !== result.description || selected?.sortOrder !== result.sortOrder) onRosterSettingsChanged?.();
@@ -265,6 +270,9 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
       <label className="qualification-manager-active"><input type="checkbox" checked={draft.volunteerSwapAllowed} disabled={busy}
         onChange={event => setDraft(current => ({ ...current, volunteerSwapAllowed: event.target.checked }))} />
         {translate("events.allowRoleSwaps")}</label>
+      <label className="qualification-manager-active"><input type="checkbox" checked={draft.allowCommentOnConfirmation} disabled={busy}
+        onChange={event => setDraft(current => ({ ...current, allowCommentOnConfirmation: event.target.checked }))} />
+        {translate("events.allowDutyConfirmationComments")}</label>
       <label className="qualification-manager-active"><input type="checkbox" checked={draft.liveRunSheetAllowed} disabled={busy}
         onChange={event => setDraft(current => ({ ...current, liveRunSheetAllowed: event.target.checked }))} />
         {t("Allow this role to control the live run sheet")}</label>

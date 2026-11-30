@@ -1,6 +1,10 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.allowDutyConfirmationComments": "Allow private comments when accepting this role",
+  "events.dutyConfirmationComment": "Confirmation comment (optional)",
+  "events.dutyConfirmationVisibility": "Authorized event managers can read this comment in duty history.",
+  "events.dutyConfirmationHistory": "Confirmation comment",
   "events.undoDutyResponse": "Undo response",
   "events.undoDutyResponsePending": "Undoing…",
   "events.undoDutyResponseDone": "Duty response returned to pending.",
@@ -250,6 +254,10 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.allowDutyConfirmationComments": "Private Kommentare bei der Zusage für diese Rolle erlauben",
+  "events.dutyConfirmationComment": "Kommentar zur Zusage (optional)",
+  "events.dutyConfirmationVisibility": "Berechtigte Veranstaltungsverantwortliche können diesen Kommentar im Dienstverlauf lesen.",
+  "events.dutyConfirmationHistory": "Kommentar zur Zusage",
   "events.undoDutyResponse": "Antwort rückgängig machen",
   "events.undoDutyResponsePending": "Wird rückgängig gemacht…",
   "events.undoDutyResponseDone": "Die Dienstanfrage ist wieder offen.",
@@ -499,6 +507,10 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.allowDutyConfirmationComments": "Autoriser les commentaires privés à l’acceptation de ce rôle",
+  "events.dutyConfirmationComment": "Commentaire de confirmation (facultatif)",
+  "events.dutyConfirmationVisibility": "Les responsables autorisés peuvent lire ce commentaire dans l’historique du service.",
+  "events.dutyConfirmationHistory": "Commentaire de confirmation",
   "events.undoDutyResponse": "Annuler la réponse",
   "events.undoDutyResponsePending": "Annulation…",
   "events.undoDutyResponseDone": "La demande de service est de nouveau en attente.",
@@ -748,6 +760,10 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.allowDutyConfirmationComments": "Consenti commenti privati alla conferma di questo ruolo",
+  "events.dutyConfirmationComment": "Commento alla conferma (facoltativo)",
+  "events.dutyConfirmationVisibility": "I responsabili autorizzati possono leggere questo commento nella cronologia dell’incarico.",
+  "events.dutyConfirmationHistory": "Commento alla conferma",
   "events.undoDutyResponse": "Annulla la risposta",
   "events.undoDutyResponsePending": "Annullamento…",
   "events.undoDutyResponseDone": "La richiesta di servizio è di nuovo in attesa.",

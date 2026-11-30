@@ -108,7 +108,7 @@ const runtimeLogStream = {
 };
 const app = Fastify({
   logger: {
-    redact: ["req.headers.cookie", "req.headers.authorization", "req.body.password", "req.body.setupCode", "req.body.loginToken", "req.body.apiKey", "req.body.receiptToken", "req.body.declineReason"],
+    redact: ["req.headers.cookie", "req.headers.authorization", "req.body.password", "req.body.setupCode", "req.body.loginToken", "req.body.apiKey", "req.body.receiptToken", "req.body.declineReason", "req.body.confirmationComment"],
     stream: runtimeLogStream,
   },
   bodyLimit: 3 * 1024 * 1024,
@@ -786,7 +786,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     ...(!row.source_system ? { canManageAttachments: true } : {}),
     assetIds: row.asset_ids ?? [],
     positions: (row.positions ?? []).map(({
-      churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, canClaim: _claim, responseUndo: _undo, ...position
+      churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, canClaim: _claim, responseUndo: _undo, canCommentOnConfirmation: _confirmationComment, ...position
     }: StoredServicePosition & { churchToolsStaffingRef?: string; sourceAssignmentId?: string }) => ({
       ...position, ...(position.guestAssigneeName ? { assigneeName: position.guestAssigneeName } : {}),
     })),
@@ -3249,10 +3249,12 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const responseRows = result.rows.length ? await pool.query<{ event_id: string; position_index: number; contact_id: string; status: "pending" | "accepted" | "declined" }>(
     "SELECT event_id,position_index,contact_id,status FROM event_position_responses WHERE event_id=ANY($1::uuid[])", [result.rows.map((row) => row.id)],
   ) : { rows: [] };
-  const linkedContact = await pool.query<{ contact_id: string | null; active_contact: boolean; restricted_roles: string[] }>(`
+  const linkedContact = await pool.query<{ contact_id: string | null; active_contact: boolean; restricted_roles: string[]; comment_roles: string[] }>(`
     SELECT membership.contact_id,person.id IS NOT NULL AS active_contact,
       ARRAY(SELECT role.id FROM service_staffing_roles role
-        WHERE role.department_id=membership.department_id AND NOT role.self_decline_allowed) AS restricted_roles
+        WHERE role.department_id=membership.department_id AND NOT role.self_decline_allowed) AS restricted_roles,
+      ARRAY(SELECT role.id FROM service_staffing_roles role WHERE role.department_id=membership.department_id
+        AND role.archived_at IS NULL AND role.allow_comment_on_confirmation) AS comment_roles
     FROM department_memberships membership
     LEFT JOIN contacts person ON person.id=membership.contact_id AND person.department_id=membership.department_id AND person.archived_at IS NULL
     WHERE membership.user_id=$1 AND membership.department_id=$2`, [request.authenticatedUser?.id, selectedDepartmentId]);
@@ -3263,6 +3265,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const responseUndo = currentContactId && linkedContact.rows[0]?.active_contact && !request.headers.authorization && !request.authenticatedUser?.isServiceUser
     ? await readDutyResponseUndo(pool, selectedDepartmentId, currentContactId) : undefined;
   const restrictedRoles = new Set(linkedContact.rows[0]?.restricted_roles ?? []);
+  const commentRoles = new Set(linkedContact.rows[0]?.comment_roles ?? []);
   const visibleAssets = await visibleServiceResourceIds(selectedDepartmentId, [...new Set(result.rows.flatMap((row) => row.asset_ids ?? []))], request, pool);
   const assigneeIds = [...new Set(result.rows.flatMap((row) =>
     (row.positions ?? []).flatMap((position) => position.contactId ? [position.contactId] : [])))];
@@ -3313,6 +3316,8 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
           && canViewStaffingPosition(staffingCategories, { category: claimCategory })));
       const undo = assignedToCurrentUser && openLocalEvent ? responseUndo?.get(row.id + ":" + index) : undefined;
       return { ...role, canSwap, ...(undo ? { responseUndo: undo } : {}), ...(canClaim ? { canClaim: true } : {}), ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
+        ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && commentRoles.has(position.staffingRoleId.toLowerCase())
+          && !request.authenticatedUser?.isServiceUser && !request.headers.authorization ? { canCommentOnConfirmation: true } : {}),
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),
         ...(canEditAssignment ? { canEditAssignment: true } : {}),
         ...(roleDetails?.only_assign_from_groups ? { onlyAssignFromGroups: true } : {}),
@@ -3771,11 +3776,11 @@ app.delete<{ Params: { id: string } }>("/api/events/:id/series", {
   return { deleted: result.rowCount ?? 0 };
 });
 
-app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pending" | "accepted" | "declined"; expectedPositionName?: string; declineReason?: unknown } }>("/api/events/:id/positions/:positionIndex/response", {
+app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pending" | "accepted" | "declined"; expectedPositionName?: string; declineReason?: unknown; confirmationComment?: unknown } }>("/api/events/:id/positions/:positionIndex/response", {
   schema: {
     params: { type: "object", required: ["id", "positionIndex"], properties: { id: { type: "string", format: "uuid" }, positionIndex: { type: "string", pattern: "^(0|[1-9]\\d*)$" } } },
     body: { type: "object", additionalProperties: false, required: ["status"], properties: { status: { type: "string", enum: ["pending", "accepted", "declined"] },
-      expectedPositionName: { type: "string", minLength: 1, maxLength: 2000 }, declineReason: {} } },
+      expectedPositionName: { type: "string", minLength: 1, maxLength: 2000 }, declineReason: {}, confirmationComment: {} } },
   },
 }, async (request, reply): Promise<{ status: string } | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
@@ -3784,11 +3789,20 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
   if (hasReason && (request.body.status !== "declined" || declineReason === undefined)) {
     return reply.code(400).send({ error: "A decline reason can only accompany a declined response and can contain up to 500 characters." });
   }
-  if (declineReason && (request.authenticatedUser?.isServiceUser || request.headers.authorization)) {
-    return reply.code(403).send({ error: "A personal sign-in is required to submit a decline reason." });
+  const hasComment = request.body.confirmationComment !== undefined;
+  const confirmationComment = hasComment ? normalizeDutyDeclineReason(request.body.confirmationComment) : null;
+  if (hasComment && (request.body.status !== "accepted" || confirmationComment === undefined)) {
+    return reply.code(400).send({ error: "A confirmation comment can only accompany an acceptance and can contain up to 500 characters." });
   }
-  const csrfError = request.body.status === "declined" ? moduleMutationError(request) : null;
-  if (declineReason && csrfError) return reply.code(403).send({ error: csrfError });
+  if (confirmationComment && !request.body.expectedPositionName?.trim()) {
+    return reply.code(400).send({ error: "Refresh the duty and identify the position before adding a confirmation comment." });
+  }
+  const privateText = Boolean(declineReason || confirmationComment);
+  if (privateText && (request.authenticatedUser?.isServiceUser || request.headers.authorization)) {
+    return reply.code(403).send({ error: confirmationComment ? "A personal sign-in is required to submit a confirmation comment." : "A personal sign-in is required to submit a decline reason." });
+  }
+  const csrfError = request.body.status === "declined" || confirmationComment ? moduleMutationError(request) : null;
+  if (privateText && csrfError) return reply.code(403).send({ error: csrfError });
   const selectedDepartmentId = await activeDepartmentId(request, reply);
   if (!selectedDepartmentId) return reply;
   const linkedContact = await pool.query<{ contact_id: string | null }>("SELECT contact_id FROM department_memberships WHERE user_id=$1 AND department_id=$2", [request.authenticatedUser?.id, selectedDepartmentId]);
@@ -3798,14 +3812,14 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    if (declineReason && !(await client.query(`
+    if (privateText && !(await client.query(`
       SELECT 1 FROM department_memberships membership
       JOIN contacts person ON person.id=membership.contact_id AND person.department_id=membership.department_id AND person.archived_at IS NULL
       JOIN app_users account ON account.id=membership.user_id AND account.is_enabled AND NOT account.is_service_user
       WHERE membership.user_id=$1 AND membership.department_id=$2 AND membership.contact_id=$3
       FOR SHARE OF membership,person,account`, [request.authenticatedUser?.id, selectedDepartmentId, contactId])).rowCount) {
       await client.query("ROLLBACK");
-      return reply.code(403).send({ error: "An active person record linked to your account is required to submit a decline reason." });
+      return reply.code(403).send({ error: confirmationComment ? "An active person record linked to your account is required to submit a confirmation comment." : "An active person record linked to your account is required to submit a decline reason." });
     }
     const eventResult = await client.query<{ positions: ServiceEvent["positions"]; source_system: string | null; cancelled_at: Date | null }>("SELECT positions,source_system,cancelled_at FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, selectedDepartmentId]);
     if (!eventResult.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This gathering could not be found." }); }
@@ -3813,13 +3827,23 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
     if (eventResult.rows[0].source_system === "churchtools" || eventResult.rows[0].source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
     const position = eventResult.rows[0].positions?.[positionIndex];
     if (!position || position.contactId !== contactId) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "You are not assigned to this service position." }); }
-    if (declineReason && isSourceManagedServicePosition(position)) {
+    if (privateText && isSourceManagedServicePosition(position)) {
       await client.query("ROLLBACK");
-      return reply.code(403).send({ error: "Decline reasons are only supported for locally managed service assignments." });
+      return reply.code(403).send({ error: confirmationComment ? "Confirmation comments are only supported for locally managed service assignments." : "Decline reasons are only supported for locally managed service assignments." });
     }
     if (request.body.expectedPositionName !== undefined && request.body.expectedPositionName !== position.name) {
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "This role changed. Refresh the event and try again." });
+    }
+    if (confirmationComment) {
+      const enabled = position.staffingRoleId && (await client.query(
+        "SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND id=$2 AND archived_at IS NULL AND allow_comment_on_confirmation FOR SHARE",
+        [selectedDepartmentId, position.staffingRoleId],
+      )).rowCount;
+      if (!enabled) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ error: "Confirmation comments are disabled for this role." });
+      }
     }
     if (request.body.status !== "accepted" && position.staffingRoleId) {
       const rule = await client.query<{ self_decline_allowed: boolean }>(
@@ -3834,6 +3858,10 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
     const { rows: [previousResponse] } = await client.query<{ status: string }>(
       "SELECT status FROM event_position_responses WHERE event_id=$1 AND position_index=$2", [request.params.id, positionIndex],
     );
+    if (confirmationComment && previousResponse?.status === "accepted") {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "This duty is already confirmed. Refresh the event before continuing." });
+    }
     const result = await client.query<{ status: string }>(
       `INSERT INTO event_position_responses (event_id,position_index,contact_id,status,responded_at)
        VALUES ($1,$2,$3,$4,CASE WHEN $4='pending' THEN NULL ELSE now() END)
@@ -3847,7 +3875,7 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This position assignment has changed. Refresh the schedule and try again." }); }
     if (previousResponse?.status !== request.body.status) {
       const [transition] = await appendDutyRequestHistory(client, selectedDepartmentId, request.params.id,
-        [{ contactId, positionIndex, positionName: position.name, status: request.body.status, declineReason }], "volunteer");
+        [{ contactId, positionIndex, positionName: position.name, status: request.body.status, declineReason, confirmationComment }], "volunteer");
       if (transition && request.body.status === "declined" && !csrfError && !isSourceManagedServicePosition(position)
         && !request.authenticatedUser?.isServiceUser && !request.headers.authorization && isServerModuleEnabled("notifications")) {
         await queuePeerDutyDecline(client, selectedDepartmentId, transition.id);

@@ -49,6 +49,7 @@ export interface ServicePosition {
   canSwap?: boolean;
   canClaim?: boolean;
   responseUndo?: { id: string; expiresAt: string };
+  canCommentOnConfirmation?: boolean;
   category?: string;
   contactId?: string;
   staffingRoleId?: string;

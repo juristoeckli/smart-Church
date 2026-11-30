@@ -10,6 +10,10 @@ An assigned volunteer can request a swap with someone on the same upcoming event
 
 To disable exchanges for all assignments linked to a role, turn off **Allow volunteer swaps for this role** in **Staffing roles**. An event slot can also disable exchanges independently. Both settings are checked when creating or accepting a request. A volunteer can still decline or cancel a pending swap after the role is disabled. Imported assignments remain read-only.
 
+## Comment when accepting a duty
+
+Managers can enable confirmation comments in **Staffing roles**. Volunteers can add an optional note when accepting that role from Home or Services & Events. Authorized event managers can read the note in staffing request history.
+
 ## Undo a duty response
 
 Use **Undo response** next to a recent acceptance or decline on Home or in Services & Events. You have ten minutes to return the request to pending while the original assignment and response are still current.

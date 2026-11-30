@@ -14,7 +14,7 @@ import { scheduleServicePlan, type BookableResource, type Contact, type CreateSe
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate, translateFor, type TranslationKey } from "./i18n";
 import { ServicePositionResponse, UndoDutyResponseButton, preservePositionResponses } from "./ServicePositionResponse";
-import { DutyDeclineForm } from "./DutyDeclineForm";
+import { DutyAcceptanceForm, DutyDeclineForm } from "./DutyDeclineForm";
 import { ModuleTranslationHost, translateModuleText, type DirectorySearchNavigation } from "./module-registry";
 import { translationsForModule } from "./modules/translations";
 import { mergeModuleTranslationOverrides } from "./modules/ui-translation-overrides";
@@ -768,7 +768,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
 function MyDutyRequests({ event, onRespond }: { event: ServiceEvent; onRespond: RespondToDuty }) {
   const sectionRef = useRef<HTMLElement>(null);
   const [busyPosition, setBusyPosition] = useState<number | null>(null);
-  const [declining, setDeclining] = useState<{ index: number; name: string; contactId?: string }>();
+  const [draft, setDraft] = useState<{ index: number; name: string; contactId?: string; status: "accepted" | "declined" }>();
   useEffect(() => { sectionRef.current?.focus(); }, [event.id]);
   const requests = event.cancelledAt || event.importedFrom
     ? []
@@ -782,19 +782,23 @@ function MyDutyRequests({ event, onRespond }: { event: ServiceEvent; onRespond: 
   return <section ref={sectionRef} tabIndex={-1} className="event-details-section event-my-duty-requests" aria-labelledby="event-my-duty-requests-title">
     <h3 id="event-my-duty-requests-title">My duty requests</h3>
     {requests.length ? <ul>{requests.map(({ position, positionIndex }) => {
-      const showDecline = position.canDecline !== false && declining?.index === positionIndex
-        && declining.name === position.name && declining.contactId === position.contactId;
+      const commentMode = draft?.index === positionIndex && draft.name === position.name
+        && draft.contactId === position.contactId ? draft.status : undefined;
       return <li key={positionIndex}>
         <strong>{position.name}</strong>
         <div className="form-actions">
-          <button className="button button-primary" type="button" disabled={busyPosition !== null || showDecline}
-            onClick={() => void respond(positionIndex, "accepted", position.name)}>{busyPosition === positionIndex ? "Saving…" : "Accept"}</button>
+          <button className="button button-primary" type="button" disabled={busyPosition !== null || Boolean(commentMode)}
+            onClick={() => position.canCommentOnConfirmation
+              ? setDraft({ index: positionIndex, name: position.name, contactId: position.contactId, status: "accepted" })
+              : void respond(positionIndex, "accepted", position.name)}>{busyPosition === positionIndex ? "Saving…" : "Accept"}</button>
           {position.canDecline === false ? <small>{translate("events.contactManagerToDecline")}</small>
-            : !showDecline && <button className="button button-secondary" type="button" disabled={busyPosition !== null}
-              onClick={() => setDeclining({ index: positionIndex, name: position.name, contactId: position.contactId })}>Decline</button>}
+            : !commentMode && <button className="button button-secondary" type="button" disabled={busyPosition !== null}
+              onClick={() => setDraft({ index: positionIndex, name: position.name, contactId: position.contactId, status: "declined" })}>Decline</button>}
         </div>
-        {showDecline && <DutyDeclineForm disabled={busyPosition !== null} onCancel={() => setDeclining(undefined)}
+        {commentMode === "declined" && <DutyDeclineForm disabled={busyPosition !== null} onCancel={() => setDraft(undefined)}
           onConfirm={reason => respond(positionIndex, "declined", position.name, reason)} />}
+        {commentMode === "accepted" && <DutyAcceptanceForm disabled={busyPosition !== null} onCancel={() => setDraft(undefined)}
+          onConfirm={comment => respond(positionIndex, "accepted", position.name, comment)} />}
       </li>;
     })}</ul> : <p>You have no pending duty requests for this event.</p>}
   </section>;
@@ -1503,7 +1507,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   }
 
   async function respondToPosition(event: ServiceEvent, positionIndex: number, status: "pending" | "accepted" | "declined",
-    expectedPositionName?: string, declineReason?: string) {
+    expectedPositionName?: string, note?: string) {
     const capturedPosition = event.positions?.[positionIndex];
     const capturedName = expectedPositionName ?? capturedPosition?.name;
     const capturedContactId = capturedPosition?.contactId;
@@ -1511,7 +1515,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       const response = await fetch(`/api/events/${event.id}/positions/${positionIndex}/response`, {
         method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
         body: JSON.stringify({ status, ...(capturedName ? { expectedPositionName: capturedName } : {}),
-          ...(declineReason ? { declineReason } : {}) }),
+          ...(note ? { [status === "accepted" ? "confirmationComment" : "declineReason"]: note } : {}) }),
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) {

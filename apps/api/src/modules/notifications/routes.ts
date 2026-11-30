@@ -908,7 +908,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
       if (!departmentId) return reply;
       const user = request.authenticatedUser!;
       const [result, recentResponses] = await Promise.all([
-        getHomeDutyRequests(pool!, departmentId, user.id),
+        getHomeDutyRequests(pool!, departmentId, user.id, !user.isServiceUser && !request.headers.authorization),
         user.isServiceUser || request.headers.authorization ? [] : readHomeDutyResponseUndo(pool!, departmentId, user.id),
       ]);
       return reply.header("Cache-Control", "private, no-store").send({ ...result, recentResponses });

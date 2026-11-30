@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { DutyDeclineForm } from "./DutyDeclineForm";
+import { DutyAcceptanceForm, DutyDeclineForm } from "./DutyDeclineForm";
 import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { translate } from "./i18n";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
@@ -11,28 +11,30 @@ export function ServicePositionResponse({ position, onChange }: {
   onChange: (status: ResponseStatus, reason?: string) => Promise<boolean>;
 }) {
   const helpId = useId();
-  const [declining, setDeclining] = useState(false);
+  const [commenting, setCommenting] = useState<"accepted" | "declined">();
   const restricted = position.canDecline === false;
   const control = <select aria-label={translate("events.positionResponse").replace("{position}", position.name)}
       aria-describedby={restricted ? helpId : undefined}
-      disabled={declining}
+      disabled={Boolean(commenting)}
       value={position.responseStatus ?? "pending"}
       onChange={event => {
         const status = event.currentTarget.value as ResponseStatus;
-        if (status === "declined") setDeclining(true);
-        else { setDeclining(false); void onChange(status); }
+        if (status === "declined" || (status === "accepted" && position.canCommentOnConfirmation)) setCommenting(status);
+        else void onChange(status);
       }}>
       <option value="pending" disabled={restricted}>{translate("events.chooseResponse")}</option>
       <option value="accepted">{translate("events.accept")}</option>
       {(!restricted || position.responseStatus === "declined") && <option value="declined" disabled={restricted}>{translate("events.decline")}</option>}
     </select>;
-  return restricted ? <div className="event-position-response">
+  if (!restricted && !commenting) return control;
+  return <div className="event-position-response">
     {control}
-    <small id={helpId}>{translate("events.contactManagerToDecline")}</small>
-  </div> : declining ? <div className="event-position-response">
-    {control}
-    <DutyDeclineForm onCancel={() => setDeclining(false)} onConfirm={reason => onChange("declined", reason)} />
-  </div> : control;
+    {restricted && <small id={helpId}>{translate("events.contactManagerToDecline")}</small>}
+    {commenting === "declined" && <DutyDeclineForm onCancel={() => setCommenting(undefined)}
+      onConfirm={reason => onChange("declined", reason)} />}
+    {commenting === "accepted" && <DutyAcceptanceForm onCancel={() => setCommenting(undefined)}
+      onConfirm={comment => onChange("accepted", comment)} />}
+  </div>;
 }
 
 export function UndoDutyResponseButton({ undo, onUndo }: {

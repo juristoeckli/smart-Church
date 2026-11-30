@@ -12,6 +12,7 @@ type HistoryRow = {
   origin: "existing" | "roster" | "volunteer" | "swap" | "import";
   recordedAt: string;
   declineReason?: string;
+  confirmationComment?: string;
 };
 type HistoryPage = { history: HistoryRow[]; nextCursor?: string; declinedThisEvent: boolean };
 const historyStatuses = {
@@ -84,6 +85,7 @@ export function EventDutyRequestHistory({ departmentId, eventId, contactId, revi
         <time dateTime={row.recordedAt}>{formatUserDate(row.recordedAt, true)}</time>
         {row.origin === "existing" && <small>{t("Existing roster record")}</small>}
         {row.origin === "import" && <small>{t("Imported response")}</small>}
+        {row.confirmationComment && <p className="duty-decline-history"><strong>{translate("events.dutyConfirmationHistory")}</strong> {row.confirmationComment}</p>}
         {row.declineReason && <p className="duty-decline-history"><strong>{translate("events.dutyDeclineHistory")}</strong> {row.declineReason}</p>}
       </li>)}</ul>}
       {page?.nextCursor && <button type="button" className="button button-secondary" disabled={loadingOlder} onClick={() => void loadOlder()}>

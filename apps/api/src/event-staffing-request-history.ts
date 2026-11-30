@@ -10,6 +10,7 @@ export type DutyRequestHistoryEntry = {
   positionName: string;
   status: HistoryStatus;
   declineReason?: string | null;
+  confirmationComment?: string | null;
 };
 
 type Dependencies = {
@@ -30,6 +31,7 @@ type HistoryResult = {
   origin: HistoryOrigin;
   recordedAt: string;
   declineReason?: string;
+  confirmationComment?: string;
 };
 type HistoryPage = { validCursor: boolean; declinedThisEvent: boolean; history: HistoryResult[] };
 const pageSize = 30;
@@ -50,19 +52,20 @@ export async function appendDutyRequestHistory(db: Pick<PoolClient, "query">, de
   if (!entries.length) return [];
   const { rows } = await db.query<{ id: string }>(`
     INSERT INTO event_staffing_request_history
-      (id,department_id,event_id,contact_id,contact_name,position_index,position_name,status,origin,decline_reason)
+      (id,department_id,event_id,contact_id,contact_name,position_index,position_name,status,origin,decline_reason,confirmation_comment)
     SELECT gen_random_uuid(),$1,$2,person.id,
       left(COALESCE(NULLIF(trim(concat_ws(' ',person.first_name,person.last_name)),''),'Volunteer'),240),
       change."positionIndex",left(trim(change."positionName"),2000),change.status,$4,
-      CASE WHEN change.status='declined' AND $4='volunteer' THEN change."declineReason" END
-    FROM jsonb_to_recordset($3::jsonb) change("contactId" uuid,"positionIndex" integer,"positionName" text,status text,"declineReason" text)
+      CASE WHEN change.status='declined' AND $4='volunteer' THEN change."declineReason" END,
+      CASE WHEN change.status='accepted' AND $4='volunteer' THEN change."confirmationComment" END
+    FROM jsonb_to_recordset($3::jsonb) change("contactId" uuid,"positionIndex" integer,"positionName" text,status text,"declineReason" text,"confirmationComment" text)
     JOIN contacts person ON person.id=change."contactId" AND person.department_id=$1 RETURNING id`,
   [departmentId, eventId, JSON.stringify(entries), origin]);
   return rows;
 }
 
 export function validDutyRequestHistorySnapshot(rows: unknown, departmentId: string,
-  events: ReadonlyArray<Record<string, unknown>>, contacts: ReadonlyArray<Record<string, unknown>>, hasDeclineReasons = false) {
+  events: ReadonlyArray<Record<string, unknown>>, contacts: ReadonlyArray<Record<string, unknown>>, hasDeclineReasons = false, hasConfirmationComments = false) {
   if (!Array.isArray(rows)) return false;
   const eventIds = new Set(events.filter(row => row?.department_id === departmentId).map(row => row.id));
   const contactIds = new Set(contacts.filter(row => row?.department_id === departmentId).map(row => row.id));
@@ -70,7 +73,7 @@ export function validDutyRequestHistorySnapshot(rows: unknown, departmentId: str
   const validText = (value: unknown, maximum: number) => typeof value === "string" && Boolean(value.trim())
     && !value.includes("\0") && Array.from(value).length <= maximum;
   for (const row of rows) {
-    if (!row || Object.keys(row).length !== (hasDeclineReasons ? 11 : 10) || row.department_id !== departmentId
+    if (!row || Object.keys(row).length !== 10 + Number(hasDeclineReasons) + Number(hasConfirmationComments) || row.department_id !== departmentId
       || typeof row.id !== "string" || !uuidPattern.test(row.id) || historyIds.has(row.id)
       || typeof row.event_id !== "string" || !uuidPattern.test(row.event_id) || !eventIds.has(row.event_id)
       || (row.contact_id !== null && (typeof row.contact_id !== "string" || !uuidPattern.test(row.contact_id) || !contactIds.has(row.contact_id)))
@@ -80,6 +83,9 @@ export function validDutyRequestHistorySnapshot(rows: unknown, departmentId: str
       || (!hasDeclineReasons ? Object.hasOwn(row,"decline_reason") :
         row.decline_reason !== null && (typeof row.decline_reason !== "string" || row.status !== "declined"
           || row.origin !== "volunteer" || normalizeDutyDeclineReason(row.decline_reason) !== row.decline_reason))
+      || (!hasConfirmationComments ? Object.hasOwn(row,"confirmation_comment") :
+        row.confirmation_comment !== null && (typeof row.confirmation_comment !== "string" || row.status !== "accepted"
+          || row.origin !== "volunteer" || normalizeDutyDeclineReason(row.confirmation_comment) !== row.confirmation_comment))
       || (typeof row.recorded_at !== "string" && !(row.recorded_at instanceof Date))
       || !Number.isFinite(new Date(row.recorded_at).getTime())) return false;
     historyIds.add(row.id);
@@ -110,7 +116,8 @@ export function registerDutyRequestHistoryRoutes(app: FastifyInstance, deps: Dep
         SELECT history.id,event.id AS "eventId",event.title AS "eventTitle",event.event_date::text AS "eventDate",
           history.contact_id AS "contactId",history.contact_name AS "contactName",history.position_index AS "positionIndex",
           history.position_name AS "positionName",history.status,history.origin,history.recorded_at AS "recordedAt",
-          CASE WHEN $6::boolean THEN history.decline_reason END AS "declineReason"
+          CASE WHEN $6::boolean THEN history.decline_reason END AS "declineReason",
+          CASE WHEN $6::boolean THEN history.confirmation_comment END AS "confirmationComment"
         FROM event_staffing_request_history history
         JOIN service_events event ON event.id=history.event_id AND event.department_id=history.department_id
         WHERE history.department_id=$1 AND (CASE WHEN $3::uuid IS NULL THEN history.event_id=$2 ELSE history.contact_id=$3 END)
@@ -120,7 +127,9 @@ export function registerDutyRequestHistoryRoutes(app: FastifyInstance, deps: Dep
       SELECT ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM cursor_entry)) AS "validCursor",
         EXISTS (SELECT 1 FROM event_staffing_request_history
           WHERE department_id=$1 AND event_id=$2 AND contact_id=$3 AND status='declined') AS "declinedThisEvent",
-        COALESCE((SELECT jsonb_agg(CASE WHEN "declineReason" IS NULL THEN to_jsonb(page)-'declineReason' ELSE to_jsonb(page) END
+        COALESCE((SELECT jsonb_agg(to_jsonb(page)
+          - CASE WHEN "declineReason" IS NULL THEN 'declineReason' ELSE '' END
+          - CASE WHEN "confirmationComment" IS NULL THEN 'confirmationComment' ELSE '' END
           ORDER BY "recordedAt" DESC,id DESC) FROM page),'[]'::jsonb) AS history FROM scope`,
       [departmentId, request.params.id, contactId ?? null, before ?? null, pageSize + 1, mayReadReasons],
     );

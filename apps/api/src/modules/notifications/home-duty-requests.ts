@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { dutySwapPositionPolicySql } from "../../duty-swap-policy.js";
 
-type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline: boolean };
+type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline: boolean; canCommentOnConfirmation?: boolean };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle: string; sourceDate: string; fromPositionName: string; toPositionName: string; canAccept: boolean };
 
 const myUpcomingEvents = `SELECT event.*, person.id AS my_contact_id
@@ -11,12 +11,18 @@ const myUpcomingEvents = `SELECT event.*, person.id AS my_contact_id
  WHERE member.department_id=$1 AND member.user_id=$2 AND event.cancelled_at IS NULL
    AND event.source_system IS NULL AND event.event_date >= (now() AT TIME ZONE 'UTC')::date`;
 
-export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentId: string, userId: string) {
+export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentId: string, userId: string, allowPrivateComments = false) {
   const [assignments, swaps] = await Promise.all([
     pool.query<Assignment>(
       `SELECT event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,
               (position.number - 1)::integer AS "positionIndex", position.item->>'name' AS "positionName",
-              COALESCE(role.self_decline_allowed,true) AS "canDecline"
+              COALESCE(role.self_decline_allowed,true) AS "canDecline",
+              ($3::boolean AND role.archived_at IS NULL AND COALESCE(role.allow_comment_on_confirmation,false)
+                AND COALESCE(position.item->>'churchToolsManaged','false')='false'
+                AND COALESCE(position.item->>'churchToolsAgendaGroup','')=''
+                AND COALESCE(position.item->>'sourceAssigneeName','')=''
+                AND COALESCE(position.item->>'sourcePastorName','')=''
+                AND COALESCE(position.item->>'sourceResponseStatus','')='') AS "canCommentOnConfirmation"
          FROM (${myUpcomingEvents}) event
          CROSS JOIN LATERAL jsonb_array_elements(
            CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END
@@ -26,7 +32,7 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
         WHERE position.item->>'contactId'=event.my_contact_id::text
           AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')='pending'
         ORDER BY event.event_date,event.start_time,event.id,position.number LIMIT 21`,
-      [departmentId, userId],
+      [departmentId, userId, allowPrivateComments],
     ),
     pool.query<Swap>(
       `SELECT swap.id, event.id AS "eventId", event.title, to_char(event.event_date,'YYYY-MM-DD') AS date, to_char(event.start_time,'HH24:MI') AS time,

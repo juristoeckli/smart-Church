@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
-import { DutyDeclineForm } from "./DutyDeclineForm";
+import { DutyAcceptanceForm, DutyDeclineForm } from "./DutyDeclineForm";
 import { UndoDutyResponseButton } from "./ServicePositionResponse";
 import { formatUserDate } from "./date-format";
 import { translate, translateFor } from "./i18n";
 import { serviceDutyLinkUrl } from "./service-plan-link";
 
-type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline?: boolean };
+type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline?: boolean; canCommentOnConfirmation?: boolean };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle?: string; sourceDate?: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
 type RecentResponse = Omit<Assignment, "canDecline"> & { undo: { id: string; expiresAt: string } };
 type DutyRequests = { assignments: Assignment[]; swaps: Swap[]; recentResponses?: RecentResponse[]; hasMore: boolean };
@@ -21,7 +21,7 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
   const [requests, setRequests] = useState<DutyRequests>();
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [declining, setDeclining] = useState<Assignment>();
+  const [draft, setDraft] = useState<{ item: Assignment; decision: "accepted" | "declined" }>();
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
 
   useEffect(() => {
@@ -38,7 +38,7 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
     return () => controller.abort();
   }, [departmentId, refresh]);
 
-  async function respond(request: Assignment | Swap, decision: "accepted" | "declined", declineReason?: string) {
+  async function respond(request: Assignment | Swap, decision: "accepted" | "declined", note?: string) {
     const swap = "id" in request;
     const url = swap ? `/api/event-position-swaps/${encodeURIComponent(request.id)}`
       : `/api/events/${encodeURIComponent(request.eventId)}/positions/${request.positionIndex}/response`;
@@ -49,7 +49,7 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
         method: "PUT",
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
         body: JSON.stringify(swap ? { decision } : { status: decision, expectedPositionName: request.positionName,
-          ...(declineReason ? { declineReason } : {}) }),
+          ...(note ? { [decision === "accepted" ? "confirmationComment" : "declineReason"]: note } : {}) }),
       });
       if (!response.ok) {
         const problem = await response.json().catch(() => null) as { error?: string } | null;
@@ -118,8 +118,8 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
     {items.length > 0 && <ul className="community-upcoming-list home-duty-list" aria-busy={busy}>
       {items.map((item) => {
         const swap = "id" in item;
-        const showDecline = !swap && item.canDecline !== false && declining?.eventId === item.eventId
-          && declining.positionIndex === item.positionIndex && declining.positionName === item.positionName;
+        const commentMode = !swap && draft?.item.eventId === item.eventId && draft.item.positionIndex === item.positionIndex
+          && draft.item.positionName === item.positionName ? draft.decision : undefined;
         return <li className="community-upcoming-item home-duty-item" key={swap ? `swap:${item.id}` : `assignment:${item.eventId}:${item.positionIndex}`}>
           <span className="community-upcoming-date">{formatUserDate(item.date)} · {item.time}</span>
           <div>
@@ -131,15 +131,20 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
               .replace("{from}", item.fromPositionName).replace("{to}", item.toPositionName) : item.positionName}</small>
           </div>
           <div className="home-duty-actions">
-            <button className="button button-primary" type="button" disabled={busy || showDecline || (swap && item.canAccept === false)}
+            <button className="button button-primary" type="button" disabled={busy || Boolean(commentMode) || (swap && item.canAccept === false)}
               title={swap && item.canAccept === false ? translate("events.swapDisabledForRole") : undefined}
-              onClick={() => void respond(item, "accepted")}>{translate(swap ? "overview.acceptSwap" : "overview.acceptDuty")}</button>
-            {!swap && item.canDecline === false ? <small>{translate("events.contactManagerToDecline")}</small>
-              : showDecline ? <DutyDeclineForm disabled={busy} onCancel={() => setDeclining(undefined)}
+              onClick={() => {
+                if (!swap && item.canCommentOnConfirmation) setDraft({ item, decision: "accepted" });
+                else void respond(item, "accepted");
+              }}>{translate(swap ? "overview.acceptSwap" : "overview.acceptDuty")}</button>
+            {commentMode === "accepted" ? <DutyAcceptanceForm disabled={busy} onCancel={() => setDraft(undefined)}
+              onConfirm={comment => respond(item, "accepted", comment)} />
+              : commentMode === "declined" ? <DutyDeclineForm disabled={busy} onCancel={() => setDraft(undefined)}
                 onConfirm={reason => respond(item, "declined", reason)} />
+              : !swap && item.canDecline === false ? <small>{translate("events.contactManagerToDecline")}</small>
               : <button className="button button-secondary" type="button" disabled={busy} onClick={() => {
                 if (swap) void respond(item, "declined");
-                else setDeclining(item);
+                else setDraft({ item, decision: "declined" });
               }}>{translate(swap ? "overview.declineSwap" : "overview.declineDuty")}</button>}
           </div>
         </li>;
