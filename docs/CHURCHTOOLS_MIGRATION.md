@@ -24,6 +24,12 @@ Select **Archive visible custom membership fields for site administrators** to p
 
 Song migration loads arrangements through the permission-scoped `GET /songs?include[]=arrangements` catalog. Chart and audio URLs already on local arrangements are preserved. Source files, links, CCLI records, tags, categories, songbook references, and arrangement-specific performance settings beyond musical key are outside this import. Run the import with a token scoped to the categories intended for the Smart-Church location's worship catalog.
 
+### Review saved arrangement files
+
+After importing a song and arrangement, open **Settings → Sync** and find the arrangement media review. Enter the ChurchTools song and arrangement IDs. A site administrator with File Storage management and permission to edit the destination song category can review the source list and select individual uploaded files. Supported types are PDF, MP3, TXT, SongBeamer SNG, and ChordPro. You can copy up to five files in one review, with limits of 10 MiB per file, 20 MiB per review, and 64 MiB of active copies per location.
+
+In Worship Planning, open the saved arrangement and expand **Imported ChurchTools files** to download copies. The destination song category controls who can see the files. Saved copies remain available if the ChurchTools connection is turned off. Removing a local copy leaves the original in ChurchTools. Generation of new SongSelect files in ChurchTools is separate from copying files already saved there.
+
 Detailed agendas use `GET /events/{eventId}/agenda`. Each service plan preserves visible headers, text, and songs in source order, event-specific local start times, and notes. Positive content durations are rounded up from seconds to the nearest minute. Headers are imported without duration to avoid counting the content twice. A resolved responsibility links to a native position only when it identifies one unambiguous role in the service. Song and arrangement links use stable source IDs scoped to the installation. Include the worship catalog in the same migration to create those links for songs not yet present. A source item without a matching local song keeps its title and timing.
 
 Detailed agenda previews are limited to 500 events per date range and 100 visible supported items per event. A missing, forbidden, or unsupported agenda leaves an existing service plan and its positions in place. Source lock state, shared agenda relationships, reusable source templates, and permission-scoped service-group notes are outside the native plan mapping.

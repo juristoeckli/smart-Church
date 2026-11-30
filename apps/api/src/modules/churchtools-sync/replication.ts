@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { arrangementAttachmentTable, validateArrangementAttachmentSnapshot } from "./arrangement-attachment-data.js";
 
 type Column = { table_name: string; column_name: string; data_type: string; ordinal_position: number };
 type Table = { name: string; columns: Column[]; binaryColumns: string[] };
@@ -182,6 +183,8 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
         const local = localByName.get(incoming.name);
         if (!local || JSON.stringify(incoming.columns) !== JSON.stringify(local.columns.map((column) => column.column_name)) || JSON.stringify(incoming.binaryColumns) !== JSON.stringify(local.binaryColumns)) throw new Error(`The integration schema differs for ${incoming.name}.`);
       }
+      const arrangementFiles = snapshot.tables.find(table => table.name === arrangementAttachmentTable);
+      if (arrangementFiles) validateArrangementAttachmentSnapshot(arrangementFiles.rows);
       const order = await orderedTables(client, localTables);
       for (const name of [...order].reverse()) await client.query(`DELETE FROM ${q(name)} WHERE department_id=$1`, [departmentId]);
       let records = 0;

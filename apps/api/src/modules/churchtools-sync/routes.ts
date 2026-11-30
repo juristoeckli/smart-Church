@@ -40,6 +40,8 @@ import { validVolunteerAbsenceRange } from "../../event-volunteer-absences.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 import { registerChurchToolsEventAttachments } from "./event-attachments.js";
 import { registerChurchToolsSongSelectRoutes } from "./songselect.js";
+import { registerChurchToolsArrangementFiles } from "./arrangement-attachment-copies.js";
+import { isServerModuleEnabled } from "../module-sdk.js";
 import { readChurchToolsAbsencePreview } from "./absence-preview.js";
 import { AbsenceImportReviewError, applyChurchToolsAbsenceImport, reviewChurchToolsAbsenceImport, verifiedAbsenceContact } from "./absence-import.js";
 
@@ -1419,6 +1421,17 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const result = await pool!.query<Settings>("SELECT department_id,instance_url,encrypted_login_token,enabled FROM churchtools_sync_settings WHERE department_id=$1", [departmentId]);
       return result.rows[0] ?? null;
     }
+    if (integration === "churchtools") registerChurchToolsArrangementFiles(routes, deps, async departmentId => {
+      const config = await settings(departmentId);
+      if (!config?.enabled) return null;
+      let token: string | undefined;
+      const login = () => token ??= decrypt(config.encrypted_login_token);
+      return {
+        instanceUrl: config.instance_url, encryptedToken: config.encrypted_login_token,
+        request: (path, signal) => fetchChurchTools(config.instance_url, login(), path, signal),
+        download: (url, signal) => fetch(url, { headers: { Authorization: "Login " + login() }, redirect: "error", signal }),
+      };
+    }, () => isServerModuleEnabled("file-storage"));
     if (integration === "churchtools") registerChurchToolsSongSelectRoutes(routes, deps, async departmentId => {
       const config = await settings(departmentId);
       if (!config) return null;

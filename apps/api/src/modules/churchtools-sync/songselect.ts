@@ -34,11 +34,11 @@ function parseSearch(value: unknown): Search | undefined {
   return { query: query.trim(), page: page === undefined ? 1 : Number(page) };
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+export async function boundedChurchToolsJson(response: Response, limit = maxResponseBytes): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing SongSelect response.");
   try {
-    if (Number(response.headers.get("content-length")) > maxResponseBytes) throw new Error("SongSelect response is too large.");
+    if (Number(response.headers.get("content-length")) > limit) throw new Error("SongSelect response is too large.");
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let bytes = 0;
     let json = "";
@@ -46,7 +46,7 @@ async function boundedJson(response: Response): Promise<unknown> {
       const { value, done } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > maxResponseBytes) throw new Error("SongSelect response is too large.");
+      if (bytes > limit) throw new Error("SongSelect response is too large.");
       json += decoder.decode(value, { stream: true });
     }
     return JSON.parse(json + decoder.decode()) as unknown;
@@ -103,7 +103,7 @@ async function lookup(connection: Connection, search: Search) {
   });
   const response = await connection.read(path, AbortSignal.timeout(8_000));
   if (!response.ok) {
-    const key = object(await boundedJson(response).catch(() => undefined))?.messageKey;
+    const key = object(await boundedChurchToolsJson(response).catch(() => undefined))?.messageKey;
     if (response.status === 404 && key === "ccli.songnumber.not.found") return { songs: [], page: search.page, hasMore: false };
     if (response.status === 403 && key === "ccli.content.unavailable") {
       throw new SongSelectLookupError(403, "songselect_content_unavailable", "The connected SongSelect account cannot access this content. Check its license in ChurchTools.");
@@ -119,7 +119,7 @@ async function lookup(connection: Connection, search: Search) {
     }
     throw upstreamUnavailable();
   }
-  const payload = object(await boundedJson(response));
+  const payload = object(await boundedChurchToolsJson(response));
   if (exact) {
     const song = songMetadata(payload?.data);
     if (!song || song.ccliNumber !== search.songNumber) throw upstreamUnavailable();

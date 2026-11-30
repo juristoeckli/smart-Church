@@ -31,7 +31,7 @@ function attachmentUrl(value: unknown) {
   return url;
 }
 
-function sourceDownload(value: unknown, instance: URL, fileId: string) {
+export function sourceDownload(value: unknown, instance: URL, fileId: string) {
   const url = attachmentUrl(value);
   if (!url || url.origin !== instance.origin || url.hash || url.pathname.replace(/\/+$/, "") !== instance.pathname.replace(/\/+$/, "")) return null;
   const query = url.searchParams;
@@ -74,7 +74,7 @@ export function readChurchToolsEventAttachments(payload: Record<string, unknown>
   return { attachments, unavailableCount };
 }
 
-async function readDownload(response: Response, expectedSize: number | null) {
+export async function readDownload(response: Response, expectedSize: number | null) {
   const pageResponse = /^(text\/html|application\/json)\b/i.test(response.headers.get("content-type") ?? "");
   const attached = /^attachment\b/i.test(response.headers.get("content-disposition") ?? "");
   if (!response.ok || !response.body || (pageResponse && (!attached || expectedSize === null))) {
