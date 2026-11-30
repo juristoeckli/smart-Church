@@ -57,6 +57,7 @@ import { VideoWorkerSupervisor } from "./modules/video-steffisburg/worker-superv
 import { getRegisteredServerModuleCatalog, getRegisteredServerModuleIds, getRequiredModuleDependencies, getRequiredServerModuleIds, installSiteWriteFenceTriggers, isServerModuleEnabled, onServerModuleActivationChange, registerServerModules, setServerModuleEnabled } from "./modules/module-sdk.js";
 import { registerCoreReplicationAdapter } from "./core-replication.js";
 import { recordDutySwapNotice } from "./modules/notifications/duty-swap-notices.js";
+import { queuePeerDutyDecline } from "./modules/notifications/peer-duty-decline-email.js";
 import { RealtimeHub, websocketRequestProtocol } from "./realtime.js";
 import { registerAccountSetupInvitations } from "./account-setup-invitations.js";
 import { canReadPrivateContactDetails, hasLocationPermission, readLocationGrant, registerLocationAccessPreview } from "./location-grants.js";
@@ -381,13 +382,12 @@ function moduleCsrfToken(sessionToken: string) {
   return createHmac("sha256", sessionToken).update("smart-church-module-csrf").digest("base64url");
 }
 
-function validModuleMutation(request: FastifyRequest, reply: FastifyReply) {
+function moduleMutationError(request: FastifyRequest) {
   const sessionToken = cookieValue(request.headers.cookie, sessionCookieNameFor(request));
   const csrfHeader = request.headers["x-csrf-token"];
   const originHeader = request.headers.origin;
   if (!sessionToken || !csrfHeader || !originHeader || Array.isArray(csrfHeader)) {
-    reply.code(403).send({ error: "The module request could not be verified. Refresh the page and try again." });
-    return false;
+    return "The module request could not be verified. Refresh the page and try again.";
   }
   let origin: URL;
   let requestHost: URL;
@@ -395,8 +395,7 @@ function validModuleMutation(request: FastifyRequest, reply: FastifyReply) {
     origin = new URL(originHeader);
     requestHost = new URL(`http://${request.headers.host}`);
   } catch {
-    reply.code(403).send({ error: "The module request origin is not valid." });
-    return false;
+    return "The module request origin is not valid.";
   }
   const localDevPort = Number(origin.port);
   const loopbackHosts = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -409,16 +408,21 @@ function validModuleMutation(request: FastifyRequest, reply: FastifyReply) {
       sameLocalMachine && origin.protocol === "http:" &&
       (origin.port === requestHost.port || (localDevPort >= 5173 && localDevPort <= 5199)));
   if (!allowedOrigin || request.headers["sec-fetch-site"] === "cross-site") {
-    reply.code(403).send({ error: "The module request origin is not allowed. Open Smart-Church from its configured web address." });
-    return false;
+    return "The module request origin is not allowed. Open Smart-Church from its configured web address.";
   }
   const expected = Buffer.from(moduleCsrfToken(sessionToken));
   const actual = Buffer.from(csrfHeader);
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-    reply.code(403).send({ error: "The module session token is out of date. Refresh the page and try again." });
-    return false;
+    return "The module session token is out of date. Refresh the page and try again.";
   }
-  return true;
+  return null;
+}
+
+function validModuleMutation(request: FastifyRequest, reply: FastifyReply) {
+  const error = moduleMutationError(request);
+  if (!error) return true;
+  reply.code(403).send({ error });
+  return false;
 }
 
 function isAllowedWebOrigin(request: FastifyRequest, origin: string) {
@@ -3712,7 +3716,8 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
   if (declineReason && (request.authenticatedUser?.isServiceUser || request.headers.authorization)) {
     return reply.code(403).send({ error: "A personal sign-in is required to submit a decline reason." });
   }
-  if (declineReason && !validModuleMutation(request, reply)) return reply;
+  const csrfError = request.body.status === "declined" ? moduleMutationError(request) : null;
+  if (declineReason && csrfError) return reply.code(403).send({ error: csrfError });
   const selectedDepartmentId = await activeDepartmentId(request, reply);
   if (!selectedDepartmentId) return reply;
   const linkedContact = await pool.query<{ contact_id: string | null }>("SELECT contact_id FROM department_memberships WHERE user_id=$1 AND department_id=$2", [request.authenticatedUser?.id, selectedDepartmentId]);
@@ -3770,8 +3775,12 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
     );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This position assignment has changed. Refresh the schedule and try again." }); }
     if (previousResponse?.status !== request.body.status) {
-      await appendDutyRequestHistory(client, selectedDepartmentId, request.params.id,
+      const [transition] = await appendDutyRequestHistory(client, selectedDepartmentId, request.params.id,
         [{ contactId, positionIndex, positionName: position.name, status: request.body.status, declineReason }], "volunteer");
+      if (transition && request.body.status === "declined" && !csrfError && !isSourceManagedServicePosition(position)
+        && !request.authenticatedUser?.isServiceUser && !request.headers.authorization && isServerModuleEnabled("notifications")) {
+        await queuePeerDutyDecline(client, selectedDepartmentId, transition.id);
+      }
     }
     await client.query("COMMIT");
     return { status: result.rows[0].status };

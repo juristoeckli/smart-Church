@@ -47,8 +47,8 @@ export function normalizeDutyDeclineReason(input: unknown): string | null | unde
 
 export async function appendDutyRequestHistory(db: Pick<PoolClient, "query">, departmentId: string, eventId: string,
   entries: ReadonlyArray<DutyRequestHistoryEntry>, origin: Exclude<HistoryOrigin, "existing">) {
-  if (!entries.length) return;
-  await db.query(`
+  if (!entries.length) return [];
+  const { rows } = await db.query<{ id: string }>(`
     INSERT INTO event_staffing_request_history
       (id,department_id,event_id,contact_id,contact_name,position_index,position_name,status,origin,decline_reason)
     SELECT gen_random_uuid(),$1,$2,person.id,
@@ -56,8 +56,9 @@ export async function appendDutyRequestHistory(db: Pick<PoolClient, "query">, de
       change."positionIndex",left(trim(change."positionName"),2000),change.status,$4,
       CASE WHEN change.status='declined' AND $4='volunteer' THEN change."declineReason" END
     FROM jsonb_to_recordset($3::jsonb) change("contactId" uuid,"positionIndex" integer,"positionName" text,status text,"declineReason" text)
-    JOIN contacts person ON person.id=change."contactId" AND person.department_id=$1`,
+    JOIN contacts person ON person.id=change."contactId" AND person.department_id=$1 RETURNING id`,
   [departmentId, eventId, JSON.stringify(entries), origin]);
+  return rows;
 }
 
 export function validDutyRequestHistorySnapshot(rows: unknown, departmentId: string,

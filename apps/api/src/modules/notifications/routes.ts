@@ -7,6 +7,8 @@ import type { UserLanguage } from "@smart-church/contracts";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { deliverEventRegistrationEmails } from "../../event-registration-emails.js";
 import { deliverOpenDutyDigests } from "../../open-duty-digest.js";
+import { deliverPeerDutyDeclines, readPeerDutyDeclineSnapshot, registerPeerDutyDeclineSettings,
+  remapPeerDutyDeclineSnapshot, restorePeerDutyDeclineSnapshot, validatePeerDutyDeclineSnapshot } from "./peer-duty-decline-email.js";
 import { confirmedDutyReminderSettingsTableSql, defaultConfirmedDutyReminderHours, loadConfirmedDutyReminder,
   lockConfirmedDutyReminderSettings, queueConfirmedDutyReminders, readConfirmedDutyReminderLead,
   validConfirmedDutyReminderLead, writeConfirmedDutyReminderLead } from "./confirmed-duty-reminders.js";
@@ -147,11 +149,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
 
   context.replication.register({
-    schemaVersion: "22",
+    schemaVersion: "23",
     inspect: async (departmentId) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Notifications database is unavailable."], recordCount: 0 };
       try {
-        const result = await pool.query<{ notifications: string; preferences: string; dashboardPreferences: string; deliveries: string; webhookEvents: string; emailTemplates: string; announcementBatches: string; homeWelcome: string; homeLayout: string; dutyRequestReminders: string; confirmedDutySettings: string; emailEnabled: boolean }>(
+        const result = await pool.query<{ notifications: string; preferences: string; dashboardPreferences: string; deliveries: string; webhookEvents: string; emailTemplates: string; announcementBatches: string; homeWelcome: string; homeLayout: string; dutyRequestReminders: string; confirmedDutySettings: string; peerDutyDeclines: string; emailEnabled: boolean }>(
           `SELECT (SELECT count(*) FROM module_notifications WHERE department_id=$1)::text notifications,
                   (SELECT count(*) FROM module_notification_preferences WHERE department_id=$1)::text preferences,
                   (SELECT count(*) FROM overview_widget_preferences WHERE department_id=$1)::text "dashboardPreferences",
@@ -164,12 +166,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                   ((SELECT count(*) FROM module_notification_duty_request_settings WHERE department_id=$1)
                     + (SELECT count(*) FROM module_notification_duty_request_reminders WHERE department_id=$1))::text "dutyRequestReminders",
                   (SELECT count(*) FROM module_notification_confirmed_duty_settings WHERE department_id=$1)::text "confirmedDutySettings",
+                  ((SELECT count(*) FROM module_notification_peer_duty_decline_settings WHERE department_id=$1)
+                    + (SELECT count(*) FROM module_notification_peer_duty_declines WHERE department_id=$1))::text "peerDutyDeclines",
                   EXISTS(SELECT 1 FROM module_notification_preferences WHERE department_id=$1 AND email_notifications_enabled) "emailEnabled"`, [departmentId]);
         const row = result.rows[0];
         const blockers: string[] = [];
         const ready = !row.emailEnabled || await context.email.isConfigured(departmentId);
         if (!ready) blockers.push("Email notifications are enabled for this site but the email connector is not configured on this server.");
-        return { ready: !blockers.length, blockers, recordCount: Number(row.notifications) + Number(row.preferences) + Number(row.dashboardPreferences) + Number(row.deliveries) + Number(row.webhookEvents) + Number(row.emailTemplates) + Number(row.announcementBatches) + Number(row.homeWelcome) + Number(row.homeLayout) + Number(row.dutyRequestReminders) + Number(row.confirmedDutySettings) };
+        return { ready: !blockers.length, blockers, recordCount: Number(row.notifications) + Number(row.preferences) + Number(row.dashboardPreferences) + Number(row.deliveries) + Number(row.webhookEvents) + Number(row.emailTemplates) + Number(row.announcementBatches) + Number(row.homeWelcome) + Number(row.homeLayout) + Number(row.dutyRequestReminders) + Number(row.confirmedDutySettings) + Number(row.peerDutyDeclines) };
       } catch {
         return { ready: false, blockers: ["Notifications storage is not initialized on this server."], recordCount: 0 };
       }
@@ -187,17 +191,26 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const homeLayout = await client.query("SELECT widget_order,visible_widgets FROM overview_location_layouts WHERE department_id=$1", [departmentId]);
       const dutyRequestReminders = await readDutyRequestReminderSnapshot(client, departmentId);
       const confirmedDutyReminderLeadHours = await readConfirmedDutyReminderLead(client, departmentId);
-      return { version: 20, dutyRequestReminders, confirmedDutyReminderLeadHours, homeLayout: homeLayout.rows, homeWelcome: homeWelcome.rows, announcementBatches: announcementBatches.rows, notifications: notifications.rows, preferences: preferences.rows, homeWidgetPreferences: homeWidgetPreferences.rows, deliveries: deliveries.rows, suppressions: suppressions.rows, webhookEvents: webhookEvents.rows, emailTemplates: emailTemplates.rows };
+      const peerDutyDeclines = await readPeerDutyDeclineSnapshot(client, departmentId);
+      return { version: 21, dutyRequestReminders, confirmedDutyReminderLeadHours, peerDutyDeclines, homeLayout: homeLayout.rows, homeWelcome: homeWelcome.rows, announcementBatches: announcementBatches.rows, notifications: notifications.rows, preferences: preferences.rows, homeWidgetPreferences: homeWidgetPreferences.rows, deliveries: deliveries.rows, suppressions: suppressions.rows, webhookEvents: webhookEvents.rows, emailTemplates: emailTemplates.rows };
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>>; dutyRequestReminders?: unknown; confirmedDutyReminderLeadHours?: unknown };
-      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || snapshot.notifications.length > 250000 || !Array.isArray(snapshot.preferences) || snapshot.preferences.length > 250000 || (Number(snapshot.version) >= 4 && (!Array.isArray(snapshot.homeWidgetPreferences) || snapshot.homeWidgetPreferences.length > 250000)) || !Array.isArray(snapshot.deliveries) || snapshot.deliveries.length > 250000 || !Array.isArray(snapshot.suppressions) || snapshot.suppressions.length > 250000 || !Array.isArray(snapshot.webhookEvents) || snapshot.webhookEvents.length > 250000 || (Number(snapshot.version) >= 5 && (!Array.isArray(snapshot.emailTemplates) || snapshot.emailTemplates.length > 100)) || (Number(snapshot.version) >= 6 && (!Array.isArray(snapshot.announcementBatches) || snapshot.announcementBatches.length > 250000)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) throw new Error("The Notifications snapshot is invalid or exceeds supported limits.");
+      const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>>; dutyRequestReminders?: unknown; confirmedDutyReminderLeadHours?: unknown; peerDutyDeclines?: unknown };
+      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || snapshot.notifications.length > 250000 || !Array.isArray(snapshot.preferences) || snapshot.preferences.length > 250000 || (Number(snapshot.version) >= 4 && (!Array.isArray(snapshot.homeWidgetPreferences) || snapshot.homeWidgetPreferences.length > 250000)) || !Array.isArray(snapshot.deliveries) || snapshot.deliveries.length > 250000 || !Array.isArray(snapshot.suppressions) || snapshot.suppressions.length > 250000 || !Array.isArray(snapshot.webhookEvents) || snapshot.webhookEvents.length > 250000 || (Number(snapshot.version) >= 5 && (!Array.isArray(snapshot.emailTemplates) || snapshot.emailTemplates.length > 100)) || (Number(snapshot.version) >= 6 && (!Array.isArray(snapshot.announcementBatches) || snapshot.announcementBatches.length > 250000)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) throw new Error("The Notifications snapshot is invalid or exceeds supported limits.");
       if (Number(snapshot.version) >= 18 && snapshot.preferences.some(row => typeof row?.confirmed_duty_reminders_enabled !== "boolean"))
         throw new Error("The Notifications snapshot is missing confirmed duty reminder preferences.");
       if (Number(snapshot.version) < 18 && (await client.query(
         "SELECT 1 FROM module_notification_preferences WHERE department_id=$1 AND confirmed_duty_reminders_enabled LIMIT 1", [departmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's confirmed duty reminder preferences.");
       const confirmedDutyReminderLeadHours = snapshot.confirmedDutyReminderLeadHours;
+      const peerDutyDeclines = snapshot.peerDutyDeclines;
+      if (Number(snapshot.version) >= 21) {
+        if (!validatePeerDutyDeclineSnapshot(peerDutyDeclines)) throw new Error("The peer duty email snapshot is invalid.");
+        await restorePeerDutyDeclineSnapshot(client, departmentId, remapPeerDutyDeclineSnapshot(peerDutyDeclines, restoreContext.userIdMap));
+      } else {
+        const actual = await readPeerDutyDeclineSnapshot(client, departmentId);
+        if (actual.enabled || actual.receipts.length) throw new Error("The older snapshot omits this location's peer duty email settings or receipts.");
+      }
       if (Number(snapshot.version) >= 20) {
         if (!validConfirmedDutyReminderLead(confirmedDutyReminderLeadHours)) throw new Error("The confirmed duty reminder lead time is invalid.");
         await writeConfirmedDutyReminderLead(client, departmentId, confirmedDutyReminderLeadHours);
@@ -278,14 +291,22 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       return { recordCount: snapshot.notifications.length + snapshot.preferences.length + (snapshot.homeWidgetPreferences?.length ?? 0) + (snapshot.emailTemplates?.length ?? 0) + snapshot.deliveries.length + snapshot.webhookEvents.length + (snapshot.announcementBatches?.length ?? 0) + (snapshot.homeWelcome?.length ?? 0) + (snapshot.homeLayout?.length ?? 0) +
         (Number(snapshot.version) >= 19 && validateDutyRequestReminderSnapshot(dutyRequestReminders)
           ? dutyRequestReminders.receipts.length + Number(dutyRequestReminders.delayHours !== null) : 0) +
-        Number(Number(snapshot.version) >= 20 && confirmedDutyReminderLeadHours !== defaultConfirmedDutyReminderHours) };
+        Number(Number(snapshot.version) >= 20 && confirmedDutyReminderLeadHours !== defaultConfirmedDutyReminderHours) +
+        (Number(snapshot.version) >= 21 && validatePeerDutyDeclineSnapshot(peerDutyDeclines) ? peerDutyDeclines.receipts.length + Number(peerDutyDeclines.enabled) : 0) };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>>; dutyRequestReminders?: unknown; confirmedDutyReminderLeadHours?: unknown };
-      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || !Array.isArray(snapshot.preferences) || (Number(snapshot.version) >= 4 && !Array.isArray(snapshot.homeWidgetPreferences)) || !Array.isArray(snapshot.deliveries) || !Array.isArray(snapshot.suppressions) || !Array.isArray(snapshot.webhookEvents) || (Number(snapshot.version) >= 5 && !Array.isArray(snapshot.emailTemplates)) || (Number(snapshot.version) >= 6 && !Array.isArray(snapshot.announcementBatches)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) return { ready: false, blockers: ["No verified Notifications snapshot is available."] };
+      const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>>; dutyRequestReminders?: unknown; confirmedDutyReminderLeadHours?: unknown; peerDutyDeclines?: unknown };
+      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || !Array.isArray(snapshot.preferences) || (Number(snapshot.version) >= 4 && !Array.isArray(snapshot.homeWidgetPreferences)) || !Array.isArray(snapshot.deliveries) || !Array.isArray(snapshot.suppressions) || !Array.isArray(snapshot.webhookEvents) || (Number(snapshot.version) >= 5 && !Array.isArray(snapshot.emailTemplates)) || (Number(snapshot.version) >= 6 && !Array.isArray(snapshot.announcementBatches)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) return { ready: false, blockers: ["No verified Notifications snapshot is available."] };
       if (Number(snapshot.version) >= 18 && snapshot.preferences.some(row => typeof row?.confirmed_duty_reminders_enabled !== "boolean"))
         return { ready: false, blockers: ["The Notifications snapshot is missing confirmed duty reminder preferences."] };
       if (Number(snapshot.version) >= 17 && snapshot.notifications.some(row => !validDutyRequestSnapshotRow(row))) return { ready: false, blockers: ["The Notifications snapshot contains an invalid duty request assignment."] };
+      const peerDutyDeclines = snapshot.peerDutyDeclines;
+      const actualPeerDutyDeclines = await readPeerDutyDeclineSnapshot(client, departmentId);
+      if (Number(snapshot.version) >= 21 ? !validatePeerDutyDeclineSnapshot(peerDutyDeclines)
+        || canonical(restoreContext ? remapPeerDutyDeclineSnapshot(peerDutyDeclines, restoreContext.userIdMap) : peerDutyDeclines) !== canonical(actualPeerDutyDeclines)
+        : actualPeerDutyDeclines.enabled || actualPeerDutyDeclines.receipts.length > 0) {
+        return { ready: false, blockers: ["Peer duty email settings or receipts differ from the source snapshot."] };
+      }
       const expectedConfirmedLead = Number(snapshot.version) >= 20 ? snapshot.confirmedDutyReminderLeadHours : defaultConfirmedDutyReminderHours;
       if (!validConfirmedDutyReminderLead(expectedConfirmedLead) || await readConfirmedDutyReminderLead(client, departmentId) !== expectedConfirmedLead) {
         return { ready: false, blockers: ["The confirmed duty reminder lead time differs from the source snapshot."] };
@@ -601,6 +622,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await deliverDutyRequestReminders(pool, configuredIds, context.email, context.lockDepartmentForWrite, process.env.SMART_CHURCH_WEB_ORIGIN);
     } catch (error) { app.log.error({ err: error }, "Could not send unanswered duty request reminders."); }
     try {
+      await deliverPeerDutyDeclines(pool, configuredIds, context.email, context.lockDepartmentForWrite, process.env.SMART_CHURCH_WEB_ORIGIN);
+    } catch (error) { app.log.error({ err: error }, "Could not deliver peer duty emails."); }
+    try {
       await deliverOpenDutyDigests(pool, configuredIds, context.email, context.lockDepartmentForWrite, process.env.SMART_CHURCH_WEB_ORIGIN);
     } catch (error) { app.log.error({ err: error }, "Could not deliver weekly open duty emails."); }
   }
@@ -886,6 +910,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
     });
 
     registerHomeLayout(routes, { getPool: () => pool!, department, validateMutation, lockDepartmentForWrite: context.lockDepartmentForWrite });
+    registerPeerDutyDeclineSettings(routes, { getPool: () => pool!, department, validateMutation, lockDepartmentForWrite: context.lockDepartmentForWrite });
 
     routes.post("/api/webhooks/resend", async (request, reply) => {
       if (!pool || !isDatabaseReady() || !storageReady) return reply.code(503).send({ error: "Email delivery storage is unavailable." });

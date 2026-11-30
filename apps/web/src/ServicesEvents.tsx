@@ -61,7 +61,7 @@ import { subscribeRealtime } from "./realtime";
 import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
 import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
-import { DutyRequestReminderSettings } from "./DutyRequestReminderSettings";
+import { DutyEmailSettings } from "./DutyEmailSettings";
 
 import { templateFromEventDraft, templateFromServiceAgenda } from "./service-plan-template";
 import { SaveEventDraftTemplate } from "./SaveEventDraftTemplate";
@@ -1651,8 +1651,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       {canManage && <OpenDutyDigestSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         groups={groupDirectory} t={translateEventText} />}
       {canConfigureDutyReminders && <>
-        <DutyRequestReminderSettings key={departmentId + ":pending"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} />
-        <DutyRequestReminderSettings key={departmentId + ":confirmed"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="confirmed" />
+        <DutyEmailSettings key={departmentId + ":pending"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="unanswered" />
+        <DutyEmailSettings key={departmentId + ":confirmed"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="confirmed" />
+        <DutyEmailSettings key={departmentId + ":decline"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="decline" />
       </>}
 
       <section className="stat-grid event-stat-grid" aria-label={translate("events.summaryLabel")}>
