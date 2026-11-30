@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import type { EmailConnector, ModuleServerContext } from "../module-sdk.js";
 import { eventStaffMailOrigin } from "./event-staff-mail.js";
 import { renderNotificationEmail } from "./email-templates.js";
-import { currentServiceDutyNoticeSql, latestServiceDutyNotice } from "./service-duty-notice.js";
+import { currentServiceDutyNoticeSql, latestServiceDutyNotice, lockServiceDutyEmailRoles } from "./service-duty-notice.js";
 
 type Database = Pick<Pool, "query">;
 type Candidate = {
@@ -93,7 +93,7 @@ function candidateSql(checkPromotion: boolean, mode: "scan" | "recheck") {
     LEFT JOIN module_notification_email_suppressions suppression ON suppression.email=lower(trim(account.email))
     LEFT JOIN module_notification_email_templates template ON template.department_id=notification.department_id AND template.kind='service_request'
     ${checkPromotion ? "LEFT JOIN sync_site_redundancy redundancy ON redundancy.department_id=notification.department_id" : ""}
-    JOIN LATERAL (${currentServiceDutyNoticeSql("notification.department_id", "event.id", "account.id", true)}) duty
+    JOIN LATERAL (${currentServiceDutyNoticeSql("notification.department_id", "event.id", "account.id", "unanswered-reminder")}) duty
       ON duty.assigned_at<=notification.duty_request_assigned_at
     WHERE notification.kind='service_request' AND notification.related_swap_id IS NULL
       AND notification.duty_request_assigned_at IS NOT NULL AND notification.email_enabled
@@ -150,6 +150,7 @@ export async function deliverDutyRequestReminders(pool: Pool, departmentIds: str
         JOIN department_memberships member ON member.department_id=settings.department_id AND member.user_id=account.id
         JOIN contacts person ON person.id=member.contact_id AND person.department_id=member.department_id AND person.archived_at IS NULL
         WHERE settings.department_id=$1 FOR SHARE OF settings,event,account,preference,member,person`, placeholders.slice(0, 3));
+      if (stable.rowCount) await lockServiceDutyEmailRoles(client, candidate.department_id, candidate.event_id);
       const { rows: [current] } = stable.rowCount ? await client.query<Candidate>(candidateSql(storage.present, "recheck"),
         [candidate.department_id, candidate.notification_id]) : { rows: [] };
       if (!current || current.assigned_at !== candidate.assigned_at || current.recipient_user_id !== candidate.recipient_user_id

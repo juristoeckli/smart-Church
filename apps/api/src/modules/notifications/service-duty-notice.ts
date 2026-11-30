@@ -18,19 +18,27 @@ export const latestServiceDutyNotice = `NOT EXISTS (
 export const serviceDutyRoleDetailsJoinSql = `LEFT JOIN service_staffing_roles duty_role
   ON duty_role.department_id=e.department_id AND duty_role.id::text=lower(p.position->>'staffingRoleId')`;
 const descriptionLine = "(p.position->>'name') || ' — ' || duty_role.description";
+const emailEnabledRole = "COALESCE(duty_role.send_service_request_emails,true)";
 
-export const dutyNoticeTextSql = `left('Please respond: ' || e.title,120) AS title,
+function noticeTextSql(emailOnly: boolean) {
+  return `left('Please respond: ' || e.title,120) AS title,
   concat_ws(E'\\n\\n', left('You are assigned to ' ||
-    string_agg(DISTINCT p.position->>'name', ', ' ORDER BY p.position->>'name') ||
+    string_agg(DISTINCT p.position->>'name', ', ' ORDER BY p.position->>'name')${emailOnly ? ` FILTER (WHERE ${emailEnabledRole})` : ""} ||
     ' for ' || to_char(e.event_date,'FMDay, FMDD FMMonth') || ' at ' || to_char(e.start_time,'HH24:MI') ||
     CASE WHEN COALESCE(e.room,'')<>'' THEN ' in ' || e.room ELSE '' END,1100) ||
     '. Open Services & events to accept or decline.',
     left(string_agg(DISTINCT ${descriptionLine}, E'\\n' ORDER BY ${descriptionLine})
-      FILTER (WHERE duty_role.description<>''),800)) AS body`;
+      FILTER (WHERE duty_role.description<>''${emailOnly ? ` AND ${emailEnabledRole}` : ""}),800)) AS body`;
+}
 
-export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: string, recipientSql: string, nativePendingOnly = false) {
-  return `SELECT ${dutyNoticeTextSql},e.source_system IS NULL AS action_available
-    ${nativePendingOnly ? ",max(response.updated_at) AS assigned_at" : ""}
+export const dutyNoticeTextSql = noticeTextSql(false);
+
+type NoticeAudience = "in-app" | "initial-email" | "unanswered-reminder";
+
+export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: string, recipientSql: string, audience: NoticeAudience = "in-app") {
+  const emailOnly = audience !== "in-app";
+  return `SELECT ${noticeTextSql(emailOnly)},e.source_system IS NULL AS action_available
+    ${emailOnly ? ",max(response.updated_at) AS assigned_at" : ""}
     FROM service_events e JOIN departments d ON d.id=e.department_id
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array' THEN e.positions ELSE '[]'::jsonb END)
       WITH ORDINALITY p(position,ordinal)
@@ -42,11 +50,22 @@ export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: str
     WHERE e.department_id=${departmentSql} AND e.id=${eventSql} AND member.user_id=${recipientSql}
       AND e.cancelled_at IS NULL AND ((e.event_date+e.start_time) AT TIME ZONE d.time_zone)>now()
       AND NULLIF(trim(p.position->>'name'),'') IS NOT NULL
-      ${nativePendingOnly ? `AND p.position->'churchToolsManaged' IS DISTINCT FROM 'true'::jsonb
+      ${audience === "unanswered-reminder" ? `AND p.position->'churchToolsManaged' IS DISTINCT FROM 'true'::jsonb
         AND p.position->>'churchToolsAgendaGroup' IS NULL
         AND NULLIF(p.position->>'sourceAssigneeName','') IS NULL AND NULLIF(p.position->>'sourcePastorName','') IS NULL
         AND NULLIF(p.position->>'sourceResponseStatus','') IS NULL` : ""}
-    GROUP BY e.id,e.title,e.event_date,e.start_time,e.room`;
+    GROUP BY e.id,e.title,e.event_date,e.start_time,e.room
+    ${emailOnly ? `HAVING bool_or(${emailEnabledRole})` : ""}`;
+}
+
+export async function lockServiceDutyEmailRoles(client: Pick<PoolClient, "query">, departmentId: string, eventId: string) {
+  await client.query(`SELECT role.id FROM service_staffing_roles role
+    JOIN service_events event ON event.id=$2 AND event.department_id=role.department_id
+    WHERE role.department_id=$1 AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array'
+        THEN event.positions ELSE '[]'::jsonb END) slot(item)
+      WHERE lower(slot.item->>'staffingRoleId')=role.id::text
+    ) ORDER BY role.id FOR SHARE OF role`, [departmentId, eventId]);
 }
 
 export async function loadCurrentServiceDutyNotice(
@@ -55,14 +74,14 @@ export async function loadCurrentServiceDutyNotice(
   // Serialize against staffing changes, then read a fresh roster after waiting for the active writer.
   const event = await client.query("SELECT id FROM service_events WHERE department_id=$1 AND id=$2 FOR SHARE", [departmentId, eventId]);
   if (!event.rowCount) return null;
-  if (notificationId) {
-    const current = await client.query(`SELECT 1 FROM module_notifications notification
-      WHERE notification.id=$4 AND notification.department_id=$1 AND (${serviceDutyNoticeEventId})=$2
-        AND notification.recipient_user_id=$3 AND ${ordinaryServiceDutyNotice} AND ${latestServiceDutyNotice}`,
-    [departmentId, eventId, recipientId, notificationId]);
-    if (!current.rowCount) return null;
-  }
+  await lockServiceDutyEmailRoles(client, departmentId, eventId);
   const { rows: [notice] } = await client.query<{ title: string; body: string; action_available: boolean }>(
-    currentServiceDutyNoticeSql("$1", "$2", "$3"), [departmentId, eventId, recipientId]);
+    `SELECT duty.title,duty.body,duty.action_available FROM (${currentServiceDutyNoticeSql("$1", "$2", "$3", "initial-email")}) duty
+      WHERE $4::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM module_notifications notification
+        WHERE notification.id=$4 AND notification.department_id=$1 AND (${serviceDutyNoticeEventId})=$2
+          AND notification.recipient_user_id=$3 AND ${ordinaryServiceDutyNotice} AND ${latestServiceDutyNotice}
+          AND (notification.duty_request_assigned_at IS NULL OR duty.assigned_at<=notification.duty_request_assigned_at)
+      )`, [departmentId, eventId, recipientId, notificationId ?? null]);
   return notice ?? null;
 }

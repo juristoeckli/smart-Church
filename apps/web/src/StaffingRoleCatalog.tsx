@@ -12,6 +12,7 @@ export type ServiceStaffingRole = {
   sortOrder?: number;
   calendarTitleAddition?: string;
   eventChatAllowed: boolean;
+  sendServiceRequestEmails?: boolean;
   dutyReminderEmailEnabled?: boolean;
   selfDeclineAllowed?: boolean;
   liveRunSheetAllowed?: boolean;
@@ -28,11 +29,12 @@ type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & {
   calendarTitleAddition: string;
   candidateGroupIds: string[];
   onlyAssignFromGroups: boolean;
+  sendServiceRequestEmails: boolean;
   dutyReminderEmailEnabled: boolean;
   selfDeclineAllowed: boolean;
   liveRunSheetAllowed: boolean;
 };
-const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], onlyAssignFromGroups: false, dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
+const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], onlyAssignFromGroups: false, sendServiceRequestEmails: true, dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
 const endpoint = "/api/events/staffing-roles";
 
 function roleDraft(role: ServiceStaffingRole): RoleDraft {
@@ -45,6 +47,7 @@ function roleDraft(role: ServiceStaffingRole): RoleDraft {
     eventChatAllowed: role.eventChatAllowed,
     candidateGroupIds: role.candidateGroupIds ?? [],
     onlyAssignFromGroups: role.onlyAssignFromGroups ?? false,
+    sendServiceRequestEmails: role.sendServiceRequestEmails ?? true,
     dutyReminderEmailEnabled: role.dutyReminderEmailEnabled ?? false,
     selfDeclineAllowed: role.selfDeclineAllowed ?? true,
     liveRunSheetAllowed: role.liveRunSheetAllowed ?? false,
@@ -162,6 +165,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
           category: (restore ? selected?.category ?? "" : draft.category).trim(),
           eventChatAllowed: restore ? selected?.eventChatAllowed : draft.eventChatAllowed,
           ...(restore ? {} : {
+            sendServiceRequestEmails: draft.sendServiceRequestEmails,
             dutyReminderEmailEnabled: draft.dutyReminderEmailEnabled,
             selfDeclineAllowed: draft.selfDeclineAllowed,
             liveRunSheetAllowed: draft.liveRunSheetAllowed,
@@ -224,6 +228,10 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
       <label>{t("Calendar title addition")}<input maxLength={120} value={draft.calendarTitleAddition} disabled={busy}
         onChange={event => setDraft(current => ({ ...current, calendarTitleAddition: event.target.value }))} />
         <small>{t("Use [First name], [Last name], or [Last initial].")}</small></label>
+      <label className="qualification-manager-active"><input type="checkbox" checked={draft.sendServiceRequestEmails} disabled={busy}
+        onChange={event => setDraft(current => ({ ...current, sendServiceRequestEmails: event.target.checked }))} />
+        {t("Send duty request emails")}</label>
+      <p>{t("Volunteers still see duty requests in Smart-Church when emails are off.")}</p>
       <label className="qualification-manager-active"><input type="checkbox" checked={draft.dutyReminderEmailEnabled} disabled={busy}
         onChange={(event) => setDraft((current) => ({ ...current, dutyReminderEmailEnabled: event.target.checked }))} />
         {t("Send confirmed duty reminder emails")}</label>
