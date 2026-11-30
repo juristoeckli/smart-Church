@@ -86,6 +86,7 @@ export async function initializeDemo(pool: Pool) {
     await client.query("INSERT INTO demo_reset_state(id) VALUES(true) ON CONFLICT DO NOTHING");
     await seedDemo(client);
     await client.query("UPDATE departments SET name='Demo Church' WHERE id=$1", [departmentUuid]);
+    await client.query("UPDATE demo_reset_state SET last_reset_date=(now() AT TIME ZONE 'Europe/Zurich')::date WHERE id=true AND last_reset_date IS NULL");
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
@@ -105,7 +106,10 @@ export async function resetDemo(pool: Pool) {
     // Clear every department-scoped table. Retry tables blocked by child rows;
     // cascading foreign keys take care of their descendants automatically.
     const tables = await client.query<{ table_name: string }>(
-      `SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='department_id' ORDER BY table_name`,
+      `SELECT col.table_name FROM information_schema.columns col
+        JOIN information_schema.tables relation ON relation.table_schema=col.table_schema AND relation.table_name=col.table_name
+       WHERE col.table_schema='public' AND col.column_name='department_id' AND relation.table_type='BASE TABLE'
+       ORDER BY col.table_name`,
     );
     for (let pass = 0; pass < tables.rows.length + 2; pass += 1) {
       let changed = false;
