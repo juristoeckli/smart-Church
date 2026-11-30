@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { DutyDeclineForm } from "./DutyDeclineForm";
 import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { translate } from "./i18n";
@@ -33,6 +33,31 @@ export function ServicePositionResponse({ position, onChange }: {
     {control}
     <DutyDeclineForm onCancel={() => setDeclining(false)} onConfirm={reason => onChange("declined", reason)} />
   </div> : control;
+}
+
+export function UndoDutyResponseButton({ undo, onUndo }: {
+  undo: NonNullable<ServicePosition["responseUndo"]>;
+  onUndo: (responseId: string) => Promise<void>;
+}) {
+  const expires = Date.parse(undo.expiresAt);
+  const [expired, setExpired] = useState(() => Date.now() >= expires);
+  const [busy, setBusy] = useState(false);
+  const requestPending = useRef(false);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setExpired(true), Math.max(0, expires - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [expires]);
+  if (expired || !Number.isFinite(expires)) return null;
+  async function submit() {
+    if (requestPending.current || Date.now() >= expires) return;
+    requestPending.current = true;
+    setBusy(true);
+    try { await onUndo(undo.id); }
+    finally { requestPending.current = false; setBusy(false); }
+  }
+  return <button type="button" className="button button-secondary" disabled={busy} onClick={() => void submit()}>
+    {translate(busy ? "events.undoDutyResponsePending" : "events.undoDutyResponse")}
+  </button>;
 }
 
 export function preservePositionResponses(event: ServiceEvent, previous: ServiceEvent, roles: readonly ServiceStaffingRole[]): ServiceEvent {

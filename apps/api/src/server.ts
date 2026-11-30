@@ -34,6 +34,7 @@ import { appendDutyRequestHistory, normalizeDutyDeclineReason, registerDutyReque
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
 import { readStaffingRoleDescriptions } from "./event-staffing-role-details.js";
 import { isClaimableDutyVacancy, registerDutyClaimRoutes, upcomingDutyClaimSql } from "./event-duty-claim.js";
+import { readDutyResponseUndo, registerDutyResponseUndo } from "./event-duty-undo.js";
 import { registerStaffingSuggestions, staffingLineupHasUnavailableCandidates } from "./event-staffing-suggestions.js";
 import { cancelReplacedPositionSwaps, isSourceManagedServicePosition, registerMultiEventStaffing, type StoredServicePosition } from "./event-multi-event-staffing.js";
 import { registerStaffingCandidateTagRoutes } from "./event-staffing-candidate-tags.js";
@@ -785,7 +786,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     ...(!row.source_system ? { canManageAttachments: true } : {}),
     assetIds: row.asset_ids ?? [],
     positions: (row.positions ?? []).map(({
-      churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, canClaim: _claim, ...position
+      churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, canClaim: _claim, responseUndo: _undo, ...position
     }: StoredServicePosition & { churchToolsStaffingRef?: string; sourceAssignmentId?: string }) => ({
       ...position, ...(position.guestAssigneeName ? { assigneeName: position.guestAssigneeName } : {}),
     })),
@@ -3259,6 +3260,8 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
     ? await churchToolsSavedAttachmentEvents(pool, selectedDepartmentId, request.authenticatedUser.id, request.activeDepartmentRole === "site_admin")
     : new Set<string>();
   const currentContactId = linkedContact.rows[0]?.contact_id ?? null;
+  const responseUndo = currentContactId && linkedContact.rows[0]?.active_contact && !request.headers.authorization && !request.authenticatedUser?.isServiceUser
+    ? await readDutyResponseUndo(pool, selectedDepartmentId, currentContactId) : undefined;
   const restrictedRoles = new Set(linkedContact.rows[0]?.restricted_roles ?? []);
   const visibleAssets = await visibleServiceResourceIds(selectedDepartmentId, [...new Set(result.rows.flatMap((row) => row.asset_ids ?? []))], request, pool);
   const assigneeIds = [...new Set(result.rows.flatMap((row) =>
@@ -3308,7 +3311,8 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
       const canClaim = canClaimEventDuty && index < 40 && claimCategory !== undefined && (!staffingCategories
         || (canViewStaffingPosition(staffingCategories, position)
           && canViewStaffingPosition(staffingCategories, { category: claimCategory })));
-      return { ...role, canSwap, ...(canClaim ? { canClaim: true } : {}), ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
+      const undo = assignedToCurrentUser && openLocalEvent ? responseUndo?.get(row.id + ":" + index) : undefined;
+      return { ...role, canSwap, ...(undo ? { responseUndo: undo } : {}), ...(canClaim ? { canClaim: true } : {}), ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),
         ...(canEditAssignment ? { canEditAssignment: true } : {}),
         ...(roleDetails?.only_assign_from_groups ? { onlyAssignFromGroups: true } : {}),
@@ -4910,6 +4914,8 @@ registerMultiEventStaffing(app, { pool: pool ?? null, available: () => databaseR
     validateStaffingGroupAssignments(client, departmentId, [position], lock),
   syncResponses: syncEventPositionResponses });
 
+registerDutyResponseUndo(app, { pool: pool ?? null, available: () => databaseReady, resolveScope: activeDepartmentId,
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
 registerDutyClaimRoutes(app, { pool: pool ?? null, available: () => databaseReady, resolveScope: activeDepartmentId,
   validateMutation: validModuleMutation, lockDepartmentForWrite,
   validateQualifications: (client, departmentId, position, eventDate) =>

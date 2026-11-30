@@ -25,6 +25,7 @@ import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailS
 import { currentServiceDutyNoticeSql, dutyNoticeTextSql, latestServiceDutyNotice, loadCurrentServiceDutyNotice,
   ordinaryServiceDutyNotice, serviceDutyNoticeEventId, serviceDutyRoleDetailsJoinSql } from "./service-duty-notice.js";
 import { getHomeDutyRequests } from "./home-duty-requests.js";
+import { readHomeDutyResponseUndo } from "../../event-duty-undo.js";
 import { normalizeHomeLinks, normalizeHomeNotice, registerHomeWelcome } from "./home-welcome.js";
 import { registerHomeLayout } from "./home-layout.js";
 
@@ -905,8 +906,12 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
     routes.get("/api/modules/notifications/home-duty-requests", async (request, reply) => {
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
-      const result = await getHomeDutyRequests(pool!, departmentId, request.authenticatedUser!.id);
-      return reply.header("Cache-Control", "private, no-store").send(result);
+      const user = request.authenticatedUser!;
+      const [result, recentResponses] = await Promise.all([
+        getHomeDutyRequests(pool!, departmentId, user.id),
+        user.isServiceUser || request.headers.authorization ? [] : readHomeDutyResponseUndo(pool!, departmentId, user.id),
+      ]);
+      return reply.header("Cache-Control", "private, no-store").send({ ...result, recentResponses });
     });
 
     registerHomeLayout(routes, { getPool: () => pool!, department, validateMutation, lockDepartmentForWrite: context.lockDepartmentForWrite });

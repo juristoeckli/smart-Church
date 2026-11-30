@@ -1,6 +1,11 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.undoDutyResponse": "Undo response",
+  "events.undoDutyResponsePending": "Undoing…",
+  "events.undoDutyResponseDone": "Duty response returned to pending.",
+  "events.undoDutyResponseExpired": "The duty response changed or the ten-minute undo window expired.",
+  "events.undoDutyResponseFailed": "Could not undo the duty response.",
   "events.selfClaimOptIn": "Allow volunteers to claim open duties",
   "events.selfClaimConfigHelp": "Members of the selected candidate groups can claim open duties. A successful claim confirms the assignment immediately.",
   "events.selfClaimLinkGroups": "Link an active candidate group before enabling claims.",
@@ -245,6 +250,11 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.undoDutyResponse": "Antwort rückgängig machen",
+  "events.undoDutyResponsePending": "Wird rückgängig gemacht…",
+  "events.undoDutyResponseDone": "Die Dienstanfrage ist wieder offen.",
+  "events.undoDutyResponseExpired": "Die Antwort wurde geändert oder die Frist von zehn Minuten ist abgelaufen.",
+  "events.undoDutyResponseFailed": "Die Dienstantwort konnte nicht rückgängig gemacht werden.",
   "events.selfClaimOptIn": "Freiwilligen erlauben, offene Dienste zu übernehmen",
   "events.selfClaimConfigHelp": "Mitglieder der ausgewählten Kandidatengruppen können offene Dienste übernehmen. Die Übernahme bestätigt die Zuteilung sofort.",
   "events.selfClaimLinkGroups": "Verknüpfe zuerst eine aktive Kandidatengruppe, um die Übernahme zu erlauben.",
@@ -489,6 +499,11 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.undoDutyResponse": "Annuler la réponse",
+  "events.undoDutyResponsePending": "Annulation…",
+  "events.undoDutyResponseDone": "La demande de service est de nouveau en attente.",
+  "events.undoDutyResponseExpired": "La réponse a changé ou le délai de dix minutes a expiré.",
+  "events.undoDutyResponseFailed": "Impossible d’annuler la réponse au service.",
   "events.selfClaimOptIn": "Autoriser les bénévoles à prendre des services ouverts",
   "events.selfClaimConfigHelp": "Les membres des groupes de candidats sélectionnés peuvent prendre des services ouverts. La prise en charge confirme immédiatement l’affectation.",
   "events.selfClaimLinkGroups": "Associez d’abord un groupe de candidats actif pour autoriser la prise en charge.",
@@ -733,6 +748,11 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.undoDutyResponse": "Annulla la risposta",
+  "events.undoDutyResponsePending": "Annullamento…",
+  "events.undoDutyResponseDone": "La richiesta di servizio è di nuovo in attesa.",
+  "events.undoDutyResponseExpired": "La risposta è cambiata o il termine di dieci minuti è scaduto.",
+  "events.undoDutyResponseFailed": "Impossibile annullare la risposta al servizio.",
   "events.selfClaimOptIn": "Consenti ai volontari di prendere incarichi aperti",
   "events.selfClaimConfigHelp": "I membri dei gruppi candidati selezionati possono prendere incarichi aperti. La presa in carico conferma subito l’assegnazione.",
   "events.selfClaimLinkGroups": "Collega prima un gruppo di candidati attivo per abilitare la presa in carico.",

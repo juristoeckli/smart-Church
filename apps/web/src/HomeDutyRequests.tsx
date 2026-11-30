@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { DutyDeclineForm } from "./DutyDeclineForm";
+import { UndoDutyResponseButton } from "./ServicePositionResponse";
 import { formatUserDate } from "./date-format";
 import { translate, translateFor } from "./i18n";
 import { serviceDutyLinkUrl } from "./service-plan-link";
 
 type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline?: boolean };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle?: string; sourceDate?: string; fromPositionName: string; toPositionName: string; canAccept?: boolean };
-type DutyRequests = { assignments: Assignment[]; swaps: Swap[]; hasMore: boolean };
+type RecentResponse = Omit<Assignment, "canDecline"> & { undo: { id: string; expiresAt: string } };
+type DutyRequests = { assignments: Assignment[]; swaps: Swap[]; recentResponses?: RecentResponse[]; hasMore: boolean };
 
 export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenSchedule, onResponse }: {
   departmentId: string;
@@ -70,9 +72,43 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
     }
   }
 
+  const recent = (requests?.recentResponses ?? []).filter(item => Date.parse(item.undo.expiresAt) > Date.now());
+  const nextExpiry = recent.length ? Math.min(...recent.map(item => Date.parse(item.undo.expiresAt))) : null;
+  useEffect(() => {
+    if (nextExpiry === null) return;
+    const timeout = window.setTimeout(() => {
+      setRequests(current => current && { ...current,
+        recentResponses: current.recentResponses?.filter(item => Date.parse(item.undo.expiresAt) > Date.now()),
+      });
+    }, Math.max(0, nextExpiry - Date.now()) + 1);
+    return () => window.clearTimeout(timeout);
+  }, [nextExpiry]);
+
+  async function undoResponse(item: RecentResponse, responseId: string) {
+    setFeedback(undefined);
+    try {
+      const url = "/api/events/" + encodeURIComponent(item.eventId) + "/positions/" + item.positionIndex + "/response/undo";
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
+        body: JSON.stringify({ responseId }),
+      });
+      if (response.ok) {
+        setFeedback({ text: translate("events.undoDutyResponseDone") });
+        onResponse?.();
+      } else {
+        setFeedback({ text: translate(response.status === 409 ? "events.undoDutyResponseExpired" : "events.undoDutyResponseFailed"), error: true });
+      }
+    } catch {
+      setFeedback({ text: translate("events.undoDutyResponseFailed"), error: true });
+    } finally {
+      setRefresh(value => value + 1);
+    }
+  }
+
   const items = [...(requests?.assignments ?? []), ...(requests?.swaps ?? [])]
     .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
-  if (!items.length && !feedback) return null;
+  if (!items.length && !recent.length && !feedback) return null;
 
   return <section className="directory-card community-upcoming-card" aria-label={translate("overview.dutyRequests")}>
     <div className="directory-heading">
@@ -108,6 +144,14 @@ export function HomeDutyRequests({ departmentId, csrfToken, onOpenEvent, onOpenS
           </div>
         </li>;
       })}
+    </ul>}
+    {recent.length > 0 && <ul className="community-upcoming-list home-duty-list">
+      {recent.map(item => <li className="community-upcoming-item home-duty-item" key={item.undo.id}>
+        <span className="community-upcoming-date">{formatUserDate(item.date)} · {item.time}</span>
+        <div><button className="button button-secondary" type="button" onClick={() => onOpenEvent(item.eventId)}>{item.title}</button>
+          <small>{item.positionName}</small></div>
+        <UndoDutyResponseButton undo={item.undo} onUndo={id => undoResponse(item, id)} />
+      </li>)}
     </ul>}
     {requests?.hasMore && <p className="community-empty">{translate("overview.moreDutyRequests")}</p>}
     {feedback && <p className="community-empty" role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
