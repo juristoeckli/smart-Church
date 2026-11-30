@@ -1692,8 +1692,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
 
       <DutyCalendarSubscription key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         t={translateEventText} />
-      {canManage && <OpenDutyDigestSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
-        groups={groupDirectory} t={translateEventText} />}
+      <OpenDutyDigestSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
+        canManage={canManage} groups={groupDirectory} t={translateEventText} />
       {canConfigureDutyReminders && <>
         <DutyEmailSettings key={departmentId + ":pending"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="unanswered" />
         <DutyEmailSettings key={departmentId + ":confirmed"} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} kind="confirmed" />

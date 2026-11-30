@@ -4719,7 +4719,7 @@ registerServiceEventFilesRoutes(app, { pool: pool ?? null, available: () => data
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerOpenDutyDigest(app, { pool: pool ?? null, available: () => databaseReady,
-  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
+  resolveScope: activeDepartmentId,
   validateMutation: validModuleMutation, lockDepartmentForWrite,
   emailAvailable: async (siteId) => isServerModuleEnabled("notifications") && await emailConnector.isConfigured(siteId) });
 
