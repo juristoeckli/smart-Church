@@ -15,7 +15,8 @@ export async function projectionCategoryNames(departmentId: string) {
 }
 
 export async function savedProjectionFiles(event: Pick<ServiceEvent, "timePlan">, songs: readonly WorshipSong[], departmentId: string,
-  format: ProjectionFormat, includeArrangementNames: boolean, supplied: readonly File[]) {
+  format: ProjectionFormat, includeArrangementNames: boolean, supplied: readonly File[],
+  loadFallback?: (arrangementId: string, departmentId: string) => Promise<Response>) {
   const files = [...supplied];
   const matchName = (filename: string) => nameKey(format === "opensong" ? filename.replace(/\.(?:xml|ost)$/i, "") : filename);
   const usedNames = new Set(files.map(file => matchName(file.name)));
@@ -41,7 +42,10 @@ export async function savedProjectionFiles(event: Pick<ServiceEvent, "timePlan">
     lookedUp.add(lookup);
     if (usedNames.has(key) || (format !== "opensong" && usedNames.has(matchName(base))) || /[<>:"/\\|?*\u0000-\u001f\u007f]/.test(filename)) continue;
     const url = "/api/worship/arrangements/" + encodeURIComponent(arrangement.id) + "/projection-files/" + format + "/download";
-    const response = await fetch(url, { headers: { "x-department-id": departmentId }, cache: "no-store" });
+    let response = await fetch(url, { headers: { "x-department-id": departmentId }, cache: "no-store" });
+    if (loadFallback && (response.status === 404 || response.status === 503)) {
+      response = await loadFallback(arrangement.id, departmentId);
+    }
     if (!response.ok) {
       if (response.status === 404 || response.status === 503) continue;
       throw new Error("Could not read the saved projection files.");

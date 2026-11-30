@@ -1960,7 +1960,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         setIsWorshipLibraryOpen(true);
       }}><Music2 size={15} />{translate("events.agendaSongs")}</button>}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <SongBeamerExport key={detailsEvent.id}
-        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
+        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []}
+        useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.timePlan?.some(item => item.songId) && <ProPresenter5Export key={detailsEvent.id}
         event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenter6Export key={detailsEvent.id}

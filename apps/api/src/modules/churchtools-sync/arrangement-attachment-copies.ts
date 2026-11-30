@@ -7,12 +7,16 @@ import { churchToolsSongCrosswalkId } from "./song-catalog.js";
 import { sendChurchToolsAttachment } from "./event-attachment-copies.js";
 import { readDownload } from "./event-attachments.js";
 import { boundedChurchToolsJson } from "./songselect.js";
-import { arrangementAttachmentTable, maxArrangementAttachmentBatch, maxArrangementAttachmentStorage,
+import { arrangementAttachmentTable, lockArrangementAttachmentStorage, maxArrangementAttachmentBatch, maxArrangementAttachmentStorage,
   readSourceArrangementFiles, validArrangementAttachment, type SourceArrangementFile } from "./arrangement-attachment-data.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 
 const reviewPath = "/api/modules/sync/churchtools/arrangement-files";
 const savedPath = "/api/modules/sync/churchtools/worship/arrangements/:id/files";
+const songBeamerPath = savedPath + "/songbeamer";
+const savedColumns = 'copy.id AS "fileId",copy.name AS "fileName",copy.bytes AS "fileSize"';
+const visibleSavedFilePolicy = (permission: "view" | "edit") => worshipSongCategoryAccessSql("song", "$1", "$3", permission);
+type SavedFile = { fileId: string; fileName: string; fileSize: number };
 const uuid = { type: "string", format: "uuid" } as const;
 const src = { type: "string", pattern: "^[1-9][0-9]{0,15}$" } as const;
 const targetParams = { type: "object", required: ["id"], properties: { id: uuid } } as const;
@@ -200,7 +204,7 @@ export function registerChurchToolsArrangementFiles(
            WHERE department_id=$1 AND instance_url=$2 AND encrypted_login_token=$3 AND enabled FOR SHARE`,
         [departmentId, connection.instanceUrl, connection.encryptedToken]);
         if (!active.rowCount) return reviewChanged(reply);
-        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('churchtools-arrangement-files:' || $1::uuid::text,0))", [departmentId]);
+        await lockArrangementAttachmentStorage(client, departmentId);
         if (!await lockWorshipSongForCategoryEdit(client, { departmentId, songId: target.song_id, userId: scope.userId })) return reviewChanged(reply);
         const current = await findTarget(client, scope, true);
         if (!current || reviewHash(scope, connection, current, files, unavailableCount) !== hash) return reviewChanged(reply);
@@ -251,9 +255,15 @@ export function registerChurchToolsArrangementFiles(
     const { rows: [target] } = await pool!.query<{ canEdit: boolean }>(`
       SELECT ${worshipSongCategoryAccessSql("song", "$1", "$3", "edit")} AS "canEdit" ${visibleTarget} AND ${access}`, values);
     if (!target) return replyError(reply, 404, "source_unavailable", "Arrangement not found.");
-    const { rows } = await pool!.query(`SELECT copy.id AS "fileId",copy.name AS "fileName",copy.bytes AS "fileSize"
+    const { rows } = await pool!.query<SavedFile & { selected: boolean }>(`SELECT ${savedColumns},copy.songbeamer_selected AS selected
       ${fromSaved} AND ${access} ORDER BY lower(copy.name),copy.id`, values);
-    return { files: rows, canRemove: target.canEdit && request.activeDepartmentRole === "site_admin" && fileStorageEnabled() && canManageStoredFiles(request) };
+    const canManageFiles = target.canEdit && request.activeDepartmentRole === "site_admin" && fileStorageEnabled() && canManageStoredFiles(request);
+    return {
+      files: rows.map(({ selected: _selected, ...file }) => file),
+      canRemove: canManageFiles,
+      canSelectSongBeamer: canManageFiles,
+      songBeamerFileId: rows.find(file => file.selected)?.fileId ?? null,
+    };
   });
 
   routes.get<{ Params: { id: string; fileId: string } }>(savedPath + "/:fileId/download", { schema: { params: fileParams } }, async (request, reply) => {
@@ -266,30 +276,105 @@ export function registerChurchToolsArrangementFiles(
     return sendChurchToolsAttachment(reply, file.name, file.file_data);
   });
 
-  routes.delete<{ Params: { id: string; fileId: string } }>(savedPath + "/:fileId", { schema: { params: fileParams } }, async (request, reply) => {
+  routes.get<{ Params: { id: string } }>(songBeamerPath, { schema: { params: targetParams } }, async (request, reply) => {
+    const departmentId = await location(request, reply);
+    if (!departmentId) return reply;
+    const values = [departmentId, request.params.id, request.authenticatedUser!.id];
+    const target = await pool!.query(`SELECT 1 ${visibleTarget} AND ${visibleSavedFilePolicy("view")}`, values);
+    if (!target.rowCount) return replyError(reply, 404, "source_unavailable", "Arrangement not found.");
+    const { rows: [file] } = await pool!.query<SavedFile>(`SELECT ${savedColumns} ${fromSaved}
+      AND ${visibleSavedFilePolicy("view")} AND copy.songbeamer_selected`, values);
+    return { file: file ?? null };
+  });
+
+  routes.get<{ Params: { id: string } }>(songBeamerPath + "/download", { schema: { params: targetParams } }, async (request, reply) => {
+    const departmentId = await location(request, reply);
+    if (!departmentId) return reply;
+    const { rows: [file] } = await pool!.query<{ name: string; file_data: Buffer }>(`SELECT copy.name,copy.file_data
+      ${fromSaved} AND ${visibleSavedFilePolicy("view")} AND copy.songbeamer_selected`,
+    [departmentId, request.params.id, request.authenticatedUser!.id]);
+    if (!file || !/\.sng$/i.test(file.name) || !validArrangementAttachment(file.name, file.file_data)) {
+      return replyError(reply, 404, "source_unavailable", "Selected SongBeamer file not found.");
+    }
+    return sendChurchToolsAttachment(reply, file.name, file.file_data);
+  });
+
+  async function changeSavedFile(request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply,
+    change: { type: "select" | "remove"; fileId: string } | { type: "clear" },
+  ) {
     const departmentId = await location(request, reply, true);
     if (!departmentId || !deps.validateMutation(request, reply)) return reply;
+    const values = [departmentId, request.params.id, request.authenticatedUser!.id];
     const client = await pool!.connect();
+    let committed = false;
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL lock_timeout = '5s'");
       if (!await deps.lockDepartmentForWrite(client, departmentId)) {
-        await client.query("ROLLBACK");
         return replyError(reply, 423, "location_read_only", "This location is read-only.");
       }
+      // Same ordering as reviewed copies. A delete cannot race selection of its file.
+      await lockArrangementAttachmentStorage(client, departmentId);
+      const { rows: [candidate] } = await client.query<{ song_id: string }>(
+        `SELECT song.id AS song_id ${visibleTarget} AND ${visibleSavedFilePolicy("edit")}`, values,
+      );
+      const permitted = candidate && await lockWorshipSongForCategoryEdit(client, {
+        departmentId, songId: candidate.song_id, userId: request.authenticatedUser!.id,
+      });
+      const target = permitted && (await client.query(
+        `SELECT 1 ${visibleTarget} AND song.id=$3 FOR SHARE OF a`, [departmentId, request.params.id, candidate.song_id],
+      )).rowCount;
+      if (!target) return replyError(reply, 404, "source_unavailable", "Arrangement not found.");
       if (!fileStorageEnabled() || !await lockArrangementFileAdministrator(client, departmentId, request.authenticatedUser!.id)) {
-        await client.query("ROLLBACK");
         return replyError(reply, 403, "storage_access_denied", "File Storage management access is required.");
       }
-      const { rowCount } = await client.query(`UPDATE ${arrangementAttachmentTable} SET file_data=NULL
-        WHERE id IN (SELECT copy.id ${fromSaved} AND ${worshipSongCategoryAccessSql("song", "$1", "$3", "edit")} AND copy.id=$4)`,
-      [departmentId, request.params.id, request.authenticatedUser!.id, request.params.fileId]);
+      if (change.type === "remove") {
+        const { rowCount } = await client.query(`UPDATE ${arrangementAttachmentTable} SET file_data=NULL,songbeamer_selected=false
+          WHERE id IN (SELECT copy.id ${fromSaved} AND ${visibleSavedFilePolicy("edit")} AND copy.id=$4)`, [...values, change.fileId]);
+        if (!rowCount) return replyError(reply, 404, "source_unavailable", "Saved arrangement file not found.");
+      } else {
+        let file: (SavedFile & { file_data: Buffer }) | undefined;
+        if (change.type === "select") {
+          const read = await client.query<SavedFile & { file_data: Buffer }>(`SELECT ${savedColumns},copy.file_data ${fromSaved}
+            AND ${visibleSavedFilePolicy("edit")} AND copy.id=$4 FOR UPDATE OF copy`, [...values, change.fileId]);
+          file = read.rows[0];
+          if (!file) return replyError(reply, 404, "source_unavailable", "Saved arrangement file not found.");
+          if (!/\.sng$/i.test(file.fileName) || !validArrangementAttachment(file.fileName, file.file_data)) {
+            return replyError(reply, 422, "unsupported_file", "Choose a valid saved SongBeamer file.");
+          }
+        }
+        await client.query(`UPDATE ${arrangementAttachmentTable} SET songbeamer_selected=false
+          WHERE department_id=$1 AND arrangement_id=$2 AND songbeamer_selected AND id IS DISTINCT FROM $3::uuid`,
+        [departmentId, request.params.id, file?.fileId ?? null]);
+        if (file) {
+          await client.query(`UPDATE ${arrangementAttachmentTable} SET songbeamer_selected=true WHERE id=$1`, [file.fileId]);
+          await client.query("COMMIT");
+          committed = true;
+          const { file_data: _bytes, ...metadata } = file;
+          return { file: metadata };
+        }
+      }
       await client.query("COMMIT");
-      if (!rowCount) return replyError(reply, 404, "source_unavailable", "Saved arrangement file not found.");
+      committed = true;
       return reply.code(204).send();
     } catch (error) {
-      await client.query("ROLLBACK");
+      if (error && typeof error === "object" && "code" in error && error.code === "55P03") {
+        return replyError(reply, 409, "selection_busy", "The arrangement files are being changed. Try again.");
+      }
       throw error;
-    } finally { client.release(); }
-  });
+    } finally {
+      if (!committed) await client.query("ROLLBACK").catch(() => {});
+      client.release();
+    }
+  }
+
+  routes.put<{ Params: { id: string }; Body: { fileId: string } }>(songBeamerPath, {
+    schema: { params: targetParams, body: { type: "object", additionalProperties: false, required: ["fileId"], properties: { fileId: uuid } } },
+  }, (request, reply) => changeSavedFile(request, reply, { type: "select", fileId: request.body.fileId }));
+
+  routes.delete<{ Params: { id: string } }>(songBeamerPath, { schema: { params: targetParams } },
+    (request, reply) => changeSavedFile(request, reply, { type: "clear" }));
+
+  routes.delete<{ Params: { id: string; fileId: string } }>(savedPath + "/:fileId", { schema: { params: fileParams } },
+    (request, reply) => changeSavedFile(request, reply, { type: "remove", fileId: request.params.fileId }));
 }

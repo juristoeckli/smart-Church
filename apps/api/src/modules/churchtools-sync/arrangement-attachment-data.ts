@@ -1,10 +1,17 @@
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import { sourceDownload } from "./event-attachments.js";
 
 export const arrangementAttachmentTable = "churchtools_migration_arrangement_attachment_copies";
+export const songBeamerSelectionColumn = "songbeamer_selected";
 export const maxArrangementAttachmentSize = 10 * 1024 * 1024;
 export const maxArrangementAttachmentBatch = 20 * 1024 * 1024;
 export const maxArrangementAttachmentStorage = 64 * 1024 * 1024;
+
+export async function lockArrangementAttachmentStorage(client: Pick<PoolClient, "query">, departmentId: string) {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('churchtools-arrangement-files:' || $1::uuid::text,0))", [departmentId]);
+}
+
 const kinds = new Set(["txt", "sng", "pdf", "mp3", "chordpro"]);
 type AttachmentKind = "txt" | "sng" | "pdf" | "mp3" | "chordpro";
 export type SourceArrangementFile = { id: string; name: string; bytes: number | null; kind: AttachmentKind; url: URL; fingerprint: string };
@@ -100,11 +107,17 @@ export function validArrangementAttachment(name: string, bytes: Buffer) {
   } catch { return false; }
 }
 
-export function validateArrangementAttachmentSnapshot(rows: readonly Record<string, unknown>[]) {
+export function validateArrangementAttachmentSnapshot(rows: readonly Record<string, unknown>[], hasSelection = false) {
   if (!Array.isArray(rows)) throw new Error("Invalid arrangement attachment snapshot.");
   let total = 0;
+  const selections = new Set<string>();
   for (const row of rows) {
-    const { name, bytes, file_data: data } = row;
+    const { name, bytes, file_data: data, arrangement_id: arrangementId, songbeamer_selected: selected } = row;
+    if (hasSelection && (typeof selected !== "boolean" || (selected && (
+      typeof arrangementId !== "string" || selections.has(arrangementId.toLowerCase())
+      || typeof name !== "string" || !/\.sng$/i.test(name) || data === null
+    )))) throw new Error("An arrangement attachment snapshot contains an invalid SongBeamer selection.");
+    if (selected === true && typeof arrangementId === "string") selections.add(arrangementId.toLowerCase());
     if (typeof name !== "string" || name.length > 160 || badFilename.test(name) || !fileKind(name)
       || typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1 || bytes > maxArrangementAttachmentSize) {
       throw new Error("An arrangement attachment snapshot contains invalid file metadata.");

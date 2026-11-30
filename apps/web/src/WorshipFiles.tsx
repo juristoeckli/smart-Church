@@ -25,7 +25,7 @@ function transposeError(status: number, code?: string) {
   return translate("events.worshipTransposeFailed");
 }
 
-function AudioPreview({ downloadPath, departmentId, label }: { downloadPath: string; departmentId: string; label: string }) {
+export function AudioPreview({ downloadPath, departmentId, label }: { downloadPath: string; departmentId: string; label: string }) {
   const [source, setSource] = useState("");
   const [failed, setFailed] = useState(false);
 

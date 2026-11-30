@@ -2,12 +2,14 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { savedProjectionFiles } from "./worship-projection-files";
+import { downloadChurchToolsSongBeamer } from "./modules/churchtools-sync/arrangement-file-endpoints";
 import { downloadSongBeamerSchedule, downloadSongBeamerBundle } from "./song-beamer-schedule";
 
-export function SongBeamerExport({ event, songs, departmentId }: {
+export function SongBeamerExport({ event, songs, departmentId, useChurchToolsFiles = false }: {
   event: Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
   songs: WorshipSong[];
   departmentId: string;
+  useChurchToolsFiles?: boolean;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [includeArrangements, setIncludeArrangements] = useState(false);
@@ -21,7 +23,8 @@ export function SongBeamerExport({ event, songs, departmentId }: {
     setError("");
     setResult(undefined);
     try {
-      const source = await savedProjectionFiles(event, songs, departmentId, "songbeamer", includeArrangements, files);
+      const source = await savedProjectionFiles(event, songs, departmentId, "songbeamer", includeArrangements, files,
+        useChurchToolsFiles ? downloadChurchToolsSongBeamer : undefined);
       setResult(await downloadSongBeamerBundle(event, songs, includeArrangements, source));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create the SongBeamer bundle.");
