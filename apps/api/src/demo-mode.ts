@@ -77,10 +77,21 @@ async function seedDemo(pool: Pool | PoolClient) {
 
 export async function initializeDemo(pool: Pool) {
   if (!demoModeEnabled) return;
-  await pool.query("CREATE TABLE IF NOT EXISTS demo_reset_state (id BOOLEAN PRIMARY KEY DEFAULT true CHECK(id), last_reset_date DATE)");
-  await pool.query("INSERT INTO demo_reset_state(id) VALUES(true) ON CONFLICT DO NOTHING");
-  await seedDemo(pool);
-  await pool.query("UPDATE departments SET name='Demo Church' WHERE id=$1", [departmentUuid]);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL smart_church.redundancy_restore='on'");
+    await client.query("CREATE TABLE IF NOT EXISTS demo_reset_state (id BOOLEAN PRIMARY KEY DEFAULT true CHECK(id), last_reset_date DATE)");
+    await client.query("INSERT INTO demo_reset_state(id) VALUES(true) ON CONFLICT DO NOTHING");
+    await seedDemo(client);
+    await client.query("UPDATE departments SET name='Demo Church' WHERE id=$1", [departmentUuid]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function resetDemo(pool: Pool) {
