@@ -6,7 +6,7 @@ Imported ChurchTools and Elvanto event assignments remain read-only, so staff no
 
 ## Volunteer duty swaps
 
-An assigned volunteer can request a swap with someone on the same upcoming event or someone serving in the same role on a different upcoming event. A pending request can be accepted or declined by the recipient, or cancelled by the requester. Acceptance exchanges the assignments together. Swaps within one event return both assignments to pending. Swaps across events confirm both assignments. Requests appear in Services & Events and on Home, and opted-in recipients can also receive email notifications.
+An assigned volunteer can request a swap with someone on the same upcoming event or someone serving in the same role on a different upcoming event. Select one or more eligible volunteers and send swap requests together. Smart-Church verifies the whole selection before sending requests. If one volunteer accepts, the assignments are exchanged and the other pending offers for those assignments close. A volunteer can decline their own offer while the others stay open. The requester can cancel pending offers individually. Swaps within one event return both assignments to pending. Swaps across events confirm both assignments. Requests appear in Services & Events and on Home, and opted-in recipients can also receive email notifications.
 
 To disable exchanges for all assignments linked to a role, turn off **Allow volunteer swaps for this role** in **Staffing roles**. An event slot can also disable exchanges independently. Both settings are checked when creating or accepting a request. A volunteer can still decline or cancel a pending swap after the role is disabled. Imported assignments remain read-only.
 

@@ -41,6 +41,7 @@ import { newCatalogStaffingAssignments, registerStaffingRoleCandidateLookup, val
 import { reviewedStaffingLineup, staffingLineupSlotMatches, type StaffingBulkAssignment } from "./event-staffing-lineup.js";
 import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
 import { canSwapDutyPositions, dutySwapPositionPolicySql } from "./duty-swap-policy.js";
+import { cancelConflictingDutySwaps } from "./duty-swap-conflicts.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
 import { listAgendaTemplateCalendars, validTemplateSermonSeries } from "./service-plan-template-metadata.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
@@ -4244,15 +4245,24 @@ app.get("/api/event-position-swaps", async (request, reply): Promise<EventPositi
 
 type DutySwapEvent = { id: string; positions: NonNullable<ServiceEvent["positions"]>; source_system: string | null; event_date: string; cancelled_at: Date | null };
 
-async function lockDutySwapEvents(client: PoolClient, departmentId: string, sourceId: string, targetId: string) {
+async function lockDutySwapEvents(client: PoolClient, departmentId: string, sourceId: string, targetIds: readonly string[]) {
   const events = await client.query<DutySwapEvent>(
     `SELECT id,positions,source_system,to_char(event_date,'YYYY-MM-DD') AS event_date,cancelled_at
-       FROM service_events WHERE department_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`,
-    [departmentId, [sourceId, targetId]],
+       FROM service_events WHERE department_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
+    [departmentId, [...new Set([sourceId, ...targetIds])]],
   );
   const today = new Date().toISOString().slice(0, 10);
   const eventsById = new Map(events.rows.map(event => [event.id, event]));
-  return { source: eventsById.get(sourceId), target: eventsById.get(targetId), today };
+  return { source: eventsById.get(sourceId), target: eventsById.get(targetIds[0]), eventsById, today };
+}
+
+async function lockActiveDutySwapContacts(client: PoolClient, departmentId: string, contactIds: readonly string[]) {
+  const ids = [...new Set(contactIds.map(id => id.toLowerCase()))];
+  const active = await client.query(
+    "SELECT id FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[]) AND archived_at IS NULL ORDER BY id FOR SHARE",
+    [departmentId, ids],
+  );
+  return active.rowCount === ids.length;
 }
 
 function sameDutySwapRole(from: DutySwapEvent["positions"][number], to: DutySwapEvent["positions"][number]) {
@@ -4260,68 +4270,138 @@ function sameDutySwapRole(from: DutySwapEvent["positions"][number], to: DutySwap
     && (from.category ?? "").trim().toLowerCase() === (to.category ?? "").trim().toLowerCase();
 }
 
-app.post<{ Params: { id: string }; Body: { fromPositionIndex: number; toPositionIndex: number; targetEventId?: string } }>("/api/events/:id/position-swaps", {
-  schema: {
-    params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["fromPositionIndex", "toPositionIndex"], properties: { fromPositionIndex: { type: "integer", minimum: 0, maximum: 100 }, toPositionIndex: { type: "integer", minimum: 0, maximum: 100 }, targetEventId: { type: "string", format: "uuid" } } },
+type DutySwapTarget = { targetEventId: string; toPositionIndex: number; targetContactId: string };
+type DutySwapBody = { fromPositionIndex: number; toPositionIndex?: number; targetEventId?: string; targets?: DutySwapTarget[] };
+
+const dutySwapPositionIndex = { type: "integer", minimum: 0, maximum: 100 } as const;
+const dutySwapUuid = { type: "string", format: "uuid" } as const;
+const dutySwapTargets = {
+  type: "array", minItems: 1, maxItems: 10, uniqueItems: true,
+  items: {
+    type: "object", additionalProperties: false, required: ["targetEventId", "toPositionIndex", "targetContactId"],
+    properties: { targetEventId: dutySwapUuid, toPositionIndex: dutySwapPositionIndex, targetContactId: dutySwapUuid },
   },
-}, async (request, reply): Promise<{ id: string; status: string } | { error: string }> => {
+} as const;
+
+app.post<{ Params: { id: string }; Body: DutySwapBody }>("/api/events/:id/position-swaps", {
+  schema: {
+    params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: dutySwapUuid } },
+    body: { type: "object", additionalProperties: false, required: ["fromPositionIndex"], properties: {
+      fromPositionIndex: dutySwapPositionIndex, toPositionIndex: dutySwapPositionIndex, targetEventId: dutySwapUuid, targets: dutySwapTargets,
+    } },
+  },
+}, async (request, reply): Promise<{ id: string; status: string } | { ids: string[]; status: string } | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply);
   if (!selectedDepartmentId) return reply;
-  const linkedContact = await pool.query<{ contact_id: string | null }>("SELECT contact_id FROM department_memberships WHERE user_id=$1 AND department_id=$2", [request.authenticatedUser?.id, selectedDepartmentId]);
+  const sourceId = request.params.id.toLowerCase();
+  const { fromPositionIndex, toPositionIndex, targetEventId, targets } = request.body;
+  if (targets ? toPositionIndex !== undefined || targetEventId !== undefined : toPositionIndex === undefined) {
+    return reply.code(400).send({ error: "Send either a single volunteer or a list of volunteers to request a swap." });
+  }
+  const selections = targets?.map(({ targetEventId, toPositionIndex, targetContactId }) => ({
+    eventId: targetEventId.toLowerCase(), positionIndex: toPositionIndex, expectedContactId: targetContactId.toLowerCase(),
+  })) ?? [{ eventId: targetEventId?.toLowerCase() ?? sourceId, positionIndex: toPositionIndex!, expectedContactId: undefined }];
+  const uniqueSlots = new Set(selections.map(selection => selection.eventId + ":" + selection.positionIndex));
+  const uniquePeople = new Set(selections.map(selection => selection.expectedContactId));
+  if (uniqueSlots.size !== selections.length || uniquePeople.size !== selections.length) {
+    return reply.code(400).send({ error: "Choose each volunteer and position only once." });
+  }
+  const actorId = request.authenticatedUser!.id;
+  const linkedContact = await pool.query<{ contact_id: string | null }>("SELECT contact_id FROM department_memberships WHERE user_id=$1 AND department_id=$2", [actorId, selectedDepartmentId]);
   const contactId = linkedContact.rows[0]?.contact_id;
   if (!contactId) return reply.code(409).send({ error: "Link your location membership to your person record before requesting a swap." });
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     if (!await lockDepartmentForWrite(client, selectedDepartmentId)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This location is read-only." }); }
-    const targetEventId = request.body.targetEventId?.toLowerCase() ?? request.params.id.toLowerCase();
-    const sourceEventId = request.params.id.toLowerCase();
-    const acrossEvents = targetEventId !== sourceEventId;
-    const { source, target, today } = await lockDutySwapEvents(client, selectedDepartmentId, sourceEventId, targetEventId);
-    if (!source || !target) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This gathering could not be found." }); }
-    if (source.cancelled_at || target.cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Volunteer swaps are closed." }); }
-    if (source.source_system || target.source_system) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
-    if (source.event_date < today || target.event_date < today) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "You cannot request a swap for a gathering that has already taken place." }); }
-    const from = source.positions?.[request.body.fromPositionIndex];
-    const to = target.positions?.[request.body.toPositionIndex];
-    if (!from || from.contactId !== contactId) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "You may request a swap only for your own assigned position." }); }
-    const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
-    if (!to?.contactId || to.contactId === contactId
-      || (!canManage && !canViewStaffingPosition(await readStaffingCategoryMap(client, selectedDepartmentId), to, contactId))) {
-      await client.query("ROLLBACK");
-      return reply.code(400).send({ error: "Choose a different assigned volunteer to request the swap from." });
+    const { source, eventsById, today } = await lockDutySwapEvents(client, selectedDepartmentId, sourceId, selections.map(selection => selection.eventId));
+    if (!source || selections.some(selection => !eventsById.has(selection.eventId))) {
+      await client.query("ROLLBACK"); return reply.code(404).send({ error: "This gathering could not be found." });
     }
-    if (isSourceManagedServicePosition(from) || isSourceManagedServicePosition(to)) {
+    const events = [...eventsById.values()];
+    if (events.some(event => event.cancelled_at)) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Volunteer swaps are closed." }); }
+    if (events.some(event => event.source_system)) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." }); }
+    if (events.some(event => event.event_date < today)) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "You cannot request a swap for a gathering that has already taken place." }); }
+    const from = source.positions?.[fromPositionIndex];
+    if (!from || from.contactId !== contactId) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "You may request a swap only for your own assigned position." }); }
+    if (isSourceManagedServicePosition(from)) {
       await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." });
     }
-    if (!await canSwapDutyPositions(client, selectedDepartmentId, [from, to])) {
+    const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
+    const staffingCategories = canManage ? null : await readStaffingCategoryMap(client, selectedDepartmentId);
+    const candidates: Array<{ eventId: string; positionIndex: number; contactId: string; position: DutySwapEvent["positions"][number] }> = [];
+    for (const selection of selections) {
+      const target = eventsById.get(selection.eventId)!;
+      const to = target.positions?.[selection.positionIndex];
+      if ((staffingCategories && to && !canViewStaffingPosition(staffingCategories, to, contactId))) {
+        await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose a different assigned volunteer to request the swap from." });
+      }
+      if (selection.expectedContactId && to?.contactId?.toLowerCase() !== selection.expectedContactId) {
+        await client.query("ROLLBACK"); return reply.code(409).send({ error: "A selected volunteer changed. Refresh the schedule before requesting the swap." });
+      }
+      if (!to?.contactId || to.contactId === contactId) {
+        await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose a different assigned volunteer to request the swap from." });
+      }
+      if (isSourceManagedServicePosition(to)) {
+        await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." });
+      }
+      const acrossEvents = target.id !== sourceId;
+      if (!acrossEvents && fromPositionIndex === selection.positionIndex) {
+        await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose a different assigned position." });
+      }
+      if (acrossEvents && !sameDutySwapRole(from, to)) {
+        await client.query("ROLLBACK"); return reply.code(409).send({ error: "Choose the same role at another gathering." });
+      }
+      if (acrossEvents && (source.positions.some(position => position.contactId === to.contactId)
+          || target.positions.some(position => position.contactId === contactId))) {
+        await client.query("ROLLBACK"); return reply.code(409).send({ error: "One of the volunteers is already assigned to the other gathering." });
+      }
+      candidates.push({ eventId: target.id, positionIndex: selection.positionIndex, contactId: to.contactId, position: to });
+    }
+    if (!await canSwapDutyPositions(client, selectedDepartmentId, [from, ...candidates.map(candidate => candidate.position)])) {
       await client.query("ROLLBACK"); return reply.code(409).send({ error: "Volunteer swaps are disabled for one of these roles." });
     }
-    if (!acrossEvents && request.body.fromPositionIndex === request.body.toPositionIndex) {
-      await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose a different assigned position." });
-    }
-    if (acrossEvents && !sameDutySwapRole(from, to)) {
-      await client.query("ROLLBACK"); return reply.code(409).send({ error: "Choose the same role at another gathering." });
-    }
-    if (acrossEvents && (source.positions.some(position => position.contactId === to.contactId)
-        || target.positions.some(position => position.contactId === contactId))) {
-      await client.query("ROLLBACK"); return reply.code(409).send({ error: "One of the volunteers is already assigned to the other gathering." });
-    }
-    const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId, [
-      { ...from, contactId: to.contactId }, { ...to, contactId },
-    ], true);
+    const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId, candidates.flatMap(candidate => [
+      { ...from, contactId: candidate.contactId }, { ...candidate.position, contactId },
+    ]), true);
     if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }
-    const result = await client.query<{ id: string }>(
-      `INSERT INTO event_position_swap_requests(id,event_id,from_position_index,to_position_index,requester_contact_id,target_contact_id,target_event_id)
-       VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id`,
-      [randomUUID(), request.params.id, request.body.fromPositionIndex, request.body.toPositionIndex, contactId, to.contactId, acrossEvents ? targetEventId : null],
-    );
-    if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "A matching swap request is already waiting for a response." }); }
-    await recordDutySwapNotice(client, selectedDepartmentId, targetEventId, result.rows[0].id, to.contactId, request.authenticatedUser!.id, "pending");
+    if (targets) {
+      for (const candidate of candidates) {
+        for (const [position, eventDate] of [
+          [{ ...from, contactId: candidate.contactId }, source.event_date],
+          [{ ...candidate.position, contactId }, eventsById.get(candidate.eventId)!.event_date],
+        ] as const) {
+          if (!position.qualificationIds?.length) continue;
+          const error = await validatePositionRequirements(selectedDepartmentId, [position], client, eventDate);
+          if (error) { await client.query("ROLLBACK"); return reply.code(409).send({ error }); }
+        }
+      }
+      const membership = await client.query("SELECT 1 FROM department_memberships WHERE user_id=$1 AND department_id=$2 AND contact_id=$3 FOR SHARE",
+        [actorId, selectedDepartmentId, contactId]);
+      if (!membership.rowCount || !await lockActiveDutySwapContacts(client, selectedDepartmentId, [contactId, ...candidates.map(candidate => candidate.contactId)])) {
+        await client.query("ROLLBACK"); return reply.code(409).send({ error: "A selected volunteer changed. Refresh the schedule before requesting the swap." });
+      }
+      const duplicate = await client.query(`SELECT 1 FROM event_position_swap_requests
+        WHERE event_id=$1 AND from_position_index=$2 AND requester_contact_id=$3 AND status='pending' AND target_contact_id=ANY($4::uuid[]) LIMIT 1`,
+      [sourceId, fromPositionIndex, contactId, candidates.map(candidate => candidate.contactId)]);
+      if (duplicate.rowCount) {
+        await client.query("ROLLBACK"); return reply.code(409).send({ error: "A selected volunteer already has a pending offer for this assignment." });
+      }
+    }
+    const offers = candidates.map(candidate => ({ ...candidate, id: randomUUID() }));
+    const result = await client.query(`INSERT INTO event_position_swap_requests
+      (id,event_id,from_position_index,to_position_index,requester_contact_id,target_contact_id,target_event_id)
+      SELECT offer.id,$1,$2,offer.position_index,$3,offer.contact_id,NULLIF(offer.target_event_id,$1::uuid)
+        FROM jsonb_to_recordset($4::jsonb) AS offer(id uuid,target_event_id uuid,position_index integer,contact_id uuid)
+      ON CONFLICT DO NOTHING RETURNING id`,
+    [sourceId, fromPositionIndex, contactId, JSON.stringify(offers.map(offer => ({
+      id: offer.id, target_event_id: offer.eventId, position_index: offer.positionIndex, contact_id: offer.contactId,
+    })))]);
+    if (result.rowCount !== offers.length) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "A matching swap request is already waiting for a response." }); }
+    for (const offer of offers) await recordDutySwapNotice(client, selectedDepartmentId, offer.eventId, offer.id, offer.contactId, actorId, "pending");
     await client.query("COMMIT");
-    return reply.code(201).send({ id: result.rows[0].id, status: "pending" });
+    return reply.code(201).send(targets ? { ids: offers.map(offer => offer.id), status: "pending" } : { id: offers[0].id, status: "pending" });
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 });
@@ -4354,7 +4434,7 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
     const isTarget = row.target_contact_id === contactId;
     const isRequester = row.requester_contact_id === contactId;
     if (!canManage && !(request.body.decision === "cancelled" && isRequester) && !(request.body.decision !== "cancelled" && isTarget)) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Only the requested volunteer can respond, and only the requester can cancel." }); }
-    const { source, target, today } = await lockDutySwapEvents(client, selectedDepartmentId, row.event_id, row.target_event_id ?? row.event_id);
+    const { source, target, today } = await lockDutySwapEvents(client, selectedDepartmentId, row.event_id, [row.target_event_id ?? row.event_id]);
     const current = await client.query<{ status: string }>("SELECT status FROM event_position_swap_requests WHERE id=$1 FOR UPDATE", [request.params.id]);
     if (current.rows[0]?.status !== "pending") { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This swap request has already been answered." }); }
     if (request.body.decision !== "cancelled" && (source?.cancelled_at || target?.cancelled_at)) {
@@ -4385,6 +4465,9 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
       const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId,
         [source.positions[row.from_position_index], target.positions[row.to_position_index]], true);
       if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }
+      if (!await lockActiveDutySwapContacts(client, selectedDepartmentId, [row.requester_contact_id, row.target_contact_id])) {
+        await client.query("ROLLBACK"); return reply.code(409).send({ error: "A volunteer is no longer active for this swap." });
+      }
       for (const event of acrossEvents ? [source, target] : [source]) {
         const qualificationError = await validatePositionRequirements(selectedDepartmentId, event.positions, client, event.event_date);
         if (qualificationError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The swap cannot be completed: ${qualificationError}` }); }
@@ -4408,11 +4491,28 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
       }
     }
     await client.query("UPDATE event_position_swap_requests SET status=$2,responded_at=now() WHERE id=$1", [request.params.id, request.body.decision]);
+    if (request.body.decision === "accepted") {
+      const cancelled = await cancelConflictingDutySwaps(client, selectedDepartmentId, request.params.id, [
+        { event_id: row.event_id, position_index: row.from_position_index, contact_id: row.requester_contact_id },
+        { event_id: row.target_event_id ?? row.event_id, position_index: row.to_position_index, contact_id: row.target_contact_id },
+      ]);
+      const siblings = cancelled.filter(offer => offer.event_id === row.event_id
+        && offer.from_position_index === row.from_position_index && offer.requester_contact_id === row.requester_contact_id);
+      for (const offer of siblings) {
+        await recordDutySwapNotice(client, selectedDepartmentId, offer.target_event_id, offer.id, offer.target_contact_id, null, "cancelled");
+      }
+    }
     const recipientContact = request.body.decision === "cancelled" ? row.target_contact_id : row.requester_contact_id;
     await recordDutySwapNotice(client, selectedDepartmentId, request.body.decision === "cancelled" ? row.target_event_id ?? row.event_id : row.event_id, request.params.id, recipientContact, request.authenticatedUser!.id, request.body.decision);
     await client.query("COMMIT");
     return { status: request.body.decision };
-  } catch (error) { await client.query("ROLLBACK"); throw error; }
+  } catch (error) {
+    await client.query("ROLLBACK");
+    if (error && typeof error === "object" && "code" in error && error.code === "40P01") {
+      return reply.code(409).send({ error: "The event assignments changed while processing this swap. Refresh and try again." });
+    }
+    throw error;
+  }
   finally { client.release(); }
 });
 

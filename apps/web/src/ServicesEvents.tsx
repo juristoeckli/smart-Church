@@ -361,11 +361,85 @@ function EventPositionStaffNotes({ event, departmentId, canManage }: { event: Se
   </section>;
 }
 
-function EventPositionSwapControls({ event, rosterEvents, contacts, swaps, selectedTargets, categoryFilter, onSelectTarget, onRequest, onRespond }: {
-  event: ServiceEvent; rosterEvents: ServiceEvent[]; contacts: Contact[]; swaps: EventPositionSwap[]; selectedTargets: Record<string, string>;
+type SwapTarget = { targetEventId: string; toPositionIndex: number; targetContactId: string };
+type SwapCandidate = SwapTarget & { key: string; label: string; declinedPreviously: boolean };
+const maxSwapOffers = 10;
+
+function PositionSwapPicker({ positionName, candidates, onRequest }: {
+  positionName: string;
+  candidates: SwapCandidate[];
+  onRequest: (targets: SwapTarget[]) => Promise<void>;
+}) {
+  const [selected, setSelected] = useState<SwapCandidate[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  const selectedContacts = new Set(selected.map(candidate => candidate.targetContactId));
+  const available = candidates.filter(candidate => !selectedContacts.has(candidate.targetContactId));
+  const currentByKey = new Map(candidates.map(candidate => [candidate.key, candidate]));
+  const containsUnavailable = selected.some(candidate => !currentByKey.has(candidate.key));
+  if (!candidates.length && !selected.length) return null;
+
+  function selectCandidate(key: string) {
+    const candidate = currentByKey.get(key);
+    if (!candidate || pending.current) return;
+    setSelected(current => current.length >= maxSwapOffers
+      || current.some(item => item.targetContactId === candidate.targetContactId) ? current : [...current, candidate]);
+    setError("");
+  }
+
+  async function request() {
+    if (pending.current || !selected.length || containsUnavailable) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await onRequest(selected.map(({ targetEventId, toPositionIndex, targetContactId }) => ({ targetEventId, toPositionIndex, targetContactId })));
+      setSelected([]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : translate("events.swapOfferFailed"));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  return <div className="event-position-swap-request">
+    <div className="stack">
+      <label>{translate("events.swapOfferChoose").replace("{role}", () => positionName)}
+        <select value="" disabled={busy || selected.length >= maxSwapOffers || !available.length}
+          onChange={change => selectCandidate(change.currentTarget.value)}>
+          <option value="">{translate("events.swapOfferAdd")}</option>
+          {available.map(candidate => <option key={candidate.key} value={candidate.key}>
+            {candidate.label}{candidate.declinedPreviously && " · " + translate("events.swapOfferPreviouslyDeclined")}
+          </option>)}
+        </select>
+      </label>
+      <small>{translate("events.swapOfferLimit").replace("{limit}", String(maxSwapOffers))}</small>
+      {selected.length > 0 && <ul aria-label={translate("events.swapOfferSelected")}>
+        {selected.map(candidate => {
+          const current = currentByKey.get(candidate.key);
+          return <li key={candidate.key}>
+            {current?.label ?? candidate.label}
+            {current?.declinedPreviously && " · " + translate("events.swapOfferPreviouslyDeclined")}
+            {!current && " · " + translate("events.swapOfferUnavailable")}
+            {" "}<button type="button" className="button button-secondary" disabled={busy}
+              aria-label={translate("events.swapOfferRemove").replace("{candidate}", () => candidate.label)}
+              onClick={() => { setSelected(items => items.filter(item => item.key !== candidate.key)); setError(""); }}>{translate("events.remove")}</button>
+          </li>;
+        })}
+      </ul>}
+      <button type="button" className="button button-secondary" disabled={busy || !selected.length || containsUnavailable}
+        onClick={() => void request()}>{translate(selected.length === 1 ? "events.swapOfferSendOne" : "events.swapOfferSend")}</button>
+      {error && <p role="alert">{translateEventText(error)}</p>}
+    </div>
+  </div>;
+}
+
+function EventPositionSwapControls({ event, rosterEvents, contacts, swaps, categoryFilter, onRequest, onRespond }: {
+  event: ServiceEvent; rosterEvents: ServiceEvent[]; contacts: Contact[]; swaps: EventPositionSwap[];
   categoryFilter: string;
-  onSelectTarget: (positionIndex: number, target: string) => void;
-  onRequest: (positionIndex: number, targetEventId: string, targetPositionIndex: number) => void;
+  onRequest: (positionIndex: number, targets: SwapTarget[]) => Promise<void>;
   onRespond: (swap: EventPositionSwap, decision: "accepted" | "declined" | "cancelled") => void;
 }) {
   if (event.cancelledAt || event.importedFrom) return null;
@@ -377,32 +451,32 @@ function EventPositionSwapControls({ event, rosterEvents, contacts, swaps, selec
   const roleText = (value?: string) => (value ?? "").trim().toLowerCase();
   return <div className="event-position-swaps">
     {event.eventDate >= today && event.positions?.map((position, positionIndex) => {
-      if (!position.canRespond || position.swapAllowed === false || position.canSwap === false || !matchesCategory(position)) return null;
+      if (!position.contactId || !position.canRespond || position.churchToolsManaged
+        || position.swapAllowed === false || position.canSwap === false || !matchesCategory(position)) return null;
+      const outgoing = eventSwaps.filter(swap => swap.event_id === event.id && swap.from_position_index === positionIndex
+        && swap.requester_contact_id === position.contactId);
+      const pendingContacts = new Set(outgoing.filter(swap => swap.status === "pending").map(swap => swap.target_contact_id));
+      const declined = new Set(outgoing.filter(swap => swap.status === "declined")
+        .map(swap => [swap.target_event_id, swap.to_position_index, swap.target_contact_id].join(":")));
       const candidates = rosterEvents.flatMap(candidate => {
         const sameEvent = candidate.id === event.id;
         if (candidate.cancelledAt || candidate.importedFrom || candidate.eventDate < today ||
             (!sameEvent && candidate.positions?.some(role => role.contactId === position.contactId))) return [];
         return (candidate.positions ?? []).flatMap((role, index) => {
-          if (!role.contactId || role.contactId === position.contactId || role.swapAllowed === false || role.canSwap === false) return [];
+          const contactId = role.contactId;
+          if (!contactId || contactId === position.contactId || pendingContacts.has(contactId) || role.churchToolsManaged
+            || role.swapAllowed === false || role.canSwap === false) return [];
           if (sameEvent ? !matchesCategory(role) : roleText(role.name) !== roleText(position.name) ||
-              roleText(role.category) !== roleText(position.category) || event.positions?.some(other => other.contactId === role.contactId)) return [];
-          const person = contacts.find(contact => contact.id === role.contactId);
-          const volunteer = person ? `${person.firstName} ${person.lastName}` : "Assigned volunteer";
-          const when = sameEvent ? "" : ` · ${formatEventDate(candidate.eventDate)} · ${candidate.title}`;
-          return [{ eventId: candidate.id, index, key: `${candidate.id}:${index}`, label: `${role.name} · ${volunteer}${when}` }];
+              roleText(role.category) !== roleText(position.category) || event.positions?.some(other => other.contactId === contactId)) return [];
+          const person = contacts.find(contact => contact.id === contactId);
+          const volunteer = person ? person.firstName + " " + person.lastName : role.assigneeName || translate("events.swapOfferVolunteer");
+          const key = [candidate.id, index, contactId].join(":");
+          const label = [role.name, volunteer, formatEventDate(candidate.eventDate), candidate.title].join(" · ");
+          return [{ targetEventId: candidate.id, toPositionIndex: index, targetContactId: contactId, key, label, declinedPreviously: declined.has(key) }];
         });
       });
-      if (!candidates.length) return null;
-      const selected = candidates.find(candidate => candidate.key === selectedTargets[`${event.id}:${positionIndex}`]);
-      return <div className="event-position-swap-request" key={`swap-select-${positionIndex}`}>
-        <select aria-label={`Choose a volunteer to swap ${position.name} with`} value={selected?.key ?? ""}
-          onChange={(change) => onSelectTarget(positionIndex, change.target.value)}>
-          <option value="">Choose a volunteer to swap with</option>
-          {candidates.map((candidate) => <option key={candidate.key} value={candidate.key}>{candidate.label}</option>)}
-        </select>
-        <button type="button" className="button button-secondary" disabled={!selected}
-          onClick={() => selected && onRequest(positionIndex, selected.eventId, selected.index)}>Request swap</button>
-      </div>;
+      return <PositionSwapPicker key={positionIndex + ":" + position.contactId} positionName={position.name}
+        candidates={candidates} onRequest={targets => onRequest(positionIndex, targets)} />;
     })}
     {eventSwaps.map((swap) => <div className="event-position-swap-request" key={swap.id}>
       <span>{swap.requester_name} requests a swap: {swap.from_position_name}{swap.target_event_id !== swap.event_id ? ` (${formatEventDate(swap.event_date)} · ${swap.event_title})` : ""} ↔ {swap.to_position_name}{swap.target_event_id !== swap.event_id ? ` (${formatEventDate(swap.target_event_date)} · ${swap.target_event_title})` : ""} with {swap.target_name} · {swap.status}</span>
@@ -758,7 +832,6 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [staffingCategorySettingsOpen, setStaffingCategorySettingsOpen] = useState(false);
   const [showHiddenStaffingColumns, setShowHiddenStaffingColumns] = useState(false);
   const staffingColumnPreferences = useStaffingColumnPreferences(departmentId, csrfToken);
-  const [swapTargetByPosition, setSwapTargetByPosition] = useState<Record<string, string>>({});
   const [resources, setResources] = useState<BookableResource[]>([]);
   const [servicePlanTemplates, setServicePlanTemplates] = useState<ServicePlanTemplate[]>([]);
   const [worshipSongs, setWorshipSongs] = useState<WorshipSong[]>([]);
@@ -1379,14 +1452,28 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setPositionSwaps(result);
   }
 
-  async function requestPositionSwap(event: ServiceEvent, fromPositionIndex: number, targetEventId: string, toPositionIndex: number) {
+  async function requestPositionSwap(event: ServiceEvent, fromPositionIndex: number, targets: SwapTarget[]) {
+    const response = await fetch("/api/events/" + event.id + "/position-swaps", {
+      method: "POST", headers: { "content-type": "application/json", "x-department-id": departmentId,
+        ...(csrfToken ? { "x-csrf-token": csrfToken } : {}) },
+      body: JSON.stringify({ fromPositionIndex, targets }),
+    });
+    const result = await response.json().catch(() => null) as { ids?: unknown; status?: string; error?: string } | null;
+    if (!response.ok) {
+      if (response.status === 409 || response.status === 404) void loadEvents();
+      throw new Error(result?.error ?? translate("events.swapOfferFailed"));
+    }
+    if (result?.status !== "pending" || !Array.isArray(result.ids) || result.ids.length !== targets.length
+      || result.ids.some(id => typeof id !== "string" || !id) || new Set(result.ids).size !== targets.length) {
+      throw new Error(translate("events.swapOfferUnconfirmed"));
+    }
     try {
-      const response = await fetch(`/api/events/${event.id}/position-swaps`, { method: "POST", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify({ fromPositionIndex, toPositionIndex, targetEventId }) });
-      const result = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(result.error ?? "Could not request this swap.");
       await refreshPositionSwaps();
-      onNotice("Swap request sent to the assigned volunteer.");
-    } catch (error) { onNotice(error instanceof Error ? error.message : "Could not request this swap."); }
+      onNotice(translate(targets.length === 1 ? "events.swapOfferSentOne" : "events.swapOfferSent")
+        .replace("{count}", String(targets.length)));
+    } catch {
+      onNotice(translate("events.swapOfferSentRefresh"));
+    }
   }
 
   async function respondToPositionSwap(swap: EventPositionSwap, decision: "accepted" | "declined" | "cancelled") {
@@ -1801,7 +1888,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
             const visiblePositions = orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position));
             return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label")) return; setDetailsEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><button className="event-name-trigger" type="button" onClick={() => setDetailsEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} />{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}{Boolean(event.pastorNames?.length) && <small>Pastor · {event.pastorNames?.join(", ")}</small>}{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{event.registrationEnabled && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{event.registrationCapacity && (event.registrationCount ?? 0) >= event.registrationCapacity ? translate("events.waitlistOpen") : ""}</small>}{Boolean(event.positions?.length) && <div className="event-position-list">{visiblePositions.map(({ position, index }) => { const person = contacts.find((contact) => contact.id === position.contactId); const responseLabel = position.responseStatus === "accepted" ? translate("events.accepted") : position.responseStatus === "declined" ? translate("events.declined") : position.contactId ? translate("events.awaitingResponse") : translate("events.unassigned"); return <div className="event-position-row" key={index} title={position.staffingRoleDescription}><small>{position.name}: {person ? `${person.firstName} ${person.lastName}` : position.assigneeName ?? translate("events.unassigned")} {(position.responseStatus || !position.assigneeName) && <> · {responseLabel}</>}</small>{position.canRespond && !event.cancelledAt && !event.importedFrom && !position.churchToolsManaged && <ServicePositionResponse
                 key={position.name + ":" + position.contactId} position={position}
-                onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>}{!showUnfilledRoles && <EventPositionSwapControls event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} selectedTargets={swapTargetByPosition} onSelectTarget={(positionIndex, targetIndex) => setSwapTargetByPosition((current) => ({ ...current, [`${event.id}:${positionIndex}`]: targetIndex }))} onRequest={(positionIndex, targetEventId, targetIndex) => void requestPositionSwap(event, positionIndex, targetEventId, targetIndex)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}<EventBulkRoleAssignment event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item) => (item.startTime ? item.startTime + " " : "") + item.title + (item.position ? ` · ${translate("events.responsiblePosition")}: ${item.position}` : "") + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "")).join(" → ")}</small>}{event.timePlan?.map((item, index) => { const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = song.arrangements.find((candidate) => candidate.id === item.arrangementId); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>{servicePlanSongDetails(song, arrangement)}{arrangement?.chartUrl && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{arrangement?.audioUrl && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>; })}{Boolean(event.assetIds?.length) && <small>{translate("events.assets").replace("{assets}", resources.filter((resource) => event.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</small>}</div></td><td className="event-time-cell">{eventTimeLabel(event)}</td><td><span className="event-location-cell"><MapPin size={13} />{event.location}{event.room ? " · " + event.room : ""}</span></td><td><span className={`event-kind event-kind-${event.kind}`}>{eventKindLabel(event.kind)}</span></td><td>{canManage && !event.importedFrom && <div className="event-actions">{event.registrationEnabled && <button className="event-action" type="button" aria-label={`${translate("events.copyRegistration")}: ${event.title}`} title={translate("events.copyRegistration")} onClick={() => void copyRegistrationLink(event)}><Link2 size={15} /></button>}<button className="event-action" type="button" aria-label={`${translate("events.checkIn")}: ${event.title}`} title={translate("events.checkIn")} onClick={() => void openCheckIns(event)}><UserCheck size={15} /></button><button className="event-action" type="button" aria-label={`${translate("events.recordAttendance")}: ${event.title}`} title={translate("events.recordAttendance")} onClick={() => openAttendance(event)}><Users size={15} /></button><button className="event-action" type="button" aria-label={translate("events.editEvent").replace("{title}", event.title)} onClick={() => openEditModal(event)}><Pencil size={15} /></button><button className="event-action event-delete-action" type="button" aria-label={translate("events.deleteEvent").replace("{title}", event.title)} onClick={() => void deleteEvent(event)}><Trash2 size={15} /></button>{event.seriesId && <button className="event-action event-series-delete" type="button" aria-label={translate("events.deleteSeriesFor").replace("{title}", event.title)} title={translate("events.deleteSeries")} onClick={() => void deleteEvent(event, true)}><Repeat2 size={15} /></button>}</div>}</td></tr>;
+                onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>}{!showUnfilledRoles && <EventPositionSwapControls event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}<EventBulkRoleAssignment event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item) => (item.startTime ? item.startTime + " " : "") + item.title + (item.position ? ` · ${translate("events.responsiblePosition")}: ${item.position}` : "") + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "")).join(" → ")}</small>}{event.timePlan?.map((item, index) => { const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = song.arrangements.find((candidate) => candidate.id === item.arrangementId); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>{servicePlanSongDetails(song, arrangement)}{arrangement?.chartUrl && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{arrangement?.audioUrl && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>; })}{Boolean(event.assetIds?.length) && <small>{translate("events.assets").replace("{assets}", resources.filter((resource) => event.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</small>}</div></td><td className="event-time-cell">{eventTimeLabel(event)}</td><td><span className="event-location-cell"><MapPin size={13} />{event.location}{event.room ? " · " + event.room : ""}</span></td><td><span className={`event-kind event-kind-${event.kind}`}>{eventKindLabel(event.kind)}</span></td><td>{canManage && !event.importedFrom && <div className="event-actions">{event.registrationEnabled && <button className="event-action" type="button" aria-label={`${translate("events.copyRegistration")}: ${event.title}`} title={translate("events.copyRegistration")} onClick={() => void copyRegistrationLink(event)}><Link2 size={15} /></button>}<button className="event-action" type="button" aria-label={`${translate("events.checkIn")}: ${event.title}`} title={translate("events.checkIn")} onClick={() => void openCheckIns(event)}><UserCheck size={15} /></button><button className="event-action" type="button" aria-label={`${translate("events.recordAttendance")}: ${event.title}`} title={translate("events.recordAttendance")} onClick={() => openAttendance(event)}><Users size={15} /></button><button className="event-action" type="button" aria-label={translate("events.editEvent").replace("{title}", event.title)} onClick={() => openEditModal(event)}><Pencil size={15} /></button><button className="event-action event-delete-action" type="button" aria-label={translate("events.deleteEvent").replace("{title}", event.title)} onClick={() => void deleteEvent(event)}><Trash2 size={15} /></button>{event.seriesId && <button className="event-action event-series-delete" type="button" aria-label={translate("events.deleteSeriesFor").replace("{title}", event.title)} title={translate("events.deleteSeries")} onClick={() => void deleteEvent(event, true)}><Repeat2 size={15} /></button>}</div>}</td></tr>;
           })}
           {dutyRosterEvents.length === 0 && <tr><td colSpan={6} className="empty-state">{isLoading ? translate("events.loading") : loadError ? translate("events.scheduleLoadFailed") : comparingStaffing ? translate("events.noMarkedStaffingEvents") : showUnfilledRoles ? "No unfilled roles match these filters." : roleCategoryFilter || responsibleFilter ? "No events match these staffing filters." : query ? translate("events.noSearchMatch") : filter === "past" ? translate("events.noPast") : translate("events.noSchedule")}</td></tr>}
         </tbody></table></div>}

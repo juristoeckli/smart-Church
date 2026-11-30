@@ -10,7 +10,7 @@ const copy: Record<SwapNoticeState, [string, string]> = {
 };
 
 export async function recordDutySwapNotice(client: Pick<PoolClient, "query">, departmentId: string, eventId: string,
-  swapId: string, contactId: string, actorId: string, state: SwapNoticeState) {
+  swapId: string, contactId: string, actorId: string | null, state: SwapNoticeState) {
   const { rows: [storage] } = await client.query<{ ready: boolean }>(
     `SELECT to_regclass('public.module_notification_preferences') IS NOT NULL AND EXISTS (
        SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.module_notifications')
@@ -27,7 +27,7 @@ export async function recordDutySwapNotice(client: Pick<PoolClient, "query">, de
          JOIN contacts person ON person.id=member.contact_id AND person.department_id=member.department_id AND person.archived_at IS NULL
          JOIN app_users account ON account.id=member.user_id AND account.is_enabled AND NOT account.is_service_user
          LEFT JOIN module_notification_preferences pref ON pref.department_id=member.department_id AND pref.user_id=member.user_id
-        WHERE member.department_id=$1 AND person.id=$4 AND member.user_id<>$5 AND COALESCE(pref.service_requests_enabled,true)`,
+        WHERE member.department_id=$1 AND person.id=$4 AND member.user_id IS DISTINCT FROM $5::uuid AND COALESCE(pref.service_requests_enabled,true)`,
     [departmentId, eventId, swapId, contactId, actorId, title, body, state],
   );
 }
