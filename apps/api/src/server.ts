@@ -482,7 +482,7 @@ app.addHook("onRequest", async (request, reply) => {
   if (process.env.NODE_ENV === "production" && federationRequest && request.protocol !== "https" && !internalFederationDispatch) {
     return reply.code(400).send({ error: "Federation requests require HTTPS." });
   }
-  if (process.env.NODE_ENV === "production" && !directHttpMode && !httpFallbackRequest && request.url !== "/api/health" && request.url !== "/api/public/http-access" && request.protocol !== "https") {
+  if (process.env.NODE_ENV === "production" && !directHttpMode && !httpFallbackRequest && request.url !== "/api/health" && request.url !== "/api/public/http-access" && request.url !== "/api/public/legal-contact" && request.protocol !== "https") {
     return reply.code(400).send({ error: "Use HTTPS to access Smart-Church." });
   }
   // Federation requests authenticate with the Sync module's Ed25519 protocol,
@@ -552,7 +552,7 @@ app.addHook("preHandler", async (request, reply) => {
     || /^\/api\/modules\/calendar-sync\/oauth\/callback\/(google|microsoft)$/.test(new URL(request.url, "http://localhost").pathname)
   );
   const publicCalendarEmbedRequest = request.method === "GET" && publicCalendarEmbedPath.test(new URL(request.url, "http://localhost").pathname);
-  if (publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || request.url === "/api/public/http-access" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
+  if (publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
   if (request.url.startsWith("/api/modules/presenter/public/") || ["/api/public/signage/pair","/api/public/signage/pairing/start","/api/public/signage/pairing/status"].includes(request.url)) return;
   if (!databaseReady) return;
   const authorization = request.headers.authorization;
@@ -1499,6 +1499,60 @@ app.get("/api/health", async () => ({
 app.get("/api/public/http-access", async (_request, reply) => {
   reply.header("Cache-Control", "no-store");
   return { mode: httpAccessMode, httpsOrigin: configuredHttpsOrigin() };
+});
+
+type LegalContact = { name: string; addressLine: string; postalCode: string; city: string; country: string; email: string };
+
+function legalContactFromRow(row?: Partial<Record<"legal_entity_name" | "legal_address_line" | "legal_postal_code" | "legal_city" | "legal_country" | "legal_contact_email", string | null>>): LegalContact {
+  return {
+    name: row?.legal_entity_name ?? "",
+    addressLine: row?.legal_address_line ?? "",
+    postalCode: row?.legal_postal_code ?? "",
+    city: row?.legal_city ?? "",
+    country: row?.legal_country ?? "",
+    email: row?.legal_contact_email ?? "",
+  };
+}
+
+app.get("/api/public/legal-contact", async (_request, reply) => {
+  reply.header("Cache-Control", "no-store");
+  if (!databaseReady || !pool || !installationId) return legalContactFromRow();
+  const result = await pool.query(
+    `SELECT legal_entity_name,legal_address_line,legal_postal_code,legal_city,legal_country,legal_contact_email
+       FROM installation_legal_contact WHERE installation_id=$1`, [installationId],
+  );
+  return legalContactFromRow(result.rows[0]);
+});
+
+app.put<{ Body: LegalContact }>("/api/admin/legal-contact", {
+  schema: { body: {
+    type: "object", additionalProperties: false,
+    required: ["name", "addressLine", "postalCode", "city", "country", "email"],
+    properties: {
+      name: { type: "string", maxLength: 200 },
+      addressLine: { type: "string", maxLength: 240 },
+      postalCode: { type: "string", maxLength: 30 },
+      city: { type: "string", maxLength: 120 },
+      country: { type: "string", maxLength: 100 },
+      email: { type: "string", maxLength: 254 },
+    },
+  } },
+}, async (request, reply) => {
+  reply.header("Cache-Control", "no-store");
+  if (!databaseReady || !pool || !installationId) return reply.code(503).send({ error: "The account database is unavailable." });
+  if (!requireServerPermission(request, reply, "server_manage") || !validModuleMutation(request, reply)) return reply;
+  const contact = Object.fromEntries(Object.entries(request.body).map(([key, value]) => [key, value.trim()])) as LegalContact;
+  if (contact.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)) return reply.code(400).send({ error: "Enter a valid privacy contact email address, or leave it blank." });
+  await pool.query(
+    `INSERT INTO installation_legal_contact (installation_id,legal_entity_name,legal_address_line,legal_postal_code,legal_city,legal_country,legal_contact_email,updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,now())
+     ON CONFLICT (installation_id) DO UPDATE SET
+       legal_entity_name=EXCLUDED.legal_entity_name,legal_address_line=EXCLUDED.legal_address_line,
+       legal_postal_code=EXCLUDED.legal_postal_code,legal_city=EXCLUDED.legal_city,
+       legal_country=EXCLUDED.legal_country,legal_contact_email=EXCLUDED.legal_contact_email,updated_at=now()`,
+    [installationId, contact.name, contact.addressLine, contact.postalCode, contact.city, contact.country, contact.email],
+  );
+  return contact;
 });
 
 async function readContainerMemory() {
