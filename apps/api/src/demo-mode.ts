@@ -1,5 +1,6 @@
 import { scryptSync } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import { departmentId } from "./database.js";
 
 export const demoModeEnabled = process.env.SMART_CHURCH_DEMO_MODE === "1";
 export const demoRoles = ["server_admin", "site_admin", "user"] as const;
@@ -13,7 +14,7 @@ const accounts = [
 const demoPassword = "123456";
 const salt = Buffer.from("smart-church-public-demo-v1");
 const passwordHash = `scrypt$${salt.toString("hex")}$${scryptSync(demoPassword, salt, 64).toString("hex")}`;
-const departmentUuid = "00000000-0000-4000-8000-000000000001";
+const departmentUuid = departmentId;
 const demoContacts = [
   ["Anna", "Meier", "anna.meier@example.test", "member"], ["Lukas", "Keller", "lukas.keller@example.test", "member"],
   ["Sarah", "Müller", "sarah.mueller@example.test", "member"], ["David", "Frei", "david.frei@example.test", "member"],
