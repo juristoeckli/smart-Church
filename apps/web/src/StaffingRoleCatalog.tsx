@@ -19,6 +19,8 @@ export type ServiceStaffingRole = {
   liveRunSheetAllowed?: boolean;
   candidateGroupIds?: string[];
   onlyAssignFromGroups?: boolean;
+  allowSelfClaim?: boolean;
+  selfClaimGroupIds?: string[];
   candidateTagMatchedContactIds?: string[];
   archivedAt?: string | null;
 };
@@ -30,13 +32,15 @@ type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & {
   calendarTitleAddition: string;
   candidateGroupIds: string[];
   onlyAssignFromGroups: boolean;
+  allowSelfClaim: boolean;
+  selfClaimGroupIds: string[];
   sendServiceRequestEmails: boolean;
   volunteerSwapAllowed: boolean;
   dutyReminderEmailEnabled: boolean;
   selfDeclineAllowed: boolean;
   liveRunSheetAllowed: boolean;
 };
-const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], onlyAssignFromGroups: false, sendServiceRequestEmails: true, volunteerSwapAllowed: true, dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
+const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], onlyAssignFromGroups: false, allowSelfClaim: false, selfClaimGroupIds: [], sendServiceRequestEmails: true, volunteerSwapAllowed: true, dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
 const endpoint = "/api/events/staffing-roles";
 
 function roleDraft(role: ServiceStaffingRole): RoleDraft {
@@ -49,6 +53,8 @@ function roleDraft(role: ServiceStaffingRole): RoleDraft {
     eventChatAllowed: role.eventChatAllowed,
     candidateGroupIds: role.candidateGroupIds ?? [],
     onlyAssignFromGroups: role.onlyAssignFromGroups ?? false,
+    allowSelfClaim: role.allowSelfClaim ?? false,
+    selfClaimGroupIds: role.selfClaimGroupIds ?? [],
     sendServiceRequestEmails: role.sendServiceRequestEmails ?? true,
     volunteerSwapAllowed: role.volunteerSwapAllowed ?? true,
     dutyReminderEmailEnabled: role.dutyReminderEmailEnabled ?? false,
@@ -137,6 +143,14 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
   const savedGroupIds = selected?.candidateGroupIds ?? [];
   const candidateGroupsChanged = draft.candidateGroupIds.length !== savedGroupIds.length
     || draft.candidateGroupIds.some((id) => !savedGroupIds.includes(id));
+  const savedClaimGroupIds = selected?.selfClaimGroupIds ?? [];
+  const claimGroupIdsChanged = draft.selfClaimGroupIds.length !== savedClaimGroupIds.length
+    || draft.selfClaimGroupIds.some(id => !savedClaimGroupIds.includes(id));
+  const selfClaimChanged = draft.allowSelfClaim !== (selected?.allowSelfClaim ?? false);
+  const claimGroupChoices = groups?.filter(group => group.status === "active" && draft.candidateGroupIds.includes(group.id));
+  const visibleClaimGroupIds = draft.selfClaimGroupIds.filter(id => claimGroupChoices?.some(group => group.id === id));
+  const invalidSelfClaim = draft.allowSelfClaim && (selfClaimChanged || claimGroupIdsChanged || candidateGroupsChanged)
+    && (!visibleClaimGroupIds.length || visibleClaimGroupIds.length !== draft.selfClaimGroupIds.length);
 
   function selectRole(id: string) {
     const role = catalog.roles.find(item => item.id === id);
@@ -149,6 +163,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (draft.onlyAssignFromGroups && !draft.candidateGroupIds.length) { setError(translate("events.strictGroupsRequired")); return; }
+    if (invalidSelfClaim) { setError(translate("events.selfClaimGroupRequired")); return; }
     await mutate(selectedId ? "PUT" : "POST");
   }
 
@@ -174,6 +189,8 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
             selfDeclineAllowed: draft.selfDeclineAllowed,
             liveRunSheetAllowed: draft.liveRunSheetAllowed,
             onlyAssignFromGroups: draft.onlyAssignFromGroups,
+            ...(selfClaimChanged ? { allowSelfClaim: draft.allowSelfClaim } : {}),
+            ...(claimGroupIdsChanged ? { selfClaimGroupIds: draft.selfClaimGroupIds } : {}),
             description: draft.description.trim(),
             sortOrder: draft.sortOrder === "" ? null : Number(draft.sortOrder),
             calendarTitleAddition: draft.calendarTitleAddition.trim(),
@@ -186,6 +203,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
       catalog.onSaved(result);
       if ((selected?.selfDeclineAllowed ?? true) !== (result.selfDeclineAllowed ?? true)
         || (selected?.onlyAssignFromGroups ?? false) !== (result.onlyAssignFromGroups ?? false) || candidateGroupsChanged
+        || (selected?.allowSelfClaim ?? false) !== (result.allowSelfClaim ?? false) || claimGroupIdsChanged
         || selected?.description !== result.description || selected?.sortOrder !== result.sortOrder) onRosterSettingsChanged?.();
       setSelectedId(result.id);
       setDraft(roleDraft(result));
@@ -255,12 +273,23 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
         disabled={busy} legend={t("Candidate groups")}
         explanation={draft.onlyAssignFromGroups ? translate("events.strictGroupsDescription")
           : t("Suggest eligible active group members when scheduling this role. Other eligible volunteers remain available.")}
-        onChange={(candidateGroupIds) => setDraft((current) => ({ ...current, candidateGroupIds }))} t={t} />
+        onChange={candidateGroupIds => setDraft(current => ({ ...current, candidateGroupIds,
+          selfClaimGroupIds: current.selfClaimGroupIds.filter(groupId => candidateGroupIds.includes(groupId)),
+        }))} t={t} />
       <label className="qualification-manager-active"><input type="checkbox" checked={draft.onlyAssignFromGroups}
         disabled={busy || (!draft.onlyAssignFromGroups && !draft.candidateGroupIds.length)}
         onChange={event => setDraft(current => ({ ...current, onlyAssignFromGroups: event.target.checked }))} />
         {translate("events.strictGroupsLabel")}</label>
       <small>{draft.candidateGroupIds.length ? translate("events.strictGroupsDescription") : translate("events.strictGroupsRequired")}</small>
+      <label className="qualification-manager-active"><input type="checkbox" checked={draft.allowSelfClaim}
+        disabled={busy || (!draft.allowSelfClaim && !claimGroupChoices?.length)}
+        onChange={event => setDraft(current => ({ ...current, allowSelfClaim: event.target.checked }))} />
+        {translate("events.selfClaimOptIn")}</label>
+      <small>{translate(claimGroupChoices?.length ? "events.selfClaimConfigHelp" : "events.selfClaimLinkGroups")}</small>
+      {draft.allowSelfClaim && <StaffingGroupChecklist groups={claimGroupChoices} selectedIds={visibleClaimGroupIds} savedIds={[]}
+        legend={translate("events.selfClaimEligibleGroups")} disabled={busy}
+        onChange={selfClaimGroupIds => setDraft(current => ({ ...current, selfClaimGroupIds }))} t={t} />}
+      {invalidSelfClaim && <p role="status">{translate("events.selfClaimGroupRequired")}</p>}
       <p>Chat eligibility changes apply to existing event assignments linked to this role.</p>
       {selected?.archivedAt && <p>This role is archived. Existing links and chat settings are kept.</p>}
       {notice && <p role="status">{notice}</p>}
@@ -269,7 +298,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
         {selected && (selected.archivedAt
           ? <button className="button button-secondary" type="button" disabled={busy} onClick={() => void mutate("PUT", true)}>Restore role</button>
           : <button className="button button-secondary" type="button" disabled={busy} onClick={() => void mutate("DELETE")}>Archive role</button>)}
-        <button className="button button-primary" type="submit" disabled={busy || !draft.name.trim() || (draft.onlyAssignFromGroups && !draft.candidateGroupIds.length)}>{selected ? "Save role" : "Add role"}</button>
+        <button className="button button-primary" type="submit" disabled={busy || !draft.name.trim() || invalidSelfClaim || (draft.onlyAssignFromGroups && !draft.candidateGroupIds.length)}>{selected ? "Save role" : "Add role"}</button>
       </div>
     </form>}
     {selected && !selected.archivedAt && !catalog.error && <StaffingRoleCandidateTags key={selected.id}

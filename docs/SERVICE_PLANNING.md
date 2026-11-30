@@ -10,6 +10,10 @@ An assigned volunteer can request a swap with someone on the same upcoming event
 
 To disable exchanges for all assignments linked to a role, turn off **Allow volunteer swaps for this role** in **Staffing roles**. An event slot can also disable exchanges independently. Both settings are checked when creating or accepting a request. A volunteer can still decline or cancel a pending swap after the role is disabled. Imported assignments remain read-only.
 
+## Claim an open duty
+
+In **Staffing roles**, enable volunteer self-claim and choose which linked groups can claim the role. Active volunteers in those groups can use **Claim duty** on an eligible open slot in Services & Events. A successful claim confirms the assignment. Smart-Church checks the slot, group membership, qualifications, and schedule before confirming it.
+
 ## Weekly duty email
 
 Open **Weekly open-duty email** in Services & Events and select the groups you want to follow. Event managers can choose active groups in their location. Group leaders can choose the active groups they lead that are linked to staffing roles. The weekly email lists upcoming unfilled, declined, and recently swapped duties you can view. Saving an empty selection turns it off.

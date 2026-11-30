@@ -8,7 +8,7 @@ import { EventDutyPreferences, type DutyPreferenceTarget } from "./EventDutyPref
 import { EventStaffingSuggestions, staffingSuggestionReasonLabels } from "./EventStaffingSuggestions";
 import { useStaffingAvailability } from "./staffing-availability";
 import { EventStaffingCategoryLineup } from "./EventStaffingCategoryLineup";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, Link2, LockKeyhole, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
 import { scheduleServicePlan, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
@@ -673,7 +673,9 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
 type RespondToDuty = (event: ServiceEvent, positionIndex: number, status: "accepted" | "declined",
   expectedPositionName: string, declineReason?: string) => Promise<boolean>;
 
-function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void>; openDuties?: boolean; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty }) {
+function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void>; openDuties?: boolean; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty;
+  renderClaim: (position: ServicePosition, index: number) => ReactNode;
+}) {
   const { event, contacts, canManage, onAssigned } = props;
   const [roleIndex, setRoleIndex] = useState<number>();
   const [lineupCategoryKey, setLineupCategoryKey] = useState("");
@@ -732,6 +734,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         <strong title={position.staffingRoleDescription}>{position.name}</strong>
         <span>{person ? person.firstName + " " + person.lastName : position.assigneeName ?? translate("events.unassigned")}</span>
         {position.staffingRoleDescription && <small className="staffing-role-description">{position.staffingRoleDescription}</small>}
+        {props.renderClaim(position, index)}
         {assignable && !position.contactId && !position.assigneeName && <button className="button button-secondary" type="button"
           aria-expanded={roleIndex === index && assignmentMode === "fill"} aria-label={"Fill role " + position.name}
           onClick={() => { if (roleIndex === index && assignmentMode === "fill") setRoleIndex(undefined); else { setAssignmentMode("fill"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Fill role"}</button>}
@@ -798,6 +801,12 @@ function MyDutyRequests({ event, onRespond }: { event: ServiceEvent; onRespond: 
 export function ServicesEvents({ departmentId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canViewChurchToolsArrangementFiles = false, canLookupSongSelect = false, canEmailStaff, canInviteEventChat, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canViewChurchToolsArrangementFiles?: boolean; canLookupSongSelect?: boolean; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenAbsenceConflicts?: () => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; openAttachments?: boolean; openDuties?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
   const [events, setEvents] = useState<ServiceEvent[]>([]);
   const [positionSwaps, setPositionSwaps] = useState<EventPositionSwap[]>([]);
+  const [claimingPositions, setClaimingPositions] = useState<ReadonlySet<string>>(() => new Set());
+  const pendingClaims = useRef(new Map<string, AbortController>());
+  useEffect(() => () => {
+    pendingClaims.current.forEach(controller => controller.abort());
+    pendingClaims.current.clear();
+  }, [departmentId]);
   const [volunteerQualifications, setVolunteerQualifications] = useState<VolunteerQualification[]>([]);
   const [staffingGroupDirectory, setStaffingGroupDirectory] = useState<{ departmentId: string; groups: DirectoryGroup[] }>();
 
@@ -1409,6 +1418,62 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     }
   }
 
+  function claimButton(event: ServiceEvent, position: ServicePosition, index: number) {
+    if (!csrfToken || !position.canClaim || !position.staffingRoleId || position.contactId || position.assigneeName
+      || position.guestAssigneeName || position.churchToolsManaged || event.cancelledAt || event.importedFrom) return null;
+    const key = event.id + ":" + index;
+    const busy = claimingPositions.has(key);
+    return <button className="button button-secondary" type="button" disabled={busy}
+      aria-label={translate("events.selfClaimRole").replace("{position}", () => position.name)}
+      onClick={() => void claimPosition(event, position, index, key)}>
+      {translate(busy ? "events.selfClaimPending" : "events.selfClaimAction")}
+    </button>;
+  }
+
+  async function claimPosition(event: ServiceEvent, position: ServicePosition, index: number, key: string) {
+    if (pendingClaims.current.has(key)) return;
+    const controller = new AbortController();
+    pendingClaims.current.set(key, controller);
+    setClaimingPositions(current => new Set([...current, key]));
+    try {
+      const response = await fetch("/api/events/" + encodeURIComponent(event.id) + "/positions/" + index + "/claim", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
+        body: JSON.stringify({ expectedPositionName: position.name, staffingRoleId: position.staffingRoleId }),
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      const result = await response.json().catch(() => null) as { status?: string; error?: string } | null;
+      if (controller.signal.aborted) return;
+      if (response.status === 201 && result?.status === "accepted") {
+        const clearClaim = (item: ServiceEvent) => item.id === event.id ? { ...item,
+          positions: item.positions?.map((current, positionIndex) => positionIndex === index
+            && current.staffingRoleId === position.staffingRoleId && current.name === position.name
+            ? { ...current, canClaim: undefined } : current),
+        } : item;
+        setEvents(current => current.map(clearClaim));
+        setDetailsEvent(current => current ? clearClaim(current) : null);
+        await loadEvents(controller.signal);
+        if (!controller.signal.aborted) onNotice(translate("events.selfClaimDone"));
+      } else {
+        if (response.status === 409) await loadEvents(controller.signal);
+        if (!controller.signal.aborted) onNotice(result?.error
+          ?? translate(response.status === 409 ? "events.selfClaimConflict" : "events.selfClaimFailed"));
+      }
+    } catch {
+      if (!controller.signal.aborted) onNotice(translate("events.selfClaimFailed"));
+    } finally {
+      if (!controller.signal.aborted) {
+        pendingClaims.current.delete(key);
+        setClaimingPositions(current => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
+      }
+    }
+  }
+
   async function respondToPosition(event: ServiceEvent, positionIndex: number, status: "pending" | "accepted" | "declined",
     expectedPositionName?: string, declineReason?: string) {
     const capturedPosition = event.positions?.[positionIndex];
@@ -1886,7 +1951,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           {dutyRosterEvents.map((event) => {
             const date = formatShortDate(event.eventDate);
             const visiblePositions = orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position));
-            return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label")) return; setDetailsEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><button className="event-name-trigger" type="button" onClick={() => setDetailsEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} />{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}{Boolean(event.pastorNames?.length) && <small>Pastor · {event.pastorNames?.join(", ")}</small>}{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{event.registrationEnabled && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{event.registrationCapacity && (event.registrationCount ?? 0) >= event.registrationCapacity ? translate("events.waitlistOpen") : ""}</small>}{Boolean(event.positions?.length) && <div className="event-position-list">{visiblePositions.map(({ position, index }) => { const person = contacts.find((contact) => contact.id === position.contactId); const responseLabel = position.responseStatus === "accepted" ? translate("events.accepted") : position.responseStatus === "declined" ? translate("events.declined") : position.contactId ? translate("events.awaitingResponse") : translate("events.unassigned"); return <div className="event-position-row" key={index} title={position.staffingRoleDescription}><small>{position.name}: {person ? `${person.firstName} ${person.lastName}` : position.assigneeName ?? translate("events.unassigned")} {(position.responseStatus || !position.assigneeName) && <> · {responseLabel}</>}</small>{position.canRespond && !event.cancelledAt && !event.importedFrom && !position.churchToolsManaged && <ServicePositionResponse
+            return <tr key={event.id} className="event-clickable-row" onClick={(clickEvent) => { if (clickEvent.target instanceof Element && clickEvent.target.closest("button, a, input, select, textarea, label")) return; setDetailsEvent(event); }}><td><div className="event-date-badge"><strong>{date.day}</strong><span>{date.month}</span></div></td><td><div className="event-name-cell"><button className="event-name-trigger" type="button" onClick={() => setDetailsEvent(event)}>{event.title}</button><CompareStaffingEvent event={event} checked={staffingComparison.marked.has(event.id)} onToggle={toggleStaffingEvent} />{event.cancelledAt && <small className="event-cancelled-badge">Cancelled · {event.cancellationReason}</small>}{event.seriesId && <small className="event-series-badge"><Repeat2 size={11} />{translate("events.recurring")}</small>}{event.importedFrom && <small>{translate("events.importedReadOnly")}</small>}{Boolean(event.pastorNames?.length) && <small>Pastor · {event.pastorNames?.join(", ")}</small>}{event.description && <small>{event.description}</small>}<small className="event-attendance-summary">{event.attendanceRecordedAt ? translate("events.attendance").replace("{adults}", String(event.attendanceAdults ?? 0)).replace("{children}", String(event.attendanceChildren ?? 0)) : translate("events.attendanceNotRecorded")}</small>{event.registrationEnabled && <small className="event-registration-summary">{translate("events.registration").replace("{count}", String(event.registrationCount ?? 0))}{event.registrationCapacity ? ` / ${event.registrationCapacity}` : ` ${translate("events.registered")}`}{event.registrationCapacity && (event.registrationCount ?? 0) >= event.registrationCapacity ? translate("events.waitlistOpen") : ""}</small>}{Boolean(event.positions?.length) && <div className="event-position-list">{visiblePositions.map(({ position, index }) => { const person = contacts.find((contact) => contact.id === position.contactId); const responseLabel = position.responseStatus === "accepted" ? translate("events.accepted") : position.responseStatus === "declined" ? translate("events.declined") : position.contactId ? translate("events.awaitingResponse") : translate("events.unassigned"); return <div className="event-position-row" key={index} title={position.staffingRoleDescription}><small>{position.name}: {person ? `${person.firstName} ${person.lastName}` : position.assigneeName ?? translate("events.unassigned")} {(position.responseStatus || !position.assigneeName) && <> · {responseLabel}</>}</small>{claimButton(event, position, index)}{position.canRespond && !event.cancelledAt && !event.importedFrom && !position.churchToolsManaged && <ServicePositionResponse
                 key={position.name + ":" + position.contactId} position={position}
                 onChange={(status, reason) => respondToPosition(event, index, status, position.name, reason)} />}</div>; })}</div>}{!showUnfilledRoles && <EventPositionSwapControls event={event} rosterEvents={events} contacts={contacts} swaps={positionSwaps} onRequest={(positionIndex, targets) => requestPositionSwap(event, positionIndex, targets)} onRespond={(swap, decision) => void respondToPositionSwap(swap, decision)} categoryFilter={roleCategoryFilter} />}<EventBulkRoleAssignment event={event} rosterEvents={events} contacts={contacts} qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} categoryFilter={roleCategoryFilter} onAssigned={() => void loadEvents()} />{Boolean(event.timePlan?.length) && <small>{translate("events.timePlan")}: {event.timePlan!.map((item) => (item.startTime ? item.startTime + " " : "") + item.title + (item.position ? ` · ${translate("events.responsiblePosition")}: ${item.position}` : "") + (item.durationMinutes !== undefined ? ` (${item.durationMinutes} ${translate("events.minuteSuffix")})` : "")).join(" → ")}</small>}{event.timePlan?.map((item, index) => { const song = worshipSongs.find((candidate) => candidate.id === item.songId); if (!song) return null; const arrangement = song.arrangements.find((candidate) => candidate.id === item.arrangementId); return <small className="event-song-links" key={`${event.id}-${item.songId}-${index}`}>{servicePlanSongDetails(song, arrangement)}{arrangement?.chartUrl && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{arrangement?.audioUrl && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>; })}{Boolean(event.assetIds?.length) && <small>{translate("events.assets").replace("{assets}", resources.filter((resource) => event.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</small>}</div></td><td className="event-time-cell">{eventTimeLabel(event)}</td><td><span className="event-location-cell"><MapPin size={13} />{event.location}{event.room ? " · " + event.room : ""}</span></td><td><span className={`event-kind event-kind-${event.kind}`}>{eventKindLabel(event.kind)}</span></td><td>{canManage && !event.importedFrom && <div className="event-actions">{event.registrationEnabled && <button className="event-action" type="button" aria-label={`${translate("events.copyRegistration")}: ${event.title}`} title={translate("events.copyRegistration")} onClick={() => void copyRegistrationLink(event)}><Link2 size={15} /></button>}<button className="event-action" type="button" aria-label={`${translate("events.checkIn")}: ${event.title}`} title={translate("events.checkIn")} onClick={() => void openCheckIns(event)}><UserCheck size={15} /></button><button className="event-action" type="button" aria-label={`${translate("events.recordAttendance")}: ${event.title}`} title={translate("events.recordAttendance")} onClick={() => openAttendance(event)}><Users size={15} /></button><button className="event-action" type="button" aria-label={translate("events.editEvent").replace("{title}", event.title)} onClick={() => openEditModal(event)}><Pencil size={15} /></button><button className="event-action event-delete-action" type="button" aria-label={translate("events.deleteEvent").replace("{title}", event.title)} onClick={() => void deleteEvent(event)}><Trash2 size={15} /></button>{event.seriesId && <button className="event-action event-series-delete" type="button" aria-label={translate("events.deleteSeriesFor").replace("{title}", event.title)} title={translate("events.deleteSeries")} onClick={() => void deleteEvent(event, true)}><Repeat2 size={15} /></button>}</div>}</td></tr>;
           })}
@@ -1912,6 +1977,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           t={translateEventText} />}
         {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd>{responsibleName(detailsEvent)}</dd></div>}</dl>{onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} />}{canEmailStaff && !detailsEvent.cancelledAt && <ServiceStaffEmail key={detailsEvent.id} event={detailsEvent} events={events} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} />}{onOpenEventChat && !detailsEvent.cancelledAt && !detailsEvent.importedFrom && <ServiceEventChat key={departmentId + ":" + detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} canInvite={canInviteEventChat} onOpen={onOpenEventChat} />}<EventDetailStaffing key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }} mayRefreshChurchToolsStaffing={canViewChurchToolsAttachments} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
+        renderClaim={(position, index) => claimButton(detailsEvent, position, index)}
         onAssigned={(updated) => {
           setDetailsEvent((current) => current?.id === updated.id ? preservePositionResponses(updated, current, staffingRoleCatalog.roles) : current);
           onNotice("Staffing updated.");

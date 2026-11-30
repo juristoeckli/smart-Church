@@ -33,11 +33,12 @@ import { activeTemplateResponsibleContactIds, normalizeEventTemplateDefaults, se
 import { appendDutyRequestHistory, normalizeDutyDeclineReason, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
 import { readStaffingRoleDescriptions } from "./event-staffing-role-details.js";
+import { isClaimableDutyVacancy, registerDutyClaimRoutes, upcomingDutyClaimSql } from "./event-duty-claim.js";
 import { registerStaffingSuggestions, staffingLineupHasUnavailableCandidates } from "./event-staffing-suggestions.js";
 import { cancelReplacedPositionSwaps, isSourceManagedServicePosition, registerMultiEventStaffing, type StoredServicePosition } from "./event-multi-event-staffing.js";
 import { registerStaffingCandidateTagRoutes } from "./event-staffing-candidate-tags.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
-import { newCatalogStaffingAssignments, registerStaffingRoleCandidateLookup, validateStaffingGroupAssignments } from "./event-staffing-role-group-requirement.js";
+import { newCatalogStaffingAssignments, readSelfClaimStaffingRoles, registerStaffingRoleCandidateLookup, validateStaffingGroupAssignments } from "./event-staffing-role-group-requirement.js";
 import { reviewedStaffingLineup, staffingLineupSlotMatches, type StaffingBulkAssignment } from "./event-staffing-lineup.js";
 import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
 import { canSwapDutyPositions, dutySwapPositionPolicySql } from "./duty-swap-policy.js";
@@ -645,6 +646,7 @@ type ServiceEventRow = {
   registration_token?: string | null;
   registration_count?: number;
   churchtools_attachment_source?: boolean;
+  duty_claim_future?: boolean;
   cancelled_at?: Date | string | null;
   cancelled_by_name?: string | null;
   cancellation_reason?: string | null;
@@ -783,7 +785,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     ...(!row.source_system ? { canManageAttachments: true } : {}),
     assetIds: row.asset_ids ?? [],
     positions: (row.positions ?? []).map(({
-      churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, ...position
+      churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, canClaim: _claim, ...position
     }: StoredServicePosition & { churchToolsStaffingRef?: string; sourceAssignmentId?: string }) => ({
       ...position, ...(position.guestAssigneeName ? { assigneeName: position.guestAssigneeName } : {}),
     })),
@@ -3230,6 +3232,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
             CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
             location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, ${serviceEventAgendaTitleSql},
             ($2::boolean AND ${activeChurchToolsAttachmentLinkSql}) AS churchtools_attachment_source,
+            ${upcomingDutyClaimSql("service_events", "$1")} AS duty_claim_future,
             COALESCE((SELECT owner.agenda_locked FROM service_events owner
               WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
              registration_enabled, registration_capacity, registration_token, responsible_contact_id,
@@ -3269,12 +3272,17 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
   const staffingCategories = canManageRegistrations ? null : await readStaffingCategoryMap(pool, selectedDepartmentId);
   const staffingRoleDetails = await readStaffingRoleDescriptions(pool, selectedDepartmentId);
+  const claimRoles = currentContactId && linkedContact.rows[0]?.active_contact && request.authenticatedUser
+    && !request.authenticatedUser.isServiceUser && !request.headers.authorization
+    ? await readSelfClaimStaffingRoles(pool, selectedDepartmentId, currentContactId) : new Map<string, string>();
   const songAccess = await readWorshipAgendaSongAccess(pool, selectedDepartmentId, request.authenticatedUser!.id, result.rows.map(row => row.time_plan ?? []));
   return result.rows.map((row) => {
     const event = mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], songAccess, row.id),
       asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
     const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
     const openLocalEvent = !row.source_system && !row.cancelled_at;
+    const canClaimEventDuty = openLocalEvent && row.duty_claim_future && claimRoles.size > 0
+      && !row.positions?.some(position => position.contactId?.toLowerCase() === currentContactId);
     const canFillEventRoles = openLocalEvent && row.delegate_staffing && currentContactId && linkedContact.rows[0]?.active_contact
       && !request.headers.authorization && !request.authenticatedUser?.isServiceUser
       && row.local_responsible_contact_ids?.includes(currentContactId);
@@ -3295,7 +3303,12 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
         && isLocalRoleAssignment(row.positions?.[index]);
       const canSwap = Boolean(openLocalEvent && isLocalRoleAssignment(row.positions?.[index])
         && position.swapAllowed !== false && metadata?.volunteer_swap_allowed !== false);
-      return { ...role, canSwap, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
+      const storedPosition = row.positions?.[index];
+      const claimCategory = isClaimableDutyVacancy(storedPosition) ? claimRoles.get(storedPosition.staffingRoleId.toLowerCase()) : undefined;
+      const canClaim = canClaimEventDuty && index < 40 && claimCategory !== undefined && (!staffingCategories
+        || (canViewStaffingPosition(staffingCategories, position)
+          && canViewStaffingPosition(staffingCategories, { category: claimCategory })));
+      return { ...role, canSwap, ...(canClaim ? { canClaim: true } : {}), ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),
         ...(canEditAssignment ? { canEditAssignment: true } : {}),
         ...(roleDetails?.only_assign_from_groups ? { onlyAssignFromGroups: true } : {}),
@@ -4896,6 +4909,11 @@ registerMultiEventStaffing(app, { pool: pool ?? null, available: () => databaseR
   validateCandidateGroup: (client, departmentId, position, lock) =>
     validateStaffingGroupAssignments(client, departmentId, [position], lock),
   syncResponses: syncEventPositionResponses });
+
+registerDutyClaimRoutes(app, { pool: pool ?? null, available: () => databaseReady, resolveScope: activeDepartmentId,
+  validateMutation: validModuleMutation, lockDepartmentForWrite,
+  validateQualifications: (client, departmentId, position, eventDate) =>
+    validatePositionRequirements(departmentId, [position], client, eventDate) });
 
 registerDutyRequestHistoryRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),

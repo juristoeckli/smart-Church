@@ -74,7 +74,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 83 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 84 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -173,6 +173,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
       || (snapshot.version >= 81 ? typeof role.only_assign_from_groups !== "boolean" : role.only_assign_from_groups === true)
       || (snapshot.version >= 82 ? typeof role.send_service_request_emails !== "boolean" : role.send_service_request_emails === false)
       || (snapshot.version >= 83 ? typeof role.volunteer_swap_allowed !== "boolean" : role.volunteer_swap_allowed === false)
+      || (snapshot.version >= 84 ? typeof role.allow_self_claim !== "boolean" : role.allow_self_claim === true)
       || (snapshot.version >= 70 && !validStaffingRoleDetailsSnapshot(role))) return null;
     const id = role.id.toLowerCase();
     if (roleIds.has(id)) return null;
@@ -184,6 +185,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     only_assign_from_groups: snapshot.version >= 81 && role.only_assign_from_groups === true,
     send_service_request_emails: snapshot.version < 82 || role.send_service_request_emails === true,
     volunteer_swap_allowed: snapshot.version < 83 || role.volunteer_swap_allowed === true,
+    allow_self_claim: snapshot.version >= 84 && role.allow_self_claim === true,
     description: snapshot.version >= 70 ? role.description : "",
     sort_order: snapshot.version >= 70 ? role.sort_order : null,
     calendar_title_addition: snapshot.version >= 70 ? role.calendar_title_addition : "",
@@ -204,6 +206,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
   for (const link of candidateLinks) {
     if (!link || link.department_id !== snapshot.sourceDepartmentId
       || typeof link.staffing_role_id !== "string" || !roleIds.has(link.staffing_role_id.toLowerCase())
+      || (snapshot.version >= 84 ? typeof link.self_claim_allowed !== "boolean" : link.self_claim_allowed === true)
       || typeof link.group_id !== "string" || !candidateGroupIds.has(link.group_id.toLowerCase())) return null;
     const roleId = link.staffing_role_id.toLowerCase();
     const groupId = link.group_id.toLowerCase();
@@ -212,6 +215,9 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     linked.add(groupId);
     groupsByRole.set(roleId, linked);
   }
+  tables.service_staffing_role_candidate_groups = candidateLinks.map(link => ({
+    ...link, self_claim_allowed: snapshot.version >= 84 && link.self_claim_allowed === true,
+  }));
   if (snapshot.version >= 76 && !Array.isArray(snapshot.tables.service_event_fact_definitions)) return null;
   const factDefinitions = tables.service_event_fact_definitions ?? [];
   if (factDefinitions.some(row => !row || (snapshot.version >= 77
@@ -605,7 +611,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 83, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 84, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -687,7 +693,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "74",
+    schemaVersion: "75",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -920,6 +926,10 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 83 && (await client.query(
         "SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND NOT volunteer_swap_allowed LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's staffing role volunteer exchange settings.");
+      if (snapshot.version < 84 && (await client.query(
+        `SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND allow_self_claim
+         UNION ALL SELECT 1 FROM service_staffing_role_candidate_groups WHERE department_id=$1 AND self_claim_allowed LIMIT 1`, [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's volunteer self-claim settings.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))

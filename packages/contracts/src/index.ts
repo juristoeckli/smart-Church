@@ -47,6 +47,7 @@ export interface ServicePosition {
   name: string;
   swapAllowed?: boolean;
   canSwap?: boolean;
+  canClaim?: boolean;
   category?: string;
   contactId?: string;
   staffingRoleId?: string;

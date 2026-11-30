@@ -13,7 +13,7 @@ type Dependencies = {
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
-type RoleInput = { name: string; category?: string; description?: string; sortOrder?: number | null; calendarTitleAddition?: string; eventChatAllowed?: boolean; archived?: boolean; candidateGroupIds?: string[]; dutyReminderEmailEnabled?: boolean; selfDeclineAllowed?: boolean; liveRunSheetAllowed?: boolean; onlyAssignFromGroups?: boolean; sendServiceRequestEmails?: boolean; volunteerSwapAllowed?: boolean };
+type RoleInput = { name: string; category?: string; description?: string; sortOrder?: number | null; calendarTitleAddition?: string; eventChatAllowed?: boolean; archived?: boolean; candidateGroupIds?: string[]; dutyReminderEmailEnabled?: boolean; selfDeclineAllowed?: boolean; liveRunSheetAllowed?: boolean; onlyAssignFromGroups?: boolean; sendServiceRequestEmails?: boolean; volunteerSwapAllowed?: boolean; allowSelfClaim?: boolean; selfClaimGroupIds?: string[] };
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const path = "/api/events/staffing-roles";
@@ -31,10 +31,12 @@ const roleProperties = {
   volunteerSwapAllowed: {},
   liveRunSheetAllowed: { type: "boolean" },
   onlyAssignFromGroups: {},
+  allowSelfClaim: {},
   candidateGroupIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
+  selfClaimGroupIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
 } as const;
 const roleBody = { type: "object", additionalProperties: false, required: ["name"], properties: roleProperties } as const;
-const roleColumns = `id,name,NULLIF(category,'') AS category,NULLIF(description,'') AS description,sort_order AS "sortOrder",event_chat_allowed AS "eventChatAllowed",duty_reminder_email_enabled AS "dutyReminderEmailEnabled",send_service_request_emails AS "sendServiceRequestEmails",self_decline_allowed AS "selfDeclineAllowed",volunteer_swap_allowed AS "volunteerSwapAllowed",live_run_sheet_allowed AS "liveRunSheetAllowed",only_assign_from_groups AS "onlyAssignFromGroups",archived_at AS "archivedAt"`;
+const roleColumns = `id,name,NULLIF(category,'') AS category,NULLIF(description,'') AS description,sort_order AS "sortOrder",event_chat_allowed AS "eventChatAllowed",duty_reminder_email_enabled AS "dutyReminderEmailEnabled",send_service_request_emails AS "sendServiceRequestEmails",self_decline_allowed AS "selfDeclineAllowed",volunteer_swap_allowed AS "volunteerSwapAllowed",live_run_sheet_allowed AS "liveRunSheetAllowed",only_assign_from_groups AS "onlyAssignFromGroups",allow_self_claim AS "allowSelfClaim",archived_at AS "archivedAt"`;
 const managerRoleColumns = `${roleColumns},NULLIF(calendar_title_addition,'') AS "calendarTitleAddition"`;
 
 export async function serviceStaffingRolesBelongToDepartment(
@@ -71,7 +73,9 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
     const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
     const { rows } = await pool!.query(`SELECT ${roleColumns},CASE WHEN $2::boolean THEN NULLIF(calendar_title_addition,'') END AS "calendarTitleAddition",
         ARRAY(SELECT link.group_id FROM service_staffing_role_candidate_groups link
-          WHERE $2::boolean AND link.department_id=role.department_id AND link.staffing_role_id=role.id ORDER BY link.group_id) AS "candidateGroupIds"
+          WHERE $2::boolean AND link.department_id=role.department_id AND link.staffing_role_id=role.id ORDER BY link.group_id) AS "candidateGroupIds",
+        ARRAY(SELECT link.group_id FROM service_staffing_role_candidate_groups link
+          WHERE $2::boolean AND link.department_id=role.department_id AND link.staffing_role_id=role.id AND link.self_claim_allowed ORDER BY link.group_id) AS "selfClaimGroupIds"
       FROM service_staffing_roles role WHERE department_id=$1 ORDER BY archived_at IS NOT NULL,lower(category),sort_order NULLS LAST,lower(name),id`, [departmentId, canManage]);
     const categories = canManage ? null : await readStaffingCategoryMap(pool!, departmentId);
     const tagCoverage = canManage ? await roleCandidateTagCoverage(pool!, departmentId, request) : undefined;
@@ -87,7 +91,11 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
     if (!departmentId || !deps.validateMutation(request, reply)) return reply;
     const name = input?.name.trim();
     const groupIds = input?.candidateGroupIds?.map((groupId) => groupId.toLowerCase());
+    const selfClaimGroupIds = input?.selfClaimGroupIds?.map(groupId => groupId.toLowerCase());
     if (input && !name) return reply.code(400).send({ error: "Enter a staffing role name." });
+    if (input?.allowSelfClaim !== undefined && typeof input.allowSelfClaim !== "boolean") {
+      return reply.code(400).send({ error: "Specify whether eligible group members may claim open duties." });
+    }
     if (input?.sendServiceRequestEmails !== undefined && typeof input.sendServiceRequestEmails !== "boolean") {
       return reply.code(400).send({ error: "Specify whether to send duty request emails for this role." });
     }
@@ -100,6 +108,9 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
     if (input?.description !== undefined && !validStaffingRoleDescription(input.description)) return reply.code(400).send({ error: "Enter a role description without control characters." });
     if (input?.calendarTitleAddition !== undefined && !validStaffingCalendarTitleAddition(input.calendarTitleAddition)) return reply.code(400).send({ error: "Use only supported placeholders in the calendar title addition." });
     if (groupIds && new Set(groupIds).size !== groupIds.length) return reply.code(400).send({ error: "Select each candidate group only once." });
+    if (selfClaimGroupIds && new Set(selfClaimGroupIds).size !== selfClaimGroupIds.length) {
+      return reply.code(400).send({ error: "Select each self-claim group only once." });
+    }
     const db = await pool!.connect();
     try {
       await db.query("BEGIN");
@@ -124,11 +135,12 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
       }
       let result;
       if (!id && input) {
-        result = await db.query(`INSERT INTO service_staffing_roles(id,department_id,name,category,event_chat_allowed,duty_reminder_email_enabled,self_decline_allowed,live_run_sheet_allowed,description,sort_order,calendar_title_addition,only_assign_from_groups,send_service_request_emails,volunteer_swap_allowed)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING ${managerRoleColumns}`,
+        result = await db.query(`INSERT INTO service_staffing_roles(id,department_id,name,category,event_chat_allowed,duty_reminder_email_enabled,self_decline_allowed,live_run_sheet_allowed,description,sort_order,calendar_title_addition,only_assign_from_groups,send_service_request_emails,volunteer_swap_allowed,allow_self_claim)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING ${managerRoleColumns}`,
         [randomUUID(), departmentId, name, input.category?.trim() ?? "", input.eventChatAllowed ?? true, input.dutyReminderEmailEnabled ?? false,
           input.selfDeclineAllowed ?? true, input.liveRunSheetAllowed ?? false, input.description?.trim() ?? "", input.sortOrder ?? null,
-          input.calendarTitleAddition?.trim() ?? "", input.onlyAssignFromGroups ?? false, input.sendServiceRequestEmails ?? true, input.volunteerSwapAllowed ?? true]);
+          input.calendarTitleAddition?.trim() ?? "", input.onlyAssignFromGroups ?? false, input.sendServiceRequestEmails ?? true,
+          input.volunteerSwapAllowed ?? true, input.allowSelfClaim ?? false]);
       } else if (input) {
         result = await db.query(`UPDATE service_staffing_roles SET name=$3,category=COALESCE($4,category),
           event_chat_allowed=COALESCE($5,event_chat_allowed),duty_reminder_email_enabled=COALESCE($7,duty_reminder_email_enabled),
@@ -137,11 +149,12 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
           description=COALESCE($10,description),sort_order=CASE WHEN $11::boolean THEN $12 ELSE sort_order END,
           calendar_title_addition=COALESCE($13,calendar_title_addition),only_assign_from_groups=COALESCE($14,only_assign_from_groups),
           send_service_request_emails=COALESCE($15,send_service_request_emails),volunteer_swap_allowed=COALESCE($16,volunteer_swap_allowed),
+          allow_self_claim=COALESCE($17,allow_self_claim),
           updated_at=now() WHERE department_id=$1 AND id=$2 RETURNING ${managerRoleColumns}`,
         [departmentId, id, name, input.category?.trim() ?? null, input.eventChatAllowed ?? null, input.archived ?? null,
           input.dutyReminderEmailEnabled ?? null, input.selfDeclineAllowed ?? null, input.liveRunSheetAllowed ?? null,
           input.description?.trim() ?? null, input.sortOrder !== undefined, input.sortOrder ?? null, input.calendarTitleAddition?.trim() ?? null,
-          input.onlyAssignFromGroups ?? null, input.sendServiceRequestEmails ?? null, input.volunteerSwapAllowed ?? null]);
+          input.onlyAssignFromGroups ?? null, input.sendServiceRequestEmails ?? null, input.volunteerSwapAllowed ?? null, input.allowSelfClaim ?? null]);
       } else {
         result = await db.query(`UPDATE service_staffing_roles SET archived_at=COALESCE(archived_at,now()),updated_at=now()
           WHERE department_id=$1 AND id=$2 RETURNING ${managerRoleColumns}`, [departmentId, id]);
@@ -167,14 +180,36 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
           return reply.code(400).send({ error: "Link at least one active candidate group before restricting assignments." });
         }
       }
-      const links = await db.query<{ group_id: string }>(`SELECT group_id FROM service_staffing_role_candidate_groups
-        WHERE department_id=$1 AND staffing_role_id=$2 ORDER BY group_id`, [departmentId, row.id]);
+      const links = await db.query<{ group_id: string; self_claim_allowed: boolean; group_active: boolean }>(
+        `SELECT link.group_id,link.self_claim_allowed,COALESCE(to_jsonb(candidate)->>'status','active')='active' AS group_active
+         FROM service_staffing_role_candidate_groups link
+         JOIN church_groups candidate ON candidate.department_id=link.department_id AND candidate.id=link.group_id
+         WHERE link.department_id=$1 AND link.staffing_role_id=$2 ORDER BY link.group_id FOR SHARE OF candidate`,
+        [departmentId, row.id],
+      );
+      const selectedClaims = selfClaimGroupIds === undefined
+        ? links.rows.filter(link => link.self_claim_allowed).map(link => link.group_id)
+        : selfClaimGroupIds;
+      const selectedSet = new Set(selectedClaims);
+      if (selfClaimGroupIds !== undefined && links.rows.filter(link => selectedSet.has(link.group_id)
+        && (link.group_active || link.self_claim_allowed)).length !== selectedSet.size) {
+        await db.query("ROLLBACK");
+        return reply.code(400).send({ error: "Select active linked groups for volunteer self-claim." });
+      }
+      if (row.allowSelfClaim && (input?.allowSelfClaim === true || selfClaimGroupIds !== undefined || groupIds !== undefined)
+        && !links.rows.some(link => link.group_active && selectedSet.has(link.group_id))) {
+        await db.query("ROLLBACK");
+        return reply.code(400).send({ error: "Select at least one active linked group to allow volunteers to claim this role." });
+      }
+      if (selfClaimGroupIds !== undefined) await db.query(`UPDATE service_staffing_role_candidate_groups
+        SET self_claim_allowed=(group_id=ANY($3::uuid[])) WHERE department_id=$1 AND staffing_role_id=$2
+          AND self_claim_allowed IS DISTINCT FROM (group_id=ANY($3::uuid[]))`, [departmentId, row.id, selfClaimGroupIds]);
       const tagCoverage = (await roleCandidateTagCoverage(db, departmentId, request, row.id)).get(row.id);
       await db.query("COMMIT");
       return reply.code(id ? 200 : 201).send({ ...row, ...(category ? { category } : {}), ...(description ? { description } : {}),
         ...(sortOrder !== null ? { sortOrder } : {}), ...(calendarTitleAddition ? { calendarTitleAddition } : {}),
         ...(tagCoverage ? { candidateTagMatchedContactIds: [...tagCoverage] } : {}),
-        candidateGroupIds: links.rows.map(({ group_id }) => group_id) });
+        candidateGroupIds: links.rows.map(({ group_id }) => group_id), selfClaimGroupIds: [...selectedSet].sort() });
     } catch (error) {
       await db.query("ROLLBACK");
       if (error && typeof error === "object" && "constraint" in error && error.constraint === "service_staffing_roles_active_key") {

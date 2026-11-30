@@ -10,6 +10,31 @@ const groupMembershipJoins = `FROM service_staffing_role_candidate_groups link
     AND COALESCE(to_jsonb(candidate_group)->>'status','active')='active'
   JOIN group_members membership ON membership.group_id=link.group_id AND membership.status='active'`;
 
+const selfClaimMemberships = `${groupMembershipJoins}
+  JOIN service_staffing_roles role ON role.department_id=link.department_id AND role.id=link.staffing_role_id
+    AND role.archived_at IS NULL AND role.allow_self_claim
+  JOIN contacts person ON person.department_id=link.department_id AND person.id=membership.contact_id AND person.archived_at IS NULL
+  WHERE link.department_id=$1 AND membership.contact_id=$2 AND link.self_claim_allowed`;
+
+export async function readSelfClaimStaffingRoles(db: Query, departmentId: string, contactId: string): Promise<Map<string, string>> {
+  const { rows } = await db.query<{ id: string; category: string }>(
+    `SELECT DISTINCT role.id,role.category ${selfClaimMemberships}`, [departmentId, contactId],
+  );
+  return new Map(rows.map(role => [role.id, role.category]));
+}
+
+export async function canSelfClaimStaffingRole(db: Query, departmentId: string, staffingRoleId: string, contactId: string, lock = false) {
+  if (lock) {
+    const role = await db.query(`SELECT id FROM service_staffing_roles WHERE department_id=$1 AND id=$2
+      AND archived_at IS NULL AND allow_self_claim FOR SHARE`, [departmentId, staffingRoleId]);
+    if (!role.rowCount) return false;
+  }
+  const eligible = await db.query(`SELECT 1 ${selfClaimMemberships}
+    AND link.staffing_role_id=$3 ORDER BY candidate_group.id LIMIT 1
+    ${lock ? "FOR SHARE OF candidate_group,link,membership,person" : ""}`, [departmentId, contactId, staffingRoleId]);
+  return Boolean(eligible.rowCount);
+}
+
 export function staffingGroupMembershipSql(department: string, role: string, contact: string) {
   return `EXISTS (SELECT 1 ${groupMembershipJoins}
     WHERE link.department_id=${department} AND link.staffing_role_id=${role} AND membership.contact_id=${contact})`;

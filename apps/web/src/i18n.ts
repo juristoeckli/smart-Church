@@ -1,6 +1,17 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.selfClaimOptIn": "Allow volunteers to claim open duties",
+  "events.selfClaimConfigHelp": "Members of the selected candidate groups can claim open duties. A successful claim confirms the assignment immediately.",
+  "events.selfClaimLinkGroups": "Link an active candidate group before enabling claims.",
+  "events.selfClaimEligibleGroups": "Groups that can claim this role",
+  "events.selfClaimGroupRequired": "Select at least one active linked group for volunteers to claim this role.",
+  "events.selfClaimRole": "Claim duty · {position}",
+  "events.selfClaimAction": "Claim duty",
+  "events.selfClaimPending": "Claiming…",
+  "events.selfClaimDone": "Duty claimed and confirmed.",
+  "events.selfClaimConflict": "This duty is no longer available to claim. The roster has been refreshed.",
+  "events.selfClaimFailed": "Could not claim this duty. Try again.",
   "events.multiStaffOpen": "Assign a role across marked events",
   "events.multiStaffSelection": "Marked events ({count})",
   "events.multiStaffLimit": "Mark up to {count} events for a bulk assignment.",
@@ -234,6 +245,17 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.selfClaimOptIn": "Freiwilligen erlauben, offene Dienste zu übernehmen",
+  "events.selfClaimConfigHelp": "Mitglieder der ausgewählten Kandidatengruppen können offene Dienste übernehmen. Die Übernahme bestätigt die Zuteilung sofort.",
+  "events.selfClaimLinkGroups": "Verknüpfe zuerst eine aktive Kandidatengruppe, um die Übernahme zu erlauben.",
+  "events.selfClaimEligibleGroups": "Gruppen, die diesen Dienst übernehmen können",
+  "events.selfClaimGroupRequired": "Wähle mindestens eine aktive verknüpfte Gruppe, deren Mitglieder diesen Dienst übernehmen können.",
+  "events.selfClaimRole": "Dienst übernehmen · {position}",
+  "events.selfClaimAction": "Dienst übernehmen",
+  "events.selfClaimPending": "Wird übernommen…",
+  "events.selfClaimDone": "Der Dienst wurde übernommen und bestätigt.",
+  "events.selfClaimConflict": "Dieser Dienst kann nicht mehr übernommen werden. Der Einsatzplan wurde aktualisiert.",
+  "events.selfClaimFailed": "Der Dienst konnte nicht übernommen werden. Versuche es erneut.",
   "events.multiStaffOpen": "Dienst über markierte Anlässe besetzen",
   "events.multiStaffSelection": "Markierte Anlässe ({count})",
   "events.multiStaffLimit": "Markiere bis zu {count} Anlässe für eine Sammelzuweisung.",
@@ -467,6 +489,17 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.selfClaimOptIn": "Autoriser les bénévoles à prendre des services ouverts",
+  "events.selfClaimConfigHelp": "Les membres des groupes de candidats sélectionnés peuvent prendre des services ouverts. La prise en charge confirme immédiatement l’affectation.",
+  "events.selfClaimLinkGroups": "Associez d’abord un groupe de candidats actif pour autoriser la prise en charge.",
+  "events.selfClaimEligibleGroups": "Groupes pouvant prendre ce rôle",
+  "events.selfClaimGroupRequired": "Sélectionnez au moins un groupe actif associé dont les membres peuvent prendre ce rôle.",
+  "events.selfClaimRole": "Prendre le service · {position}",
+  "events.selfClaimAction": "Prendre le service",
+  "events.selfClaimPending": "Prise en charge…",
+  "events.selfClaimDone": "Le service est pris en charge et confirmé.",
+  "events.selfClaimConflict": "Ce service ne peut plus être pris en charge. Le planning a été actualisé.",
+  "events.selfClaimFailed": "Impossible de prendre ce service. Réessayez.",
   "events.multiStaffOpen": "Affecter un rôle aux événements marqués",
   "events.multiStaffSelection": "Événements marqués ({count})",
   "events.multiStaffLimit": "Marquez jusqu’à {count} événements pour une affectation groupée.",
@@ -700,6 +733,17 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.selfClaimOptIn": "Consenti ai volontari di prendere incarichi aperti",
+  "events.selfClaimConfigHelp": "I membri dei gruppi candidati selezionati possono prendere incarichi aperti. La presa in carico conferma subito l’assegnazione.",
+  "events.selfClaimLinkGroups": "Collega prima un gruppo di candidati attivo per abilitare la presa in carico.",
+  "events.selfClaimEligibleGroups": "Gruppi che possono prendere questo ruolo",
+  "events.selfClaimGroupRequired": "Seleziona almeno un gruppo attivo collegato i cui membri possono prendere questo ruolo.",
+  "events.selfClaimRole": "Prendi l’incarico · {position}",
+  "events.selfClaimAction": "Prendi l’incarico",
+  "events.selfClaimPending": "Presa in carico…",
+  "events.selfClaimDone": "L’incarico è stato preso e confermato.",
+  "events.selfClaimConflict": "Questo incarico non è più disponibile. Il piano dei turni è stato aggiornato.",
+  "events.selfClaimFailed": "Impossibile prendere questo incarico. Riprova.",
   "events.multiStaffOpen": "Assegna un ruolo agli eventi contrassegnati",
   "events.multiStaffSelection": "Eventi contrassegnati ({count})",
   "events.multiStaffLimit": "Contrassegna fino a {count} eventi per un’assegnazione di gruppo.",
