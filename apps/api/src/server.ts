@@ -18,6 +18,7 @@ import { concealedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/ev
 import { preserveUnchangedChurchToolsStaffing } from "./modules/churchtools-sync/event-staffing-repair.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
 import { registerUpcomingDuties } from "./event-upcoming-duties.js";
+import { registerStaffingColumnPreferences } from "./event-staffing-column-preferences.js";
 import { registerOpenDutyDigest } from "./open-duty-digest.js";
 import { registerWorshipProjectionFileRoutes } from "./worship-projection-files.js";
 import { registerWorshipCatalogFileRoutes } from "./worship-catalog-files.js";
@@ -4696,6 +4697,8 @@ registerPersonalDutyCalendar(app, { pool: pool ?? null, available: () => databas
   resolveScope: activeDepartmentId, validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerUpcomingDuties(app, { pool: pool ?? null, available: () => databaseReady, resolveScope: activeDepartmentId });
+registerStaffingColumnPreferences(app, { pool: pool ?? null, available: () => databaseReady, resolveScope: activeDepartmentId,
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerServiceQualificationVerification(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),

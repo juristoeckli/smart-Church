@@ -36,6 +36,7 @@ import { VolunteerQualificationVerification } from "./VolunteerQualificationVeri
 import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./VolunteerAvailability";
 import { buildStaffingMatrix, StaffingRosterMatrix, CompareStaffingEvent } from "./StaffingRosterMatrix";
 import { StaffingCategorySettings, staffingCategoryKey, useStaffingCategories } from "./StaffingCategorySettings";
+import { StaffingColumnPreferences, useStaffingColumnPreferences } from "./StaffingColumnPreferences";
 import { csvCell, printHtml } from "./service-exports";
 import { downloadServicePlanPdf, openServicePlanPrint, servicePlanSectionHeading, servicePlanSongDetails } from "./service-plan-print";
 import { LiveRunSheet } from "./LiveRunSheet";
@@ -752,6 +753,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const staffingCategoryDirectory = useStaffingCategories(departmentId);
   const [staffingCategorySettingsOpen, setStaffingCategorySettingsOpen] = useState(false);
   const [showHiddenStaffingColumns, setShowHiddenStaffingColumns] = useState(false);
+  const staffingColumnPreferences = useStaffingColumnPreferences(departmentId, csrfToken);
   const [swapTargetByPosition, setSwapTargetByPosition] = useState<Record<string, string>>({});
   const [resources, setResources] = useState<BookableResource[]>([]);
   const [servicePlanTemplates, setServicePlanTemplates] = useState<ServicePlanTemplate[]>([]);
@@ -955,9 +957,15 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   }
   const roleCategoryOptions = [...assignedCategoryNames].map(([key, name]) => ({ key, name: staffingCategories.get(key)?.name ?? name }))
     .sort((first, second) => categoryOrder(first.key) - categoryOrder(second.key) || first.name.localeCompare(second.name));
-  const hasHiddenStaffingCategories = roleCategoryOptions.some(({ key }) => staffingCategories.get(key)?.hiddenByDefault);
   const hasUncategorizedRoles = useMemo(() => events.some(event =>
     event.positions?.some(position => position.name && !position.category?.trim())), [events]);
+  const columnOptions = [
+    ...roleCategoryOptions.map(option => ({ ...option, visibleByDefault: !staffingCategories.get(option.key)?.hiddenByDefault })),
+    ...(hasUncategorizedRoles ? [{ key: "", name: translateEventText("Uncategorized"), visibleByDefault: true }] : []),
+  ];
+  const columnOverrides = new Map(staffingColumnPreferences.overrides?.map(({ key, visible }) => [key, visible]));
+  const columnVisible = (key: string) => columnOverrides.get(key) ?? !staffingCategories.get(key)?.hiddenByDefault;
+  const hasHiddenStaffingCategories = columnOptions.some(({ key }) => !columnVisible(key));
   const roleCategoryMatches = (position: ServicePosition) => Boolean(position.name) && (roleCategoryFilter === ""
     || (roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? !staffingCategoryKey(position.category) : staffingCategoryKey(position.category) === roleCategoryFilter));
   useEffect(() => {
@@ -969,7 +977,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const showMyRequests = staffingFilter === "requested";
   const dutyPositionMatches = (position: ServicePosition) =>
     roleCategoryMatches(position)
-    && (showMyDuties || Boolean(roleCategoryFilter) || showHiddenStaffingColumns || !staffingCategories.get(staffingCategoryKey(position.category))?.hiddenByDefault)
+    && (showMyDuties || Boolean(roleCategoryFilter) || showHiddenStaffingColumns || columnVisible(staffingCategoryKey(position.category)))
     && (!showUnfilledRoles || (!position.contactId && !position.assigneeName))
     && (!showMyDuties || Boolean(position.canRespond))
     && (!showMyRequests || (position.responseStatus ?? "pending") === "pending");
@@ -1699,6 +1707,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           </div>
           {(scheduleView === "list" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={!canManage && staffingFilter === "unfilled" ? "all" : staffingFilter} onChange={(event) => setStaffingFilter(event.target.value as typeof staffingFilter)}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option>{canManage && <option value="unfilled">Unfilled roles only</option>}</select></label>}
           {hasHiddenStaffingCategories && !roleCategoryFilter && (scheduleView === "list" || scheduleView === "roster") && !showMyDuties && <button className="button button-secondary" type="button" aria-pressed={showHiddenStaffingColumns} onClick={() => setShowHiddenStaffingColumns(current => !current)}>{translateEventText("Show hidden staffing categories")}</button>}
+          {columnOptions.length > 0 && !roleCategoryFilter && !showMyDuties && (scheduleView === "list" || scheduleView === "roster") &&
+            <StaffingColumnPreferences options={columnOptions} preferences={staffingColumnPreferences} t={translateEventText}
+              onSaved={() => setShowHiddenStaffingColumns(false)} />}
           {canManage && (scheduleView === "list" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option><option value="unassigned">No responsible person</option>{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
           {comparisonAvailable && staffingComparison.marked.size > 0 && <>
             <button className="button button-secondary" type="button"
