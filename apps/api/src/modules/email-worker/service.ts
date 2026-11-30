@@ -187,6 +187,9 @@ export function createEmailConnector(pool: Pool | null, isDatabaseReady: () => b
   return {
     isConfigured: async (departmentId) => { const current = await settings(departmentId); return current ? ready(current) : false; },
     send: async (message, departmentId) => {
+      if (process.env.SMART_CHURCH_DEMO_MODE === "1") {
+        throw new Error("Email sending is disabled in this demo.");
+      }
       const current = await settings(departmentId);
       if (!current || !ready(current)) throw new Error("Email delivery is not configured by the server administrator.");
       if (!pool || !isDatabaseReady()) throw new Error("User email addresses are unavailable because the database is offline.");

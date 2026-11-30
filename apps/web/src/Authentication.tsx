@@ -14,7 +14,7 @@ export function DemoResetBanner() {
     fetch("/api/auth/status", { cache: "no-store" }).then(response => response.json())
       .then((result: { demoMode?: boolean }) => setEnabled(result.demoMode === true)).catch(() => setEnabled(false));
   }, []);
-  return enabled ? <aside className="demo-reset-banner" role="note"><strong>Public demo:</strong> content and accounts reset daily at 03:00 (Europe/Zurich).</aside> : null;
+  return enabled ? <aside className="demo-reset-banner" role="note"><span><strong>Public demo:</strong> content and accounts reset daily at 03:00 (Europe/Zurich).</span><span>Email sending is disabled in this demo.</span></aside> : null;
 }
 function authValidationMessage(message: string | undefined, t: ReturnType<typeof useAuthLanguage>["t"]) {
   const detail = message?.toLowerCase() ?? "";

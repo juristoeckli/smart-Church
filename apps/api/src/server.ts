@@ -2033,8 +2033,8 @@ app.get("/api/auth/sessions", async (request, reply) => {
   return { sessions: result.rows.map((row) => ({
     id: row.id,
     userAgent: row.user_agent,
-    ipAddress: row.client_ip,
-    dnsName: row.dns_name,
+    ipAddress: demoModeEnabled ? "Hidden in Demo" : row.client_ip,
+    dnsName: demoModeEnabled ? "Hidden in Demo" : row.dns_name,
     createdAt: row.created_at,
     lastSeenAt: row.last_seen_at,
     expiresAt: row.expires_at,
