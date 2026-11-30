@@ -377,13 +377,13 @@ function EventPositionSwapControls({ event, rosterEvents, contacts, swaps, selec
   const roleText = (value?: string) => (value ?? "").trim().toLowerCase();
   return <div className="event-position-swaps">
     {event.eventDate >= today && event.positions?.map((position, positionIndex) => {
-      if (!position.canRespond || position.swapAllowed === false || !matchesCategory(position)) return null;
+      if (!position.canRespond || position.swapAllowed === false || position.canSwap === false || !matchesCategory(position)) return null;
       const candidates = rosterEvents.flatMap(candidate => {
         const sameEvent = candidate.id === event.id;
         if (candidate.cancelledAt || candidate.importedFrom || candidate.eventDate < today ||
             (!sameEvent && candidate.positions?.some(role => role.contactId === position.contactId))) return [];
         return (candidate.positions ?? []).flatMap((role, index) => {
-          if (!role.contactId || role.contactId === position.contactId || role.swapAllowed === false) return [];
+          if (!role.contactId || role.contactId === position.contactId || role.swapAllowed === false || role.canSwap === false) return [];
           if (sameEvent ? !matchesCategory(role) : roleText(role.name) !== roleText(position.name) ||
               roleText(role.category) !== roleText(position.category) || event.positions?.some(other => other.contactId === role.contactId)) return [];
           const person = contacts.find(contact => contact.id === role.contactId);

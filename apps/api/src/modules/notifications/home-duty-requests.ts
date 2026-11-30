@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { dutySwapPositionPolicySql } from "../../duty-swap-policy.js";
 
 type Assignment = { eventId: string; title: string; date: string; time: string; positionIndex: number; positionName: string; canDecline: boolean };
 type Swap = { id: string; eventId: string; title: string; date: string; time: string; requesterName: string; sourceTitle: string; sourceDate: string; fromPositionName: string; toPositionName: string; canAccept: boolean };
@@ -33,8 +34,8 @@ export async function getHomeDutyRequests(pool: Pick<Pool, "query">, departmentI
               source_event.title AS "sourceTitle", to_char(source_event.event_date,'YYYY-MM-DD') AS "sourceDate",
               source_event.positions->swap.from_position_index->>'name' AS "fromPositionName",
               event.positions->swap.to_position_index->>'name' AS "toPositionName",
-              (source_event.positions->swap.from_position_index->>'swapAllowed' IS DISTINCT FROM 'false'
-               AND event.positions->swap.to_position_index->>'swapAllowed' IS DISTINCT FROM 'false') AS "canAccept"
+              (${dutySwapPositionPolicySql("source_event.positions->swap.from_position_index", "event.department_id")}
+               AND ${dutySwapPositionPolicySql("event.positions->swap.to_position_index", "event.department_id")}) AS "canAccept"
          FROM (${myUpcomingEvents}) event
          JOIN event_position_swap_requests swap ON COALESCE(swap.target_event_id,swap.event_id)=event.id AND swap.target_contact_id=event.my_contact_id
          JOIN service_events source_event ON source_event.id=swap.event_id AND source_event.department_id=event.department_id

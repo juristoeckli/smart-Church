@@ -13,7 +13,7 @@ type Dependencies = {
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
 };
-type RoleInput = { name: string; category?: string; description?: string; sortOrder?: number | null; calendarTitleAddition?: string; eventChatAllowed?: boolean; archived?: boolean; candidateGroupIds?: string[]; dutyReminderEmailEnabled?: boolean; selfDeclineAllowed?: boolean; liveRunSheetAllowed?: boolean; onlyAssignFromGroups?: boolean; sendServiceRequestEmails?: boolean };
+type RoleInput = { name: string; category?: string; description?: string; sortOrder?: number | null; calendarTitleAddition?: string; eventChatAllowed?: boolean; archived?: boolean; candidateGroupIds?: string[]; dutyReminderEmailEnabled?: boolean; selfDeclineAllowed?: boolean; liveRunSheetAllowed?: boolean; onlyAssignFromGroups?: boolean; sendServiceRequestEmails?: boolean; volunteerSwapAllowed?: boolean };
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const path = "/api/events/staffing-roles";
@@ -28,12 +28,13 @@ const roleProperties = {
   dutyReminderEmailEnabled: { type: "boolean" },
   sendServiceRequestEmails: {},
   selfDeclineAllowed: { type: "boolean" },
+  volunteerSwapAllowed: {},
   liveRunSheetAllowed: { type: "boolean" },
   onlyAssignFromGroups: {},
   candidateGroupIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
 } as const;
 const roleBody = { type: "object", additionalProperties: false, required: ["name"], properties: roleProperties } as const;
-const roleColumns = `id,name,NULLIF(category,'') AS category,NULLIF(description,'') AS description,sort_order AS "sortOrder",event_chat_allowed AS "eventChatAllowed",duty_reminder_email_enabled AS "dutyReminderEmailEnabled",send_service_request_emails AS "sendServiceRequestEmails",self_decline_allowed AS "selfDeclineAllowed",live_run_sheet_allowed AS "liveRunSheetAllowed",only_assign_from_groups AS "onlyAssignFromGroups",archived_at AS "archivedAt"`;
+const roleColumns = `id,name,NULLIF(category,'') AS category,NULLIF(description,'') AS description,sort_order AS "sortOrder",event_chat_allowed AS "eventChatAllowed",duty_reminder_email_enabled AS "dutyReminderEmailEnabled",send_service_request_emails AS "sendServiceRequestEmails",self_decline_allowed AS "selfDeclineAllowed",volunteer_swap_allowed AS "volunteerSwapAllowed",live_run_sheet_allowed AS "liveRunSheetAllowed",only_assign_from_groups AS "onlyAssignFromGroups",archived_at AS "archivedAt"`;
 const managerRoleColumns = `${roleColumns},NULLIF(calendar_title_addition,'') AS "calendarTitleAddition"`;
 
 export async function serviceStaffingRolesBelongToDepartment(
@@ -90,6 +91,9 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
     if (input?.sendServiceRequestEmails !== undefined && typeof input.sendServiceRequestEmails !== "boolean") {
       return reply.code(400).send({ error: "Specify whether to send duty request emails for this role." });
     }
+    if (input?.volunteerSwapAllowed !== undefined && typeof input.volunteerSwapAllowed !== "boolean") {
+      return reply.code(400).send({ error: "Specify whether volunteers may exchange assignments for this role." });
+    }
     if (input?.onlyAssignFromGroups !== undefined && typeof input.onlyAssignFromGroups !== "boolean") {
       return reply.code(400).send({ error: "Specify whether only linked group members can serve this role." });
     }
@@ -120,11 +124,11 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
       }
       let result;
       if (!id && input) {
-        result = await db.query(`INSERT INTO service_staffing_roles(id,department_id,name,category,event_chat_allowed,duty_reminder_email_enabled,self_decline_allowed,live_run_sheet_allowed,description,sort_order,calendar_title_addition,only_assign_from_groups,send_service_request_emails)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING ${managerRoleColumns}`,
+        result = await db.query(`INSERT INTO service_staffing_roles(id,department_id,name,category,event_chat_allowed,duty_reminder_email_enabled,self_decline_allowed,live_run_sheet_allowed,description,sort_order,calendar_title_addition,only_assign_from_groups,send_service_request_emails,volunteer_swap_allowed)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING ${managerRoleColumns}`,
         [randomUUID(), departmentId, name, input.category?.trim() ?? "", input.eventChatAllowed ?? true, input.dutyReminderEmailEnabled ?? false,
           input.selfDeclineAllowed ?? true, input.liveRunSheetAllowed ?? false, input.description?.trim() ?? "", input.sortOrder ?? null,
-          input.calendarTitleAddition?.trim() ?? "", input.onlyAssignFromGroups ?? false, input.sendServiceRequestEmails ?? true]);
+          input.calendarTitleAddition?.trim() ?? "", input.onlyAssignFromGroups ?? false, input.sendServiceRequestEmails ?? true, input.volunteerSwapAllowed ?? true]);
       } else if (input) {
         result = await db.query(`UPDATE service_staffing_roles SET name=$3,category=COALESCE($4,category),
           event_chat_allowed=COALESCE($5,event_chat_allowed),duty_reminder_email_enabled=COALESCE($7,duty_reminder_email_enabled),
@@ -132,12 +136,12 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
           archived_at=CASE WHEN $6::boolean IS NULL THEN archived_at WHEN $6 THEN COALESCE(archived_at,now()) ELSE NULL END,
           description=COALESCE($10,description),sort_order=CASE WHEN $11::boolean THEN $12 ELSE sort_order END,
           calendar_title_addition=COALESCE($13,calendar_title_addition),only_assign_from_groups=COALESCE($14,only_assign_from_groups),
-          send_service_request_emails=COALESCE($15,send_service_request_emails),
+          send_service_request_emails=COALESCE($15,send_service_request_emails),volunteer_swap_allowed=COALESCE($16,volunteer_swap_allowed),
           updated_at=now() WHERE department_id=$1 AND id=$2 RETURNING ${managerRoleColumns}`,
         [departmentId, id, name, input.category?.trim() ?? null, input.eventChatAllowed ?? null, input.archived ?? null,
           input.dutyReminderEmailEnabled ?? null, input.selfDeclineAllowed ?? null, input.liveRunSheetAllowed ?? null,
           input.description?.trim() ?? null, input.sortOrder !== undefined, input.sortOrder ?? null, input.calendarTitleAddition?.trim() ?? null,
-          input.onlyAssignFromGroups ?? null, input.sendServiceRequestEmails ?? null]);
+          input.onlyAssignFromGroups ?? null, input.sendServiceRequestEmails ?? null, input.volunteerSwapAllowed ?? null]);
       } else {
         result = await db.query(`UPDATE service_staffing_roles SET archived_at=COALESCE(archived_at,now()),updated_at=now()
           WHERE department_id=$1 AND id=$2 RETURNING ${managerRoleColumns}`, [departmentId, id]);

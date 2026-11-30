@@ -6,7 +6,9 @@ Imported ChurchTools and Elvanto event assignments remain read-only, so staff no
 
 ## Volunteer duty swaps
 
-An assigned volunteer can ask another volunteer assigned to the same upcoming event to exchange their two positions. The recipient can accept or decline, and the requester can cancel while the request is pending. Acceptance swaps the assignments atomically and resets both volunteers' response statuses to pending. Requests are location-scoped, visible to the involved volunteers and event managers, and are included in core standby snapshots. Imported event assignments remain read-only. The workflow does not send email or push notifications yet; volunteers see requests in the Events schedule.
+An assigned volunteer can request a swap with someone on the same upcoming event or someone serving in the same role on a different upcoming event. A pending request can be accepted or declined by the recipient, or cancelled by the requester. Acceptance exchanges the assignments together. Swaps within one event return both assignments to pending. Swaps across events confirm both assignments. Requests appear in Services & Events and on Home, and opted-in recipients can also receive email notifications.
+
+To disable exchanges for all assignments linked to a role, turn off **Allow volunteer swaps for this role** in **Staffing roles**. An event slot can also disable exchanges independently. Both settings are checked when creating or accepting a request. A volunteer can still decline or cancel a pending swap after the role is disabled. Imported assignments remain read-only.
 
 ## Weekly duty email
 

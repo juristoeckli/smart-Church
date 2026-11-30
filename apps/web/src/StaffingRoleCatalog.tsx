@@ -13,6 +13,7 @@ export type ServiceStaffingRole = {
   calendarTitleAddition?: string;
   eventChatAllowed: boolean;
   sendServiceRequestEmails?: boolean;
+  volunteerSwapAllowed?: boolean;
   dutyReminderEmailEnabled?: boolean;
   selfDeclineAllowed?: boolean;
   liveRunSheetAllowed?: boolean;
@@ -30,11 +31,12 @@ type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & {
   candidateGroupIds: string[];
   onlyAssignFromGroups: boolean;
   sendServiceRequestEmails: boolean;
+  volunteerSwapAllowed: boolean;
   dutyReminderEmailEnabled: boolean;
   selfDeclineAllowed: boolean;
   liveRunSheetAllowed: boolean;
 };
-const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], onlyAssignFromGroups: false, sendServiceRequestEmails: true, dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
+const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], onlyAssignFromGroups: false, sendServiceRequestEmails: true, volunteerSwapAllowed: true, dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
 const endpoint = "/api/events/staffing-roles";
 
 function roleDraft(role: ServiceStaffingRole): RoleDraft {
@@ -48,6 +50,7 @@ function roleDraft(role: ServiceStaffingRole): RoleDraft {
     candidateGroupIds: role.candidateGroupIds ?? [],
     onlyAssignFromGroups: role.onlyAssignFromGroups ?? false,
     sendServiceRequestEmails: role.sendServiceRequestEmails ?? true,
+    volunteerSwapAllowed: role.volunteerSwapAllowed ?? true,
     dutyReminderEmailEnabled: role.dutyReminderEmailEnabled ?? false,
     selfDeclineAllowed: role.selfDeclineAllowed ?? true,
     liveRunSheetAllowed: role.liveRunSheetAllowed ?? false,
@@ -166,6 +169,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
           eventChatAllowed: restore ? selected?.eventChatAllowed : draft.eventChatAllowed,
           ...(restore ? {} : {
             sendServiceRequestEmails: draft.sendServiceRequestEmails,
+            volunteerSwapAllowed: draft.volunteerSwapAllowed,
             dutyReminderEmailEnabled: draft.dutyReminderEmailEnabled,
             selfDeclineAllowed: draft.selfDeclineAllowed,
             liveRunSheetAllowed: draft.liveRunSheetAllowed,
@@ -240,6 +244,9 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
         onChange={(event) => setDraft((current) => ({ ...current, selfDeclineAllowed: event.target.checked }))} />
         {t("Allow volunteers to decline this role")}</label>
       <p>{t("Turn this off if volunteers must contact an event manager to decline. They can still accept assignments.")}</p>
+      <label className="qualification-manager-active"><input type="checkbox" checked={draft.volunteerSwapAllowed} disabled={busy}
+        onChange={event => setDraft(current => ({ ...current, volunteerSwapAllowed: event.target.checked }))} />
+        {translate("events.allowRoleSwaps")}</label>
       <label className="qualification-manager-active"><input type="checkbox" checked={draft.liveRunSheetAllowed} disabled={busy}
         onChange={event => setDraft(current => ({ ...current, liveRunSheetAllowed: event.target.checked }))} />
         {t("Allow this role to control the live run sheet")}</label>

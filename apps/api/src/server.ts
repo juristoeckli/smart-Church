@@ -40,6 +40,7 @@ import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment
 import { newCatalogStaffingAssignments, registerStaffingRoleCandidateLookup, validateStaffingGroupAssignments } from "./event-staffing-role-group-requirement.js";
 import { reviewedStaffingLineup, staffingLineupSlotMatches, type StaffingBulkAssignment } from "./event-staffing-lineup.js";
 import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
+import { canSwapDutyPositions, dutySwapPositionPolicySql } from "./duty-swap-policy.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
 import { listAgendaTemplateCalendars, validTemplateSermonSeries } from "./service-plan-template-metadata.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
@@ -3291,7 +3292,9 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
       const assigneeName = (position.contactId && assigneesById.get(position.contactId)) || position.guestAssigneeName || sourceAssigneeName || sourcePastorName;
       const canEditAssignment = openLocalEvent && (canManageRegistrations || canFillEventRoles)
         && isLocalRoleAssignment(row.positions?.[index]);
-      return { ...role, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
+      const canSwap = Boolean(openLocalEvent && isLocalRoleAssignment(row.positions?.[index])
+        && position.swapAllowed !== false && metadata?.volunteer_swap_allowed !== false);
+      return { ...role, canSwap, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),
         ...(canEditAssignment ? { canEditAssignment: true } : {}),
         ...(roleDetails?.only_assign_from_groups ? { onlyAssignFromGroups: true } : {}),
@@ -4223,8 +4226,8 @@ app.get("/api/event-position-swaps", async (request, reply): Promise<EventPositi
         AND event.event_date >= (now() AT TIME ZONE 'UTC')::date AND target_event.event_date >= (now() AT TIME ZONE 'UTC')::date
         AND event.positions->swap.from_position_index->>'contactId'=swap.requester_contact_id::text
         AND target_event.positions->swap.to_position_index->>'contactId'=swap.target_contact_id::text
-        AND event.positions->swap.from_position_index->>'swapAllowed' IS DISTINCT FROM 'false'
-        AND target_event.positions->swap.to_position_index->>'swapAllowed' IS DISTINCT FROM 'false',false) AS "canAccept",
+        AND ${dutySwapPositionPolicySql("event.positions->swap.from_position_index", "event.department_id")}
+        AND ${dutySwapPositionPolicySql("target_event.positions->swap.to_position_index", "target_event.department_id")},false) AS "canAccept",
        swap.requester_contact_id,concat_ws(' ',requester.first_name,requester.last_name) AS requester_name,
        swap.target_contact_id,concat_ws(' ',target.first_name,target.last_name) AS target_name,swap.status,swap.created_at
      FROM event_position_swap_requests swap
@@ -4293,7 +4296,7 @@ app.post<{ Params: { id: string }; Body: { fromPositionIndex: number; toPosition
     if (isSourceManagedServicePosition(from) || isSourceManagedServicePosition(to)) {
       await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." });
     }
-    if (from.swapAllowed === false || to.swapAllowed === false) {
+    if (!await canSwapDutyPositions(client, selectedDepartmentId, [from, to])) {
       await client.query("ROLLBACK"); return reply.code(409).send({ error: "Volunteer swaps are disabled for one of these roles." });
     }
     if (!acrossEvents && request.body.fromPositionIndex === request.body.toPositionIndex) {
@@ -4368,7 +4371,7 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
       if (isSourceManagedServicePosition(from) || isSourceManagedServicePosition(to)) {
         await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." });
       }
-      if (from.swapAllowed === false || to.swapAllowed === false) {
+      if (!await canSwapDutyPositions(client, selectedDepartmentId, [from, to])) {
         await client.query("ROLLBACK"); return reply.code(409).send({ error: "Volunteer swaps are disabled for one of these roles." });
       }
       if (acrossEvents && (!sameDutySwapRole(from, to) || source.positions.some(position => position.contactId === row.target_contact_id)
