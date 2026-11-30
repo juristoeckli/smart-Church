@@ -6,6 +6,15 @@ import "./auth-demo.css";
 
 const smartChurchLogoUrl = "/smart-church-mark.svg";
 const usernamePattern = "[A-Za-z0-9][A-Za-z0-9._-]{2,31}";
+
+export function DemoResetBanner() {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    fetch("/api/auth/status", { cache: "no-store" }).then(response => response.json())
+      .then((result: { demoMode?: boolean }) => setEnabled(result.demoMode === true)).catch(() => setEnabled(false));
+  }, []);
+  return enabled ? <aside className="demo-reset-banner" role="note"><strong>Public demo:</strong> content and accounts reset daily at 03:00 (Europe/Zurich).</aside> : null;
+}
 function authValidationMessage(message: string | undefined, t: ReturnType<typeof useAuthLanguage>["t"]) {
   const detail = message?.toLowerCase() ?? "";
   if (detail.includes("username")) return t("invalidUsername");
@@ -205,6 +214,7 @@ export function Authentication({
   }
 
   return (
+    <>
     <main className="auth-page">
       <AuthBackdrop language={language} />
       <section className="auth-card" aria-labelledby="auth-title">
@@ -263,5 +273,7 @@ export function Authentication({
         <nav className="auth-legal-links" aria-label="Legal information"><a href="/privacy-policy">Datenschutzerklärung</a><a href="/terms-of-service">Nutzungsbedingungen</a></nav>
       </section>
     </main>
+    <DemoResetBanner />
+    </>
   );
 }
