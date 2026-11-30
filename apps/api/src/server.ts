@@ -14,6 +14,7 @@ import { normalizedWorshipLabels, validWorshipArrangementDuration, validWorshipA
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
 import { activeChurchToolsAttachmentLinkSql } from "./modules/churchtools-sync/event-attachments.js";
 import { churchToolsSavedAttachmentEvents } from "./modules/churchtools-sync/event-attachment-copies.js";
+import { concealedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/event-assignee.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
 import { registerUpcomingDuties } from "./event-upcoming-duties.js";
 import { registerOpenDutyDigest } from "./open-duty-digest.js";
@@ -3265,7 +3266,8 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
         ...(roleDetails?.sort_order != null ? { staffingRoleSortOrder: roleDetails.sort_order } : {}) };
     });
     const pastorNames = [...new Set(positions.flatMap((position) =>
-      isPastorServiceRole(position.name) && position.assigneeName ? [position.assigneeName] : []))];
+      isPastorServiceRole(position.name) && position.assigneeName
+      && (position.contactId || position.assigneeName !== concealedChurchToolsAssigneeLabel) ? [position.assigneeName] : []))];
     const canViewAttachments = !row.source_system && !row.cancelled_at && linkedContact.rows[0]?.active_contact
       && positions.some(position => position.canRespond && position.responseStatus !== "declined");
     return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}),

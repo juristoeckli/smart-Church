@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { appendDutyRequestHistory } from "../../event-staffing-request-history.js";
 import { parseChurchToolsEventDateTime } from "./event-time.js";
+import { isConcealedChurchToolsPerson } from "./event-assignee.js";
 
 type Db = Pick<PoolClient, "query">;
 type Scope = { departmentId: string; instanceUrl: string; eventId: string };
@@ -26,7 +27,7 @@ export function readChurchToolsVolunteerResponses(payload: unknown, eventId: str
     if (row.isValid !== true) { counts.inactive += 1; continue; }
     const person = object(row.person);
     const personId = person?.domainIdentifier;
-    if (person?.domainType !== "person" || typeof personId !== "string" || !/^[1-9][0-9]{0,15}$/.test(personId)
+    if (isConcealedChurchToolsPerson(person) || person?.domainType !== "person" || typeof personId !== "string" || !/^[1-9][0-9]{0,15}$/.test(personId)
       || (row.personId != null && id(row.personId) !== personId)) {
       counts.hiddenOrUnassigned += 1;
       continue;

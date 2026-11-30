@@ -13,6 +13,7 @@ import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGrou
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
+import { concealedChurchToolsAssigneeLabel, isConcealedChurchToolsPerson } from "./event-assignee.js";
 import { importChurchToolsMemberships, readChurchToolsGroupMemberships, readChurchToolsGroupRoles, type ChurchToolsGroupMembership } from "./group-membership.js";
 import { readChurchToolsMembershipFieldDefinitions, type ChurchToolsMembershipCustomValue } from "./group-membership-custom-fields.js";
 import { ChurchToolsFinanceRangeError, compareChurchToolsFinanceCodes, financeDay, readChurchToolsFinanceCodes, readChurchToolsFinanceJournal, readChurchToolsFinancePeriods } from "./finance-preview.js";
@@ -1220,9 +1221,10 @@ type ChurchToolsEventRole = { name: string; category?: string };
 
 async function churchToolsEventRoles(config: Settings, token: string, events: JsonObject[]) {
   const assignments = events.flatMap(churchToolsAssignments).filter(item => item.isValid !== false);
-  const needsRoleName = assignments.some(item => (item.serviceId ?? item.service?.id) && !firstText(item.serviceName, item.service?.name));
+  const missingRoleNames = assignments.filter(item => (item.serviceId ?? item.service?.id) && !firstText(item.serviceName, item.service?.name));
+  const needsRoleName = missingRoleNames.some(item => !isConcealedChurchToolsPerson(item.person));
   const needsCategory = assignments.some(item => (item.serviceId ?? item.service?.id) && !firstText(item.serviceGroupName, item.serviceGroup?.name, item.service?.serviceGroup?.name));
-  if (!needsRoleName && !needsCategory) return new Map<string, ChurchToolsEventRole>();
+  if (!missingRoleNames.length && !needsCategory) return new Map<string, ChurchToolsEventRole>();
   let catalog: Awaited<ReturnType<typeof listComplete>>;
   try {
     catalog = await listComplete(config.instance_url, token, "services");
@@ -1292,15 +1294,18 @@ async function applyChurchToolsEventCancellation(db: Pick<PoolClient, "query">, 
 }
 function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: Map<string, ChurchToolsEventRole>) {
   return assignments.flatMap((item) => {
-    const serviceId = String(item.serviceId ?? item.service?.id ?? "");
-    const roleName = firstText(item.serviceName, item.service?.name, serviceRoles.get(serviceId)?.name, item.title);
     if (item.isValid === false) return [];
-    const name = roleName || (!serviceId ? firstText(item.name) : "");
+    // A ChurchTools shield is a privacy placeholder, including where legacy fields still contain identifiers.
+    const concealed = isConcealedChurchToolsPerson(item.person);
+    const serviceId = String(item.serviceId ?? item.service?.id ?? "");
+    const roleName = firstText(item.serviceName, item.service?.name, serviceRoles.get(serviceId)?.name, concealed ? undefined : item.title);
+    const name = roleName || (!concealed && !serviceId ? firstText(item.name) : "");
+    if (!name && concealed) return [];
     if (!name) throw new Error("ChurchTools returned an event assignment with no visible service name. Check the integration account’s service permissions.");
     const domainPersonId = item.person?.domainType === "person" ? item.person.domainIdentifier : undefined;
-    const personId = item.personId ?? domainPersonId ?? item.person?.id;
+    const personId = concealed ? undefined : item.personId ?? domainPersonId ?? item.person?.id;
     const category = firstText(item.serviceGroupName, item.serviceGroup?.name, item.service?.serviceGroup?.name, serviceRoles.get(serviceId)?.category).slice(0, 80);
-    const sourceAssigneeName = firstText(
+    const sourceAssigneeName = concealed ? concealedChurchToolsAssigneeLabel : firstText(
       item.personName, item.person?.name, item.person?.displayName,
       item.person?.domainType === "person" ? item.person.title : undefined,
       [item.person?.firstName, item.person?.lastName].filter(Boolean).join(" "),
