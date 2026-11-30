@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
+import { translate } from "./i18n";
 import { StaffingGroupChecklist, type StaffingGroupChoice } from "./StaffingGroupChecklist";
 import { StaffingRoleCandidateTags } from "./StaffingRoleCandidateTags";
 
@@ -15,6 +16,7 @@ export type ServiceStaffingRole = {
   selfDeclineAllowed?: boolean;
   liveRunSheetAllowed?: boolean;
   candidateGroupIds?: string[];
+  onlyAssignFromGroups?: boolean;
   candidateTagMatchedContactIds?: string[];
   archivedAt?: string | null;
 };
@@ -25,11 +27,12 @@ type RoleDraft = Pick<ServiceStaffingRole, "name" | "eventChatAllowed"> & {
   sortOrder: string;
   calendarTitleAddition: string;
   candidateGroupIds: string[];
+  onlyAssignFromGroups: boolean;
   dutyReminderEmailEnabled: boolean;
   selfDeclineAllowed: boolean;
   liveRunSheetAllowed: boolean;
 };
-const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
+const emptyDraft: RoleDraft = { name: "", category: "", description: "", sortOrder: "", calendarTitleAddition: "", eventChatAllowed: true, candidateGroupIds: [], onlyAssignFromGroups: false, dutyReminderEmailEnabled: false, selfDeclineAllowed: true, liveRunSheetAllowed: false };
 const endpoint = "/api/events/staffing-roles";
 
 function roleDraft(role: ServiceStaffingRole): RoleDraft {
@@ -41,6 +44,7 @@ function roleDraft(role: ServiceStaffingRole): RoleDraft {
     calendarTitleAddition: role.calendarTitleAddition ?? "",
     eventChatAllowed: role.eventChatAllowed,
     candidateGroupIds: role.candidateGroupIds ?? [],
+    onlyAssignFromGroups: role.onlyAssignFromGroups ?? false,
     dutyReminderEmailEnabled: role.dutyReminderEmailEnabled ?? false,
     selfDeclineAllowed: role.selfDeclineAllowed ?? true,
     liveRunSheetAllowed: role.liveRunSheetAllowed ?? false,
@@ -138,6 +142,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (draft.onlyAssignFromGroups && !draft.candidateGroupIds.length) { setError(translate("events.strictGroupsRequired")); return; }
     await mutate(selectedId ? "PUT" : "POST");
   }
 
@@ -160,6 +165,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
             dutyReminderEmailEnabled: draft.dutyReminderEmailEnabled,
             selfDeclineAllowed: draft.selfDeclineAllowed,
             liveRunSheetAllowed: draft.liveRunSheetAllowed,
+            onlyAssignFromGroups: draft.onlyAssignFromGroups,
             description: draft.description.trim(),
             sortOrder: draft.sortOrder === "" ? null : Number(draft.sortOrder),
             calendarTitleAddition: draft.calendarTitleAddition.trim(),
@@ -171,6 +177,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? "Could not save staffing role." : "Could not save staffing role.");
       catalog.onSaved(result);
       if ((selected?.selfDeclineAllowed ?? true) !== (result.selfDeclineAllowed ?? true)
+        || (selected?.onlyAssignFromGroups ?? false) !== (result.onlyAssignFromGroups ?? false) || candidateGroupsChanged
         || selected?.description !== result.description || selected?.sortOrder !== result.sortOrder) onRosterSettingsChanged?.();
       setSelectedId(result.id);
       setDraft(roleDraft(result));
@@ -231,8 +238,14 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
       <p>{t("Volunteers with an active assignment to this role can control the live run sheet for that event.")}</p>
       <StaffingGroupChecklist groups={groups} selectedIds={draft.candidateGroupIds} savedIds={savedGroupIds}
         disabled={busy} legend={t("Candidate groups")}
-        explanation={t("Suggest eligible active group members when scheduling this role. Other eligible volunteers remain available.")}
+        explanation={draft.onlyAssignFromGroups ? translate("events.strictGroupsDescription")
+          : t("Suggest eligible active group members when scheduling this role. Other eligible volunteers remain available.")}
         onChange={(candidateGroupIds) => setDraft((current) => ({ ...current, candidateGroupIds }))} t={t} />
+      <label className="qualification-manager-active"><input type="checkbox" checked={draft.onlyAssignFromGroups}
+        disabled={busy || (!draft.onlyAssignFromGroups && !draft.candidateGroupIds.length)}
+        onChange={event => setDraft(current => ({ ...current, onlyAssignFromGroups: event.target.checked }))} />
+        {translate("events.strictGroupsLabel")}</label>
+      <small>{draft.candidateGroupIds.length ? translate("events.strictGroupsDescription") : translate("events.strictGroupsRequired")}</small>
       <p>Chat eligibility changes apply to existing event assignments linked to this role.</p>
       {selected?.archivedAt && <p>This role is archived. Existing links and chat settings are kept.</p>}
       {notice && <p role="status">{notice}</p>}
@@ -241,7 +254,7 @@ export function StaffingRoleCatalog({ departmentId, csrfToken, catalog, category
         {selected && (selected.archivedAt
           ? <button className="button button-secondary" type="button" disabled={busy} onClick={() => void mutate("PUT", true)}>Restore role</button>
           : <button className="button button-secondary" type="button" disabled={busy} onClick={() => void mutate("DELETE")}>Archive role</button>)}
-        <button className="button button-primary" type="submit" disabled={busy || !draft.name.trim()}>{selected ? "Save role" : "Add role"}</button>
+        <button className="button button-primary" type="submit" disabled={busy || !draft.name.trim() || (draft.onlyAssignFromGroups && !draft.candidateGroupIds.length)}>{selected ? "Save role" : "Add role"}</button>
       </div>
     </form>}
     {selected && !selected.archivedAt && !catalog.error && <StaffingRoleCandidateTags key={selected.id}

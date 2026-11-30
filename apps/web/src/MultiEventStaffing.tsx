@@ -4,6 +4,7 @@ import { formatUserDate } from "./date-format";
 import { translate } from "./i18n";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
+import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "./staffing-role-candidates";
 
 const endpoint = "/api/events/staffing-bulk";
 const maxEvents = 40;
@@ -28,7 +29,7 @@ const statusKey = {
 } as const;
 const reasonKey = {
   "protected-slot": "events.multiStaffProtected", qualification: "events.multiStaffQualification",
-  absence: "events.multiStaffAbsence", overlap: "events.multiStaffOverlap",
+  "candidate-group": "events.strictGroupsMembershipMissing", absence: "events.multiStaffAbsence", overlap: "events.multiStaffOverlap",
   "batch-overlap": "events.multiStaffBatchOverlap", "invalid-choice": "events.multiStaffInvalidSlot",
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
@@ -60,14 +61,16 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
 
   const availablePeople = useMemo(() => contacts.filter(person => !person.archivedAt)
     .sort((a, b) => personName(a).localeCompare(personName(b)) || a.id.localeCompare(b.id)), [contacts]);
-  const filteredPeople = availablePeople.filter(person => person.id === contactId || personName(person).toLocaleLowerCase()
-    .includes(contactSearch.toLocaleLowerCase().trim()));
   const roleOptions = roles.filter(role => !role.archivedAt);
+  const groupsRequired = restrictedStaffingRoleIds([{ staffingRoleId }], roleOptions);
+  const groupCandidates = useStaffingRoleCandidates(departmentId, groupsRequired);
+  const filteredPeople = availablePeople.filter(person => groupCandidates.allowed(person.id) && (person.id === contactId || personName(person).toLocaleLowerCase()
+    .includes(contactSearch.toLocaleLowerCase().trim())));
   const input = { eventIds, staffingRoleId, contactId, occupied, confirm,
     slotChoices: Object.entries(slots).map(([eventId, positionIndex]) => ({ eventId, positionIndex })) };
   const key = JSON.stringify(input);
   const canReview = eventIds.length >= 2 && eventIds.length <= maxEvents && roleOptions.some(role => role.id === staffingRoleId)
-    && availablePeople.some(contact => contact.id === contactId);
+    && availablePeople.some(contact => contact.id === contactId) && groupCandidates.allowed(contactId);
   const canApply = canReview && review?.key === key && review.result.readyCount > 0;
 
   function clearReview() {
@@ -123,11 +126,12 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
         {eventIds.length > maxEvents && <p role="status">{translate("events.multiStaffLimit").replace("{count}", String(maxEvents))}</p>}
         <fieldset disabled={Boolean(busy)} className="event-multi-staffing-fields">
           <label>{translate("events.multiStaffRole")}<select required value={staffingRoleId} onChange={event => {
-            setStaffingRoleId(event.currentTarget.value); clearReview();
+            setStaffingRoleId(event.currentTarget.value); setContactId(""); clearReview();
           }}>
             <option value="">{translate("events.multiStaffChooseRole")}</option>
             {roleOptions.map(role => <option value={role.id} key={role.id}>{role.name}{role.category ? " · " + role.category : ""}</option>)}
           </select></label>
+          {groupCandidates.incomplete && <p role="status">{translate(groupCandidates.loading ? "events.strictGroupsLoading" : "events.strictGroupsUnavailable")} {!groupCandidates.loading && <button type="button" onClick={groupCandidates.retry}>{translate("events.strictGroupsRetry")}</button>}</p>}
           <label>{translate("events.multiStaffFindPerson")}<input type="search" value={contactSearch} maxLength={120}
             onChange={event => setContactSearch(event.currentTarget.value)} /></label>
           <label>{translate("events.multiStaffVolunteer")}<select required value={contactId} onChange={event => {

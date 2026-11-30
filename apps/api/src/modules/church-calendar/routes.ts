@@ -28,6 +28,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { serviceStaffingRolesBelongToDepartment } from "../../event-staffing-roles.js";
+import { validateStaffingGroupAssignments } from "../../event-staffing-role-group-requirement.js";
 import type { ServicePlanItem, ServicePlanTemplate } from "@smart-church/contracts";
 import { applyServiceRoleSlotCounts, serviceRoleSlotLimit, validServicePlanDuration, validServicePlanTiming,
   type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
@@ -638,7 +639,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       )).rows
       : [];
     const staffingRoles = canManageEvents ? (await context.pool.query<StaffingRoleSlotDefinition>(
-      `SELECT id,name,NULLIF(category,'') AS category FROM service_staffing_roles
+      `SELECT id,name,NULLIF(category,'') AS category,only_assign_from_groups AS "onlyAssignFromGroups" FROM service_staffing_roles
         WHERE department_id=$1 AND archived_at IS NULL ORDER BY sort_order NULLS LAST,lower(category),lower(name),id`, [departmentId],
     )).rows : [];
     const canSelectPeople = canSeePrivatePeople(request);
@@ -1439,6 +1440,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const contactId = assignmentsByIndex.get(index);
         return contactId ? { ...position, contactId } : position;
       });
+      const groupError = await validateStaffingGroupAssignments(client, departmentId, positionsWithAssignments, true);
+      if (groupError) { await client.query("ROLLBACK"); return responseError(reply, 409, groupError); }
       const recurrenceStarts = occurrenceStarts(row, `${startDate}T00:00`, `${throughDate}T23:59`, 501).map(localDateTime);
       const extraDates = await client.query<{ starts_at: string; ends_at: string }>(
         `SELECT to_char(starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,to_char(ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at

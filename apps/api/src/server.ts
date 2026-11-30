@@ -37,6 +37,7 @@ import { registerStaffingSuggestions, staffingLineupHasUnavailableCandidates } f
 import { cancelReplacedPositionSwaps, isSourceManagedServicePosition, registerMultiEventStaffing, type StoredServicePosition } from "./event-multi-event-staffing.js";
 import { registerStaffingCandidateTagRoutes } from "./event-staffing-candidate-tags.js";
 import { registerEventStaffingRoleRoutes, serviceStaffingRolesBelongToDepartment } from "./event-staffing-roles.js";
+import { newCatalogStaffingAssignments, registerStaffingRoleCandidateLookup, validateStaffingGroupAssignments } from "./event-staffing-role-group-requirement.js";
 import { reviewedStaffingLineup, staffingLineupSlotMatches, type StaffingBulkAssignment } from "./event-staffing-lineup.js";
 import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
 import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda, registerEventStaffingCategories } from "./event-staffing-categories.js";
@@ -3281,7 +3282,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
       // Preserve the persisted slot number used by duty responses and assignment routes.
       if (!visibleStaffing(position)) return { name: "" };
       const { sourceAssigneeName, sourcePastorName, sourceResponseStatus, canDecline: _canDecline,
-        staffingRoleDescription: _storedDescription, staffingRoleSortOrder: _storedOrder, ...role } = position;
+        staffingRoleDescription: _storedDescription, staffingRoleSortOrder: _storedOrder, onlyAssignFromGroups: _storedGroupRequirement, ...role } = position;
       const metadata = position.staffingRoleId ? staffingRoleDetails.get(position.staffingRoleId.toLowerCase()) : undefined;
       const roleDetails = metadata && (!staffingCategories || canFillEventRoles
         || canViewStaffingPosition(staffingCategories, { category: metadata.category, contactId: position.contactId }, currentContactId)) ? metadata : undefined;
@@ -3293,6 +3294,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
       return { ...role, ...(assigneeName ? { assigneeName } : {}), responseStatus: (response?.contact_id === position.contactId ? response?.status : undefined) ?? sourceResponseStatus ?? (position.contactId ? "pending" : undefined), canRespond: assignedToCurrentUser,
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),
         ...(canEditAssignment ? { canEditAssignment: true } : {}),
+        ...(roleDetails?.only_assign_from_groups ? { onlyAssignFromGroups: true } : {}),
         ...(roleDetails?.description ? { staffingRoleDescription: roleDetails.description } : {}),
         ...(roleDetails?.sort_order != null ? { staffingRoleSortOrder: roleDetails.sort_order } : {}) };
     });
@@ -3480,6 +3482,8 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
     await client.query("BEGIN");
     const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, dates.at(-1));
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
+    const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId, event.positions ?? [], true);
+    if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }
     if (!await validSelectedFactDefinitions(client, selectedDepartmentId, factSelection.factDefinitionIds)) {
       await client.query("ROLLBACK");
       return reply.code(400).send({ error: "Choose active event facts from this location." });
@@ -3561,6 +3565,9 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
       return reply.code(409).send({ error: "Imported service assignments are read-only." });
     }
     const positions = preserveUnchangedChurchToolsStaffing(previous.positions ?? [], preserveGuestAssignments(previous.positions ?? [], event.positions ?? []));
+    const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId,
+      newCatalogStaffingAssignments(previous.positions ?? [], positions), true);
+    if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }
     const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
     `UPDATE service_events
@@ -3684,6 +3691,9 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
     const plansByEvent = songPlan?.plans && Object.fromEntries(affected.map((row, index) => [row.id, songPlan.plans![index]]));
     const positionsByEvent = Object.fromEntries(affected.map(row => [row.id, preserveUnchangedChurchToolsStaffing(
       row.positions ?? [], preserveGuestAssignments(row.positions ?? [], event.positions ?? []))]));
+    const newlyAssigned = affected.flatMap(row => newCatalogStaffingAssignments(row.positions ?? [], positionsByEvent[row.id]));
+    const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId, newlyAssigned, true);
+    if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }
     const responsibles = localServiceResponsibles(event);
     const result = await client.query<ServiceEventRow>(
     `UPDATE service_events SET event_date=event_date + $3::integer, title=$4, kind=$5, is_all_day=$6, start_time=$7, end_time=$8,
@@ -3964,6 +3974,10 @@ const delegatedStaffingContact = `SELECT 1 FROM department_memberships member
   WHERE member.department_id=event.department_id AND member.user_id=$3
     AND (person.id=event.responsible_contact_id OR person.id=ANY(event.additional_responsible_contact_ids))`;
 
+registerStaffingRoleCandidateLookup(app, { pool: pool ?? null, available: () => databaseReady, resolveScope: activeDepartmentId,
+  canManage: request => hasLocationPermission(request.activeDepartmentRole ?? null, request.activeDepartmentPermissions ?? null, "events_manage"),
+  delegatedStaffingContact, sourceManaged: isSourceManagedServicePosition });
+
 app.get<{ Params: { id: string } }>("/api/events/:id/position-qualifications", {
   schema: { params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
 }, async (request, reply) => {
@@ -4148,6 +4162,9 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
       ? contactId || guestAssigneeName ? await validatePositionRequirements(departmentId, indices.map(index => nextPositions[index]), client, event.eventDate) : null
       : await validateServiceAssignments(departmentId, { ...nextEvent, assetIds: [] }, request, client);
     if (assignmentError) { await client.query("ROLLBACK"); return reply.code(400).send({ error: assignmentError }); }
+    const groupError = await validateStaffingGroupAssignments(client, departmentId,
+      newCatalogStaffingAssignments(row.positions ?? [], nextPositions), true);
+    if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }
     if (lineup && await staffingLineupHasUnavailableCandidates(client, departmentId, row.id, selectedVolunteers)) {
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "Availability changed for a selected volunteer. Refresh the lineup to review the latest availability." });
@@ -4273,6 +4290,9 @@ app.post<{ Params: { id: string }; Body: { fromPositionIndex: number; toPosition
       await client.query("ROLLBACK");
       return reply.code(400).send({ error: "Choose a different assigned volunteer to request the swap from." });
     }
+    if (isSourceManagedServicePosition(from) || isSourceManagedServicePosition(to)) {
+      await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." });
+    }
     if (from.swapAllowed === false || to.swapAllowed === false) {
       await client.query("ROLLBACK"); return reply.code(409).send({ error: "Volunteer swaps are disabled for one of these roles." });
     }
@@ -4286,6 +4306,10 @@ app.post<{ Params: { id: string }; Body: { fromPositionIndex: number; toPosition
         || target.positions.some(position => position.contactId === contactId))) {
       await client.query("ROLLBACK"); return reply.code(409).send({ error: "One of the volunteers is already assigned to the other gathering." });
     }
+    const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId, [
+      { ...from, contactId: to.contactId }, { ...to, contactId },
+    ], true);
+    if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }
     const result = await client.query<{ id: string }>(
       `INSERT INTO event_position_swap_requests(id,event_id,from_position_index,to_position_index,requester_contact_id,target_contact_id,target_event_id)
        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id`,
@@ -4341,6 +4365,9 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
           || source.event_date < today || target.event_date < today || from?.contactId !== row.requester_contact_id || to?.contactId !== row.target_contact_id) {
         await client.query("ROLLBACK"); return reply.code(409).send({ error: "The event assignments changed since this request was made. Refresh the schedule." });
       }
+      if (isSourceManagedServicePosition(from) || isSourceManagedServicePosition(to)) {
+        await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported service assignments are read-only." });
+      }
       if (from.swapAllowed === false || to.swapAllowed === false) {
         await client.query("ROLLBACK"); return reply.code(409).send({ error: "Volunteer swaps are disabled for one of these roles." });
       }
@@ -4352,6 +4379,9 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
       const { sourceAssigneeName: _toName, sourcePastorName: _toPastor, sourceResponseStatus: _toResponse, churchToolsManaged: _toManaged, churchToolsAgendaGroup: _toProof, ...toRole } = to as StoredServicePosition;
       source.positions[row.from_position_index] = { ...fromRole, contactId: row.target_contact_id };
       target.positions[row.to_position_index] = { ...toRole, contactId: row.requester_contact_id };
+      const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId,
+        [source.positions[row.from_position_index], target.positions[row.to_position_index]], true);
+      if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }
       for (const event of acrossEvents ? [source, target] : [source]) {
         const qualificationError = await validatePositionRequirements(selectedDepartmentId, event.positions, client, event.event_date);
         if (qualificationError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The swap cannot be completed: ${qualificationError}` }); }
@@ -4760,6 +4790,8 @@ registerMultiEventStaffing(app, { pool: pool ?? null, available: () => databaseR
   validateMutation: validModuleMutation, lockDepartmentForWrite,
   validateQualifications: (client, departmentId, position, eventDate, lock) =>
     validatePositionRequirements(departmentId, [position], client, eventDate, lock),
+  validateCandidateGroup: (client, departmentId, position, lock) =>
+    validateStaffingGroupAssignments(client, departmentId, [position], lock),
   syncResponses: syncEventPositionResponses });
 
 registerDutyRequestHistoryRoutes(app, { pool: pool ?? null, available: () => databaseReady,

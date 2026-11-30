@@ -19,8 +19,8 @@ export function validStaffingRoleDetailsSnapshot(row: Record<string, unknown>) {
 }
 
 export async function readStaffingRoleDescriptions(db: Pick<PoolClient, "query">, departmentId: string) {
-  const { rows } = await db.query<{ id: string; category: string; description: string; sort_order: number | null }>(
-    "SELECT id,category,description,sort_order FROM service_staffing_roles WHERE department_id=$1 AND (description<>'' OR sort_order IS NOT NULL)",
+  const { rows } = await db.query<{ id: string; category: string; description: string; sort_order: number | null; only_assign_from_groups: boolean }>(
+    "SELECT id,category,description,sort_order,only_assign_from_groups FROM service_staffing_roles WHERE department_id=$1 AND (description<>'' OR sort_order IS NOT NULL OR only_assign_from_groups)",
     [departmentId],
   );
   return new Map(rows.map(row => [row.id, row]));

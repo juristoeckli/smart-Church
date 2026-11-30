@@ -42,6 +42,7 @@ export interface ServicePosition {
   sourceResponseStatus?: "pending" | "accepted";
   assigneeName?: string;
   guestAssigneeName?: string;
+  onlyAssignFromGroups?: boolean;
   name: string;
   swapAllowed?: boolean;
   category?: string;

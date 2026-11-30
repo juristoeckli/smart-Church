@@ -74,7 +74,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 80 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 81 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -170,6 +170,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
       || (snapshot.version >= 56 && typeof role.duty_reminder_email_enabled !== "boolean")
       || (snapshot.version >= 57 && typeof role.self_decline_allowed !== "boolean")
       || (snapshot.version >= 58 && typeof role.live_run_sheet_allowed !== "boolean")
+      || (snapshot.version >= 81 ? typeof role.only_assign_from_groups !== "boolean" : role.only_assign_from_groups === true)
       || (snapshot.version >= 70 && !validStaffingRoleDetailsSnapshot(role))) return null;
     const id = role.id.toLowerCase();
     if (roleIds.has(id)) return null;
@@ -178,6 +179,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
   tables.service_staffing_roles = roleRows.map(role => ({ ...role, duty_reminder_email_enabled: role.duty_reminder_email_enabled ?? false,
     self_decline_allowed: role.self_decline_allowed ?? true,
     live_run_sheet_allowed: snapshot.version >= 58 && role.live_run_sheet_allowed === true,
+    only_assign_from_groups: snapshot.version >= 81 && role.only_assign_from_groups === true,
     description: snapshot.version >= 70 ? role.description : "",
     sort_order: snapshot.version >= 70 ? role.sort_order : null,
     calendar_title_addition: snapshot.version >= 70 ? role.calendar_title_addition : "",
@@ -599,7 +601,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 80, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 81, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -681,7 +683,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "71",
+    schemaVersion: "72",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -905,6 +907,9 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version < 80 && (await client.query(
         "SELECT 1 FROM service_staffing_column_preferences WHERE department_id=$1 LIMIT 1", [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's personal staffing column settings.");
+      if (snapshot.version < 81 && (await client.query(
+        "SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND only_assign_from_groups LIMIT 1", [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's staffing group assignment requirements.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))

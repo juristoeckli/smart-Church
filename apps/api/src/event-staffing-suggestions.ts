@@ -7,6 +7,7 @@ import { volunteerEventWindow } from "./volunteer-absence-time.js";
 import { staffingCategoryKey } from "./event-staffing-categories.js";
 import { matchStaffingLineup } from "./staffing-lineup-matching.js";
 import { canUseStaffingPeopleTags, staffingCandidateTagGate } from "./event-staffing-candidate-tags.js";
+import { staffingGroupMembershipSql } from "./event-staffing-role-group-requirement.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -149,12 +150,14 @@ async function staffingSignals(client: PoolClient, departmentId: string, eventId
       SELECT $3::date AS event_date,date_trunc('month',$3::date)::date AS month_start,
              $9::boolean AS all_day,$10::time AS event_start,$11::time AS event_end
     ), roles AS (
-      SELECT selection.role_id,selection.amount FROM jsonb_to_recordset($5::jsonb) selection(role_id uuid,amount int)
+      SELECT selection.role_id,selection.amount,role.only_assign_from_groups FROM jsonb_to_recordset($5::jsonb) selection(role_id uuid,amount int)
       JOIN service_staffing_roles role ON role.department_id=$1 AND role.id=selection.role_id
     ), candidates AS MATERIALIZED (
       SELECT person.id,btrim(concat_ws(' ',person.first_name,person.last_name)) AS name
        FROM contacts person
        WHERE person.department_id=$1 AND person.archived_at IS NULL AND person.id<>ALL($13::uuid[])
+        AND NOT EXISTS (SELECT 1 FROM roles required_role WHERE required_role.only_assign_from_groups
+          AND NOT ${staffingGroupMembershipSql("$1", "required_role.role_id", "person.id")})
         AND ($6::uuid IS NULL OR EXISTS (
           SELECT 1 FROM group_members member JOIN church_groups group_record ON group_record.id=member.group_id
            WHERE group_record.department_id=$1 AND group_record.id=$6 AND group_record.status='active'

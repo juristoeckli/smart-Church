@@ -13,6 +13,7 @@ type Dependencies = {
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
   lockDepartmentForWrite: (client: PoolClient, departmentId: string) => Promise<boolean>;
   validateQualifications: (client: PoolClient, departmentId: string, position: ServicePosition, eventDate: string, lock: boolean) => Promise<string | null>;
+  validateCandidateGroup: (client: PoolClient, departmentId: string, position: ServicePosition, lock: boolean) => Promise<string | null>;
   syncResponses: (client: PoolClient, departmentId: string, eventId: string, next: ServicePosition[], previous: ServicePosition[], confirmed?: ReadonlySet<number>) => Promise<void>;
 };
 type SlotChoice = { eventId: string; positionIndex: number };
@@ -26,7 +27,7 @@ type MarkedEvent = {
 };
 type SlotOption = { positionIndex: number; name: string; occupied: boolean; contactName?: string };
 type Status = "ready" | "missing-role" | "choose-slot" | "occupied" | "already-assigned" | "ineligible" | "unavailable";
-type Reason = "protected-slot" | "qualification" | "absence" | "overlap" | "batch-overlap" | "invalid-choice";
+type Reason = "protected-slot" | "qualification" | "candidate-group" | "absence" | "overlap" | "batch-overlap" | "invalid-choice";
 type PreviewRow = { eventId: string; title?: string; eventDate?: string; status: Status; positionIndex?: number; positions?: SlotOption[]; reasons?: Reason[] };
 type Ready = { event: MarkedEvent; positionIndex: number };
 type ReplacedPosition = { position_index: number; contact_id: string };
@@ -164,6 +165,7 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
     const reasons: Reason[] = [];
     const qualificationIssue = await deps.validateQualifications(client, departmentId, { ...position, contactId }, event.event_date, lock);
     if (qualificationIssue) reasons.push("qualification");
+    if (await deps.validateCandidateGroup(client, departmentId, { ...position, contactId }, lock)) reasons.push("candidate-group");
     const availability = await staffingAssignmentAvailability(client, departmentId, event.id, contactId);
     if (availability?.absent) reasons.push("absence");
     if (availability?.overlap) reasons.push("overlap");
