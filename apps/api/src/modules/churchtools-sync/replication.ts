@@ -1,12 +1,23 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
-import { arrangementAttachmentTable, lockArrangementAttachmentStorage, songBeamerSelectionColumn, validateArrangementAttachmentSnapshot } from "./arrangement-attachment-data.js";
+import { arrangementAttachmentTable, arrangementProjectionFormats, lockArrangementAttachmentStorage, validateArrangementAttachmentSnapshot,
+  type ArrangementAttachmentSnapshotVersion } from "./arrangement-attachment-data.js";
 
 type Column = { table_name: string; column_name: string; data_type: string; ordinal_position: number };
 type Table = { name: string; columns: Column[]; binaryColumns: string[] };
 type SnapshotTable = { name: string; columns: string[]; binaryColumns: string[]; rows: Array<Record<string, unknown>> };
-type Snapshot = { version: 1 | 2; tables: SnapshotTable[] };
+type Snapshot = { version: ArrangementAttachmentSnapshotVersion; tables: SnapshotTable[] };
+const projections = Object.values(arrangementProjectionFormats);
+const supportedVersions = [1, 2, 3];
+
+function attachmentSnapshotVersion(columns: readonly string[] = []): ArrangementAttachmentSnapshotVersion {
+  let version: ArrangementAttachmentSnapshotVersion = 1;
+  for (const projection of projections) {
+    if (projection.snapshotVersion > version && columns.includes(projection.column)) version = projection.snapshotVersion;
+  }
+  return version;
+}
 const maxSnapshotBytes = 200 * 1024 * 1024;
 
 function q(identifier: string) {
@@ -90,21 +101,23 @@ async function collect(client: PoolClient, departmentId: string): Promise<Snapsh
     rows.sort((left, right) => canonical(left).localeCompare(canonical(right)));
     snapshots.push({ name, columns, binaryColumns: table.binaryColumns, rows });
   }
-  const hasSelection = snapshots.some(table => table.name === arrangementAttachmentTable && table.columns.includes(songBeamerSelectionColumn));
-  return { version: hasSelection ? 2 : 1, tables: snapshots };
+  return { version: attachmentSnapshotVersion(snapshots.find(table => table.name === arrangementAttachmentTable)?.columns), tables: snapshots };
 }
 
-function withDefaultSongBeamerSelection(snapshot: Snapshot, hasSelection: boolean): Snapshot {
-  if (!hasSelection || snapshot.version !== 1) return snapshot;
+function withDefaultProjectionSelections(snapshot: Snapshot, localVersion: ArrangementAttachmentSnapshotVersion): Snapshot {
+  const newColumns = projections.filter(projection => projection.snapshotVersion > snapshot.version && projection.snapshotVersion <= localVersion)
+    .map(projection => projection.column);
+  if (!newColumns.length) return snapshot;
   const files = snapshot.tables.find(table => table.name === arrangementAttachmentTable);
   if (!files) return snapshot;
-  if (!Array.isArray(files.columns) || !Array.isArray(files.rows) || files.columns.includes(songBeamerSelectionColumn)
-    || files.rows.some(row => !row || Object.hasOwn(row, songBeamerSelectionColumn))) {
-    throw new Error("An older ChurchTools snapshot unexpectedly contains a SongBeamer selection.");
+  if (!Array.isArray(files.columns) || !Array.isArray(files.rows)
+    || newColumns.some(column => files.columns.includes(column) || files.rows.some(row => !row || Object.hasOwn(row, column)))) {
+    throw new Error("An older ChurchTools snapshot unexpectedly contains a newer projection selection.");
   }
+  const defaults = Object.fromEntries(newColumns.map(column => [column, false]));
   return { ...snapshot, tables: snapshot.tables.map(table => table === files ? {
-    ...table, columns: [...table.columns, songBeamerSelectionColumn],
-    rows: table.rows.map(row => ({ ...row, [songBeamerSelectionColumn]: false })),
+    ...table, columns: [...table.columns, ...newColumns],
+    rows: table.rows.map(row => ({ ...row, ...defaults })),
   } : table) };
 }
 
@@ -140,14 +153,30 @@ async function inspect(client: PoolClient, departmentId: string) {
   return { tables, blockers, records, bytes };
 }
 
-async function protectExistingSongBeamerSelection(client: Pick<PoolClient, "query">, departmentId: string, snapshotIncluded: boolean) {
+async function protectExistingProjectionSelections(client: Pick<PoolClient, "query">, departmentId: string,
+  incomingVersion: ArrangementAttachmentSnapshotVersion | undefined, localVersion: ArrangementAttachmentSnapshotVersion) {
   await lockArrangementAttachmentStorage(client, departmentId);
-  const condition = snapshotIncluded ? "songbeamer_selected" : "file_data IS NOT NULL";
-  if (!(await client.query(
-    `SELECT 1 FROM ${arrangementAttachmentTable} WHERE department_id=$1 AND ${condition} LIMIT 1`, [departmentId],
-  )).rowCount) return;
-  throw new Error(snapshotIncluded ? "The older ChurchTools snapshot omits this location's SongBeamer selections."
-    : "The snapshot omits protected ChurchTools arrangement files for this location.");
+  if (incomingVersion === undefined) {
+    const protectedFiles = await client.query(
+      `SELECT 1 FROM ${arrangementAttachmentTable} WHERE department_id=$1 AND file_data IS NOT NULL LIMIT 1`, [departmentId],
+    );
+    if (protectedFiles.rowCount) throw new Error("The snapshot omits protected ChurchTools arrangement files for this location.");
+    return;
+  }
+  for (const projection of projections) {
+    if (projection.snapshotVersion <= incomingVersion || projection.snapshotVersion > localVersion) continue;
+    const protectedChoice = await client.query(
+      `SELECT 1 FROM ${arrangementAttachmentTable} WHERE department_id=$1 AND ${q(projection.column)} LIMIT 1`, [departmentId],
+    );
+    if (protectedChoice.rowCount) throw new Error("The older ChurchTools snapshot omits this location's " + projection.label + " selections.");
+  }
+  if (incomingVersion < arrangementProjectionFormats.propresenter7.snapshotVersion) {
+    const activePresentations = await client.query(
+      `SELECT 1 FROM ${arrangementAttachmentTable}
+        WHERE department_id=$1 AND file_data IS NOT NULL AND lower(name) LIKE '%.pro' LIMIT 1`, [departmentId],
+    );
+    if (activePresentations.rowCount) throw new Error("The older ChurchTools snapshot omits protected ProPresenter 7 files for this location.");
+  }
 }
 
 export function registerChurchToolsSyncReplication(context: ModuleServerContext) {
@@ -157,10 +186,10 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
     getSchemaVersion: async () => {
       if (!pool || !isDatabaseReady()) return "2:unavailable";
       const tables = await discoverTables(pool);
-      // The additive selection is carried by payload v2. Keep the previous
-      // negotiation hash so an upgraded standby can receive a valid v1 payload.
+      // Additive selections are carried by the payload version. Keep the
+      // negotiation hash so an upgraded standby can receive older payloads.
       const shape = tables.map(table => [table.name, table.columns
-        .filter(column => table.name !== arrangementAttachmentTable || column.column_name !== songBeamerSelectionColumn)
+        .filter(column => table.name !== arrangementAttachmentTable || !projections.some(projection => projection.column === column.column_name))
         .map(column => [column.column_name, column.data_type])]);
       return `2:${createHash("sha256").update(JSON.stringify(shape)).digest("hex")}`;
     },
@@ -172,14 +201,19 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
       )).rowCount);
     },
     validateRestoreTarget: async (client, departmentId, input) => {
-      if ((input as Snapshot | undefined)?.version === 2) return;
+      const version = (input as Snapshot | undefined)?.version;
+      if (version === 3) return;
       const tableName = "public." + arrangementAttachmentTable;
-      const supported = input
-        ? await client.query<{ present: boolean }>(`SELECT EXISTS (SELECT 1 FROM pg_attribute
-            WHERE attrelid=to_regclass($1) AND attname=$2 AND NOT attisdropped) AS present`,
-          [tableName, songBeamerSelectionColumn])
-        : await client.query<{ present: boolean }>("SELECT to_regclass($1) IS NOT NULL AS present", [tableName]);
-      if (supported.rows[0]?.present) await protectExistingSongBeamerSelection(client, departmentId, Boolean(input));
+      if (!input) {
+        const { rows: [table] } = await client.query<{ present: boolean }>("SELECT to_regclass($1) IS NOT NULL AS present", [tableName]);
+        if (table?.present) await protectExistingProjectionSelections(client, departmentId, undefined, 1);
+        return;
+      }
+      const { rows } = await client.query<{ name: string }>(`SELECT attname AS name FROM pg_attribute
+        WHERE attrelid=to_regclass($1) AND attname=ANY($2::text[]) AND NOT attisdropped`,
+      [tableName, projections.map(projection => projection.column)]);
+      const localVersion = attachmentSnapshotVersion(rows.map(column => column.name));
+      if (version && version < localVersion) await protectExistingProjectionSelections(client, departmentId, version, localVersion);
     },
     inspect: async (departmentId) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Sync integration database is unavailable."], recordCount: 0 };
@@ -221,25 +255,22 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
     },
     restoreSnapshot: async (client, departmentId, input) => {
       const incomingSnapshot = input as Snapshot;
-      if (!incomingSnapshot || ![1, 2].includes(incomingSnapshot.version) || !Array.isArray(incomingSnapshot.tables) || incomingSnapshot.tables.length > 300) {
+      if (!incomingSnapshot || !supportedVersions.includes(incomingSnapshot.version) || !Array.isArray(incomingSnapshot.tables) || incomingSnapshot.tables.length > 300) {
         throw new Error("The integration snapshot is invalid or exceeds the supported limits.");
       }
       const localTables = await discoverTables(client);
       const localByName = new Map(localTables.map((table) => [table.name, table]));
-      const hasSelection = Boolean(localByName.get(arrangementAttachmentTable)?.columns.some(column => column.column_name === songBeamerSelectionColumn));
-      if (incomingSnapshot.version === 2 && !hasSelection) throw new Error("The integration snapshot requires SongBeamer selection storage.");
-      const snapshot = withDefaultSongBeamerSelection(incomingSnapshot, hasSelection);
+      const localVersion = attachmentSnapshotVersion(localByName.get(arrangementAttachmentTable)?.columns.map(column => column.column_name));
+      if (incomingSnapshot.version > localVersion) throw new Error("The integration snapshot requires newer projection selection storage.");
+      const snapshot = withDefaultProjectionSelections(incomingSnapshot, localVersion);
       if (new Set(snapshot.tables.map((table) => table.name)).size !== snapshot.tables.length || snapshot.tables.length !== localTables.length) throw new Error("ChurchTools or Elvanto table inventory differs between servers.");
       for (const incoming of snapshot.tables) {
         const local = localByName.get(incoming.name);
         if (!local || JSON.stringify(incoming.columns) !== JSON.stringify(local.columns.map((column) => column.column_name)) || JSON.stringify(incoming.binaryColumns) !== JSON.stringify(local.binaryColumns)) throw new Error(`The integration schema differs for ${incoming.name}.`);
       }
       const arrangementFiles = snapshot.tables.find(table => table.name === arrangementAttachmentTable);
-      if (arrangementFiles) validateArrangementAttachmentSnapshot(arrangementFiles.rows, hasSelection);
-      if (hasSelection) {
-        if (incomingSnapshot.version === 1) await protectExistingSongBeamerSelection(client, departmentId, true);
-        else await lockArrangementAttachmentStorage(client, departmentId);
-      }
+      if (arrangementFiles) validateArrangementAttachmentSnapshot(arrangementFiles.rows, localVersion, incomingSnapshot.version);
+      if (localVersion > 1) await protectExistingProjectionSelections(client, departmentId, incomingSnapshot.version, localVersion);
       const order = await orderedTables(client, localTables);
       for (const name of [...order].reverse()) await client.query(`DELETE FROM ${q(name)} WHERE department_id=$1`, [departmentId]);
       let records = 0;
@@ -263,9 +294,9 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
     },
     verifySnapshot: async (client, departmentId, input) => {
       const original = input as Snapshot;
-      if (!original || ![1, 2].includes(original.version) || !Array.isArray(original.tables)) return { ready: false, blockers: ["No supported sync integration snapshot is available."] };
+      if (!original || !supportedVersions.includes(original.version) || !Array.isArray(original.tables)) return { ready: false, blockers: ["No supported sync integration snapshot is available."] };
       const actual = await collect(client, departmentId);
-      const expected = withDefaultSongBeamerSelection(original, actual.version === 2);
+      const expected = withDefaultProjectionSelections(original, actual.version);
       if (actual.tables.length !== expected.tables.length) return { ready: false, blockers: ["ChurchTools or Elvanto table inventory changed during restore."] };
       for (let index = 0; index < actual.tables.length; index += 1) {
         const actualTable = actual.tables[index];

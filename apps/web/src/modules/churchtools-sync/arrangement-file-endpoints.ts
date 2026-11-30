@@ -6,8 +6,18 @@ export function churchToolsSongBeamerPath(arrangementId: string) {
   return churchToolsArrangementFilesPath(arrangementId) + "/songbeamer";
 }
 
+export function churchToolsProPresenter7Path(arrangementId: string) {
+  return churchToolsArrangementFilesPath(arrangementId) + "/propresenter7";
+}
+
+function downloadProjectionFile(path: string, departmentId: string) {
+  return fetch(path + "/download", { headers: { "x-department-id": departmentId }, cache: "no-store" });
+}
+
 export function downloadChurchToolsSongBeamer(arrangementId: string, departmentId: string) {
-  return fetch(churchToolsSongBeamerPath(arrangementId) + "/download", {
-    headers: { "x-department-id": departmentId }, cache: "no-store",
-  });
+  return downloadProjectionFile(churchToolsSongBeamerPath(arrangementId), departmentId);
+}
+
+export function downloadChurchToolsProPresenter7(arrangementId: string, departmentId: string) {
+  return downloadProjectionFile(churchToolsProPresenter7Path(arrangementId), departmentId);
 }

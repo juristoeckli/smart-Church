@@ -1,4 +1,4 @@
-import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
+import { readProPresenter7Presentation, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
 import { storedZip } from "./stored-zip";
 
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -6,8 +6,6 @@ type LibrarySong = Pick<WorshipSong, "id" | "title" | "arrangements">;
 type PlanEvent = Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
-const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const maxBundleBytes = 100 * 1024 * 1024;
 
 function concat(...parts: Bytes[]) {
@@ -36,66 +34,6 @@ const textField = (id: number, value: string) => field(id, encoder.encode(value)
 const uuidField = (id: number, value: string) => field(id, textField(1, value));
 const freshUuid = () => crypto.randomUUID().toUpperCase();
 
-function fields(bytes: Bytes, wanted: readonly number[]) {
-  const result = new Map<number, Bytes[]>();
-  let offset = 0;
-  function readVarint() {
-    let value = 0;
-    for (let shift = 0; shift <= 63 && offset < bytes.length; shift += 7) {
-      const byte = bytes[offset++];
-      value += (byte & 127) * Math.pow(2, shift);
-      if (byte < 128) return value;
-    }
-    throw new Error("Invalid ProPresenter field.");
-  }
-  while (offset < bytes.length) {
-    const tag = readVarint();
-    const number = Math.floor(tag / 8);
-    if (!Number.isSafeInteger(tag) || !number || number > 0x1fffffff) throw new Error("Invalid ProPresenter field.");
-    switch (tag % 8) {
-      case 0: readVarint(); break;
-      case 1: offset += 8; break;
-      case 2: {
-        const length = readVarint();
-        const end = offset + length;
-        if (!Number.isSafeInteger(end) || end > bytes.length) throw new Error("Invalid ProPresenter field.");
-        if (wanted.includes(number)) {
-          const value = bytes.subarray(offset, end);
-          const existing = result.get(number);
-          if (existing) existing.push(value);
-          else result.set(number, [value]);
-        }
-        offset = end;
-        break;
-      }
-      case 5: offset += 4; break;
-      default: throw new Error("Invalid ProPresenter field.");
-    }
-    if (offset > bytes.length) throw new Error("Invalid ProPresenter field.");
-  }
-  return result;
-}
-
-function embeddedUuid(value: Bytes | undefined) {
-  const raw = value && fields(value, [1]).get(1)?.[0];
-  const id = raw ? decoder.decode(raw) : "";
-  return uuidPattern.test(id) ? id : undefined;
-}
-
-function readPresentation(bytes: Bytes) {
-  const data = fields(bytes, [2, 3, 10, 11]);
-  const title = data.get(3)?.[0];
-  if (!embeddedUuid(data.get(2)?.[0]) || !title || !decoder.decode(title).trim()) throw new Error("Invalid ProPresenter presentation.");
-  const selected = embeddedUuid(data.get(10)?.[0]);
-  const arrangements = (data.get(11) ?? []).flatMap(entry => {
-    const arrangement = fields(entry, [1, 2]);
-    const id = embeddedUuid(arrangement.get(1)?.[0]);
-    const label = arrangement.get(2)?.[0];
-    return id && label ? [{ id, name: decoder.decode(label) }] : [];
-  });
-  return { selected, arrangements };
-}
-
 function validName(name: string) {
   return name.length <= 220 && !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(name)
     && !/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name);
@@ -115,7 +53,7 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
     files.set(key, file);
   }
   const library = new Map(songs.map(song => [song.id, song]));
-  const embedded = new Map<string, { bytes: Bytes; metadata: ReturnType<typeof readPresentation> }>();
+  const embedded = new Map<string, { bytes: Bytes; metadata: ReturnType<typeof readProPresenter7Presentation> }>();
   const missing = new Set<string>();
   const items: Bytes[] = [];
   const headerColor = new Uint8Array(20);
@@ -146,7 +84,7 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
     if (!presentation) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        presentation = { bytes, metadata: readPresentation(bytes) };
+        presentation = { bytes, metadata: readProPresenter7Presentation(bytes) };
         embedded.set(file.name, presentation);
       } catch {
         throw new Error(`“${file.name}” could not be read as a ProPresenter 7 presentation.`);

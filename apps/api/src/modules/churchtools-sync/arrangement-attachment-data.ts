@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto";
+import { readProPresenter7Presentation } from "@smart-church/contracts";
 import type { PoolClient } from "pg";
 import { sourceDownload } from "./event-attachments.js";
 
 export const arrangementAttachmentTable = "churchtools_migration_arrangement_attachment_copies";
-export const songBeamerSelectionColumn = "songbeamer_selected";
+export const arrangementProjectionFormats = {
+  songbeamer: { label: "SongBeamer", column: "songbeamer_selected", extension: "sng", snapshotVersion: 2 },
+  propresenter7: { label: "ProPresenter 7", column: "propresenter7_selected", extension: "pro", snapshotVersion: 3 },
+} as const;
+export type ArrangementProjectionFormat = keyof typeof arrangementProjectionFormats;
+export type ArrangementAttachmentSnapshotVersion = 1 | 2 | 3;
 export const maxArrangementAttachmentSize = 10 * 1024 * 1024;
 export const maxArrangementAttachmentBatch = 20 * 1024 * 1024;
 export const maxArrangementAttachmentStorage = 64 * 1024 * 1024;
@@ -12,8 +18,8 @@ export async function lockArrangementAttachmentStorage(client: Pick<PoolClient, 
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('churchtools-arrangement-files:' || $1::uuid::text,0))", [departmentId]);
 }
 
-const kinds = new Set(["txt", "sng", "pdf", "mp3", "chordpro"]);
-type AttachmentKind = "txt" | "sng" | "pdf" | "mp3" | "chordpro";
+const kinds = new Set(["txt", "sng", "pdf", "mp3", "chordpro", "pro"]);
+type AttachmentKind = "txt" | "sng" | "pdf" | "mp3" | "chordpro" | "pro";
 export type SourceArrangementFile = { id: string; name: string; bytes: number | null; kind: AttachmentKind; url: URL; fingerprint: string };
 
 const badFilename = /[\\/<>"|?*:\u0000-\u001f\u007f-\u009f]/u;
@@ -91,6 +97,10 @@ export function validArrangementAttachment(name: string, bytes: Buffer) {
   if (!kind || !bytes.length || bytes.length > maxArrangementAttachmentSize) return false;
   if (kind === "pdf") return /^%PDF-[12]\.[0-9]/.test(bytes.toString("ascii", 0, 8));
   if (kind === "mp3") return validMp3(bytes);
+  if (kind === "pro") {
+    try { return Boolean(readProPresenter7Presentation(bytes)); }
+    catch { return false; }
+  }
   const encoding = kind === "sng" && bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
     : kind === "sng" && bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
   try {
@@ -107,17 +117,35 @@ export function validArrangementAttachment(name: string, bytes: Buffer) {
   } catch { return false; }
 }
 
-export function validateArrangementAttachmentSnapshot(rows: readonly Record<string, unknown>[], hasSelection = false) {
+export function validArrangementProjectionAttachment(format: ArrangementProjectionFormat, name: string, bytes: Buffer) {
+  return fileKind(name) === arrangementProjectionFormats[format].extension && validArrangementAttachment(name, bytes);
+}
+
+export function validateArrangementAttachmentSnapshot(
+  rows: readonly Record<string, unknown>[], version: ArrangementAttachmentSnapshotVersion = 1,
+  sourceVersion = version,
+) {
   if (!Array.isArray(rows)) throw new Error("Invalid arrangement attachment snapshot.");
   let total = 0;
+  const formats = Object.values(arrangementProjectionFormats).filter(format => format.snapshotVersion <= version);
   const selections = new Set<string>();
   for (const row of rows) {
-    const { name, bytes, file_data: data, arrangement_id: arrangementId, songbeamer_selected: selected } = row;
-    if (hasSelection && (typeof selected !== "boolean" || (selected && (
-      typeof arrangementId !== "string" || selections.has(arrangementId.toLowerCase())
-      || typeof name !== "string" || !/\.sng$/i.test(name) || data === null
-    )))) throw new Error("An arrangement attachment snapshot contains an invalid SongBeamer selection.");
-    if (selected === true && typeof arrangementId === "string") selections.add(arrangementId.toLowerCase());
+    const { name, bytes, file_data: data, arrangement_id: arrangementId } = row;
+    for (const format of formats) {
+      const selected = row[format.column];
+      if (typeof selected !== "boolean") throw new Error("An arrangement attachment snapshot contains an invalid " + format.label + " selection.");
+      if (!selected) continue;
+      const key = format.column + ":" + String(arrangementId).toLowerCase();
+      if (typeof arrangementId !== "string" || selections.has(key)
+        || typeof name !== "string" || fileKind(name) !== format.extension || data === null) {
+        throw new Error("An arrangement attachment snapshot contains an invalid " + format.label + " selection.");
+      }
+      selections.add(key);
+    }
+    if (sourceVersion < arrangementProjectionFormats.propresenter7.snapshotVersion
+      && typeof name === "string" && fileKind(name) === arrangementProjectionFormats.propresenter7.extension) {
+      throw new Error("An older ChurchTools snapshot cannot contain a ProPresenter 7 file.");
+    }
     if (typeof name !== "string" || name.length > 160 || badFilename.test(name) || !fileKind(name)
       || typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1 || bytes > maxArrangementAttachmentSize) {
       throw new Error("An arrangement attachment snapshot contains invalid file metadata.");

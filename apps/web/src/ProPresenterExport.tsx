@@ -2,13 +2,15 @@ import { useState, type FormEvent } from "react";
 import { Download } from "lucide-react";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { savedProjectionFiles } from "./worship-projection-files";
+import { downloadChurchToolsProPresenter7 } from "./modules/churchtools-sync/arrangement-file-endpoints";
 import { proPresenter7Playlist } from "./pro-presenter-playlist";
 import { translate } from "./i18n";
 
-export function ProPresenterExport({ event, songs, departmentId }: {
+export function ProPresenterExport({ event, songs, departmentId, useChurchToolsFiles = false }: {
   event: Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
   songs: WorshipSong[];
   departmentId: string;
+  useChurchToolsFiles?: boolean;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [includePresentationFiles, setIncludePresentationFiles] = useState(true);
@@ -23,7 +25,8 @@ export function ProPresenterExport({ event, songs, departmentId }: {
     setError("");
     setResult(undefined);
     try {
-      const source = includePresentationFiles ? await savedProjectionFiles(event, songs, departmentId, "propresenter7", true, files) : [];
+      const source = includePresentationFiles ? await savedProjectionFiles(event, songs, departmentId, "propresenter7", true, files,
+        useChurchToolsFiles ? downloadChurchToolsProPresenter7 : undefined) : [];
       const { blob, embeddedCount, missingSongs } = await proPresenter7Playlist(event, songs, source);
       const title = event.title.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, "-").trim().slice(0, 100);
       const url = URL.createObjectURL(blob);

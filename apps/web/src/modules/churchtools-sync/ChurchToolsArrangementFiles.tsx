@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, Headphones, X } from "lucide-react";
 import { translate } from "../../i18n";
 import { AudioPreview } from "../../WorshipFiles";
-import { churchToolsArrangementFilesPath, churchToolsSongBeamerPath } from "./arrangement-file-endpoints";
+import { churchToolsArrangementFilesPath, churchToolsProPresenter7Path, churchToolsSongBeamerPath } from "./arrangement-file-endpoints";
 import { translateArrangementFile } from "./arrangement-file-translations";
 
 type LocalFile = { fileId: string; fileName: string; fileSize: number };
@@ -11,16 +11,25 @@ type LocalCopies = {
   canRemove?: boolean;
   songBeamerFileId?: string | null;
   canSelectSongBeamer?: boolean;
+  proPresenter7FileId?: string | null;
+  canSelectProPresenter7?: boolean;
 };
 const t = (message: string) => translateArrangementFile(message) ?? message;
 const isMp3 = (file: LocalFile) => file.fileName.toLowerCase().endsWith(".mp3");
-const isSongBeamer = (file: LocalFile) => file.fileName.toLowerCase().endsWith(".sng");
+const fallbackFormats = [
+  { name: "SongBeamer", suffix: ".sng", path: churchToolsSongBeamerPath,
+    selectedId: "songBeamerFileId", capability: "canSelectSongBeamer" },
+  { name: "ProPresenter 7", suffix: ".pro", path: churchToolsProPresenter7Path,
+    selectedId: "proPresenter7FileId", capability: "canSelectProPresenter7" },
+] as const;
+type FallbackFormat = typeof fallbackFormats[number];
+const formatMatches = (file: LocalFile, format: FallbackFormat) => file.fileName.toLowerCase().endsWith(format.suffix);
+const formatText = (message: string, format: FallbackFormat) => t(message).replaceAll("{format}", format.name);
 
 export function ChurchToolsArrangementFiles({ departmentId, csrfToken, arrangementId }: {
   departmentId: string; csrfToken: string; arrangementId: string;
 }) {
   const path = churchToolsArrangementFilesPath(arrangementId);
-  const songBeamerPath = churchToolsSongBeamerPath(arrangementId);
   const [open, setOpen] = useState(false);
   const [copies, setCopies] = useState<LocalCopies>();
   const [previewId, setPreviewId] = useState<string>();
@@ -31,7 +40,6 @@ export function ChurchToolsArrangementFiles({ departmentId, csrfToken, arrangeme
   const action = useRef<AbortController>(null);
 
   const filePath = (fileId: string) => path + "/" + encodeURIComponent(fileId);
-  const canChooseSongBeamer = Boolean(csrfToken && copies?.canSelectSongBeamer === true);
 
   useEffect(() => () => action.current?.abort(), [departmentId, path]);
 
@@ -97,6 +105,7 @@ export function ChurchToolsArrangementFiles({ departmentId, csrfToken, arrangeme
           ...current,
           files: current.files.filter(item => item.fileId !== file.fileId),
           songBeamerFileId: current.songBeamerFileId === file.fileId ? null : current.songBeamerFileId,
+          proPresenter7FileId: current.proPresenter7FileId === file.fileId ? null : current.proPresenter7FileId,
         });
         setRevision(current => current + 1);
         return;
@@ -114,10 +123,10 @@ export function ChurchToolsArrangementFiles({ departmentId, csrfToken, arrangeme
     });
   }
 
-  async function chooseSongBeamer(file: LocalFile | null) {
-    if (!canChooseSongBeamer || (file && !isSongBeamer(file))) return;
-    await performAction("Could not update the SongBeamer selection.", async signal => {
-      const response = await fetch(songBeamerPath, {
+  async function chooseFallback(format: FallbackFormat, file: LocalFile | null) {
+    if (!csrfToken || copies?.[format.capability] !== true || (file && !formatMatches(file, format))) return;
+    await performAction(formatText("Could not update the {format} selection.", format), async signal => {
+      const response = await fetch(format.path(arrangementId), {
         method: file ? "PUT" : "DELETE",
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken,
           ...(file ? { "content-type": "application/json" } : {}) },
@@ -126,10 +135,10 @@ export function ChurchToolsArrangementFiles({ departmentId, csrfToken, arrangeme
       });
       if (signal.aborted) return;
       if (!response.ok) {
-        if (response.status === 409) { setError("The SongBeamer selection is busy. Try again."); return; }
+        if (response.status === 409) { setError(formatText("The {format} selection is busy. Try again.", format)); return; }
         if ([401, 403, 404, 422].includes(response.status)) {
           setRevision(current => current + 1);
-          setError("This SongBeamer file or selection is no longer available.");
+          setError(formatText("This {format} file or selection is no longer available.", format));
           return;
         }
         throw new Error();
@@ -138,7 +147,7 @@ export function ChurchToolsArrangementFiles({ departmentId, csrfToken, arrangeme
       if (signal.aborted) return;
       setRevision(current => current + 1);
       if (file ? result?.file?.fileId !== file.fileId : response.status !== 204) throw new Error();
-      setCopies(current => current && { ...current, songBeamerFileId: file?.fileId ?? null });
+      setCopies(current => current && { ...current, [format.selectedId]: file?.fileId ?? null });
     });
   }
 
@@ -156,14 +165,17 @@ export function ChurchToolsArrangementFiles({ departmentId, csrfToken, arrangeme
         </button>
       </div> : !copies ? <p role="status">{t("Loading imported ChurchTools files…")}</p>
         : copies.files.length ? <>
-          {copies.files.some(isSongBeamer) && <small>{t("SongBeamer exports use the selected ChurchTools file when no native SongBeamer file is available.")}</small>}
+          {fallbackFormats.map(format => copies.files.some(file => formatMatches(file, format)) && <small key={format.name}>
+            {formatText("{format} exports use the selected ChurchTools file when no native {format} file is available.", format)}
+          </small>)}
           <ul>{copies.files.map(file => {
-            const selected = copies.songBeamerFileId === file.fileId;
+            const format = fallbackFormats.find(item => formatMatches(file, item));
+            const selected = format && copies[format.selectedId] === file.fileId;
+            const chooseLabel = format ? formatText(selected ? "Clear {format} fallback" : "Use as {format} fallback", format) : "";
             const audioLabel = translate(previewId === file.fileId ? "events.worshipCloseAudioPreview" : "events.worshipPreviewAudio");
-            const chooseLabel = t(selected ? "Clear SongBeamer fallback" : "Use as SongBeamer fallback");
             return <li key={file.fileId}>
               <span>{file.fileName} · {file.fileSize.toLocaleString()} B
-                {selected && <> · <strong>{t("Selected as SongBeamer fallback")}</strong></>}</span>
+                {selected && format && <> · <strong>{formatText("Selected as {format} fallback", format)}</strong></>}</span>
               <button type="button" className="button button-quiet" disabled={busy}
                 aria-label={translate("events.worshipDownloadFile") + " · " + file.fileName} onClick={() => void act(file)}>
                 <Download size={14} />{translate("events.worshipDownloadFile")}
@@ -172,8 +184,8 @@ export function ChurchToolsArrangementFiles({ departmentId, csrfToken, arrangeme
                 aria-label={audioLabel + " · " + file.fileName} onClick={() => setPreviewId(current => current === file.fileId ? undefined : file.fileId)}>
                 <Headphones size={14} />{audioLabel}
               </button>}
-              {canChooseSongBeamer && isSongBeamer(file) && <button type="button" className="button button-quiet" disabled={busy}
-                aria-label={chooseLabel + " · " + file.fileName} onClick={() => void chooseSongBeamer(selected ? null : file)}>
+              {csrfToken && format && copies[format.capability] === true && <button type="button" className="button button-quiet" disabled={busy}
+                aria-label={chooseLabel + " · " + file.fileName} onClick={() => void chooseFallback(format, selected ? null : file)}>
                 {chooseLabel}
               </button>}
               {csrfToken && copies.canRemove === true && <button type="button" className="button button-quiet" disabled={busy}

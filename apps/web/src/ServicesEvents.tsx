@@ -1967,7 +1967,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenter6Export key={detailsEvent.id}
         event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenterExport key={detailsEvent.id}
-        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}{canManage && <button className="button button-secondary" type="button" onClick={() => {
+        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []}
+        useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}{canManage && <button className="button button-secondary" type="button" onClick={() => {
         setNewWorshipTemplate(templateFromServiceAgenda(detailsEvent));
         setDetailsEvent(null); setAttachmentNavigation(null);
         setIsWorshipLibraryOpen(true);
