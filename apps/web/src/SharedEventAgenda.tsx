@@ -1,15 +1,48 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { scheduleServicePlan, type ServiceEvent, type ServicePlanItem } from "@smart-church/contracts";
-import { AgendaItemVisibility } from "./AgendaItemVisibility";
+import { AgendaItemVisibility, writeAgendaItemVisibility } from "./AgendaItemVisibility";
 import { translate } from "./i18n";
 
-function SharedAgendaTimetable({ source, linked, formatTime }: {
+type UpdatePlan = (eventId: string, sourceId: string, plan: ServicePlanItem[]) => void;
+
+function SharedAgendaTimetable({ source, linked, formatTime, canManage, departmentId, csrfToken, onPlanChanged }: {
   source: ServiceEvent;
   linked: ServiceEvent[];
   formatTime: (event: ServiceEvent) => string;
+  canManage: boolean;
+  departmentId: string;
+  csrfToken: string;
+  onPlanChanged: UpdatePlan;
 }) {
   const items = (source.timePlan ?? []).filter(item => item.agendaItemId);
-  if (!items.length || !linked.length) return null;
+  const pendingWrite = useRef<AbortController>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => () => pendingWrite.current?.abort(), []);
+
+  async function updateVisibility(eventId: string, itemId: string, hidden: boolean) {
+    if (pendingWrite.current) return;
+    const controller = new AbortController();
+    pendingWrite.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await writeAgendaItemVisibility({
+        targetId: eventId, sourceId: source.id, itemId, hidden, departmentId, csrfToken, signal: controller.signal,
+      });
+      const data = await response.json() as { sourceId?: string; timePlan?: ServicePlanItem[]; error?: string };
+      if (!response.ok || data.sourceId !== source.id || !Array.isArray(data.timePlan)) throw new Error(data.error);
+      if (!controller.signal.aborted) onPlanChanged(eventId, source.id, data.timePlan);
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setError(cause instanceof Error && cause.message ? cause.message : translate("events.sharedAgendaVisibilityFailed"));
+      }
+    } finally {
+      pendingWrite.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
   const columns = [source, ...linked].map(event => {
     const plan = event.timePlan ?? [];
     const scheduled = event.isAllDay ? null : scheduleServicePlan(plan, event.startTime);
@@ -34,19 +67,27 @@ function SharedAgendaTimetable({ source, linked, formatTime }: {
           <th scope="row">{item.title}</th>
           {columns.map(({ event, byId }) => {
             const key = item.agendaItemId!;
-            return <td key={event.id}>{byId.has(key)
-              ? byId.get(key) ?? translate("events.sharedAgendaNoTime")
-              : translate("events.sharedAgendaItemHidden")}</td>;
+            const visible = byId.has(key);
+            const value = visible ? byId.get(key) ?? translate("events.sharedAgendaNoTime") : translate("events.sharedAgendaItemHidden");
+            const editable = canManage && csrfToken && event.id !== source.id && !source.agendaStatus?.locked &&
+              !event.agendaStatus?.locked && !event.importedFrom && !event.seriesId;
+            const action = translate(visible ? "events.sharedAgendaHideForService" : "events.sharedAgendaShowForService")
+              .replace("{item}", () => item.title).replace("{event}", () => event.title);
+            return <td key={event.id}>{editable
+              ? <button type="button" className="button button-secondary" title={action} aria-label={action} disabled={busy}
+                  onClick={() => void updateVisibility(event.id, key, visible)}>{value}</button>
+              : value}</td>;
           })}
         </tr>)}</tbody>
       </table>
     </div>
+    {error && <p role="alert">{error}</p>}
   </details>;
 }
 
 export function SharedEventAgenda({ target, events, canManage, departmentId, csrfToken, formatTime, onChanged, onPlanChanged }: {
   target: ServiceEvent; events: ServiceEvent[]; canManage: boolean; departmentId: string; csrfToken: string;
-  formatTime: (event: ServiceEvent) => string; onChanged: () => void; onPlanChanged: (plan: ServicePlanItem[]) => void;
+  formatTime: (event: ServiceEvent) => string; onChanged: () => void; onPlanChanged: UpdatePlan;
 }) {
   const [selected, select] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,6 +97,7 @@ export function SharedEventAgenda({ target, events, canManage, departmentId, csr
   const linked = source ? events.filter(event => !event.cancelledAt && event.sharedAgendaSourceId === source.id)
     .map(event => event.id === target.id ? target : event)
     .sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? "") || a.title.localeCompare(b.title)) : [];
+  const showTimetable = source?.timePlan?.some(item => item.agendaItemId) && linked.length > 0;
   const canChange = canManage && !target.cancelledAt && !target.importedFrom && !target.seriesId;
   const sources = canChange && !current && !events.some((event) => event.sharedAgendaSourceId === target.id)
     ? events.filter((event) => event.id !== target.id && !event.cancelledAt && !event.importedFrom && !event.seriesId
@@ -91,8 +133,9 @@ export function SharedEventAgenda({ target, events, canManage, departmentId, csr
       {canChange && <button type="button" className="button button-secondary" disabled={busy} onClick={() => void update(null)}>
         {translate("events.sharedAgendaUnlink")}
       </button>}
-      {canChange && <AgendaItemVisibility key={current} targetId={target.id} sourceId={current}
-        departmentId={departmentId} csrfToken={csrfToken} locked={Boolean(target.agendaStatus?.locked)} onPlanChanged={onPlanChanged} />}
+      {canChange && csrfToken && !showTimetable && <AgendaItemVisibility key={current} targetId={target.id} sourceId={current}
+        departmentId={departmentId} csrfToken={csrfToken} locked={Boolean(target.agendaStatus?.locked)}
+        onPlanChanged={plan => onPlanChanged(target.id, current, plan)} />}
     </> : sources.length > 0 && <>
       <label>{translate("events.sharedAgendaChoose")}<select value={selected} disabled={busy} onChange={(event) => select(event.target.value)}>
         <option value="">{translate("events.copyAgendaChoose")}</option>
@@ -102,7 +145,8 @@ export function SharedEventAgenda({ target, events, canManage, departmentId, csr
       <button type="button" className="button button-secondary" disabled={busy || !sources.some((event) => event.id === selected)}
         onClick={() => void update(selected)}>{translate("events.sharedAgendaLink")}</button>
     </>}
-    {source && <SharedAgendaTimetable source={source} linked={linked} formatTime={formatTime} />}
+    {source && showTimetable && <SharedAgendaTimetable key={source.id} source={source} linked={linked} formatTime={formatTime}
+      canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onPlanChanged={onPlanChanged} />}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

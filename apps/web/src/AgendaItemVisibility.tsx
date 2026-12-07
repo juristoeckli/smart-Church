@@ -5,6 +5,17 @@ import { translate } from "./i18n";
 type Item = { id: string; title: string; startTime?: string; dayOffset?: number; hidden: boolean };
 type Payload = { sourceId: string; items: Item[]; locked: boolean; timePlan: ServicePlanItem[]; error?: string };
 
+export function writeAgendaItemVisibility({ targetId, sourceId, itemId, hidden, departmentId, csrfToken, signal }: {
+  targetId: string; sourceId: string; itemId: string; hidden: boolean; departmentId: string; csrfToken: string; signal?: AbortSignal;
+}) {
+  return fetch("/api/events/" + encodeURIComponent(targetId) + "/shared-agenda/visibility/" + encodeURIComponent(itemId), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
+    body: JSON.stringify({ expectedSourceId: sourceId, hidden }),
+    signal,
+  });
+}
+
 export function AgendaItemVisibility({ targetId, sourceId, departmentId, csrfToken, locked = false, onPlanChanged }: {
   targetId: string; sourceId: string; departmentId: string; csrfToken: string; locked?: boolean; onPlanChanged: (plan: ServicePlanItem[]) => void;
 }) {
@@ -35,13 +46,10 @@ export function AgendaItemVisibility({ targetId, sourceId, departmentId, csrfTok
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(path + "/" + item.id, {
-        method: "PUT", headers: { "Content-Type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
-        body: JSON.stringify({ expectedSourceId: sourceId, hidden }),
-      });
+      const response = await writeAgendaItemVisibility({ targetId, sourceId, itemId: item.id, hidden, departmentId, csrfToken });
       const data = await response.json() as Payload;
       if (data.locked === true) setLoadedLocked(true);
-      if (!response.ok) throw new Error(data.error);
+      if (!response.ok || data.sourceId !== sourceId || !Array.isArray(data.timePlan)) throw new Error(data.error);
       setItems(data.items);
       onPlanChanged(data.timePlan);
     } catch (cause) {

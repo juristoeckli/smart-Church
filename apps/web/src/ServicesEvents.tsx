@@ -2020,9 +2020,12 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       {eventsDepartmentId === departmentId && <SharedEventAgenda key={departmentId + ":" + detailsEvent.id} target={detailsEvent}
         events={events} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} formatTime={eventTimeLabel}
         onChanged={() => { setDetailsEvent(null); setAttachmentNavigation(null); setScheduleRevision((current) => current + 1); }}
-        onPlanChanged={(plan) => {
-          setDetailsEvent((current) => current?.id === detailsEvent.id ? { ...current, timePlan: plan } : current);
-          setScheduleRevision((current) => current + 1);
+        onPlanChanged={(eventId, sourceId, plan) => {
+          const update = (event: ServiceEvent) => event.id === eventId && event.sharedAgendaSourceId === sourceId
+            ? { ...event, timePlan: plan } : event;
+          setEvents(current => current.map(update));
+          setDetailsEvent(current => current && update(current));
+          setScheduleRevision(current => current + 1);
         }} />}
       {(canManage && !detailsEvent.importedFrom || detailsEvent.timePlan?.length || detailsEvent.agendaStatus?.locked) ? <section className="event-agenda-status" aria-label="Service plan status">
         <div><strong>{detailsEvent.agendaStatus?.locked ? "Final · locked" : "Draft"}</strong><small>{detailsEvent.agendaStatus?.locked ? "The run sheet is protected from plan edits." : detailsEvent.timePlan?.length || detailsEvent.sharedAgendaSourceId ? "The run sheet remains editable." : "Add a run-sheet item before finalizing."}</small></div>
