@@ -4,6 +4,19 @@ import type { AuthStatus, PublicRegistrationEvent, PublicRegistrationReceiptStat
 import { publicErrorText, publicLanguage, publicText } from "./public-translations";
 import { RegistrationAnswers, readRegistrationAnswers } from "./EventRegistrationAnswers";
 
+function formatRegistrationTime(value: string | undefined, language: string, timeZone: string | undefined) {
+  if (!value) return undefined;
+  const time = new Date(value);
+  if (!Number.isFinite(time.getTime())) return undefined;
+  const options = { year: "numeric", month: "long", day: "numeric",
+    hour: "2-digit", minute: "2-digit", timeZoneName: "short" } as const;
+  try {
+    return new Intl.DateTimeFormat(language, { ...options, timeZone: timeZone ?? "UTC" }).format(time);
+  } catch {
+    return new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" }).format(time);
+  }
+}
+
 export function PublicEventRegistration({ token }: { token: string }) {
   const language = publicLanguage();
   const [receiptToken] = useState(() => /^#receipt=([0-9a-f]{64})$/.exec(window.location.hash)?.[1] ?? "");
@@ -122,8 +135,22 @@ export function PublicEventRegistration({ token }: { token: string }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ firstName: String(values.get("firstName")).trim(), lastName: String(values.get("lastName")).trim(), email: String(values.get("email")).trim(), ...(values.has("waitlistEmail") ? { waitlistEmail: true } : {}), ...(values.has("emailReceipt") ? { emailReceipt: true } : {}), ...(guestSeats.length ? { guests: guestSeats } : {}), ...(event?.formRevision ? { formRevision: event.formRevision, answers: answers("primary-") } : {}) }),
       });
-      const result = await response.json() as { status?: "registered" | "waitlisted"; cancellationToken?: string; attendees?: typeof attendees; receiptEmail?: "sent" | "unavailable" | "pending"; error?: string };
-      if (!response.ok || !result.status) throw new Error(publicErrorText(language, result.error ?? "Could not submit your registration."));
+      const result = await response.json() as Pick<PublicRegistrationEvent,
+        "registrationState" | "registrationOpensAt" | "registrationClosesAt" | "registrationTimeZone"> & {
+        status?: "registered" | "waitlisted"; cancellationToken?: string; attendees?: typeof attendees;
+        receiptEmail?: "sent" | "unavailable" | "pending"; error?: string;
+      };
+      if (!response.ok || !result.status) {
+        if (result.registrationState === "scheduled" || result.registrationState === "closed") {
+          setEvent(current => current && {
+            ...current, registrationOpen: false, registrationState: result.registrationState,
+            registrationOpensAt: result.registrationOpensAt, registrationClosesAt: result.registrationClosesAt,
+            registrationTimeZone: result.registrationTimeZone,
+          });
+          return;
+        }
+        throw new Error(publicErrorText(language, result.error ?? "Could not submit your registration."));
+      }
       setSubmitted(result.status);
       setCancellationToken(result.cancellationToken ?? "");
       setAttendees(result.attendees ?? []);
@@ -211,6 +238,11 @@ export function PublicEventRegistration({ token }: { token: string }) {
   </section></main>;
 
   const remainingPlaces = event?.capacity ? Math.max(event.capacity - event.registeredCount, 0) : null;
+  const registrationState = event?.registrationState ?? (event?.registrationOpen ? "open" : "closed");
+  const opensAt = registrationState === "scheduled"
+    ? formatRegistrationTime(event?.registrationOpensAt, language, event?.registrationTimeZone) : undefined;
+  const closesAt = registrationState === "open"
+    ? formatRegistrationTime(event?.registrationClosesAt, language, event?.registrationTimeZone) : undefined;
   const date = event ? new Intl.DateTimeFormat(language, { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${event.eventDate}T12:00:00Z`)) : "";
   return <main className="public-registration-page"><section className="public-registration-card">
     <span className="eyebrow">{publicText(language, "eventEyebrow")}</span>
@@ -219,8 +251,13 @@ export function PublicEventRegistration({ token }: { token: string }) {
       <div className="public-registration-details"><span><CalendarDays size={17} />{date}</span><span><Clock3 size={17} />{event.isAllDay ? publicText(language, "allDay") : `${event.startTime}${event.endTime ? ` – ${event.endTime}` : ""}`}</span><span><MapPin size={17} />{event.location}</span></div>
       {event.description && <p className="public-registration-description">{event.description}</p>}
       {submitted ? <div className="public-registration-success"><span className="public-registration-check"><Check size={20} /></span><div><h2>{publicText(language, attendees.length ? (submitted === "registered" ? "partyRegistered" : "partyWaitlisted") : (submitted === "registered" ? "registered" : "waitlisted"))}</h2><p>{publicText(language, attendees.length ? "partyLinksHelp" : (submitted === "registered" ? "registeredHelp" : "waitlistedHelp"))}</p></div></div>
-        : !event.registrationOpen ? <p className="public-registration-message">{publicText(language, "registrationClosed")}</p>
+        : registrationState !== "open" || !event.registrationOpen ? <p className="public-registration-message" role="status">
+            {registrationState === "scheduled"
+              ? opensAt ? publicText(language, "registrationOpensAt", { date: opensAt }) : publicText(language, "registrationScheduled")
+              : publicText(language, "registrationClosed")}
+          </p>
           : <>
+            {closesAt && <p className="public-registration-message">{publicText(language, "registrationClosesAt", { date: closesAt })}</p>}
             <p className="public-registration-capacity">{remainingPlaces === null ? publicText(language, "registrationOpen") : publicText(language, remainingPlaces === 1 ? "placeRemaining" : "placesRemaining", { count: remainingPlaces })}{event.waitlistCount ? publicText(language, "waitlistCount", { count: event.waitlistCount }) : ""}</p>
             <form className="public-registration-form" onSubmit={(submitEvent) => void register(submitEvent)}>
               <div className="form-row"><label>{publicText(language, "firstName")}<input name="firstName" autoComplete="given-name" maxLength={80} required /></label><label>{publicText(language, "lastName")}<input name="lastName" autoComplete="family-name" maxLength={80} required /></label></div>

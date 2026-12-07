@@ -390,6 +390,10 @@ export interface PublicRegistrationEvent {
   registeredCount: number;
   waitlistCount: number;
   registrationOpen: boolean;
+  registrationState?: "scheduled" | "open" | "closed";
+  registrationOpensAt?: string;
+  registrationClosesAt?: string;
+  registrationTimeZone?: string;
   receiptEmailAvailable?: boolean;
 }
 

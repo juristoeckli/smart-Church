@@ -75,6 +75,8 @@ import { followRuntimeLogFile, recentRuntimeLogs, recordRuntimeLog, registerRunt
 import { queueEventCancellationEmails, sendPublicRegistrationReceipt } from "./event-registration-emails.js";
 import { eventRegistrationFields, normalizeEventRegistration, registerOrganizerEventRegistrations, saveEventRegistrationParty,
   type EventRegistrationInput, type RegistrationEvent, type RegistrationReceipt } from "./event-registration-save.js";
+import { publicRegistrationWindow, readPublicRegistrationWindow, registerEventRegistrationWindowRoutes,
+  registrationStateSql, registrationTimeZoneJoinSql, registrationTimeZoneSql, type PublicRegistrationWindow } from "./event-registration-window.js";
 import { createEmailConnector } from "./modules/email-worker/service.js";
 import { allServerPermissions, hasServerPermission as userHasServerPermission, serverPermissionsForUser } from "./server-permissions.js";
 import { locationAccessWriteLock, lockLocationAccessAdministrator, readLocationAccessGrants, recordLocationAccessChanges, registerLocationAccessHistory } from "./location-access-audit.js";
@@ -4853,29 +4855,32 @@ app.delete<{ Params: { id: string; contactId: string } }>("/api/events/:id/check
 app.get<{ Params: { token: string } }>("/api/public/event-registrations/:token", {
   schema: { params: { type: "object", required: ["token"], properties: { token: { type: "string", format: "uuid" } } } },
 }, async (request, reply): Promise<PublicRegistrationEvent | { error: string }> => {
+  reply.header("Cache-Control", "no-store");
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Event registration is temporarily unavailable." });
-  const result = await pool.query<{
+  const result = await pool.query<PublicRegistrationWindow & {
     title: string; department_id: string; event_date: string; is_all_day: boolean; start_time: string; end_time: string | null; location: string;
-    description: string | null; registration_capacity: number | null; registered_count: number; waitlist_count: number; registration_open: boolean; registration_form_revision: string | null; registration_questions: SignupQuestion[];
+    description: string | null; registration_capacity: number | null; registered_count: number; waitlist_count: number; registration_form_revision: string | null; registration_questions: SignupQuestion[];
   }>(
-    `SELECT title,department_id,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
-            CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
-            location,description,registration_capacity,registration_form_revision,registration_questions,event_date>=CURRENT_DATE AS registration_open,
-            (SELECT count(*)::int FROM event_registrations WHERE event_id=service_events.id AND status='registered') AS registered_count,
-            (SELECT count(*)::int FROM event_registrations WHERE event_id=service_events.id AND status='waitlisted') AS waitlist_count
-       FROM service_events WHERE registration_token=$1 AND registration_enabled=true AND cancelled_at IS NULL`,
+    `SELECT event.title,event.department_id,event.event_date::text,event.is_all_day,
+            to_char(event.start_time,'HH24:MI') AS start_time,to_char(event.end_time,'HH24:MI') AS end_time,
+            event.location,event.description,event.registration_capacity,event.registration_form_revision,event.registration_questions,
+            ${registrationStateSql} AS registration_state,${registrationTimeZoneSql} AS registration_time_zone,
+            event.registration_opens_at,event.registration_closes_at,
+            (SELECT count(*)::int FROM event_registrations WHERE event_id=event.id AND status='registered') AS registered_count,
+            (SELECT count(*)::int FROM event_registrations WHERE event_id=event.id AND status='waitlisted') AS waitlist_count
+       FROM service_events event ${registrationTimeZoneJoinSql}
+      WHERE event.registration_token=$1 AND event.registration_enabled=true AND event.cancelled_at IS NULL`,
     [request.params.token],
   );
   if (!result.rowCount) return reply.code(404).send({ error: "This registration link is unavailable." });
   const row = result.rows[0];
-  reply.header("Cache-Control", "no-store");
   return {
     title: row.title, eventDate: row.event_date, isAllDay: row.is_all_day, startTime: row.start_time,
     ...(row.end_time ? { endTime: row.end_time } : {}), location: row.location,
     ...(row.description ? { description: row.description } : {}),
     ...(row.registration_capacity ? { capacity: row.registration_capacity } : {}),
     registeredCount: row.registered_count, waitlistCount: row.waitlist_count,
-    registrationOpen: row.registration_open,
+    registrationOpen: row.registration_state === "open", ...publicRegistrationWindow(row),
     ...(configuredHttpsOrigin() && await emailConnector.isConfigured(row.department_id).catch(() => false) ? { receiptEmailAvailable: true } : {}),
     ...(row.registration_form_revision ? { formRevision: row.registration_form_revision, questions: row.registration_questions } : {}),
   };
@@ -4893,6 +4898,7 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
     } },
   },
 }, async (request, reply) => {
+  reply.header("Cache-Control", "no-store");
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Event registration is temporarily unavailable." });
   const party = normalizeEventRegistration(request.body);
   if ("error" in party) return reply.code(400).send({ error: party.error });
@@ -4902,11 +4908,19 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
   try {
     await client.query("BEGIN");
     const { rows: [event] } = await client.query<RegistrationEvent>(
-      "SELECT id,department_id,title,event_date::text,registration_capacity,registration_form_revision,registration_questions FROM service_events WHERE registration_token=$1 AND registration_enabled=true AND cancelled_at IS NULL AND event_date>=CURRENT_DATE FOR UPDATE", [request.params.token],
+      "SELECT id,department_id,title,event_date::text,registration_capacity,registration_form_revision,registration_questions FROM service_events WHERE registration_token=$1 AND registration_enabled=true AND cancelled_at IS NULL FOR UPDATE", [request.params.token],
     );
     if (!event) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Registration is closed for this event." }); }
     const departmentId = event.department_id;
     if (!await lockDepartmentForWrite(client, departmentId)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This event's location is read-only while it is a redundancy standby or fenced site." }); }
+    const window = await readPublicRegistrationWindow(client, event.id);
+    if (!window || window.registration_state !== "open") {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({
+        error: window?.registration_state === "scheduled" ? "Registration has not opened yet." : "Registration is closed for this event.",
+        ...(window ? publicRegistrationWindow(window) : {}),
+      });
+    }
     const result = await saveEventRegistrationParty(client, event, party, { waitlistEmail: request.body.waitlistEmail });
     if ("error" in result) {
       await client.query("ROLLBACK");
@@ -5178,6 +5192,10 @@ app.get<{ Params: { id: string } }>("/api/events/:id/registrations", {
   );
   return result.rows;
 });
+
+registerEventRegistrationWindowRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerOrganizerEventRegistrations(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),

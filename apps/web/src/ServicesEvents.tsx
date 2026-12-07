@@ -1,4 +1,5 @@
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
+import { EventRegistrationWindow } from "./EventRegistrationWindow";
 import { EventOrganizerRegistration } from "./EventOrganizerRegistration";
 import { EventParticipantUpdates } from "./EventParticipantUpdates";
 import { ServiceEventChat } from "./ServiceEventChat";
@@ -2052,6 +2053,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           {detailsEvent.agendaStatus?.locked ? <><UnlockKeyhole size={15} /> Reopen and unlock</> : <><LockKeyhole size={15} /> Finalize and lock</>}
         </button>}
       </section> : null}
+      {canManage && eventsDepartmentId === departmentId && !detailsEvent.importedFrom && !detailsEvent.cancelledAt &&
+        <EventRegistrationWindow key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} />}
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.importedFrom && <button className="button button-secondary" type="button"
         onClick={() => {
           const event = detailsEvent;
