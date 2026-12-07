@@ -10,6 +10,7 @@ type Candidate = {
   notification_id: string; department_id: string; event_id: string; recipient_user_id: string; assigned_at: string;
   email: string; language: UserLanguage; title: string; body: string; subject_template: string | null; body_template: string | null;
 };
+type RecheckedCandidate = Candidate & { response_slots: { positionIndex: number; contactId: string; updatedAt: string }[] };
 type Receipt = Pick<Candidate, "event_id" | "recipient_user_id" | "assigned_at"> & { state: "claimed" | "sent" | "uncertain" };
 type ReminderSnapshot = { delayHours: number | null; receipts: Receipt[] };
 
@@ -82,6 +83,7 @@ function candidateSql(checkPromotion: boolean, mode: "scan" | "recheck") {
     SELECT notification.id AS notification_id,notification.department_id,event.id AS event_id,notification.recipient_user_id,
       ${utcTimestamp("duty.assigned_at")} AS assigned_at,trim(account.email) AS email,account.language,
       duty.title,duty.body,template.subject_template,template.body_template
+      ${mode === "recheck" ? ",duty.response_slots" : ""}
     FROM module_notifications notification
     JOIN module_notification_duty_request_settings settings ON settings.department_id=notification.department_id
     JOIN module_notification_email_deliveries initial ON initial.notification_id=notification.id AND initial.status IN ('sent','delivered')
@@ -151,7 +153,7 @@ export async function deliverDutyRequestReminders(pool: Pool, departmentIds: str
         JOIN contacts person ON person.id=member.contact_id AND person.department_id=member.department_id AND person.archived_at IS NULL
         WHERE settings.department_id=$1 FOR SHARE OF settings,event,account,preference,member,person`, placeholders.slice(0, 3));
       if (stable.rowCount) await lockServiceDutyEmailRoles(client, candidate.department_id, candidate.event_id);
-      const { rows: [current] } = stable.rowCount ? await client.query<Candidate>(candidateSql(storage.present, "recheck"),
+      const { rows: [current] } = stable.rowCount ? await client.query<RecheckedCandidate>(candidateSql(storage.present, "recheck"),
         [candidate.department_id, candidate.notification_id]) : { rows: [] };
       if (!current || current.assigned_at !== candidate.assigned_at || current.recipient_user_id !== candidate.recipient_user_id
         || current.event_id !== candidate.event_id) {
@@ -172,7 +174,24 @@ export async function deliverDutyRequestReminders(pool: Pool, departmentIds: str
       } catch {
         // An ambiguous SMTP outcome must not cause another attempt for the same assignment.
       }
-      await client.query(`UPDATE module_notification_duty_request_reminders SET state=$5 WHERE ${receiptKey}`, [...placeholders, state]);
+      if (state === "sent") {
+        await client.query(`
+          WITH accepted_reminder AS (
+            UPDATE module_notification_duty_request_reminders SET state='sent'
+            WHERE ${receiptKey} AND state='claimed'
+            RETURNING event_id,statement_timestamp() AS sent_at
+          )
+          UPDATE event_position_responses AS response
+            SET last_unanswered_reminder_email_sent_at=GREATEST(response.last_unanswered_reminder_email_sent_at,sent.sent_at)
+          FROM accepted_reminder AS sent,
+            jsonb_to_recordset($5::jsonb) AS covered("positionIndex" integer,"contactId" uuid,"updatedAt" timestamptz)
+          WHERE response.event_id=sent.event_id AND response.position_index=covered."positionIndex"
+            AND response.contact_id=covered."contactId" AND response.updated_at=covered."updatedAt" AND response.status='pending'`,
+        [...placeholders, JSON.stringify(current.response_slots)]);
+      } else {
+        await client.query(`UPDATE module_notification_duty_request_reminders SET state='uncertain'
+          WHERE ${receiptKey} AND state='claimed'`, placeholders);
+      }
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");

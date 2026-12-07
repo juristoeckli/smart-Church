@@ -77,6 +77,7 @@ export function preservePositionResponses(event: ServiceEvent, previous: Service
 
       const canRespond = position.canRespond ?? ownContactIds.has(position.contactId);
       const role = roles.find((item) => item.id === position.staffingRoleId);
+      const reminderPosition = oldPosition?.staffingRoleId === position.staffingRoleId ? oldPosition : undefined;
       const previousPolicy = previousPositions.find((item) => item.canRespond && item.staffingRoleId === position.staffingRoleId)?.canDecline;
       const canDecline = canRespond && position.staffingRoleId
         ? position.canDecline ?? (role ? role.selfDeclineAllowed !== false : previousPolicy)
@@ -84,8 +85,8 @@ export function preservePositionResponses(event: ServiceEvent, previous: Service
       return {
         ...position,
         responseStatus: position.responseStatus ?? (position.contactId ? oldPosition?.responseStatus ?? "pending" : undefined),
-        lastConfirmedReminderEmailSentAt: position.lastConfirmedReminderEmailSentAt ??
-          (oldPosition?.staffingRoleId === position.staffingRoleId ? oldPosition?.lastConfirmedReminderEmailSentAt : undefined),
+        lastConfirmedReminderEmailSentAt: position.lastConfirmedReminderEmailSentAt ?? reminderPosition?.lastConfirmedReminderEmailSentAt,
+        lastUnansweredReminderEmailSentAt: position.lastUnansweredReminderEmailSentAt ?? reminderPosition?.lastUnansweredReminderEmailSentAt,
         canRespond,
         canDecline,
       };

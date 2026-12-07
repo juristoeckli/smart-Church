@@ -130,7 +130,7 @@ export function registerDutyClaimRoutes(app: FastifyInstance, deps: Dependencies
         (event_id,position_index,contact_id,status,responded_at,updated_at)
         VALUES($1,$2,$3,'accepted',now(),now()) ON CONFLICT (event_id,position_index) DO UPDATE
         SET contact_id=EXCLUDED.contact_id,status=EXCLUDED.status,responded_at=EXCLUDED.responded_at,
-          updated_at=EXCLUDED.updated_at,last_confirmed_reminder_email_sent_at=NULL`,
+          updated_at=EXCLUDED.updated_at,last_confirmed_reminder_email_sent_at=NULL,last_unanswered_reminder_email_sent_at=NULL`,
       [eventId, positionIndex, member.contact_id]);
       await appendDutyRequestHistory(client, departmentId, eventId,
         [{ contactId: member.contact_id, positionIndex, positionName: position.name, status: "accepted" }], "volunteer");

@@ -58,6 +58,7 @@ export interface ServicePosition {
   qualificationIds?: string[];
   responseStatus?: "pending" | "accepted" | "declined";
   lastConfirmedReminderEmailSentAt?: string;
+  lastUnansweredReminderEmailSentAt?: string;
   canRespond?: boolean;
   canDecline?: boolean;
 }

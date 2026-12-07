@@ -39,6 +39,9 @@ export function currentServiceDutyNoticeSql(departmentSql: string, eventSql: str
   const emailOnly = audience !== "in-app";
   return `SELECT ${noticeTextSql(emailOnly)},e.source_system IS NULL AS action_available
     ${emailOnly ? ",max(response.updated_at) AS assigned_at" : ""}
+    ${audience === "unanswered-reminder" ? `,jsonb_agg(jsonb_build_object(
+      'positionIndex',response.position_index,'contactId',response.contact_id,'updatedAt',response.updated_at)
+      ORDER BY response.position_index) FILTER (WHERE ${emailEnabledRole}) AS response_slots` : ""}
     FROM service_events e JOIN departments d ON d.id=e.department_id
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array' THEN e.positions ELSE '[]'::jsonb END)
       WITH ORDINALITY p(position,ordinal)

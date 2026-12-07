@@ -790,7 +790,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     assetIds: row.asset_ids ?? [],
     positions: (row.positions ?? []).map(({
       churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, canClaim: _claim, responseUndo: _undo, canCommentOnConfirmation: _confirmationComment,
-      lastConfirmedReminderEmailSentAt: _lastReminderEmail, ...position
+      lastConfirmedReminderEmailSentAt: _lastConfirmedReminder, lastUnansweredReminderEmailSentAt: _lastUnansweredReminder, ...position
     }: StoredServicePosition & { churchToolsStaffingRef?: string; sourceAssignmentId?: string }) => ({
       ...position, ...(position.guestAssigneeName ? { assigneeName: position.guestAssigneeName } : {}),
     })),
@@ -983,9 +983,11 @@ async function syncEventPositionResponses(
   const oldPositions = previousPositions ?? [];
   const existing = await client.query<{
     position_index: number; contact_id: string; status: "pending" | "accepted" | "declined";
-    responded_at: Date | null; updated_at: Date; last_confirmed_reminder_email_sent_at: Date | null;
+    responded_at: Date | null; updated_at: Date;
+    last_confirmed_reminder_email_sent_at: Date | null; last_unanswered_reminder_email_sent_at: Date | null;
   }>(
-    `SELECT position_index,contact_id,status,responded_at,updated_at,last_confirmed_reminder_email_sent_at
+    `SELECT position_index,contact_id,status,responded_at,updated_at,
+            last_confirmed_reminder_email_sent_at,last_unanswered_reminder_email_sent_at
      FROM event_position_responses WHERE event_id=$1 ORDER BY position_index`,
     [eventId],
   );
@@ -1028,13 +1030,16 @@ async function syncEventPositionResponses(
     const status = previousResponse?.status ?? (confirmedPositions.has(index) ? "accepted" : "pending");
     const respondedAt = previousResponse ? previousResponse.responded_at : status === "accepted" ? changedAt : null;
     if (!previousResponse) history.push({ contactId, positionIndex: index, positionName: currentPositions[index].name, status });
+    const sameReminderRole = previousResponse &&
+      oldPositions[previousResponse.position_index]?.staffingRoleId?.toLowerCase() === currentPositions[index].staffingRoleId?.toLowerCase();
     await client.query(
       `INSERT INTO event_position_responses
-        (event_id,position_index,contact_id,status,responded_at,updated_at,last_confirmed_reminder_email_sent_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        (event_id,position_index,contact_id,status,responded_at,updated_at,
+         last_confirmed_reminder_email_sent_at,last_unanswered_reminder_email_sent_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
       [eventId, index, contactId, status, respondedAt, previousResponse?.updated_at ?? changedAt,
-        previousResponse && oldPositions[previousResponse.position_index]?.staffingRoleId?.toLowerCase() === currentPositions[index].staffingRoleId?.toLowerCase()
-          ? previousResponse.last_confirmed_reminder_email_sent_at : null],
+        sameReminderRole ? previousResponse.last_confirmed_reminder_email_sent_at : null,
+        sameReminderRole ? previousResponse.last_unanswered_reminder_email_sent_at : null],
     );
   }
   await appendDutyRequestHistory(client, departmentId, eventId, history, "roster");
@@ -3355,10 +3360,12 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const canReadReminderTime = canManageRegistrations && Boolean(request.authenticatedUser && !request.authenticatedUser.isServiceUser && !request.headers.authorization);
   const responseRows = result.rows.length ? await pool.query<{
     event_id: string; position_index: number; contact_id: string; status: "pending" | "accepted" | "declined";
-    last_confirmed_reminder_email_sent_at: Date | null; staffing_role_id: string | null; position_name: string | null;
+    last_confirmed_reminder_email_sent_at: Date | null; last_unanswered_reminder_email_sent_at: Date | null;
+    staffing_role_id: string | null; position_name: string | null;
   }>(
     `SELECT response.event_id,response.position_index,response.contact_id,response.status,
             CASE WHEN $3::boolean THEN response.last_confirmed_reminder_email_sent_at END AS last_confirmed_reminder_email_sent_at,
+            CASE WHEN $3::boolean THEN response.last_unanswered_reminder_email_sent_at END AS last_unanswered_reminder_email_sent_at,
             event.positions->response.position_index->>'staffingRoleId' AS staffing_role_id,
             event.positions->response.position_index->>'name' AS position_name
      FROM event_position_responses response
@@ -3419,9 +3426,9 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
       const roleDetails = metadata && (!staffingCategories || canFillEventRoles
         || canViewStaffingPosition(staffingCategories, { category: metadata.category, contactId: position.contactId }, currentContactId)) ? metadata : undefined;
       const response = responsesByPosition.get(`${event.id}:${index}`);
-      const lastReminderEmail = canReadReminderTime && response?.contact_id === position.contactId &&
+      const reminderResponse = canReadReminderTime && response?.contact_id === position.contactId &&
         response?.staffing_role_id?.toLowerCase() === position.staffingRoleId?.toLowerCase() && response?.position_name === position.name
-        ? response?.last_confirmed_reminder_email_sent_at : null;
+        ? response : undefined;
       const assignedToCurrentUser = Boolean(currentContactId && position.contactId === currentContactId);
       const assigneeName = (position.contactId && assigneesById.get(position.contactId)) || position.guestAssigneeName || sourceAssigneeName || sourcePastorName;
       const canEditAssignment = openLocalEvent && (canManageRegistrations || canFillEventRoles)
@@ -3440,7 +3447,10 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),
         ...(canEditAssignment ? { canEditAssignment: true } : {}),
         ...(roleDetails?.only_assign_from_groups ? { onlyAssignFromGroups: true } : {}),
-        ...(lastReminderEmail ? { lastConfirmedReminderEmailSentAt: lastReminderEmail.toISOString() } : {}),
+        ...(reminderResponse?.last_confirmed_reminder_email_sent_at
+          ? { lastConfirmedReminderEmailSentAt: reminderResponse.last_confirmed_reminder_email_sent_at.toISOString() } : {}),
+        ...(reminderResponse?.last_unanswered_reminder_email_sent_at
+          ? { lastUnansweredReminderEmailSentAt: reminderResponse.last_unanswered_reminder_email_sent_at.toISOString() } : {}),
         ...(roleDetails?.description ? { staffingRoleDescription: roleDetails.description } : {}),
         ...(roleDetails?.sort_order != null ? { staffingRoleSortOrder: roleDetails.sort_order } : {}) };
     });
@@ -4647,7 +4657,8 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
           `INSERT INTO event_position_responses(event_id,position_index,contact_id,status,responded_at)
            VALUES($1,$2,$3,$4,CASE WHEN $4='accepted' THEN now() ELSE NULL END)
            ON CONFLICT(event_id,position_index) DO UPDATE SET contact_id=EXCLUDED.contact_id,status=EXCLUDED.status,
-             responded_at=EXCLUDED.responded_at,updated_at=now(),last_confirmed_reminder_email_sent_at=NULL`,
+             responded_at=EXCLUDED.responded_at,updated_at=now(),
+             last_confirmed_reminder_email_sent_at=NULL,last_unanswered_reminder_email_sent_at=NULL`,
           [eventId, positionIndex, newContactId, status],
         );
         await appendDutyRequestHistory(client, selectedDepartmentId, eventId, [
