@@ -1,6 +1,9 @@
 import type { UserLanguage } from "@smart-church/contracts";
 
 const eventEnglish = {
+  "events.sharedAgendaTimetable": "Compare service times",
+  "events.sharedAgendaNoTime": "Unscheduled",
+  "events.sharedAgendaItemHidden": "Hidden for this service",
   "events.allowDutyConfirmationComments": "Allow private comments when accepting this role",
   "events.dutyConfirmationComment": "Confirmation comment (optional)",
   "events.dutyConfirmationVisibility": "Authorized event managers can read this comment in duty history.",
@@ -254,6 +257,9 @@ const eventEnglish = {
 } as const;
 
 const eventGerman: Record<keyof typeof eventEnglish, string> = {
+  "events.sharedAgendaTimetable": "Gottesdienstzeiten vergleichen",
+  "events.sharedAgendaNoTime": "Ohne Zeitangabe",
+  "events.sharedAgendaItemHidden": "Für diesen Anlass ausgeblendet",
   "events.allowDutyConfirmationComments": "Private Kommentare bei der Zusage für diese Rolle erlauben",
   "events.dutyConfirmationComment": "Kommentar zur Zusage (optional)",
   "events.dutyConfirmationVisibility": "Berechtigte Veranstaltungsverantwortliche können diesen Kommentar im Dienstverlauf lesen.",
@@ -507,6 +513,9 @@ const eventGerman: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventFrench: Record<keyof typeof eventEnglish, string> = {
+  "events.sharedAgendaTimetable": "Comparer les horaires des cultes",
+  "events.sharedAgendaNoTime": "Sans horaire",
+  "events.sharedAgendaItemHidden": "Masqué pour ce culte",
   "events.allowDutyConfirmationComments": "Autoriser les commentaires privés à l’acceptation de ce rôle",
   "events.dutyConfirmationComment": "Commentaire de confirmation (facultatif)",
   "events.dutyConfirmationVisibility": "Les responsables autorisés peuvent lire ce commentaire dans l’historique du service.",
@@ -760,6 +769,9 @@ const eventFrench: Record<keyof typeof eventEnglish, string> = {
 };
 
 const eventItalian: Record<keyof typeof eventEnglish, string> = {
+  "events.sharedAgendaTimetable": "Confronta gli orari dei culti",
+  "events.sharedAgendaNoTime": "Senza orario",
+  "events.sharedAgendaItemHidden": "Nascosto per questo culto",
   "events.allowDutyConfirmationComments": "Consenti commenti privati alla conferma di questo ruolo",
   "events.dutyConfirmationComment": "Commento alla conferma (facoltativo)",
   "events.dutyConfirmationVisibility": "I responsabili autorizzati possono leggere questo commento nella cronologia dell’incarico.",
