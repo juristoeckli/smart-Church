@@ -51,7 +51,7 @@ const catalog = [
   { key: "check-in-trend" as const, title: "Check-in trend", description: "Daily check-in and first-time visitor totals.", permission: "events" as const },
   { key: "visitor-follow-up" as const, title: "Visitor follow-up", description: "First-time visitors and their follow-up state.", permission: "events" as const },
   { key: "worship-song-usage" as const, title: "Worship song usage", description: "Songs used in service plans, with an optional community calendar and campus breakdown.", permission: "events" as const },
-  { key: "worship-ccli-usage" as const, title: "CCLI song usage", description: "Songs in past, non-cancelled service plans, with their authors and CCLI numbers for manual reporting. Review the plans for changes to what was sung.", permission: "events" as const },
+  { key: "worship-ccli-usage" as const, title: "CCLI song usage", description: "Songs from completed gatherings for manual CCLI reporting. Saved song reviews override service plans. Reviewed events are counted separately.", permission: "events" as const },
   { key: "resource-bookings" as const, title: "Resource bookings", description: "Booking volume and status by resource.", permission: "resources" as const },
   { key: "resource-utilization" as const, title: "Resource utilization", description: "Monthly approved/requested booking hours and booking status by resource.", permission: "resources" as const },
   { key: "finance-account-summary" as const, title: "Finance account summary", description: "Posted debit and credit totals by account and year.", permission: "finance" as const },
@@ -491,7 +491,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       rows = result.rows.map((row) => ({ ...row, checkedInAt: row.checkedInAt instanceof Date ? row.checkedInAt.toISOString() : String(row.checkedInAt ?? "") }));
     } else if (reportKey === "worship-ccli-usage") {
       columns = [{ key: "songTitle", label: "Song title" }, { key: "authors", label: "Authors" },
-        { key: "ccliNumber", label: "CCLI number" }, { key: "events", label: "Events" }, { key: "latestUse", label: "Latest event date" }];
+        { key: "ccliNumber", label: "CCLI number" }, { key: "events", label: "Events" }, { key: "latestUse", label: "Latest event date" },
+        { key: "reviewedEvents", label: "Reviewed events" }];
       const result = await db.query(ccliSongUsageSql, [departmentId, filters.from ?? null, filters.to ?? null, actorId]);
       if (result.rows.length > 5000) throw new Error("Choose a shorter date range. This report contains more than 5,000 songs.");
       rows = result.rows;

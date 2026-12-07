@@ -50,6 +50,7 @@ import { isRestrictedStaffingRole, restrictedStaffingRoleIds, useStaffingRoleCan
 import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
 import { EventAgendaTitle } from "./EventAgendaTitle";
 import { EventAgendaDelete } from "./EventAgendaDelete";
+import { EventSongUsageReview } from "./EventSongUsageReview";
 import { OwnCalendarDuty } from "./OwnCalendarDuty";
 import { servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { ServiceProjectionExports } from "./ServiceProjectionExports";
@@ -2049,6 +2050,9 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           {detailsEvent.agendaStatus?.locked ? <><UnlockKeyhole size={15} /> Reopen and unlock</> : <><LockKeyhole size={15} /> Finalize and lock</>}
         </button>}
       </section> : null}
+      {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
+        <EventSongUsageReview key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
+          songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       <EventPositionStaffNotes event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
         onChanged={title => {

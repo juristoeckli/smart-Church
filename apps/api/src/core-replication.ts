@@ -78,10 +78,22 @@ function validReminderSnapshotTimestamp(timestamp: unknown, included: boolean) {
   return value !== null && Number.isFinite(value.getTime()) && (typeof timestamp !== "string" || timestamp === value.toISOString());
 }
 
+function validSongUsageReview(value: unknown, songIdsInScope: ReadonlySet<string>) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 3) return false;
+  const { songIds, revision, reviewedAt } = value as Record<string, unknown>;
+  const canonicalUuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  if (typeof revision !== "string" || !canonicalUuid.test(revision) || typeof reviewedAt !== "string"
+    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(reviewedAt)) return false;
+  const timestamp = new Date(reviewedAt);
+  return Number.isFinite(timestamp.getTime()) && timestamp.toISOString() === reviewedAt
+    && Array.isArray(songIds) && songIds.length <= 100 && songIds.length === new Set(songIds).size
+    && songIds.every(id => typeof id === "string" && canonicalUuid.test(id) && songIdsInScope.has(id));
+}
+
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 87 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 88 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -323,9 +335,15 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
       || normalizeBuiltInFactKeys(row.built_in_fact_keys) === undefined
       || JSON.stringify(normalizeBuiltInFactKeys(row.built_in_fact_keys)) !== JSON.stringify(row.built_in_fact_keys)
       || ((row.fact_definition_ids !== null || row.built_in_fact_keys !== null) && row.department_id !== snapshot.sourceDepartmentId))) return null;
+  const reviewedSongIdsInScope = new Set((tables.worship_songs ?? []).flatMap(row =>
+    row?.department_id === snapshot.sourceDepartmentId && typeof row.id === "string" ? [row.id] : []));
+  if (snapshot.tables.service_events.some(row => snapshot.version < 88
+    ? row.song_usage_review != null
+    : row.song_usage_review !== null && (row.department_id !== snapshot.sourceDepartmentId
+      || !validSongUsageReview(row.song_usage_review, reviewedSongIdsInScope)))) return null;
   const activeContactIds = activeSnapshotContacts(tables.contacts, snapshot.sourceDepartmentId);
   const noActiveContacts: ReadonlySet<string> = new Set();
-  tables.service_events = (tables.service_events ?? []).map((row) => ({ ...row, ...normalizeEventResponsibleContacts(row, row.department_id === snapshot.sourceDepartmentId ? activeContactIds : noActiveContacts, snapshot.version), agenda_locked: snapshot.version >= 43 ? row.agenda_locked : false, delegate_staffing: snapshot.version >= 46 ? row.delegate_staffing : false, responsible_contact_id: row.responsible_contact_id ?? null, recorded_facts: row.recorded_facts ?? null, registration_form_revision: row.registration_form_revision ?? null, registration_questions: row.registration_questions ?? [], live_run_sheet: row.live_run_sheet ?? null, shared_agenda_source_id: row.shared_agenda_source_id ?? null, shared_agenda_hidden_item_ids: row.shared_agenda_hidden_item_ids ?? [], agenda_group_columns: row.agenda_group_columns ?? null, agenda_title: row.agenda_title ?? null, fact_definition_ids: row.fact_definition_ids ?? null, built_in_fact_keys: row.built_in_fact_keys ?? null }));
+  tables.service_events = (tables.service_events ?? []).map((row) => ({ ...row, ...normalizeEventResponsibleContacts(row, row.department_id === snapshot.sourceDepartmentId ? activeContactIds : noActiveContacts, snapshot.version), agenda_locked: snapshot.version >= 43 ? row.agenda_locked : false, delegate_staffing: snapshot.version >= 46 ? row.delegate_staffing : false, responsible_contact_id: row.responsible_contact_id ?? null, recorded_facts: row.recorded_facts ?? null, registration_form_revision: row.registration_form_revision ?? null, registration_questions: row.registration_questions ?? [], live_run_sheet: row.live_run_sheet ?? null, shared_agenda_source_id: row.shared_agenda_source_id ?? null, shared_agenda_hidden_item_ids: row.shared_agenda_hidden_item_ids ?? [], agenda_group_columns: row.agenda_group_columns ?? null, agenda_title: row.agenda_title ?? null, fact_definition_ids: row.fact_definition_ids ?? null, built_in_fact_keys: row.built_in_fact_keys ?? null, song_usage_review: row.song_usage_review ?? null }));
   if (snapshot.version >= 65) {
     if (!validDutyRequestHistorySnapshot(snapshot.tables.event_staffing_request_history, snapshot.sourceDepartmentId,
       tables.service_events, tables.contacts ?? [], snapshot.version >= 79, snapshot.version >= 85)) return null;
@@ -632,7 +650,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 87, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 88, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -714,7 +732,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "78",
+    schemaVersion: "79",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -965,6 +983,9 @@ export function registerCoreReplicationAdapter(pool: Pool) {
          JOIN service_events event ON event.id=response.event_id
          WHERE event.department_id=$1 AND response.last_unanswered_reminder_email_sent_at IS NOT NULL LIMIT 1`, [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's unanswered duty reminder send times.");
+      if (snapshot.version < 88 && (await client.query(
+        "SELECT 1 FROM service_events WHERE department_id=$1 AND song_usage_review IS NOT NULL LIMIT 1", [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's event song usage reviews.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))

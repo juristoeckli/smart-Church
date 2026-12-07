@@ -7,6 +7,7 @@ import { registerServiceAgendaGroupNotes } from "./service-agenda-group-notes.js
 import { registerEventAgendaStatus } from "./event-agenda-status.js";
 import { registerEventAgendaDeleteRoutes } from "./event-agenda-delete.js";
 import { registerSharedEventAgenda } from "./event-shared-agenda.js";
+import { registerEventSongUsageReviewRoutes } from "./event-song-usage-review.js";
 import { registerLiveRunSheetRoutes } from "./event-live-run-sheet.js";
 import { findServiceVerificationConflict, registerServiceQualificationVerification } from "./service-qualification-verification.js";
 import { registerServiceEventFactsRoutes } from "./service-event-facts.js";
@@ -5019,6 +5020,10 @@ registerServiceEventFactsRoutes(app, { pool: pool ?? null, available: () => data
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerSharedEventAgenda(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
+  validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerEventSongUsageReviewRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
 
