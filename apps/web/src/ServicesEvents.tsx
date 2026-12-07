@@ -1,4 +1,5 @@
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
+import { EventParticipantUpdates } from "./EventParticipantUpdates";
 import { ServiceEventChat } from "./ServiceEventChat";
 import { StaffingRoleCatalog, StaffingRolePicker, useServiceStaffingRoles, type ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
@@ -2050,6 +2051,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           {detailsEvent.agendaStatus?.locked ? <><UnlockKeyhole size={15} /> Reopen and unlock</> : <><LockKeyhole size={15} /> Finalize and lock</>}
         </button>}
       </section> : null}
+      {canManage && canEmailStaff && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && !detailsEvent.importedFrom &&
+        <EventParticipantUpdates key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} />}
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
         <EventSongUsageReview key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}

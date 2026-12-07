@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { UserLanguage } from "@smart-church/contracts";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
-import { deliverEventRegistrationEmails } from "../../event-registration-emails.js";
+import { deliverEventParticipantUpdates, deliverEventRegistrationEmails } from "../../event-registration-emails.js";
 import { deliverOpenDutyDigests } from "../../open-duty-digest.js";
 import { deliverPeerDutyDeclines, readPeerDutyDeclineSnapshot, registerPeerDutyDeclineSettings,
   remapPeerDutyDeclineSnapshot, restorePeerDutyDeclineSnapshot, validatePeerDutyDeclineSnapshot } from "./peer-duty-decline-email.js";
@@ -474,6 +474,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     try {
       await deliverEventRegistrationEmails(pool, configuredIds, context.email, context.lockDepartmentForWrite);
     } catch (error) { app.log.error({ err: error }, "Could not deliver event registration emails."); }
+    try {
+      await deliverEventParticipantUpdates(pool, configuredIds, context.email, context.lockDepartmentForWrite);
+    } catch (error) { app.log.error({ err: error }, "Could not deliver event participant updates."); }
     for (let sent = 0; sent < 20; sent += 1) {
       const client = await pool.connect();
       try {

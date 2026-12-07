@@ -49,6 +49,7 @@ import { canViewStaffingPosition, readStaffingCategoryMap, redactStaffingAgenda,
 import { listAgendaTemplateCalendars, validTemplateSermonSeries } from "./service-plan-template-metadata.js";
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
 import { registerRegistrationReceiptRoutes } from "./event-registration-notices.js";
+import { registerEventParticipantUpdateRoutes } from "./event-participant-updates.js";
 import { completedCheckInError, writeCoreEventAttendance } from "./event-attendance.js";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { createReadStream } from "node:fs";
@@ -5097,6 +5098,22 @@ registerEventStaffingRoleRoutes(app, { pool: pool ?? null, available: () => data
 registerEventStaffingCategories(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerEventParticipantUpdateRoutes(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: async (request, reply) => {
+    const scope = await activeDepartmentId(request, reply, true, false, "events_manage");
+    if (!scope) return null;
+    const enabled = isServerModuleEnabled("notifications") && (await pool?.query(
+      "SELECT 1 FROM departments WHERE id=$1 AND 'notifications'=ANY(enabled_modules)", [scope],
+    ))?.rowCount;
+    if (!enabled) {
+      reply.code(403).send({ error: "Notifications are unavailable for this location." });
+      return null;
+    }
+    return scope;
+  },
+  validateMutation: validModuleMutation, lockDepartmentForWrite,
+  emailAvailable: siteId => emailConnector.isConfigured(siteId) });
 
 registerRegistrationReceiptRoutes(app, { pool: pool ?? null, isDatabaseReady: () => databaseReady,
   validateMutation: validModuleMutation, lockDepartmentForWrite });
