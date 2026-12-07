@@ -108,6 +108,30 @@
 
 .event-role-category-filter{display:grid;gap:4px;color:var(--muted);font-size:10px}.event-role-category-filter select{height:34px;min-width:150px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit}
 
+.event-projection-export {
+  margin-block: 0.75rem;
+}
+.event-projection-export > summary {
+  width: max-content;
+  max-width: 100%;
+  cursor: pointer;
+}
+.event-projection-settings {
+  margin-top: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.event-projection-settings > label {
+  max-width: 20rem;
+}
+.event-projection-format {
+  margin-top: 0.65rem;
+}
+.event-projection-format label {
+  margin-block: 0.4rem;
+}
+
 dialog.live-run-sheet-dialog {
   width: min(calc(100% - 36px), 560px);
   margin: auto;

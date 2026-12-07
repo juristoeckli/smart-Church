@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { Download } from "lucide-react";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { proPresenter6Playlist } from "./pro-presenter6-playlist";
 import { savedProjectionFiles } from "./worship-projection-files";
@@ -42,8 +41,7 @@ export function ProPresenter6Export({ event, songs, departmentId, useChurchTools
     } finally { setBusy(false); }
   }
 
-  return <details className="event-projection-export">
-    <summary className="button button-secondary"><Download size={15} /> ProPresenter 6</summary>
+  return <div className="event-projection-format">
     <form onSubmit={eventSubmit => void download(eventSubmit)}>
       <p>Use saved arrangement files or add native .pro6 files named Song Title.pro6 or Song Title - Arrangement.pro6.</p>
       <label>Presentation files<input type="file" accept=".pro6" multiple disabled={busy}
@@ -60,5 +58,5 @@ export function ProPresenter6Export({ event, songs, departmentId, useChurchTools
         {result.headerCount > 0 && <p>Agenda headings and text items included ({result.headerCount})</p>}
       </div>}
     </form>
-  </details>;
+  </div>;
 }

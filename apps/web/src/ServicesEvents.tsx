@@ -51,13 +51,8 @@ import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingS
 import { EventAgendaTitle } from "./EventAgendaTitle";
 import { EventAgendaDelete } from "./EventAgendaDelete";
 import { OwnCalendarDuty } from "./OwnCalendarDuty";
-import { downloadOpenSongSet } from "./open-song-set";
-import { OpenSongExport } from "./OpenSongExport";
 import { servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
-import { SongBeamerExport } from "./SongBeamerExport";
-import { ProPresenterExport } from "./ProPresenterExport";
-import { ProPresenter6Export } from "./ProPresenter6Export";
-import { ProPresenter5Export } from "./ProPresenter5Export";
+import { ServiceProjectionExports } from "./ServiceProjectionExports";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
 import { servicePlanLinkUrl } from "./service-plan-link";
 import { subscribeRealtime } from "./realtime";
@@ -2075,32 +2070,19 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
       {canEmailStaff && eventsDepartmentId === departmentId && detailsEvent.agendaStatus?.locked && !detailsEvent.cancelledAt &&
         canEmailAssignedStaff([detailsEvent], contacts) && <button className="button button-secondary" type="button"
           onClick={() => setStaffAgendaRequestId(previous => (previous ?? 0) + 1)}><Mail size={15} />{translate("events.staffMailAgendaAction")}</button>}
-      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <button className="button button-secondary" type="button"
-        title={translate("events.openSongHelp")} onClick={() => downloadOpenSongSet(
-          projectionEvent ?? detailsEvent, worshipSongsDepartment === departmentId ? worshipSongs : [],
-        )}><Download size={15} />{translate("events.downloadOpenSong")}</button>}
-      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.timePlan?.some(item => item.songId) && <OpenSongExport
-        key={detailsEvent.id} event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       {eventsDepartmentId === departmentId && detailsEvent.timePlan?.some(item => item.songId) && <button className="button button-secondary" type="button" onClick={() => {
         setWorshipAgendaEventId(detailsEvent.id);
         setDetailsEvent(null); setAttachmentNavigation(null);
         setIsWorshipLibraryOpen(true);
       }}><Music2 size={15} />{translate("events.agendaSongs")}</button>}
-      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <SongBeamerExport key={detailsEvent.id}
-        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []}
-        useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
-      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.timePlan?.some(item => item.songId) && <ProPresenter5Export key={detailsEvent.id}
-        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
-      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenter6Export key={detailsEvent.id}
-        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []}
-        useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
-      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ProPresenterExport key={detailsEvent.id}
-        event={projectionEvent ?? detailsEvent} departmentId={departmentId} songs={worshipSongsDepartment === departmentId ? worshipSongs : []}
-        useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}{canManage && <button className="button button-secondary" type="button" onClick={() => {
+      {canManage && <button className="button button-secondary" type="button" onClick={() => {
         setNewWorshipTemplate(templateFromServiceAgenda(detailsEvent));
         setDetailsEvent(null); setAttachmentNavigation(null);
         setIsWorshipLibraryOpen(true);
       }}>Save as template</button>}</>}</div></div>
+      {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && Boolean(detailsEvent.timePlan?.length) &&
+        <ServiceProjectionExports key={departmentId + ":" + detailsEvent.id} event={projectionEvent ?? detailsEvent} departmentId={departmentId}
+          songs={worshipSongsDepartment === departmentId ? worshipSongs : []} useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
       {!detailsEvent.cancelledAt && <LiveRunSheet key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
       {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}

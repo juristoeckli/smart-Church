@@ -8,19 +8,60 @@ function xml(value: string) {
 
 function songReference(title?: string) {
   const filename = title?.trim();
-  if (!filename || filename === "." || filename === ".." || /[<>:"/\\|?*\u0000-\u001f\u007f]/.test(filename)) return null;
+  if (!filename || filename === "." || filename === ".." || /[<>:"/\\|?*\u0000-\u001f\u007f\ud800-\udfff\ufffe\uffff]/u.test(filename)) return null;
   return filename;
 }
 
-export function openSongSet(plan: Pick<ServicePlanItem, "title" | "songId">[], songs: Pick<WorshipSong, "id" | "title">[]) {
-  const songTitles = new Map(songs.map(({ id, title }) => [id, title]));
-  return buildOpenSongSet(plan, item => {
-    const name = item.songId ? songReference(songTitles.get(item.songId)) : null;
-    return name ? { name } : undefined;
-  });
+type OpenSongPlanItem = Pick<ServicePlanItem, "title" | "songId" | "arrangementId" | "songRestricted">;
+type OpenSongLibrarySong = Pick<WorshipSong, "id" | "title">
+  & Partial<Pick<WorshipSong, "arrangements" | "defaultArrangementId" | "categoryIds" | "categories">>;
+type OpenSongOptions = { arrangementNames?: boolean; categoryNames?: ReadonlyMap<string, string> };
+type SongFileReference = { name: string; folder?: string };
+type ResolvedSong = SongFileReference & { arrangementKey: string; hasArrangementName: boolean };
+
+function resolveSongReference(item: OpenSongPlanItem, song: OpenSongLibrarySong, { arrangementNames, categoryNames }: OpenSongOptions): ResolvedSong | undefined {
+  const active = song.arrangements?.filter(row => row.active) ?? [];
+  const arrangement = active.find(row => row.id === (item.arrangementId ?? song.defaultArrangementId))
+    ?? (!item.arrangementId && active.length === 1 ? active[0] : undefined);
+  const base = song.title.trim();
+  const suffix = arrangementNames && item.arrangementId && arrangement?.name.trim();
+  const name = portableName(suffix ? base + " - " + suffix : base);
+  if (!name) return undefined;
+  const folder = categoryNames ? [
+    ...(song.categoryIds ?? []).map(id => categoryNames.get(id)), ...(song.categories ?? []),
+  ].map(portableName).find(Boolean) : undefined;
+  return { name, folder, arrangementKey: song.id + ":" + (arrangement?.id ?? song.defaultArrangementId ?? ""), hasArrangementName: Boolean(suffix) };
 }
 
-type SongFileReference = { name: string; folder?: string };
+function openSongSetReferences(plan: readonly OpenSongPlanItem[], songs: readonly OpenSongLibrarySong[], options: OpenSongOptions = {}) {
+  const library = new Map(songs.map(song => [song.id, song]));
+  const knownPaths = new Map<string, string>();
+  const missingSongs = new Set<string>();
+  const text = buildOpenSongSet(plan.filter(item => !item.songRestricted), item => {
+    if (!item.songId) return undefined;
+    const song = library.get(item.songId);
+    const reference = song && resolveSongReference(item, song, options);
+    if (!reference || (options.arrangementNames && item.arrangementId && !reference.hasArrangementName)) {
+      missingSongs.add(song?.title ?? item.title);
+      return undefined;
+    }
+    if (options.arrangementNames || options.categoryNames) {
+      const path = (reference.folder ? reference.folder + "/" : "") + reference.name;
+      const key = nameKey(path);
+      const identity = options.arrangementNames ? reference.arrangementKey : item.songId;
+      if (knownPaths.has(key) && knownPaths.get(key) !== identity) {
+        throw new Error(`Multiple agenda songs use the OpenSong reference “${path}”. Choose distinct arrangement filenames.`);
+      }
+      knownPaths.set(key, identity);
+    }
+    return reference;
+  });
+  return { text, missingSongs: [...missingSongs] };
+}
+
+export function openSongSet(plan: readonly OpenSongPlanItem[], songs: readonly OpenSongLibrarySong[], options: OpenSongOptions = {}) {
+  return openSongSetReferences(plan, songs, options).text;
+}
 
 function buildOpenSongSet<Item extends Pick<ServicePlanItem, "title">>(
   plan: readonly Item[], reference: (item: Item) => SongFileReference | undefined,
@@ -39,10 +80,12 @@ function buildOpenSongSet<Item extends Pick<ServicePlanItem, "title">>(
   return ['<?xml version="1.0" encoding="UTF-8"?>', "<set>", "  <slide_groups>", ...groups, "  </slide_groups>", "</set>", ""].join("\n");
 }
 
-export function downloadOpenSongSet(event: Pick<ServiceEvent, "title" | "eventDate" | "timePlan">, songs: WorshipSong[]) {
+export function downloadOpenSongSet(event: Pick<ServiceEvent, "title" | "eventDate" | "timePlan">, songs: readonly OpenSongLibrarySong[], options: OpenSongOptions = {}) {
   const plan = event.timePlan ?? [];
-  if (!plan.length) return;
-  startOpenSongDownload(new Blob([openSongSet(plan, songs)], { type: "application/octet-stream" }), openSongSetFilename(event));
+  if (!plan.length) return { missingSongs: [] };
+  const { text, missingSongs } = openSongSetReferences(plan, songs, options);
+  startOpenSongDownload(new Blob([text], { type: "application/octet-stream" }), openSongSetFilename(event));
+  return { missingSongs };
 }
 
 function openSongSetFilename(event: Pick<ServiceEvent, "title" | "eventDate">) {
@@ -79,7 +122,7 @@ function nativeSongDocument(bytes: ArrayBuffer) {
 
 export async function openSongBundle(
   event: Pick<ServiceEvent, "title" | "eventDate" | "timePlan">, songs: readonly WorshipSong[], files: readonly File[],
-  { arrangementNames, categoryNames }: { arrangementNames: boolean; categoryNames?: ReadonlyMap<string, string> },
+  options: OpenSongOptions,
 ) {
   const maxFile = 25 * 1024 * 1024;
   if (files.length > 100 || files.some(file => file.size > maxFile) || files.reduce((sum, file) => sum + file.size, 0) > 4 * maxFile) {
@@ -99,20 +142,13 @@ export async function openSongBundle(
   const arrangementKeys = new Map<string, string>();
   const missingSongs = new Set<string>();
   for (const item of event.timePlan ?? []) {
-    const song = item.songId ? library.get(item.songId) : undefined;
-    if (!song) continue;
-    const active = song.arrangements.filter(row => row.active);
-    const arrangement = active.find(row => row.id === (item.arrangementId ?? song.defaultArrangementId))
-      ?? (!item.arrangementId && active.length === 1 ? active[0] : undefined);
-    const base = song.title.trim();
-    const name = portableName(arrangementNames && item.arrangementId && arrangement?.name.trim() ? base + " - " + arrangement.name.trim() : base);
-    if (!name) { missingSongs.add(item.title); continue; }
-    const folder = categoryNames ? [
-      ...(song.categoryIds ?? []).map(id => categoryNames.get(id)), ...(song.categories ?? []),
-    ].map(portableName).find(Boolean) : undefined;
+    if (!item.songId || item.songRestricted) continue;
+    const song = library.get(item.songId);
+    const resolved = song && resolveSongReference(item, song, options);
+    if (!resolved) { missingSongs.add(song?.title ?? item.title); continue; }
+    const { name, folder, arrangementKey } = resolved;
     const path = folder ? `Songs/${folder}/${name}` : `Songs/${name}`;
     const key = nameKey(path);
-    const arrangementKey = song.id + ":" + (arrangement?.id ?? song.defaultArrangementId ?? "");
     const alias = nameKey(name);
     if (arrangementKeys.has(alias) && arrangementKeys.get(alias) !== arrangementKey) {
       throw new Error(`Multiple agenda songs use the OpenSong reference “${name}”. Choose distinct arrangement filenames.`);
@@ -138,7 +174,7 @@ export async function openSongBundle(
   }
   if (!archive.size) throw new Error("No OpenSong files matched the song names in this agenda.");
   const name = portableName(openSongSetFilename(event)) ?? "OpenSong";
-  const set = new TextEncoder().encode(buildOpenSongSet(event.timePlan ?? [], item => references.get(item)));
+  const set = new TextEncoder().encode(buildOpenSongSet((event.timePlan ?? []).filter(item => !item.songRestricted), item => references.get(item)));
   const { storedZip } = await import("./stored-zip");
   return { blob: storedZip(new Map([[`Sets/${name}`, set], ...archive])), filename: name + ".zip",
     count: archive.size, missingSongs: [...missingSongs] };

@@ -1,10 +1,11 @@
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { storedZip } from "./stored-zip";
 
-type LibrarySong = Pick<WorshipSong, "id" | "title" | "categories" | "categoryIds">;
+type LibrarySong = Pick<WorshipSong, "id" | "title" | "categories" | "categoryIds">
+  & Partial<Pick<WorshipSong, "arrangements" | "defaultArrangementId">>;
 type Chapter = Pick<ServiceEvent, "title" | "timePlan">;
 type PlaylistCue = { title: string; filePath: string };
-type PlaylistOptions = { categoryNames?: ReadonlyMap<string, string> };
+type PlaylistOptions = { categoryNames?: ReadonlyMap<string, string>; arrangementNames?: boolean };
 
 const unsafeName = /[<>:"/\\|?*\u0000-\u001f\u007f\ud800-\udfff\ufffe\uffff]/u;
 const reservedName = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
@@ -49,10 +50,10 @@ function playlistDocument(title: string, cues: PlaylistCue[]) {
   ].join("\n");
 }
 
-export function proPresenter5Playlist(event: Chapter, songs: readonly LibrarySong[], { categoryNames }: PlaylistOptions = {}) {
+export function proPresenter5Playlist(event: Chapter, songs: readonly LibrarySong[], { categoryNames, arrangementNames = false }: PlaylistOptions = {}) {
   const library = new Map(songs.map(song => [song.id, song]));
   const candidates: (PlaylistCue & { key: string; songTitle: string })[] = [];
-  const songByPath = new Map<string, string>();
+  const referenceByPath = new Map<string, string>();
   const collisions = new Set<string>();
   const missingSongs = new Set<string>();
   const omittedTextItems: string[] = [];
@@ -68,7 +69,16 @@ export function proPresenter5Playlist(event: Chapter, songs: readonly LibrarySon
       missingSongs.add("Unavailable song");
       continue;
     }
-    const name = libraryName(song.title);
+    const title = libraryName(song.title);
+    const active = arrangementNames ? (song.arrangements ?? []).filter(arrangement => arrangement.active) : [];
+    const arrangement = active.find(candidate => candidate.id === (item.arrangementId ?? song.defaultArrangementId))
+      ?? (!item.arrangementId && active.length === 1 ? active[0] : undefined);
+    const arrangementName = arrangement?.name.trim();
+    if (!title || (arrangementNames && item.arrangementId && !arrangement) || (arrangement && !arrangementName)) {
+      missingSongs.add(song.title);
+      continue;
+    }
+    const name = arrangementName ? libraryName(title + " - " + arrangementName) : title;
     if (!name) {
       missingSongs.add(song.title);
       continue;
@@ -78,10 +88,11 @@ export function proPresenter5Playlist(event: Chapter, songs: readonly LibrarySon
     ].map(libraryName).find(Boolean) : undefined;
     const filePath = (category ? category + "\\" : "") + name + ".pro5";
     const key = filePath.normalize("NFC").toLowerCase();
-    const previousSong = songByPath.get(key);
-    if (previousSong && previousSong !== item.songId) collisions.add(key);
-    songByPath.set(key, item.songId);
-    candidates.push({ title: item.title.trim() || name, filePath, key, songTitle: song.title });
+    const identity = JSON.stringify([song.id, arrangement?.id]);
+    const previous = referenceByPath.get(key);
+    if (previous && previous !== identity) collisions.add(key);
+    referenceByPath.set(key, identity);
+    candidates.push({ title: item.title.trim() || title, filePath, key, songTitle: song.title });
   }
 
   const cues = candidates.filter(cue => {

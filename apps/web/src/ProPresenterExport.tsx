@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { Download } from "lucide-react";
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { savedProjectionFiles } from "./worship-projection-files";
 import { downloadChurchToolsProPresenter7 } from "./modules/churchtools-sync/arrangement-file-endpoints";
@@ -45,8 +44,7 @@ export function ProPresenterExport({ event, songs, departmentId, useChurchToolsF
     }
   }
 
-  return <details className="event-projection-export">
-    <summary className="button button-secondary"><Download size={15} /> ProPresenter 7</summary>
+  return <div className="event-projection-format">
     <form onSubmit={eventSubmit => void download(eventSubmit)}>
       <label className="qualification-manager-active"><input type="checkbox" checked={includePresentationFiles} disabled={busy}
         onChange={change => { setIncludePresentationFiles(change.target.checked); setError(""); setResult(undefined); }} />
@@ -65,5 +63,5 @@ export function ProPresenterExport({ event, songs, departmentId, useChurchToolsF
         {result.missingSongs.length > 0 && <p>Song placeholders: {result.missingSongs.join(", ")}</p>}
       </div>}
     </form>
-  </details>;
+  </div>;
 }
