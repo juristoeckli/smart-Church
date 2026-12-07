@@ -1,17 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { CalendarDays, Check, Clock3, MapPin } from "lucide-react";
-import type { AuthStatus, PublicRegistrationEvent, PublicRegistrationReceiptStatus, RegistrationQuestion } from "@smart-church/contracts";
+import type { AuthStatus, PublicRegistrationEvent, PublicRegistrationReceiptStatus } from "@smart-church/contracts";
 import { publicErrorText, publicLanguage, publicText } from "./public-translations";
-
-function RegistrationAnswers({ questions, prefix }: { questions: RegistrationQuestion[]; prefix: string }) {
-  return <>{questions.map((question) => <label key={question.id}>
-    {question.label}
-    {question.type === "choice" ? <select name={prefix + question.id} required={question.required}>
-      <option value="">—</option>
-      {question.options?.map((option) => <option key={option} value={option}>{option}</option>)}
-    </select> : <input name={prefix + question.id} maxLength={160} required={question.required} />}
-  </label>)}</>;
-}
+import { RegistrationAnswers, readRegistrationAnswers } from "./EventRegistrationAnswers";
 
 export function PublicEventRegistration({ token }: { token: string }) {
   const language = publicLanguage();
@@ -121,7 +112,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
     setSending(true);
     setError("");
     const values = new FormData(formEvent.currentTarget);
-    const answers = (prefix: string) => Object.fromEntries((event?.questions ?? []).map((question) => [question.id, String(values.get(prefix + question.id) ?? "")]));
+    const answers = (prefix: string) => readRegistrationAnswers(values, event?.questions ?? [], prefix);
     const guestSeats = guests.map(({ key, firstName, lastName }) => ({
       firstName, lastName, ...(event?.formRevision ? { answers: answers("guest-" + key + "-") } : {}),
     }));
