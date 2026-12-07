@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Clock3, X } from "lucide-react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { scheduledRunSheetProgress, timedRunSheet } from "./live-run-sheet-schedule";
+import { translate } from "./i18n";
 
 function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[]) {
   const roles = effectiveServicePlanRoles(item);
@@ -26,10 +28,44 @@ function scheduledLabel(entry: ReturnType<typeof timedRunSheet>[number]) {
   return `${signed} min · ${day}${entry.scheduledTime ?? ""}`;
 }
 
-export function LiveRunSheet({ event, contacts, timeZone, departmentId, csrfToken, canManage }: {
+type LiveRunSheetProps = {
   event: ServiceEvent; contacts: Contact[]; timeZone: string; departmentId: string; csrfToken: string; canManage: boolean;
+};
+
+export function hasLiveRunSheet(event: ServiceEvent) {
+  return !event.cancelledAt && !event.importedFrom && Boolean(event.timePlan?.length);
+}
+
+export function LiveRunSheetShortcut({ event, today, onOpen }: {
+  event: ServiceEvent; today: string; onOpen: (event: ServiceEvent) => void;
 }) {
+  if (event.eventDate !== today || !hasLiveRunSheet(event)) return null;
+  const label = translate("events.openLiveRunSheet").replace("{event}", () => event.title);
+  return <button className="event-action" type="button" title={label} aria-label={label} onClick={() => onOpen(event)}>
+    <Clock3 size={15} aria-hidden="true" />
+  </button>;
+}
+
+export function LiveRunSheetDialog({ onClose, ...props }: LiveRunSheetProps & { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+  return <dialog ref={dialog} className="modal live-run-sheet-dialog" aria-labelledby="live-run-sheet-title" onClose={onClose}>
+    <div className="modal-heading">
+      <div><span className="eyebrow">{translate("events.liveRunSheet")}</span><h2 id="live-run-sheet-title">{props.event.title}</h2></div>
+      <button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => dialog.current?.close()}>
+        <X size={19} aria-hidden="true" />
+      </button>
+    </div>
+    <LiveRunSheet {...props} expanded />
+  </dialog>;
+}
+
+export function LiveRunSheet({ event, contacts, timeZone, departmentId, csrfToken, canManage, expanded = false }: LiveRunSheetProps & { expanded?: boolean }) {
   const [open, setOpen] = useState(false);
+  const visible = expanded || open;
   const [now, setNow] = useState(() => new Date());
   const rows = useMemo(() => timedRunSheet(event), [event]);
   const clock = useMemo(() => new Intl.DateTimeFormat("en-CA", {
@@ -37,7 +73,7 @@ export function LiveRunSheet({ event, contacts, timeZone, departmentId, csrfToke
   }), [timeZone]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!visible) return;
     let timer: number;
     function update() {
       setNow(new Date());
@@ -45,18 +81,20 @@ export function LiveRunSheet({ event, contacts, timeZone, departmentId, csrfToke
     }
     update();
     return () => window.clearTimeout(timer);
-  }, [open]);
+  }, [visible]);
 
   if ((!rows.length && !event.timePlan?.length) || event.cancelledAt) return null;
   const { current, next, minutesLeft } = scheduledRunSheetProgress(rows, localMinutesFromEventDate(clock, now, event.eventDate));
+  const session = visible && <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
+    canManage={canManage && hasLiveRunSheet(event)}>
+    <p>Scheduled times · {timeZone}</p>
+    <p role="status">{current ? <>Current item{current.derived && ` · ${scheduledLabel(current)}`} · <strong>{current.item.title}</strong>{servicePlanDetails(current.item, event, contacts)}</> : "No timed item is scheduled now."}</p>
+    {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
+    {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{servicePlanDetails(next.item, event, contacts)}</p> : <p>No later timed item.</p>}
+  </LiveRunSheetSession>;
+  if (expanded) return session;
   return <details onToggle={(change) => setOpen(change.currentTarget.open)}>
-    <summary>Live run sheet</summary>
-    {open && <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
-      canManage={canManage && !event.importedFrom && Boolean(event.timePlan?.length)}>
-      <p>Scheduled times · {timeZone}</p>
-      <p role="status">{current ? <>Current item{current.derived && ` · ${scheduledLabel(current)}`} · <strong>{current.item.title}</strong>{servicePlanDetails(current.item, event, contacts)}</> : "No timed item is scheduled now."}</p>
-      {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
-      {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{servicePlanDetails(next.item, event, contacts)}</p> : <p>No later timed item.</p>}
-    </LiveRunSheetSession>}
+    <summary>{translate("events.liveRunSheet")}</summary>
+    {session}
   </details>;
 }

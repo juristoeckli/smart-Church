@@ -4,6 +4,7 @@ import { csvCell, printHtml } from "./service-exports";
 import { translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 import { orderStaffingPositions } from "./staffing-role-display";
+import { LiveRunSheetShortcut } from "./LiveRunSheet";
 
 type Category = { key: string; name: string };
 type Role = { index: number; name: string; assignee: string; status: string; description?: string };
@@ -88,10 +89,12 @@ export function CompareStaffingEvent({ event, checked, onToggle }: {
   </label>;
 }
 
-export function StaffingRosterMatrix({ matrix, location, onOpenEvent, onNotice, markedEvents, onToggleMarked }: {
+export function StaffingRosterMatrix({ matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
   matrix: Matrix;
   location: string;
+  today: string;
   onOpenEvent: (event: ServiceEvent) => void;
+  onOpenLiveRunSheet: (event: ServiceEvent) => void;
   onNotice: (message: string) => void;
   markedEvents: ReadonlySet<string>;
   onToggleMarked: (id: string) => void;
@@ -131,7 +134,10 @@ export function StaffingRosterMatrix({ matrix, location, onOpenEvent, onNotice, 
       <thead><tr><th scope="col">Event</th>{matrix.categories.map(({ key, name }) => <th scope="col" key={key}>{name}</th>)}</tr></thead>
       <tbody>{matrix.rows.map((row) => <tr key={row.event.id}>
         <th scope="row">
-          <button className="event-name-trigger" type="button" onClick={() => onOpenEvent(row.event)}>{row.event.title}</button>
+          <div className="event-actions">
+            <button className="event-name-trigger" type="button" onClick={() => onOpenEvent(row.event)}>{row.event.title}</button>
+            <LiveRunSheetShortcut event={row.event} today={today} onOpen={onOpenLiveRunSheet} />
+          </div>
           <small>{[row.date, row.time, row.location].filter(Boolean).join(" · ")}</small>
           <CompareStaffingEvent event={row.event} checked={markedEvents.has(row.event.id)} onToggle={onToggleMarked} />
           {row.responsible && <small>Responsible: {row.responsible}</small>}
