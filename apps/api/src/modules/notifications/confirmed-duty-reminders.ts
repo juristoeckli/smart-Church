@@ -37,11 +37,18 @@ export async function writeConfirmedDutyReminderLead(db: Database, departmentId:
   }
 }
 
-const confirmedAssignments = `
+const confirmedAssignments = (responseSlots = false) => `
   SELECT event.id,event.department_id,member.user_id,event.title,event.event_date::text AS date,
     CASE WHEN event.is_all_day THEN NULL ELSE to_char(event.start_time,'HH24:MI') END AS time,
     NULLIF(event.room,'') AS room,
     string_agg(DISTINCT btrim(position.item->>'name'),', ' ORDER BY btrim(position.item->>'name')) AS roles
+    ${responseSlots ? `,COALESCE(jsonb_agg(jsonb_build_object('positionIndex',response.position_index,'contactId',response.contact_id)
+      ORDER BY response.position_index) FILTER (WHERE event.source_system IS NULL AND response.status='accepted'
+        AND position.item->'churchToolsManaged' IS DISTINCT FROM 'true'::jsonb
+        AND NULLIF(position.item->>'churchToolsAgendaGroup','') IS NULL
+        AND NULLIF(position.item->>'sourceAssigneeName','') IS NULL
+        AND NULLIF(position.item->>'sourcePastorName','') IS NULL
+        AND NULLIF(position.item->>'sourceResponseStatus','') IS NULL),'[]'::jsonb) AS response_slots` : ""}
   FROM service_events event
   JOIN departments department ON department.id=event.department_id
   LEFT JOIN module_notification_confirmed_duty_settings settings ON settings.department_id=event.department_id
@@ -73,13 +80,14 @@ export async function queueConfirmedDutyReminders(pool: Pick<Pool, "query">, dep
       left('Confirmed duty reminder: ' || duty.title,120),
       left(duty.roles || ' · ' || duty.date || COALESCE(' · ' || duty.time,'') || ' · ' || duty.title,2000),
       duty.id,false
-    FROM (${confirmedAssignments} AND event.department_id=ANY($1::uuid[])
+    FROM (${confirmedAssignments()} AND event.department_id=ANY($1::uuid[])
           AND event.event_date BETWEEN CURRENT_DATE-2 AND CURRENT_DATE+${maxCalendarDays} ${groupAssignments}) duty
     ON CONFLICT DO NOTHING`, [departmentIds],
   );
 }
 
-type ConfirmedDuty = { title: string; date: string; time: string | null; room: string | null; roles: string };
+type ConfirmedResponseSlot = { positionIndex: number; contactId: string };
+type ConfirmedDuty = { title: string; date: string; time: string | null; room: string | null; roles: string; response_slots: ConfirmedResponseSlot[] };
 const copy: Record<UserLanguage, { reminder: string; allDay: string; action: string }> = {
   en: { reminder: "Confirmed duty reminder", allDay: "All day", action: "Open event" },
   de: { reminder: "Erinnerung an deinen bestätigten Dienst", allDay: "Ganztägig", action: "Veranstaltung öffnen" },
@@ -92,12 +100,32 @@ export async function loadConfirmedDutyReminder(client: Pick<PoolClient, "query"
   const lock = await client.query("SELECT id FROM service_events WHERE department_id=$1 AND id=$2 FOR SHARE", [departmentId,eventId]);
   if (!lock.rowCount) return null;
   const { rows: [duty] } = await client.query<ConfirmedDuty>(
-    `${confirmedAssignments} AND event.department_id=$1 AND event.id=$2 AND member.user_id=$3 ${groupAssignments}`,
+    `${confirmedAssignments(true)} AND event.department_id=$1 AND event.id=$2 AND member.user_id=$3 ${groupAssignments}`,
     [departmentId,eventId,userId],
   );
   if (!duty) return null;
   const labels = Object.hasOwn(copy, language) ? copy[language] : copy.en;
   return { title: `${labels.reminder} · ${duty.title}`.slice(0, 120),
     body: [duty.title, [duty.date, duty.time ?? labels.allDay, duty.room].filter(Boolean).join(" · "), duty.roles].join("\n").slice(0, 2000),
-    action: labels.action };
+    action: labels.action, responseSlots: duty.response_slots };
+}
+
+export async function recordConfirmedDutyReminderSent(client: Pick<PoolClient, "query">, delivery: {
+  notificationId: string; recipientEmail: string; providerMessageId: string; attempts: number;
+  departmentId: string; eventId: string; responseSlots: ConfirmedResponseSlot[];
+}) {
+  await client.query(`
+    WITH accepted_delivery AS (
+      UPDATE module_notification_email_deliveries SET recipient_email=$2,provider_email_id=$3,status='sent',
+        attempt_count=$4,sent_at=statement_timestamp(),last_error=NULL,updated_at=statement_timestamp()
+      WHERE notification_id=$1 RETURNING sent_at
+    )
+    UPDATE event_position_responses AS response
+      SET last_confirmed_reminder_email_sent_at=GREATEST(response.last_confirmed_reminder_email_sent_at,sent.sent_at)
+    FROM accepted_delivery AS sent,
+      jsonb_to_recordset($7::jsonb) AS covered("positionIndex" integer,"contactId" uuid)
+    WHERE response.event_id=$6 AND response.position_index=covered."positionIndex" AND response.contact_id=covered."contactId"
+      AND response.status='accepted' AND EXISTS (SELECT 1 FROM service_events event WHERE event.id=$6 AND event.department_id=$5)`,
+  [delivery.notificationId, delivery.recipientEmail, delivery.providerMessageId, delivery.attempts,
+    delivery.departmentId, delivery.eventId, JSON.stringify(delivery.responseSlots)]);
 }

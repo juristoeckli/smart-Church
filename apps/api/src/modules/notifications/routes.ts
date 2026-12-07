@@ -10,7 +10,7 @@ import { deliverOpenDutyDigests } from "../../open-duty-digest.js";
 import { deliverPeerDutyDeclines, readPeerDutyDeclineSnapshot, registerPeerDutyDeclineSettings,
   remapPeerDutyDeclineSnapshot, restorePeerDutyDeclineSnapshot, validatePeerDutyDeclineSnapshot } from "./peer-duty-decline-email.js";
 import { confirmedDutyReminderSettingsTableSql, defaultConfirmedDutyReminderHours, loadConfirmedDutyReminder,
-  lockConfirmedDutyReminderSettings, queueConfirmedDutyReminders, readConfirmedDutyReminderLead,
+  lockConfirmedDutyReminderSettings, queueConfirmedDutyReminders, readConfirmedDutyReminderLead, recordConfirmedDutyReminderSent,
   validConfirmedDutyReminderLead, writeConfirmedDutyReminderLead } from "./confirmed-duty-reminders.js";
 import { deliverDutyRequestReminders, maxDutyRequestReminderHours, readDutyRequestReminderDelay, readDutyRequestReminderSnapshot,
   remapDutyRequestReminderSnapshot, restoreDutyRequestReminderSnapshot, validateDutyRequestReminderSnapshot,
@@ -600,7 +600,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             process.env.SMART_CHURCH_WEB_ORIGIN, delivery.recipient_language, { subjectTemplate: delivery.template_subject, bodyTemplate: delivery.template_body }, actions, songText, staffRecipient);
           const recipient = delivery.personal_announcement || delivery.calendar_email_update ? { recipientEmail: delivery.recipient_email.trim() } : { recipientUserId: delivery.recipient_user_id };
           const sent = await context.email.send({ ...recipient, ...emailContent }, delivery.department_id);
-          await client.query("UPDATE module_notification_email_deliveries SET recipient_email=$2,provider_email_id=$3,status='sent',attempt_count=$4,sent_at=now(),last_error=NULL,updated_at=now() WHERE notification_id=$1", [delivery.notification_id, delivery.current_email, sent.messageId, attempts]);
+          if (confirmed?.responseSlots.length && delivery.confirmed_duty_event_id) {
+            await recordConfirmedDutyReminderSent(client, { notificationId: delivery.notification_id, recipientEmail: delivery.current_email,
+              providerMessageId: sent.messageId, attempts, departmentId: delivery.department_id, eventId: delivery.confirmed_duty_event_id,
+              responseSlots: confirmed.responseSlots });
+          } else {
+            await client.query("UPDATE module_notification_email_deliveries SET recipient_email=$2,provider_email_id=$3,status='sent',attempt_count=$4,sent_at=now(),last_error=NULL,updated_at=now() WHERE notification_id=$1", [delivery.notification_id, delivery.current_email, sent.messageId, attempts]);
+          }
         } catch (error) {
           const message = error instanceof Error ? error.message.slice(0, 500) : "Email delivery failed.";
           await client.query(

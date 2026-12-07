@@ -57,6 +57,7 @@ export interface ServicePosition {
   staffingRoleSortOrder?: number;
   qualificationIds?: string[];
   responseStatus?: "pending" | "accepted" | "declined";
+  lastConfirmedReminderEmailSentAt?: string;
   canRespond?: boolean;
   canDecline?: boolean;
 }

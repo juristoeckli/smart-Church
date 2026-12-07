@@ -74,7 +74,7 @@ function normalizeEventResponsibleContacts(row: Record<string, unknown>, activeC
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 85 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 86 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -327,6 +327,21 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     .map(row => ({ ...row, decline_reason: null }));
   if (snapshot.version < 85) tables.event_staffing_request_history = (tables.event_staffing_request_history ?? [])
     .map(row => ({ ...row, confirmation_comment: null }));
+  const responseRows = tables.event_position_responses ?? [];
+  if (snapshot.version >= 86 && !Array.isArray(snapshot.tables.event_position_responses)) return null;
+  for (const row of responseRows) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+    const timestamp = row.last_confirmed_reminder_email_sent_at;
+    if (snapshot.version < 86) {
+      if (timestamp != null) return null;
+    } else if (timestamp !== null) {
+      const value = timestamp instanceof Date ? timestamp : typeof timestamp === "string" ? new Date(timestamp) : null;
+      if (!value || !Number.isFinite(value.getTime()) || (typeof timestamp === "string" && timestamp !== value.toISOString())) return null;
+    }
+  }
+  tables.event_position_responses = responseRows.map(row => ({
+    ...row, last_confirmed_reminder_email_sent_at: row.last_confirmed_reminder_email_sent_at ?? null,
+  }));
   const eventsById = new Map(tables.service_events.map((row) => [row.id, row]));
   function legacyItemId(sourceId: unknown, index: number) {
     const hex = createHash("sha256").update("shared-agenda-item:" + String(sourceId) + ":" + index).digest("hex");
@@ -615,7 +630,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 85, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 86, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -697,7 +712,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "76",
+    schemaVersion: "77",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -938,6 +953,11 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         `SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND allow_self_claim
          UNION ALL SELECT 1 FROM service_staffing_role_candidate_groups WHERE department_id=$1 AND self_claim_allowed LIMIT 1`, [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's volunteer self-claim settings.");
+      if (snapshot.version < 86 && (await client.query(
+        `SELECT 1 FROM event_position_responses response
+         JOIN service_events event ON event.id=response.event_id
+         WHERE event.department_id=$1 AND response.last_confirmed_reminder_email_sent_at IS NOT NULL LIMIT 1`, [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's confirmed duty reminder send times.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))

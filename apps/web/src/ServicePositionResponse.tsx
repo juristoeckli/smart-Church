@@ -84,6 +84,8 @@ export function preservePositionResponses(event: ServiceEvent, previous: Service
       return {
         ...position,
         responseStatus: position.responseStatus ?? (position.contactId ? oldPosition?.responseStatus ?? "pending" : undefined),
+        lastConfirmedReminderEmailSentAt: position.lastConfirmedReminderEmailSentAt ??
+          (oldPosition?.staffingRoleId === position.staffingRoleId ? oldPosition?.lastConfirmedReminderEmailSentAt : undefined),
         canRespond,
         canDecline,
       };
