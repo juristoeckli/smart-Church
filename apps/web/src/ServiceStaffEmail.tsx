@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { translate } from "./i18n";
 
@@ -24,14 +24,19 @@ function assignedStaffIds(events: ServiceEvent[]) {
   return new Set(staffAssignments(events).map(role => role.contactId));
 }
 
+export function canEmailAssignedStaff(events: ServiceEvent[], contacts: Contact[]) {
+  const assigned = assignedStaffIds(events);
+  return contacts.some(person => assigned.has(person.id) && !person.archivedAt);
+}
+
 const categoryKey = (category: string) => "role:" + category.normalize("NFC").toLowerCase();
 
 function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
 }
 
-export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken }: {
-  event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string;
+export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId }: {
+  event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number;
 }) {
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>([event.id]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -43,6 +48,8 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const [body, setBody] = useState("");
   const titleField = useRef<HTMLInputElement>(null);
   const bodyField = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<HTMLDetailsElement>(null);
+  const lastAgendaRequestId = useRef<number | undefined>(undefined);
   const placeholderTarget = useRef<"subject" | "message">("message");
   const [preview, setPreview] = useState<(Preview & { requestKey: string })>();
   const [busy, setBusy] = useState(false);
@@ -72,8 +79,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const effectiveCategory = categories.has(roleCategory) ? roleCategory : "";
   const shown = effectiveCategory ? recipients.filter(person => roleCategoryContacts.has(person.id)) : recipients;
   const shownIds = new Set(shown.map(person => person.id));
-  const assignedAnywhere = assignedStaffIds(availableEvents);
-  const canCompose = contacts.some((person) => assignedAnywhere.has(person.id) && !person.archivedAt);
+  const canCompose = canEmailAssignedStaff(availableEvents, contacts);
   const personIds = recipients.filter((person) => selected.includes(person.id)).map((person) => person.id);
   const hiddenCount = personIds.filter(id => !shownIds.has(id)).length;
   const allShownSelected = [...shownIds].every(id => selected.includes(id));
@@ -91,6 +97,19 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     body: body.trim(),
   });
   const confirmedPreview = preview?.requestKey === requestKey ? preview : undefined;
+
+  useEffect(() => {
+    const details = composer.current;
+    if (agendaRequestId === undefined || agendaRequestId === lastAgendaRequestId.current || busy || !details) return;
+    lastAgendaRequestId.current = agendaRequestId;
+    setIncludeAgendaLinks(true);
+    setBody(current => current.trim() ? current : translate("events.staffMailAgendaMessage"));
+    setPreview(undefined);
+    setError("");
+    setStatus("");
+    details.open = true;
+    details.querySelector("summary")?.focus();
+  }, [agendaRequestId, busy, canCompose]);
 
   function changeEvents(next: string[]) {
     const bounded = [...new Set([event.id, ...next])].slice(0, 10);
@@ -200,7 +219,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   }
 
   if (!canCompose) return null;
-  return <details className="event-details-section event-staff-email">
+  return <details className="event-details-section event-staff-email" ref={composer}>
     <summary>Email assigned staff</summary>
     <form onSubmit={(submitEvent) => { submitEvent.preventDefault(); void submit(false); }}>
       <fieldset disabled={busy}>

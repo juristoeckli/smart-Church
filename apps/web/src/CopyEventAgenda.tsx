@@ -5,7 +5,7 @@ import { formatUserDate } from "./date-format";
 
 const recentAgendaLimit = 20;
 
-export function eventAgendaSources(events: readonly ServiceEvent[], targetId: string, date: string, today: string) {
+export function eventAgendaSources(events: readonly ServiceEvent[], targetId: string | undefined, date: string, today: string) {
   const sources = events.filter(event => event.id !== targetId && !event.cancelledAt
     && event.timePlan?.some(item => !item.songRestricted && item.title.trim()));
   const sameDay = sources.filter(event => event.eventDate === date);
@@ -22,7 +22,7 @@ export function copiedEventAgenda(items: readonly ServicePlanItem[]): ServicePla
 }
 
 export function CopyEventAgenda({ events, targetId, date, today, formatTime, onCopy }: {
-  events: readonly ServiceEvent[]; targetId: string; date: string; today: string; formatTime: (event: ServiceEvent) => string;
+  events: readonly ServiceEvent[]; targetId?: string; date: string; today: string; formatTime: (event: ServiceEvent) => string;
   onCopy: (plan: ServicePlanItem[]) => void;
 }) {
   const [sourceId, setSourceId] = useState("");
