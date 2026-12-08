@@ -11,6 +11,7 @@ export type ServiceEventTemplateDefaults = ServiceEventFactSelection & {
   kind?: "service" | "meeting" | "community" | "other";
   location?: string;
   description?: string;
+  descriptionMarkdown?: string | null;
   startTime?: string;
   endTime?: string;
   localResponsibleContactIds?: string[];

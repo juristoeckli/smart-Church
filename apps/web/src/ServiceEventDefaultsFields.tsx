@@ -1,10 +1,12 @@
-import type { Contact, ServiceEventTemplateDefaults } from "@smart-church/contracts";
+import { eventDescriptionPlainText, type Contact, type ServiceEventTemplateDefaults } from "@smart-church/contracts";
+import { EventDescriptionEditor } from "./EventDescription";
+import { EventDescriptionReferencePicker, useEventDescriptionReferences } from "./EventDescriptionReferences";
 import { EventFactSelectionFields, useEventFactDefinitions } from "./EventFactSelectionFields";
 import { ServiceResponsiblePeopleFields, ServiceStaffingDelegationField } from "./ServiceResponsiblePeopleFields";
 import { translate } from "./i18n";
 
 const eventKinds = ["service", "meeting", "community", "other"] as const;
-const fields = ["title", "kind", "location", "description", "startTime", "endTime"] as const;
+const fields = ["title", "kind", "location", "startTime", "endTime"] as const;
 
 export function applyServiceEventDefaults(form: HTMLFormElement, defaults: ServiceEventTemplateDefaults, allDay: boolean) {
   for (const field of fields) {
@@ -27,6 +29,12 @@ export function ServiceEventDefaultsFields({ departmentId, contacts, value, onCh
   const responsibleIds = defaults.localResponsibleContactIds ?? [];
   const visibleResponsibleIds = responsibleIds.filter(id => contacts.some(contact => !contact.archivedAt && contact.id === id));
   const definitions = useEventFactDefinitions(departmentId, true);
+  const referenceLabels = useEventDescriptionReferences(departmentId, defaults.descriptionMarkdown);
+  const formatted = defaults.descriptionMarkdown != null;
+  function updateDescription(source: string, useFormatting: boolean) {
+    onChange({ ...defaults, description: useFormatting ? eventDescriptionPlainText(source) : source,
+      descriptionMarkdown: useFormatting ? source : undefined });
+  }
   function update<K extends keyof ServiceEventTemplateDefaults>(field: K, next: ServiceEventTemplateDefaults[K]) {
     onChange({ ...defaults, [field]: next || undefined });
   }
@@ -50,8 +58,11 @@ export function ServiceEventDefaultsFields({ departmentId, contacts, value, onCh
       <label>{translate("events.endsAt")}<input type="time" value={defaults.endTime ?? ""}
         onChange={event => update("endTime", event.currentTarget.value)} /></label>
     </div>
-    <label>{translate("events.descriptionField")}<textarea rows={2} maxLength={2000} value={defaults.description ?? ""}
-      onChange={event => update("description", event.currentTarget.value)} /></label>
+    <EventDescriptionEditor label={translate("events.descriptionField")}
+      value={defaults.descriptionMarkdown ?? defaults.description ?? ""} formatted={formatted} referenceLabels={referenceLabels}
+      onChange={source => updateDescription(source, formatted)}
+      onFormattedChange={(useFormatting, source) => updateDescription(source, useFormatting)}
+      renderReferencePicker={onInsert => <EventDescriptionReferencePicker departmentId={departmentId} onInsert={onInsert} />} />
     <ServiceResponsiblePeopleFields contacts={contacts} ids={visibleResponsibleIds}
       help={translate("events.templateResponsiblePeopleHint")}
       onChange={localResponsibleContactIds => onChange({ ...defaults, localResponsibleContactIds })} />

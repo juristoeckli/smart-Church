@@ -1,6 +1,8 @@
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
 import { EventRegistrationQr } from "./EventRegistrationQr";
+import { EventDescription, EventDescriptionEditor } from "./EventDescription";
+import { EventDescriptionReferencePicker, useEventDescriptionReferences } from "./EventDescriptionReferences";
 import { formatHeadingDuration, ServicePlanHeadingEditor } from "./ServicePlanHeadingEditor";
 import { EventOrganizerRegistration } from "./EventOrganizerRegistration";
 import { EventParticipantUpdates } from "./EventParticipantUpdates";
@@ -16,7 +18,7 @@ import { useStaffingAvailability } from "./staffing-availability";
 import { EventStaffingCategoryLineup } from "./EventStaffingCategoryLineup";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, Link2, LockKeyhole, Mail, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
-import { scheduleServicePlan, servicePlanHeadingDurations, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
+import { eventDescriptionPlainText, scheduleServicePlan, servicePlanHeadingDurations, type EventDescriptionReference, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate, translateFor, type TranslationKey } from "./i18n";
 import { ServicePositionResponse, UndoDutyResponseButton, preservePositionResponses } from "./ServicePositionResponse";
@@ -301,11 +303,14 @@ function sumAttendance(events: ServiceEvent[]) {
   }), { adults: 0, children: 0 });
 }
 
-function eventPayload(form: HTMLFormElement): CreateServiceEvent {
+type EventDescriptionDraft = { value: string; formatted: boolean };
+
+function eventPayload(form: HTMLFormElement, draft: EventDescriptionDraft): CreateServiceEvent {
   const values = new FormData(form);
   const isAllDay = values.get("isAllDay") === "on";
   const endTime = String(values.get("endTime")).trim();
-  const description = String(values.get("description")).trim();
+  const source = draft.value.trim();
+  const description = draft.formatted ? eventDescriptionPlainText(source) : source;
   const recurrenceInterval = String(values.get("recurrence") ?? "");
   return {
     title: String(values.get("title")).trim(),
@@ -316,6 +321,7 @@ function eventPayload(form: HTMLFormElement): CreateServiceEvent {
     ...(!isAllDay && endTime ? { endTime } : {}),
     location: String(values.get("location")).trim(),
     ...(description ? { description } : {}),
+    descriptionMarkdown: draft.formatted && source ? source : null,
     registrationEnabled: values.get("registrationEnabled") === "on",
     ...(values.get("registrationCapacity") ? { registrationCapacity: Number(values.get("registrationCapacity")) } : {}),
     delegateStaffing: values.get("delegateStaffing") === "on",
@@ -813,7 +819,7 @@ function MyDutyRequests({ event, onRespond }: { event: ServiceEvent; onRespond: 
   </section>;
 }
 
-export function ServicesEvents({ departmentId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canViewChurchToolsArrangementFiles = false, canLookupSongSelect = false, canEmailStaff, canInviteEventChat, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onOpenSignupGroup, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canViewChurchToolsArrangementFiles?: boolean; canLookupSongSelect?: boolean; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenAbsenceConflicts?: () => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onOpenSignupGroup?: (groupId: string) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; openAttachments?: boolean; openDuties?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
+export function ServicesEvents({ departmentId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canViewChurchToolsArrangementFiles = false, canLookupSongSelect = false, canEmailStaff, canInviteEventChat, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onOpenSignupGroup, onOpenDescriptionReference, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canViewChurchToolsArrangementFiles?: boolean; canLookupSongSelect?: boolean; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenAbsenceConflicts?: () => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onOpenSignupGroup?: (groupId: string) => void; onOpenDescriptionReference?: (reference: EventDescriptionReference) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; openAttachments?: boolean; openDuties?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
   const [events, setEvents] = useState<ServiceEvent[]>([]);
   const [positionSwaps, setPositionSwaps] = useState<EventPositionSwap[]>([]);
   const [claimingPositions, setClaimingPositions] = useState<ReadonlySet<string>>(() => new Set());
@@ -894,6 +900,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [attachmentNavigation, setAttachmentNavigation] = useState<{ eventId: string; requestId: number } | null>(null);
   const [query, setQuery] = useState("");
   const [draftEventDate, setDraftEventDate] = useState("");
+  const [descriptionDraft, setDescriptionDraft] = useState<EventDescriptionDraft>({ value: "", formatted: false });
   const [editingEvent, setEditingEvent] = useState<ServiceEvent | null>(null);
   const [attendanceEvent, setAttendanceEvent] = useState<ServiceEvent | null>(null);
   const [attendanceAdults, setAttendanceAdults] = useState("0");
@@ -911,6 +918,20 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
   const [followUpFilter, setFollowUpFilter] = useState<"open" | "all">("open");
   const [followUpSavingId, setFollowUpSavingId] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const draftReferenceLabels = useEventDescriptionReferences(departmentId, isModalOpen && descriptionDraft.formatted ? descriptionDraft.value : undefined);
+  const detailReferenceLabels = useEventDescriptionReferences(departmentId, detailsEvent?.descriptionMarkdown);
+  const savedDescription = editingEvent?.descriptionMarkdown ?? editingEvent?.description ?? "";
+  const descriptionChanged = descriptionDraft.value.trim() !== savedDescription.trim() ||
+    (Boolean(descriptionDraft.value.trim()) && descriptionDraft.formatted !== (editingEvent?.descriptionMarkdown != null));
+  useEffect(() => {
+    if (!isModalOpen || !descriptionChanged) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [descriptionChanged, isModalOpen]);
   const [isWorshipLibraryOpen, setIsWorshipLibraryOpen] = useState(false);
   const [dutyPreferencesOpen, setDutyPreferencesOpen] = useState(false);
   const [worshipAgendaEventId, setWorshipAgendaEventId] = useState<string>();
@@ -1174,9 +1195,15 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
 
   const factDefinitions = useEventFactDefinitions(departmentId, isModalOpen);
 
+  function closeEventEditor() {
+    if (isSaving || (descriptionChanged && !window.confirm(translate("events.discardDescriptionChanges")))) return;
+    setIsModalOpen(false);
+  }
+
   function openCreateModal() {
     setFactSelection({});
     setDraftEventDate(departmentDateString(departmentTimeZone));
+    setDescriptionDraft({ value: "", formatted: false });
     setEditingEvent(null);
     setSelectedPlanTemplateId("");
     setIsAllDay(false);
@@ -1189,6 +1216,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     setFactSelection({ factDefinitionIds: event.factDefinitionIds, builtInFactKeys: event.builtInFactKeys });
     setEditingEvent(event);
     setDraftEventDate(event.eventDate);
+    setDescriptionDraft({ value: event.descriptionMarkdown ?? event.description ?? "", formatted: event.descriptionMarkdown != null });
     setSelectedPlanTemplateId("");
     setIsAllDay(Boolean(event.isAllDay));
     setRecurrenceInterval(""); setSeriesEditScope("single");
@@ -1206,6 +1234,10 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     if (!template) return;
     if (!editingEvent) {
       if (form && template.eventDefaults) applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
+      if (template.eventDefaults?.descriptionMarkdown || template.eventDefaults?.description) {
+        setDescriptionDraft({ value: template.eventDefaults.descriptionMarkdown ?? template.eventDefaults.description ?? "",
+          formatted: template.eventDefaults.descriptionMarkdown != null });
+      }
       setFactSelection({ factDefinitionIds: template.eventDefaults?.factDefinitionIds, builtInFactKeys: template.eventDefaults?.builtInFactKeys });
       const templatePeople = new Set(template.eventDefaults?.localResponsibleContactIds ?? []);
       const activePeople = new Set(contacts.filter(contact => !contact.archivedAt).map(contact => contact.id));
@@ -1298,7 +1330,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
     const responsibleIdsChanged = localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
       || localResponsibleContactIds.some((id) => !initialLocalResponsibleContactIds.includes(id));
     const safeResponsibleIds = [...new Set(localResponsibleContactIds)].slice(0, 20);
-    const { delegateStaffing = false, ...formPayload } = eventPayload(form);
+    const { delegateStaffing = false, ...formPayload } = eventPayload(form, descriptionDraft);
     const includeDelegation = !editingEvent || Boolean(editingEvent.delegateStaffing) !== delegateStaffing;
     const activeFacts = factDefinitions?.definitions?.filter(definition => !definition.archivedAt);
     const selectedFacts = !editingEvent && activeFacts && factSelection.factDefinitionIds
@@ -2055,7 +2087,13 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           setDetailsEvent((current) => current?.id === updated.id ? preservePositionResponses(updated, current, staffingRoleCatalog.roles) : current);
           onNotice("Staffing updated.");
           void loadEvents();
-        }} />{canManage && !detailsEvent.cancelledAt && <EventVolunteerAvailabilityWarning key={`${departmentId}:${detailsEvent.id}`} departmentId={departmentId} eventId={detailsEvent.id} t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />}{canManage && <ServiceEventFactsPanel key={"facts:" + departmentId + ":" + detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} eventDate={detailsEvent.eventDate} />}{detailsEvent.cancelledAt && <p className="event-details-summary"><strong>Cancelled</strong> · {detailsEvent.cancellationReason || "No reason provided"} · {new Date(detailsEvent.cancelledAt).toLocaleString()}{detailsEvent.cancelledBy ? ` · by ${detailsEvent.cancelledBy}` : ""}</p>}{detailsEvent.description && <p className="event-details-description">{detailsEvent.description}</p>}{(detailsEvent.registrationEnabled || (canManage && (detailsEvent.registrationCount ?? 0) > 0)) && <p className="event-details-summary">{translate("events.registration").replace("{count}", String(detailsEvent.registrationCount ?? 0))}{detailsEvent.registrationCapacity ? ` / ${detailsEvent.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(detailsEvent)}</p>}{canManage && !detailsEvent.importedFrom && <EventRegistrationFormSettings key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} readOnly={Boolean(detailsEvent.cancelledAt)} />}{detailsEvent.attendanceRecordedAt && <p className="event-details-summary">{translate("events.attendance").replace("{adults}", String(detailsEvent.attendanceAdults ?? 0)).replace("{children}", String(detailsEvent.attendanceChildren ?? 0))}</p>}
+        }} />{canManage && !detailsEvent.cancelledAt && <EventVolunteerAvailabilityWarning key={`${departmentId}:${detailsEvent.id}`} departmentId={departmentId} eventId={detailsEvent.id} t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />}{canManage && <ServiceEventFactsPanel key={"facts:" + departmentId + ":" + detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} eventDate={detailsEvent.eventDate} />}{detailsEvent.cancelledAt && <p className="event-details-summary"><strong>Cancelled</strong> · {detailsEvent.cancellationReason || "No reason provided"} · {new Date(detailsEvent.cancelledAt).toLocaleString()}{detailsEvent.cancelledBy ? ` · by ${detailsEvent.cancelledBy}` : ""}</p>}{(detailsEvent.description || detailsEvent.descriptionMarkdown) && <EventDescription className="event-details-description"
+        source={detailsEvent.descriptionMarkdown} fallback={detailsEvent.description} referenceLabels={detailReferenceLabels}
+        onOpenReference={onOpenDescriptionReference ? reference => {
+          setDetailsEvent(null);
+          setAttachmentNavigation(null);
+          onOpenDescriptionReference(reference);
+        } : undefined} />}{(detailsEvent.registrationEnabled || (canManage && (detailsEvent.registrationCount ?? 0) > 0)) && <p className="event-details-summary">{translate("events.registration").replace("{count}", String(detailsEvent.registrationCount ?? 0))}{detailsEvent.registrationCapacity ? ` / ${detailsEvent.registrationCapacity}` : ` ${translate("events.registered")}`}{eventRegistrationCapacityLabel(detailsEvent)}</p>}{canManage && !detailsEvent.importedFrom && <EventRegistrationFormSettings key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} readOnly={Boolean(detailsEvent.cancelledAt)} />}{detailsEvent.attendanceRecordedAt && <p className="event-details-summary">{translate("events.attendance").replace("{adults}", String(detailsEvent.attendanceAdults ?? 0)).replace("{children}", String(detailsEvent.attendanceChildren ?? 0))}</p>}
       {eventsDepartmentId === departmentId && <SharedEventAgenda key={departmentId + ":" + detailsEvent.id} target={detailsEvent}
         events={events} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} formatTime={eventTimeLabel}
         onChanged={() => { setDetailsEvent(null); setAttachmentNavigation(null); setScheduleRevision((current) => current + 1); }}
@@ -2180,7 +2218,7 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           </form>
         </section>
       </div>}
-      {isModalOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setIsModalOpen(false)}><section className="modal event-modal" role="dialog" aria-modal="true" aria-labelledby="event-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.scheduleFormEyebrow")}</span><h2 id="event-modal-title">{translate(editingEvent ? "events.editGathering" : "events.addGathering")}</h2><p>{translate("events.gatheringFormHelp")}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setIsModalOpen(false)}><X size={19} /></button></div><form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{availablePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value, event.currentTarget.form)}><option value="">{translate("events.chooseTemplate")}</option>{availablePlanTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : translate("events.selectPlanTemplate")}</small></label>}
+      {isModalOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeEventEditor()}><section className="modal event-modal" role="dialog" aria-modal="true" aria-labelledby="event-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.scheduleFormEyebrow")}</span><h2 id="event-modal-title">{translate(editingEvent ? "events.editGathering" : "events.addGathering")}</h2><p>{translate("events.gatheringFormHelp")}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={closeEventEditor}><X size={19} /></button></div><form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{availablePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value, event.currentTarget.form)}><option value="">{translate("events.chooseTemplate")}</option>{availablePlanTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : translate("events.selectPlanTemplate")}</small></label>}
         <label>{translate("events.titleField")}<input name="title" autoFocus required maxLength={160} defaultValue={editingEvent?.title ?? ""} placeholder={translate("events.titlePlaceholder")} /></label>
         <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} defaultValue={editingEvent?.location ?? departmentLocation} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
         <ServiceResponsiblePeopleFields contacts={contacts} ids={localResponsibleContactIds} onChange={setLocalResponsibleContactIds}
@@ -2198,7 +2236,12 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
         <div className="form-row event-time-row"><label>{translate("events.dateField")}<input type="date" name="eventDate" required value={draftEventDate}
           onChange={(event) => setDraftEventDate(event.target.value)} /></label>{!isAllDay && <><label>{translate("events.startsAt")}<input type="time" name="startTime" required defaultValue={editingEvent?.startTime ?? "10:00"} /></label><label>{translate("events.endsAt")} <span className="optional-label">{translate("events.optional")}</span><input type="time" name="endTime" defaultValue={editingEvent?.endTime ?? ""} /></label></>}</div>
         <label className="event-all-day-toggle"><input type="checkbox" name="isAllDay" checked={isAllDay} onChange={(event) => setIsAllDay(event.target.checked)} />{translate("events.allDay")}</label>
-        <label>{translate("events.descriptionField")} <span className="optional-label">{translate("events.optional")}</span><textarea name="description" maxLength={2000} rows={3} defaultValue={editingEvent?.description ?? ""} placeholder={translate("events.descriptionPlaceholder")} /></label>
+        <EventDescriptionEditor name="description" label={translate("events.descriptionField")}
+          placeholder={translate("events.descriptionPlaceholder")} value={descriptionDraft.value} formatted={descriptionDraft.formatted}
+          referenceLabels={draftReferenceLabels}
+          onChange={value => setDescriptionDraft(current => ({ ...current, value }))}
+          onFormattedChange={(formatted, value) => setDescriptionDraft({ formatted, value })}
+          renderReferencePicker={onInsert => <EventDescriptionReferencePicker departmentId={departmentId} onInsert={onInsert} />} />
         <section className="service-planning-section event-registration-settings"><div className="service-planning-heading"><div><h3>{translate("events.publicRegistrationTitle")}</h3><p>{translate("events.publicRegistrationHelp")}</p></div></div><label className="event-registration-toggle"><input type="checkbox" name="registrationEnabled" defaultChecked={editingEvent?.registrationEnabled ?? false} /><span>{translate("events.organizerRegistrationPublicLink")}</span></label><label>{translate("events.capacity")} <span className="optional-label">{translate("events.capacityOptional")}</span><input type="number" name="registrationCapacity" min="1" max="100000" step="1" defaultValue={editingEvent?.registrationCapacity ?? ""} placeholder={translate("events.noLimit")} /></label>{editingEvent?.registrationToken && <p className="event-registration-existing-link">{translate("events.currentRegistrationLink")}: <code>{window.location.origin}/register/{editingEvent.registrationToken}</code></p>}</section>
         {!editingEvent && <section className="event-recurrence-controls"><label>{translate("events.repeat")}<select name="recurrence" value={recurrenceInterval} onChange={(event) => setRecurrenceInterval(event.target.value as typeof recurrenceInterval)}><option value="">{translate("events.doesNotRepeat")}</option><option value="weekly">{translate("events.everyWeek")}</option><option value="biweekly">{translate("events.everyTwoWeeks")}</option><option value="monthly">{translate("events.everyMonth")}</option></select></label>{recurrenceInterval && <label>{translate("events.repeatUntil")}<input type="date" name="recurrenceEndDate" required min={departmentDateString(departmentTimeZone)} defaultValue={new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10)} /></label>}<p>{translate("events.recurrenceHelp")}</p></section>}
         {editingEvent?.seriesId && <label className="event-series-update">
@@ -2255,14 +2298,14 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
             <ServicePlanResponsibilityEditor item={item} contacts={contacts} roles={positions} onChange={(patch) => setTimePlan((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, ...patch } : entry))} /></div>)}</div> : <p className="service-planning-empty">{translate("events.buildTimePlan")}</p>}</section></fieldset>}
         {!editingEvent && <SaveEventDraftTemplate departmentId={departmentId} csrfToken={csrfToken} onSaved={() => void refreshWorshipLibrary()}
           buildDraft={(form, name, calendarId) => {
-            const draft = eventPayload(form);
+            const draft = eventPayload(form, descriptionDraft);
             if (!draft.title) throw new Error(translate("events.templateDraftNeedsTitle"));
             if (draft.endTime && draft.endTime <= draft.startTime) throw new Error(translate("events.templateDraftTime"));
             return templateFromEventDraft({ ...draft, ...factSelection, localResponsibleContactIds,
               positions: positions.filter(position => position.name.trim()), timePlan: timePlan.filter(item => item.title.trim()),
             }, name, calendarId);
           }} />}
-        <div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setIsModalOpen(false)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={isSaving}><Check size={16} /> {isSaving ? translate("events.saving") : translate(editingEvent ? "events.saveChanges" : "events.addToSchedule")}</button></div>
+        <div className="form-actions"><button className="button button-secondary" type="button" onClick={closeEventEditor}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={isSaving}><Check size={16} /> {isSaving ? translate("events.saving") : translate(editingEvent ? "events.saveChanges" : "events.addToSchedule")}</button></div>
       </form></section></div>}
       {attendanceEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setAttendanceEvent(null)}><section className="modal attendance-modal" role="dialog" aria-modal="true" aria-labelledby="attendance-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.serviceRecord")}</span><h2 id="attendance-modal-title">{translate("events.recordAttendanceTitle")}</h2><p>{attendanceEvent.title} · {formatEventDate(attendanceEvent.eventDate)}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setAttendanceEvent(null)}><X size={19} /></button></div><form onSubmit={(event) => void saveAttendance(event)}><div className="form-row"><label>{translate("events.adults")}<input type="number" min="0" max="100000" step="1" required value={attendanceAdults} onChange={(event) => setAttendanceAdults(event.target.value)} /></label><label>{translate("events.children")}<input type="number" min="0" max="100000" step="1" required value={attendanceChildren} onChange={(event) => setAttendanceChildren(event.target.value)} /></label></div><p className="service-planning-empty">{translate("events.attendancePrompt")}</p><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setAttendanceEvent(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={attendanceSaving}><Check size={16} />{attendanceSaving ? translate("events.savingAttendance") : translate("events.saveAttendance")}</button></div></form></section></div>}
       {checkInEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setCheckInEvent(null)}><section className="modal check-in-modal" role="dialog" aria-modal="true" aria-labelledby="check-in-modal-title"><div className="modal-heading"><div><span className="eyebrow">{translate("events.checkInEyebrow")}</span><h2 id="check-in-modal-title">{translate("events.checkInTitle")}</h2><p>{checkInEvent.title} · {formatEventDate(checkInEvent.eventDate)}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setCheckInEvent(null)}><X size={19} /></button></div><div className="check-in-summary"><strong>{translate("events.checkedInCount").replace("{count}", String(checkIns.length))}</strong><span>{translate("events.firstTimeCount").replace("{count}", String(checkIns.filter((entry) => entry.firstTimeVisitor).length))}</span><span>{translate("events.followUpsNeededCount").replace("{count}", String(checkIns.filter((entry) => entry.followUpStatus === "needed").length))}</span></div><section className="event-registration-roster"><div className="service-planning-heading"><div><h3>{translate("events.eventRegistrations")}</h3><p>{translate("events.registrationCheckInHelp")}</p></div>{registrations.length > 0 && <button className="button button-secondary" type="button" onClick={downloadRegistrationsReport}><Download size={15} />{translate("events.exportRegistrations")}</button>}</div>

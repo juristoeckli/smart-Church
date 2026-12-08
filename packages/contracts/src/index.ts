@@ -2,6 +2,7 @@ export function isPastorServiceRole(name: string) { return /^(?:pastor(?:in|e|a)
 
 export { isWikiAttachmentDownloadPath, wikiAttachmentDownloadPath, wikiAttachmentSignInLocation } from "./wiki-download.js";
 export { readProPresenter7Presentation } from "./pro-presenter7-presentation.js";
+export * from "./event-description.js";
 export { applyServiceRoleSlotCounts, serviceRoleSlotLimit, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "./service-role-slot-counts.js";
 import type { ServiceEventFactSelection } from "./service-event-template-defaults.js";
 export { serviceEventBuiltInFactKeys, type ServiceEventBuiltInFact, type ServiceEventFactSelection, type ServiceEventTemplateDefaults } from "./service-event-template-defaults.js";
@@ -336,6 +337,7 @@ export interface ServiceEvent extends ServiceEventFactSelection {
   endTime?: string;
   location: string;
   description?: string;
+  descriptionMarkdown?: string | null;
   room?: string;
   assetIds?: string[];
   positions?: ServicePosition[];

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { templateFromServiceAgenda } from "../src/service-plan-template.ts";
+import { templateFromEventDraft, templateFromServiceAgenda } from "../src/service-plan-template.ts";
 
 const source = {
   id: "event",
@@ -31,4 +31,12 @@ assert.deepEqual(JSON.parse(JSON.stringify(headingTemplate.items)), [
   { title: "Closing", isSectionHeading: true },
 ]);
 
-console.log("Run-sheet template drafts preserve headings and reusable fields and exclude event-only staffing data.");
+const formattedDescription = "**Welcome** [[song:11111111-2222-4333-8444-555555555555]]";
+const eventDraft = templateFromEventDraft({
+  title: "Worship service", kind: "service", location: "Main Hall", startTime: "09:30",
+  description: "Welcome", descriptionMarkdown: formattedDescription,
+}, "Reusable worship service", null);
+assert.equal(eventDraft.eventDefaults.description, "Welcome");
+assert.equal(eventDraft.eventDefaults.descriptionMarkdown, formattedDescription);
+
+console.log("Run-sheet template drafts preserve headings, formatted descriptions, and reusable fields.");

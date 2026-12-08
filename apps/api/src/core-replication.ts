@@ -6,6 +6,7 @@ import { validWorshipSongSourceSnapshot } from "./worship-song-source-snapshot.j
 import { validEventFactSortOrder } from "./service-event-facts.js";
 import { normalizeBuiltInFactKeys, normalizeFactDefinitionIds } from "./service-event-fact-selection.js";
 import { normalizeEventTemplateDefaults } from "./service-event-template-defaults.js";
+import { normalizeEventDescription } from "./service-event-description.js";
 import { validDutyRequestHistorySnapshot } from "./event-staffing-request-history.js";
 import { validDutyPreferenceSnapshot } from "./service-duty-preferences.js";
 import { activeDutyCalendarSubscriptionsSnapshotQuery } from "./personal-duty-calendar.js";
@@ -135,7 +136,7 @@ function validParticipantUpdateSnapshot(tables: CoreSnapshot["tables"], departme
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 92 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 93 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -317,6 +318,10 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     if (snapshot.version < 76) return defaults?.factDefinitionIds !== undefined || defaults?.builtInFactKeys !== undefined;
     return defaults?.factDefinitionIds !== undefined && !factIdsInScope(defaults.factDefinitionIds);
   })) return null;
+  if (snapshot.version < 93 && templates.some(row => {
+    const defaults = row.event_defaults;
+    return defaults && typeof defaults === "object" && Object.hasOwn(defaults, "descriptionMarkdown");
+  })) return null;
   tables.service_plan_templates = templates.map(row => ({ ...row, calendar_id: row.calendar_id ?? null,
     sermon_series: row.sermon_series ?? "", event_defaults: row.event_defaults ?? null }));
   for (const row of [...snapshot.tables.service_events, ...tables.service_plan_templates ?? []]) {
@@ -400,6 +405,14 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     return mode !== "manual" && (row.department_id !== snapshot.sourceDepartmentId
       || (mode !== "automatic" && mode !== "disabled"));
   })) return null;
+  if (snapshot.tables.service_events.some(row => {
+    const markdown = row.description_markdown;
+    if (snapshot.version < 93) return markdown != null;
+    if (markdown === null) return false;
+    if (typeof markdown !== "string" || row.source_system != null || row.department_id !== snapshot.sourceDepartmentId) return true;
+    const description = normalizeEventDescription({ descriptionMarkdown: markdown });
+    return description?.descriptionMarkdown !== markdown || (description.description ?? null) !== row.description;
+  })) return null;
   const reviewedSongIdsInScope = new Set((tables.worship_songs ?? []).flatMap(row =>
     row?.department_id === snapshot.sourceDepartmentId && typeof row.id === "string" ? [row.id] : []));
   if (snapshot.tables.service_events.some(row => snapshot.version < 88
@@ -408,7 +421,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
       || !validSongUsageReview(row.song_usage_review, reviewedSongIdsInScope)))) return null;
   const activeContactIds = activeSnapshotContacts(tables.contacts, snapshot.sourceDepartmentId);
   const noActiveContacts: ReadonlySet<string> = new Set();
-  tables.service_events = (tables.service_events ?? []).map((row) => ({ ...row, ...normalizeEventResponsibleContacts(row, row.department_id === snapshot.sourceDepartmentId ? activeContactIds : noActiveContacts, snapshot.version), agenda_locked: snapshot.version >= 43 ? row.agenda_locked : false, delegate_staffing: snapshot.version >= 46 ? row.delegate_staffing : false, responsible_contact_id: row.responsible_contact_id ?? null, recorded_facts: row.recorded_facts ?? null, registration_form_revision: row.registration_form_revision ?? null, registration_questions: row.registration_questions ?? [], live_run_sheet: row.live_run_sheet ?? null, shared_agenda_source_id: row.shared_agenda_source_id ?? null, shared_agenda_hidden_item_ids: row.shared_agenda_hidden_item_ids ?? [], agenda_group_columns: row.agenda_group_columns ?? null, agenda_title: row.agenda_title ?? null, fact_definition_ids: row.fact_definition_ids ?? null, built_in_fact_keys: row.built_in_fact_keys ?? null, song_usage_review: row.song_usage_review ?? null, registration_opens_at: row.registration_opens_at ?? null, registration_closes_at: row.registration_closes_at ?? null, registration_waitlist_mode: row.registration_waitlist_mode ?? "manual" }));
+  tables.service_events = (tables.service_events ?? []).map((row) => ({ ...row, ...normalizeEventResponsibleContacts(row, row.department_id === snapshot.sourceDepartmentId ? activeContactIds : noActiveContacts, snapshot.version), agenda_locked: snapshot.version >= 43 ? row.agenda_locked : false, delegate_staffing: snapshot.version >= 46 ? row.delegate_staffing : false, responsible_contact_id: row.responsible_contact_id ?? null, recorded_facts: row.recorded_facts ?? null, registration_form_revision: row.registration_form_revision ?? null, registration_questions: row.registration_questions ?? [], live_run_sheet: row.live_run_sheet ?? null, shared_agenda_source_id: row.shared_agenda_source_id ?? null, shared_agenda_hidden_item_ids: row.shared_agenda_hidden_item_ids ?? [], agenda_group_columns: row.agenda_group_columns ?? null, agenda_title: row.agenda_title ?? null, fact_definition_ids: row.fact_definition_ids ?? null, built_in_fact_keys: row.built_in_fact_keys ?? null, song_usage_review: row.song_usage_review ?? null, registration_opens_at: row.registration_opens_at ?? null, registration_closes_at: row.registration_closes_at ?? null, registration_waitlist_mode: row.registration_waitlist_mode ?? "manual", description_markdown: row.description_markdown ?? null }));
   if (snapshot.version >= 65) {
     if (!validDutyRequestHistorySnapshot(snapshot.tables.event_staffing_request_history, snapshot.sourceDepartmentId,
       tables.service_events, tables.contacts ?? [], snapshot.version >= 79, snapshot.version >= 85)) return null;
@@ -718,7 +731,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 92, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 93, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -800,7 +813,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "83",
+    schemaVersion: "84",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -1072,6 +1085,11 @@ export function registerCoreReplicationAdapter(pool: Pool) {
          ) plans WHERE jsonb_path_exists(items, '$[*] ? (exists(@.isSectionHeading) || exists(@.sectionDurationSeconds))') LIMIT 1`,
         [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's agenda section headings.");
+      if (snapshot.version < 93 && (await client.query(
+        `SELECT 1 FROM service_events WHERE department_id=$1 AND description_markdown IS NOT NULL
+         UNION ALL SELECT 1 FROM service_plan_templates WHERE department_id=$1 AND event_defaults ? 'descriptionMarkdown' LIMIT 1`,
+        [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's formatted event descriptions.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))

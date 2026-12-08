@@ -1,5 +1,6 @@
 import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
+import { normalizeEventDescription } from "./service-event-description.js";
 import { prepareSignupQuestions, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
 import { isResourceBookingManager } from "./resource-booking-policy.js";
 import { servicePlanContactsBelongToLocation, servicePlanPositionsMatch } from "./service-plan-responsibility.js";
@@ -642,6 +643,7 @@ type ServiceEventRow = {
   end_time: string | null;
   location: string;
   description: string | null;
+  description_markdown?: string | null;
   room: string;
   asset_ids: string[];
   positions: ServiceEvent["positions"];
@@ -716,6 +718,7 @@ const serviceEventProperties = {
   endTime: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" },
   location: { type: "string", minLength: 1, maxLength: 160 },
   description: { type: "string", maxLength: 2000 },
+  descriptionMarkdown: {},
   room: { type: "string", maxLength: 160 },
   assetIds: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", format: "uuid" } },
   positions: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, category: { type: "string", maxLength: 80 }, contactId: { type: "string", format: "uuid" }, guestAssigneeName: {}, swapAllowed: { type: "boolean" }, staffingRoleId: { type: "string", format: "uuid" }, qualificationIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } } } } },
@@ -801,6 +804,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     ...(row.end_time ? { endTime: row.end_time.slice(0, 5) } : {}),
     location: row.location,
     ...(row.description ? { description: row.description } : {}),
+    ...(!row.source_system && row.description_markdown ? { descriptionMarkdown: row.description_markdown } : {}),
     room: row.room ?? "",
     ...(!row.source_system ? { canManageAttachments: true } : {}),
     assetIds: row.asset_ids ?? [],
@@ -834,6 +838,18 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     ...(row.recurrence_id ? { seriesId: row.recurrence_id } : {}),
     ...(row.source_system === "churchtools" ? { importedFrom: "churchtools" as const } : row.source_system === "elvanto" ? { importedFrom: "elvanto" as const } : {}),
   };
+}
+
+function normalizeServiceEventInput(event: CreateServiceEvent): CreateServiceEvent | null {
+  const description = normalizeEventDescription(event);
+  return description ? {
+    ...event,
+    title: event.title.trim(),
+    location: event.location.trim(),
+    endTime: event.endTime?.trim() || undefined,
+    description: description.description,
+    descriptionMarkdown: description.descriptionMarkdown,
+  } : null;
 }
 
 function validateServiceEvent(event: CreateServiceEvent) {
@@ -3359,7 +3375,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const result = await pool.query<ServiceEventRow>(
     `SELECT id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
             CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
-            location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, ${serviceEventAgendaTitleSql},
+            location, description, description_markdown, room, asset_ids, positions, time_plan, shared_agenda_source_id, ${serviceEventAgendaTitleSql},
             ($2::boolean AND ${activeChurchToolsAttachmentLinkSql}) AS churchtools_attachment_source,
             ${upcomingDutyClaimSql("service_events", "$1")} AS duty_claim_future,
             COALESCE((SELECT owner.agenda_locked FROM service_events owner
@@ -3635,13 +3651,8 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
   }
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  const event = {
-    ...request.body,
-    title: request.body.title.trim(),
-    location: request.body.location.trim(),
-    endTime: request.body.endTime?.trim() || undefined,
-    description: request.body.description?.trim() || undefined,
-  };
+  const event = normalizeServiceEventInput(request.body);
+  if (!event) return reply.code(400).send({ error: "Enter an event description of up to 2000 characters." });
   const validationError = validateServiceEvent(event);
   if (validationError) return reply.code(400).send({ error: validationError });
   const factSelection = normalizeEventFactSelection(event);
@@ -3669,13 +3680,13 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
     const rows: ServiceEventRow[] = [];
     for (const date of dates) {
       const result = await client.query<ServiceEventRow>(
-        `INSERT INTO service_events (id, department_id, title, kind, event_date, is_all_day, start_time, end_time, location, description, room, asset_ids, positions, time_plan, recurrence_id, registration_enabled, registration_capacity, registration_token, responsible_contact_id, additional_responsible_contact_ids, delegate_staffing, fact_definition_ids, built_in_fact_keys)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15, $16, $17, $18, $19, COALESCE($20::uuid[],'{}'::uuid[]), $21, $22::uuid[], $23::text[])
+        `INSERT INTO service_events (id, department_id, title, kind, event_date, is_all_day, start_time, end_time, location, description, room, asset_ids, positions, time_plan, recurrence_id, registration_enabled, registration_capacity, registration_token, responsible_contact_id, additional_responsible_contact_ids, delegate_staffing, fact_definition_ids, built_in_fact_keys, description_markdown)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15, $16, $17, $18, $19, COALESCE($20::uuid[],'{}'::uuid[]), $21, $22::uuid[], $23::text[], $24)
          RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                    CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
-                   location, description, room, asset_ids, positions, time_plan, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id,
+                   location, description, description_markdown, room, asset_ids, positions, time_plan, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id,
                    registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, 0::int AS registration_count`,
-        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false, factSelection.factDefinitionIds ?? null, factSelection.builtInFactKeys ?? null],
+        [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false, factSelection.factDefinitionIds ?? null, factSelection.builtInFactKeys ?? null, event.descriptionMarkdown ?? null],
       );
       rows.push(result.rows[0]);
       await syncEventPositionResponses(client, selectedDepartmentId, result.rows[0].id, result.rows[0].positions);
@@ -3701,13 +3712,8 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
   const existing = await pool.query("SELECT source_system FROM service_events WHERE id=$1 AND department_id=$2", [request.params.id, selectedDepartmentId]);
   if (!existing.rowCount) return reply.code(404).send({ error: "This event could not be found." });
   if (existing.rows[0].source_system === "churchtools" || existing.rows[0].source_system === "elvanto") return reply.code(403).send({ error: `This service is managed by ${existing.rows[0].source_system === "churchtools" ? "ChurchTools" : "Elvanto"}. Edit it there and sync again.` });
-  const event = {
-    ...request.body,
-    title: request.body.title.trim(),
-    location: request.body.location.trim(),
-    endTime: request.body.endTime?.trim() || undefined,
-    description: request.body.description?.trim() || undefined,
-  };
+  const event = normalizeServiceEventInput(request.body);
+  if (!event) return reply.code(400).send({ error: "Enter an event description of up to 2000 characters." });
   const validationError = validateServiceEvent(event);
   if (validationError) return reply.code(400).send({ error: validationError });
   const factSelection = normalizeEventFactSelection(event);
@@ -3760,16 +3766,18 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
             additional_responsible_contact_ids=COALESCE($22::uuid[],additional_responsible_contact_ids),
             delegate_staffing=COALESCE($23::boolean,delegate_staffing),
             fact_definition_ids=CASE WHEN $24 THEN $25::uuid[] ELSE fact_definition_ids END,
-            built_in_fact_keys=CASE WHEN $26 THEN $27::text[] ELSE built_in_fact_keys END, updated_at = now()
+            built_in_fact_keys=CASE WHEN $26 THEN $27::text[] ELSE built_in_fact_keys END,
+            description_markdown=CASE WHEN $28::boolean THEN $29::text ELSE description_markdown END, updated_at = now()
       WHERE id = $1 AND department_id = $2
       RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                 CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
-                location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, agenda_title, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
+                location, description, description_markdown, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, agenda_title, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
                  registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
     [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positions), timePlan ? JSON.stringify(timePlan) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null,
       factSelection.factDefinitionIds !== undefined, factSelection.factDefinitionIds ?? null,
-      factSelection.builtInFactKeys !== undefined, factSelection.builtInFactKeys ?? null],
+      factSelection.builtInFactKeys !== undefined, factSelection.builtInFactKeys ?? null,
+      event.descriptionMarkdown !== undefined, event.descriptionMarkdown ?? null],
   );
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
     await syncEventPositionResponses(client, selectedDepartmentId, request.params.id, positions, previous.positions);
@@ -3818,7 +3826,8 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Configure DATABASE_URL to enable saved services and events." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
-  const event = { ...request.body, title: request.body.title.trim(), location: request.body.location.trim(), endTime: request.body.endTime?.trim() || undefined, description: request.body.description?.trim() || undefined };
+  const event = normalizeServiceEventInput(request.body);
+  if (!event) return reply.code(400).send({ error: "Enter an event description of up to 2000 characters." });
   const validationError = validateServiceEvent({ ...event, recurrence: undefined });
   if (validationError) return reply.code(400).send({ error: validationError });
   const factSelection = normalizeEventFactSelection(event);
@@ -3893,16 +3902,18 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
        additional_responsible_contact_ids=COALESCE($21::uuid[],additional_responsible_contact_ids),
        delegate_staffing=COALESCE($22::boolean,delegate_staffing), recurrence_id=$23,
        fact_definition_ids=CASE WHEN $24 THEN $25::uuid[] ELSE fact_definition_ids END,
-       built_in_fact_keys=CASE WHEN $26 THEN $27::text[] ELSE built_in_fact_keys END, updated_at=now()
+       built_in_fact_keys=CASE WHEN $26 THEN $27::text[] ELSE built_in_fact_keys END,
+       description_markdown=CASE WHEN $28::boolean THEN $29::text ELSE description_markdown END, updated_at=now()
      WHERE department_id=$1 AND id=ANY($2::uuid[])
      RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
        CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
-       location,description,room,asset_ids,positions,time_plan,agenda_locked,agenda_title,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
+       location,description,description_markdown,room,asset_ids,positions,time_plan,agenda_locked,agenda_title,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
        registration_enabled,registration_capacity,registration_waitlist_mode,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,fact_definition_ids,built_in_fact_keys,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
     [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsByEvent), plansByEvent ? JSON.stringify(plansByEvent) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id,
       factSelection.factDefinitionIds !== undefined, factSelection.factDefinitionIds ?? null,
-      factSelection.builtInFactKeys !== undefined, factSelection.builtInFactKeys ?? null],
+      factSelection.builtInFactKeys !== undefined, factSelection.builtInFactKeys ?? null,
+      event.descriptionMarkdown !== undefined, event.descriptionMarkdown ?? null],
   );
     const expanded = affected.filter(row => row.registration_waitlist_mode === "automatic"
       && registrationCapacityIncreased(row.registration_capacity, event.registrationCapacity));
@@ -4301,7 +4312,7 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
     const current = await client.query<ServiceEventRow>(
       `SELECT id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
               CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
-              location,description,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
+              location,description,description_markdown,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
               attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,registration_waitlist_mode,
               registration_token,responsible_contact_id,delegate_staffing,cancelled_at,cancellation_reason,0::int AS registration_count
          FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE`, [request.params.id, departmentId],
@@ -4385,7 +4396,7 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
        WHERE id=$1 AND department_id=$2
        RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
                  CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
-                 location,description,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
+                 location,description,description_markdown,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
                  attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,registration_waitlist_mode,
                  shared_agenda_source_id,${serviceEventAgendaTitleSql},COALESCE((SELECT owner.agenda_locked FROM service_events owner
                    WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked,

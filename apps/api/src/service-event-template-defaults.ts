@@ -1,6 +1,7 @@
 import type { ServiceEventTemplateDefaults } from "@smart-church/contracts";
 import type { PoolClient } from "pg";
 import { factSelectionProperties, normalizeEventFactSelection } from "./service-event-fact-selection.js";
+import { normalizeEventDescription } from "./service-event-description.js";
 
 const eventKinds = ["service", "meeting", "community", "other"] as const;
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -16,6 +17,7 @@ export const serviceEventTemplateDefaultsSchema = {
     kind: { type: "string", enum: eventKinds },
     location: { type: "string", maxLength: textLimit.location },
     description: { type: "string", maxLength: textLimit.description },
+    descriptionMarkdown: {},
     startTime: { type: "string", pattern: clockPattern.source },
     endTime: { type: "string", pattern: clockPattern.source },
     localResponsibleContactIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
@@ -33,13 +35,17 @@ export function normalizeEventTemplateDefaults(input: unknown): ServiceEventTemp
   const facts = normalizeEventFactSelection(values);
   if (!facts) return undefined;
   const result: ServiceEventTemplateDefaults = { ...facts };
-  for (const field of ["title", "location", "description"] as const) {
+  for (const field of ["title", "location"] as const) {
     const value = values[field];
     if (value === undefined) continue;
     if (typeof value !== "string" || Array.from(value).length > textLimit[field] || value.includes("\0")) return undefined;
     const trimmed = value.trim();
     if (trimmed) result[field] = trimmed;
   }
+  const description = normalizeEventDescription(values);
+  if (!description) return undefined;
+  if (description.description !== undefined) result.description = description.description;
+  if (typeof description.descriptionMarkdown === "string") result.descriptionMarkdown = description.descriptionMarkdown;
   if (values.kind !== undefined) {
     const kind = eventKinds.find(option => option === values.kind);
     if (!kind) return undefined;
