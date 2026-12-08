@@ -102,6 +102,7 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable }: { d
   const [calendarId, setCalendarId] = useState("");
   const [exportSource, setExportSource] = useState("local");
   const [includeCancelled, setIncludeCancelled] = useState(false);
+  const [includeEmpty, setIncludeEmpty] = useState(false);
   const exportChurchTools = churchToolsAvailable && exportSource === "churchtools";
   const [calendars, setCalendars] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -123,6 +124,7 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable }: { d
       const parameters = new URLSearchParams({ from, to });
       if (exportChurchTools && includeCancelled) parameters.set("includeCancelled", "true");
       if (!exportChurchTools && calendarId) parameters.set("calendarId", calendarId);
+      if (!exportChurchTools && includeEmpty) parameters.set("includeEmpty", "true");
       const path = exportChurchTools ? "/api/modules/sync/churchtools/recorded-event-facts-export" : "/api/events/recorded-facts-export";
       const response = await fetch(path + "?" + parameters, { headers: { "x-department-id": departmentId } });
       if (!response.ok) await readJson(response);
@@ -148,6 +150,8 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable }: { d
       <option value="churchtools">Imported ChurchTools facts</option>
     </select></label>}
     {exportChurchTools && <label className="event-registration-toggle"><input type="checkbox" checked={includeCancelled} onChange={event => setIncludeCancelled(event.currentTarget.checked)} /><span>Include cancelled events</span></label>}
+    {!exportChurchTools && <label className="event-registration-toggle"><input type="checkbox" checked={includeEmpty}
+      onChange={event => setIncludeEmpty(event.currentTarget.checked)} /><span>{translate("events.exportFactsIncludeEmpty")}</span></label>}
     {!exportChurchTools && calendars.length > 0 && <label>Calendar<select value={calendarId} onChange={event => setCalendarId(event.target.value)}>
       <option value="">All events</option>
       {calendars.map(calendar => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}

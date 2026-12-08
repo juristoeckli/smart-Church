@@ -1,5 +1,6 @@
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
+import { EventRegistrationQr } from "./EventRegistrationQr";
 import { EventOrganizerRegistration } from "./EventOrganizerRegistration";
 import { EventParticipantUpdates } from "./EventParticipantUpdates";
 import { ServiceEventChat } from "./ServiceEventChat";
@@ -2068,6 +2069,8 @@ export function ServicesEvents({ departmentId, departmentLocation, departmentTim
           {detailsEvent.agendaStatus?.locked ? <><UnlockKeyhole size={15} /> Reopen and unlock</> : <><LockKeyhole size={15} /> Finalize and lock</>}
         </button>}
       </section> : null}
+      {canManage && eventsDepartmentId === departmentId && !detailsEvent.importedFrom && !detailsEvent.cancelledAt && detailsEvent.registrationEnabled &&
+        <EventRegistrationQr key={departmentId + ":" + detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} />}
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.importedFrom && !detailsEvent.cancelledAt &&
         <EventRegistrationWindow key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           onSaved={({ waitlistMode, registeredCount }) => {

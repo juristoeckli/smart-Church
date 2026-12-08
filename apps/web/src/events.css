@@ -122,6 +122,16 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.event-registration-qr summary svg {
+  margin: 0 0.35rem 0 0.25rem;
+  vertical-align: middle;
+}
+.event-registration-qr img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.65rem 0;
+}
 .event-registration-window form {
   margin-top: 0.65rem;
 }

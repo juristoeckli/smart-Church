@@ -50,6 +50,7 @@ import { listAgendaTemplateCalendars, validTemplateSermonSeries } from "./servic
 import { registerEventVolunteerAbsenceRoutes } from "./event-volunteer-absences.js";
 import { registerRegistrationReceiptRoutes } from "./event-registration-notices.js";
 import { registerEventParticipantUpdateRoutes } from "./event-participant-updates.js";
+import { registerEventRegistrationQr } from "./event-registration-qr.js";
 import { completedCheckInError, writeCoreEventAttendance } from "./event-attendance.js";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { createReadStream } from "node:fs";
@@ -68,6 +69,7 @@ import { getRegisteredServerModuleCatalog, getRegisteredServerModuleIds, getRequ
 import { registerCoreReplicationAdapter } from "./core-replication.js";
 import { recordDutySwapNotice } from "./modules/notifications/duty-swap-notices.js";
 import { queuePeerDutyDecline } from "./modules/notifications/peer-duty-decline-email.js";
+import { eventStaffMailOrigin } from "./modules/notifications/event-staff-mail.js";
 import { RealtimeHub, websocketRequestProtocol } from "./realtime.js";
 import { registerAccountSetupInvitations } from "./account-setup-invitations.js";
 import { canReadPrivateContactDetails, hasLocationPermission, readLocationGrant, registerLocationAccessPreview } from "./location-grants.js";
@@ -5219,6 +5221,10 @@ app.get<{ Params: { id: string } }>("/api/events/:id/registrations", {
 registerEventRegistrationWindowRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerEventRegistrationQr(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),
+  publicOrigin: () => eventStaffMailOrigin(process.env.SMART_CHURCH_WEB_ORIGIN) });
 
 registerOrganizerEventRegistrations(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply) => activeDepartmentId(request, reply, false, false, "events_manage"),

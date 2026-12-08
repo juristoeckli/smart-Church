@@ -263,17 +263,18 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     } finally { client.release(); }
   });
 
-  app.get<{ Querystring: { from: string; to: string; calendarId?: string } }>("/api/events/recorded-facts-export", {
+  app.get<{ Querystring: { from: string; to: string; calendarId?: string; includeEmpty?: boolean } }>("/api/events/recorded-facts-export", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
-      from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, calendarId: { type: "string", format: "uuid" },
+      from: { type: "string", format: "date" }, to: { type: "string", format: "date" },
+      calendarId: { type: "string", format: "uuid" }, includeEmpty: { type: "boolean" },
     } } },
   }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
-    const { from, to, calendarId } = request.query;
+    const { from, to, calendarId, includeEmpty = false } = request.query;
     if (from > to) return reply.code(400).send({ error: "The end date must be on or after the start date." });
     let calendarFilter = "";
-    const values: (string | null)[] = [departmentId, from, to];
+    const values: (string | boolean | null)[] = [departmentId, from, to, includeEmpty];
     if (calendarId) {
       const { rows: [schema] } = await pool!.query<{ ready: boolean }>(
         "SELECT to_regclass('church_calendar_event_generations') IS NOT NULL AND to_regclass('church_calendar_appointments') IS NOT NULL AND to_regclass('church_calendar_calendars') IS NOT NULL AS ready",
@@ -284,15 +285,15 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
         SELECT 1 FROM church_calendar_event_generations generation
         JOIN church_calendar_appointments appointment ON appointment.id=generation.appointment_id AND appointment.department_id=generation.department_id
         JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
-        WHERE generation.department_id=event.department_id AND generation.service_event_id=event.id AND calendar.id=$4
-          AND calendar.archived_at IS NULL AND (calendar.scope<>'personal' OR calendar.owner_user_id=$5)
+        WHERE generation.department_id=event.department_id AND generation.service_event_id=event.id AND calendar.id=$5
+          AND calendar.archived_at IS NULL AND (calendar.scope<>'personal' OR calendar.owner_user_id=$6)
       )`;
     }
     const [events, definitions] = await Promise.all([
       pool!.query<{ id: string; date: string; title: string; facts: ServiceEventFacts }>(
-        `SELECT id,event_date::text AS date,title,recorded_facts AS facts FROM service_events event
+        `SELECT id,event_date::text AS date,title,COALESCE(recorded_facts,'{}'::jsonb) AS facts FROM service_events event
           WHERE department_id=$1 AND cancelled_at IS NULL AND event_date BETWEEN $2::date AND $3::date
-            AND recorded_facts IS NOT NULL AND recorded_facts<>'{}'::jsonb ${calendarFilter}
+            AND ($4::boolean OR (recorded_facts IS NOT NULL AND recorded_facts<>'{}'::jsonb)) ${calendarFilter}
           ORDER BY event_date,id LIMIT 10001`, values),
       pool!.query<ServiceEventFactDefinition>(
         "SELECT " + definitionFields + " FROM service_event_fact_definitions WHERE department_id=$1 ORDER BY " + definitionOrder, [departmentId]),
