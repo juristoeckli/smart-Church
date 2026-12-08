@@ -75,6 +75,7 @@ import { followRuntimeLogFile, recentRuntimeLogs, recordRuntimeLog, registerRunt
 import { queueEventCancellationEmails, sendPublicRegistrationReceipt } from "./event-registration-emails.js";
 import { eventRegistrationFields, normalizeEventRegistration, registerOrganizerEventRegistrations, saveEventRegistrationParty,
   type EventRegistrationInput, type RegistrationEvent, type RegistrationReceipt } from "./event-registration-save.js";
+import { countRegisteredEventAttendees, lockEventForRegistrationReceipt, promoteAutomaticEventWaitlist, registrationCapacityIncreased, type EventWaitlistMode } from "./event-registration-waitlist.js";
 import { publicRegistrationWindow, readPublicRegistrationWindow, registerEventRegistrationWindowRoutes,
   registrationStateSql, registrationTimeZoneJoinSql, registrationTimeZoneSql, type PublicRegistrationWindow } from "./event-registration-window.js";
 import { createEmailConnector } from "./modules/email-worker/service.js";
@@ -653,6 +654,7 @@ type ServiceEventRow = {
   attendance_recorded_at?: string | null;
   registration_enabled?: boolean;
   registration_capacity?: number | null;
+  registration_waitlist_mode?: EventWaitlistMode;
   registration_token?: string | null;
   registration_count?: number;
   churchtools_attachment_source?: boolean;
@@ -810,6 +812,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     attendanceChildren: row.attendance_children ?? 0,
     registrationEnabled: row.registration_enabled ?? false,
     ...(row.registration_capacity ? { registrationCapacity: row.registration_capacity } : {}),
+    ...(row.registration_waitlist_mode ? { registrationWaitlistMode: row.registration_waitlist_mode } : {}),
     ...(row.responsible_contact_id ? { responsibleContactId: row.responsible_contact_id } : {}),
     ...(row.responsible_contact_ids ? { responsibleContactIds: row.responsible_contact_ids } : {}),
     ...(row.local_responsible_contact_ids ? { localResponsibleContactIds: row.local_responsible_contact_ids } : {}),
@@ -3352,7 +3355,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
             ${upcomingDutyClaimSql("service_events", "$1")} AS duty_claim_future,
             COALESCE((SELECT owner.agenda_locked FROM service_events owner
               WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
-             registration_enabled, registration_capacity, registration_token, responsible_contact_id,
+             registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id,
             ${serviceEventResponsiblesSql},delegate_staffing,fact_definition_ids,built_in_fact_keys,
             cancelled_at, cancellation_reason,
             (SELECT display_name FROM app_users WHERE id=service_events.cancelled_by) AS cancelled_by_name,
@@ -3479,8 +3482,10 @@ async function lockServiceSeries(client: PoolClient, departmentId: string, serie
   const { rows } = await client.query<{
     id: string; event_date: string; start_time: string; source_system: string | null;
     positions: ServiceEvent["positions"]; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null; fact_definition_ids: string[] | null;
+    registration_capacity: number | null; registration_waitlist_mode: EventWaitlistMode;
   }>(
-    `SELECT id,event_date::text,start_time::text,source_system,positions,time_plan,cancelled_at,fact_definition_ids
+    `SELECT id,event_date::text,start_time::text,source_system,positions,time_plan,cancelled_at,fact_definition_ids,
+            registration_capacity,registration_waitlist_mode
        FROM service_events WHERE department_id=$1 AND recurrence_id=$2 ORDER BY id FOR UPDATE`,
     [departmentId, seriesId],
   );
@@ -3660,7 +3665,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
          RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                    CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                    location, description, room, asset_ids, positions, time_plan, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id,
-                   registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, 0::int AS registration_count`,
+                   registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, 0::int AS registration_count`,
         [randomUUID(), selectedDepartmentId, event.title, event.kind, date, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsForStorage(event.positions)), JSON.stringify(timePlan), seriesId, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.additional, event.delegateStaffing ?? false, factSelection.factDefinitionIds ?? null, factSelection.builtInFactKeys ?? null],
       );
       rows.push(result.rows[0]);
@@ -3704,8 +3709,8 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const previousPositionsResult = await client.query<{ id: string; positions: ServiceEvent["positions"]; source_system: string | null; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null; fact_definition_ids: string[] | null }>(
-      "SELECT id,positions,source_system,time_plan,cancelled_at,fact_definition_ids FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
+    const previousPositionsResult = await client.query<{ id: string; positions: ServiceEvent["positions"]; source_system: string | null; time_plan: ServiceEvent["timePlan"]; cancelled_at: Date | null; fact_definition_ids: string[] | null; registration_capacity: number | null; registration_waitlist_mode: EventWaitlistMode }>(
+      "SELECT id,positions,source_system,time_plan,cancelled_at,fact_definition_ids,registration_capacity,registration_waitlist_mode FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE",
       [request.params.id, selectedDepartmentId],
     );
     if (!previousPositionsResult.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
@@ -3751,7 +3756,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
       RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                 CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                 location, description, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, agenda_title, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
-                 registration_enabled, registration_capacity, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, cancelled_at, cancellation_reason,
+                 registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
     [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positions), timePlan ? JSON.stringify(timePlan) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null,
       factSelection.factDefinitionIds !== undefined, factSelection.factDefinitionIds ?? null,
@@ -3760,6 +3765,14 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
     if (!result.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
     await syncEventPositionResponses(client, selectedDepartmentId, request.params.id, positions, previous.positions);
     const updatedEvent = result.rows[0];
+    if (previous.registration_waitlist_mode === "automatic" && registrationCapacityIncreased(previous.registration_capacity, event.registrationCapacity)) {
+      if (!await lockDepartmentForWrite(client, selectedDepartmentId)) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "This location is read-only." });
+      }
+      const promoted = await promoteAutomaticEventWaitlist(client, updatedEvent.id);
+      updatedEvent.registration_count = (updatedEvent.registration_count ?? 0) + (promoted.get(updatedEvent.id)?.length ?? 0);
+    }
     if (updatedEvent.shared_agenda_source_id) {
       const { rows: [agenda] } = await client.query<{ shared_agenda_source_id: string | null; agenda_locked: boolean; agenda_title: string | null }>(
         `SELECT event.shared_agenda_source_id,COALESCE(owner.agenda_locked,event.agenda_locked) AS agenda_locked,
@@ -3876,12 +3889,16 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
      RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
        CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
        location,description,room,asset_ids,positions,time_plan,agenda_locked,agenda_title,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
-       registration_enabled,registration_capacity,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,fact_definition_ids,built_in_fact_keys,cancelled_at,cancellation_reason,
+       registration_enabled,registration_capacity,registration_waitlist_mode,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,fact_definition_ids,built_in_fact_keys,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
     [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsByEvent), plansByEvent ? JSON.stringify(plansByEvent) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id,
       factSelection.factDefinitionIds !== undefined, factSelection.factDefinitionIds ?? null,
       factSelection.builtInFactKeys !== undefined, factSelection.builtInFactKeys ?? null],
   );
+    const expanded = affected.filter(row => row.registration_waitlist_mode === "automatic"
+      && registrationCapacityIncreased(row.registration_capacity, event.registrationCapacity));
+    const promoted = await promoteAutomaticEventWaitlist(client, expanded.map(row => row.id));
+    for (const row of result.rows) row.registration_count = (row.registration_count ?? 0) + (promoted.get(row.id)?.length ?? 0);
     const previousPositionsByEvent = new Map(affected.map((row) => [row.id, row.positions]));
     for (const row of result.rows) await syncEventPositionResponses(client, selectedDepartmentId, row.id, positionsByEvent[row.id], previousPositionsByEvent.get(row.id));
     const access = await readWorshipAgendaSongAccess(client, selectedDepartmentId, request.authenticatedUser!.id, result.rows.map(row => row.time_plan ?? []));
@@ -4276,7 +4293,7 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
       `SELECT id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
               CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
               location,description,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
-              attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,
+              attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,registration_waitlist_mode,
               registration_token,responsible_contact_id,delegate_staffing,cancelled_at,cancellation_reason,0::int AS registration_count
          FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE`, [request.params.id, departmentId],
     );
@@ -4360,7 +4377,7 @@ app.post<{ Params: { id: string }; Body: StaffingBulkAssignment }>("/api/events/
        RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
                  CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
                  location,description,room,asset_ids,positions,time_plan,attendance_adults,attendance_children,
-                 attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,
+                 attendance_recorded_at,recurrence_id,source_system,registration_enabled,registration_capacity,registration_waitlist_mode,
                  shared_agenda_source_id,${serviceEventAgendaTitleSql},COALESCE((SELECT owner.agenda_locked FROM service_events owner
                    WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked,
                  registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,fact_definition_ids,built_in_fact_keys,
@@ -4865,7 +4882,7 @@ app.get<{ Params: { token: string } }>("/api/public/event-registrations/:token",
             to_char(event.start_time,'HH24:MI') AS start_time,to_char(event.end_time,'HH24:MI') AS end_time,
             event.location,event.description,event.registration_capacity,event.registration_form_revision,event.registration_questions,
             ${registrationStateSql} AS registration_state,${registrationTimeZoneSql} AS registration_time_zone,
-            event.registration_opens_at,event.registration_closes_at,
+            event.registration_opens_at,event.registration_closes_at,event.registration_waitlist_mode,
             (SELECT count(*)::int FROM event_registrations WHERE event_id=event.id AND status='registered') AS registered_count,
             (SELECT count(*)::int FROM event_registrations WHERE event_id=event.id AND status='waitlisted') AS waitlist_count
        FROM service_events event ${registrationTimeZoneJoinSql}
@@ -4874,13 +4891,14 @@ app.get<{ Params: { token: string } }>("/api/public/event-registrations/:token",
   );
   if (!result.rowCount) return reply.code(404).send({ error: "This registration link is unavailable." });
   const row = result.rows[0];
+  const window = publicRegistrationWindow(row);
   return {
     title: row.title, eventDate: row.event_date, isAllDay: row.is_all_day, startTime: row.start_time,
     ...(row.end_time ? { endTime: row.end_time } : {}), location: row.location,
     ...(row.description ? { description: row.description } : {}),
     ...(row.registration_capacity ? { capacity: row.registration_capacity } : {}),
     registeredCount: row.registered_count, waitlistCount: row.waitlist_count,
-    registrationOpen: row.registration_state === "open", ...publicRegistrationWindow(row),
+    registrationOpen: window.registrationState === "open", ...window,
     ...(configuredHttpsOrigin() && await emailConnector.isConfigured(row.department_id).catch(() => false) ? { receiptEmailAvailable: true } : {}),
     ...(row.registration_form_revision ? { formRevision: row.registration_form_revision, questions: row.registration_questions } : {}),
   };
@@ -4908,23 +4926,23 @@ app.post<{ Params: { token: string }; Body: PublicRegistrationBody }>("/api/publ
   try {
     await client.query("BEGIN");
     const { rows: [event] } = await client.query<RegistrationEvent>(
-      "SELECT id,department_id,title,event_date::text,registration_capacity,registration_form_revision,registration_questions FROM service_events WHERE registration_token=$1 AND registration_enabled=true AND cancelled_at IS NULL FOR UPDATE", [request.params.token],
+      "SELECT id,department_id,title,event_date::text,registration_capacity,registration_form_revision,registration_questions,registration_waitlist_mode FROM service_events WHERE registration_token=$1 AND registration_enabled=true AND cancelled_at IS NULL FOR UPDATE", [request.params.token],
     );
     if (!event) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Registration is closed for this event." }); }
     const departmentId = event.department_id;
     if (!await lockDepartmentForWrite(client, departmentId)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This event's location is read-only while it is a redundancy standby or fenced site." }); }
-    const window = await readPublicRegistrationWindow(client, event.id);
-    if (!window || window.registration_state !== "open") {
+    const windowRow = await readPublicRegistrationWindow(client, event.id);
+    const window = windowRow ? publicRegistrationWindow(windowRow) : undefined;
+    if (window?.registrationState !== "open") {
       await client.query("ROLLBACK");
-      return reply.code(409).send({
-        error: window?.registration_state === "scheduled" ? "Registration has not opened yet." : "Registration is closed for this event.",
-        ...(window ? publicRegistrationWindow(window) : {}),
-      });
+      const error = window?.registrationState === "full" ? "There are not enough available places for this registration."
+        : window?.registrationState === "scheduled" ? "Registration has not opened yet." : "Registration is closed for this event.";
+      return reply.code(409).send({ error, ...window, ...(window?.registrationState === "full" ? { code: "capacity-full" } : {}) });
     }
     const result = await saveEventRegistrationParty(client, event, party, { waitlistEmail: request.body.waitlistEmail });
     if ("error" in result) {
       await client.query("ROLLBACK");
-      return reply.code(result.status).send({ error: result.error });
+      return reply.code(result.status).send({ error: result.error, ...(result.code ? { code: result.code } : {}) });
     }
     await client.query("COMMIT");
     attendees = result.receipts;
@@ -4954,15 +4972,18 @@ app.post<{ Body: { cancellationToken: string } }>("/api/public/event-registratio
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const eventId = await lockEventForRegistrationReceipt(client, hash);
+    if (!eventId) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This cancellation link is unavailable." }); }
     const result = await client.query<{ id: string; department_id: string; status: string; checked_in_at: string | null; can_cancel: boolean }>(
       `SELECT registration.id, gathering.department_id, registration.status, registration.checked_in_at,
-              gathering.event_date >= (now() AT TIME ZONE department.time_zone)::date AS can_cancel
+              gathering.event_date >= (statement_timestamp() AT TIME ZONE COALESCE(zone.name,'UTC'))::date AS can_cancel
          FROM event_registrations registration
          JOIN service_events gathering ON gathering.id=registration.event_id
          JOIN departments department ON department.id=gathering.department_id
-        WHERE registration.cancellation_token_hash=$1
-        FOR UPDATE OF gathering, registration`,
-      [hash],
+         LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
+        WHERE registration.cancellation_token_hash=$1 AND registration.event_id=$2
+        FOR UPDATE OF registration`,
+      [hash, eventId],
     );
     const registration = result.rows[0];
     if (!registration) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This cancellation link is unavailable." }); }
@@ -4976,6 +4997,7 @@ app.post<{ Body: { cancellationToken: string } }>("/api/public/event-registratio
       return reply.code(423).send({ error: "This event's location is read-only while it is a redundancy standby or fenced site." });
     }
     await client.query("UPDATE event_registrations SET status='cancelled',cancelled_at=now(),cancelled_by=NULL WHERE id=$1", [registration.id]);
+    await promoteAutomaticEventWaitlist(client, eventId);
     await client.query("COMMIT");
     return { status: "cancelled" };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -5176,6 +5198,7 @@ app.get<{ Params: { id: string }; Querystring: { offset?: number } }>("/api/even
 
 
 type ManagedEventRegistration = Omit<EventRegistration, "status"> & { status: EventRegistration["status"] | "cancelled" };
+type EventRegistrationChange = ManagedEventRegistration & { registeredCount: number; promotedIds: string[] };
 
 app.get<{ Params: { id: string } }>("/api/events/:id/registrations", {
   schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
@@ -5203,18 +5226,20 @@ registerOrganizerEventRegistrations(app, { pool: pool ?? null, available: () => 
 
 app.put<{ Params: { id: string; registrationId: string } }>("/api/events/:id/registrations/:registrationId/cancel", {
   schema: { params: { type: "object", required: ["id", "registrationId"], properties: { id: { type: "string", format: "uuid" }, registrationId: { type: "string", format: "uuid" } } } },
-}, async (request, reply): Promise<ManagedEventRegistration | { error: string }> => {
+}, async (request, reply): Promise<EventRegistrationChange | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const lockedEvent = await client.query("SELECT 1 FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, selectedDepartmentId]);
+    if (!lockedEvent.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This registration could not be found." }); }
     const current = await client.query<{ department_id: string; status: ManagedEventRegistration["status"]; checked_in_at: string | null }>(
       `SELECT gathering.department_id,registration.status,registration.checked_in_at
          FROM service_events gathering JOIN event_registrations registration ON registration.event_id=gathering.id
         WHERE gathering.id=$1 AND registration.id=$2 AND gathering.department_id=$3
-        FOR UPDATE OF gathering,registration`,
+        FOR UPDATE OF registration`,
       [request.params.id, request.params.registrationId, selectedDepartmentId],
     );
     if (!current.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This registration could not be found." }); }
@@ -5227,21 +5252,25 @@ app.put<{ Params: { id: string; registrationId: string } }>("/api/events/:id/reg
         RETURNING id,first_name AS "firstName",last_name AS "lastName",email,status,registered_at AS "registeredAt",checked_in_at AS "checkedInAt",party_id AS "partyId",additional_attendee AS "additionalAttendee"`,
       [request.params.id, request.params.registrationId, request.authenticatedUser?.id],
     );
+    const promoted = await promoteAutomaticEventWaitlist(client, request.params.id);
+    const registeredCount = await countRegisteredEventAttendees(client, request.params.id);
     await client.query("COMMIT");
-    return result.rows[0];
+    return { ...result.rows[0], registeredCount, promotedIds: promoted.get(request.params.id.toLowerCase()) ?? [] };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 });
 
 app.put<{ Params: { id: string; registrationId: string } }>("/api/events/:id/registrations/:registrationId/promote", {
   schema: { params: { type: "object", required: ["id", "registrationId"], properties: { id: { type: "string", format: "uuid" }, registrationId: { type: "string", format: "uuid" } } } },
-}, async (request, reply): Promise<ManagedEventRegistration | { error: string }> => {
+}, async (request, reply): Promise<EventRegistrationChange | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
   const selectedDepartmentId = await activeDepartmentId(request, reply, false, false, "events_manage");
   if (!selectedDepartmentId) return reply;
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const lockedEvent = await client.query("SELECT 1 FROM service_events WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, selectedDepartmentId]);
+    if (!lockedEvent.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This registration could not be found." }); }
     const current = await client.query<{ department_id: string; registration_capacity: number | null; status: ManagedEventRegistration["status"]; open: boolean }>(
       `SELECT gathering.department_id,gathering.registration_capacity,registration.status,
               (gathering.cancelled_at IS NULL AND gathering.event_date >= (now() AT TIME ZONE COALESCE(zone.name,'UTC'))::date) AS open
@@ -5249,15 +5278,15 @@ app.put<{ Params: { id: string; registrationId: string } }>("/api/events/:id/reg
          JOIN departments department ON department.id=gathering.department_id
          LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
         WHERE gathering.id=$1 AND registration.id=$2 AND gathering.department_id=$3
-        FOR UPDATE OF gathering,registration`,
+        FOR UPDATE OF registration`,
       [request.params.id, request.params.registrationId, selectedDepartmentId],
     );
     if (!current.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This registration could not be found." }); }
     if (!current.rows[0].open) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "Places can only be confirmed for an upcoming event." }); }
     if (current.rows[0].status !== "waitlisted") { await client.query("ROLLBACK"); return reply.code(409).send({ error: "Only a waitlisted registration can be promoted." }); }
     if (!await lockDepartmentForWrite(client, current.rows[0].department_id)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This event's location is read-only while it is a redundancy standby or fenced site." }); }
-    const registered = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM event_registrations WHERE event_id=$1 AND status='registered'", [request.params.id]);
-    if (current.rows[0].registration_capacity !== null && registered.rows[0].count >= current.rows[0].registration_capacity) {
+    const registered = await countRegisteredEventAttendees(client, request.params.id);
+    if (current.rows[0].registration_capacity !== null && registered >= current.rows[0].registration_capacity) {
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "There is no available place for this event." });
     }
@@ -5267,8 +5296,10 @@ app.put<{ Params: { id: string; registrationId: string } }>("/api/events/:id/reg
         RETURNING id,first_name AS "firstName",last_name AS "lastName",email,status,registered_at AS "registeredAt",checked_in_at AS "checkedInAt",party_id AS "partyId",additional_attendee AS "additionalAttendee"`,
       [request.params.id, request.params.registrationId],
     );
+    const promoted = await promoteAutomaticEventWaitlist(client, request.params.id);
+    const registeredCount = await countRegisteredEventAttendees(client, request.params.id);
     await client.query("COMMIT");
-    return result.rows[0];
+    return { ...result.rows[0], registeredCount, promotedIds: promoted.get(request.params.id.toLowerCase()) ?? [] };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 });

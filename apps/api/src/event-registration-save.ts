@@ -3,13 +3,14 @@ import type { EventRegistration } from "@smart-church/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { captureSignupAnswers, signupAnswerFields, type SignupQuestion } from "./modules/community/signup-form.js";
+import { promoteAutomaticEventWaitlist, type EventWaitlistMode } from "./event-registration-waitlist.js";
 
 type RegistrationSeat = Pick<EventRegistration, "firstName" | "lastName"> & { answers?: Record<string, string> };
 export type EventRegistrationInput = RegistrationSeat & { email: string; formRevision?: string; guests?: RegistrationSeat[] };
 export type RegistrationReceipt = Pick<EventRegistration, "firstName" | "lastName"> & { cancellationToken: string };
 export type RegistrationEvent = {
   id: string; department_id: string; title: string; event_date: string; registration_capacity: number | null;
-  registration_form_revision: string | null; registration_questions: SignupQuestion[];
+  registration_form_revision: string | null; registration_questions: SignupQuestion[]; registration_waitlist_mode: EventWaitlistMode;
 };
 type Dependencies = {
   pool: Pool | null;
@@ -44,8 +45,8 @@ export function normalizeEventRegistration(input: EventRegistrationInput) {
 
 type NormalizedRegistration = Exclude<ReturnType<typeof normalizeEventRegistration>, { error: string }>;
 type RegistrationResult =
-  | { error: string; status: 400 | 409; code?: "form-changed" }
-  | { status: EventRegistration["status"]; registeredCount: number; registrations: EventRegistration[]; receipts: RegistrationReceipt[] };
+  | { error: string; status: 400 | 409; code?: "form-changed" | "capacity-full" }
+  | { status: EventRegistration["status"]; registeredCount: number; registrations: EventRegistration[]; receipts: RegistrationReceipt[]; promotedIds: string[] };
 
 export async function saveEventRegistrationParty(
   client: Pick<PoolClient, "query">,
@@ -66,11 +67,21 @@ export async function saveEventRegistrationParty(
     [event.id, party.email],
   );
   if (duplicate.rowCount) return { error: "This email address is already registered for the event.", status: 409 } as const;
-  const { rows: [count] } = await client.query<{ count: number }>(
-    "SELECT count(*)::int AS count FROM event_registrations WHERE event_id=$1 AND status='registered'", [event.id],
-  );
   const capacity = event.registration_capacity;
-  const status = capacity !== null && count.count + seats.length > capacity ? "waitlisted" : "registered";
+  const waitlistMode = event.registration_waitlist_mode;
+  const promoted = waitlistMode === "automatic" ? await promoteAutomaticEventWaitlist(client, event.id) : undefined;
+  const { rows: [counts] } = await client.query<{ registered: number; queued: boolean }>(
+    `SELECT count(*) FILTER (WHERE status='registered')::int AS registered,
+            ($2::boolean AND COALESCE(bool_or(status='waitlisted'),false)) AS queued
+       FROM event_registrations WHERE event_id=$1 AND status IN ('registered','waitlisted')`,
+    [event.id, waitlistMode === "automatic"],
+  );
+  const tooLarge = capacity !== null && seats.length > capacity;
+  const exceedsCapacity = capacity !== null && counts.registered + seats.length > capacity;
+  if ((waitlistMode === "disabled" && exceedsCapacity) || (waitlistMode === "automatic" && tooLarge)) {
+    return { error: "There are not enough available places for this registration.", status: 409, code: "capacity-full" };
+  }
+  const status = exceedsCapacity || counts.queued ? "waitlisted" : "registered";
   const partyId = seats.length > 1 ? randomUUID() : null;
   const registrations: EventRegistration[] = [];
   const receipts: RegistrationReceipt[] = [];
@@ -89,7 +100,10 @@ export async function saveEventRegistrationParty(
       registeredAt: row.registered_at.toISOString(), partyId, additionalAttendee: index > 0 });
     if (cancellationToken) receipts.push({ firstName: seat.firstName, lastName: seat.lastName, cancellationToken });
   }
-  return { status, registrations, receipts, registeredCount: count.count + (status === "registered" ? seats.length : 0) };
+  return {
+    status, registrations, receipts, promotedIds: promoted?.get(event.id) ?? [],
+    registeredCount: counts.registered + (status === "registered" ? seats.length : 0),
+  };
 }
 
 export function registerOrganizerEventRegistrations(app: FastifyInstance, {
@@ -113,7 +127,7 @@ export function registerOrganizerEventRegistrations(app: FastifyInstance, {
       await client.query("BEGIN");
       const { rows: [event] } = await client.query<RegistrationEvent>(
         `SELECT event.id,event.department_id,event.title,event.event_date::text,event.registration_capacity,
-                event.registration_form_revision,event.registration_questions
+                event.registration_form_revision,event.registration_questions,event.registration_waitlist_mode
          FROM service_events event JOIN departments department ON department.id=event.department_id
          LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
          WHERE event.id=$1 AND event.department_id=$2 AND event.source_system IS NULL AND event.cancelled_at IS NULL
@@ -128,7 +142,7 @@ export function registerOrganizerEventRegistrations(app: FastifyInstance, {
       }
       await client.query("COMMIT");
       committed = true;
-      return reply.code(201).send({ registrations: result.registrations, registeredCount: result.registeredCount });
+      return reply.code(201).send({ registrations: result.registrations, registeredCount: result.registeredCount, promotedIds: result.promotedIds });
     } finally {
       try {
         if (!committed) await client.query("ROLLBACK");

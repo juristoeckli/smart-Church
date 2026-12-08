@@ -11,6 +11,7 @@ import { registerCalendarRemoval } from "./remove-appointment.js";
 import { registerCalendarBookingDecisions } from "./booking-decisions.js";
 import { addResourcesToNewCalendarAppointment, type CalendarCreatedBooking } from "./new-appointment-resources.js";
 import { appendDutyRequestHistory } from "../../event-staffing-request-history.js";
+import { publicRegistrationWindow, registrationStateSql, registrationTimeZoneJoinSql, registrationTimeZoneSql, type PublicRegistrationWindow } from "../../event-registration-window.js";
 import { loadCalendarStaffingTitleAdditions } from "../../event-staffing-calendar-title.js";
 import { resourceSelectionListSchema, type ResourceSelection } from "../../resource-booking-series-write.js";
 import { calendarImageMetadataSchema, defaultCalendarImageMetadata, normalizeCalendarImageMetadata, type CalendarImageMetadata } from "./image-metadata.js";
@@ -745,10 +746,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const rows = await loadServiceEventCalendarLinks(context.pool, departmentId, request.params.id, userId(request), hasGroupVisibility(request));
+    const canManageSignupGroups = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
+    const rows = await loadServiceEventCalendarLinks(context.pool, departmentId, request.params.id, userId(request), hasGroupVisibility(request), canManageSignupGroups);
     const links = rows.map(row => ({
       appointmentId: row.appointmentId, title: row.title, originalStartAt: row.originalStartAt,
       date: (cleanLocalDateTime(row.overrideStart) ?? row.originalStartAt).slice(0, 10),
+      ...(row.signupGroup ? { signupGroup: row.signupGroup } : {}),
+      ...(row.publicSignup ? { publicSignup: row.publicSignup } : {}),
     }));
     return reply.header("Cache-Control", "private, no-store").send(links);
   });
@@ -1165,18 +1169,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ...appointments.map((row) => row.linked_event_id),
       ...exceptions.rows.filter((row) => !row.cancelled).map((row) => row.overrides?.linkedEventId),
     ].filter((id): id is string => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)).map((id) => id.toLowerCase()))];
-    const linkedEvents = new Map(eventIds.length ? (await context.pool.query<{
-      id: string; cancelled: boolean; token: string | null; capacity: number | null; open: boolean; registered: number; waitlisted: number;
+    const linkedEvents = new Map(eventIds.length ? (await context.pool.query<PublicRegistrationWindow & {
+      id: string; cancelled: boolean; token: string | null; waitlist_count: number;
     }>(
       `SELECT event.id,event.cancelled_at IS NOT NULL AS cancelled,
               CASE WHEN event.registration_enabled AND event.cancelled_at IS NULL THEN event.registration_token END AS token,
-              event.registration_capacity AS capacity,event.event_date>=CURRENT_DATE AS open,
-              count(registration.id) FILTER (WHERE registration.status='registered')::int AS registered,
-              count(registration.id) FILTER (WHERE registration.status='waitlisted')::int AS waitlisted
-         FROM service_events event
-         LEFT JOIN event_registrations registration ON registration.event_id=event.id AND event.registration_enabled AND event.cancelled_at IS NULL
-        WHERE event.department_id=$1 AND event.id=ANY($2::uuid[])
-        GROUP BY event.id`, [departmentId, eventIds],
+              event.registration_capacity,event.registration_waitlist_mode,event.registration_opens_at,event.registration_closes_at,
+              ${registrationStateSql} AS registration_state,${registrationTimeZoneSql} AS registration_time_zone,
+              counts.registered_count,counts.waitlist_count
+         FROM service_events event ${registrationTimeZoneJoinSql}
+         CROSS JOIN LATERAL (
+           SELECT count(*) FILTER (WHERE status='registered')::int AS registered_count,
+                  count(*) FILTER (WHERE status='waitlisted')::int AS waitlist_count
+             FROM event_registrations WHERE event_id=event.id AND event.registration_enabled AND event.cancelled_at IS NULL
+         ) counts
+        WHERE event.department_id=$1 AND event.id=ANY($2::uuid[])`, [departmentId, eventIds],
     )).rows.map((event) => [event.id, event] as const) : []);
     const staffingTitleAdditions = await loadCalendarStaffingTitleAdditions(context.pool, departmentId, eventIds,
       userId(request), canManageServiceEvents(request));
@@ -1216,8 +1223,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const internalOnly = (override.internalOnly ?? row.internal_only) === true;
         const title = override.title ?? row.title;
         const staffingAddition = linkedEvent && staffingTitleAdditions.get(linkedEvent.id);
-        const eventRegistration = linkedEvent?.token && row.calendar_scope === "community" && !row.internal_only && !internalOnly
-          ? { token: linkedEvent.token, capacity: linkedEvent.capacity, open: linkedEvent.open, registered: linkedEvent.registered, waitlisted: linkedEvent.waitlisted }
+        const registrationWindow = linkedEvent?.token && row.calendar_scope === "community" && !row.internal_only && !internalOnly
+          ? publicRegistrationWindow(linkedEvent)
+          : null;
+        const eventRegistration = registrationWindow && linkedEvent?.token
+          ? { token: linkedEvent.token, capacity: linkedEvent.registration_capacity, open: registrationWindow.registrationState === "open",
+              registered: linkedEvent.registered_count, waitlisted: linkedEvent.waitlist_count, ...registrationWindow }
           : null;
         const rawResponsibleContactId = Object.prototype.hasOwnProperty.call(override, "responsibleContactId") ? override.responsibleContactId : row.responsible_contact_id;
         const responsibleContactId = typeof rawResponsibleContactId === "string" && /^[0-9a-f-]{36}$/i.test(rawResponsibleContactId) ? rawResponsibleContactId : null;

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { PublicRegistrationReceiptStatus } from "@smart-church/contracts";
 import type { ModuleServerContext } from "./modules/module-sdk.js";
+import { lockEventForRegistrationReceipt } from "./event-registration-waitlist.js";
 
 const upcomingEvent = "event.cancelled_at IS NULL AND event.event_date >= (now() AT TIME ZONE COALESCE(zone.name,'UTC'))::date";
 const waitingSeats = "waiting.event_id=registration.event_id AND waiting.status='waitlisted' AND (waiting.id=registration.id OR waiting.party_id=registration.party_id) AND lower(btrim(waiting.email))=lower(btrim(registration.email))";
@@ -49,13 +50,15 @@ export function registerRegistrationReceiptRoutes(app: FastifyInstance, context:
     const client = await context.pool.connect();
     try {
       await client.query("BEGIN");
+      const eventId = await lockEventForRegistrationReceipt(client, hash);
+      if (!eventId) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This registration receipt is unavailable." }); }
       const receipt = (await client.query<{ department_id: string }>(
         `SELECT event.department_id
            FROM event_registrations registration JOIN service_events event ON event.id=registration.event_id
            JOIN departments department ON department.id=event.department_id
            LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
-          WHERE registration.cancellation_token_hash=$1 AND registration.status<>'cancelled' AND ${upcomingEvent}
-          FOR UPDATE OF event,registration`, [hash],
+          WHERE registration.cancellation_token_hash=$1 AND event.id=$2 AND registration.status<>'cancelled' AND ${upcomingEvent}
+          FOR UPDATE OF registration`, [hash, eventId],
       )).rows[0];
       if (!receipt) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This registration receipt is unavailable." }); }
       if (!await context.lockDepartmentForWrite(client, receipt.department_id)) {
@@ -91,14 +94,16 @@ export function registerRegistrationReceiptRoutes(app: FastifyInstance, context:
     const client = await context.pool.connect();
     try {
       await client.query("BEGIN");
+      const eventId = await lockEventForRegistrationReceipt(client, hash);
+      if (!eventId) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This waitlist receipt is unavailable for your account." }); }
       const result = await client.query<{ id: string; department_id: string; event_id: string; party_id: string | null }>(
         `SELECT registration.id,event.department_id,registration.event_id,registration.party_id
            FROM event_registrations registration JOIN service_events event ON event.id=registration.event_id
            JOIN department_memberships membership ON membership.department_id=event.department_id AND membership.user_id=$2
            JOIN app_users account ON account.id=membership.user_id AND lower(btrim(account.email))=lower(btrim(registration.email))
-          WHERE registration.cancellation_token_hash=$1 AND registration.status IN ('registered','waitlisted')
+          WHERE registration.cancellation_token_hash=$1 AND event.id=$3 AND registration.status IN ('registered','waitlisted')
             AND event.cancelled_at IS NULL AND event.event_date>=CURRENT_DATE
-          FOR UPDATE OF event,registration`, [hash, userId],
+          FOR UPDATE OF registration`, [hash, userId, eventId],
       );
       const receipt = result.rows[0];
       if (!receipt) {

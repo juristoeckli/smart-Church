@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import type { CalendarAppointmentTarget } from "./module-registry";
+import { translate } from "./i18n";
 
-type Link = CalendarAppointmentTarget & { title: string };
+type Link = CalendarAppointmentTarget & {
+  title: string;
+  signupGroup?: { id: string; name: string };
+  publicSignup?: { name: string; token: string };
+};
 
-export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen }: {
+export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen, onOpenSignupGroup }: {
   departmentId: string; eventId: string; onOpen: (target: CalendarAppointmentTarget) => void;
+  onOpenSignupGroup?: (groupId: string) => void;
 }) {
   const [links, setLinks] = useState<Link[]>([]);
   const [error, setError] = useState(false);
@@ -19,10 +25,25 @@ export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen }: {
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
   }, [departmentId, eventId]);
-  if (error) return <p role="status">Linked Calendar appointments are unavailable.</p>;
+  if (error) return <p role="status">{translate("events.linkedCalendarUnavailable")}</p>;
   if (!links.length) return null;
-  return <section className="event-details-section" aria-label="Linked Calendar appointments">
-    {links.map(link => <button className="button button-secondary" type="button" key={link.appointmentId + ":" + link.originalStartAt}
-      aria-label={"Open in Calendar: " + link.title} onClick={() => onOpen(link)}>Open in Calendar{links.length > 1 ? " · " + link.title : ""}</button>)}
+  const openCalendar = translate("events.openLinkedCalendar");
+  const manageGroup = translate("events.manageLinkedSignupGroup");
+  const openForm = translate("events.openLinkedSignupForm");
+  return <section className="event-details-section event-calendar-links" aria-label={translate("events.linkedCalendarAppointments")}>
+    {links.map(({ appointmentId, originalStartAt, date, title, signupGroup, publicSignup }) =>
+      <div className="event-calendar-link-actions" key={appointmentId + ":" + originalStartAt}>
+        <button className="button button-secondary" type="button" aria-label={openCalendar + " · " + title}
+          onClick={() => onOpen({ appointmentId, originalStartAt, date })}>
+          {openCalendar}{links.length > 1 ? " · " + title : ""}
+        </button>
+        {signupGroup && onOpenSignupGroup && <button className="button button-secondary" type="button"
+          onClick={() => onOpenSignupGroup(signupGroup.id)}>{manageGroup} · {signupGroup.name}</button>}
+        {publicSignup && <a className="button button-secondary" href={"/join-group/" + encodeURIComponent(publicSignup.token)}
+          target="_blank" rel="noreferrer">
+          {openForm} · {publicSignup.name}
+        </a>}
+      </div>
+    )}
   </section>;
 }

@@ -108,6 +108,20 @@
 
 .event-role-category-filter{display:grid;gap:4px;color:var(--muted);font-size:10px}.event-role-category-filter select{height:34px;min-width:150px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit}
 
+.event-calendar-links {
+  display: grid;
+  gap: 0.5rem;
+}
+.event-calendar-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.event-calendar-link-actions .button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .event-registration-window form {
   margin-top: 0.65rem;
 }

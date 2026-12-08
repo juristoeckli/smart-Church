@@ -136,17 +136,21 @@ export function PublicEventRegistration({ token }: { token: string }) {
         body: JSON.stringify({ firstName: String(values.get("firstName")).trim(), lastName: String(values.get("lastName")).trim(), email: String(values.get("email")).trim(), ...(values.has("waitlistEmail") ? { waitlistEmail: true } : {}), ...(values.has("emailReceipt") ? { emailReceipt: true } : {}), ...(guestSeats.length ? { guests: guestSeats } : {}), ...(event?.formRevision ? { formRevision: event.formRevision, answers: answers("primary-") } : {}) }),
       });
       const result = await response.json() as Pick<PublicRegistrationEvent,
-        "registrationState" | "registrationOpensAt" | "registrationClosesAt" | "registrationTimeZone"> & {
+        "registrationState" | "registrationOpensAt" | "registrationClosesAt" | "registrationTimeZone" | "waitlistMode"> & {
         status?: "registered" | "waitlisted"; cancellationToken?: string; attendees?: typeof attendees;
-        receiptEmail?: "sent" | "unavailable" | "pending"; error?: string;
+        receiptEmail?: "sent" | "unavailable" | "pending"; error?: string; code?: string;
       };
       if (!response.ok || !result.status) {
-        if (result.registrationState === "scheduled" || result.registrationState === "closed") {
+        if (result.registrationState === "scheduled" || result.registrationState === "closed" || result.registrationState === "full") {
           setEvent(current => current && {
             ...current, registrationOpen: false, registrationState: result.registrationState,
             registrationOpensAt: result.registrationOpensAt, registrationClosesAt: result.registrationClosesAt,
-            registrationTimeZone: result.registrationTimeZone,
+            registrationTimeZone: result.registrationTimeZone, waitlistMode: result.waitlistMode ?? current.waitlistMode,
           });
+          return;
+        }
+        if (result.code === "capacity-full") {
+          setError(publicText(language, "notEnoughPlaces"));
           return;
         }
         throw new Error(publicErrorText(language, result.error ?? "Could not submit your registration."));
@@ -238,6 +242,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
   </section></main>;
 
   const remainingPlaces = event?.capacity ? Math.max(event.capacity - event.registeredCount, 0) : null;
+  const waitlistHasPriority = event?.waitlistMode === "automatic" && event.waitlistCount > 0;
   const registrationState = event?.registrationState ?? (event?.registrationOpen ? "open" : "closed");
   const opensAt = registrationState === "scheduled"
     ? formatRegistrationTime(event?.registrationOpensAt, language, event?.registrationTimeZone) : undefined;
@@ -254,11 +259,11 @@ export function PublicEventRegistration({ token }: { token: string }) {
         : registrationState !== "open" || !event.registrationOpen ? <p className="public-registration-message" role="status">
             {registrationState === "scheduled"
               ? opensAt ? publicText(language, "registrationOpensAt", { date: opensAt }) : publicText(language, "registrationScheduled")
-              : publicText(language, "registrationClosed")}
+              : publicText(language, registrationState === "full" ? "registrationFull" : "registrationClosed")}
           </p>
           : <>
             {closesAt && <p className="public-registration-message">{publicText(language, "registrationClosesAt", { date: closesAt })}</p>}
-            <p className="public-registration-capacity">{remainingPlaces === null ? publicText(language, "registrationOpen") : publicText(language, remainingPlaces === 1 ? "placeRemaining" : "placesRemaining", { count: remainingPlaces })}{event.waitlistCount ? publicText(language, "waitlistCount", { count: event.waitlistCount }) : ""}</p>
+            <p className="public-registration-capacity">{waitlistHasPriority ? publicText(language, "registrationWaitlistPriority") : remainingPlaces === null ? publicText(language, "registrationOpen") : publicText(language, remainingPlaces === 1 ? "placeRemaining" : "placesRemaining", { count: remainingPlaces })}{event.waitlistCount ? publicText(language, "waitlistCount", { count: event.waitlistCount }) : ""}</p>
             <form className="public-registration-form" onSubmit={(submitEvent) => void register(submitEvent)}>
               <div className="form-row"><label>{publicText(language, "firstName")}<input name="firstName" autoComplete="given-name" maxLength={80} required /></label><label>{publicText(language, "lastName")}<input name="lastName" autoComplete="family-name" maxLength={80} required /></label></div>
               <label>{publicText(language, "email")}<input type="email" name="email" autoComplete="email" maxLength={254} required /></label>
@@ -274,7 +279,7 @@ export function PublicEventRegistration({ token }: { token: string }) {
               </fieldset>)}
               {guests.length < 9 && <button type="button" className="button button-secondary" disabled={sending} onClick={() => { setGuests((current) => [...current, { key: nextGuestKey, firstName: "", lastName: "" }]); setNextGuestKey((key) => key + 1); }}>{publicText(language, "addAttendee")}</button>}
               {event.receiptEmailAvailable && <label className="public-registration-check-option"><input type="checkbox" name="emailReceipt" />{publicText(language, "emailReceiptOptIn")}</label>}
-              {event.capacity != null && <label className="public-registration-check-option"><input type="checkbox" name="waitlistEmail" />{publicText(language, "waitlistEmailOptIn")}</label>}
+              {event.waitlistMode !== "disabled" && event.capacity != null && <label className="public-registration-check-option"><input type="checkbox" name="waitlistEmail" />{publicText(language, "waitlistEmailOptIn")}</label>}
               <p className="public-registration-privacy">{publicText(language, event.formRevision ? "registrationAnswersPrivacy" : "eventPrivacy")}</p>
               {error && <p className="public-registration-error" role="alert">{error}</p>}
               <button className="button button-primary" type="submit" disabled={sending}>{sending ? publicText(language, "submitting") : publicText(language, "register")}</button>

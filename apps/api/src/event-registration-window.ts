@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { appointmentWallTime, canonicalTimeZone, resolveAppointmentWallTime } from "./calendar-time.js";
+import { countRegisteredEventAttendees, eventWaitlistModes, promoteAutomaticEventWaitlist, type EventWaitlistMode } from "./event-registration-waitlist.js";
 
 const zone = "COALESCE(zone.name,'UTC')";
 export const registrationTimeZoneSql = zone;
@@ -15,6 +16,9 @@ export const registrationStateSql = `CASE
 export type RegistrationState = "scheduled" | "open" | "closed";
 export type PublicRegistrationWindow = {
   registration_state: RegistrationState;
+  registration_waitlist_mode: EventWaitlistMode;
+  registration_capacity: number | null;
+  registered_count: number;
   registration_opens_at: Date | null;
   registration_closes_at: Date | null;
   registration_time_zone: string;
@@ -22,7 +26,9 @@ export type PublicRegistrationWindow = {
 
 export function publicRegistrationWindow(row: PublicRegistrationWindow) {
   return {
-    registrationState: row.registration_state,
+    registrationState: row.registration_state === "open" && row.registration_waitlist_mode === "disabled"
+      && row.registration_capacity !== null && row.registered_count >= row.registration_capacity ? "full" as const : row.registration_state,
+    waitlistMode: row.registration_waitlist_mode,
     registrationTimeZone: row.registration_time_zone,
     ...(row.registration_opens_at ? { registrationOpensAt: row.registration_opens_at.toISOString() } : {}),
     ...(row.registration_closes_at ? { registrationClosesAt: row.registration_closes_at.toISOString() } : {}),
@@ -33,16 +39,20 @@ export function publicRegistrationWindow(row: PublicRegistrationWindow) {
 export async function readPublicRegistrationWindow(db: Pick<PoolClient, "query">, eventId: string) {
   const { rows: [window] } = await db.query<PublicRegistrationWindow>(
     `SELECT ${registrationStateSql} AS registration_state,
-            event.registration_opens_at,event.registration_closes_at,${zone} AS registration_time_zone
+            event.registration_opens_at,event.registration_closes_at,${zone} AS registration_time_zone,
+            event.registration_waitlist_mode,event.registration_capacity,
+            CASE WHEN event.registration_waitlist_mode='disabled' AND event.registration_capacity IS NOT NULL
+              THEN (SELECT count(*)::int FROM event_registrations WHERE event_id=event.id AND status='registered')
+              ELSE 0 END AS registered_count
        FROM service_events event ${registrationTimeZoneJoinSql}
       WHERE event.id=$1`, [eventId],
   );
   return window;
 }
 
-type BoundsRow = { opens_at: Date | null; closes_at: Date | null; time_zone: string };
+type BoundsRow = { opens_at: Date | null; closes_at: Date | null; time_zone: string; waitlist_mode: EventWaitlistMode };
 type Params = { id: string };
-type WindowInput = { opensAt: string | null; closesAt: string | null; expectedVersion: string };
+type WindowInput = { opensAt: string | null; closesAt: string | null; expectedVersion: string; waitlistMode?: EventWaitlistMode };
 type Dependencies = {
   pool: Pool | null;
   available: () => boolean;
@@ -55,11 +65,13 @@ const params = { type: "object", required: ["id"], properties: { id: { type: "st
 const nullableWallTime = { anyOf: [{ type: "null" }, { type: "string", pattern: "^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$" }] } as const;
 const windowBody = { type: "object", additionalProperties: false, required: ["opensAt", "closesAt", "expectedVersion"], properties: {
   opensAt: nullableWallTime, closesAt: nullableWallTime, expectedVersion: { type: "string", pattern: "^[0-9a-f]{64}$" },
+  waitlistMode: { type: "string", enum: eventWaitlistModes },
 } } as const;
 
 async function readWindow(db: Pick<Pool, "query">, departmentId: string, eventId: string, lock = false) {
   const { rows: [window] } = await db.query<BoundsRow>(
-    `SELECT event.registration_opens_at AS opens_at,event.registration_closes_at AS closes_at,${zone} AS time_zone
+    `SELECT event.registration_opens_at AS opens_at,event.registration_closes_at AS closes_at,${zone} AS time_zone,
+            event.registration_waitlist_mode AS waitlist_mode
        FROM service_events event ${registrationTimeZoneJoinSql}
       WHERE event.department_id=$1 AND event.id=$2 AND event.source_system IS NULL AND event.cancelled_at IS NULL
       ${lock ? "FOR UPDATE OF event" : ""}`, [departmentId, eventId],
@@ -73,7 +85,8 @@ function windowResult(row: BoundsRow, departmentId: string, eventId: string) {
     opensAt: row.opens_at ? appointmentWallTime(row.opens_at.getTime(), timeZone).slice(0, 16) : null,
     closesAt: row.closes_at ? appointmentWallTime(row.closes_at.getTime(), timeZone).slice(0, 16) : null,
     timeZone,
-    version: createHash("sha256").update(JSON.stringify([departmentId, eventId, row.opens_at, row.closes_at, row.time_zone])).digest("hex"),
+    waitlistMode: row.waitlist_mode,
+    version: createHash("sha256").update(JSON.stringify([departmentId, eventId, row.opens_at, row.closes_at, row.time_zone, row.waitlist_mode])).digest("hex"),
   };
 }
 
@@ -126,15 +139,24 @@ export function registerEventRegistrationWindowRoutes(app: FastifyInstance, {
       if (opensAt && closesAt && opensAt >= closesAt) {
         return reply.code(400).send({ error: "Registration must close after it opens." });
       }
-      if (opensAt !== window.opens_at || closesAt !== window.closes_at) {
+      const waitlistMode = request.body.waitlistMode ?? window.waitlist_mode;
+      if (opensAt !== window.opens_at || closesAt !== window.closes_at || waitlistMode !== window.waitlist_mode) {
         await client.query(
-          "UPDATE service_events SET registration_opens_at=$3,registration_closes_at=$4 WHERE department_id=$1 AND id=$2",
-          [departmentId, eventId, opensAt, closesAt],
+          `UPDATE service_events SET registration_opens_at=$3,registration_closes_at=$4,registration_waitlist_mode=$5
+            WHERE department_id=$1 AND id=$2`,
+          [departmentId, eventId, opensAt, closesAt, waitlistMode],
         );
+        if (waitlistMode === "automatic" && window.waitlist_mode !== "automatic") {
+          await promoteAutomaticEventWaitlist(client, eventId);
+        }
       }
+      const registeredCount = await countRegisteredEventAttendees(client, eventId);
       await client.query("COMMIT");
       committed = true;
-      return windowResult({ ...window, opens_at: opensAt, closes_at: closesAt }, departmentId, eventId);
+      return {
+        ...windowResult({ ...window, opens_at: opensAt, closes_at: closesAt, waitlist_mode: waitlistMode }, departmentId, eventId),
+        registeredCount,
+      };
     } finally {
       try {
         if (!committed) await client.query("ROLLBACK");

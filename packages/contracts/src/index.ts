@@ -316,6 +316,7 @@ export interface ServiceEvent extends ServiceEventFactSelection {
   registrationCapacity?: number;
   registrationToken?: string;
   registrationCount?: number;
+  registrationWaitlistMode?: EventRegistrationWaitlistMode;
   cancelledAt?: string;
   cancelledBy?: string;
   cancellationReason?: string;
@@ -351,7 +352,7 @@ export interface EventRecurrence {
   endDate: string;
 }
 
-export type CreateServiceEvent = Omit<ServiceEvent, "id" | "seriesId" | "registrationToken" | "registrationCount" | "positions"> & {
+export type CreateServiceEvent = Omit<ServiceEvent, "id" | "seriesId" | "registrationToken" | "registrationCount" | "registrationWaitlistMode" | "positions"> & {
   positions?: (Omit<ServicePosition, "guestAssigneeName"> & { guestAssigneeName?: string | null })[];
   recurrence?: EventRecurrence;
 };
@@ -376,6 +377,8 @@ export interface RegistrationQuestion {
   options?: string[];
 }
 
+export type EventRegistrationWaitlistMode = "manual" | "automatic" | "disabled";
+
 export interface PublicRegistrationEvent {
   formRevision?: string;
   questions?: RegistrationQuestion[];
@@ -390,7 +393,8 @@ export interface PublicRegistrationEvent {
   registeredCount: number;
   waitlistCount: number;
   registrationOpen: boolean;
-  registrationState?: "scheduled" | "open" | "closed";
+  registrationState?: "scheduled" | "open" | "closed" | "full";
+  waitlistMode?: EventRegistrationWaitlistMode;
   registrationOpensAt?: string;
   registrationClosesAt?: string;
   registrationTimeZone?: string;

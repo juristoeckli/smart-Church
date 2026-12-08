@@ -4,7 +4,7 @@ import { RegistrationAnswers, readRegistrationAnswers } from "./EventRegistratio
 import { translate } from "./i18n";
 
 type Questions = { revision: string | null; questions: RegistrationQuestion[] };
-type Result = { registrations: EventRegistration[]; registeredCount: number };
+type Result = { registrations: EventRegistration[]; registeredCount: number; promotedIds?: string[] };
 
 export function EventOrganizerRegistration({ eventId, departmentId, csrfToken, onRegistered }: {
   eventId: string;
@@ -85,10 +85,12 @@ export function EventOrganizerRegistration({ eventId, departmentId, csrfToken, o
         if (response.status === 409 && (result.code === "form-changed" || result.error?.startsWith("The signup questions changed."))) {
           setStale(true);
         }
-        setError(result.error ?? translate("events.organizerRegistrationFailed"));
+        setError(result.code === "capacity-full"
+          ? translate("events.organizerRegistrationCapacityFull")
+          : result.error ?? translate("events.organizerRegistrationFailed"));
         return;
       }
-      onRegistered({ registrations: result.registrations, registeredCount: result.registeredCount });
+      onRegistered({ registrations: result.registrations, registeredCount: result.registeredCount, promotedIds: result.promotedIds });
       element.reset();
       setGuests([]);
       setNotice(translate(result.registrations[0].status === "waitlisted"

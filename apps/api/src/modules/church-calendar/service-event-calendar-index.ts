@@ -13,9 +13,11 @@ type ServiceEventCalendarLink = {
   recurrence: Recurrence | null;
   overrideStart: string | null;
   extra: boolean;
+  signupGroup: { id: string; name: string } | null;
+  publicSignup: { name: string; token: string } | null;
 };
 
-export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, departmentId: string, eventId: string | null, userId: string, canViewGroupCalendars: boolean) {
+export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, departmentId: string, eventId: string | null, userId: string, canViewGroupCalendars: boolean, canManageSignupGroups = false) {
   const { rows } = await db.query<ServiceEventCalendarLink>(`
     WITH candidates AS (
       SELECT service_event_id AS event_id,appointment_id,occurrence_start
@@ -38,7 +40,14 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
            appointment.id AS "appointmentId",COALESCE(exception.overrides->>'title',appointment.title) AS title,
            to_char(candidate.occurrence_start,'YYYY-MM-DD"T"HH24:MI:SS') AS "originalStartAt",
            to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,appointment.recurrence,
-           exception.overrides->>'startsAt' AS "overrideStart",extra.starts_at IS NOT NULL AS extra
+           exception.overrides->>'startsAt' AS "overrideStart",extra.starts_at IS NOT NULL AS extra,
+           CASE WHEN $5 AND signup_group.id IS NOT NULL
+             THEN jsonb_build_object('id',signup_group.id,'name',signup_group.name) END AS "signupGroup",
+           CASE WHEN signup_group.status='active' AND signup_group.source_system IS NULL
+                  AND signup_group.public_signup_enabled AND signup_group.public_signup_token IS NOT NULL
+                  AND event.cancelled_at IS NULL AND calendar.scope<>'personal'
+                  AND NOT appointment.internal_only AND COALESCE(exception.overrides->'internalOnly','false'::jsonb)<>'true'::jsonb
+             THEN jsonb_build_object('name',signup_group.name,'token',signup_group.public_signup_token) END AS "publicSignup"
       FROM candidates candidate
       JOIN service_events event ON event.department_id=$1 AND event.id=candidate.event_id
         AND ($2::uuid IS NULL OR event.id=$2)
@@ -46,6 +55,10 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
       JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
       LEFT JOIN church_calendar_appointment_exceptions exception ON exception.appointment_id=appointment.id AND exception.original_start=candidate.occurrence_start
       LEFT JOIN church_calendar_extra_dates extra ON extra.appointment_id=appointment.id AND extra.starts_at=candidate.occurrence_start
+      LEFT JOIN church_groups signup_group ON $2::uuid IS NOT NULL AND signup_group.department_id=appointment.department_id
+        AND signup_group.status<>'archived'
+        AND signup_group.id::text=(CASE WHEN exception.overrides ? 'signupGroupId' THEN exception.overrides->>'signupGroupId'
+                                        ELSE appointment.signup_group_id::text END)
      WHERE appointment.archived_at IS NULL AND calendar.archived_at IS NULL
        AND (CASE WHEN exception.overrides ? 'linkedEventId' THEN exception.overrides->>'linkedEventId'
                  ELSE appointment.linked_event_id::text END)=event.id::text
@@ -54,7 +67,7 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
          SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
           WHERE membership.user_id=$3 AND membership.department_id=$1 AND member.group_id=calendar.group_id AND member.status='active'
        ))))
-     ORDER BY candidate.occurrence_start,appointment.id`, [departmentId, eventId, userId, canViewGroupCalendars]);
+     ORDER BY candidate.occurrence_start,appointment.id`, [departmentId, eventId, userId, canViewGroupCalendars, canManageSignupGroups]);
   return rows.filter(row => row.extra || calendarOccurrenceExists(row, row.originalStartAt));
 }
 

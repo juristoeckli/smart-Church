@@ -24,9 +24,10 @@ import { calendarPrintDocument } from "./calendar-print";
 import { AppointmentTemplates } from "./AppointmentTemplates";
 import { applyAppointmentTemplate } from "./appointment-template-draft";
 import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
-import { applyServiceRoleSlotCounts, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
+import { applyServiceRoleSlotCounts, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { translateFor } from "../../i18n";
+import { publicText } from "../../public-translations";
 import { calendarRoleCounts, calendarSlotKeys } from "./calendar-role-slots";
 
 type Scope = "community" | "group" | "personal";
@@ -34,7 +35,9 @@ type View = "day" | "week" | "month" | "year" | "list";
 type Calendar = { id: string; name: string; scope: Scope; groupId: string | null; groupName?: string; ownerUserId: string | null; color: string; sortOrder?: number; isOwner?: boolean; canManage?: boolean; canCreateAppointment?: boolean; allowMemberAppointments?: boolean; defaultServicePlanTemplateId?: string | null; hasPublicFeed?: boolean; canSubscribe?: boolean; hasSubscription?: boolean };
 type Frequency = "daily" | "weekly" | "monthly" | "monthly_weekday" | "yearly" | "manual";
 type Recurrence = { frequency: Frequency; interval: number; weekdays: number[]; weekday?: number; weekOfMonth?: number; endsOn?: string; count?: number; dates?: string[] };
-type EventRegistration = { token: string; capacity: number | null; open: boolean; registered: number; waitlisted: number };
+type EventRegistration = Pick<PublicRegistrationEvent, "registrationState" | "waitlistMode"> & {
+  token: string; capacity: number | null; open: boolean; registered: number; waitlisted: number;
+};
 type LinkedResourceBooking = {
   id: string; name: string; status: string; scope: "series" | "occurrence";
   leadInMinutes: number; cleanupMinutes: number; timeMismatch?: boolean; canManageStatus?: boolean;
@@ -824,12 +827,17 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const registration = item.eventRegistration;
     const linkedEventId = item.linkedEventId;
     const signupGroupId = item.signupGroupId;
-    const hasWaitlist = registration?.capacity != null && registration.registered >= registration.capacity;
+    const registrationState = registration?.registrationState ?? (registration?.open ? "open" : "closed");
+    const hasWaitlist = registration && registration.waitlistMode !== "disabled" && (
+      (registration.capacity != null && registration.registered >= registration.capacity)
+      || (registration.waitlistMode === "automatic" && registration.waitlisted > 0)
+    );
     return <>
       {item.signupToken ? <a className="church-calendar-signup-link" href={`/join-group/${item.signupToken}`} target="_blank" rel="noreferrer">Sign up: {item.signupGroupName ?? "Group"}</a> : item.signupGroupName ? <span className="church-calendar-signup-link">Registration group: {item.signupGroupName}</span> : null}
       {signupGroupId && item.signupGroupName && item.canManage && onNavigateEntity && <button type="button" className="church-calendar-event-link" onClick={() => onNavigateEntity("group", signupGroupId)}>Open registration group</button>}
       {registration && <div className="church-calendar-registration">
-        {registration.open ? <a className="church-calendar-signup-link" href={`/register/${registration.token}`} target="_blank" rel="noreferrer">{hasWaitlist ? "Join event waitlist" : "Register for event"}</a> : <span>Event registration closed</span>}
+        {registrationState === "open" ? <a className="church-calendar-signup-link" href={`/register/${registration.token}`} target="_blank" rel="noreferrer">{hasWaitlist ? "Join event waitlist" : "Register for event"}</a>
+          : <span>{publicText(language, registrationState === "scheduled" ? "registrationScheduled" : registrationState === "full" ? "registrationFull" : "registrationClosed")}</span>}
         <span>{registration.registered}{registration.capacity == null ? "" : ` of ${registration.capacity}`} registered{registration.waitlisted ? ` · ${registration.waitlisted} waitlisted` : ""}</span>
       </div>}
       {showBookingSummary && occurrenceBookings.length > 0 && <span className="church-calendar-signup-link">{approvedBookings + pendingBookings
