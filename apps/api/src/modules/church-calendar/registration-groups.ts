@@ -25,11 +25,19 @@ export async function lockRegistrationTemplate(client: PoolClient, departmentId:
 }
 
 export async function copyRegistrationForm(client: PoolClient, departmentId: string, templateGroupId: string, groupIds: string[]) {
+  // Older Community schemas support templates without the immediate admission option.
+  const schema = await client.query<{ supported: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.group_signup_forms')
+         AND attname='connected_admission' AND NOT attisdropped
+     ) AS supported`,
+  );
+  const connectedAdmission = schema.rows[0]?.supported;
   // Copy form settings only. Draft groups start empty with public signup disabled.
   await client.query(
-    `INSERT INTO group_signup_forms(group_id,department_id,revision,questions,default_role,heading,active_seat_limit,waitlist_limit,counted_roles)
+    `INSERT INTO group_signup_forms(group_id,department_id,revision,questions,default_role,heading,active_seat_limit,waitlist_limit,counted_roles${connectedAdmission ? ",connected_admission" : ""})
      SELECT generated.group_id,template.department_id,gen_random_uuid(),template.questions,template.default_role,template.heading,
-            template.active_seat_limit,template.waitlist_limit,template.counted_roles
+            template.active_seat_limit,template.waitlist_limit,template.counted_roles${connectedAdmission ? ",template.connected_admission" : ""}
        FROM group_signup_forms template CROSS JOIN unnest($3::uuid[]) generated(group_id)
       WHERE template.group_id=$1 AND template.department_id=$2`,
     [templateGroupId, departmentId, groupIds],

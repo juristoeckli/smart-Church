@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CalendarAppointmentTarget } from "./module-registry";
 import { translate } from "./i18n";
+import { GroupSignupQr } from "./EventRegistrationQr";
 
 type Link = CalendarAppointmentTarget & {
   title: string;
@@ -43,6 +44,9 @@ export function ServiceEventCalendarLinks({ departmentId, eventId, onOpen, onOpe
           target="_blank" rel="noreferrer">
           {openForm} · {publicSignup.name}
         </a>}
+        {signupGroup && publicSignup && onOpenSignupGroup &&
+          <GroupSignupQr key={signupGroup.id + ":" + publicSignup.token} departmentId={departmentId}
+            groupId={signupGroup.id} groupName={publicSignup.name} />}
       </div>
     )}
   </section>;

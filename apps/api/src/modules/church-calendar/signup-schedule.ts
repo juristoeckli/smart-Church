@@ -121,7 +121,7 @@ async function canPublishScheduledSignup(client: PoolClient, departmentId: strin
 const signupTokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 async function publishScheduledSignup(client: PoolClient, departmentId: string, groupId: string, closesAt: Date, deactivateAt: Date | null) {
-  // The native signup form retains manager review and rejects requests once its window closes.
+  // Apply the occurrence cutoff without changing the copied form settings.
   await client.query(
     `INSERT INTO group_signup_forms(group_id,department_id,revision,questions,closes_at)
       VALUES($1,$2,gen_random_uuid(),'[]'::jsonb,$3)

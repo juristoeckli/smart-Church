@@ -117,11 +117,23 @@
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+.event-calendar-link-actions > .event-registration-qr {
+  flex-basis: 100%;
+  margin-top: 0;
+}
 .event-calendar-link-actions .button {
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.event-facts-calendars fieldset {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.35rem 0 0;
+  margin: 0;
+  border: 0;
+}
+.event-facts-calendars button { justify-self: start; }
 .event-description-editor,
 .event-description-reference-picker {
   display: grid;

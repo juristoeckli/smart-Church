@@ -99,7 +99,7 @@ function ManageFactDefinitions({ departmentId, csrfToken, definitions, onChanged
 function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable }: { departmentId: string; eventDate: string; churchToolsAvailable: boolean }) {
   const [from, setFrom] = useState(eventDate.slice(0, 7) + "-01");
   const [to, setTo] = useState(eventDate.slice(0, 10));
-  const [calendarId, setCalendarId] = useState("");
+  const [calendarIds, setCalendarIds] = useState<string[]>([]);
   const [exportSource, setExportSource] = useState("local");
   const [includeCancelled, setIncludeCancelled] = useState(false);
   const [includeEmpty, setIncludeEmpty] = useState(false);
@@ -109,6 +109,8 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable }: { d
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
+    setCalendars([]);
+    setCalendarIds([]);
     void fetch("/api/modules/church-calendar/calendars", { headers: { "x-department-id": departmentId }, signal: controller.signal })
       .then(response => response.ok ? response.json() as Promise<{ id: string; name: string }[]> : [])
       .then(rows => { if (!controller.signal.aborted && Array.isArray(rows)) setCalendars(rows); })
@@ -123,7 +125,7 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable }: { d
     try {
       const parameters = new URLSearchParams({ from, to });
       if (exportChurchTools && includeCancelled) parameters.set("includeCancelled", "true");
-      if (!exportChurchTools && calendarId) parameters.set("calendarId", calendarId);
+      if (!exportChurchTools && calendarIds.length) parameters.set("calendarIds", calendarIds.join(","));
       if (!exportChurchTools && includeEmpty) parameters.set("includeEmpty", "true");
       const path = exportChurchTools ? "/api/modules/sync/churchtools/recorded-event-facts-export" : "/api/events/recorded-facts-export";
       const response = await fetch(path + "?" + parameters, { headers: { "x-department-id": departmentId } });
@@ -152,10 +154,26 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable }: { d
     {exportChurchTools && <label className="event-registration-toggle"><input type="checkbox" checked={includeCancelled} onChange={event => setIncludeCancelled(event.currentTarget.checked)} /><span>Include cancelled events</span></label>}
     {!exportChurchTools && <label className="event-registration-toggle"><input type="checkbox" checked={includeEmpty}
       onChange={event => setIncludeEmpty(event.currentTarget.checked)} /><span>{translate("events.exportFactsIncludeEmpty")}</span></label>}
-    {!exportChurchTools && calendars.length > 0 && <label>Calendar<select value={calendarId} onChange={event => setCalendarId(event.target.value)}>
-      <option value="">All events</option>
-      {calendars.map(calendar => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
-    </select></label>}
+    {!exportChurchTools && calendars.length > 0 && <details className="event-facts-calendars">
+      <summary>{translate("events.factsExportCalendars")} · {calendarIds.length
+        ? translate("events.factsCalendarCount").replace("{count}", String(calendarIds.length))
+        : translate("events.factsAllCalendars")}</summary>
+      <fieldset>
+        <legend className="sr-only">{translate("events.factsExportCalendars")}</legend>
+        {calendars.map(({ id, name }) => {
+          const selected = calendarIds.includes(id);
+          return <label key={id} className="event-registration-toggle"><input type="checkbox" checked={selected}
+            disabled={busy || (!selected && calendarIds.length >= 20)}
+            onChange={event => {
+              const checked = event.currentTarget.checked;
+              setCalendarIds(current => checked ? [...current, id] : current.filter(value => value !== id));
+            }} /><span>{name}</span></label>;
+        })}
+        {calendars.length > 20 && <small>{translate("events.factsCalendarLimit")}</small>}
+        {calendarIds.length > 0 && <button type="button" className="button button-secondary" disabled={busy}
+          onClick={() => setCalendarIds([])}>{translate("events.factsClearCalendars")}</button>}
+      </fieldset>
+    </details>}
     <button className="button button-secondary" type="submit" disabled={busy || !from || !to || from > to}>
       {busy ? "Exporting…" : "Download CSV"}
     </button>

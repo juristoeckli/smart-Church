@@ -17,7 +17,9 @@ type ServiceEventCalendarLink = {
   publicSignup: { name: string; token: string } | null;
 };
 
-export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, departmentId: string, eventId: string | null, userId: string, canViewGroupCalendars: boolean, canManageSignupGroups = false) {
+type EventCalendarExportFilter = { calendarIds: readonly string[]; from: string; to: string };
+
+export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, departmentId: string, eventId: string | null, userId: string, canViewGroupCalendars: boolean, canManageSignupGroups = false, exportFilter?: EventCalendarExportFilter) {
   const { rows } = await db.query<ServiceEventCalendarLink>(`
     WITH candidates AS (
       SELECT service_event_id AS event_id,appointment_id,occurrence_start
@@ -27,12 +29,12 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
       SELECT linked_event_id,id,starts_at FROM church_calendar_appointments
        WHERE department_id=$1 AND linked_event_id IS NOT NULL AND ($2::uuid IS NULL OR linked_event_id=$2)
       UNION
-      SELECT CASE WHEN exception.overrides->>'linkedEventId' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+      SELECT CASE WHEN exception.overrides->>'linkedEventId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
                   THEN (exception.overrides->>'linkedEventId')::uuid END, exception.appointment_id, exception.original_start
         FROM church_calendar_appointment_exceptions exception
         JOIN church_calendar_appointments appointment ON appointment.id=exception.appointment_id AND appointment.department_id=$1
        WHERE exception.overrides->>'linkedEventId' IS NOT NULL
-         AND ($2::uuid IS NULL OR exception.overrides->>'linkedEventId'=$2::uuid::text)
+         AND ($2::uuid IS NULL OR lower(exception.overrides->>'linkedEventId')=$2::uuid::text)
     )
     SELECT event.id AS "eventId",calendar.id AS "calendarId",calendar.name AS "calendarName",
            CASE WHEN jsonb_typeof(exception.overrides->'tags')='array'
@@ -60,14 +62,19 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
         AND signup_group.id::text=(CASE WHEN exception.overrides ? 'signupGroupId' THEN exception.overrides->>'signupGroupId'
                                         ELSE appointment.signup_group_id::text END)
      WHERE appointment.archived_at IS NULL AND calendar.archived_at IS NULL
-       AND (CASE WHEN exception.overrides ? 'linkedEventId' THEN exception.overrides->>'linkedEventId'
+       AND ($6::uuid[] IS NULL OR calendar.id=ANY($6))
+       AND ($7::date IS NULL OR (event.cancelled_at IS NULL AND event.event_date BETWEEN $7::date AND $8::date))
+       AND (CASE WHEN exception.overrides ? 'linkedEventId' THEN lower(exception.overrides->>'linkedEventId')
                  ELSE appointment.linked_event_id::text END)=event.id::text
        AND NOT COALESCE(exception.cancelled,false)
        AND (calendar.scope='community' OR calendar.owner_user_id=$3 OR (calendar.scope='group' AND ($4 OR EXISTS (
          SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
           WHERE membership.user_id=$3 AND membership.department_id=$1 AND member.group_id=calendar.group_id AND member.status='active'
        ))))
-     ORDER BY candidate.occurrence_start,appointment.id`, [departmentId, eventId, userId, canViewGroupCalendars, canManageSignupGroups]);
+     ORDER BY candidate.occurrence_start,appointment.id`, [
+    departmentId, eventId, userId, canViewGroupCalendars, canManageSignupGroups,
+    exportFilter?.calendarIds ?? null, exportFilter?.from ?? null, exportFilter?.to ?? null,
+  ]);
   return rows.filter(row => row.extra || calendarOccurrenceExists(row, row.originalStartAt));
 }
 

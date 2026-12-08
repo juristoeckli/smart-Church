@@ -16,6 +16,7 @@ import { setGroupPublicSignup, captureSignupAnswers, prepareSignupQuestions, rea
 import { previewGroupWaitlistPromotion, promotionBatchSize } from "./group-waitlist-promotion.js";
 import { checkGroupAdmissionCapacity } from "./signup-capacity.js";
 import { defaultSignupPolicy, editableSignupPolicy, normalizeSignupPolicy, signupState } from "./signup-policy.js";
+import { sendPublicSignupQr } from "../../public-signup-qr.js";
 import { registerGroupDuplication } from "./group-duplication.js";
 import { createGroupWithdrawalReceipt, registerPublicGroupWithdrawal } from "./group-withdrawal.js";
 import { registerCommunityReplication } from "./replication.js";
@@ -500,6 +501,20 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     });
 
     const signupFormParams = { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } as const;
+    routes.get<{ Params: { id: string } }>("/api/groups/:id/signup-qr", { schema: { params: signupFormParams } }, async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const departmentId = await department(request, reply, "groups_manage");
+      if (!departmentId) return reply;
+      const { rows: [group] } = await pool!.query<{ public_signup_token: string }>(
+        `SELECT public_signup_token FROM church_groups
+          WHERE department_id=$1 AND id=$2 AND source_system IS NULL AND status='active'
+            AND public_signup_enabled AND public_signup_token IS NOT NULL`,
+        [departmentId, request.params.id],
+      );
+      if (!group) return reply.code(404).send({ error: "Public signup is unavailable for this group." });
+      return sendPublicSignupQr(reply, "group", group.public_signup_token);
+    });
+
     function getSignupGroup(db: typeof pool | PoolClient, departmentId: string, groupId: string, lock = false) {
       return db!.query<{ source_system: string | null; time_zone: string }>(
         `SELECT church_group.source_system,site.time_zone FROM church_groups church_group

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { csvDocument } from "./csv-export.js";
+import { loadServiceEventCalendarLinks } from "./modules/church-calendar/service-event-calendar-index.js";
+import { isServerModuleEnabled } from "./modules/module-sdk.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { serviceEventBuiltInFactKeys, type ServiceEventBuiltInFact, type ServiceEventFactDefinition, type ServiceEventFacts, type ServiceEventFactsPeriod } from "@smart-church/contracts";
@@ -14,6 +16,7 @@ type Dependencies = {
 const path = "/api/events/:id/recorded-facts";
 const definitionsPath = "/api/events/recorded-fact-definitions";
 const numericValue = /^-?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,3})?$/;
+const calendarIdPattern = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const definitionFields = 'id,label,kind,unit,options,archived_at AS "archivedAt",sort_order AS "sortOrder",'
   + 'encode(sha256(convert_to(jsonb_build_array(label,kind,unit,options,sort_order)::text,\'UTF8\')),\'hex\') AS revision';
 const definitionOrder = 'sort_order ASC NULLS LAST,lower(label) COLLATE "C",id';
@@ -263,38 +266,46 @@ export function registerServiceEventFactsRoutes(app: FastifyInstance, { pool, av
     } finally { client.release(); }
   });
 
-  app.get<{ Querystring: { from: string; to: string; calendarId?: string; includeEmpty?: boolean } }>("/api/events/recorded-facts-export", {
+  app.get<{ Querystring: { from: string; to: string; calendarId?: string; calendarIds?: string; includeEmpty?: boolean } }>("/api/events/recorded-facts-export", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: { type: "string", format: "date" }, to: { type: "string", format: "date" },
-      calendarId: { type: "string", format: "uuid" }, includeEmpty: { type: "boolean" },
+      calendarId: { type: "string", format: "uuid" },
+      calendarIds: { type: "string", maxLength: 739, pattern: `^${calendarIdPattern}(?:,${calendarIdPattern}){0,19}$` },
+      includeEmpty: { type: "boolean" },
     } } },
   }, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
-    const { from, to, calendarId, includeEmpty = false } = request.query;
+    const { from, to, calendarId, calendarIds, includeEmpty = false } = request.query;
     if (from > to) return reply.code(400).send({ error: "The end date must be on or after the start date." });
-    let calendarFilter = "";
-    const values: (string | boolean | null)[] = [departmentId, from, to, includeEmpty];
-    if (calendarId) {
+    if (calendarId && calendarIds) return reply.code(400).send({ error: "Use either calendarId or calendarIds." });
+    const selectedCalendars = calendarIds ? [...new Set(calendarIds.toLowerCase().split(","))] : calendarId ? [calendarId] : [];
+    let linkedEventIds: string[] | null = null;
+    if (selectedCalendars.length) {
+      const actorId = request.authenticatedUser?.id;
+      if (!actorId || !isServerModuleEnabled("church-calendar")) return reply.code(404).send({ error: "Calendar filtering is unavailable." });
       const { rows: [schema] } = await pool!.query<{ ready: boolean }>(
-        "SELECT to_regclass('church_calendar_event_generations') IS NOT NULL AND to_regclass('church_calendar_appointments') IS NOT NULL AND to_regclass('church_calendar_calendars') IS NOT NULL AS ready",
+        `SELECT EXISTS(SELECT 1 FROM departments WHERE id=$1 AND 'church-calendar'=ANY(enabled_modules))
+            AND to_regclass('church_calendar_event_generations') IS NOT NULL
+            AND to_regclass('church_calendar_appointments') IS NOT NULL
+            AND to_regclass('church_calendar_calendars') IS NOT NULL
+            AND to_regclass('church_calendar_appointment_exceptions') IS NOT NULL
+            AND to_regclass('church_calendar_extra_dates') IS NOT NULL AS ready`, [departmentId],
       );
       if (!schema.ready) return reply.code(404).send({ error: "Calendar filtering is unavailable." });
-      values.push(calendarId, request.authenticatedUser?.id ?? null);
-      calendarFilter = `AND EXISTS (
-        SELECT 1 FROM church_calendar_event_generations generation
-        JOIN church_calendar_appointments appointment ON appointment.id=generation.appointment_id AND appointment.department_id=generation.department_id
-        JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
-        WHERE generation.department_id=event.department_id AND generation.service_event_id=event.id AND calendar.id=$5
-          AND calendar.archived_at IS NULL AND (calendar.scope<>'personal' OR calendar.owner_user_id=$6)
-      )`;
+      // Event managers have group calendar visibility. Personal calendars still require ownership.
+      const links = await loadServiceEventCalendarLinks(pool!, departmentId, null, actorId, true, false, {
+        calendarIds: selectedCalendars, from, to,
+      });
+      linkedEventIds = [...new Set(links.map(({ eventId }) => eventId))];
     }
     const [events, definitions] = await Promise.all([
       pool!.query<{ id: string; date: string; title: string; facts: ServiceEventFacts }>(
         `SELECT id,event_date::text AS date,title,COALESCE(recorded_facts,'{}'::jsonb) AS facts FROM service_events event
           WHERE department_id=$1 AND cancelled_at IS NULL AND event_date BETWEEN $2::date AND $3::date
-            AND ($4::boolean OR (recorded_facts IS NOT NULL AND recorded_facts<>'{}'::jsonb)) ${calendarFilter}
-          ORDER BY event_date,id LIMIT 10001`, values),
+            AND ($4::boolean OR (recorded_facts IS NOT NULL AND recorded_facts<>'{}'::jsonb))
+            AND ($5::uuid[] IS NULL OR event.id=ANY($5))
+          ORDER BY event_date,id LIMIT 10001`, [departmentId, from, to, includeEmpty, linkedEventIds]),
       pool!.query<ServiceEventFactDefinition>(
         "SELECT " + definitionFields + " FROM service_event_fact_definitions WHERE department_id=$1 ORDER BY " + definitionOrder, [departmentId]),
     ]);

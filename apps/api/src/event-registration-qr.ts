@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
-import QRCode from "qrcode";
+import { sendPublicSignupQr } from "./public-signup-qr.js";
 
 type Dependencies = {
   pool: Pool | null;
@@ -24,10 +24,6 @@ export function registerEventRegistrationQr(app: FastifyInstance, { pool, availa
       [departmentId, request.params.id],
     );
     if (!event) return reply.code(404).send({ error: "Public registration is unavailable for this event." });
-    const origin = publicOrigin();
-    if (!origin) return reply.code(503).send({ error: "Configure the public web address before creating a registration QR code." });
-    const signupUrl = new URL(`/register/${event.registration_token}`, origin).href;
-    const png = await QRCode.toBuffer(signupUrl, { type: "png", width: 512, margin: 4, errorCorrectionLevel: "M" });
-    return reply.type("image/png").header("Content-Disposition", 'inline; filename="event-registration-qr.png"').send(png);
+    return sendPublicSignupQr(reply, "event", event.registration_token, publicOrigin());
   });
 }
