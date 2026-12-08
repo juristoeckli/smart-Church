@@ -1,11 +1,15 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { calendarDescriptionForWrite, effectiveCalendarDescription, normalizeCalendarDescription, type CalendarDescriptionInput } from "./appointment-description.js";
 
-type TagInput = { name: string; color?: string | null; description?: string };
+const tagDescriptionLimit = 500;
+type TagInput = { name: string; color?: string | null } & CalendarDescriptionInput;
+const projection = `tag_key AS key,name,color,description,description_markdown AS "descriptionMarkdown"`;
 const fields = {
   name: { type: "string", minLength: 1, maxLength: 40 },
   color: { anyOf: [{ type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, { type: "null" }] },
-  description: { type: "string", maxLength: 500 },
+  description: { type: "string", maxLength: tagDescriptionLimit },
+  descriptionMarkdown: { type: ["string", "null"], maxLength: tagDescriptionLimit },
 } as const;
 const bodySchema = { type: "object", required: ["name"], additionalProperties: false, properties: fields } as const;
 const paramsSchema = { type: "object", required: ["key"], additionalProperties: false, properties: {
@@ -19,7 +23,7 @@ export function registerCalendarTagDefinitions(app: FastifyInstance, context: Mo
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
     const result = await context.pool.query(
-      `SELECT tag_key AS key,name,color,description FROM church_calendar_tag_definitions
+      `SELECT ${projection} FROM church_calendar_tag_definitions
         WHERE department_id=$1 ORDER BY lower(name),tag_key`, [departmentId],
     );
     return reply.header("Cache-Control", "no-store").send(result.rows);
@@ -42,6 +46,8 @@ export function registerCalendarTagDefinitions(app: FastifyInstance, context: Mo
     }
     const key = request.method === "POST" ? name.toLowerCase() : request.params!.key;
     if (key.length > 40) return reply.code(400).send({ error: "The tag name is too long." });
+    const changes = request.method === "DELETE" ? {} : normalizeCalendarDescription(request.body!, tagDescriptionLimit);
+    if (!changes) return reply.code(400).send({ error: "Enter a tag description up to 500 characters." });
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -49,15 +55,24 @@ export function registerCalendarTagDefinitions(app: FastifyInstance, context: Mo
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
       }
+      const previous = request.method === "PUT" ? (await client.query<{ description: string; description_markdown: string | null }>(
+        "SELECT description,description_markdown FROM church_calendar_tag_definitions WHERE department_id=$1 AND tag_key=$2 FOR UPDATE",
+        [departmentId, key],
+      )).rows[0] : undefined;
+      if (request.method === "PUT" && !previous) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Tag definition not found." });
+      }
+      const description = calendarDescriptionForWrite(changes, previous && effectiveCalendarDescription(previous));
       const result = request.method === "DELETE"
         ? await client.query("DELETE FROM church_calendar_tag_definitions WHERE department_id=$1 AND tag_key=$2 RETURNING tag_key AS key",
           [departmentId, key])
         : await client.query(request.method === "POST"
-          ? `INSERT INTO church_calendar_tag_definitions(department_id,tag_key,name,color,description) VALUES($1,$2,$3,$4,$5)
-             RETURNING tag_key AS key,name,color,description`
-          : `UPDATE church_calendar_tag_definitions SET name=$3,color=$4,description=$5 WHERE department_id=$1 AND tag_key=$2
-             RETURNING tag_key AS key,name,color,description`,
-          [departmentId, key, name, request.body?.color?.toLowerCase() ?? null, request.body?.description?.trim() ?? ""],
+          ? `INSERT INTO church_calendar_tag_definitions(department_id,tag_key,name,color,description,description_markdown)
+             VALUES($1,$2,$3,$4,$5,$6) RETURNING ${projection}`
+          : `UPDATE church_calendar_tag_definitions SET name=$3,color=$4,description=$5,description_markdown=$6
+             WHERE department_id=$1 AND tag_key=$2 RETURNING ${projection}`,
+          [departmentId, key, name, request.body?.color?.toLowerCase() ?? null, description.description, description.descriptionMarkdown],
         );
       if (!result.rowCount) {
         await client.query("ROLLBACK");

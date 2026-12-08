@@ -11,14 +11,14 @@ type CalendarDescription = { description: string; descriptionMarkdown: string | 
 type StoredCalendarDescription = { description: string; description_markdown?: string | null };
 const emptyDescription = { description: "", descriptionMarkdown: null };
 
-export function normalizeCalendarDescription(input: CalendarDescriptionInput): CalendarDescriptionInput | null {
+export function normalizeCalendarDescription(input: CalendarDescriptionInput, limit = calendarDescriptionLimit): CalendarDescriptionInput | null {
   const markup = input.descriptionMarkdown;
   if (markup !== undefined && markup !== null && (typeof markup !== "string"
-    || Array.from(markup).length > calendarDescriptionLimit || markup.includes("\0"))) return null;
+    || Array.from(markup).length > limit || markup.includes("\0"))) return null;
   const descriptionMarkdown = typeof markup === "string" ? (markup.trim() ? markup.replace(/\r\n?/g, "\n") : null) : markup;
   const plaintext = descriptionMarkdown ? eventDescriptionPlainText(descriptionMarkdown) : input.description;
   if (plaintext !== undefined && (typeof plaintext !== "string"
-    || Array.from(plaintext).length > calendarDescriptionLimit || plaintext.includes("\0"))) return null;
+    || Array.from(plaintext).length > limit || plaintext.includes("\0"))) return null;
   return { description: plaintext?.trim(), descriptionMarkdown };
 }
 

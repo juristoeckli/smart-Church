@@ -10,6 +10,7 @@ import { CalendarBookingDescription } from "./CalendarBookingDescription";
 import { CalendarEmbedCode } from "./CalendarEmbedCode";
 import { CalendarPublicAgendas } from "./CalendarPublicAgendas";
 import { CalendarTagManager, type CalendarTagDefinition } from "./CalendarTagManager";
+import { CalendarTagDescriptionButton, CalendarTagDescriptionDialog, hasCalendarTagDescription } from "./CalendarTagDescription";
 import { CalendarMeetingRequests } from "./CalendarMeetingRequests";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, Printer, Repeat2, RotateCcw, Trash2, X } from "lucide-react";
@@ -140,6 +141,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const selectionLocation = useRef<string | null>(null);
   const [tagDefinitions, setTagDefinitions] = useState<{ departmentId: string; rows: CalendarTagDefinition[] }>();
   const [tagManagerDepartment, setTagManagerDepartment] = useState<string>();
+  const [openTagDescription, setOpenTagDescription] = useState<{ departmentId: string; key: string }>();
   const [tagRevision, setTagRevision] = useState(0);
   const [tagFilter, setTagFilter] = useState<{ departmentId: string; tags: Map<string, string> }>();
   const [tagSearch, setTagSearch] = useState<{ departmentId: string; value: string }>();
@@ -307,6 +309,17 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     || (department.modulePermissions?.["church-calendar"] ?? []).includes("manage");
   const activeTagDefinitions = tagDefinitions?.departmentId === departmentId ? tagDefinitions.rows : [];
   const definitionsByKey = new Map(activeTagDefinitions.map((tag) => [tag.key, tag]));
+  const describedTag = openTagDescription?.departmentId === departmentId ? definitionsByKey.get(openTagDescription.key) : undefined;
+  const appointmentTags = new Map<string, string>();
+  if (showForm && editing) {
+    const tags = editing.canManage ? draft.tags.split(",") : editing.tags;
+    for (const tag of tags) {
+      const value = tag.trim();
+      const key = value.toLowerCase();
+      if (key && !appointmentTags.has(key)) appointmentTags.set(key, definitionsByKey.get(key)?.name ?? value);
+    }
+  }
+  useEffect(() => setOpenTagDescription(undefined), [departmentId]);
   useEffect(() => {
     const controller = new AbortController();
     let latest = 0;
@@ -911,11 +924,17 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           <legend>Match any selected tag</legend>
           <label>Search tags<input type="search" value={tagSearchText} onChange={(event) => setTagSearch({ departmentId, value: event.target.value })} /></label>
           <div className="church-calendar-tag-choices">
-            {filteredTagOptions.map(([key, label]) => <label key={key}><input type="checkbox"
-              checked={selectedTags?.has(key) ?? false} onChange={(event) => toggleTag(key, label, event.target.checked)} />
-              {definitionsByKey.get(key)?.color && <span className="church-calendar-tag-color" aria-hidden="true" style={{ backgroundColor: definitionsByKey.get(key)?.color ?? "" }} />}
-              <span title={definitionsByKey.get(key)?.description || undefined}>{label}</span>
-            </label>)}
+            {filteredTagOptions.map(([key, label]) => {
+              const tag = definitionsByKey.get(key);
+              return <div className="church-calendar-tag-choice" key={key}>
+                <label><input type="checkbox" checked={selectedTags?.has(key) ?? false} onChange={(event) => toggleTag(key, label, event.target.checked)} />
+                  {tag?.color && <span className="church-calendar-tag-color" aria-hidden="true" style={{ backgroundColor: tag.color }} />}
+                  <span title={tag?.description || undefined}>{label}</span>
+                </label>
+                {hasCalendarTagDescription(tag) && <CalendarTagDescriptionButton name={label} language={language} iconOnly
+                  onOpen={() => setOpenTagDescription({ departmentId, key })} />}
+              </div>;
+            })}
             {!filteredTagOptions.length && <span>No matching tags</span>}
           </div>
           {canManageTags && <button type="button" className="church-calendar-feed-button" onClick={() => setTagManagerDepartment(departmentId)}>Manage tags</button>}
@@ -999,6 +1018,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       </section></div>}
     {canManageTags && tagManagerDepartment === departmentId && <CalendarTagManager key={departmentId}
       departmentId={departmentId} csrfToken={csrfToken} tags={activeTagDefinitions} visibleCounts={visibleTagCounts}
+      onNavigateEntity={onNavigateEntity}
       onClose={() => setTagManagerDepartment(undefined)} onChange={() => setTagRevision((value) => value + 1)}
     />}
     {showCalendarForm && <div className="church-calendar-modal-backdrop" role="presentation"><section className="church-calendar-modal" role="dialog" aria-modal="true" aria-labelledby="calendar-create-heading"><header><div><span className="eyebrow">CALENDAR SETUP</span><h2 id="calendar-create-heading">New calendar</h2></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setShowCalendarForm(false)}><X size={18} /></button></header><form onSubmit={(event) => void createCalendar(event)}><label>Calendar name<input required maxLength={120} value={calendarName} onChange={(event) => setCalendarName(event.target.value)} /></label><label>Calendar type<select value={calendarScope} onChange={(event) => setCalendarScope(event.target.value as Scope)}><option value="personal">Personal</option>{canManageShared && <><option value="community">Community</option><option value="group">Group</option></>}</select></label>{calendarScope === "group" && <label>Group<select required value={groupId} onChange={(event) => setGroupId(event.target.value)}><option value="">Choose group</option>{choices.groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}<label>Color<input type="color" value={calendarColor} onChange={(event) => setCalendarColor(event.target.value)} /></label>
@@ -1103,7 +1123,14 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
               renderReferencePicker={(onInsert) => <EventDescriptionReferencePicker departmentId={departmentId} onInsert={onInsert} />}
             />}
       </div>
-      <label>Tags<input value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })} placeholder="Separate with commas" /></label>{activeTagDefinitions.length > 0 && (!editing || editing.canManage) && <label>Add managed tag<select value="" onChange={(event) => {
+      {appointmentTags.size > 0 && <ul className="church-calendar-appointment-tags wide" aria-label="Appointment tags">
+        {[...appointmentTags].map(([key, label]) => <li key={key}>
+          {hasCalendarTagDescription(definitionsByKey.get(key))
+            ? <CalendarTagDescriptionButton name={label} language={language} onOpen={() => setOpenTagDescription({ departmentId, key })} />
+            : <span className="church-calendar-tag-badge" data-no-translate>{label}</span>}
+        </li>)}
+      </ul>}
+      {(!editing || editing.canManage) && <label>Tags<input value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })} placeholder="Separate with commas" /></label>}{activeTagDefinitions.length > 0 && (!editing || editing.canManage) && <label>Add managed tag<select value="" onChange={(event) => {
         const key = event.target.value;
         if (key) setDraft((current) => {
           const keys = current.tags.split(",").map((tag) => tag.trim()).filter(Boolean);
@@ -1189,5 +1216,11 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         void load();
       }}
     />}<footer>{editing?.canManage && !confirmRemoval && <button type="button" className="button button-danger" onClick={() => setConfirmRemoval(true)} disabled={busy}><Trash2 size={15} /> Remove</button>}<span /><button type="button" className="button button-secondary" disabled={busy && confirmRemoval} onClick={() => setShowForm(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || !draft.title.trim() || !draft.calendarId}><Plus size={15} /> {busy ? "Saving…" : editing ? "Save changes" : "Create appointment"}</button></footer></form></section></div>}
+    {describedTag && hasCalendarTagDescription(describedTag) && <CalendarTagDescriptionDialog key={`${departmentId}:${describedTag.key}`}
+      departmentId={departmentId} tag={describedTag} language={language} onClose={() => setOpenTagDescription(undefined)}
+      onOpenReference={onNavigateEntity ? (reference) => {
+        setOpenTagDescription(undefined);
+        onNavigateEntity(reference.kind, reference.id);
+      } : undefined} />}
   </main>;
 }
