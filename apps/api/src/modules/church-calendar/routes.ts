@@ -25,6 +25,8 @@ import { foldIcsLine, hashFeedToken, icsEscape } from "../../calendar-feed-forma
 import { isResourceBookingManager } from "../../resource-booking-policy.js";
 import { prepareWorshipAgendaWrite } from "../../worship-agenda-song-access.js";
 import { registerAppointmentTemplates } from "./appointment-templates.js";
+import { calendarDescriptionForWrite, calendarDescriptionOverride, calendarDescriptionProperties, effectiveCalendarDescription,
+  generatedCalendarEventDescription, normalizeCalendarDescription, type CalendarDescriptionInput } from "./appointment-description.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
@@ -44,12 +46,12 @@ import { planCalendarSeriesSplit, type ExplicitDate } from "../../calendar-serie
 
 type CalendarScope = "community" | "group" | "personal";
 type AppointmentInput = {
-  calendarId: string; title: string; subtitle?: string; description?: string; startsAt: string; endsAt: string; allDay?: boolean;
+  calendarId: string; title: string; subtitle?: string; startsAt: string; endsAt: string; allDay?: boolean;
   place?: string; url?: string; internalOnly?: boolean; tags?: string[]; recurrence?: Recurrence | null; linkedEventId?: string | null;
   resourceBookingIds?: string[]; signupGroupId?: string | null; responsibleContactId?: string | null; timeZone?: string | null;
-};
+} & CalendarDescriptionInput;
 type AppointmentRow = {
-  id: string; calendar_id: string; title: string; subtitle: string; description: string; starts_at: string; ends_at: string;
+  id: string; calendar_id: string; title: string; subtitle: string; description: string; description_markdown?: string | null; starts_at: string; ends_at: string;
   all_day: boolean; place: string; url: string; internal_only: boolean; tags: string[]; recurrence: Recurrence | null;
   linked_event_id: string | null; created_by: string | null; calendar_scope: CalendarScope; calendar_name: string; responsible_contact_id?: string | null; responsible_name?: string | null;
   owner_user_id: string | null; group_id: string | null; signup_group_id?: string | null; has_image?: boolean;
@@ -60,7 +62,7 @@ type Occurrence = Record<string, unknown> & {
   startsAtUtc?: string | null; viewStartsAt?: string; viewEndsAt?: string; allDay?: boolean;
 };
 
-const calendarFields = ["title", "subtitle", "description", "startsAt", "endsAt", "allDay", "place", "url", "internalOnly", "tags", "linkedEventId", "signupGroupId", "responsibleContactId"] as const;
+const calendarFields = ["title", "subtitle", "description", "descriptionMarkdown", "startsAt", "endsAt", "allDay", "place", "url", "internalOnly", "tags", "linkedEventId", "signupGroupId", "responsibleContactId"] as const;
 
 function normalizeInput(input: AppointmentInput): AppointmentInput | string {
   const title = typeof input.title === "string" ? input.title.trim() : "";
@@ -88,9 +90,11 @@ function normalizeInput(input: AppointmentInput): AppointmentInput | string {
       if (initial.getUTCDay() !== recurrence.weekday || !ordinalMatches) return "The appointment start date must match the selected monthly weekday.";
     }
   }
+  const description = normalizeCalendarDescription(input);
+  if (!description) return "Enter an appointment description up to 8,000 characters.";
   const tags = Array.isArray(input.tags) ? [...new Set(input.tags.map((tag) => String(tag).trim().slice(0, 40)).filter(Boolean))].slice(0, 30) : [];
   return {
-    ...input, ...(input.timeZone !== undefined ? { timeZone } : {}), title, startsAt, endsAt, subtitle: String(input.subtitle ?? "").trim().slice(0, 240), description: String(input.description ?? "").trim().slice(0, 8000),
+    ...input, ...description, ...(input.timeZone !== undefined ? { timeZone } : {}), title, startsAt, endsAt, subtitle: String(input.subtitle ?? "").trim().slice(0, 240),
     place: String(input.place ?? "").trim().slice(0, 200), url: String(input.url ?? "").trim().slice(0, 1000), tags,
     recurrence: recurrence ? { frequency: recurrence.frequency, interval: Math.min(365, Math.max(1, Math.floor(Number(recurrence.interval) || 1))), weekdays: [...new Set((recurrence.weekdays ?? []).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))], ...(recurrence.frequency === "monthly_weekday" ? { weekday: recurrence.weekday, weekOfMonth: recurrence.weekOfMonth } : {}), endsOn: recurrence.endsOn, count: recurrence.count, dates: recurrence.dates } : null,
   };
@@ -1069,7 +1073,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       BETWEEN to_char($2::timestamp,'YYYY-MM-DD') AND to_char($3::timestamp,'YYYY-MM-DD')
       ${overlapping ? "OR (left(exception.overrides->>'endsAt',10) >= to_char($2::timestamp,'YYYY-MM-DD') AND COALESCE(left(exception.overrides->>'startsAt',10),to_char(exception.original_start,'YYYY-MM-DD')) <= to_char($3::timestamp,'YYYY-MM-DD'))" : ""}`;
     const result = await context.pool.query<AppointmentRow>(
-      `SELECT appointment.id,appointment.calendar_id,appointment.title,appointment.subtitle,appointment.description,
+      `SELECT appointment.id,appointment.calendar_id,appointment.title,appointment.subtitle,appointment.description,appointment.description_markdown,
               to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,
               to_char(appointment.ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at,
               appointment.all_day,appointment.place,appointment.url,appointment.internal_only,appointment.tags,appointment.recurrence,appointment.time_zone,department.time_zone AS location_time_zone,
@@ -1264,7 +1268,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           startsAtUtc: instants?.startsAtUtc ?? null, endsAtUtc: instants?.endsAtUtc ?? null, timeShifted: instants?.shifted ?? false, seriesStartsAt: row.starts_at, calendarId: row.calendar_id,
           calendarName: row.calendar_name, calendarScope: row.calendar_scope, groupId: row.group_id,
           title, ...(staffingAddition ? { displayTitle: title + " · " + staffingAddition } : {}),
-          subtitle: override.subtitle ?? row.subtitle, description: override.description ?? row.description,
+          subtitle: override.subtitle ?? row.subtitle, ...effectiveCalendarDescription(row, override),
           allDay, place: override.place ?? row.place, url: override.url ?? row.url,
           internalOnly, tags: override.tags ?? row.tags,
           recurrence: row.recurrence, linkedEventId: linkedEvent?.id ?? null, linkedEventCancelled: linkedEvent?.cancelled ?? false, eventRegistration,
@@ -1388,7 +1392,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         `SELECT appointment.id,appointment.title,to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,
                 to_char(appointment.ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at,appointment.recurrence,appointment.all_day,
                 appointment.time_zone,department.time_zone AS location_time_zone,
-                appointment.subtitle,appointment.description,appointment.place,appointment.url,appointment.internal_only,appointment.tags,
+                appointment.subtitle,appointment.description,appointment.description_markdown,appointment.place,appointment.url,appointment.internal_only,appointment.tags,
                 appointment.linked_event_id,appointment.created_by,appointment.calendar_id,calendar.scope AS calendar_scope,calendar.name AS calendar_name,
                 calendar.owner_user_id,calendar.group_id
            FROM church_calendar_appointments appointment JOIN departments department ON department.id=appointment.department_id
@@ -1528,11 +1532,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       for (const { original: start, date, startTime, endTime, allDay } of planned) {
         const eventId = randomUUID();
         const eventLocation = (row.place || row.calendar_name || "Church").slice(0, 160);
-        const eventDescription = row.description.slice(0, 2000) || null;
+        const description = generatedCalendarEventDescription(effectiveCalendarDescription(row, byStart.get(start)?.overrides));
         await client.query(
-          `INSERT INTO service_events(id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,asset_ids,positions,time_plan,recurrence_id,registration_enabled,registration_capacity,registration_token,fact_definition_ids,built_in_fact_keys,responsible_contact_id,additional_responsible_contact_ids,delegate_staffing)
-           VALUES($1,$2,$3,$4,$5::date,$6,$7::time,$8::time,$9,$10,'',ARRAY[]::uuid[],$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17::uuid[],$18::text[],$19::uuid,$20::uuid[],$21)`,
-          [eventId, departmentId, row.title, request.body.kind, date, allDay, startTime, endTime, eventLocation, eventDescription, JSON.stringify(positionsWithAssignments), JSON.stringify(items), row.id, registrationEnabled, registrationCapacity, registrationEnabled ? randomUUID() : null, factDefinitionIds, builtInFactKeys, localResponsibleContactIds[0] ?? null, localResponsibleContactIds.slice(1), delegateStaffing],
+          `INSERT INTO service_events(id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,asset_ids,positions,time_plan,recurrence_id,registration_enabled,registration_capacity,registration_token,fact_definition_ids,built_in_fact_keys,responsible_contact_id,additional_responsible_contact_ids,delegate_staffing,description_markdown)
+           VALUES($1,$2,$3,$4,$5::date,$6,$7::time,$8::time,$9,$10,'',ARRAY[]::uuid[],$11::jsonb,$12::jsonb,$13,$14,$15,$16,$17::uuid[],$18::text[],$19::uuid,$20::uuid[],$21,$22)`,
+          [eventId, departmentId, row.title, request.body.kind, date, allDay, startTime, endTime, eventLocation, description.description, JSON.stringify(positionsWithAssignments), JSON.stringify(items), row.id, registrationEnabled, registrationCapacity, registrationEnabled ? randomUUID() : null, factDefinitionIds, builtInFactKeys, localResponsibleContactIds[0] ?? null, localResponsibleContactIds.slice(1), delegateStaffing, description.descriptionMarkdown],
         );
         if (staffedPositions.length) {
           await client.query(
@@ -1706,7 +1710,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   app.post<{ Body: AppointmentInput & { createEventTemplateId?: string; roleSlotCounts?: StaffingRoleSlotCount[]; newResourceBookings?: ResourceSelection[]; newSignupGroup?: { templateGroupId?: string; throughDate?: string; leadDays?: number; autoPublish?: boolean; deactivateAfterDays?: number } } }>("/api/modules/church-calendar/appointments", { schema: { body: {
     type: "object", additionalProperties: false, required: ["calendarId", "title", "startsAt", "endsAt"],
-    properties: { newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, description: { type: "string", maxLength: 8000 }, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
+    properties: { newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
   } } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1714,6 +1718,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const normalized = normalizeInput(request.body);
     if (typeof normalized === "string") return responseError(reply, 400, normalized);
+    const description = calendarDescriptionForWrite(normalized);
     if ("responsibleContactId" in request.body) {
       if (!canSeePrivatePeople(request)) return responseError(reply, 403, "Private People access is required to set an appointment contact.");
       if (normalized.responsibleContactId) {
@@ -1889,19 +1894,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           return responseError(reply, template.status, template.error);
         }
         linkedEventId = randomUUID();
+        const eventDescription = generatedCalendarEventDescription(description);
         await client.query(
-          `INSERT INTO service_events(id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,asset_ids,positions,time_plan,fact_definition_ids,built_in_fact_keys,responsible_contact_id,additional_responsible_contact_ids,delegate_staffing)
-           VALUES($1,$2,$3,'service',$4::date,$5,$6::time,$7::time,$8,$9,'',ARRAY[]::uuid[],$10::jsonb,$11::jsonb,$12::uuid[],$13::text[],$14::uuid,$15::uuid[],$16)`,
+          `INSERT INTO service_events(id,department_id,title,kind,event_date,is_all_day,start_time,end_time,location,description,room,asset_ids,positions,time_plan,fact_definition_ids,built_in_fact_keys,responsible_contact_id,additional_responsible_contact_ids,delegate_staffing,description_markdown)
+           VALUES($1,$2,$3,'service',$4::date,$5,$6::time,$7::time,$8,$9,'',ARRAY[]::uuid[],$10::jsonb,$11::jsonb,$12::uuid[],$13::text[],$14::uuid,$15::uuid[],$16,$17)`,
           [linkedEventId, departmentId, normalized.title, eventDate, normalized.allDay ?? false, startTime, endTime,
-            (normalized.place || target.name || "Church").slice(0, 160), normalized.description?.slice(0, 2000) || null,
+            (normalized.place || target.name || "Church").slice(0, 160), eventDescription.description,
             JSON.stringify(template.positions), JSON.stringify(template.items), template.factDefinitionIds, template.builtInFactKeys,
-            template.localResponsibleContactIds[0] ?? null, template.localResponsibleContactIds.slice(1), template.delegateStaffing],
+            template.localResponsibleContactIds[0] ?? null, template.localResponsibleContactIds.slice(1), template.delegateStaffing, eventDescription.descriptionMarkdown],
         );
       }
       await client.query(
-        `INSERT INTO church_calendar_appointments(id,department_id,calendar_id,title,subtitle,description,starts_at,ends_at,all_day,place,url,internal_only,tags,recurrence,linked_event_id,signup_group_id,responsible_contact_id,created_by,time_zone)
-         VALUES($1,$2,$3,$4,$5,$6,$7::timestamp,$8::timestamp,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19)`,
-        [id, departmentId, normalized.calendarId, normalized.title, normalized.subtitle, normalized.description, normalized.startsAt, normalized.endsAt, normalized.allDay ?? false, normalized.place, normalized.url, normalized.internalOnly ?? false, normalized.tags, normalized.recurrence ? JSON.stringify(normalized.recurrence) : null, linkedEventId, signupGroupId, canSeePrivatePeople(request) ? normalized.responsibleContactId ?? null : null, userId(request), normalized.timeZone ?? null],
+        `INSERT INTO church_calendar_appointments(id,department_id,calendar_id,title,subtitle,description,starts_at,ends_at,all_day,place,url,internal_only,tags,recurrence,linked_event_id,signup_group_id,responsible_contact_id,created_by,time_zone,description_markdown)
+         VALUES($1,$2,$3,$4,$5,$6,$7::timestamp,$8::timestamp,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20)`,
+        [id, departmentId, normalized.calendarId, normalized.title, normalized.subtitle, description.description, normalized.startsAt, normalized.endsAt, normalized.allDay ?? false, normalized.place, normalized.url, normalized.internalOnly ?? false, normalized.tags, normalized.recurrence ? JSON.stringify(normalized.recurrence) : null, linkedEventId, signupGroupId, canSeePrivatePeople(request) ? normalized.responsibleContactId ?? null : null, userId(request), normalized.timeZone ?? null, description.descriptionMarkdown],
       );
       for (const start of signupOccurrenceStarts) {
         const groupId = await createDraftRegistrationGroup(client, departmentId, id, normalized.title, start);
@@ -2053,27 +2059,30 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("ROLLBACK");
         return responseError(reply, 423, "This location is read-only.");
       }
-      const current = await client.query<{ scope: CalendarScope; owner_user_id: string | null }>(
-        `SELECT calendar.scope,calendar.owner_user_id FROM church_calendar_appointments appointment
+      const { rows: [current] } = await client.query<{ scope: CalendarScope; owner_user_id: string | null; description: string; description_markdown: string | null }>(
+        `SELECT calendar.scope,calendar.owner_user_id,appointment.description,appointment.description_markdown
+         FROM church_calendar_appointments appointment
          JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
          WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
          FOR UPDATE OF appointment FOR SHARE OF calendar`, [row.id, departmentId],
       );
-      if (!current.rows[0] || !canManageCalendar(request, current.rows[0].scope, current.rows[0].owner_user_id)) {
+      if (!current || !canManageCalendar(request, current.scope, current.owner_user_id)) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "The appointment changed. Open it again before saving.");
       }
+      const selected = row.recurrence && occurrenceStart ? (await client.query<{ cancelled: boolean; overrides: Record<string, unknown> }>(
+        "SELECT cancelled,overrides FROM church_calendar_appointment_exceptions WHERE appointment_id=$1 AND original_start=$2::timestamp FOR UPDATE",
+        [row.id, occurrenceStart],
+      )).rows[0] : undefined;
+      const selectedDescription = effectiveCalendarDescription(current, selected?.overrides);
       if (scope === "occurrence" && row.recurrence) {
-        const overrides = Object.fromEntries(calendarFields.filter((field) => field in values).map((field) => [field, values[field]]));
-        if (!canSeePrivatePeople(request) && !("responsibleContactId" in request.body)) {
-          const existing = await client.query<{ overrides: Record<string, unknown> }>(
-            "SELECT overrides FROM church_calendar_appointment_exceptions WHERE appointment_id=$1 AND original_start=$2::timestamp",
-            [row.id, occurrenceStart],
-          );
-          if (existing.rows[0]?.overrides && Object.prototype.hasOwnProperty.call(existing.rows[0].overrides, "responsibleContactId")) {
-            const retainedResponsibleContactId = existing.rows[0].overrides.responsibleContactId;
-            overrides.responsibleContactId = typeof retainedResponsibleContactId === "string" && /^[0-9a-f-]{36}$/i.test(retainedResponsibleContactId) ? retainedResponsibleContactId : null;
-          }
+        const overrides = Object.fromEntries(calendarFields.filter(field => field !== "description" && field !== "descriptionMarkdown" && field in values)
+          .map(field => [field, values[field]]));
+        Object.assign(overrides, calendarDescriptionOverride(values, current, selected?.overrides));
+        if (!canSeePrivatePeople(request) && !("responsibleContactId" in request.body)
+          && selected?.overrides && Object.hasOwn(selected.overrides, "responsibleContactId")) {
+          const retainedResponsibleContactId = selected.overrides.responsibleContactId;
+          overrides.responsibleContactId = typeof retainedResponsibleContactId === "string" && /^[0-9a-f-]{36}$/i.test(retainedResponsibleContactId) ? retainedResponsibleContactId : null;
         }
         await client.query(
           `INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides,updated_by) VALUES($1,$2::timestamp,false,$3::jsonb,$4)
@@ -2099,14 +2108,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           await client.query("ROLLBACK");
           return responseError(reply, 409, "Choose an existing occurrence and a new start time that does not duplicate a neighboring occurrence.");
         }
-        const { rows: [selected] } = await client.query<{ cancelled: boolean; overrides: Record<string, unknown> }>(
-          "SELECT cancelled,overrides FROM church_calendar_appointment_exceptions WHERE appointment_id=$1 AND original_start=$2::timestamp FOR UPDATE",
-          [row.id, occurrenceStart],
-        );
         if (selected?.cancelled) {
           await client.query("ROLLBACK");
           return responseError(reply, 409, "Choose an active occurrence to split the series.");
         }
+        const baseDescription = effectiveCalendarDescription(current);
+        const preserveDescription = values.descriptionMarkdown === undefined
+          && (values.description === undefined || values.description === selectedDescription.description);
+        const description = preserveDescription ? baseDescription : calendarDescriptionForWrite(values, selectedDescription);
         const selectedOverrides = { ...selected?.overrides };
         function resolveSeriesLink(key: "linkedEventId" | "signupGroupId" | "responsibleContactId", original: string | null) {
           const proposed = values[key];
@@ -2118,14 +2127,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const signupGroupId = resolveSeriesLink("signupGroupId", row.signup_group_id ?? null);
         const responsibleContactId = resolveSeriesLink("responsibleContactId", row.responsible_contact_id ?? null);
         for (const field of calendarFields) {
-          if (field !== "linkedEventId" && field !== "signupGroupId" && field !== "responsibleContactId") delete selectedOverrides[field];
+          if (field === "linkedEventId" || field === "signupGroupId" || field === "responsibleContactId"
+            || (preserveDescription && (field === "description" || field === "descriptionMarkdown"))) continue;
+          delete selectedOverrides[field];
         }
         await client.query("UPDATE church_calendar_appointments SET recurrence=$2::jsonb,updated_at=now() WHERE id=$1", [row.id, JSON.stringify(plan.previousRule)]);
         await client.query("DELETE FROM church_calendar_meeting_requests WHERE appointment_id=$1 AND original_start >= $2::timestamp", [row.id, occurrenceStart]);
         await client.query(
-          `INSERT INTO church_calendar_appointments(id,department_id,calendar_id,title,subtitle,description,starts_at,ends_at,all_day,place,url,internal_only,tags,recurrence,linked_event_id,signup_group_id,responsible_contact_id,created_by,time_zone)
-           VALUES($1,$2,$3,$4,$5,$6,$7::timestamp,$8::timestamp,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19)`,
-          [newId, departmentId, row.calendar_id, values.title, values.subtitle, values.description, next.startsAt, next.endsAt, values.allDay ?? false, values.place, values.url, values.internalOnly ?? false, values.tags, JSON.stringify(plan.futureRule), eventId, signupGroupId, responsibleContactId, userId(request), timeZone],
+          `INSERT INTO church_calendar_appointments(id,department_id,calendar_id,title,subtitle,description,starts_at,ends_at,all_day,place,url,internal_only,tags,recurrence,linked_event_id,signup_group_id,responsible_contact_id,created_by,time_zone,description_markdown)
+           VALUES($1,$2,$3,$4,$5,$6,$7::timestamp,$8::timestamp,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20)`,
+          [newId, departmentId, row.calendar_id, values.title, values.subtitle, description.description, next.startsAt, next.endsAt, values.allDay ?? false, values.place, values.url, values.internalOnly ?? false, values.tags, JSON.stringify(plan.futureRule), eventId, signupGroupId, responsibleContactId, userId(request), timeZone, description.descriptionMarkdown],
         );
         await client.query(
           `INSERT INTO church_calendar_signup_schedules(appointment_id,lead_days,template_group_id,created_by,auto_publish,deactivate_after_days)
@@ -2145,6 +2156,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            SELECT $2,resource_booking_id,created_by,historical_actor_id,historical_actor_name FROM church_calendar_resource_links WHERE appointment_id=$1 AND occurrence_start IS NULL`, [row.id, newId],
         );
       } else {
+        const baseDescription = effectiveCalendarDescription(current);
+        // An older editor can submit the selected occurrence's plain override while changing unrelated series fields.
+        const description = values.descriptionMarkdown === undefined && selected && values.description === selectedDescription.description
+          ? baseDescription : calendarDescriptionForWrite(values, baseDescription);
         const currentOccurrenceStart = cleanLocalDateTime(request.body.occurrenceStartAt);
         const seriesStart = currentOccurrenceStart ? new Date(wallDate(row.starts_at).getTime() + wallDate(normalized.startsAt).getTime() - wallDate(currentOccurrenceStart).getTime()) : wallDate(normalized.startsAt);
         const seriesStartAt = localDateTime(seriesStart);
@@ -2156,11 +2171,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         );
         await client.query(
           `WITH changed AS (
-             UPDATE church_calendar_appointments SET title=$3,subtitle=$4,description=$5,starts_at=$6::timestamp,ends_at=$7::timestamp,all_day=$8,place=$9,url=$10,internal_only=$11,tags=$12,recurrence=$13::jsonb,linked_event_id=$14,signup_group_id=$15,responsible_contact_id=$16,time_zone=$17,updated_at=now()
+             UPDATE church_calendar_appointments SET title=$3,subtitle=$4,description=$5,starts_at=$6::timestamp,ends_at=$7::timestamp,all_day=$8,place=$9,url=$10,internal_only=$11,tags=$12,recurrence=$13::jsonb,linked_event_id=$14,signup_group_id=$15,responsible_contact_id=$16,time_zone=$17,description_markdown=$19,updated_at=now()
               WHERE id=$1 AND department_id=$2 RETURNING id
            ) UPDATE church_calendar_resource_links link SET occurrence_start=$6::timestamp
               FROM changed WHERE link.appointment_id=changed.id AND link.occurrence_start=$18::timestamp`,
-          [row.id, departmentId, values.title, values.subtitle, values.description, row.recurrence ? seriesStartAt : values.startsAt, row.recurrence ? seriesEndAt : values.endsAt, values.allDay ?? false, values.place, values.url, values.internalOnly ?? false, values.tags, normalized.recurrence ? JSON.stringify(normalized.recurrence) : null, values.linkedEventId ?? null, values.signupGroupId === undefined ? row.signup_group_id ?? null : values.signupGroupId, "responsibleContactId" in request.body ? normalized.responsibleContactId ?? null : row.responsible_contact_id ?? null, timeZone, row.recurrence ? null : row.starts_at],
+          [row.id, departmentId, values.title, values.subtitle, description.description, row.recurrence ? seriesStartAt : values.startsAt, row.recurrence ? seriesEndAt : values.endsAt, values.allDay ?? false, values.place, values.url, values.internalOnly ?? false, values.tags, normalized.recurrence ? JSON.stringify(normalized.recurrence) : null, values.linkedEventId ?? null, values.signupGroupId === undefined ? row.signup_group_id ?? null : values.signupGroupId, "responsibleContactId" in request.body ? normalized.responsibleContactId ?? null : row.responsible_contact_id ?? null, timeZone, row.recurrence ? null : row.starts_at, description.descriptionMarkdown],
         );
       }
       if (updateSeriesLinks) await updateCalendarSeriesResources(client, futureAppointmentId ?? row.id, resourceIds, userId(request), isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")));

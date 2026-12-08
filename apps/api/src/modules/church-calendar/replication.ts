@@ -1,3 +1,4 @@
+import { eventDescriptionPlainText } from "@smart-church/contracts";
 import { normalizeCalendarImageMetadata } from "./image-metadata.js";
 import type { PoolClient } from "pg";
 import { collectCalendarBookingEvidence, requireCalendarBookingModules, validateCalendarBookingSnapshots } from "../../calendar-booking-replication.js";
@@ -6,13 +7,13 @@ import type { ModuleServerContext, ReplicationExportContext, ReplicationRestoreC
 const tables = {
   calendars: { name: "church_calendar_calendars", key: "id", columns: "id name scope group_id owner_user_id color created_by created_at updated_at archived_at sort_order allow_member_appointments default_service_plan_template_id historical_actor_id historical_actor_name" },
   eventChatSettings: { name: "church_calendar_event_chat_settings", key: "department_id", columns: "calendar_ids activate_days_before deactivate_days_after updated_by" },
-  appointments: { name: "church_calendar_appointments", key: "id", columns: "id calendar_id title subtitle description starts_at ends_at all_day place url internal_only tags recurrence linked_event_id signup_group_id responsible_contact_id time_zone created_by created_at updated_at archived_at historical_actor_id historical_actor_name" },
+  appointments: { name: "church_calendar_appointments", key: "id", columns: "id calendar_id title subtitle description description_markdown starts_at ends_at all_day place url internal_only tags recurrence linked_event_id signup_group_id responsible_contact_id time_zone created_by created_at updated_at archived_at historical_actor_id historical_actor_name" },
   exceptions: { name: "church_calendar_appointment_exceptions", key: "appointment_id,original_start", columns: "appointment_id original_start cancelled overrides updated_by updated_at historical_actor_id historical_actor_name", child: true },
   signupSchedules: { name: "church_calendar_signup_schedules", key: "appointment_id", columns: "appointment_id lead_days template_group_id created_by auto_publish deactivate_after_days", child: true },
   signupDeactivations: { name: "church_calendar_signup_deactivations", key: "group_id", columns: "group_id deactivate_at signup_closes_at signup_token_hash" },
   dates: { name: "church_calendar_extra_dates", key: "appointment_id,starts_at", columns: "appointment_id starts_at ends_at created_by historical_actor_id historical_actor_name", child: true },
   images: { name: "church_calendar_appointment_images", key: "appointment_id", columns: "appointment_id content_type filename content uploaded_by updated_at historical_actor_id historical_actor_name image_metadata revision" },
-  templates: { name: "church_calendar_appointment_templates", key: "id", columns: "id calendar_id name title subtitle description place url internal_only tags" },
+  templates: { name: "church_calendar_appointment_templates", key: "id", columns: "id calendar_id name title subtitle description description_markdown place url internal_only tags" },
   generations: { name: "church_calendar_event_generations", key: "id", columns: "id appointment_id occurrence_start service_event_id template_id actor_user_id created_at historical_actor_id historical_actor_name" },
   tags: { name: "church_calendar_tag_definitions", key: "tag_key", columns: "tag_key name color description" },
   feeds: { name: "church_calendar_public_feeds", key: "calendar_id", columns: "calendar_id token_hash created_by created_at revoked_at historical_actor_id historical_actor_name" },
@@ -26,7 +27,7 @@ const tables = {
 } satisfies Record<string, { name: string; columns: string; key: string; child?: boolean }>;
 type Table = keyof typeof tables;
 type Row = Record<string, unknown>;
-type Snapshot = { version: 8; calendarBookingEvidence?: string } & Record<Table, Row[]>;
+type Snapshot = { version: 7 | 8 | 9; calendarBookingEvidence?: string } & Record<Table, Row[]>;
 const keys = Object.keys(tables) as Table[];
 const wallTimes = new Set(["starts_at", "ends_at", "original_start", "occurrence_start"]);
 const tokenTables = ["feeds", "agendaPublications", "subscriptions"] as const;
@@ -40,17 +41,49 @@ function record(value: unknown): value is Row {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function validRichDescription(markdown: unknown, plaintext: unknown) {
+  return typeof markdown === "string" && !!markdown.trim() && Array.from(markdown).length <= 8000
+    && !/[\0\r]/.test(markdown) && plaintext === eventDescriptionPlainText(markdown).trim();
+}
+
 function readSnapshot(input: unknown): Snapshot {
-  if (!record(input) || (input.version !== 7 && input.version !== 8)) throw new Error("The Church Calendar snapshot is invalid.");
+  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9)) {
+    throw new Error("The Church Calendar snapshot is invalid.");
+  }
+  const legacy = input.version < 9;
   for (const key of keys) {
-    const columns = tables[key].columns.split(" ");
+    const columns = tables[key].columns.split(" ").filter(column => !legacy || column !== "description_markdown");
     const rows = input.version === 7 && key === "eventChatSettings" ? [] : input[key];
     if (!Array.isArray(rows) || !rows.every((row) => record(row) &&
       Object.keys(row).length === columns.length && columns.every((column) => Object.hasOwn(row, column)))) {
       throw new Error(`Church Calendar snapshot rows for ${key} are invalid.`);
     }
   }
-  return (input.version === 7 ? { ...input, version: 8, eventChatSettings: [] } : input) as Snapshot;
+  const snapshot = (input.version === 7 ? { ...input, eventChatSettings: [] } : input) as Snapshot;
+  if (!legacy && [...snapshot.appointments, ...snapshot.templates].some(row =>
+    row.description_markdown !== null && !validRichDescription(row.description_markdown, row.description))) {
+    throw new Error("A Church Calendar snapshot appointment or template has an invalid formatted description.");
+  }
+  if (snapshot.exceptions.some(row => record(row.overrides) && Object.hasOwn(row.overrides, "descriptionMarkdown")
+    && (legacy || (row.overrides.descriptionMarkdown !== null && !validRichDescription(row.overrides.descriptionMarkdown, row.overrides.description))))) {
+    throw new Error("A Church Calendar snapshot occurrence has an invalid formatted description override.");
+  }
+  return snapshot;
+}
+
+async function rejectDescriptionDowngrade(client: Pick<PoolClient, "query">, departmentId: string, snapshot: Snapshot) {
+  if (snapshot.version === 9) return;
+  const { rowCount } = await client.query(
+    `SELECT 1 FROM church_calendar_appointments WHERE department_id=$1 AND description_markdown IS NOT NULL
+     UNION ALL
+     SELECT 1 FROM church_calendar_appointment_templates WHERE department_id=$1 AND description_markdown IS NOT NULL
+     UNION ALL
+     SELECT 1 FROM church_calendar_appointment_exceptions exception
+       JOIN church_calendar_appointments appointment ON appointment.id=exception.appointment_id
+      WHERE appointment.department_id=$1 AND exception.overrides ? 'descriptionMarkdown'
+     LIMIT 1`, [departmentId],
+  );
+  if (rowCount) throw new Error("The older Church Calendar snapshot omits this location's formatted appointment descriptions.");
 }
 
 
@@ -147,7 +180,7 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
 }
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<Snapshot> {
-  const snapshot = { version: 8 } as Snapshot;
+  const snapshot = { version: 9 } as Snapshot;
   for (const key of keys) {
     const table = tables[key];
     const columns = table.columns.split(" ").map((column) => {
@@ -180,6 +213,7 @@ async function insert(client: PoolClient, departmentId: string, key: Table, rows
     const result = await client.query(sql, columns.map((column) => {
       const value = (row as Row)[column];
       if (column === "content") return Buffer.from(String(value), "base64");
+      if (column === "description_markdown") return value ?? null;
       return jsonColumns.has(column) && value != null ? JSON.stringify(value) : value;
     }));
     if (result.rowCount !== 1) throw new Error("A Church Calendar snapshot record could not be restored.");
@@ -206,7 +240,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     return totals.rows[0].count;
   };
   context.replication.register({
-    schemaVersion: "8",
+    schemaVersion: "9",
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean(await count(pool, departmentId) || (await blockers(pool, departmentId)).length);
@@ -254,6 +288,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
         if (await count(client, departmentId)) throw new Error("The incoming standby snapshot omits existing Church Calendar data.");
         return;
       }
+      await rejectDescriptionDowngrade(client, departmentId, readSnapshot(input));
     },
     async prepareRestore(client, departmentId, input) {
       if (input === undefined) return;
@@ -274,7 +309,12 @@ export function registerCalendarReplication(context: ModuleServerContext) {
         return { ready: false, blockers: ["Restored Calendar and Scheduler booking links differ from the signed snapshot."] };
       }
       for (const key of keys) {
-        const rows = restoreContext ? snapshot[key].map((row) => mappedRow(row, restoreContext)) : snapshot[key];
+        const rows = snapshot[key].map(row => {
+          const normalized = snapshot.version < 9 && (key === "appointments" || key === "templates")
+            ? { ...row, description_markdown: null }
+            : row;
+          return restoreContext ? mappedRow(normalized, restoreContext) : normalized;
+        });
         const signature = (items: Row[]) => items.map((row) => JSON.stringify(canonical(row))).sort();
         if (JSON.stringify(signature(rows)) !== JSON.stringify(signature(actual[key]))) {
           return { ready: false, blockers: [`Church Calendar ${key} differs from the signed snapshot.`] };

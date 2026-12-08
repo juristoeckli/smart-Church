@@ -3,7 +3,7 @@ import {
   eventDescriptionLimit, eventDescriptionPlainText, eventDescriptionReferenceKey, formatEventDescriptionReference,
   parseEventDescription, safeEventDescriptionLink, type EventDescriptionInline, type EventDescriptionReference,
 } from "@smart-church/contracts";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 
 type ReferenceDisplay = {
   referenceLabels?: ReadonlyMap<string, string>;
@@ -67,11 +67,13 @@ type EventDescriptionEditorProps = {
   label?: string;
   placeholder?: string;
   name?: string;
+  maxLength?: number;
+  onOpenReference?: ReferenceDisplay["onOpenReference"];
   disabled?: boolean;
 };
 
 export function EventDescriptionEditor({ value, formatted, onChange, onFormattedChange, renderReferencePicker, referenceLabels,
-  label = translate("events.descriptionField"), placeholder, name, disabled }: EventDescriptionEditorProps) {
+  label = translate("events.descriptionField"), placeholder, name, maxLength = eventDescriptionLimit, onOpenReference, disabled }: EventDescriptionEditorProps) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [feedback, setFeedback] = useState("");
   const [linkAddress, setLinkAddress] = useState<string>();
@@ -82,8 +84,9 @@ export function EventDescriptionEditor({ value, formatted, onChange, onFormatted
     if (!input || disabled) return false;
     const [start, end] = selection();
     const next = value.slice(0, start) + text + value.slice(end);
-    if (next.length > eventDescriptionLimit) {
-      setFeedback(translate("events.descriptionLimit"));
+    if (next.length > maxLength) {
+      const limit = new Intl.NumberFormat(getActiveLanguage()).format(maxLength);
+      setFeedback(translate("events.descriptionLimit").replace("{count}", limit));
       return false;
     }
     setFeedback("");
@@ -167,12 +170,12 @@ export function EventDescriptionEditor({ value, formatted, onChange, onFormatted
       </div>}
       {!disabled && renderReferencePicker?.(insertReference)}
     </>}
-    <label>{label}<textarea ref={textarea} name={name} maxLength={eventDescriptionLimit} rows={4} disabled={disabled}
+    <label>{label}<textarea ref={textarea} name={name} maxLength={maxLength} rows={4} disabled={disabled}
       placeholder={placeholder} value={value} onChange={event => { setFeedback(""); onChange(event.currentTarget.value); }} /></label>
     {feedback && <small role="status">{feedback}</small>}
     {formatted && value.trim() && <div className="event-description-preview" role="region" aria-label={translate("events.descriptionPreview")}>
       <small>{translate("events.descriptionPreview")}</small>
-      <EventDescription source={value} referenceLabels={referenceLabels} />
+      <EventDescription source={value} referenceLabels={referenceLabels} onOpenReference={onOpenReference} />
     </div>}
   </div>;
 }

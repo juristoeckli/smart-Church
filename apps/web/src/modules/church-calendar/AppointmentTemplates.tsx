@@ -51,12 +51,13 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
     const signal = lifetime.current?.signal;
     setBusy(true); setError(""); setNotice("");
     try {
-      const { title, subtitle, description, place, url, internalOnly, tags } = draft;
+      const { title, subtitle, description, descriptionMarkdown, place, url, internalOnly, tags } = draft;
       const response = await fetch(id ? `${path}/${id}` : path, {
         method: action === "create" ? "POST" : action === "update" ? "PUT" : "DELETE", signal,
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken,
           ...(action !== "delete" ? { "content-type": "application/json" } : {}) },
         ...(action !== "delete" ? { body: JSON.stringify({ name: name.trim(), title, subtitle, description, place, url,
+          ...(descriptionMarkdown != null || action === "update" ? { descriptionMarkdown: descriptionMarkdown ?? null } : {}),
           internalOnly, tags: (Array.isArray(tags) ? tags : tags.split(",")).map((tag) => tag.trim()).filter(Boolean) }) } : {}),
       });
       const payload = await response.json() as AppointmentTemplate & { error?: string };

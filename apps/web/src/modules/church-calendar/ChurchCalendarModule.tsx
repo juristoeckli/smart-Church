@@ -15,6 +15,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, Printer, Repeat2, RotateCcw, Trash2, X } from "lucide-react";
 import { checkInAppointmentTarget } from "../../check-in-navigation";
 import type { ModuleContext } from "../../module-registry";
+import { EventDescription, EventDescriptionEditor } from "../../EventDescription";
+import { EventDescriptionReferencePicker, useEventDescriptionReferences } from "../../EventDescriptionReferences";
 import { serviceTemplateLabel, serviceTemplatesForCalendar } from "../../service-plan-template-metadata";
 import { CalendarResourceRequest } from "./CalendarResourceRequest";
 import { CalendarGroupMeeting } from "./CalendarGroupMeeting";
@@ -24,7 +26,7 @@ import { calendarPrintDocument } from "./calendar-print";
 import { AppointmentTemplates } from "./AppointmentTemplates";
 import { applyAppointmentTemplate } from "./appointment-template-draft";
 import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
-import { applyServiceRoleSlotCounts, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
+import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { translateFor } from "../../i18n";
 import { publicText } from "../../public-translations";
@@ -47,7 +49,7 @@ const requestLabels = { pending: "Awaiting response", accepted: "Accepted", decl
 type Appointment = {
   myMeetingResponse?: keyof typeof requestLabels;
   appointmentId: string; occurrenceStartAt: string; occurrenceEndAt: string; originalOccurrenceStartAt?: string; seriesTimeZone?: string | null; timeZone?: string; startsAtUtc?: string | null; timeShifted?: boolean; seriesStartsAt: string; calendarId: string; calendarName: string; calendarScope: Scope;
-  groupId?: string | null; title: string; displayTitle?: string; subtitle: string; description: string; allDay: boolean; place: string; url: string;
+  groupId?: string | null; title: string; displayTitle?: string; subtitle: string; description: string; descriptionMarkdown?: string | null; allDay: boolean; place: string; url: string;
   internalOnly: boolean; tags: string[]; recurrence: Recurrence | null; linkedEventId: string | null; resourceBookingIds: string[]; canManage: boolean;
   viewStartsAt?: string; viewEndsAt?: string; viewTimeZone?: string;
   reminder?: { minutesBefore?: number; clockTime?: string; clockTimeZone?: string; delivered: boolean } | null;
@@ -60,7 +62,7 @@ type ArchivedAppointment = { appointmentId: string; title: string; startsAt: str
 type ExtraDate = { startsAt: string; endsAt: string };
 type ChoiceSet = { registrationFormTemplates?: Array<{ id: string; name: string }>; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: Array<{ id: string; title: string; event_date: string }>; resourceBookings: Array<{ id: string; purpose: string; starts_at: string }>; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
 type PersonChoice = { id: string; name: string; qualificationIds?: string[] };
-type Draft = { timeZone: string; calendarId: string; title: string; subtitle: string; description: string; startsAt: string; endsAt: string; allDay: boolean; place: string; url: string; internalOnly: boolean; tags: string; repeat: boolean; frequency: Frequency; interval: number; weekdays: number[]; weekday: number; weekOfMonth: number; endsOn: string; count: string; manualDates: string; linkedEventId: string; resourceBookingIds: string[]; signupGroupId: string; responsibleContactId: string };
+type Draft = { timeZone: string; calendarId: string; title: string; subtitle: string; description: string; descriptionMarkdown?: string | null; startsAt: string; endsAt: string; allDay: boolean; place: string; url: string; internalOnly: boolean; tags: string; repeat: boolean; frequency: Frequency; interval: number; weekdays: number[]; weekday: number; weekOfMonth: number; endsOn: string; count: string; manualDates: string; linkedEventId: string; resourceBookingIds: string[]; signupGroupId: string; responsibleContactId: string };
 const initialDraft = (): Draft => ({ timeZone: "", calendarId: "", title: "", subtitle: "", description: "", startsAt: "", endsAt: "", allDay: false, place: "", url: "", internalOnly: false, tags: "", repeat: false, frequency: "weekly", interval: 1, weekdays: [], weekday: 0, weekOfMonth: 1, endsOn: "", count: "", manualDates: "", linkedEventId: "", resourceBookingIds: [], signupGroupId: "", responsibleContactId: "" });
 const namedTimeZones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
 const displayPreferencePrefix = "display-time-zone:";
@@ -196,6 +198,11 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [reminderClockZone, setReminderClockZone] = useState(viewerZone);
   const [scope, setScope] = useState<"occurrence" | "future" | "series">("occurrence");
   const [draft, setDraft] = useState<Draft>(initialDraft());
+  const descriptionLabels = useEventDescriptionReferences(departmentId, showForm ? draft.descriptionMarkdown : undefined);
+  const openDescriptionReference = onNavigateEntity && ((reference: EventDescriptionReference) => {
+    setShowForm(false);
+    onNavigateEntity(reference.kind, reference.id);
+  });
   const [calendarName, setCalendarName] = useState("");
   const [calendarSortOrder, setCalendarSortOrder] = useState("0");
   const [allowMemberAppointments, setAllowMemberAppointments] = useState(false);
@@ -470,7 +477,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const registrationDefault = item.recurrence?.endsOn ? (item.recurrence.endsOn < dateInput(maximumRegistrationDate) ? item.recurrence.endsOn : dateInput(maximumRegistrationDate)) : (() => { const date = new Date(seriesStart); date.setFullYear(date.getFullYear() + 1); return dateInput(date); })();
     setRegistrationThrough(registrationDefault);
     setRegistrationTemplateId("");
-    setDraft({ timeZone: item.seriesTimeZone ?? "", calendarId: item.calendarId, title: item.title, subtitle: item.subtitle, description: item.description, startsAt: item.occurrenceStartAt.slice(0,16), endsAt: item.occurrenceEndAt.slice(0,16), allDay: item.allDay, place: item.place, url: item.url, internalOnly: item.internalOnly, tags: item.tags.join(", "), repeat: Boolean(item.recurrence), frequency: item.recurrence?.frequency ?? "weekly", interval: item.recurrence?.interval ?? 1, weekdays: item.recurrence?.weekdays ?? [], weekday: item.recurrence?.weekday ?? new Date(`${item.occurrenceStartAt.slice(0,10)}T00:00:00`).getDay(), weekOfMonth: item.recurrence?.weekOfMonth ?? monthlyWeekdayParts(new Date(`${item.occurrenceStartAt.slice(0,10)}T00:00:00`)).weekOfMonth, endsOn: item.recurrence?.endsOn ?? "", count: item.recurrence?.count ? String(item.recurrence.count) : "", manualDates: item.recurrence?.dates?.join(", ") ?? "", linkedEventId: item.linkedEventId ?? "", resourceBookingIds: item.resourceBookingIds, signupGroupId: item.signupGroupId ?? "", responsibleContactId: item.responsibleContactId ?? "" });
+    setDraft({ timeZone: item.seriesTimeZone ?? "", calendarId: item.calendarId, title: item.title, subtitle: item.subtitle, description: item.description, descriptionMarkdown: item.descriptionMarkdown ?? null, startsAt: item.occurrenceStartAt.slice(0,16), endsAt: item.occurrenceEndAt.slice(0,16), allDay: item.allDay, place: item.place, url: item.url, internalOnly: item.internalOnly, tags: item.tags.join(", "), repeat: Boolean(item.recurrence), frequency: item.recurrence?.frequency ?? "weekly", interval: item.recurrence?.interval ?? 1, weekdays: item.recurrence?.weekdays ?? [], weekday: item.recurrence?.weekday ?? new Date(`${item.occurrenceStartAt.slice(0,10)}T00:00:00`).getDay(), weekOfMonth: item.recurrence?.weekOfMonth ?? monthlyWeekdayParts(new Date(`${item.occurrenceStartAt.slice(0,10)}T00:00:00`)).weekOfMonth, endsOn: item.recurrence?.endsOn ?? "", count: item.recurrence?.count ? String(item.recurrence.count) : "", manualDates: item.recurrence?.dates?.join(", ") ?? "", linkedEventId: item.linkedEventId ?? "", resourceBookingIds: item.resourceBookingIds, signupGroupId: item.signupGroupId ?? "", responsibleContactId: item.responsibleContactId ?? "" });
     if (item.canManage) {
       try { setExtraDates(await api<ExtraDate[]>(`/api/modules/church-calendar/appointments/${item.appointmentId}/extra-dates`, { headers })); }
       catch (reason) { setError(reason instanceof Error ? reason.message : "Could not load extra dates."); }
@@ -527,7 +534,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setBusy(true); setError(""); setNotice("");
     const manualDates = draft.manualDates.split(",").map((date) => date.trim()).filter(Boolean);
     const recurrence: Recurrence | null = draft.repeat ? { frequency: draft.frequency, interval: draft.interval, weekdays: draft.frequency === "weekly" ? draft.weekdays : [], ...(draft.frequency === "monthly_weekday" ? { weekday: draft.weekday, weekOfMonth: draft.weekOfMonth } : {}), ...(draft.endsOn ? { endsOn: draft.endsOn } : {}), ...(draft.count ? { count: Number(draft.count) } : {}), ...(draft.frequency === "manual" ? { dates: manualDates } : {}) } : null;
-    const payload = { timeZone: draft.timeZone || null, calendarId: draft.calendarId, title: draft.title.trim(), subtitle: draft.subtitle, description: draft.description, startsAt: localToIso(draft.startsAt), endsAt: localToIso(draft.endsAt), allDay: draft.allDay, place: draft.place, url: draft.url, internalOnly: draft.internalOnly, tags: draft.tags.split(",").map((tag) => tag.trim()).filter(Boolean), recurrence, ...(!contributorDraft ? {
+    const descriptionChanged = !editing || editing.description !== draft.description
+      || (editing.descriptionMarkdown ?? null) !== (draft.descriptionMarkdown ?? null);
+    const payload = { timeZone: draft.timeZone || null, calendarId: draft.calendarId, title: draft.title.trim(), subtitle: draft.subtitle,
+      ...(descriptionChanged ? { description: draft.description, descriptionMarkdown: draft.descriptionMarkdown } : {}), startsAt: localToIso(draft.startsAt), endsAt: localToIso(draft.endsAt), allDay: draft.allDay, place: draft.place, url: draft.url, internalOnly: draft.internalOnly, tags: draft.tags.split(",").map((tag) => tag.trim()).filter(Boolean), recurrence, ...(!contributorDraft ? {
       linkedEventId: draft.linkedEventId || null,
       ...(canBookWithDraft && newResourceBookings.length ? { newResourceBookings } : {}),
       ...(createEventTemplateId
@@ -1075,7 +1085,25 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         key={JSON.stringify([departmentId, accountId, editing.appointmentId, editing.occurrenceStartAt])}
         imageUrl={editing.imageUrl} departmentId={departmentId} csrfToken={csrfToken} editable={editing.canManage}
         busy={busy} isRecurring={!!editing.recurrence} onRemove={() => void removeAppointmentImage()} />}
-      <label className="wide">Description<textarea rows={4} maxLength={8000} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label><label>Tags<input value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })} placeholder="Separate with commas" /></label>{activeTagDefinitions.length > 0 && (!editing || editing.canManage) && <label>Add managed tag<select value="" onChange={(event) => {
+      <div className="wide">
+        {editing && !editing.canManage
+          ? (editing.description || editing.descriptionMarkdown) && <EventDescription
+              source={editing.descriptionMarkdown} fallback={editing.description} className="event-details-description"
+              referenceLabels={descriptionLabels} onOpenReference={openDescriptionReference} />
+          : <EventDescriptionEditor key={editing ? `${editing.appointmentId}:${editing.occurrenceStartAt}` : "new"}
+              value={draft.descriptionMarkdown ?? draft.description} formatted={draft.descriptionMarkdown != null}
+              maxLength={8000} referenceLabels={descriptionLabels} onOpenReference={openDescriptionReference}
+              onChange={(value) => setDraft((current) => current.descriptionMarkdown == null
+                ? { ...current, description: value }
+                : { ...current, description: eventDescriptionPlainText(value), descriptionMarkdown: value })}
+              onFormattedChange={(formatted, value) => setDraft((current) => ({
+                ...current, description: formatted ? eventDescriptionPlainText(value) : value,
+                descriptionMarkdown: formatted ? value : null,
+              }))}
+              renderReferencePicker={(onInsert) => <EventDescriptionReferencePicker departmentId={departmentId} onInsert={onInsert} />}
+            />}
+      </div>
+      <label>Tags<input value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })} placeholder="Separate with commas" /></label>{activeTagDefinitions.length > 0 && (!editing || editing.canManage) && <label>Add managed tag<select value="" onChange={(event) => {
         const key = event.target.value;
         if (key) setDraft((current) => {
           const keys = current.tags.split(",").map((tag) => tag.trim()).filter(Boolean);

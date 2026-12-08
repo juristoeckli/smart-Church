@@ -2,28 +2,31 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { calendarDescriptionForWrite, calendarDescriptionProperties, effectiveCalendarDescription,
+  normalizeCalendarDescription, type CalendarDescriptionInput } from "./appointment-description.js";
 
 type CalendarScope = "community" | "group" | "personal";
 type TemplateInput = {
-  name: string; title: string; subtitle?: string; description?: string; place?: string; url?: string;
+  name: string; title: string; subtitle?: string; place?: string; url?: string;
   internalOnly?: boolean; tags?: string[];
-};
+} & CalendarDescriptionInput;
 type CalendarAuthorization = (request: FastifyRequest, scope: CalendarScope, ownerId: string | null) => boolean;
 const uuid = { type: "string", format: "uuid" };
 const calendarParams = { type: "object", additionalProperties: false, required: ["id"], properties: { id: uuid } };
 const templateParams = { type: "object", additionalProperties: false, required: ["id", "templateId"], properties: { id: uuid, templateId: uuid } };
 const bodySchema = { type: "object", additionalProperties: false, required: ["name", "title"], properties: {
   name: { type: "string", minLength: 1, maxLength: 120 }, title: { type: "string", minLength: 1, maxLength: 160 },
-  subtitle: { type: "string", maxLength: 240 }, description: { type: "string", maxLength: 8000 },
+  subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties,
   place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 },
   internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } },
 } };
-const fields = `id,name,title,subtitle,description,place,url,internal_only AS "internalOnly",tags`;
+const fields = `id,name,title,subtitle,description,description_markdown AS "descriptionMarkdown",place,url,internal_only AS "internalOnly",tags`;
 function templateValues(input: TemplateInput) {
   const name = input.name.trim();
   const title = input.title.trim();
   const url = input.url?.trim() ?? "";
-  if (!name || !title) return null;
+  const description = normalizeCalendarDescription(input);
+  if (!name || !title || !description) return null;
   if (url) {
     try {
       const target = new URL(url);
@@ -31,8 +34,7 @@ function templateValues(input: TemplateInput) {
     } catch { return null; }
   }
   const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
-  return [name, title, input.subtitle?.trim() ?? "", input.description?.trim() ?? "", input.place?.trim() ?? "",
-    url, input.internalOnly === true, tags];
+  return { fields: [name, title, input.subtitle?.trim() ?? "", input.place?.trim() ?? "", url, input.internalOnly === true, tags], description };
 }
 
 export function registerAppointmentTemplates(app: FastifyInstance, context: ModuleServerContext, canManage: CalendarAuthorization) {
@@ -96,9 +98,11 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
   }, (request, reply) => write(request, reply, request.params.id, async (db, dept) => {
     const values = templateValues(request.body);
     if (!values) return { status: 400, body: { error: "Enter the template name and appointment title, with a valid HTTP(S) link if needed." } };
+    const description = calendarDescriptionForWrite(values.description);
     const stored = await db.query(`INSERT INTO church_calendar_appointment_templates
-      (id,department_id,calendar_id,name,title,subtitle,description,place,url,internal_only,tags)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${fields}`, [randomUUID(), dept, request.params.id, ...values]);
+      (id,department_id,calendar_id,name,title,subtitle,place,url,internal_only,tags,description,description_markdown)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${fields}`,
+    [randomUUID(), dept, request.params.id, ...values.fields, description.description, description.descriptionMarkdown]);
     return { status: 201, body: stored.rows[0] };
   }));
 
@@ -107,10 +111,16 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
   }, (request, reply) => write(request, reply, request.params.id, async (db, dept) => {
     const values = templateValues(request.body);
     if (!values) return { status: 400, body: { error: "Enter the template name and appointment title, with a valid HTTP(S) link if needed." } };
+    const { rows: [previous] } = await db.query<{ description: string; description_markdown: string | null }>(
+      "SELECT description,description_markdown FROM church_calendar_appointment_templates WHERE department_id=$1 AND calendar_id=$2 AND id=$3 FOR UPDATE",
+      [dept, request.params.id, request.params.templateId],
+    );
+    if (!previous) return { status: 404, body: { error: "Appointment template not found." } };
+    const description = calendarDescriptionForWrite(values.description, effectiveCalendarDescription(previous));
     const stored = await db.query(`UPDATE church_calendar_appointment_templates SET name=$4,title=$5,subtitle=$6,
-      description=$7,place=$8,url=$9,internal_only=$10,tags=$11 WHERE department_id=$1 AND calendar_id=$2 AND id=$3
-      RETURNING ${fields}`, [dept, request.params.id, request.params.templateId, ...values]);
-    if (!stored.rows[0]) return { status: 404, body: { error: "Appointment template not found." } };
+      place=$7,url=$8,internal_only=$9,tags=$10,description=$11,description_markdown=$12
+      WHERE department_id=$1 AND calendar_id=$2 AND id=$3 RETURNING ${fields}`,
+    [dept, request.params.id, request.params.templateId, ...values.fields, description.description, description.descriptionMarkdown]);
     return { status: 200, body: stored.rows[0] };
   }));
 
