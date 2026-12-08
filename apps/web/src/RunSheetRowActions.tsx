@@ -46,6 +46,9 @@ export function useRunSheetOrdering(items: ServicePlanItem[], commit: (items: Se
         onDragEnd: clear,
       };
     },
+    move(index: number, direction: -1 | 1) {
+      commit(moveRunSheetItem(items, index, index + direction, direction < 0 ? "before" : "after"));
+    },
     insert(index: number, side: RowSide) {
       commit(insertRunSheetItem(items, index, side));
     },

@@ -11,7 +11,7 @@ type Dependencies = {
 type Params = { id: string };
 type Note = { itemId: string; category: string; note: string };
 type Column = { key: string; label: string };
-type AgendaWriteContext = { owner_id: string; locked: boolean; columns: string[] | null; target_plan: Array<{ agendaItemId?: string }>; owner_plan: Array<{ agendaItemId?: string }> };
+type AgendaWriteContext = { owner_id: string; locked: boolean; columns: string[] | null; target_plan: Array<{ agendaItemId?: string; isSectionHeading?: true }>; owner_plan: Array<{ agendaItemId?: string; isSectionHeading?: true }> };
 const maximumColumns = 20;
 const columnArray = { type: "array", maxItems: maximumColumns, uniqueItems: true,
   items: { type: "string", minLength: 1, maxLength: 80 } } as const;
@@ -223,7 +223,8 @@ export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Depe
       }
       const context = await lockAgendaForNotes(client, departmentId, eventId);
       if (!context || (request.body.expectedOwnerId && context.owner_id !== request.body.expectedOwnerId.toLowerCase())
-        || !context.target_plan.some(item => item.agendaItemId === itemId) || !context.owner_plan.some(item => item.agendaItemId === itemId)) {
+        || !context.target_plan.some(item => item.agendaItemId === itemId && !item.isSectionHeading)
+        || !context.owner_plan.some(item => item.agendaItemId === itemId && !item.isSectionHeading)) {
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "This agenda item or staffing category changed. Reload the event." });
       }

@@ -17,8 +17,9 @@ export function eventAgendaSources(events: readonly ServiceEvent[], targetId: st
 
 export function copiedEventAgenda(items: readonly ServicePlanItem[]): ServicePlanItem[] {
   return items.filter(item => !item.songRestricted && item.title.trim())
-    .map(({ title, section, startTime, durationMinutes, songId, arrangementId, timing }) =>
-      ({ title, section, ...(timing ? {} : { startTime }), durationMinutes, songId, arrangementId, timing }));
+    .map(({ title, section, startTime, durationMinutes, songId, arrangementId, timing, isSectionHeading, sectionDurationSeconds }) =>
+      isSectionHeading ? { title, timing, isSectionHeading, sectionDurationSeconds }
+        : { title, section, ...(timing ? {} : { startTime }), durationMinutes, songId, arrangementId, timing });
 }
 
 export function CopyEventAgenda({ events, targetId, date, today, formatTime, onCopy }: {

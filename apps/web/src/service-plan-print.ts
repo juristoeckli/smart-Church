@@ -1,4 +1,4 @@
-import { scheduleServicePlan, type ServicePlanItem, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
+import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
 import { effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
 import { printHtml } from "./service-exports";
 
@@ -15,6 +15,7 @@ interface ServicePlanPrintOptions {
 }
 
 export function servicePlanSectionHeading(plan: ServicePlanItem[], index: number): string | undefined {
+  if (plan[index].isSectionHeading) return undefined;
   const section = plan[index].section?.trim() || undefined;
   const previous = plan[index - 1]?.section?.trim() || undefined;
   return section !== previous ? section ?? "Unsectioned items" : undefined;
@@ -26,10 +27,29 @@ export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipS
   const meter = arrangement?.timeSignature || song.timeSignature;
   return [song.title, arrangement?.name, key && `Key: ${key}`, bpm && `${bpm} BPM`, meter].filter(Boolean).join(" · ");
 }
+type ServicePlanPrintRow = { section: string } | {
+  number: number; start: string; minutes: string | number; title: string; notes?: string;
+  roles: string; assignedNames: string; responsibilityText?: string; songDetails: string;
+};
+
+function printSectionDuration(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder ? `${minutes} min ${remainder} sec` : `${minutes} min`;
+}
+
 function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, responsiblesForItem }: ServicePlanPrintOptions) {
   const timing = scheduleServicePlan(plan, eventStartTime);
+  const headingDurations = servicePlanHeadingDurations(plan);
   const songById = new Map(songs.map(song => [song.id, song]));
-  return plan.map((item, index) => {
+  let number = 0;
+  return plan.flatMap<ServicePlanPrintRow>((item, index) => {
+    if (item.isSectionHeading) {
+      const duration = printSectionDuration(headingDurations.get(index) ?? 0);
+      const label = item.sectionDurationSeconds === undefined ? "Total" : "Planned";
+      const title = item.songRestricted ? "Restricted song" : item.title;
+      return [{ section: `${title} · ${label} ${duration}` }];
+    }
     const song = item.songRestricted || !item.songId ? undefined : songById.get(item.songId);
     const arrangement = song?.arrangements.find((candidate) => candidate.id === item.arrangementId);
     const songDetails = song ? [servicePlanSongDetails(song, arrangement), song.authors].filter(Boolean).join(" · ") : "";
@@ -39,9 +59,9 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
     const scheduled = timing?.[index];
     const start = scheduled ? `${scheduled.dayOffset ? `${scheduled.dayOffset > 0 ? "+" : ""}${scheduled.dayOffset}d ` : ""}${scheduled.startTime}`
       : item.timing ? item.timing === "before-service" ? "Before service" : "Service" : item.startTime ?? "";
-    return {
-      number: index + 1,
-      section: servicePlanSectionHeading(plan, index),
+    const section = servicePlanSectionHeading(plan, index);
+    return [...(section ? [{ section }] : []), {
+      number: ++number,
       start,
       minutes: item.durationMinutes ?? "",
       title: item.songRestricted ? "Restricted song" : item.title,
@@ -50,7 +70,7 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
       assignedNames: assignedNames.join(", "),
       responsibilityText,
       songDetails,
-    };
+    }];
   });
 }
 
@@ -64,23 +84,22 @@ export async function downloadServicePlanPdf(options: ServicePlanPrintOptions, f
     notice: options.cancelled ? "Cancelled" : undefined,
     headings: agendaColumns,
     widths: ["5%", "8%", "7%", "36%", "23%", "21%"],
-    rows: servicePlanPrintRows(options).flatMap(row => [
-      ...(row.section ? [{ section: row.section }] : []),
-      { cells: [
-        String(row.number), row.start, String(row.minutes),
-        { main: row.title, detail: row.notes ? [row.notes] : [] },
-        [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"),
-        row.songDetails,
-      ] },
-    ]),
+    rows: servicePlanPrintRows(options).map(row => "section" in row ? row : { cells: [
+      String(row.number), row.start, String(row.minutes),
+      { main: row.title, detail: row.notes ? [row.notes] : [] },
+      [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"),
+      row.songDetails,
+    ] }),
   }, filename);
 }
 
 export function servicePlanPrintHtml(options: ServicePlanPrintOptions): string {
   const { title, context, cancelled, responsible } = options;
   const rows = servicePlanPrintRows(options).map((row, index) => {
-    const group = row.section ? `${index === 0 ? "" : "</tbody><tbody>"}<tr><th scope="rowgroup" colspan="6">${printHtml(row.section)}</th></tr>` : "";
-    return `${group}<tr><td>${row.number}</td><td>${printHtml(row.start)}</td>
+    if ("section" in row) {
+      return `${index === 0 ? "" : "</tbody><tbody>"}<tr><th scope="rowgroup" colspan="6">${printHtml(row.section)}</th></tr>`;
+    }
+    return `<tr><td>${row.number}</td><td>${printHtml(row.start)}</td>
       <td>${printHtml(row.minutes)}</td><td><strong>${printHtml(row.title)}</strong>${row.notes ? `<div class="notes">${printHtml(row.notes)}</div>` : ""}</td>
       <td>${printHtml(row.roles)}${row.assignedNames ? `<div>${printHtml(row.assignedNames)}</div>` : ""}${row.responsibilityText ? `<div class="notes">${printHtml(row.responsibilityText)}</div>` : ""}</td>
       <td>${printHtml(row.songDetails)}</td></tr>`;

@@ -25,7 +25,7 @@ export async function savedProjectionFiles(event: Pick<ServiceEvent, "timePlan">
   const lookedUp = new Set<string>();
   const extension = projectionExtensions[format];
   for (const item of event.timePlan ?? []) {
-    if (!item.songId) continue;
+    if (item.isSectionHeading || !item.songId || item.songRestricted) continue;
     const song = library.get(item.songId);
     if (!song) continue;
     const active = song.arrangements.filter(arrangement => arrangement.active);

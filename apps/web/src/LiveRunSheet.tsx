@@ -33,7 +33,7 @@ type LiveRunSheetProps = {
 };
 
 export function hasLiveRunSheet(event: ServiceEvent) {
-  return !event.cancelledAt && !event.importedFrom && Boolean(event.timePlan?.length);
+  return !event.cancelledAt && !event.importedFrom && Boolean(event.timePlan?.some(item => !item.isSectionHeading));
 }
 
 export function LiveRunSheetShortcut({ event, today, onOpen }: {
@@ -83,7 +83,7 @@ export function LiveRunSheet({ event, contacts, timeZone, departmentId, csrfToke
     return () => window.clearTimeout(timer);
   }, [visible]);
 
-  if ((!rows.length && !event.timePlan?.length) || event.cancelledAt) return null;
+  if (!event.timePlan?.some(item => !item.isSectionHeading) || event.cancelledAt) return null;
   const { current, next, minutesLeft } = scheduledRunSheetProgress(rows, localMinutesFromEventDate(clock, now, event.eventDate));
   const session = visible && <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
     canManage={canManage && hasLiveRunSheet(event)}>

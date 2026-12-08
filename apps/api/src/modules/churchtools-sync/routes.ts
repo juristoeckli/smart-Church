@@ -10,7 +10,7 @@ import { churchToolsSongCrosswalkId, importChurchToolsSong, readChurchToolsSongC
 import { applyArrangementMedia, ArrangementMediaReviewError, buildArrangementMediaReview, loadArrangementMediaTarget, readChurchToolsArrangementMedia } from "./arrangement-media.js";
 import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGroupCatalog, churchToolsAgendaGroupGrants,
   saveChurchToolsAgendaGroupNotes, verifiedAgendaGroupContacts, type AgendaGroupGrant, type StoredAgendaGroupNote } from "./agenda-group-notes.js";
-import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
+import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
 import { concealedChurchToolsAssigneeLabel, isConcealedChurchToolsPerson } from "./event-assignee.js";
@@ -1353,7 +1353,7 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
     if (!sourceId || !start) return [];
     const end = parseChurchToolsEventDateTime(row.endDate ?? row.end ?? row.endDateTime, start.date, row.endTime, timeZone);
     const assignments = churchToolsAssignments(row);
-    const agenda: JsonObject[] = Array.isArray(row.agenda?.items) ? row.agenda.items : Array.isArray(row.agendaItems) ? row.agendaItems : [];
+    const agenda = objectRows(Array.isArray(row.agenda?.items) ? row.agenda.items : Array.isArray(row.agendaItems) ? row.agendaItems : []);
     const supportedPlanFields = new Set(["name", "title", "label", "startDateTime", "start", "time", "startTime", "durationMinutes", "duration", "description", "note", "notes", "song"]);
     const unmappedFields = [...new Set(agenda.flatMap((item) => {
       const song = item.song && typeof item.song === "object" ? item.song as JsonObject : {};
@@ -1375,7 +1375,13 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
         const song = item.song && typeof item.song === "object" ? item.song as JsonObject : {};
         const title = firstText(item.name, item.title, item.label, song.title, song.name);
         if (!title) return [];
-        const when = parseChurchToolsEventDateTime(item.startDateTime ?? item.start ?? item.time, start.date, item.startTime, timeZone);
+        const hasEventTime = item.startTimes && typeof item.startTimes === "object" && Object.hasOwn(item.startTimes, sourceId);
+        if (hasEventTime && item.startTimes[sourceId] === null) return [];
+        if (item.type === "header") {
+          const heading = normalizeChurchToolsAgendaHeading(title, item.duration ?? (typeof item.durationMinutes === "number" ? item.durationMinutes * 60 : undefined));
+          return heading ? [heading] : [];
+        }
+        const when = parseChurchToolsEventDateTime(hasEventTime ? item.startTimes[sourceId] : item.startDateTime ?? item.start ?? item.time, start.date, item.startTime, timeZone);
         const duration = Number(item.durationMinutes ?? item.duration);
         const notes = firstText(item.description, item.note, item.notes);
         return [{ title, ...(when ? { startTime: when.time } : {}), ...(duration > 0 ? { durationMinutes: duration } : {}), ...(notes ? { notes: notes.slice(0, 500) } : {}) }];

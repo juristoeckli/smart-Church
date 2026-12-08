@@ -1,3 +1,4 @@
+import { validServicePlanHeading } from "@smart-church/contracts";
 import { validWorshipArrangementDuration, validWorshipArrangementMetadata, validWorshipSongMetadata } from "./worship-catalog-metadata.js";
 import { validWorshipCommentSnapshot } from "./worship-song-comments.js";
 import { validWorshipSongCategorySnapshot, worshipSongCategorySnapshotTables } from "./worship-song-category-snapshot.js";
@@ -134,7 +135,7 @@ function validParticipantUpdateSnapshot(tables: CoreSnapshot["tables"], departme
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 91 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > 92 || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -325,6 +326,13 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
       if (id !== undefined && (row.department_id !== snapshot.sourceDepartmentId || typeof id !== "string" || !roleIds.has(id.toLowerCase()))) return null;
     }
   }
+  function invalidHeadingRows(plan: unknown, owner: unknown) {
+    return Array.isArray(plan) && plan.some(item => item && typeof item === "object"
+      && (Object.hasOwn(item, "isSectionHeading") || Object.hasOwn(item, "sectionDurationSeconds"))
+      && (snapshot.version < 92 || owner !== snapshot.sourceDepartmentId || !validServicePlanHeading(item)));
+  }
+  if (snapshot.tables.service_events.some(row => invalidHeadingRows(row?.time_plan, row?.department_id))
+    || tables.service_plan_templates.some(row => invalidHeadingRows(row?.items, row?.department_id))) return null;
   if (tables.service_plan_templates.some(row => Array.isArray(row.positions) && row.positions.some(position => position?.guestAssigneeName !== undefined))) return null;
   for (const event of snapshot.tables.service_events) {
     if (!Array.isArray(event?.positions)) continue;
@@ -710,7 +718,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: 91, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: 92, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -792,7 +800,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "82",
+    schemaVersion: "83",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -1057,6 +1065,13 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         "SELECT 1 FROM service_events WHERE department_id=$1 AND registration_waitlist_mode<>'manual' LIMIT 1",
         [targetDepartmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's event waitlist policies.");
+      if (snapshot.version < 92 && (await client.query(
+        `SELECT 1 FROM (
+           SELECT time_plan AS items FROM service_events WHERE department_id=$1
+           UNION ALL SELECT items FROM service_plan_templates WHERE department_id=$1
+         ) plans WHERE jsonb_path_exists(items, '$[*] ? (exists(@.isSectionHeading) || exists(@.sectionDurationSeconds))') LIMIT 1`,
+        [targetDepartmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's agenda section headings.");
       for (const query of deleteQueries) await client.query(query, [targetDepartmentId]);
       await client.query(`DELETE FROM user_relationships
         WHERE (user_id=ANY($1::uuid[]) AND related_user_id=ANY($1::uuid[]))

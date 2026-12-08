@@ -30,7 +30,7 @@ assert.equal(normalizeChurchToolsAgenda({ data: { items: [], isLocked: true } },
 assert.equal(normalizeChurchToolsAgenda({ data: { items: [], isLocked: false, isFinal: true } }, "1", "Europe/Zurich", []).locked, false);
 assert.equal(normalizeChurchToolsAgenda({ data: { items: [], isFinal: true } }, "1", "Europe/Zurich", []).locked, true);
 assert.deepEqual(agenda.items.map((item) => item.plan), [
-  { title: "Welcome", startTime: "09:00" },
+  { title: "Welcome", isSectionHeading: true, sectionDurationSeconds: 300 },
   { title: "Morning Song", startTime: "09:05", durationMinutes: 2, notes: "Opening line", position: "Leader", responsiblePositions: ["Leader"] },
   { title: "Prayer", durationMinutes: 1, responsiblePositions: ["Leader", "Band"], responsibilityText: "<p>[Leader], [Band], and guest</p>" },
   { title: "Remaining announcements", position: "Leader", responsiblePositions: ["Leader"] },
@@ -38,7 +38,7 @@ assert.deepEqual(agenda.items.map((item) => item.plan), [
 assert.deepEqual([agenda.items[1].sourceSongId, agenda.items[1].sourceArrangementId], ["17", "19"]);
 assert.equal(agenda.hidden, 1);
 assert.equal(agenda.unsupported, 1);
-assert.deepEqual(agenda.unmappedFields, ["agenda.headingAsPlanItem", "agenda.serviceGroupNotes"]);
+assert.deepEqual(agenda.unmappedFields, ["agenda.serviceGroupNotes"]);
 assert.doesNotMatch(JSON.stringify(agenda), /visible to one source group|Hidden source item/);
 assert.throws(() => normalizeChurchToolsAgenda({ data: [] }, "1", "Europe/Zurich", []), /invalid event agenda/);
 assert.deepEqual(normalizeChurchToolsAgenda({ data: { items: [] } }, "1", "Europe/Zurich", []).items, []);
@@ -59,36 +59,40 @@ const heading = sectionSource([
 ]);
 assert.deepEqual(heading.items.map(({ plan: { timing, ...plan } }) => plan), [
   { title: "Preparation" },
-  { title: "Morning Song", startTime: "09:00", section: "Gathering" },
-  { title: "Welcome", startTime: "09:05", section: "Gathering" },
-  { title: "Closing prayer", section: "Blessing" },
+  { title: "Gathering", isSectionHeading: true },
+  { title: "Morning Song", startTime: "09:00" },
+  { title: "Welcome", startTime: "09:05" },
+  { title: "Blessing", isSectionHeading: true },
+  { title: "Closing prayer" },
 ]);
-assert.deepEqual([heading.items[1].sourceSongId, heading.items[1].sourceArrangementId], ["17", "19"]);
+assert.deepEqual([heading.items[2].sourceSongId, heading.items[2].sourceArrangementId], ["17", "19"]);
 assert.equal(heading.hidden, 1);
 assert.deepEqual(heading.unmappedFields, []);
 
 const repeated = sectionSource([
   header("Empty"), header("Reading"), speech("First reading"), header("Reading"), speech("Second reading"),
-  header("Standalone", { note: "<p>Keep heading notes</p>" }), speech("More"),
-  header("L".repeat(81)), speech("Long heading item"), header("No following item"),
+  header("Standalone", { note: "<p>Unsupported heading note</p>", duration: 91 }), speech("More"),
+  header("L".repeat(81)), speech("Long heading item"), header("No following item", { duration: 86_401 }),
 ]);
 assert.deepEqual(repeated.items.map(({ plan: { timing, ...plan } }) => plan), [
-  { title: "Empty" },
-  { title: "First reading", section: "Reading" },
-  { title: "Reading" }, { title: "Second reading" },
-  { title: "Standalone", notes: "Keep heading notes" }, { title: "More" },
-  { title: "L".repeat(81) }, { title: "Long heading item" }, { title: "No following item" },
+  { title: "Empty", isSectionHeading: true },
+  { title: "Reading", isSectionHeading: true }, { title: "First reading" },
+  { title: "Reading", isSectionHeading: true }, { title: "Second reading" },
+  { title: "Standalone", isSectionHeading: true, sectionDurationSeconds: 91 }, { title: "More" },
+  { title: "L".repeat(81), isSectionHeading: true }, { title: "Long heading item" }, { title: "No following item", isSectionHeading: true },
 ]);
-assert.deepEqual(repeated.unmappedFields, ["agenda.headingAsPlanItem"]);
+assert.deepEqual(repeated.unmappedFields, ["agenda.headingContent", "agenda.duration"]);
 assert.deepEqual(sectionSource([
   header("Before start"), speech("Soundcheck"), speech("Opening"), header("Closing"), speech("Prayer"),
 ], 2).items.map(({ plan }) => plan), [
-  { title: "Soundcheck", section: "Before start", timing: "before-service" }, { title: "Opening", timing: "service" }, { title: "Prayer", section: "Closing", timing: "service" },
+  { title: "Before start", isSectionHeading: true, timing: "before-service" }, { title: "Soundcheck", timing: "before-service" },
+  { title: "Opening", timing: "service" }, { title: "Closing", isSectionHeading: true, timing: "service" }, { title: "Prayer", timing: "service" },
 ]);
 assert.deepEqual(sectionSource([
   header("Before start"), speech("Opening"), header("Empty"), { type: "new_item" }, speech("Other"),
 ], 1).items.map(({ plan }) => plan), [
-  { title: "Before start", timing: "before-service" }, { title: "Opening", timing: "service" }, { title: "Empty", timing: "service" }, { title: "Other", timing: "service" },
+  { title: "Before start", isSectionHeading: true, timing: "before-service" }, { title: "Opening", timing: "service" },
+  { title: "Empty", isSectionHeading: true, timing: "service" }, { title: "Other", timing: "service" },
 ]);
 
 assert.ok(heading.items.every(({ plan }) => plan.timing === "service"));
@@ -100,7 +104,8 @@ const timingItems = [
 ];
 const midnight = normalizeChurchToolsAgenda({ data: { items: timingItems, eventStartPosition: 3 } }, "1", "Europe/Zurich", [], { date: "2026-10-25", time: "00:05" });
 assert.deepEqual(midnight.items.map(({ plan }) => plan), [
-  { title: "Mic check", durationMinutes: 10, section: "Soundcheck", timing: "before-service", startTime: "23:55", sourceOffsetMinutes: -10 },
+  { title: "Soundcheck", isSectionHeading: true, timing: "before-service" },
+  { title: "Mic check", durationMinutes: 10, timing: "before-service", startTime: "23:55", sourceOffsetMinutes: -10 },
   { title: "Opening", timing: "service", startTime: "00:05", sourceOffsetMinutes: 0 },
 ]);
 assert.equal(midnight.hidden, 1);
@@ -133,7 +138,7 @@ const restrictedAgenda = normalizeChurchToolsAgenda({ data: { id: 52, items: [
   { id: 3, type: "text", title: "Ambiguous", serviceGroupNotes: [{ serviceGroupId: 14, note: "ambiguous note" }] },
   { id: 3, type: "text", title: "Hidden duplicate item", startTimes: { 1: null } },
   { id: 4, type: "text", title: "Visible footer", serviceGroupNotes: [{ serviceGroupId: 19, note: "Footer note" }] },
-  { id: 5, type: "header", title: "Derived section" },
+  { id: 5, type: "header", title: "Explicit section", serviceGroupNotes: [{ serviceGroupId: 14, note: "heading note omitted" }] },
   { id: 6, type: "text", title: "No notes" },
 ] } }, "1", "Europe/Zurich", []);
 assert.deepEqual(restrictedAgenda.groupNotes, [
@@ -143,11 +148,12 @@ assert.deepEqual(restrictedAgenda.groupNotes, [
 assert.deepEqual(restrictedAgenda.sourceItemIds, [
   { sourceAgendaId: "52", sourceItemId: "1", planIndex: 0 },
   { sourceAgendaId: "52", sourceItemId: "4", planIndex: 2 },
-  { sourceAgendaId: "52", sourceItemId: "6", planIndex: 3 },
+  { sourceAgendaId: "52", sourceItemId: "5", planIndex: 3 },
+  { sourceAgendaId: "52", sourceItemId: "6", planIndex: 4 },
 ]);
-assert.equal(restrictedAgenda.groupNotesSkipped, 5);
+assert.equal(restrictedAgenda.groupNotesSkipped, 6);
 assert.deepEqual(restrictedAgenda.unmappedFields, ["agenda.serviceGroupNotes"]);
-assert.doesNotMatch(JSON.stringify(restrictedAgenda.items), /monitor check|Footer note|hidden note|ambiguous note/);
+assert.doesNotMatch(JSON.stringify(restrictedAgenda.items), /monitor check|Footer note|hidden note|ambiguous note|heading note omitted/);
 assert.deepEqual(agenda.groupNotes, []);
 
 const location = "location";

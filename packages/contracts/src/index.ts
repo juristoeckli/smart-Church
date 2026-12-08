@@ -115,6 +115,9 @@ export interface ServicePlanItem {
   agendaItemId?: string;
   songRestricted?: true;
   section?: string;
+  isSectionHeading?: true;
+  /** Omit to display the combined duration of the visible content in this section. */
+  sectionDurationSeconds?: number;
   title: string;
   startTime?: string;
   /** Zero on a linked song keeps it in the current live segment. */
@@ -131,6 +134,36 @@ export interface ServicePlanItem {
 }
 
 const maxServicePlanOffsetMinutes = 144_000;
+const headingFields = new Set(["agendaItemId", "isSectionHeading", "sectionDurationSeconds", "timing", "title"]);
+
+export function validServicePlanHeading(item: unknown): boolean {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  const row = item as Record<string, unknown>;
+  if (row.isSectionHeading === undefined) return row.sectionDurationSeconds === undefined;
+  if (row.isSectionHeading !== true || typeof row.title !== "string" || !row.title.trim() || row.title.length > 160
+    || /[\p{Cc}\p{Cf}]/u.test(row.title)) return false;
+  const duration = row.sectionDurationSeconds;
+  return (duration === undefined || (typeof duration === "number" && Number.isInteger(duration) && duration > 0 && duration <= 86400))
+    && (row.timing === undefined || row.timing === "before-service" || row.timing === "service")
+    && (row.agendaItemId === undefined || (typeof row.agendaItemId === "string"
+      && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.agendaItemId)))
+    && Object.entries(row).every(([field, value]) => value === undefined || headingFields.has(field));
+}
+
+export function servicePlanHeadingDurations(items: readonly ServicePlanItem[]): Map<number, number> {
+  const durations = new Map<number, number>();
+  let recalculating: number | undefined;
+  for (const [index, item] of items.entries()) {
+    if (index > 0 && item.timing !== items[index - 1].timing) recalculating = undefined;
+    if (item.isSectionHeading) {
+      durations.set(index, item.sectionDurationSeconds ?? 0);
+      recalculating = item.sectionDurationSeconds === undefined ? index : undefined;
+    } else if (recalculating !== undefined && item.durationMinutes && validServicePlanDuration(item)) {
+      durations.set(recalculating, (durations.get(recalculating) ?? 0) + item.durationMinutes * 60);
+    }
+  }
+  return durations;
+}
 
 type ServicePlanDuration = { durationMinutes?: unknown; songId?: unknown; songRestricted?: unknown };
 
@@ -161,13 +194,13 @@ export function scheduleServicePlan(items: readonly ServicePlanItem[], eventStar
   const eventStart = Number(eventStartTime.slice(0, 2)) * 60 + Number(eventStartTime.slice(3, 5));
   const duration = (item: ServicePlanItem) => {
     const minutes = item.durationMinutes ?? 0;
-    return Number.isInteger(minutes) && minutes > 0 ? Math.min(minutes, 1440) : 0;
+    return !item.isSectionHeading && Number.isInteger(minutes) && minutes > 0 ? Math.min(minutes, 1440) : 0;
   };
   let nextMinute = eventStart - items.reduce((minutes, item) =>
     minutes + (item.timing === "before-service" ? duration(item) : 0), 0);
   return items.map((item, index) => {
     if (item.timing === "service" && items[index - 1]?.timing === "before-service") nextMinute = eventStart;
-    const startMinute = item.sourceOffsetMinutes !== undefined ? eventStart + item.sourceOffsetMinutes : nextMinute;
+    const startMinute = !item.isSectionHeading && item.sourceOffsetMinutes !== undefined ? eventStart + item.sourceOffsetMinutes : nextMinute;
     nextMinute = startMinute + duration(item);
     const dayOffset = Math.floor(startMinute / 1440);
     const onClock = startMinute - dayOffset * 1440;
@@ -200,7 +233,7 @@ export function timedRunSheet(event: Pick<ServiceEvent, "timePlan" | "startTime"
   if (derivedPlan) {
     const scheduled = plan.flatMap((item, index) => {
       const timing = derivedPlan[index];
-      return timing ? [{ item, start: timing.startMinute, scheduledTime: timing.startTime, dayOffset: timing.dayOffset, derived: true as const }] : [];
+      return timing && !item.isSectionHeading ? [{ item, start: timing.startMinute, scheduledTime: timing.startTime, dayOffset: timing.dayOffset, derived: true as const }] : [];
     }).sort((left, right) => left.start - right.start);
     return scheduled.map((entry, index) => {
       const following = nextTimedStart(scheduled, index);
@@ -214,6 +247,7 @@ export function timedRunSheet(event: Pick<ServiceEvent, "timePlan" | "startTime"
     });
   }
   const scheduled = plan.flatMap((item) => {
+    if (item.isSectionHeading) return [];
     const onClock = timeInMinutes(item.startTime);
     if (onClock === null) return [];
     const start = overnightEnd !== null && onClock <= overnightEnd ? onClock + 1440 : onClock;

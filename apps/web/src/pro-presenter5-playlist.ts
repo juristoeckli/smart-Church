@@ -60,7 +60,7 @@ export function proPresenter5Playlist(event: Chapter, songs: readonly LibrarySon
 
   for (const item of event.timePlan ?? []) {
     if (item.songRestricted) continue;
-    if (!item.songId) {
+    if (item.isSectionHeading || !item.songId) {
       omittedTextItems.push(item.title);
       continue;
     }

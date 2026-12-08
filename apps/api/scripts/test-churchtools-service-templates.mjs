@@ -36,17 +36,19 @@ const sourceAgenda = { id: 7, name: "Reusable agenda", eventStartPosition: 1, ca
   { type: "song", title: "Song", duration: 75, song: { songId: 4, arrangementId: 5 }, start: null, startTimes: {} },
 ] };
 const [agenda] = readChurchToolsServiceTemplates("agenda", list([sourceAgenda]));
-assert.deepEqual(agenda.sourceItems.map(({ plan }) => plan), [{ title: "Welcome", timing: "before-service" }, { title: "Announcements", timing: "service", durationMinutes: 2, notes: "Read the notices." }, { title: "Song", timing: "service" }]);
+assert.deepEqual(agenda.sourceItems.map(({ plan }) => plan), [{ title: "Welcome", isSectionHeading: true, timing: "before-service" }, { title: "Announcements", timing: "service", durationMinutes: 2, notes: "Read the notices." }, { title: "Song", timing: "service" }]);
 assert.equal(agenda.sourceItems[2].sourceArrangementId, "5");
 assert.ok(!agenda.omitted.includes("before_event_anchor"));
 assert.ok(agenda.omitted.includes("unsupported_agenda_duration"));
-assert.ok(agenda.omitted.includes("agenda.headingAsPlanItem"));
-const [sectioned] = readChurchToolsServiceTemplates("agenda", list([{ ...sourceAgenda, eventStartPosition: 0 }]));
+assert.ok(!agenda.omitted.includes("agenda.headingAsPlanItem"));
+const [sectioned] = readChurchToolsServiceTemplates("agenda", list([{ ...sourceAgenda, eventStartPosition: 0,
+  items: [{ ...sourceAgenda.items[0], duration: 91 }, ...sourceAgenda.items.slice(1)] }]));
 assert.deepEqual(sectioned.sourceItems.map(({ plan }) => plan), [
-  { title: "Announcements", durationMinutes: 2, notes: "Read the notices.", section: "Welcome", timing: "service" },
-  { title: "Song", section: "Welcome", timing: "service" },
+  { title: "Welcome", isSectionHeading: true, sectionDurationSeconds: 91, timing: "service" },
+  { title: "Announcements", durationMinutes: 2, notes: "Read the notices.", timing: "service" },
+  { title: "Song", timing: "service" },
 ]);
-assert.equal(sectioned.sourceItems[1].sourceArrangementId, "5");
+assert.equal(sectioned.sourceItems[2].sourceArrangementId, "5");
 assert.ok(!sectioned.omitted.includes("agenda.headingAsPlanItem"));
 const [occurrence] = readChurchToolsServiceTemplates("agenda", list([{ ...sourceAgenda, items: [{ ...sourceAgenda.items[0], startTimes: { 1: "10:00" } }] }]));
 assert.ok(occurrence.blocked.includes("instance_agenda_has_occurrence_times"));

@@ -15,7 +15,7 @@ export function ServiceProjectionExports({ event, songs, departmentId, useChurch
   useChurchToolsFiles: boolean;
 }) {
   const [selected, setSelected] = useState("opensong");
-  const hasSongs = Boolean(event.timePlan?.some(item => item.songId && !item.songRestricted));
+  const hasSongs = Boolean(event.timePlan?.some(item => !item.isSectionHeading && item.songId && !item.songRestricted));
   const common = { event, songs, departmentId };
   const withSourceFiles = { ...common, useChurchToolsFiles };
   const formats = [

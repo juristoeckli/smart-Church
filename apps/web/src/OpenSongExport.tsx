@@ -15,7 +15,7 @@ export function OpenSongExport({ event, songs, departmentId }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ count?: number; missingSongs: string[] }>();
-  const hasSongs = event.timePlan?.some(item => item.songId && !item.songRestricted);
+  const hasSongs = event.timePlan?.some(item => !item.isSectionHeading && item.songId && !item.songRestricted);
 
   async function download(includeFiles: boolean) {
     if (busy) return;

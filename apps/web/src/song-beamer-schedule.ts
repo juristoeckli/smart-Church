@@ -1,7 +1,7 @@
 import type { ServiceEvent, ServicePlanItem, WorshipSong } from "@smart-church/contracts";
 import { storedZip } from "./stored-zip";
 
-type ScheduleItem = Pick<ServicePlanItem, "title" | "section" | "songId" | "arrangementId">;
+type ScheduleItem = Pick<ServicePlanItem, "title" | "section" | "songId" | "arrangementId" | "isSectionHeading">;
 type LibrarySong = Pick<WorshipSong, "id" | "title" | "arrangements">;
 type ScheduleEntry = { caption: string; color: string; filename?: string };
 type PlanEvent = Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
@@ -28,6 +28,11 @@ function scheduleEntries(plan: readonly ScheduleItem[], songs: readonly LibraryS
   const entries: ScheduleEntry[] = [];
   let lastSection = "";
   for (const item of plan) {
+    if (item.isSectionHeading) {
+      entries.push({ caption: item.title, color: "clGray" });
+      lastSection = "";
+      continue;
+    }
     const section = item.section?.trim();
     if (section && section !== lastSection) {
       entries.push({ caption: section, color: "clGray" });

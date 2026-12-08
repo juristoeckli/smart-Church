@@ -122,6 +122,28 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.service-heading-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 15rem);
+  gap: 0.5rem;
+}
+.service-heading-editor p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.service-timeplan-heading {
+  padding: 0.55rem;
+  background: var(--surface-muted, var(--panel));
+}
+.event-agenda-heading-duration {
+  margin-inline-start: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 600px) {
+  .service-heading-editor { grid-template-columns: 1fr; }
+}
 .event-registration-qr summary svg {
   margin: 0 0.35rem 0 0.25rem;
   vertical-align: middle;

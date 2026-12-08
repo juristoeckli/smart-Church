@@ -79,7 +79,7 @@ function agenda(row: EventRow) {
   const active = saved?.active;
   const state = saved && (saved.planHash === planHash || saved.planHash === previousPlanHash()) && typeof saved.revision === "string" && (!active
     || ((active.mode === "running" || active.mode === "paused") && Number.isInteger(active.index)
-    && Boolean(plan[active.index]) && Number.isFinite(active.startedAt)
+    && Boolean(plan[active.index]) && !plan[active.index].isSectionHeading && Number.isFinite(active.startedAt)
     && (active.itemStartedAt === undefined || Number.isFinite(active.itemStartedAt))
     && (active.remainingMs === null || (Number.isFinite(active.remainingMs) && Math.abs(active.remainingMs) <= maxDurationMs))))
     ? saved : null;
@@ -91,13 +91,14 @@ type LiveSegment = { start: number; anchor: number; end: number };
 function liveSegments(plan: ServicePlanItem[]): LiveSegment[] {
   const segments: LiveSegment[] = [];
   for (const [index, item] of plan.entries()) {
-    if (isZeroDurationSong(item)) continue;
+    if (item.isSectionHeading || isZeroDurationSong(item)) continue;
     const previous = segments.at(-1);
     if (previous) previous.end = index;
     segments.push({ start: previous ? index : 0, anchor: index, end: plan.length });
   }
-  // An all-zero agenda still has one untimed live segment.
-  if (plan.length && !segments.length) segments.push({ start: 0, anchor: 0, end: plan.length });
+  // An all-zero-song agenda still has one untimed live segment.
+  const firstContent = plan.findIndex(item => !item.isSectionHeading);
+  if (firstContent >= 0 && !segments.length) segments.push({ start: 0, anchor: firstContent, end: plan.length });
   return segments;
 }
 
@@ -137,7 +138,8 @@ function status(row: EventRow, plan: ServicePlanItem[], segments: LiveSegment[],
   const segment = segments[position];
   const next = segments[position + 1];
   const includedSongs = segment
-    ? plan.slice(segment.start, segment.anchor).concat(plan.slice(segment.anchor + 1, segment.end)).map(item => item.title)
+    ? plan.slice(segment.start, segment.anchor).concat(plan.slice(segment.anchor + 1, segment.end))
+      .filter(item => !item.isSectionHeading).map(item => item.title)
     : [];
   return { revision: state?.revision ?? null, canControl, requiresFinalization: eligible && !canControl, active: active && segment ? {
     mode: active.mode, index: segment.anchor, title: plan[segment.anchor].title,

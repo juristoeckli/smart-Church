@@ -9,6 +9,14 @@ const object = (value: unknown): SourceObject | undefined => value && typeof val
 export const churchToolsAgendaSourceId = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? String(value) : null;
 const text = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 
+export function normalizeChurchToolsAgendaHeading(title: string, duration: unknown): ServicePlanItem | null {
+  const displayTitle = text(title.replace(/[\p{Cc}\p{Cf}]+/gu, " "), 160);
+  if (!displayTitle) return null;
+  return { title: displayTitle, isSectionHeading: true,
+    ...(typeof duration === "number" && Number.isSafeInteger(duration) && duration > 0 && duration <= 86_400
+      ? { sectionDurationSeconds: duration } : {}) };
+}
+
 type AgendaItem = { plan: ServicePlanItem; sourceSongId: string | null; sourceArrangementId: string | null };
 type AgendaSourceItem = { sourceAgendaId: string; sourceItemId: string };
 type AgendaGroupNote = AgendaSourceItem & { sourceGroupId: string; note: string };
@@ -52,17 +60,6 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
   let groupNotesSkipped = 0;
   let hidden = 0;
   let unsupported = 0;
-  let section: string | undefined;
-  let pendingHeader: AgendaItem | undefined;
-  function finishSection() {
-    if (pendingHeader) {
-      items.push(pendingHeader);
-      unmappedFields.add("agenda.headingAsPlanItem");
-      pendingHeader = undefined;
-    }
-    section = undefined;
-  }
-
   function readGroupNotes(item: SourceObject) {
     if (item.serviceGroupNotes === undefined) return [];
     if (!Array.isArray(item.serviceGroupNotes)) {
@@ -104,10 +101,8 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
   }
 
   for (const [index, value] of data.items.entries()) {
-    if (index === serviceBoundary) finishSection();
     const item = object(value);
     if (!item || (item.type !== "header" && item.type !== "text" && item.type !== "song")) {
-      finishSection();
       unsupported += 1;
       continue;
     }
@@ -118,16 +113,34 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
       hidden += 1;
       continue;
     }
-    if (item.type === "header") finishSection();
     const song = item.type === "song" ? object(item.song) : undefined;
     const title = text(item.title, 160) || text(song?.title, 160);
-    if (!title) {
-      finishSection();
+    const plan: ServicePlanItem | null = item.type === "header" ? normalizeChurchToolsAgendaHeading(title, item.duration) : title ? { title } : null;
+    if (!plan) {
       unsupported += 1;
       continue;
     }
-    const plan: ServicePlanItem = { title };
     if (serviceBoundary !== null) plan.timing = index < serviceBoundary ? "before-service" : "service";
+    const sourceSongId = churchToolsAgendaSourceId(song?.songId);
+    const sourceArrangementId = churchToolsAgendaSourceId(song?.arrangementId);
+    const entry = { plan, sourceSongId, sourceArrangementId };
+    const sourceItemId = churchToolsAgendaSourceId(item.id);
+    if (sourceAgendaId && sourceItemId && itemIdCounts.get(sourceItemId) === 1) {
+      identityByItem.set(entry, { sourceAgendaId, sourceItemId });
+    }
+    items.push(entry);
+    const responsibility = object(item.responsible);
+    const persons = Array.isArray(responsibility?.persons) ? responsibility.persons : [];
+    if (plan.isSectionHeading) {
+      if (item.duration != null && item.duration !== 0 && plan.sectionDurationSeconds === undefined) unmappedFields.add("agenda.duration");
+      if (plan.title !== title || text(item.note, 1) || text(responsibility?.text, 1) || persons.length) unmappedFields.add("agenda.headingContent");
+      const skippedNotes = Array.isArray(item.serviceGroupNotes) ? item.serviceGroupNotes.length : item.serviceGroupNotes === undefined ? 0 : 1;
+      if (skippedNotes) {
+        groupNotesSkipped += skippedNotes;
+        unmappedFields.add("agenda.serviceGroupNotes");
+      }
+      continue;
+    }
     const when = parseChurchToolsEventDateTime(start, undefined, undefined, timeZone);
     if (when && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(when.time)) plan.startTime = when.time;
     if (plan.timing && eventWallMinute !== null && typeof start === "string" && /[T ]\d{2}:\d{2}/.test(start)) {
@@ -138,8 +151,7 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
         else unmappedFields.add("agenda.sourceOffsetMinutes");
       }
     }
-    // Headers summarize the following items and consume no service time.
-    if (item.type !== "header" && typeof item.duration === "number" && Number.isSafeInteger(item.duration) && item.duration > 0) {
+    if (typeof item.duration === "number" && Number.isSafeInteger(item.duration) && item.duration > 0) {
       const minutes = Math.ceil(item.duration / 60);
       if (minutes <= 1440) plan.durationMinutes = minutes;
       else unmappedFields.add("agenda.duration");
@@ -147,9 +159,7 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     const note = text(typeof item.note === "string" ? item.note.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ") : item.note, 500);
     if (note) plan.notes = note;
     const groupNotes = readGroupNotes(item);
-    const responsibility = object(item.responsible);
     const responsibilityText = text(responsibility?.text, 1000);
-    const persons = Array.isArray(responsibility?.persons) ? responsibility.persons : [];
     const roleNames = new Set<string>();
     const matchRole = (label: unknown) => {
       if (typeof label !== "string") return undefined;
@@ -174,35 +184,9 @@ export function normalizeChurchToolsAgenda(payload: unknown, eventId: string, ti
     if (responsibilityText && (otherText || !placeholders.length || placeholders.some((label) => !roleNames.has(matchRole(label) ?? "")))) {
       plan.responsibilityText = responsibilityText;
     }
-    const sourceSongId = churchToolsAgendaSourceId(song?.songId);
-    const sourceArrangementId = churchToolsAgendaSourceId(song?.arrangementId);
     if (sourceSongId && item.duration === 0) plan.durationMinutes = 0;
-    const entry = { plan, sourceSongId, sourceArrangementId };
     if (groupNotes.length) notesByItem.set(entry, groupNotes);
-    const sourceItemId = churchToolsAgendaSourceId(item.id);
-    if (sourceAgendaId && sourceItemId && itemIdCounts.get(sourceItemId) === 1) {
-      identityByItem.set(entry, { sourceAgendaId, sourceItemId });
-    }
-    if (item.type === "header") {
-      pendingHeader = entry;
-      const hasSeparateContent = title.length > 80 || /[\p{Cc}\p{Cf}]/u.test(title) || note
-        || persons.length || text(responsibility?.text, 1) || (Array.isArray(item.serviceGroupNotes) && item.serviceGroupNotes.length)
-        || (item.duration != null && item.duration !== 0) || (start != null && !plan.startTime);
-      if (hasSeparateContent) finishSection();
-      continue;
-    }
-    if (pendingHeader) {
-      const heading = pendingHeader.plan;
-      // Matching labels would merge separate adjacent sections in the native plan.
-      if (heading.startTime === plan.startTime && items.at(-1)?.plan.section !== heading.title) {
-        section = heading.title;
-        pendingHeader = undefined;
-      } else finishSection();
-    }
-    if (section) plan.section = section;
-    items.push(entry);
   }
-  finishSection();
   const groupNotes = items.flatMap((item, planIndex) => (notesByItem.get(item) ?? []).map(note => ({ ...note, planIndex })));
   const sourceItemIds = items.flatMap((item, planIndex) => {
     const identity = identityByItem.get(item);

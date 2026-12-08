@@ -31,7 +31,7 @@ import type { PoolClient } from "pg";
 import { serviceStaffingRolesBelongToDepartment } from "../../event-staffing-roles.js";
 import { validateStaffingGroupAssignments } from "../../event-staffing-role-group-requirement.js";
 import type { ServicePlanItem, ServicePlanTemplate } from "@smart-church/contracts";
-import { applyServiceRoleSlotCounts, serviceRoleSlotLimit, validServicePlanDuration, validServicePlanTiming,
+import { applyServiceRoleSlotCounts, serviceRoleSlotLimit, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming,
   type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { registerCalendarReplication } from "./replication.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
@@ -128,8 +128,8 @@ async function loadCalendarEventTemplate(client: PoolClient, departmentId: strin
   const validItem = (item: unknown): item is ServicePlanItem => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return false;
     const value = item as Record<string, unknown>;
-    const allowed = new Set(["agendaItemId", "title", "startTime", "durationMinutes", "notes", "songId", "arrangementId", "position", "section", "responsiblePositions", "responsibleContactIds", "responsibilityText", "timing"]);
-    if (Object.keys(value).some((key) => !allowed.has(key))) return false;
+    const allowed = new Set(["agendaItemId", "title", "isSectionHeading", "sectionDurationSeconds", "startTime", "durationMinutes", "notes", "songId", "arrangementId", "position", "section", "responsiblePositions", "responsibleContactIds", "responsibilityText", "timing"]);
+    if (Object.keys(value).some((key) => !allowed.has(key)) || !validServicePlanHeading(value)) return false;
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     return typeof value.title === "string" && value.title.trim().length > 0 && value.title.length <= 160
       && (value.agendaItemId === undefined || (typeof value.agendaItemId === "string" && uuid.test(value.agendaItemId)))

@@ -5,7 +5,7 @@ type Column = { key: string; label: string };
 type ItemNote = { itemId: string; category: string; categoryKey?: string; note: string };
 type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: boolean; error?: string;
   columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string };
-type AgendaRow = { itemId?: string; section?: string; time: string; duration: string;
+type AgendaRow = { itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
   title: string; item: ReactNode; responsibility: ReactNode };
 type Edit = { itemId: string; key: string; baseNote: string | null; value: string };
 
@@ -162,7 +162,13 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
             {label}<small>{t("Imported from ChurchTools")}</small>
           </th>)}
         </tr></thead>
-        <tbody>{rows.map((row, index) => <Fragment key={row.itemId ?? index}>
+        <tbody>{rows.map((row, index) => row.isHeading
+          ? <tr className="event-agenda-table-section" key={row.itemId ?? index}>
+              <th colSpan={4 + columns.length + importedColumns.length} scope="row">
+                <span>{row.title}</span><span className="event-agenda-heading-duration">{row.duration}</span>
+              </th>
+            </tr>
+          : <Fragment key={row.itemId ?? index}>
           {row.section && <tr className="event-agenda-table-section"><th colSpan={4 + columns.length + importedColumns.length}>{row.section}</th></tr>}
           <tr>
             <td>{row.time}</td><td>{row.duration}</td><th scope="row">{row.item}</th><td>{row.responsibility}</td>

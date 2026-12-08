@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { scheduleServicePlan, type ServiceEvent, type ServicePlanItem } from "@smart-church/contracts";
+import { scheduleServicePlan, servicePlanHeadingDurations, type ServiceEvent, type ServicePlanItem } from "@smart-church/contracts";
 import { AgendaItemVisibility, writeAgendaItemVisibility } from "./AgendaItemVisibility";
 import { translate } from "./i18n";
+import { formatHeadingDuration } from "./ServicePlanHeadingEditor";
 
 type UpdatePlan = (eventId: string, sourceId: string, plan: ServicePlanItem[]) => void;
 
@@ -46,8 +47,10 @@ function SharedAgendaTimetable({ source, linked, formatTime, canManage, departme
   const columns = [source, ...linked].map(event => {
     const plan = event.timePlan ?? [];
     const scheduled = event.isAllDay ? null : scheduleServicePlan(plan, event.startTime);
+    const headingDurations = servicePlanHeadingDurations(plan);
     const byId = new Map(plan.flatMap((item, index) => {
       if (!item.agendaItemId) return [];
+      if (item.isSectionHeading) return [[item.agendaItemId, formatHeadingDuration(headingDurations.get(index) ?? 0)] as const];
       const slot = scheduled?.[index];
       const time = slot?.startTime ?? item.startTime;
       const offset = slot?.dayOffset ?? 0;
@@ -63,7 +66,7 @@ function SharedAgendaTimetable({ source, linked, formatTime, canManage, departme
         <thead><tr><th scope="col">{translate("events.timePlan")}</th>{columns.map(({ event }) => (
           <th scope="col" key={event.id}>{event.title} · {formatTime(event)}</th>
         ))}</tr></thead>
-        <tbody>{items.map(item => <tr key={item.agendaItemId}>
+        <tbody>{items.map(item => <tr key={item.agendaItemId} className={item.isSectionHeading ? "event-agenda-table-section" : undefined}>
           <th scope="row">{item.title}</th>
           {columns.map(({ event, byId }) => {
             const key = item.agendaItemId!;

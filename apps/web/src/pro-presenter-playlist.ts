@@ -66,6 +66,11 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
     concat(uuidField(1, freshUuid()), textField(2, name), field(kind, value)));
   let lastSection = "";
   for (const entry of event.timePlan ?? []) {
+    if (entry.isSectionHeading) {
+      if (!entry.songRestricted) items.push(item(entry.title, 3, field(1, headerColor)));
+      lastSection = "";
+      continue;
+    }
     const section = entry.section?.trim();
     if (section && section !== lastSection) {
       items.push(item(section, 3, field(1, headerColor)));

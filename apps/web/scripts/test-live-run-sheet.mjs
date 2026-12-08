@@ -12,7 +12,7 @@ const hooks = registerHooks({
     }
   },
 });
-const { scheduleServicePlan, validServicePlanTiming } = await import("../../../packages/contracts/src/index.ts");
+const { scheduleServicePlan, servicePlanHeadingDurations, validServicePlanHeading, validServicePlanTiming } = await import("../../../packages/contracts/src/index.ts");
 const { scheduledRunSheetProgress, timedRunSheet } = await import("../src/live-run-sheet-schedule.ts");
 hooks.deregister();
 
@@ -80,4 +80,22 @@ const exactGap = timedRunSheet({ startTime: "10:00", timePlan: [
 assert.deepEqual(exactGap.map(({ start, end }) => [start, end]), [[600, 600], [610, 615], [615, 625]]);
 assert.equal(scheduledRunSheetProgress(exactGap, 605).current, undefined);
 
-console.log("Scheduled run sheets follow the correct day boundary and item order.");
+const groupedPlan = [
+  { title: "Preparation", isSectionHeading: true, timing: "before-service" },
+  ...anchoredPlan.slice(0, 3),
+  { title: "Wrap-up", isSectionHeading: true, timing: "service", sectionDurationSeconds: 67 },
+  anchoredPlan[3],
+];
+assert.deepEqual([...servicePlanHeadingDurations(groupedPlan)].sort((a, b) => a[0] - b[0]), [[0, 2400], [4, 67]]);
+assert.equal(servicePlanHeadingDurations(groupedPlan.filter(item => item.title !== "Doors")).get(0), 1800);
+assert.deepEqual(
+  scheduleServicePlan(groupedPlan, "00:10")?.filter((_, index) => !groupedPlan[index].isSectionHeading),
+  scheduleServicePlan(anchoredPlan, "00:10"),
+);
+assert.deepEqual(timedRunSheet({ startTime: "00:10", endTime: "01:00", timePlan: groupedPlan }), anchoredLive);
+assert.deepEqual(timedRunSheet({ startTime: "00:10", timePlan: [groupedPlan[0]] }), []);
+assert.equal(validServicePlanHeading(groupedPlan[4]), true);
+assert.equal(validServicePlanHeading({ ...groupedPlan[4], durationMinutes: 3 }), false);
+assert.equal(validServicePlanHeading({ title: "Normal item", sectionDurationSeconds: 67 }), false);
+
+console.log("Scheduled run sheets preserve day boundaries and item order with display-only headings.");

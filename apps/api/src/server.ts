@@ -1,4 +1,4 @@
-import { isPastorServiceRole, validServicePlanDuration, validServicePlanTiming } from "@smart-church/contracts";
+import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { prepareSignupQuestions, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
 import { isResourceBookingManager } from "./resource-booking-policy.js";
@@ -727,6 +727,9 @@ const serviceEventProperties = {
     responsibilityText: { type: "string", maxLength: 1000 },
     timing: { type: "string", enum: ["before-service", "service"] },
     sourceOffsetMinutes: { type: "integer", minimum: -144000, maximum: 144000 },
+    // Validate the marker and seconds without coercing input types.
+    isSectionHeading: {},
+    sectionDurationSeconds: {},
   } } },
   registrationEnabled: { type: "boolean" },
   registrationCapacity: { type: ["integer", "null"], minimum: 1, maximum: 100000 },
@@ -775,10 +778,13 @@ function validateWorshipSongInput(input: WorshipSongInput) {
   return null;
 }
 
+const invalidServicePlanHeading = "Enter a heading title and either leave its duration blank or use 1 to 86400 seconds. Headings cannot contain program item details.";
+
 function validateServicePlanTemplateInput(input: ServicePlanTemplateInput) {
   if (!input.name.trim()) return "Enter a service-plan template name.";
   if ((input.positions ?? []).some((position) => !position.name.trim())) return "Enter a name for each volunteer position.";
   if ((input.items ?? []).some((item) => !item.title.trim())) return "Enter a title for each service-plan item.";
+  if (input.items?.some(item => !validServicePlanHeading(item))) return invalidServicePlanHeading;
   if ((input.positions ?? []).some((position) => (position.qualificationIds?.length ?? 0) > 20 || new Set(position.qualificationIds ?? []).size !== (position.qualificationIds?.length ?? 0))) return "Each template role can use up to 20 unique volunteer qualifications.";
   if (!servicePlanPositionsMatch(input.items ?? [], input.positions ?? [])) return "Each plan item must use a position listed for this service.";
   return null;
@@ -875,6 +881,7 @@ function recurrenceDates(startDate: string, endDate: string, interval: "weekly" 
 }
 
 async function validateServicePlanItems(departmentId: string, items: NonNullable<CreateServiceEvent["timePlan"]>, client?: PoolClient) {
+  if (items.some(item => !validServicePlanHeading(item))) return invalidServicePlanHeading;
   if (!validServicePlanTiming(items)) return "Place every before-service item before the service items, or use manual timing for the whole run sheet.";
   if (items.some(item => !validServicePlanDuration(item))) return "Enter a positive duration or leave it blank. Only linked songs can use zero minutes.";
   const db = client ?? pool!;

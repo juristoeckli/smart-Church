@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import { scheduleServicePlan, type ServicePlanItem } from "@smart-church/contracts";
+import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem } from "@smart-church/contracts";
 import { prepareWorshipAgendaWrite, readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "./worship-agenda-song-access.js";
 
 type Dependencies = {
@@ -28,13 +28,17 @@ function visibilityData(row: VisibilityRow) {
   const visible = row.sourcePlan.filter(item => !item.agendaItemId || !hiddenIds.has(item.agendaItemId));
   const schedule = scheduleServicePlan(visible.map(({ sourceOffsetMinutes: _sourceOffset, ...item }) => item), row.allDay ? undefined : row.startTime);
   const timings = new Map(visible.map((item, index) => [item.agendaItemId, schedule?.[index]]));
-  return { sourceId: row.sourceId, locked: row.locked, items: row.sourcePlan.flatMap(({ agendaItemId, title, startTime, timing }) => {
+  const durations = servicePlanHeadingDurations(visible);
+  const headings = new Map(visible.map((item, index) => [item.agendaItemId, durations.get(index)]));
+  return { sourceId: row.sourceId, locked: row.locked, items: row.sourcePlan.flatMap(({ agendaItemId, title, startTime, timing, isSectionHeading }) => {
     if (!agendaItemId) return [];
-    const computed = timings.get(agendaItemId);
+    const computed = isSectionHeading ? undefined : timings.get(agendaItemId);
+    const headingDuration = headings.get(agendaItemId);
     return [{
       id: agendaItemId, title, hidden: hiddenIds.has(agendaItemId),
       startTime: computed?.startTime ?? (timing ? undefined : startTime),
       ...(computed?.dayOffset ? { dayOffset: computed.dayOffset } : {}),
+      ...(headingDuration === undefined ? {} : { headingDuration }),
     }];
   }) };
 }

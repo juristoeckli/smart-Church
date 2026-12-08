@@ -107,6 +107,13 @@ export async function proPresenter6Playlist(event: PlanEvent, songs: readonly Li
     cues.push(cue);
   }
   for (const entry of event.timePlan ?? []) {
+    if (entry.isSectionHeading) {
+      const title = entry.songRestricted ? "" : xmlText(entry.title).trim();
+      pendingSection = "";
+      lastSection = "";
+      if (title) addCue({ kind: "header", title });
+      continue;
+    }
     const section = xmlText(entry.section ?? "").trim();
     if (section !== lastSection) {
       pendingSection = section;

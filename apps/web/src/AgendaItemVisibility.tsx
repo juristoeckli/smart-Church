@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ServicePlanItem } from "@smart-church/contracts";
 import { translate } from "./i18n";
+import { formatHeadingDuration } from "./ServicePlanHeadingEditor";
 
-type Item = { id: string; title: string; startTime?: string; dayOffset?: number; hidden: boolean };
+type Item = { id: string; title: string; startTime?: string; dayOffset?: number; headingDuration?: number; hidden: boolean };
 type Payload = { sourceId: string; items: Item[]; locked: boolean; timePlan: ServicePlanItem[]; error?: string };
 
 export function writeAgendaItemVisibility({ targetId, sourceId, itemId, hidden, departmentId, csrfToken, signal }: {
@@ -69,7 +70,7 @@ export function AgendaItemVisibility({ targetId, sourceId, departmentId, csrfTok
       {(locked || loadedLocked) && <p>This service plan is final and locked. Visibility cannot be changed until it is reopened.</p>}
       {items.length ? items.map((item, index) => <label key={item.id}>
         <input type="checkbox" checked={!item.hidden} onChange={(event) => void save(item, !event.target.checked)} />
-        {index + 1}. {item.title}{item.startTime ? " · " + item.startTime : ""}{item.dayOffset ? " (" + (item.dayOffset > 0 ? "+" : "") + item.dayOffset + "d)" : ""}
+        {index + 1}. {item.title}{item.headingDuration !== undefined ? " · " + formatHeadingDuration(item.headingDuration) : ""}{item.startTime ? " · " + item.startTime : ""}{item.dayOffset ? " (" + (item.dayOffset > 0 ? "+" : "") + item.dayOffset + "d)" : ""}
       </label>) : <p>{translate("events.sharedAgendaVisibilityEmpty")}</p>}
     </fieldset>}
     {open && !items && !error && <p role="status">{translate("events.sharedAgendaVisibilityLoading")}</p>}

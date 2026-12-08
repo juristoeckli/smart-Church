@@ -10,10 +10,12 @@ export function templateFromServiceAgenda(event: TemplateSource): Omit<ServicePl
     positions: (event.positions ?? []).map(({ name, category, qualificationIds, swapAllowed, staffingRoleId }) => ({
       name, category, staffingRoleId, ...(swapAllowed === false ? { swapAllowed: false } : {}), qualificationIds: qualificationIds ? [...qualificationIds] : undefined,
     })),
-    items: (event.timePlan ?? []).map(({ section, title, startTime, durationMinutes, notes, songId, arrangementId, position, responsiblePositions, timing }) => ({
-      section, title, ...(timing ? {} : { startTime }), durationMinutes: durationMinutes === 0 && !songId ? undefined : durationMinutes,
-      notes, songId, arrangementId, position, responsiblePositions: responsiblePositions?.slice(), timing,
-    })),
+    items: (event.timePlan ?? []).map(({ section, title, startTime, durationMinutes, notes, songId, arrangementId, position, responsiblePositions, timing, isSectionHeading, sectionDurationSeconds }) => isSectionHeading
+      ? { title, timing, isSectionHeading, sectionDurationSeconds }
+      : {
+          section, title, ...(timing ? {} : { startTime }), durationMinutes: durationMinutes === 0 && !songId ? undefined : durationMinutes,
+          notes, songId, arrangementId, position, responsiblePositions: responsiblePositions?.slice(), timing,
+        }),
     active: true,
   };
 }
