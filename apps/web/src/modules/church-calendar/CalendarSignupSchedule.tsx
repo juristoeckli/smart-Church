@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 type Schedule = { leadDays: number; templateGroupId?: string | null; autoPublish?: boolean; deactivateAfterDays?: number | null };
 
-export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken, templates, canEnable = true }: {
+export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken, templates, canEnable = true, unavailableNote }: {
   appointmentId: string; departmentId: string; csrfToken: string; templates: Array<{ id: string; name: string }>; canEnable?: boolean;
+  unavailableNote?: ReactNode;
 }) {
   const url = "/api/modules/church-calendar/appointments/" + appointmentId + "/signup-schedule";
   const [schedule, setSchedule] = useState<Schedule | null>();
@@ -54,8 +55,10 @@ export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken,
   const days = Number(leadDays);
   const deactivationDays = Number(deactivateAfterDays);
   const validDeactivation = !autoPublish || !deactivateAfterDays || (Number.isInteger(deactivationDays) && deactivationDays >= 0 && deactivationDays <= 365);
+  if (!canEnable && !schedule && !message && !error) return unavailableNote ?? null;
   return <div className="church-calendar-extra-date wide">
     <strong>Scheduled registration groups</strong>
+    {unavailableNote}
     <p>Generate groups as dates fall within the lead time. Disabling this schedule keeps existing groups and leaves their current signup settings in place.</p>
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}

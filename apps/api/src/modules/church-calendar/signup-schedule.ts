@@ -5,7 +5,7 @@ import type { PoolClient } from "pg";
 import { addDays, calendarOccurrenceExists, cleanLocalDateTime, localDateTime, occurrenceStarts, wallDate, type Recurrence } from "../../calendar-occurrences.js";
 import { appointmentWallTime, canonicalTimeZone, resolveAppointmentWallTime } from "../../calendar-time.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
-import { copyRegistrationForm, createDraftRegistrationGroup, lockRegistrationTemplate } from "./registration-groups.js";
+import { copyRegistrationForm, createDraftRegistrationGroup, loadCalendarSignupAvailability, lockRegistrationTemplate } from "./registration-groups.js";
 
 type SignupSchedule = { leadDays: number; templateGroupId?: string; autoPublish?: boolean; deactivateAfterDays?: number };
 type Appointment = {
@@ -73,7 +73,7 @@ export function registerCalendarSignupSchedule(app: FastifyInstance, context: Mo
         return reply.code(423).send({ error: "This location is read-only." });
       }
       const row = (await client.query(
-        `SELECT appointment.internal_only,appointment.signup_group_id,'community'=ANY(site.enabled_modules) AS "groupsEnabled"
+        `SELECT appointment.internal_only,appointment.signup_group_id
          ${scopedAppointment} WHERE ${communityAppointment} FOR UPDATE OF appointment FOR SHARE OF calendar`, [request.params.id, departmentId],
       )).rows[0];
       if (!row) {
@@ -85,9 +85,13 @@ export function registerCalendarSignupSchedule(app: FastifyInstance, context: Mo
         await client.query("ROLLBACK");
         return reply.code(400).send({ error: "Automatic group ending requires automatic public signup." });
       }
-      if (schedule && (row.internal_only || row.signup_group_id || !row.groupsEnabled || !isServerModuleEnabled("community"))) {
+      if (schedule && (row.internal_only || row.signup_group_id)) {
         await client.query("ROLLBACK");
-        return reply.code(409).send({ error: "Scheduling requires a community appointment without a series-wide signup link and Groups enabled." });
+        return reply.code(409).send({ error: "Scheduling requires a community appointment without internal visibility or a series-wide signup link." });
+      }
+      if (schedule && !(await loadCalendarSignupAvailability(client)).signupSchedulesAvailable) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "Registration group scheduling is unavailable at this location." });
       }
       if (schedule?.templateGroupId) {
         const problem = await lockRegistrationTemplate(client, departmentId, schedule.templateGroupId);
@@ -263,17 +267,15 @@ async function endExpiredSignupGroups(context: ModuleServerContext, now: Date, o
 export async function runScheduledCalendarSignupGroups(context: ModuleServerContext, now: number, onError: (error: unknown) => void) {
   const { pool } = context;
   if (!pool || !context.isDatabaseReady()) return;
-  const installed = await pool.query<{ installed: boolean }>(
-    "SELECT to_regclass('public.church_calendar_signup_deactivations') IS NOT NULL AS installed",
-  );
-  if (!installed.rows[0]?.installed) return;
+  const { signupSchedulesAvailable } = await loadCalendarSignupAvailability(pool);
+  if (!signupSchedulesAvailable) return;
   await endExpiredSignupGroups(context, new Date(now), onError);
-  if (!isServerModuleEnabled("church-calendar") || !isServerModuleEnabled("community")) return;
+  if (!isServerModuleEnabled("church-calendar")) return;
   const candidates = (await pool.query<{ id: string; department_id: string }>(
     `SELECT appointment.id,appointment.department_id FROM church_calendar_signup_schedules schedule
      JOIN church_calendar_appointments appointment ON appointment.id=schedule.appointment_id
      JOIN departments site ON site.id=appointment.department_id
-     WHERE appointment.archived_at IS NULL AND 'community'=ANY(site.enabled_modules) AND 'church-calendar'=ANY(site.enabled_modules)
+     WHERE appointment.archived_at IS NULL AND 'church-calendar'=ANY(site.enabled_modules)
      ORDER BY appointment.id`,
   )).rows;
   for (const { id, department_id } of candidates) {
@@ -288,8 +290,8 @@ export async function runScheduledCalendarSignupGroups(context: ModuleServerCont
         `SELECT appointment.id,appointment.department_id,appointment.title,appointment.time_zone,
                 site.time_zone AS site_zone,to_char(appointment.starts_at,${format}) AS starts_at,
                 appointment.recurrence,appointment.signup_group_id,appointment.internal_only,appointment.all_day
-         ${scopedAppointment} WHERE ${communityAppointment} AND 'community'=ANY(site.enabled_modules) AND 'church-calendar'=ANY(site.enabled_modules)
-         FOR UPDATE OF appointment FOR SHARE OF calendar`, [id, department_id],
+         ${scopedAppointment} WHERE ${communityAppointment} AND 'church-calendar'=ANY(site.enabled_modules)
+         FOR UPDATE OF appointment FOR SHARE OF calendar,site`, [id, department_id],
       )).rows[0];
       const schedule = (await client.query<StoredSchedule>(
         "SELECT lead_days,template_group_id,created_by,auto_publish,deactivate_after_days FROM church_calendar_signup_schedules WHERE appointment_id=$1 FOR SHARE", [id],

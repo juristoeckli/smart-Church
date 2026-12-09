@@ -6,7 +6,7 @@ import { registerSignupAssignment } from "./signup-assignment.js";
 import { registerSignupAppointmentLinks } from "./signup-appointment-links.js";
 import { registerCalendarEventChatSchedule, startCalendarEventChatSchedule } from "./event-chat-schedule.js";
 import { registerCalendarSignupSchedule, setSignupSchedule, signupLeadDaysSchema, signupDeactivateDaysSchema, startCalendarSignupWorker } from "./signup-schedule.js";
-import { registrationFormTemplatesInstalled, lockRegistrationTemplate, copyRegistrationForm, createDraftRegistrationGroup } from "./registration-groups.js";
+import { loadCalendarSignupAvailability, registrationFormTemplatesInstalled, lockRegistrationTemplate, copyRegistrationForm, createDraftRegistrationGroup } from "./registration-groups.js";
 import { planCalendarSignupOccurrences } from "./signup-generation-plan.js";
 import { registerCalendarRemoval } from "./remove-appointment.js";
 import { registerCalendarBookingDecisions } from "./booking-decisions.js";
@@ -60,7 +60,7 @@ type AppointmentRow = {
   linked_event_id: string | null; created_by: string | null; calendar_scope: CalendarScope; calendar_name: string; responsible_contact_id?: string | null; responsible_name?: string | null;
   owner_user_id: string | null; group_id: string | null; signup_group_id?: string | null; has_image?: boolean;
   time_zone?: string | null; location_time_zone?: string;
-  signup_groups_enabled?: boolean; signup_group_calendar_active?: boolean;
+  signup_group_calendar_active?: boolean;
 };
 type Occurrence = Record<string, unknown> & {
   appointmentId: string; occurrenceStartAt: string; occurrenceEndAt: string;
@@ -635,14 +635,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
     const canSeeAllGroups = hasGroupVisibility(request);
+    const availability = await loadCalendarSignupAvailability(context.pool);
     const groups = await context.pool.query(
       `SELECT church_group.id,church_group.name FROM church_groups church_group
-        WHERE church_group.department_id=$1 AND church_group.status='active' AND ($3 OR EXISTS (SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id WHERE membership.user_id=$2 AND membership.department_id=$1 AND member.group_id=church_group.id))
+        WHERE church_group.department_id=$1 AND COALESCE(to_jsonb(church_group)->>'status','active')='active' AND ($3 OR EXISTS (SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id WHERE membership.user_id=$2 AND membership.department_id=$1 AND member.group_id=church_group.id))
         ORDER BY church_group.name LIMIT 500`, [departmentId, userId(request), canSeeAllGroups]);
-    const signupGroups = await context.pool.query(
+    const signupGroups = availability.signupGroupsAvailable ? (await context.pool.query(
       `SELECT church_group.id,church_group.name,church_group.public_signup_token AS token FROM church_groups church_group
         WHERE church_group.department_id=$1 AND church_group.status='active' AND church_group.public_signup_enabled=true AND church_group.public_signup_token IS NOT NULL AND church_group.source_system IS NULL
-        ORDER BY church_group.name LIMIT 500`, [departmentId]);
+        ORDER BY church_group.name LIMIT 500`, [departmentId])).rows : [];
     const events = await context.pool.query<{ id: string; title: string; event_date: string }>(
       "SELECT id,title,event_date::text FROM service_events WHERE department_id=$1 ORDER BY event_date DESC,title LIMIT 250", [departmentId]);
     const canSeeAllBookings = isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"));
@@ -662,14 +663,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     )).rows : [];
     const canSelectPeople = canSeePrivatePeople(request);
     const canManageGroups = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
-    const registrationFormTemplates = canManageGroups && await registrationFormTemplatesInstalled(context.pool)
+    const registrationFormTemplates = canManageGroups && availability.signupGroupsAvailable && await registrationFormTemplatesInstalled(context.pool)
       ? (await context.pool.query<{ id: string; name: string }>(
         `SELECT groups.id,groups.name FROM church_groups groups
              JOIN group_signup_forms form ON form.group_id=groups.id AND form.department_id=groups.department_id
             WHERE groups.department_id=$1 AND groups.status IN ('active','draft') AND groups.source_system IS NULL
             ORDER BY lower(groups.name),groups.id LIMIT 500`, [departmentId],
       )).rows : [];
-    return { registrationFormTemplates, groups: groups.rows, signupGroups: signupGroups.rows, events: events.rows, resourceBookings: bookings.rows, servicePlanTemplates, staffingRoles, canSelectPeople };
+    return { ...availability, registrationFormTemplates, groups: groups.rows, signupGroups, events: events.rows, resourceBookings: bookings.rows, servicePlanTemplates, staffingRoles, canSelectPeople };
   });
 
   app.get<{ Querystring: { q?: string; staffing?: boolean } }>("/api/modules/church-calendar/people", { schema: {
@@ -1093,10 +1094,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               appointment.all_day,appointment.place,appointment.url,appointment.internal_only,appointment.tags,appointment.recurrence,appointment.time_zone,department.time_zone AS location_time_zone,
               appointment.linked_event_id,appointment.responsible_contact_id,appointment.created_by,calendar.scope AS calendar_scope,calendar.name AS calendar_name,
               calendar.owner_user_id,calendar.group_id,appointment.signup_group_id,
-              'community'=ANY(department.enabled_modules) AS signup_groups_enabled,
               (calendar.scope<>'group' OR EXISTS (SELECT 1 FROM church_groups owning_group
                 WHERE owning_group.id=calendar.group_id AND owning_group.department_id=calendar.department_id
-                  AND owning_group.status='active')) AS signup_group_calendar_active,
+                  AND COALESCE(to_jsonb(owning_group)->>'status','active')='active')) AS signup_group_calendar_active,
               EXISTS(SELECT 1 FROM church_calendar_appointment_images image WHERE image.appointment_id=appointment.id AND image.department_id=appointment.department_id) AS has_image
          FROM church_calendar_appointments appointment
          JOIN departments department ON department.id=appointment.department_id
@@ -1117,6 +1117,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     );
     const appointments = result.rows;
     if (!appointments.length) return [];
+    const { signupGroupsAvailable } = await loadCalendarSignupAvailability(context.pool);
     const ids = appointments.map((row) => row.id);
     const reminders = new Map((await context.pool.query<{ appointment_id: string; original: string; minutes_before: number | null; clock_time: string | null; clock_time_zone: string | null; delivered: boolean }>(
       `SELECT appointment_id,to_char(original_start,'YYYY-MM-DD"T"HH24:MI:SS') AS original,minutes_before,
@@ -1181,7 +1182,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ...appointments.map((row) => row.signup_group_id).filter((id): id is string => Boolean(id)),
       ...exceptions.rows.map((row) => typeof row.overrides?.signupGroupId === "string" ? row.overrides.signupGroupId : null).filter((id): id is string => Boolean(id)),
     ])];
-    const signupGroups = signupGroupIds.length ? await context.pool.query<{ id: string; name: string; public_signup_enabled: boolean; public_signup_token: string | null }>(
+    const signupGroups = signupGroupsAvailable && signupGroupIds.length ? await context.pool.query<{ id: string; name: string; public_signup_enabled: boolean; public_signup_token: string | null }>(
       "SELECT id,name,public_signup_enabled,public_signup_token FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, signupGroupIds],
     ) : { rows: [] as Array<{ id: string; name: string; public_signup_enabled: boolean; public_signup_token: string | null }> };
     const signupGroupsById = new Map(signupGroups.rows.map((group) => [group.id, group]));
@@ -1221,11 +1222,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     ) : undefined;
     const output: Occurrence[] = [];
     const groupPermission = canManageRegistrationGroups(request);
-    const groupModuleEnabled = isServerModuleEnabled("community");
     for (const row of appointments) {
       const canManage = canManageCalendar(request, row.calendar_scope, row.owner_user_id);
       const signupGenerationUnavailable = !canManage ? "unmanaged_calendar" : !groupPermission ? "group_permission"
-        : !groupModuleEnabled || !row.signup_groups_enabled ? "groups_disabled"
+        : !signupGroupsAvailable ? "groups_disabled"
         : row.calendar_scope === "personal" ? "personal_calendar"
         : !row.signup_group_calendar_active ? "inactive_group"
         : row.internal_only ? "internal_appointment" : null;
@@ -1327,7 +1327,6 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
     if (!canManageRegistrationGroups(request)) return responseError(reply, 403, "Group management access is required to create registration groups.");
-    if (!isServerModuleEnabled("community")) return responseError(reply, 409, "Enable Groups at this location to create registration groups.");
     const client = await context.pool.connect();
     try {
       await client.query("BEGIN");
@@ -1339,18 +1338,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         `SELECT appointment.id,appointment.title,to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,
                 appointment.ends_at::text AS ends_at,appointment.recurrence,appointment.all_day,appointment.subtitle,appointment.description,
                 appointment.place,appointment.url,appointment.internal_only,appointment.tags,appointment.linked_event_id,appointment.created_by,
-                appointment.signup_group_id,calendar.scope AS calendar_scope,calendar.name AS calendar_name,calendar.owner_user_id,calendar.group_id,
-                'community'=ANY(department.enabled_modules) AS signup_groups_enabled
+                appointment.signup_group_id,calendar.scope AS calendar_scope,calendar.name AS calendar_name,calendar.owner_user_id,calendar.group_id
            FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
-           JOIN departments department ON department.id=appointment.department_id
           WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
-          FOR UPDATE OF appointment FOR SHARE OF calendar,department`,
+          FOR UPDATE OF appointment FOR SHARE OF calendar`,
         [request.params.id, departmentId],
       );
       const row = found.rows[0];
       if (!row) { await client.query("ROLLBACK"); return responseError(reply, 404, "Appointment not found."); }
       if (!canManageCalendar(request, row.calendar_scope, row.owner_user_id)) { await client.query("ROLLBACK"); return responseError(reply, 403, "You cannot change this appointment."); }
-      if (!row.signup_groups_enabled) { await client.query("ROLLBACK"); return responseError(reply, 409, "Enable Groups at this location to create registration groups."); }
+      if (!(await loadCalendarSignupAvailability(client)).signupGroupsAvailable) {
+        await client.query("ROLLBACK");
+        return responseError(reply, 409, "Calendar registration group creation is unavailable on this installation.");
+      }
       if (!row.recurrence) { await client.query("ROLLBACK"); return responseError(reply, 400, "Registration groups can be generated only for a recurring appointment."); }
       if (row.calendar_scope === "personal" || row.internal_only) {
         await client.query("ROLLBACK");
@@ -1371,16 +1371,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (throughDate < startDate || throughDate > maximum.toISOString().slice(0, 10)) { await client.query("ROLLBACK"); return responseError(reply, 400, "Choose an end date from the series start through five years ahead."); }
       const recurrenceStarts = occurrenceStarts(row, `${startDate}T00:00`, `${throughDate}T23:59`, 501).map(localDateTime);
       const extraDates = await client.query<{ starts_at: string }>(
-        "SELECT to_char(starts_at,'YYYY-MM-DD\"T\"HH24:MI:SS') AS starts_at FROM church_calendar_extra_dates WHERE appointment_id=$1 AND starts_at >= $2::timestamp AND starts_at < ($3::date + 1)::timestamp ORDER BY starts_at LIMIT 501",
-        [row.id, `${startDate}T00:00:00`, throughDate],
+        "SELECT to_char(starts_at,'YYYY-MM-DD\"T\"HH24:MI:SS') AS starts_at FROM church_calendar_extra_dates WHERE appointment_id=$1 AND starts_at < ($2::date + 1)::timestamp ORDER BY starts_at LIMIT 501",
+        [row.id, throughDate],
       );
       const starts = [...new Set([...recurrenceStarts, ...extraDates.rows.map((extra) => extra.starts_at.replace(" ", "T"))])].sort();
       if (starts.length > 500) { await client.query("ROLLBACK"); return responseError(reply, 400, "That date range contains more than 500 occurrences. Choose an earlier end date."); }
       if (!starts.length) { await client.query("ROLLBACK"); return responseError(reply, 400, "No generated occurrences fall within that date range."); }
       const existing = await client.query<{ original_start: string; cancelled: boolean; overrides: Record<string, unknown> }>(
         `SELECT to_char(original_start,'YYYY-MM-DD"T"HH24:MI:SS') AS original_start,cancelled,overrides
-           FROM church_calendar_appointment_exceptions WHERE appointment_id=$1 AND original_start >= $2::timestamp AND original_start < ($3::date + 1)::timestamp FOR UPDATE`,
-        [row.id, `${startDate}T00:00:00`, throughDate],
+           FROM church_calendar_appointment_exceptions WHERE appointment_id=$1 AND original_start=ANY($2::timestamp[]) FOR UPDATE`,
+        [row.id, starts],
       );
       const byStart = new Map(existing.rows.map((item) => [item.original_start.replace(" ", "T"), item]));
       const { eligible, alreadyLinked, skippedCancelled, skippedInternal } = planCalendarSignupOccurrences(starts, {
@@ -1897,18 +1897,23 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         }
       }
       if (newSignupGroup) {
+        const availability = await loadCalendarSignupAvailability(client);
+        const isScheduled = newSignupGroup.leadDays !== undefined;
+        if (isScheduled ? !availability.signupSchedulesAvailable : !availability.signupGroupsAvailable) {
+          await client.query("ROLLBACK");
+          return responseError(reply, 409, "Calendar registration group creation is unavailable on this installation.");
+        }
         const target = await client.query(
-          `SELECT 1 FROM church_calendar_calendars calendar JOIN departments site ON site.id=calendar.department_id
+          `SELECT 1 FROM church_calendar_calendars calendar
             WHERE calendar.id=$1 AND calendar.department_id=$2 AND calendar.archived_at IS NULL
-              AND 'community'=ANY(site.enabled_modules)
               AND (calendar.scope='community' OR (calendar.scope='group' AND $3 AND EXISTS (
                 SELECT 1 FROM church_groups owning_group WHERE owning_group.id=calendar.group_id
                   AND owning_group.department_id=calendar.department_id AND owning_group.status='active' FOR SHARE
               ))) FOR SHARE OF calendar`, [normalized.calendarId, departmentId, newSignupGroup.leadDays === undefined],
         );
-        if (!target.rowCount || !isServerModuleEnabled("community")) {
+        if (!target.rowCount) {
           await client.query("ROLLBACK");
-          return responseError(reply, 409, "An active community or group calendar and Groups are required at this location.");
+          return responseError(reply, 409, "An active community or group calendar is required at this location.");
         }
         const templateGroupId = newSignupGroup.templateGroupId;
         if (templateGroupId) {

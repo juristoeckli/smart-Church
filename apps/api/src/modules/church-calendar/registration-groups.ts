@@ -1,6 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 
+export async function loadCalendarSignupAvailability(db: Pick<PoolClient, "query">) {
+  // Groups data is built in. It has schema dependencies instead of an installable client module flag.
+  const { rows: [schema] } = await db.query<{ groups: boolean; schedules: boolean }>(
+    `SELECT (to_regclass('public.group_join_requests') IS NOT NULL AND (SELECT count(*)=6 FROM pg_attribute
+                WHERE attrelid=to_regclass('public.church_groups') AND NOT attisdropped
+                  AND attname IN ('status','starts_on','ends_on','public_signup_enabled','public_signup_token','source_system'))) AS groups,
+            (to_regclass('public.church_calendar_signup_deactivations') IS NOT NULL
+              AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.group_signup_forms')
+                            AND attname='closes_at' AND NOT attisdropped)
+              AND (SELECT count(*)=2 FROM pg_attribute WHERE attrelid=to_regclass('public.church_calendar_signup_schedules')
+                     AND attname IN ('auto_publish','deactivate_after_days') AND NOT attisdropped)) AS schedules`,
+  );
+  const signupGroupsAvailable = Boolean(schema?.groups);
+  return { signupGroupsAvailable, signupSchedulesAvailable: signupGroupsAvailable && Boolean(schema?.schedules) };
+}
+
 export async function registrationFormTemplatesInstalled(db: Pick<PoolClient, "query">) {
   const result = await db.query<{ installed: boolean }>(
     `SELECT count(*)=3 AS installed FROM pg_attribute
