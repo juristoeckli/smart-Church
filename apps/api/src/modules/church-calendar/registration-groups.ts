@@ -105,11 +105,13 @@ export async function copyRegistrationTemplate(client: PoolClient, departmentId:
   );
 }
 
-export async function createDraftRegistrationGroup(client: PoolClient, departmentId: string, appointmentId: string, title: string, start: string, original = start) {
+export async function createDraftRegistrationGroup(client: PoolClient, departmentId: string, appointmentId: string, title: string | null, start: string, original = start) {
   const groupId = randomUUID();
-  const date = start.slice(0, 10);
+  const date = title === null ? null : start.slice(0, 10);
   const time = original.slice(11, 19).replace(/:/g, "");
-  const name = `Reg ${original.slice(0, 10)}-${time} ${title.slice(0, 70)} ${appointmentId.slice(0, 8)}`;
+  // A personal appointment passes no title. Its group has an independent public identity.
+  const name = title === null ? `Registration ${groupId.replaceAll("-", "").slice(0, 12)}`
+    : `Reg ${original.slice(0, 10)}-${time} ${title.slice(0, 70)} ${appointmentId.slice(0, 8)}`;
   await client.query(
     `INSERT INTO church_groups(id,department_id,name,description,status,starts_on,ends_on,public_signup_enabled)
      VALUES($1,$2,$3,'Registration group for a Calendar appointment.','draft',$4,$4,false)`,

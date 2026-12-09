@@ -50,11 +50,10 @@ const rules = {
 export type CalendarSignupGenerationReason = Exclude<keyof typeof rules.en, "existing_signup" | "scheduling_unavailable" | "clear_request">;
 type Reason = CalendarSignupGenerationReason | "existing_signup" | "scheduling_unavailable";
 
-export function calendarSignupGenerationReason({ calendarScope, signupGroupsAvailable, internalOnly, manageCalendar, manageGroups, linked }: {
-  calendarScope: "community" | "group" | "personal"; signupGroupsAvailable: boolean; internalOnly: boolean;
+export function calendarSignupGenerationReason({ signupGroupsAvailable, internalOnly, manageCalendar, manageGroups, linked }: {
+  signupGroupsAvailable: boolean; internalOnly: boolean;
   manageCalendar: boolean; manageGroups: boolean; linked?: boolean;
 }): Reason | undefined {
-  if (calendarScope === "personal") return "personal_calendar";
   if (internalOnly) return "internal_appointment";
   if (!signupGroupsAvailable) return "groups_disabled";
   if (!manageCalendar) return "unmanaged_calendar";
@@ -64,6 +63,17 @@ export function calendarSignupGenerationReason({ calendarScope, signupGroupsAvai
 
 export function CalendarSignupGenerationNote({ reason, language }: { reason: Reason; language: UserLanguage }) {
   return <p className="church-calendar-signup-generation-note wide" role="status">{rules[language][reason]}</p>;
+}
+
+const personalPrivacyCopy: Record<UserLanguage, string> = {
+  en: "Generated groups use a generic name in Groups. Only you can see the appointment in your personal calendar.",
+  de: "Erstellte Gruppen erhalten in Gruppen einen allgemeinen Namen. Nur du siehst den Termin in deinem persönlichen Kalender.",
+  fr: "Les groupes créés portent un nom générique dans Groupes. Vous seul pouvez voir le rendez-vous dans votre calendrier personnel.",
+  it: "In Gruppi, i gruppi creati usano un nome generico. Solo tu puoi vedere l’appuntamento nel tuo calendario personale.",
+};
+
+export function CalendarPersonalSignupPrivacy({ language }: { language: UserLanguage }) {
+  return <small>{personalPrivacyCopy[language]}</small>;
 }
 
 export function clearSignupGroupRequestLabel(language: UserLanguage) {

@@ -1,7 +1,7 @@
 import { CalendarEventChatSettings } from "./CalendarEventChatSettings";
 import { CalendarSignupSchedule } from "./CalendarSignupSchedule";
 import { CalendarSignupTemplatePicker, type CalendarSignupTemplate } from "./CalendarSignupTemplatePicker";
-import { CalendarSignupGenerationNote, calendarSignupGenerationReason, clearSignupGroupRequestLabel, signupGenerationNotice, type CalendarSignupGenerationReason } from "./CalendarSignupGeneration";
+import { CalendarPersonalSignupPrivacy, CalendarSignupGenerationNote, calendarSignupGenerationReason, clearSignupGroupRequestLabel, signupGenerationNotice, type CalendarSignupGenerationReason } from "./CalendarSignupGeneration";
 import { CalendarRemoval } from "./CalendarRemoval";
 import { CalendarBookingDecision } from "./CalendarBookingDecision";
 import { CalendarDraftResources, type CalendarDraftResource } from "./CalendarDraftResources";
@@ -545,16 +545,19 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const signupGroupsAvailable = calendarsReady && choices.signupGroupsAvailable === true;
   const signupSchedulesAvailable = signupGroupsAvailable && choices.signupSchedulesAvailable === true;
   const newSignupReason = !editing && draftCalendar
-    ? calendarSignupGenerationReason({ calendarScope: draftCalendar.scope, signupGroupsAvailable, internalOnly: draft.internalOnly,
-      manageCalendar: draftCalendar.canManage === true, manageGroups: canManageGroups, linked: Boolean(draft.signupGroupId) })
+    ? calendarSignupGenerationReason({ signupGroupsAvailable, internalOnly: draft.internalOnly,
+      manageCalendar: draftCalendar.canManage === true && (draftCalendar.scope !== "personal" || draftCalendar.isOwner === true),
+      manageGroups: canManageGroups, linked: Boolean(draft.signupGroupId) })
     : undefined;
+  const canManageSavedSignupCalendar = Boolean(editing?.canManage && (editing.calendarScope !== "personal"
+    || calendars.some(calendar => calendar.id === editing.calendarId && calendar.isOwner === true && calendar.canManage === true)));
   const savedSignupReason = editing?.recurrence
-    ? editing.signupGenerationUnavailable ?? calendarSignupGenerationReason({ calendarScope: editing.calendarScope, signupGroupsAvailable,
+    ? editing.signupGenerationUnavailable ?? calendarSignupGenerationReason({ signupGroupsAvailable,
       internalOnly: editing.signupGenerationUnavailable === undefined && editing.internalOnly,
-      manageCalendar: editing.canManage, manageGroups: canManageGroups })
+      manageCalendar: canManageSavedSignupCalendar, manageGroups: canManageGroups })
     : undefined;
   const showSavedSignup = Boolean(editing?.recurrence && (editing.canManage || canManageGroups));
-  const canGenerateSavedSignup = Boolean(showSavedSignup && !savedSignupReason && editing?.canManage && canManageGroups && signupGroupsAvailable);
+  const canGenerateSavedSignup = Boolean(showSavedSignup && !savedSignupReason && canManageSavedSignupCalendar && canManageGroups && signupGroupsAvailable);
   const canCreateSignupGroup = !editing && !!draftCalendar && !newSignupReason;
   const canScheduleNewSignupGroup = draftCalendar?.scope === "community" && signupSchedulesAvailable;
   const signupDraftUnavailable = Boolean(!editing && newSignupGroup && (!canCreateSignupGroup || (newSignupGroup.scheduled && !canScheduleNewSignupGroup)));
@@ -1425,6 +1428,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         {choices.signupGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select><small>Existing public group signup page.</small></label>{canCreateSignupGroup && !signupDraftUnavailable && <div className="church-calendar-extra-date wide">
         <label className="church-calendar-check"><input type="checkbox" checked={!!newSignupGroup}
           onChange={(event) => setNewSignupGroup(event.target.checked ? signupDraftFromTemplate(draft.endsOn) : undefined)} /> {draft.repeat ? "Create registration groups for this series" : "Create a registration group"}</label>
+        {draftCalendar?.scope === "personal" && <CalendarPersonalSignupPrivacy language={language} />}
         {newSignupGroup && <>
           {canScheduleNewSignupGroup && <label>When to create registration drafts
             <select value={newSignupGroup.scheduled ? "scheduled" : "now"}
@@ -1478,6 +1482,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         onChange={setInitialSeriesAdjustments} allDay={draft.allDay} language={language} disabled={busy} />}
       {editing?.canManage && <label className="church-calendar-check wide"><input type="checkbox" checked={notifyCreator} onChange={(event) => setNotifyCreator(event.target.checked)} /> Notify the appointment creator</label>}{editing?.recurrence && <label className="wide">Apply changes<select disabled={busy} value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="occurrence">This appointment only</option><option value="future">This and following</option><option value="series">Entire series</option></select></label>}{showSavedSignup && savedSignupReason && <CalendarSignupGenerationNote reason={savedSignupReason} language={language} />}
       {editing?.recurrence && canGenerateSavedSignup && <div className="church-calendar-extra-date wide"><strong>Generate registration groups</strong>
+      {editing.calendarScope === "personal" && <CalendarPersonalSignupPrivacy language={language} />}
       <CalendarSignupTemplatePicker templates={choices.registrationFormTemplates ?? []} value={registrationTemplateId}
         language={language} disabled={busy} onChange={setRegistrationTemplateId} />
       <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={registrationThrough} onChange={(event) => setRegistrationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Generate groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small>

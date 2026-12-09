@@ -1223,7 +1223,6 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const canManage = canManageCalendar(request, row.calendar_scope, row.owner_user_id);
       const signupGenerationUnavailable = !canManage ? "unmanaged_calendar" : !groupPermission ? "group_permission"
         : !signupGroupsAvailable ? "groups_disabled"
-        : row.calendar_scope === "personal" ? "personal_calendar"
         : !row.signup_group_calendar_active ? "inactive_group"
         : row.internal_only ? "internal_appointment" : null;
       const seriesTimeZone = row.time_zone ?? null;
@@ -1349,9 +1348,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         return responseError(reply, 409, "Calendar registration group creation is unavailable on this installation.");
       }
       if (!row.recurrence) { await client.query("ROLLBACK"); return responseError(reply, 400, "Registration groups can be generated only for a recurring appointment."); }
-      if (row.calendar_scope === "personal" || row.internal_only) {
+      if (row.internal_only) {
         await client.query("ROLLBACK");
-        return responseError(reply, 400, "Use a shared calendar appointment with registration visibility to generate groups.");
+        return responseError(reply, 400, "Use a calendar appointment with registration visibility to generate groups.");
       }
       if (row.calendar_scope === "group") {
         const active = await client.query("SELECT 1 FROM church_groups WHERE id=$1 AND department_id=$2 AND status='active' FOR SHARE", [row.group_id, departmentId]);
@@ -1390,7 +1389,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const title = typeof occurrenceTitle === "string" && occurrenceTitle.trim() ? occurrenceTitle : row.title;
         let groupId: string;
         try {
-          groupId = await createDraftRegistrationGroup(client, departmentId, row.id, title, startsAt, original);
+          groupId = await createDraftRegistrationGroup(client, departmentId, row.id, row.calendar_scope === "personal" ? null : title, startsAt, original);
         } catch (error) {
           if ((error as { code?: string } | null)?.code !== "23505") throw error;
           await client.query("ROLLBACK");
@@ -1408,7 +1407,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const created = createdGroupIds.length;
       await client.query("COMMIT");
       if (created) {
-        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "registration-groups-generated", appointmentId: row.id, created });
+        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "registration-groups-generated",
+          ...(row.calendar_scope === "personal" ? {} : { appointmentId: row.id }), created });
         context.realtime.publish("core:groups:changed", departmentId, { action: "registration-group-created", count: created });
       }
       return { created, alreadyLinked, skippedCancelled, skippedInternal, throughDate };
@@ -1772,11 +1772,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (isContributor || !(request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage"))) {
         return responseError(reply, 403, "Calendar and group management access is required to create a registration group.");
       }
-      if (calendar.scope === "personal" || normalized.internalOnly || normalized.signupGroupId) {
-        return responseError(reply, 400, "Create registration groups from a community or group calendar appointment without an existing signup link or internal visibility.");
+      if (normalized.internalOnly || normalized.signupGroupId) {
+        return responseError(reply, 400, "Create registration groups from an appointment without an existing signup link or internal visibility.");
       }
-      if (calendar.scope === "group" && newSignupGroup.leadDays !== undefined) {
-        return responseError(reply, 400, "Group calendar registration drafts are created on save.");
+      if (calendar.scope !== "community" && newSignupGroup.leadDays !== undefined) {
+        return responseError(reply, 400, "Scheduled registration group creation requires a community calendar.");
       }
       const throughDate = newSignupGroup.throughDate;
       if (newSignupGroup.deactivateAfterDays !== undefined && !newSignupGroup.autoPublish) {
@@ -1901,14 +1901,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const target = await client.query(
           `SELECT 1 FROM church_calendar_calendars calendar
             WHERE calendar.id=$1 AND calendar.department_id=$2 AND calendar.archived_at IS NULL
-              AND (calendar.scope='community' OR (calendar.scope='group' AND $3 AND EXISTS (
-                SELECT 1 FROM church_groups owning_group WHERE owning_group.id=calendar.group_id
-                  AND owning_group.department_id=calendar.department_id AND owning_group.status='active' FOR SHARE
-              ))) FOR SHARE OF calendar`, [normalized.calendarId, departmentId, newSignupGroup.leadDays === undefined],
+              AND (calendar.scope='community' OR ($3 AND (
+                (calendar.scope='personal' AND calendar.owner_user_id=$4)
+                OR (calendar.scope='group' AND EXISTS (
+                  SELECT 1 FROM church_groups owning_group WHERE owning_group.id=calendar.group_id
+                    AND owning_group.department_id=calendar.department_id AND owning_group.status='active' FOR SHARE
+                ))
+              ))) FOR SHARE OF calendar`, [normalized.calendarId, departmentId, !isScheduled, userId(request)],
         );
         if (!target.rowCount) {
           await client.query("ROLLBACK");
-          return responseError(reply, 409, "An active community or group calendar is required at this location.");
+          return responseError(reply, 409, "An editable calendar that supports this signup mode is required.");
         }
         const templateGroupId = newSignupGroup.templateGroupId;
         if (templateGroupId) {
@@ -1917,7 +1920,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         }
         await client.query("SELECT set_config('smart_church.actor_id',$1,true)", [userId(request)]);
         if (!normalized.recurrence && newSignupGroup.leadDays === undefined) {
-          signupGroupId = await createDraftRegistrationGroup(client, departmentId, id, normalized.title, normalized.startsAt);
+          signupGroupId = await createDraftRegistrationGroup(client, departmentId, id, calendar.scope === "personal" ? null : normalized.title, normalized.startsAt);
           createdSignupGroupIds.push(signupGroupId);
         }
       }
@@ -1986,7 +1989,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         );
       }
       for (const start of signupOccurrenceStarts) {
-        const groupId = await createDraftRegistrationGroup(client, departmentId, id, normalized.title, start);
+        const groupId = await createDraftRegistrationGroup(client, departmentId, id, calendar.scope === "personal" ? null : normalized.title, start);
         await client.query(
           `INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides,updated_by)
            VALUES($1,$2::timestamp,false,jsonb_build_object('signupGroupId',$3::text),$4)`,
@@ -2036,7 +2039,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-created", appointmentId: id });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-created",
+      ...(calendar.scope === "personal" ? {} : { appointmentId: id }) });
     if (createdSignupGroupIds.length) context.realtime.publish("core:groups:changed", departmentId, {
       action: "registration-group-created", groupId: signupGroupId, count: createdSignupGroupIds.length,
     });

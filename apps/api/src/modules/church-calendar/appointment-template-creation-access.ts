@@ -31,8 +31,8 @@ function canManage(request: FastifyRequest, permission: "groups_manage" | "event
 }
 
 async function signupProblem(db: Database, scope: TemplateScope, signup: Signup, lock: boolean): Promise<Problem | null> {
-  if (scope.calendarScope === "personal" || scope.internalOnly) {
-    return problem(400, "Registration group defaults require a community or group calendar appointment with registration visibility.");
+  if (scope.internalOnly) {
+    return problem(400, "Registration group defaults require an appointment with registration visibility.");
   }
   const scheduled = signup.leadDays !== undefined;
   if (scheduled && scope.calendarScope !== "community") {
