@@ -1,0 +1,73 @@
+.group-info-section {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+  margin-block: .9rem;
+}
+
+.group-info-section h3,
+.group-info-section p {
+  margin: 0;
+}
+
+.group-info-form,
+.group-info-values {
+  display: grid;
+  gap: .6rem;
+  margin: 0;
+}
+
+.group-info-input {
+  display: grid;
+  gap: .3rem;
+  min-width: 0;
+}
+
+.group-info-values div {
+  display: grid;
+  gap: .3rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.group-info-values dt {
+  font-weight: 600;
+}
+
+.group-info-values dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.group-info-options {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+
+.group-info-options label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.group-info-settings summary {
+  cursor: pointer;
+  margin-block: .65rem;
+}
+
+.group-info-settings-list {
+  display: grid;
+  gap: .6rem;
+  list-style: none;
+  padding: 0;
+}
+
+.group-info-settings-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+}

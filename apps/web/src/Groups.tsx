@@ -1,5 +1,7 @@
 import { GroupSignupAppointments } from "./GroupSignupAppointments";
 import { GroupFavoriteButton, GroupFavoritesShelf, useGroupFavorites } from "./GroupFavorites";
+import { GroupInfoPanel } from "./GroupInfoPanel";
+import { GroupInfoSettings } from "./GroupInfoSettings";
 import { GroupDirectoryLinks } from "./GroupDirectoryLinks";
 import type { GroupDirectoryFacet } from "./group-directory-link";
 import { emptyAudienceValues, GroupAudienceCatalog, GroupAudienceFilters, GroupAudienceInputs, GroupAudienceLabels,
@@ -118,6 +120,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   const [groups, setGroups] = useState<(ChurchGroup & { isMyGroup?: boolean })[]>([]);
   const [loadedDepartmentId, setLoadedDepartmentId] = useState("");
   const groupFavorites = useGroupFavorites(departmentId, accountId, csrfToken);
+  const [groupInfoCatalogRevision, setGroupInfoCatalogRevision] = useState(0);
   const [directoryLinkResult, setDirectoryLinkResult] = useState<DirectoryLinkResult | null>(null);
   const resolvedDirectoryLink = directoryLinkResult?.departmentId === departmentId ? directoryLinkResult : null;
   const pendingDirectoryLink = Boolean(groupDirectoryNavigation && groupDirectoryNavigation.requestId !== resolvedDirectoryLink?.requestId);
@@ -887,6 +890,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
           <GroupAudienceCatalog key={departmentId + ":target"} {...groupAudiences} audienceKind="target" busy={classificationControlsDisabled} />
           <GroupAudienceCatalog key={departmentId + ":age"} {...groupAudiences} audienceKind="age" busy={classificationControlsDisabled} />
         </>}
+        {canManage && <GroupInfoSettings departmentId={departmentId} accountId={accountId} csrfToken={csrfToken}
+          onChange={() => setGroupInfoCatalogRevision(revision => revision + 1)} />}
         {!detailsGroup && <>{groupTagFeedback}{groupCategoryFeedback}{groupAudienceFeedback}</>}
         <div className="community-saved-group-views"><select aria-label="Load a saved group view" value={selectedSavedViewId} onChange={(event) => applySavedView(event.target.value)}><option value="">Saved views</option>{savedViews.map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}</select><input value={savedViewName} maxLength={80} onChange={(event) => setSavedViewName(event.target.value)} placeholder="View name" aria-label="Saved view name" /><button className="button button-secondary" type="button" disabled={saving || groupClassificationsBusy || !savedViewName.trim()} onClick={() => void saveDirectoryView()}>{saving ? "Saving..." : "Save view"}</button>{selectedSavedViewId && <><button className="button button-secondary" type="button" disabled={saving || groupClassificationsBusy || !savedViewName.trim()} onClick={() => void saveDirectoryView("update")}>Update view</button><button className="button button-secondary" type="button" disabled={saving || groupClassificationsBusy || !savedViewName.trim()} onClick={() => void saveDirectoryView("rename")}>Rename</button><button className="button button-secondary" type="button" disabled={saving || groupClassificationsBusy} onClick={() => void deleteSavedView()}>Delete</button></>}</div>
         <div className="community-group-directory-tools">
@@ -996,6 +1001,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
             key={`category:${selected.id}`} {...groupCategories} busy={classificationControlsDisabled} groupId={selected.id} categoryId={selected.categoryId ?? null} canManage={canManage} />}
           {groupTags.ready && loadedDepartmentId === departmentId && !detailsGroup && <GroupTagOverview
             key={selected.id} {...groupTags} busy={classificationControlsDisabled} groupId={selected.id} tagIds={selected.tagIds} canManage={canManage} />}
+          {loadedDepartmentId === departmentId && !detailsGroup && !loadingDirectNote && !groupNoteTarget && <GroupInfoPanel
+            departmentId={departmentId} accountId={accountId} groupId={selected.id} csrfToken={csrfToken} catalogRevision={groupInfoCatalogRevision} />}
           {groupNotesEnabled && loadedDepartmentId === departmentId && !detailsGroup && !loadingDirectNote && !groupNoteTarget && <GroupNotesPanel
             departmentId={departmentId} groupId={selected.id} csrfToken={csrfToken} language={getActiveLanguage()} />}
           {loadedDepartmentId === departmentId && !detailsGroup && onOpenCalendarAppointment && <GroupSignupAppointments
@@ -1100,6 +1107,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       {groupTags.ready && <GroupTagOverview key={detailsGroup.id} {...groupTags} busy={classificationControlsDisabled} groupId={detailsGroup.id}
         tagIds={currentDetailGroup?.tagIds} canManage={canManage} />}
       {groupTagFeedback}{groupCategoryFeedback}{groupAudienceFeedback}
+      {currentDetailGroup && <GroupInfoPanel departmentId={departmentId} accountId={accountId} groupId={detailsGroup.id}
+        csrfToken={csrfToken} catalogRevision={groupInfoCatalogRevision} />}
       {groupNotesEnabled && <GroupNotesPanel key={groupNoteTarget?.requestId ?? 0} departmentId={departmentId}
         groupId={detailsGroup.id} csrfToken={csrfToken} language={getActiveLanguage()}
         targetNoteId={groupNoteTarget?.departmentId === departmentId && groupNoteTarget.groupId === detailsGroup.id ? groupNoteTarget.noteId : undefined} />}

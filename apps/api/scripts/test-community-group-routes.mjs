@@ -36,13 +36,18 @@ try {
     ["PUT", "/api/groups/audiences/order"],
     ["GET", "/api/groups/favorites"],
     ["PUT", "/api/groups/:groupId/favorite"],
+    ["GET", "/api/groups/info-fields"],
+    ["POST", "/api/groups/info-fields"],
+    ["PATCH", "/api/groups/info-fields/:id"],
+    ["GET", "/api/groups/:id/info-fields"],
+    ["PUT", "/api/groups/:id/info-fields"],
     ["PUT", "/api/groups/:groupId/audiences"],
     ["PUT", "/api/groups/bulk-audiences"],
   ];
   for (const [method, url] of expectedRoutes) {
     assert.equal(app.hasRoute({ method, url }), true, `${method} ${url} is registered`);
   }
-  console.log("Community group directory, duplication, catalog, favorites and saved-view routes are registered.");
+  console.log("Community group directory, duplication, catalog, favorites, group information and saved-view routes are registered.");
 } finally {
   await app.close();
 }

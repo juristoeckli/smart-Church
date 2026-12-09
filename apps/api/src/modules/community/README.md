@@ -37,3 +37,9 @@ Readers see available classifications in the group directory and can search by a
 ## Group favorites
 
 Signed-in members can star or unstar a group in the directory or group details. The Favorites shelf opens saved groups directly and shows the most recently added first. Favorites belong to the signed-in account at the current location. Removing the group or that account’s location membership removes the favorite. Adding a favorite does not notify other members. Community standby snapshot version 15 preserves favorites and resolves owners through the replicated location memberships.
+
+## Custom group information
+
+Groups managers can define fields that describe the group itself. Supported types are short text, multiline text, number, yes/no, date, local date and time, single choice, and multiple choices. Choice values use stable identifiers, so relabeling or reordering options preserves stored answers. Archiving a field hides it and retains its existing answers. A used option can be removed after its values are cleared.
+
+Each field can be visible to signed-in location members, active members of the group, active group leaders, or Groups managers. Authorized leaders can edit the fields they can see on their own active group. Groups managers can maintain fields and group values. Managers control the field definitions separately from group values. Revision checks detect concurrent changes. These fields are served from individual group details and excluded from the public and normal directory data. Community standby snapshot version 16 preserves definitions and values.
