@@ -1,9 +1,11 @@
-import { calendarAppointmentLinkPath } from "@smart-church/contracts";
+import { calendarAppointmentLinkPath, eventDescriptionReferences } from "@smart-church/contracts";
 import type { PoolClient } from "pg";
 import { calendarOccurrenceExists, cleanLocalDateTime, type Recurrence } from "../../calendar-occurrences.js";
 import { isServerModuleEnabled } from "../module-sdk.js";
 import { effectiveCalendarDescription } from "./appointment-description.js";
 import { calendarAppointmentEmailUrl } from "./appointment-email-url.js";
+import { loadCalendarEmailPeopleGroupLabels } from "./calendar-email-people-group-labels.js";
+import { loadCalendarEmailWikiSongLabels } from "./calendar-email-wiki-song-labels.js";
 import { countedCalendarOccurrenceStarts } from "./counted-occurrences.js";
 
 type CalendarChangeEmailInput = {
@@ -83,6 +85,7 @@ export async function loadCalendarChangeEmail(client: PoolClient, {
        JOIN departments site ON site.id=appointment.department_id
        JOIN department_memberships membership ON membership.department_id=site.id AND membership.user_id=$3
        JOIN app_users account ON account.id=membership.user_id AND account.is_enabled AND NOT account.is_service_user
+         AND NOT (account.must_change_password AND account.can_change_password)
        JOIN module_notification_preferences preference ON preference.department_id=site.id AND preference.user_id=account.id
          AND preference.email_notifications_enabled
        JOIN module_notifications notification ON notification.id=$1 AND notification.department_id=site.id
@@ -132,5 +135,24 @@ export async function loadCalendarChangeEmail(client: PoolClient, {
   const byKey = new Map(tagRows.map(({ key, ...details }) => [key, details]));
   const tags = keys.flatMap(key => byKey.get(key) ?? []);
   const appointmentTitle = typeof overrides?.title === "string" ? overrides.title : appointment.title;
-  return { appointmentUrl, appointmentTitle, ...effectiveCalendarDescription(appointment, overrides), tags };
+  const description = effectiveCalendarDescription(appointment, overrides);
+  const peopleIds = new Set<string>();
+  const groupIds = new Set<string>();
+  const songIds = new Set<string>();
+  const wikiIds = new Set<string>();
+  const idsByKind = { person: peopleIds, group: groupIds, song: songIds, wiki: wikiIds };
+  for (const { descriptionMarkdown } of [description, ...tags]) {
+    if (!descriptionMarkdown) continue;
+    for (const reference of eventDescriptionReferences(descriptionMarkdown)) {
+      idsByKind[reference.kind].add(reference.id);
+    }
+  }
+  const peopleGroupLabels = await loadCalendarEmailPeopleGroupLabels(client, {
+    departmentId, userId, peopleIds: [...peopleIds], groupIds: [...groupIds],
+  });
+  const wikiSongLabels = await loadCalendarEmailWikiSongLabels(client, {
+    departmentId, userId, wikiIds: [...wikiIds], songIds: [...songIds],
+  });
+  const referenceLabels = new Map([...peopleGroupLabels, ...wikiSongLabels]);
+  return { appointmentUrl, appointmentTitle, ...description, tags, referenceLabels };
 }

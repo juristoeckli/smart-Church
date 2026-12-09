@@ -1,10 +1,11 @@
-import { parseEventDescription, safeEventDescriptionLink, type EventDescriptionInline, type UserLanguage } from "@smart-church/contracts";
+import { eventDescriptionReferenceKey, parseEventDescription, safeEventDescriptionLink, type EventDescriptionInline, type UserLanguage } from "@smart-church/contracts";
 import { escapeHtml } from "./staff-email-format.js";
 
 type Description = { description?: string | null; descriptionMarkdown?: string | null };
 export type CalendarChangeEmailDetails = Description & {
   appointmentTitle?: string;
   tags: readonly (Description & { name: string })[];
+  referenceLabels?: ReadonlyMap<string, string>;
 };
 type Content = { text: string; html: string };
 
@@ -19,17 +20,25 @@ const referenceMarker = /\[\[(?:person|group|song|wiki):[0-9a-f]{8}(?:-[0-9a-f]{
 const removeReferences = (text: string) => text.replace(referenceMarker, "");
 const inlineTags = { strong: "strong", emphasis: "em", strike: "del" } as const;
 
-function renderInline(nodes: EventDescriptionInline[], linksAllowed = true): Content {
+function renderInline(nodes: EventDescriptionInline[], referenceLabels?: ReadonlyMap<string, string>, linksAllowed = true): Content {
   const content: Content = { text: "", html: "" };
   for (const node of nodes) {
-    if (node.type === "reference") continue;
+    if (node.type === "reference") {
+      const label = referenceLabels?.get(eventDescriptionReferenceKey(node.reference));
+      if (!label) continue;
+      const text = removeReferences(label).replace(new RegExp(node.reference.id, "gi"), "").trim();
+      if (!text) continue;
+      content.text += text;
+      content.html += `<span>${escapeHtml(text)}</span>`;
+      continue;
+    }
     if (node.type === "text") {
       const text = removeReferences(node.value);
       content.text += text;
       content.html += escapeHtml(text);
       continue;
     }
-    const children = renderInline(node.children, linksAllowed && node.type !== "link");
+    const children = renderInline(node.children, referenceLabels, linksAllowed && node.type !== "link");
     if (!children.text.trim()) continue;
     if (node.type === "link") {
       const href = linksAllowed && node.href ? safeEventDescriptionLink(node.href) : null;
@@ -45,7 +54,7 @@ function renderInline(nodes: EventDescriptionInline[], linksAllowed = true): Con
   return content;
 }
 
-function descriptionContent({ description, descriptionMarkdown }: Description): Content {
+function descriptionContent({ description, descriptionMarkdown }: Description, referenceLabels?: ReadonlyMap<string, string>): Content {
   const lines = (text: string) => text.replace(/\r\n?/g, "\n").split("\n");
   if (descriptionMarkdown == null) {
     const text = removeReferences(description ?? "").trim();
@@ -53,7 +62,7 @@ function descriptionContent({ description, descriptionMarkdown }: Description): 
   }
   const blocks = parseEventDescription(descriptionMarkdown).flatMap((block): Content[] => {
     const rows = (block.type === "paragraph" ? block.lines : block.items)
-      .map(row => renderInline(row)).filter(row => row.text.trim());
+      .map(row => renderInline(row, referenceLabels)).filter(row => row.text.trim());
     if (!rows.length) return [];
     if (block.type === "paragraph") return [{
       text: rows.map(row => row.text.trim()).join("\n"),
@@ -73,11 +82,11 @@ export function renderCalendarChangeEmailDetails(details: CalendarChangeEmailDet
   const { description, tags } = copy[language];
   const title = removeReferences(details.appointmentTitle ?? "").trim();
   const heading = title ? "h3" : "h2";
-  const appointment = descriptionContent(details);
+  const appointment = descriptionContent(details, details.referenceLabels);
   const tagContents = details.tags.flatMap(tag => {
     const name = removeReferences(tag.name).trim();
     if (!name) return [];
-    const content = descriptionContent(tag);
+    const content = descriptionContent(tag, details.referenceLabels);
     return [{
       text: [name, content.text].filter(Boolean).join("\n"),
       html: `<li><strong>${escapeHtml(name)}</strong>${content.html}</li>`,

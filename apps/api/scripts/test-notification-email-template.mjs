@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { eventDescriptionReferenceKey } from "@smart-church/contracts";
 import { renderNotificationEmail } from "../src/modules/notifications/email-templates.ts";
 
 const withLink = renderNotificationEmail("New <announcement>", "Welcome &\nsee you soon.", "https://user:secret@church.example/settings?source=email#inbox", "de");
@@ -107,5 +108,24 @@ assert.deepEqual(renderNotificationEmail("Reminder", "Existing body", undefined,
   description: "[[person:" + referenceId + "]]",
   tags: [],
 }), renderNotificationEmail("Reminder", "Existing body"));
+
+const authorizedLabels = new Map([
+  [eventDescriptionReferenceKey({ kind: "person", id: referenceId }), "<img src=x onerror=alert(1)> & **Greeter**"],
+  [eventDescriptionReferenceKey({ kind: "song", id: referenceId }), referenceId],
+  [eventDescriptionReferenceKey({ kind: "wiki", id: referenceId }), "Setup guide [[group:" + referenceId + "]]"],
+]);
+const withReferences = renderNotificationEmail("Update", "Review the appointment.", "https://church.example", "en", undefined, [
+  { label: "Open Calendar appointment", url: appointmentUrl },
+], "", undefined, { ...calendarDetails, referenceLabels: authorizedLabels });
+assert.match(withReferences.text, /Ahead <img src=x onerror=alert\(1\)> & \*\*Greeter\*\* tonight/);
+assert.match(withReferences.html, /Ahead <span>&lt;img src=x onerror=alert\(1\)&gt; &amp; \*\*Greeter\*\*<\/span> tonight/);
+assert.match(withReferences.html, /check-in <span>Setup guide<\/span>/);
+assert.match(withReferences.text, /check-in Setup guide/);
+assert.match(withReferences.html, /<ul><li>First <strong>item<\/strong><\/li><\/ul>/);
+assert.match(withReferences.html, /<h2>Arrangements &lt;December&gt;<\/h2>/);
+assert.match(withReferences.html, /<strong>Legacy<\/strong><p>\*\*Literal\*\* &lt;img&gt;<\/p>/);
+assert.ok(withReferences.html.includes('href="' + appointmentUrl + '"'));
+assert.doesNotMatch(withReferences.html, /<img|<script/);
+assert.doesNotMatch(withReferences.text + withReferences.html, new RegExp(referenceId + "|\\[\\[", "i"));
 
 console.log("Notification email template tests passed for plain notifications, safe action links, and rich Calendar details.");
