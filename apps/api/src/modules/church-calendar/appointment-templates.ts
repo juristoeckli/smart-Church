@@ -241,12 +241,12 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
     if (creation.problem) return creation.problem;
     const timing = parseCalendarTemplateTiming(request.body.timing === undefined ? previous.timing : request.body.timing);
     if (request.body.timing != null && !timing) return { status: 400, body: { error: "Choose valid appointment template timing." } };
-    if (timing?.recurrence && creation.settings?.event) {
+    const creationSettings = { ...parseCalendarTemplateCreationSettings(previous.creation_settings), ...creation.settings };
+    if ((request.body.timing !== undefined || creation.settings?.event !== undefined) && timing?.recurrence && creationSettings.event) {
       return { status: 400, body: { error: "Linked service event defaults require one-time appointment timing." } };
     }
     const photo = await prepareTemplateImage(db, dept, request.params.id, request.body.image);
     if ("problem" in photo) return photo.problem;
-    const creationSettings = { ...parseCalendarTemplateCreationSettings(previous.creation_settings), ...creation.settings };
     const description = calendarDescriptionForWrite(values.description, effectiveCalendarDescription(previous));
     const stored = await db.query<StoredTemplate>(`UPDATE church_calendar_appointment_templates SET name=$4,title=$5,subtitle=$6,
       place=$7,url=$8,internal_only=$9,tags=$10,description=$11,description_markdown=$12,responsible_contact_id=$13,creation_settings=$14::jsonb,

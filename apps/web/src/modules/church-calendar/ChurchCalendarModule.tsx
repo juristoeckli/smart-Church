@@ -33,7 +33,7 @@ import "./church-calendar.css";
 import { calendarPrintDocument } from "./calendar-print";
 import { AppointmentTemplates } from "./AppointmentTemplates";
 import { applyAppointmentTemplate, signupDraftFromTemplate, signupSettingsFromDraft, type AppointmentSignupDraft, type AppointmentTemplate } from "./appointment-template-draft";
-import { appointmentRecurrenceFromDraft, captureAppointmentTemplateTiming, matchesMonthlyTemplateStart, seriesAdjustmentsFromAppointmentTemplate, timingFromAppointmentTemplate,
+import { appointmentRecurrenceFromDraft, captureAppointmentTemplateTiming, matchesMonthlyTemplateStart, reviewAppointmentSeriesAdjustments, seriesAdjustmentsFromAppointmentTemplate, timingFromAppointmentTemplate,
   type AppointmentRecurrence, type AppointmentTimingDraft } from "./appointment-template-timing";
 import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
 import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
@@ -569,12 +569,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const draftRecurrence = appointmentRecurrenceFromDraft(draft);
   const draftSeriesAdjustments = !editing && draftRecurrence
     ? initialSeriesAdjustmentsPayload(initialSeriesAdjustments, draft.allDay) : undefined;
+  const seriesAdjustmentReview = draftSeriesAdjustments && draftRecurrence
+    ? reviewAppointmentSeriesAdjustments(draft, draftRecurrence, draftSeriesAdjustments) : undefined;
+  const seriesAdjustmentsNeedReview = Boolean(seriesAdjustmentReview?.excludedDates.length || seriesAdjustmentReview?.extraStarts.length);
   const templateTiming = editing ? captureAppointmentTemplateTiming({
     startsAt: editing.occurrenceStartAt, endsAt: editing.occurrenceEndAt, allDay: editing.allDay,
     timeZone: editing.seriesTimeZone === undefined ? editing.timeZone ?? null : editing.seriesTimeZone,
     recurrence: editing.recurrence, seriesStartsAt: editing.seriesStartsAt,
   }, true) : captureAppointmentTemplateTiming({ ...draft, recurrence: draftRecurrence, adjustments: draftSeriesAdjustments });
-  const templateCreationIssue = !editing && !templateTiming
+  const templateCreationIssue = !editing && (!templateTiming || seriesAdjustmentsNeedReview)
     ? "Review the appointment dates, time and recurrence before saving this template."
     : newSignupGroup && (signupDraftUnavailable || !templateSignup)
     ? "Review the registration group settings before saving this template."
@@ -724,7 +727,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       onCalendarAppointmentOpened, openEdit, printScope, queryTimeZone, range, view]);
 
   async function saveAppointment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (busy || signupDraftUnavailable || imageBlocked) return;
+    event.preventDefault(); if (busy || signupDraftUnavailable || imageBlocked || seriesAdjustmentsNeedReview) return;
     if (createEventTemplateId && !appointmentPositions) {
       setAppointmentSaveIssue({ form: appointmentForm.current, message: "The staffing roles changed. Select the service-plan template again and review the staffing counts." });
       return;
@@ -1506,7 +1509,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       </div>}
       <label className="church-calendar-check"><input type="checkbox" checked={draft.allDay} onChange={(event) => setDraft({ ...draft, allDay: event.target.checked })} /> All day</label><label className="church-calendar-check"><input type="checkbox" checked={draft.internalOnly} onChange={(event) => { setNewSignupGroup(undefined); setDraft({ ...draft, internalOnly: event.target.checked }); }} /> Internal appointment</label><label className="church-calendar-check wide"><input type="checkbox" checked={draft.repeat} onChange={(event) => setDraft({ ...draft, repeat: event.target.checked })} /><Repeat2 size={15} /> Repeat appointment</label>{draft.repeat && <div className="church-calendar-recurrence wide"><label>Repeat pattern<select value={draft.frequency} onChange={(event) => setDraft({ ...draft, frequency: event.target.value as Frequency })}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly by date</option><option value="monthly_weekday">Monthly by weekday</option><option value="yearly">Yearly</option><option value="manual">Manual dates</option></select></label><label>Every<input type="number" min={1} max={365} value={draft.interval} onChange={(event) => setDraft({ ...draft, interval: Number(event.target.value) })} /></label>{draft.frequency === "weekly" && <fieldset><legend>Days of week</legend>{weekDays.map((day, index) => <label key={day}><input type="checkbox" checked={draft.weekdays.includes(index)} onChange={(event) => setDraft({ ...draft, weekdays: event.target.checked ? [...draft.weekdays, index] : draft.weekdays.filter((value) => value !== index) })} />{day}</label>)}</fieldset>}{draft.frequency === "monthly_weekday" && <><label>Week of month<select value={draft.weekOfMonth} onChange={(event) => setDraft({ ...draft, weekOfMonth: Number(event.target.value) })}><option value={1}>First</option><option value={2}>Second</option><option value={3}>Third</option><option value={4}>Fourth</option><option value={-1}>Last</option></select></label><label>Weekday<select value={draft.weekday} onChange={(event) => setDraft({ ...draft, weekday: Number(event.target.value) })}>{weekDays.map((day, index) => <option key={day} value={index}>{day}</option>)}</select></label></>}{draft.frequency === "manual" && <div className="church-calendar-manual-dates"><label className="wide">Manual dates<input type="text" placeholder="YYYY-MM-DD, YYYY-MM-DD" value={draft.manualDates} onChange={(event) => setDraft({ ...draft, manualDates: event.target.value })} /><small>Enter up to 100 dates separated by commas.</small></label></div>}<label>End date<input type="date" value={draft.endsOn} onChange={(event) => setDraft({ ...draft, endsOn: event.target.value })} /></label><label>Or after occurrences<input type="number" min={1} max={500} value={draft.count} onChange={(event) => setDraft({ ...draft, count: event.target.value })} /></label></div>}
       {!editing && draft.repeat && <CalendarInitialSeriesAdjustments key={seriesAdjustmentEditorRevision} value={initialSeriesAdjustments}
-        onChange={setInitialSeriesAdjustments} allDay={draft.allDay} language={language} disabled={busy} />}
+        onChange={setInitialSeriesAdjustments} allDay={draft.allDay} language={language} disabled={busy} review={seriesAdjustmentReview} />}
       {editing?.canManage && <label className="church-calendar-check wide"><input type="checkbox" checked={notifyCreator} onChange={(event) => setNotifyCreator(event.target.checked)} /> Notify the appointment creator</label>}{editing?.recurrence && <label className="wide">Apply changes<select disabled={busy} value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="occurrence">This appointment only</option><option value="future">This and following</option><option value="series">Entire series</option></select></label>}{showSavedSignup && savedSignupReason && <CalendarSignupGenerationNote reason={savedSignupReason} language={language} />}
       {editing?.recurrence && canGenerateSavedSignup && <div className="church-calendar-extra-date wide"><strong>Generate registration groups</strong>
       {editing.calendarScope === "personal" && <CalendarPersonalSignupPrivacy language={language} />}
@@ -1534,7 +1537,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     {saveIssue && ("conflicts" in saveIssue
       ? <CalendarResourceConflicts conflicts={saveIssue.conflicts} language={language} timeZone={saveIssue.timeZone} allDay={saveIssue.allDay} />
       : <p className="church-calendar-message church-calendar-error" role="alert">{saveIssue.message}</p>)}
-    <footer>{editing?.canManage && !confirmRemoval && <button type="button" className="button button-danger" onClick={() => setConfirmRemoval(true)} disabled={busy}><Trash2 size={15} /> Remove</button>}<span /><button type="button" className="button button-secondary" disabled={busy && confirmRemoval} onClick={closeAppointmentForm}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || signupDraftUnavailable || imageBlocked || !draft.title.trim() || !draft.calendarId}><Plus size={15} /> {busy ? "Saving…" : editing ? "Save changes" : "Create appointment"}</button></footer></form></section></div>}
+    <footer>{editing?.canManage && !confirmRemoval && <button type="button" className="button button-danger" onClick={() => setConfirmRemoval(true)} disabled={busy}><Trash2 size={15} /> Remove</button>}<span /><button type="button" className="button button-secondary" disabled={busy && confirmRemoval} onClick={closeAppointmentForm}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || signupDraftUnavailable || imageBlocked || seriesAdjustmentsNeedReview || !draft.title.trim() || !draft.calendarId}><Plus size={15} /> {busy ? "Saving…" : editing ? "Save changes" : "Create appointment"}</button></footer></form></section></div>}
     {describedTag && hasCalendarTagDescription(describedTag) && <CalendarTagDescriptionDialog key={`${departmentId}:${describedTag.key}`}
       departmentId={departmentId} tag={describedTag} language={language} onClose={() => setOpenTagDescription(undefined)}
       onOpenReference={onNavigateEntity ? (reference) => {

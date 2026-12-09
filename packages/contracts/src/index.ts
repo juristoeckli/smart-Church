@@ -3,6 +3,7 @@ export function isPastorServiceRole(name: string) { return /^(?:pastor(?:in|e|a)
 export { isWikiAttachmentDownloadPath, wikiAttachmentDownloadPath, wikiAttachmentSignInLocation } from "./wiki-download.js";
 export { calendarAppointmentLinkFromHash, calendarAppointmentLinkPath } from "./calendar-appointment-link.js";
 export { parseCalendarTemplateCreationSettings, type CalendarTemplateCreationSettings } from "./calendar-template-creation-settings.js";
+export { calendarRepeatDayMatcher } from "./calendar-recurrence.js";
 export { parseCalendarTemplateTiming, type CalendarTemplateSeriesAdjustments, type CalendarTemplateTiming } from "./calendar-template-timing.js";
 export { readProPresenter7Presentation } from "./pro-presenter7-presentation.js";
 export * from "./event-description.js";

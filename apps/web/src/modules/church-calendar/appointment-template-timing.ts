@@ -1,5 +1,5 @@
-import { parseCalendarTemplateTiming, type CalendarTemplateTiming } from "@smart-church/contracts";
-import { emptyInitialSeriesAdjustments, type InitialSeriesAdjustments, type initialSeriesAdjustmentsPayload } from "./CalendarInitialSeriesAdjustments";
+import { calendarRepeatDayMatcher, parseCalendarTemplateTiming, type CalendarTemplateTiming } from "@smart-church/contracts";
+import type { InitialSeriesAdjustments, initialSeriesAdjustmentsPayload } from "./CalendarInitialSeriesAdjustments";
 
 type Frequency = NonNullable<CalendarTemplateTiming["recurrence"]>["frequency"];
 
@@ -111,7 +111,7 @@ export function timingFromAppointmentTemplate(timing: CalendarTemplateTiming, se
 
 export function seriesAdjustmentsFromAppointmentTemplate(timing: CalendarTemplateTiming, selectedDay: string): InitialSeriesAdjustments | undefined {
   const adjustments = timing.recurrence?.adjustments;
-  if (!adjustments) return emptyInitialSeriesAdjustments();
+  if (!adjustments) return { excludedDates: [], extraDates: [] };
   const day = dayTimestamp(selectedDay);
   const excludedDates = adjustments.excludedDayOffsets.map(offset => formatWallMinute(day + offset * dayMs).slice(0, 10));
   if (excludedDates.some(date => !date)) return undefined;
@@ -135,4 +135,59 @@ export function matchesMonthlyTemplateStart(draft: AppointmentTimingDraft) {
     ? isLastWeekdayOfMonth(day, start)
     : Math.floor((start.getUTCDate() - 1) / 7) + 1 === draft.weekOfMonth;
   return start.getUTCDay() === draft.weekday && ordinalMatches;
+}
+
+function recurringDayMatcher(start: number, rule: AppointmentRecurrence) {
+  const interval = Math.min(365, Math.max(1, Math.floor(Number(rule.interval) || 1)));
+  const count = rule.count !== undefined && Number.isInteger(rule.count) && rule.count >= 1 && rule.count <= 500 ? rule.count : undefined;
+  const through = rule.endsOn ? dayTimestamp(rule.endsOn) : Infinity;
+  if (rule.frequency === "manual") {
+    const dates = [...new Set((rule.dates ?? []).map(dayTimestamp))]
+      .filter(day => day >= start && day <= through).sort((left, right) => left - right);
+    const regular = new Set(dates.slice(0, count ?? dates.length));
+    return (day: number) => regular.has(day);
+  }
+  const matchesDay = calendarRepeatDayMatcher(start, rule);
+  const matchesPattern = (day: number) => day <= through && matchesDay(day);
+
+  if (count === undefined) return matchesPattern;
+  if (rule.frequency === "daily") return (day: number) => matchesPattern(day) && (day - start) / (dayMs * interval) < count;
+
+  const regular = new Set<number>();
+  let next = start;
+  return (day: number) => {
+    if (!matchesPattern(day)) return false;
+    while (next <= day && regular.size < count) {
+      if (matchesPattern(next)) regular.add(next);
+      const current = new Date(next);
+      if (rule.frequency === "weekly") {
+        next += (current.getUTCDay() === 0 ? 7 * (interval - 1) + 1 : 1) * dayMs;
+      } else if (new Date(next + dayMs).getUTCMonth() === current.getUTCMonth()) {
+        next += dayMs;
+      } else {
+        current.setUTCDate(1);
+        if (rule.frequency === "yearly") current.setUTCFullYear(current.getUTCFullYear() + interval);
+        else current.setUTCMonth(current.getUTCMonth() + interval);
+        next = current.getTime();
+      }
+    }
+    return regular.has(day);
+  };
+}
+
+export function reviewAppointmentSeriesAdjustments(
+  draft: Pick<AppointmentTimingDraft, "startsAt">, rule: AppointmentRecurrence, adjustments: NonNullable<ReturnType<typeof initialSeriesAdjustmentsPayload>>,
+) {
+  const review = { excludedDates: [] as string[], extraStarts: [] as string[] };
+  const initial = wallTimestamp(draft.startsAt);
+  const start = dayTimestamp(draft.startsAt.slice(0, 10));
+  if (!Number.isFinite(initial) || !Number.isFinite(start)) return review;
+
+  const isRegular = recurringDayMatcher(start, rule);
+  review.excludedDates = (adjustments.excludedDates ?? []).filter(date => !isRegular(dayTimestamp(date)));
+  review.extraStarts = (adjustments.extraDates ?? []).filter(({ startsAt }) => {
+    const date = dayTimestamp(startsAt.slice(0, 10));
+    return wallTimestamp(startsAt) - date === initial - start && isRegular(date);
+  }).map(({ startsAt }) => startsAt);
+  return review;
 }

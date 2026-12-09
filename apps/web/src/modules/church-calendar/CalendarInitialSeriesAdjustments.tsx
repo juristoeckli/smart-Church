@@ -9,18 +9,22 @@ const labels = {
   en: { legend: "Individual series dates", excluded: "Excluded dates", date: "Date to exclude", exclude: "Exclude date", additional: "Additional dates",
     start: "Additional start", end: "Additional end", lastDay: "Last day (inclusive)", add: "Add date", clear: "Clear series dates", remove: "Remove {date}", duplicate: "That start is already listed.",
     range: "Choose a valid start and end in order.", limit: "You can add up to 100 entries to each list.",
+    reviewExcluded: "Change or remove skipped dates that fall outside this repeat pattern.", reviewExtra: "Change or remove extra dates that coincide with regular occurrences.",
     help: "Exclude dates that match the repeat pattern. Additional dates must start at a different time from the regular appointments." },
   de: { legend: "Einzelne Serientermine", excluded: "Ausgelassene Termine", date: "Datum zum Auslassen", exclude: "Datum auslassen", additional: "Zusätzliche Termine",
     start: "Zusätzlicher Beginn", end: "Zusätzliches Ende", lastDay: "Letzter Tag (einschliesslich)", add: "Datum hinzufügen", clear: "Terminänderungen leeren", remove: "{date} entfernen", duplicate: "Dieser Beginn ist bereits eingetragen.",
     range: "Wähle einen gültigen Beginn und ein gültiges Ende in der richtigen Reihenfolge.", limit: "Jede Liste kann bis zu 100 Einträge enthalten.",
+    reviewExcluded: "Ändere oder entferne ausgelassene Termine ausserhalb dieses Wiederholungsmusters.", reviewExtra: "Ändere oder entferne Zusatztermine, die mit regulären Terminen zusammenfallen.",
     help: "Lasse Termine aus, die zum Wiederholungsmuster passen. Zusätzliche Termine müssen zu einem anderen Zeitpunkt beginnen." },
   fr: { legend: "Dates particulières de la série", excluded: "Dates exclues", date: "Date à exclure", exclude: "Exclure la date", additional: "Dates supplémentaires",
     start: "Début supplémentaire", end: "Fin supplémentaire", lastDay: "Dernier jour (inclus)", add: "Ajouter la date", clear: "Effacer les changements de dates", remove: "Supprimer {date}", duplicate: "Ce début figure déjà dans la liste.",
     range: "Choisissez un début et une fin valides dans le bon ordre.", limit: "Chaque liste peut contenir jusqu’à 100 entrées.",
+    reviewExcluded: "Modifiez ou supprimez les dates exclues qui ne suivent pas cette récurrence.", reviewExtra: "Modifiez ou supprimez les dates supplémentaires qui coïncident avec des dates de la série.",
     help: "Excluez les dates qui suivent la règle de répétition. Les dates supplémentaires doivent commencer à un autre moment que les rendez-vous réguliers." },
   it: { legend: "Singole date della serie", excluded: "Date escluse", date: "Data da escludere", exclude: "Escludi data", additional: "Date aggiuntive",
     start: "Inizio aggiuntivo", end: "Fine aggiuntiva", lastDay: "Ultimo giorno (incluso)", add: "Aggiungi data", clear: "Cancella le modifiche alle date", remove: "Rimuovi {date}", duplicate: "Questo inizio è già presente nell’elenco.",
     range: "Scegli un inizio e una fine validi nell’ordine corretto.", limit: "Ogni elenco può contenere fino a 100 voci.",
+    reviewExcluded: "Modifica o rimuovi le date escluse che non seguono questa ricorrenza.", reviewExtra: "Modifica o rimuovi le date aggiuntive che coincidono con le date ricorrenti.",
     help: "Escludi le date che seguono la regola di ripetizione. Le date aggiuntive devono iniziare in un momento diverso dagli appuntamenti regolari." },
 };
 const locales = { en: "en-GB", de: "de-CH", fr: "fr-CH", it: "it-CH" } as const;
@@ -50,8 +54,9 @@ export function initialSeriesAdjustmentsPayload(value: InitialSeriesAdjustments,
   };
 }
 
-export function CalendarInitialSeriesAdjustments({ value, onChange, allDay, language, disabled }: {
+export function CalendarInitialSeriesAdjustments({ value, onChange, allDay, language, disabled, review }: {
   value: InitialSeriesAdjustments; onChange: (value: InitialSeriesAdjustments) => void; allDay: boolean; language: UserLanguage; disabled?: boolean;
+  review?: { excludedDates: string[]; extraStarts: string[] };
 }) {
   const [excluded, setExcluded] = useState("");
   const [newStart, setNewStart] = useState("");
@@ -90,6 +95,10 @@ export function CalendarInitialSeriesAdjustments({ value, onChange, allDay, lang
   return <fieldset className="church-calendar-initial-series-dates wide" disabled={disabled}>
     <legend>{text.legend}</legend>
     <small>{text.help}</small>
+    {review && Boolean(review.excludedDates.length || review.extraStarts.length) && <div className="church-calendar-message church-calendar-error" role="status">
+      {review.excludedDates.length > 0 && <p>{text.reviewExcluded} {review.excludedDates.map(date => formatDate(date)).join(", ")}</p>}
+      {review.extraStarts.length > 0 && <p>{text.reviewExtra} {review.extraStarts.map(date => formatDate(date, !allDay)).join(", ")}</p>}
+    </div>}
     <div className="church-calendar-series-date-inputs">
       <label>{text.date}<input type="date" value={excluded} onChange={event => { setExcluded(event.target.value); setError(""); }}
         onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); excludeDate(); } }} /></label>

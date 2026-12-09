@@ -1,3 +1,4 @@
+import { calendarRepeatDayMatcher } from "@smart-church/contracts";
 import { appointmentInstants } from "./calendar-time.js";
 
 type Frequency = "daily" | "weekly" | "monthly" | "monthly_weekday" | "yearly" | "manual";
@@ -47,31 +48,13 @@ export function occurrenceStarts(row: { starts_at: string; recurrence: Recurrenc
       .slice(0, rule.count ?? requestedDates.length).filter((date) => date >= fromDate).slice(0, maxOccurrences);
   }
   const dates: Date[] = [];
-  const interval = Math.min(365, Math.max(1, Math.floor(Number(rule.interval) || 1)));
   const endsOn = rule.endsOn ? startOfDay(rule.endsOn) : toDate;
   const last = new Date(Math.min(toDate.getTime(), endsOn.getTime()));
   let occurrenceCount = 0;
   const first = startOfDay(row.starts_at);
+  const matchesDay = calendarRepeatDayMatcher(first.getTime(), rule);
   for (let day = !rule.count && fromDate > first ? fromDate : first; day <= last && dates.length < maxOccurrences; day = addDays(day, 1)) {
-    const delta = Math.round((startOfDay(localDateTime(day).slice(0, 10)).getTime() - startOfDay(row.starts_at.slice(0, 10)).getTime()) / 86_400_000);
-    const months = (day.getUTCFullYear() - start.getUTCFullYear()) * 12 + day.getUTCMonth() - start.getUTCMonth();
-    let matches = false;
-    if (rule.frequency === "daily") matches = delta % interval === 0;
-    else if (rule.frequency === "weekly") {
-      const monday = (value: Date) => { const copy = startOfDay(localDateTime(value)); copy.setUTCDate(copy.getUTCDate() - ((copy.getUTCDay() + 6) % 7)); return copy; };
-      const weekDelta = Math.round((monday(day).getTime() - monday(start).getTime()) / (7 * 86_400_000));
-      matches = weekDelta % interval === 0 && (rule.weekdays?.length ? rule.weekdays.includes(day.getUTCDay()) : day.getUTCDay() === start.getUTCDay());
-    } else if (rule.frequency === "monthly") matches = months >= 0 && months % interval === 0 && day.getUTCDate() === start.getUTCDate();
-    else if (rule.frequency === "monthly_weekday") {
-      const ordinal = rule.weekOfMonth;
-      const weekday = rule.weekday;
-      const ordinalMatches = ordinal === -1
-        ? addDays(day, 7).getUTCMonth() !== day.getUTCMonth()
-        : Math.floor((day.getUTCDate() - 1) / 7) + 1 === ordinal;
-      matches = months >= 0 && months % interval === 0 && weekday !== undefined && day.getUTCDay() === weekday && ordinalMatches;
-    }
-    else if (rule.frequency === "yearly") matches = day.getUTCMonth() === start.getUTCMonth() && day.getUTCDate() === start.getUTCDate() && (day.getUTCFullYear() - start.getUTCFullYear()) % interval === 0;
-    if (!matches || day < startOfDay(row.starts_at)) continue;
+    if (!matchesDay(day.getTime())) continue;
     occurrenceCount += 1;
     if (rule.count && occurrenceCount > rule.count) break;
     if (day >= fromDate) {
