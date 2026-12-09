@@ -12,6 +12,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 } });
 const { normalizeNewCalendarSeriesAdjustments: normalize } = await import("../src/modules/church-calendar/new-series-adjustments.ts");
 const { countedCalendarOccurrenceStarts } = await import("../src/modules/church-calendar/counted-occurrences.ts");
+const { firstAssignedAppointmentOccurrence } = await import("../src/modules/church-calendar/appointment-created-for-you.ts");
 const { localDateTime, occurrenceStarts } = await import("../src/calendar-occurrences.ts");
 hook.deregister();
 
@@ -77,4 +78,12 @@ for (const tested of recurringExamples) {
   assert.deepEqual(countedCalendarOccurrenceStarts(tested, "2029-01-01T23:59:59"),
     occurrenceStarts(tested, tested.starts_at, "2029-01-01T23:59:59").map(localDateTime));
 }
-console.log("Calendar initial series adjustment validation passed.");
+const firstAssigned = (input, adjustments) => firstAssignedAppointmentOccurrence({ ...input, ...apply(adjustments, input) });
+assert.equal(firstAssigned({ ...series, recurrence: null }), "2027-01-05T14:20:30");
+assert.equal(firstAssigned(series, { excludedDates: ["2027-01-05", "2027-01-07"] }), "2027-01-09T14:20:30");
+assert.equal(firstAssigned(series, { excludedDates: ["2027-01-05"], extraDates: [extra("2027-01-06")] }), "2027-01-06T19:00:00");
+assert.equal(firstAssigned({ ...series, recurrence: { frequency: "manual", dates: ["2027-01-06", "2027-01-10"], count: 1 } },
+  { excludedDates: ["2027-01-06"] }), null);
+assert.equal(firstAssigned({ ...series, recurrence: { frequency: "weekly", weekdays: [3] } }), "2027-01-06T14:20:30");
+
+console.log("Calendar initial series adjustment and assignment occurrence validation passed.");

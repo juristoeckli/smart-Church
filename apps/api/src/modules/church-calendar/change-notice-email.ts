@@ -26,6 +26,7 @@ type CalendarChangeAppointment = {
   scope: "community" | "personal" | "group";
   group_id: string | null;
   contact_id: string | null;
+  responsible_contact_id: string | null;
   can_view_all_groups: boolean;
 };
 
@@ -41,9 +42,10 @@ function changeTarget(departmentId: string, value: unknown): CalendarChangeTarge
 }
 
 async function authorizedGroup(client: PoolClient, departmentId: string, appointment: CalendarChangeAppointment) {
-  if (!isServerModuleEnabled("community") || !appointment.group_id) return false;
+  if (!appointment.group_id) return false;
   const active = await client.query(
-    "SELECT 1 FROM church_groups WHERE id=$1 AND department_id=$2 AND status='active' FOR SHARE",
+    `SELECT 1 FROM church_groups owning_group WHERE id=$1 AND department_id=$2
+      AND COALESCE(to_jsonb(owning_group)->>'status','active')='active' FOR SHARE`,
     [appointment.group_id, departmentId],
   );
   if (!active.rowCount) return false;
@@ -63,9 +65,10 @@ export async function loadCalendarChangeEmail(client: PoolClient, {
   notificationId, departmentId, userId, recipientEmail, webOrigin,
 }: CalendarChangeEmailInput) {
   if (!isServerModuleEnabled("church-calendar") || !isServerModuleEnabled("notifications") || !recipientEmail.trim()) return null;
-  const { rows: [notice] } = await client.query<{ context: unknown }>(
-    `SELECT calendar_change_context AS context FROM module_notifications
-      WHERE id=$1 AND department_id=$2 AND recipient_user_id=$3 AND kind='calendar_appointment_updated' AND email_enabled`,
+  const { rows: [notice] } = await client.query<{ context: unknown; kind: string }>(
+    `SELECT calendar_change_context AS context,kind FROM module_notifications
+      WHERE id=$1 AND department_id=$2 AND recipient_user_id=$3 AND email_enabled
+        AND kind IN ('calendar_appointment_updated','calendar_appointment_created_for_you')`,
     [notificationId, departmentId, userId],
   );
   if (!notice) return null;
@@ -77,7 +80,7 @@ export async function loadCalendarChangeEmail(client: PoolClient, {
   const { rows: [appointment] } = await client.query<CalendarChangeAppointment>(
     `SELECT to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,
             appointment.recurrence,appointment.title,appointment.description,appointment.description_markdown,appointment.tags,
-            calendar.scope,calendar.group_id,membership.contact_id,
+            calendar.scope,calendar.group_id,membership.contact_id,appointment.responsible_contact_id,
             (membership.role='site_admin' OR membership.permissions && ARRAY['events_manage','groups_manage']
              OR COALESCE(membership.module_permissions->'church-calendar','[]'::jsonb) @> '["manage"]'::jsonb) AS can_view_all_groups
        FROM church_calendar_appointments appointment
@@ -89,17 +92,16 @@ export async function loadCalendarChangeEmail(client: PoolClient, {
        JOIN module_notification_preferences preference ON preference.department_id=site.id AND preference.user_id=account.id
          AND preference.email_notifications_enabled
        JOIN module_notifications notification ON notification.id=$1 AND notification.department_id=site.id
-         AND notification.recipient_user_id=account.id AND notification.kind='calendar_appointment_updated'
+         AND notification.recipient_user_id=account.id AND notification.kind=$7
          AND notification.email_enabled AND notification.calendar_change_context=$5::jsonb
       WHERE appointment.id=$4 AND appointment.department_id=$2 AND appointment.archived_at IS NULL
         AND calendar.archived_at IS NULL AND (calendar.scope<>'personal' OR calendar.owner_user_id=account.id)
         AND site.enabled_modules @> ARRAY['church-calendar','notifications']::text[]
-        AND (calendar.scope<>'group' OR 'community'=ANY(site.enabled_modules))
         AND btrim(account.email)=btrim($6)
         AND NOT EXISTS (SELECT 1 FROM module_notification_email_suppressions suppressed
                          WHERE suppressed.email=lower(btrim(account.email)))
       FOR SHARE OF appointment,calendar,site,membership,account,preference,notification`,
-    [notificationId, departmentId, userId, target.appointmentId, storedTarget, recipientEmail],
+    [notificationId, departmentId, userId, target.appointmentId, storedTarget, recipientEmail, notice.kind],
   );
   if (!appointment || (appointment.scope === "group" && !await authorizedGroup(client, departmentId, appointment))) return null;
 
@@ -122,6 +124,16 @@ export async function loadCalendarChangeEmail(client: PoolClient, {
   }
 
   const overrides = exception?.overrides;
+  if (notice.kind === "calendar_appointment_created_for_you") {
+    const responsible = overrides && Object.hasOwn(overrides, "responsibleContactId")
+      ? overrides.responsibleContactId : appointment.responsible_contact_id;
+    if (typeof responsible !== "string" || responsible.toLowerCase() !== appointment.contact_id) return null;
+    const activeContact = await client.query(
+      "SELECT 1 FROM contacts WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR SHARE",
+      [appointment.contact_id, departmentId],
+    );
+    if (!activeContact.rowCount) return null;
+  }
   const effectiveStart = cleanLocalDateTime(overrides?.startsAt) ?? originalStartAt;
   const appointmentUrl = calendarAppointmentEmailUrl({ departmentId, appointmentId: target.appointmentId,
     originalStartAt, date: effectiveStart.slice(0, 10) }, webOrigin);

@@ -18,6 +18,7 @@ import { loadCalendarStaffingTitleAdditions } from "../../event-staffing-calenda
 import { resourceSelectionListSchema, type ResourceSelection } from "../../resource-booking-series-write.js";
 import { calendarImageMetadataSchema, defaultCalendarImageMetadata, normalizeCalendarImageMetadata, type CalendarImageMetadata } from "./image-metadata.js";
 import { registerCalendarEmailSubscriptions } from "./email-subscriptions.js";
+import { firstAssignedAppointmentOccurrence, queueAppointmentCreatedForYou } from "./appointment-created-for-you.js";
 import { registerCalendarBookingDescriptions } from "./booking-descriptions.js";
 import { loadPublicAgenda, registerCalendarAgendaPublications } from "./calendar-agenda-publications.js";
 import { calendarEmbedContentPolicy, publicEmbedCalendarSelection, publicEmbedDateRange, publicEmbedCalendarWindow, renderCalendarEmbed, type EmbedAppointment, type EmbedSettings } from "./calendar-embed.js";
@@ -699,7 +700,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
     return (await context.pool.query<{ id: string; name: string }>(
       `SELECT id,concat_ws(' ',first_name,last_name) AS name FROM contacts
-        WHERE department_id=$1 AND (first_name ILIKE $2 OR last_name ILIKE $2 OR concat_ws(' ',first_name,last_name) ILIKE $2)
+        WHERE department_id=$1 AND archived_at IS NULL
+          AND (first_name ILIKE $2 OR last_name ILIKE $2 OR concat_ws(' ',first_name,last_name) ILIKE $2)
         ORDER BY lower(last_name),lower(first_name),id LIMIT 50`, [departmentId, `%${query}%`],
     )).rows;
   });
@@ -1172,7 +1174,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ...exceptions.rows.map((row) => typeof row.overrides?.responsibleContactId === "string" && /^[0-9a-f-]{36}$/i.test(row.overrides.responsibleContactId) ? row.overrides.responsibleContactId : null).filter((id): id is string => Boolean(id)),
     ])];
     const responsiblePeople = canViewResponsiblePeople && responsibleIds.length
-      ? await context.pool.query<{ id: string; name: string }>("SELECT id,concat_ws(' ',first_name,last_name) AS name FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, responsibleIds])
+      ? await context.pool.query<{ id: string; name: string }>("SELECT id,concat_ws(' ',first_name,last_name) AS name FROM contacts WHERE department_id=$1 AND archived_at IS NULL AND id=ANY($2::uuid[])", [departmentId, responsibleIds])
       : { rows: [] as Array<{ id: string; name: string }> };
     const responsibleNames = new Map(responsiblePeople.rows.map((person) => [person.id, person.name]));
     const signupGroupIds = [...new Set([
@@ -1761,12 +1763,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const normalized = normalizeInput(request.body);
     if (typeof normalized === "string") return responseError(reply, 400, normalized);
     const description = calendarDescriptionForWrite(normalized);
-    if ("responsibleContactId" in request.body) {
-      if (!canSeePrivatePeople(request)) return responseError(reply, 403, "Private People access is required to set an appointment contact.");
-      if (normalized.responsibleContactId) {
-        const person = await context.pool.query("SELECT 1 FROM contacts WHERE id=$1 AND department_id=$2", [normalized.responsibleContactId, departmentId]);
-        if (!person.rowCount) return responseError(reply, 400, "Choose a People record from this location.");
-      }
+    if ("responsibleContactId" in request.body && !canSeePrivatePeople(request)) {
+      return responseError(reply, 403, "Private People access is required to set an appointment contact.");
     }
     const calendarResult = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null; time_zone: string }>(
       `SELECT calendar.scope,calendar.owner_user_id,department.time_zone
@@ -1869,12 +1867,24 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     let signupGroupId = normalized.signupGroupId ?? null;
     const createdSignupGroupIds: string[] = [];
     let bookings: CalendarCreatedBooking[] | undefined;
+    let responsibleNotificationQueued = false;
     const client = await context.pool.connect();
     try {
       await client.query("BEGIN");
-      if ((isContributor || createEventTemplateId || newResourceBookings || newSignupGroup || hasSeriesAdjustments) && !await context.lockDepartmentForWrite(client, departmentId)) {
+      if ((isContributor || createEventTemplateId || newResourceBookings || newSignupGroup || hasSeriesAdjustments || normalized.responsibleContactId)
+        && !await context.lockDepartmentForWrite(client, departmentId)) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "This location is read-only on this installation.");
+      }
+      if (normalized.responsibleContactId) {
+        const activePerson = await client.query(
+          "SELECT 1 FROM contacts WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR SHARE",
+          [normalized.responsibleContactId, departmentId],
+        );
+        if (!activePerson.rowCount) {
+          await client.query("ROLLBACK");
+          return responseError(reply, 400, "Choose an active People record from this location.");
+        }
       }
       if (isContributor) {
         const contribution = await client.query(
@@ -2013,6 +2023,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         bookings = result.bookings;
       }
       for (const resourceId of resourceIds) await client.query("INSERT INTO church_calendar_resource_links(appointment_id,resource_booking_id,created_by) VALUES($1,$2,$3)", [id, resourceId, userId(request)]);
+      if (normalized.responsibleContactId) {
+        const originalStartAt = firstAssignedAppointmentOccurrence({
+          startsAt: normalized.startsAt, recurrence: normalized.recurrence, ...seriesAdjustments,
+        });
+        if (originalStartAt) {
+          responsibleNotificationQueued = await queueAppointmentCreatedForYou(client, { departmentId, appointmentId: id,
+            originalStartAt, actorId: userId(request) });
+        }
+      }
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
@@ -2021,7 +2040,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       action: "registration-group-created", groupId: signupGroupId, count: createdSignupGroupIds.length,
     });
     if (bookings?.length) context.realtime.publish("module:resource-scheduler:changed", departmentId, {});
-    return reply.code(201).send({ id, ...(createEventTemplateId ? { linkedEventId } : {}), ...(bookings ? { bookings } : {}), ...(newSignupGroup ? { ...(signupGroupId ? { signupGroupId } : {}), signupGroupCount: createdSignupGroupIds.length, ...(newSignupGroup.leadDays !== undefined ? { signupScheduled: true } : {}) } : {}) });
+    return reply.code(201).send({ id, ...(normalized.responsibleContactId ? { responsibleNotificationQueued } : {}),
+      ...(createEventTemplateId ? { linkedEventId } : {}), ...(bookings ? { bookings } : {}), ...(newSignupGroup ? { ...(signupGroupId ? { signupGroupId } : {}), signupGroupCount: createdSignupGroupIds.length, ...(newSignupGroup.leadDays !== undefined ? { signupScheduled: true } : {}) } : {}) });
   });
 
   app.get("/api/modules/church-calendar/archive", async (request, reply) => {
@@ -2079,7 +2099,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if ("responsibleContactId" in request.body) {
       if (!canSeePrivatePeople(request)) return responseError(reply, 403, "Private People access is required to set an appointment contact.");
       if (normalized.responsibleContactId) {
-        const person = await context.pool.query("SELECT 1 FROM contacts WHERE id=$1 AND department_id=$2", [normalized.responsibleContactId, departmentId]);
+        const person = await context.pool.query("SELECT 1 FROM contacts WHERE id=$1 AND department_id=$2 AND archived_at IS NULL", [normalized.responsibleContactId, departmentId]);
         if (!person.rowCount) return responseError(reply, 400, "Choose a People record from this location.");
       }
     }

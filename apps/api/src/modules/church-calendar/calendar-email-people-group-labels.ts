@@ -22,7 +22,8 @@ export async function loadCalendarEmailPeopleGroupLabels(client: PoolClient, {
 }: CalendarEmailPeopleGroupInput): Promise<Map<string, string>> {
   const labels = new Map<string, string>();
   const people = isServerModuleEnabled("people-records") ? validIds(peopleIds) : [];
-  const groups = isServerModuleEnabled("community") ? validIds(groupIds) : [];
+  // Groups data is built in and does not use the client module activation list.
+  const groups = validIds(groupIds);
   if (!people.length && !groups.length) return labels;
 
   const { rows: [viewer] } = await client.query<{
@@ -55,7 +56,7 @@ export async function loadCalendarEmailPeopleGroupLabels(client: PoolClient, {
     for (const { id, label } of rows) if (label) labels.set(`person:${id}`, label);
   }
 
-  if (groups.length && viewer.enabled_modules.includes("community") && viewer.groups_ready) {
+  if (groups.length && viewer.groups_ready) {
     const { rows } = await client.query<LabelRow>(
       `SELECT group_row.id,group_row.name AS label FROM church_groups group_row
         WHERE group_row.department_id=$1 AND group_row.id=ANY($2::uuid[])

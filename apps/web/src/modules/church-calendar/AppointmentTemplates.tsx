@@ -3,8 +3,9 @@ import type { AppointmentTemplate, AppointmentTemplateFields } from "./appointme
 
 type DraftFields = AppointmentTemplateFields & { tags: string | string[] };
 
-export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draft, apply }: {
-  departmentId: string; calendarId: string; csrfToken: string; draft: DraftFields; apply?: (template: AppointmentTemplate) => void;
+export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draft, canSelectPeople, apply }: {
+  departmentId: string; calendarId: string; csrfToken: string; draft: DraftFields; canSelectPeople: boolean;
+  apply?: (template: AppointmentTemplate) => void;
 }) {
   const saveOnly = !apply;
   const [open, setOpen] = useState(false);
@@ -51,13 +52,14 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
     const signal = lifetime.current?.signal;
     setBusy(true); setError(""); setNotice("");
     try {
-      const { title, subtitle, description, descriptionMarkdown, place, url, internalOnly, tags } = draft;
+      const { title, subtitle, description, descriptionMarkdown, place, url, internalOnly, tags, responsibleContactId } = draft;
       const response = await fetch(id ? `${path}/${id}` : path, {
         method: action === "create" ? "POST" : action === "update" ? "PUT" : "DELETE", signal,
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken,
           ...(action !== "delete" ? { "content-type": "application/json" } : {}) },
         ...(action !== "delete" ? { body: JSON.stringify({ name: name.trim(), title, subtitle, description, place, url,
           ...(descriptionMarkdown != null || action === "update" ? { descriptionMarkdown: descriptionMarkdown ?? null } : {}),
+          ...(canSelectPeople && responsibleContactId !== undefined ? { responsibleContactId: responsibleContactId || null } : {}),
           internalOnly, tags: (Array.isArray(tags) ? tags : tags.split(",")).map((tag) => tag.trim()).filter(Boolean) }) } : {}),
       });
       const payload = await response.json() as AppointmentTemplate & { error?: string };
@@ -87,7 +89,7 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
     {open && <div className="church-calendar-form-grid">
       <p className="wide">{saveOnly
         ? "Copies the saved title and details from this occurrence into a new template in its calendar."
-        : "A template fills the title and details on this draft. Dates, recurrence, and linked records stay as selected."}</p>
+        : "A template fills in the appointment details and can set On behalf of if you have private People access. Dates, recurrence and other links stay as selected."}</p>
       {visibleError && <p className="wide" role="alert">{visibleError}</p>}
       {notice && <p className="wide" role="status">{notice}</p>}
       {!saveOnly && !templates && !visibleError && <p className="wide" role="status">Loading templates…</p>}

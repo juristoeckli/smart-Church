@@ -40,7 +40,7 @@ function activeCalendarMeetingRequestNotice() {
 
 type NotificationRow = {
   id: string;
-  kind: "announcement" | "event_reminder" | "confirmed_duty_reminder" | "service_request" | "follow_up_assignment" | "follow_up_reminder" | "community_feed" | "report_ready" | "resource_booking" | "resource_booking_request" | "calendar_appointment_updated" | "calendar_meeting_request" | "calendar_new_appointments";
+  kind: "announcement" | "event_reminder" | "confirmed_duty_reminder" | "service_request" | "follow_up_assignment" | "follow_up_reminder" | "community_feed" | "report_ready" | "resource_booking" | "resource_booking_request" | "calendar_appointment_updated" | "calendar_appointment_created_for_you" | "calendar_meeting_request" | "calendar_new_appointments";
   title: string;
   body: string;
   event_id: string | null;
@@ -66,12 +66,22 @@ export function validCalendarChangeContext(value: unknown): value is CalendarCha
 function validCalendarChangeSnapshotRow(row: Record<string, unknown>, version: number) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return false;
   const value = row.calendar_change_context;
+  if (row.kind === "calendar_appointment_created_for_you") {
+    return version >= 23 && row.in_app_enabled === false && validCalendarChangeContext(value);
+  }
   return version < 22
     ? value === undefined || value === null
     : value === null || (row.kind === "calendar_appointment_updated" && validCalendarChangeContext(value));
 }
 
-type PendingEmail = { duty_request_event_id: string | null; confirmed_duty_event_id: string | null; staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; calendar_meeting_request: boolean; calendar_change_context: unknown; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
+const calendarCreatedForYouText: Record<UserLanguage, { title: string; body: string }> = {
+  en: { title: "Calendar appointment created for you", body: "An appointment was created on your behalf. Open Calendar to see it." },
+  de: { title: "Kalendertermin für dich erstellt", body: "In deinem Namen wurde ein Termin erstellt. Öffne den Kalender, um ihn anzusehen." },
+  fr: { title: "Rendez-vous créé pour vous", body: "Un rendez-vous a été créé en votre nom. Ouvrez le calendrier pour le consulter." },
+  it: { title: "Appuntamento creato per te", body: "È stato creato un appuntamento a tuo nome. Apri il calendario per visualizzarlo." },
+};
+
+type PendingEmail = { calendar_created_for_you: boolean; duty_request_event_id: string | null; confirmed_duty_event_id: string | null; staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; calendar_meeting_request: boolean; calendar_change_context: unknown; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
 type ResendWebhookPayload = { type?: string; data?: { email_id?: string; to?: string[]; [key: string]: unknown } };
 type StoredResendEvent = { provider_event_id: string; event_type: string; provider_email_id: string };
 type StoredWebhookEvent = { provider_event_id: string; event_type: string; provider_email_id: string; received_at: Date | string; processed_at: Date | string | null };
@@ -173,7 +183,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
 
   context.replication.register({
-    schemaVersion: "24",
+    schemaVersion: "25",
     inspect: async (departmentId) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Notifications database is unavailable."], recordCount: 0 };
       try {
@@ -216,16 +226,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const dutyRequestReminders = await readDutyRequestReminderSnapshot(client, departmentId);
       const confirmedDutyReminderLeadHours = await readConfirmedDutyReminderLead(client, departmentId);
       const peerDutyDeclines = await readPeerDutyDeclineSnapshot(client, departmentId);
-      return { version: 22, dutyRequestReminders, confirmedDutyReminderLeadHours, peerDutyDeclines, homeLayout: homeLayout.rows, homeWelcome: homeWelcome.rows, announcementBatches: announcementBatches.rows, notifications: notifications.rows, preferences: preferences.rows, homeWidgetPreferences: homeWidgetPreferences.rows, deliveries: deliveries.rows, suppressions: suppressions.rows, webhookEvents: webhookEvents.rows, emailTemplates: emailTemplates.rows };
+      return { version: 23, dutyRequestReminders, confirmedDutyReminderLeadHours, peerDutyDeclines, homeLayout: homeLayout.rows, homeWelcome: homeWelcome.rows, announcementBatches: announcementBatches.rows, notifications: notifications.rows, preferences: preferences.rows, homeWidgetPreferences: homeWidgetPreferences.rows, deliveries: deliveries.rows, suppressions: suppressions.rows, webhookEvents: webhookEvents.rows, emailTemplates: emailTemplates.rows };
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>>; dutyRequestReminders?: unknown; confirmedDutyReminderLeadHours?: unknown; peerDutyDeclines?: unknown };
-      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || snapshot.notifications.length > 250000 || !Array.isArray(snapshot.preferences) || snapshot.preferences.length > 250000 || (Number(snapshot.version) >= 4 && (!Array.isArray(snapshot.homeWidgetPreferences) || snapshot.homeWidgetPreferences.length > 250000)) || !Array.isArray(snapshot.deliveries) || snapshot.deliveries.length > 250000 || !Array.isArray(snapshot.suppressions) || snapshot.suppressions.length > 250000 || !Array.isArray(snapshot.webhookEvents) || snapshot.webhookEvents.length > 250000 || (Number(snapshot.version) >= 5 && (!Array.isArray(snapshot.emailTemplates) || snapshot.emailTemplates.length > 100)) || (Number(snapshot.version) >= 6 && (!Array.isArray(snapshot.announcementBatches) || snapshot.announcementBatches.length > 250000)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) throw new Error("The Notifications snapshot is invalid or exceeds supported limits.");
+      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || snapshot.notifications.length > 250000 || !Array.isArray(snapshot.preferences) || snapshot.preferences.length > 250000 || (Number(snapshot.version) >= 4 && (!Array.isArray(snapshot.homeWidgetPreferences) || snapshot.homeWidgetPreferences.length > 250000)) || !Array.isArray(snapshot.deliveries) || snapshot.deliveries.length > 250000 || !Array.isArray(snapshot.suppressions) || snapshot.suppressions.length > 250000 || !Array.isArray(snapshot.webhookEvents) || snapshot.webhookEvents.length > 250000 || (Number(snapshot.version) >= 5 && (!Array.isArray(snapshot.emailTemplates) || snapshot.emailTemplates.length > 100)) || (Number(snapshot.version) >= 6 && (!Array.isArray(snapshot.announcementBatches) || snapshot.announcementBatches.length > 250000)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) throw new Error("The Notifications snapshot is invalid or exceeds supported limits.");
       if (snapshot.notifications.some(row => !validCalendarChangeSnapshotRow(row, Number(snapshot.version))))
         throw new Error("The Calendar change context in this Notifications snapshot is invalid.");
       if (Number(snapshot.version) < 22 && (await client.query(
         "SELECT 1 FROM module_notifications WHERE department_id=$1 AND calendar_change_context IS NOT NULL LIMIT 1", [departmentId],
       )).rowCount) throw new Error("The older snapshot omits this location's Calendar change context.");
+      if (Number(snapshot.version) < 23 && (await client.query(
+        "SELECT 1 FROM module_notifications WHERE department_id=$1 AND kind='calendar_appointment_created_for_you' LIMIT 1", [departmentId],
+      )).rowCount) throw new Error("The older snapshot omits this location's Calendar appointments created on behalf of someone.");
       if (Number(snapshot.version) >= 18 && snapshot.preferences.some(row => typeof row?.confirmed_duty_reminders_enabled !== "boolean"))
         throw new Error("The Notifications snapshot is missing confirmed duty reminder preferences.");
       if (Number(snapshot.version) < 18 && (await client.query(
@@ -325,7 +338,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>>; dutyRequestReminders?: unknown; confirmedDutyReminderLeadHours?: unknown; peerDutyDeclines?: unknown };
-      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || !Array.isArray(snapshot.preferences) || (Number(snapshot.version) >= 4 && !Array.isArray(snapshot.homeWidgetPreferences)) || !Array.isArray(snapshot.deliveries) || !Array.isArray(snapshot.suppressions) || !Array.isArray(snapshot.webhookEvents) || (Number(snapshot.version) >= 5 && !Array.isArray(snapshot.emailTemplates)) || (Number(snapshot.version) >= 6 && !Array.isArray(snapshot.announcementBatches)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) return { ready: false, blockers: ["No verified Notifications snapshot is available."] };
+      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || !Array.isArray(snapshot.preferences) || (Number(snapshot.version) >= 4 && !Array.isArray(snapshot.homeWidgetPreferences)) || !Array.isArray(snapshot.deliveries) || !Array.isArray(snapshot.suppressions) || !Array.isArray(snapshot.webhookEvents) || (Number(snapshot.version) >= 5 && !Array.isArray(snapshot.emailTemplates)) || (Number(snapshot.version) >= 6 && !Array.isArray(snapshot.announcementBatches)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) return { ready: false, blockers: ["No verified Notifications snapshot is available."] };
       if (snapshot.notifications.some(row => !validCalendarChangeSnapshotRow(row, Number(snapshot.version))))
         return { ready: false, blockers: ["The Notifications snapshot contains an invalid Calendar change context."] };
       if (Number(snapshot.version) >= 18 && snapshot.preferences.some(row => typeof row?.confirmed_duty_reminders_enabled !== "boolean"))
@@ -536,6 +549,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                   CASE WHEN notification.kind='confirmed_duty_reminder' THEN notification.event_id END AS confirmed_duty_event_id,
                   notification.kind='calendar_new_appointments' AS calendar_email_update,
                   notification.kind='calendar_meeting_request' AS calendar_meeting_request,
+                  notification.kind='calendar_appointment_created_for_you' AS calendar_created_for_you,
                   notification.calendar_change_context,
                   (suppressed.email IS NOT NULL) AS email_suppressed,
                   COALESCE(batch.audience='people',false) AS personal_announcement,
@@ -558,7 +572,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         );
         if (!result.rowCount) { await client.query("COMMIT"); break; }
         const delivery = result.rows[0];
-        const includesCalendarChange = delivery.calendar_change_context != null;
+        const includesCalendarChange = delivery.calendar_created_for_you || delivery.calendar_change_context != null;
         if ((delivery.personal_announcement || delivery.calendar_email_update || delivery.calendar_meeting_request || includesCalendarChange || delivery.duty_request_event_id || delivery.confirmed_duty_event_id)
           && !await context.lockDepartmentForWrite(client, delivery.department_id)) {
           await client.query("ROLLBACK");
@@ -654,7 +668,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           }
           const appointmentUrl = meeting?.appointmentUrl ?? calendarChange?.appointmentUrl;
           if (appointmentUrl) actions.push({ label: calendarAppointmentActionLabel[delivery.recipient_language], url: appointmentUrl });
-          const emailContent = renderNotificationEmail(confirmed?.title ?? duty?.title ?? delivery.title, confirmed?.body ?? duty?.body ?? delivery.body,
+          const assigned = delivery.calendar_created_for_you ? calendarCreatedForYouText[delivery.recipient_language] : undefined;
+          const emailContent = renderNotificationEmail(confirmed?.title ?? duty?.title ?? assigned?.title ?? delivery.title,
+            confirmed?.body ?? duty?.body ?? assigned?.body ?? delivery.body,
             process.env.SMART_CHURCH_WEB_ORIGIN, delivery.recipient_language, { subjectTemplate: delivery.template_subject, bodyTemplate: delivery.template_body },
             actions, songText, staffRecipient, calendarChange ?? undefined);
           const recipient = delivery.personal_announcement || delivery.calendar_email_update || delivery.calendar_meeting_request || includesCalendarChange
@@ -800,7 +816,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           department_id UUID NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
           recipient_user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
           sender_user_id UUID REFERENCES app_users(id) ON DELETE SET NULL,
-          kind TEXT NOT NULL CHECK (kind IN ('announcement', 'event_reminder', 'service_request', 'follow_up_assignment', 'follow_up_reminder', 'community_feed', 'report_ready', 'resource_booking', 'resource_booking_request','calendar_appointment_updated','calendar_meeting_request','calendar_new_appointments','confirmed_duty_reminder')),
+          kind TEXT NOT NULL CHECK (kind IN ('announcement', 'event_reminder', 'service_request', 'follow_up_assignment', 'follow_up_reminder', 'community_feed', 'report_ready', 'resource_booking', 'resource_booking_request','calendar_appointment_updated','calendar_appointment_created_for_you','calendar_meeting_request','calendar_new_appointments','confirmed_duty_reminder')),
           title TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120),
           body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 2000),
           event_id UUID REFERENCES service_events(id) ON DELETE CASCADE,
@@ -899,11 +915,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           ALTER TABLE module_notifications ADD COLUMN IF NOT EXISTS calendar_change_context JSONB;
           IF NOT EXISTS (
             SELECT 1 FROM pg_constraint WHERE conrelid='module_notifications'::regclass
-              AND conname='module_notifications_calendar_change_context_shape'
+              AND conname='module_notifications_calendar_created_for_you_context'
           ) THEN
+            ALTER TABLE module_notifications DROP CONSTRAINT IF EXISTS module_notifications_calendar_change_context_shape;
             ALTER TABLE module_notifications ADD CONSTRAINT module_notifications_calendar_change_context_shape
               CHECK (calendar_change_context IS NULL OR
-                (kind='calendar_appointment_updated' AND valid_notification_calendar_change_context(calendar_change_context)));
+                (kind IN ('calendar_appointment_updated','calendar_appointment_created_for_you')
+                 AND valid_notification_calendar_change_context(calendar_change_context)));
+            ALTER TABLE module_notifications ADD CONSTRAINT module_notifications_calendar_created_for_you_context
+              CHECK (kind<>'calendar_appointment_created_for_you' OR (calendar_change_context IS NOT NULL AND NOT in_app_enabled));
           END IF;
         END
         $notification_calendar_context_schema$;
@@ -916,7 +936,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         END $$;
         CREATE INDEX IF NOT EXISTS idx_module_notifications_announcement_batch
           ON module_notifications (department_id, announcement_batch_id) WHERE announcement_batch_id IS NOT NULL;
-        ALTER TABLE module_notifications ADD CONSTRAINT module_notifications_kind_check CHECK (kind IN ('announcement','event_reminder','service_request','follow_up_assignment','follow_up_reminder','community_feed','report_ready','resource_booking','resource_booking_request','calendar_appointment_updated','calendar_meeting_request','calendar_new_appointments','confirmed_duty_reminder'));
+        ALTER TABLE module_notifications ADD CONSTRAINT module_notifications_kind_check CHECK (kind IN ('announcement','event_reminder','service_request','follow_up_assignment','follow_up_reminder','community_feed','report_ready','resource_booking','resource_booking_request','calendar_appointment_updated','calendar_appointment_created_for_you','calendar_meeting_request','calendar_new_appointments','confirmed_duty_reminder'));
         DROP INDEX IF EXISTS module_notifications_follow_up_unique_idx;
         CREATE UNIQUE INDEX IF NOT EXISTS module_notifications_follow_up_unique_idx
           ON module_notifications (department_id,recipient_user_id,kind,related_event_id,related_contact_id)
