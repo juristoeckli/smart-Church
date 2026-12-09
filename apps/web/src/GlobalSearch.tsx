@@ -1,14 +1,18 @@
 import { isPeopleTagLookup } from "./people-group-navigation";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Search, X } from "lucide-react";
+import { calendarAppointmentLinkFromHash, calendarAppointmentLinkPath } from "@smart-church/contracts";
 import "./global-search.css";
 
 type EntityType = "person" | "group" | "wiki" | "song" | "event" | "resource" | "booking";
 type SearchResult = { id: string; type: EntityType; title: string; detail?: string };
+type AppointmentResult = { id: string; type: "appointment"; title: string; detail?: string; appointmentPath: string };
+type AppointmentTarget = NonNullable<ReturnType<typeof calendarAppointmentLinkFromHash>>;
+type OpenableAppointmentResult = AppointmentResult & { target: AppointmentTarget };
 type NavigationAction = { id: string; label: string; description?: string; run: () => void };
 type ActionResult = { id: string; type: "action"; title: string; detail?: string; run: () => void };
-type ResultRow = SearchResult | ActionResult;
-type Categories = { people: SearchResult[]; groups: SearchResult[]; wiki: SearchResult[]; songs: SearchResult[]; events: SearchResult[]; resources: SearchResult[]; bookings: SearchResult[] };
+type ResultRow = SearchResult | OpenableAppointmentResult | ActionResult;
+type Categories = { people: SearchResult[]; groups: SearchResult[]; wiki: SearchResult[]; songs: SearchResult[]; events: SearchResult[]; appointments?: AppointmentResult[]; resources: SearchResult[]; bookings: SearchResult[] };
 type SearchResponse = { isIdQuery: boolean; canSearchPeople: boolean; categories: Categories };
 type QuickCreateType = "person" | "group" | "wiki";
 type QuickCreateAction = { type: QuickCreateType; label: string; description: string };
@@ -23,10 +27,25 @@ function loadRecent(recentStorageKey: string): string[] {
   } catch { return []; }
 }
 
-export function GlobalSearch({ departmentId, userId, onNavigateEntity, quickCreateActions = [], onQuickCreate, navigationActions = [], fullSearchDestinations = [], onFullSearch }: {
+function supportedAppointments(items: AppointmentResult[] | undefined, departmentId: string): OpenableAppointmentResult[] {
+  if (!Array.isArray(items)) return [];
+  const occurrences = new Map<string, OpenableAppointmentResult>();
+  for (const item of items) {
+    if (item?.type !== "appointment" || typeof item.id !== "string" || typeof item.title !== "string" || !item.title.trim()
+      || typeof item.appointmentPath !== "string" || !item.appointmentPath.startsWith("/#church-calendar/")) continue;
+    const target = calendarAppointmentLinkFromHash(item.appointmentPath.slice(1));
+    if (!target || target.departmentId !== departmentId || target.appointmentId !== item.id.toLowerCase()
+      || calendarAppointmentLinkPath(target) !== item.appointmentPath) continue;
+    if (!occurrences.has(item.appointmentPath)) occurrences.set(item.appointmentPath, { ...item, target });
+  }
+  return [...occurrences.values()];
+}
+
+export function GlobalSearch({ departmentId, userId, onNavigateEntity, onOpenAppointment, quickCreateActions = [], onQuickCreate, navigationActions = [], fullSearchDestinations = [], onFullSearch }: {
   departmentId: string;
   userId: string;
   onNavigateEntity?: (type: EntityType, id: string) => void;
+  onOpenAppointment?: (target: AppointmentTarget) => void;
   navigationActions?: NavigationAction[];
   quickCreateActions?: QuickCreateAction[];
   onQuickCreate?: (type: QuickCreateType) => void;
@@ -36,7 +55,7 @@ export function GlobalSearch({ departmentId, userId, onNavigateEntity, quickCrea
   const recentStorageKey = `smart-church-global-search-recent:${departmentId}:${userId}`;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [response, setResponse] = useState<{ query: string; result: SearchResponse } | null>(null);
+  const [response, setResponse] = useState<{ departmentId: string; userId: string; query: string; result: SearchResponse } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -44,7 +63,7 @@ export function GlobalSearch({ departmentId, userId, onNavigateEntity, quickCrea
   const inputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const resultListId = useId();
-  const result = response?.query === query.trim() ? response.result : null;
+  const result = response?.departmentId === departmentId && response.userId === userId && response.query === query.trim() ? response.result : null;
   const categories = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     const actions: ActionResult[] = [];
@@ -71,6 +90,7 @@ export function GlobalSearch({ departmentId, userId, onNavigateEntity, quickCrea
         { title: "Wiki", items: result.categories.wiki },
         { title: "Songs", items: result.categories.songs },
         { title: "Events and services", items: result.categories.events },
+        { title: "Calendar appointments", items: onOpenAppointment ? supportedAppointments(result.categories.appointments, departmentId) : [] },
         { title: "Resources", items: result.categories.resources },
         { title: "Bookings", items: result.categories.bookings },
       );
@@ -85,7 +105,7 @@ export function GlobalSearch({ departmentId, userId, onNavigateEntity, quickCrea
       }
     }
     return groups;
-  }, [query, result, navigationActions, quickCreateActions, onQuickCreate, fullSearchDestinations, onFullSearch]);
+  }, [departmentId, query, result, navigationActions, quickCreateActions, onQuickCreate, onOpenAppointment, fullSearchDestinations, onFullSearch]);
   const resultRows = categories.flatMap((category) => category.items);
   const activeRowIndex = Math.min(activeIndex, resultRows.length - 1);
   const activeOptionId = activeRowIndex >= 0 ? resultListId + "-" + activeRowIndex : undefined;
@@ -127,17 +147,17 @@ export function GlobalSearch({ departmentId, userId, onNavigateEntity, quickCrea
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true);
-      void fetch(`/api/modules/global-search?q=${encodeURIComponent(value)}`, { headers: { "x-department-id": departmentId }, signal: controller.signal })
+      void fetch(`/api/modules/global-search?q=${encodeURIComponent(value)}`, { headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal })
         .then(async (response) => {
           if (!response.ok) throw new Error(response.status === 403 ? "You do not have access to these search results." : "Search is temporarily unavailable.");
           return await response.json() as SearchResponse;
         })
-        .then((data) => { if (!controller.signal.aborted) setResponse({ query: value, result: data }); })
+        .then((data) => { if (!controller.signal.aborted) setResponse({ departmentId, userId, query: value, result: data }); })
         .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Search is temporarily unavailable."); })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 180);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [open, query, departmentId]);
+  }, [open, query, departmentId, userId]);
 
   function setRecentQueries(value: string) {
     const next = [value, ...recent.filter((item) => item.toLocaleLowerCase() !== value.toLocaleLowerCase())].slice(0, 6);
@@ -146,11 +166,12 @@ export function GlobalSearch({ departmentId, userId, onNavigateEntity, quickCrea
   }
 
   function navigate(item: ResultRow) {
-    if (item.type !== "action" && !onNavigateEntity) return;
+    if (item.type === "appointment" ? !onOpenAppointment || item.target.departmentId !== departmentId : item.type !== "action" && !onNavigateEntity) return;
     const searchTerm = query.trim();
     if (searchTerm) setRecentQueries(searchTerm);
     hide();
     if (item.type === "action") item.run();
+    else if (item.type === "appointment") onOpenAppointment?.(item.target);
     else onNavigateEntity?.(item.type, item.id);
   }
 
@@ -200,5 +221,5 @@ function SearchCategory({ title, items, listId, activeIndex, onOpen, offset }: {
 }) {
   if (!items.length) return null;
   return <section className="global-search-category" role="group" aria-label={title}><h2 aria-hidden="true">{title}</h2>{items.map((item, index) => <button id={listId + "-" + (offset + index)}
-    role="option" aria-selected={activeIndex === offset + index} tabIndex={-1} className={`global-search-result${activeIndex === offset + index ? " is-active" : ""}`} type="button" key={`${item.type}:${item.id}`} onClick={() => onOpen(item)}><span className="global-search-result-icon">{title.slice(0, 1)}</span><span><strong>{item.title}</strong>{item.detail && <small>{item.detail}</small>}</span>{item.type !== "action" && <code>#{item.id}</code>}</button>)}</section>;
+    role="option" aria-selected={activeIndex === offset + index} tabIndex={-1} className={`global-search-result${activeIndex === offset + index ? " is-active" : ""}`} type="button" key={item.type === "appointment" ? item.appointmentPath : `${item.type}:${item.id}`} onClick={() => onOpen(item)}><span className="global-search-result-icon">{title.slice(0, 1)}</span><span><strong>{item.title}</strong>{item.detail && <small>{item.detail}</small>}</span>{item.type !== "action" && <code>#{item.id}</code>}</button>)}</section>;
 }

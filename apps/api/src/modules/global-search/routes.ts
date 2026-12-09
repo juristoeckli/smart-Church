@@ -1,11 +1,16 @@
 import { personTagMatch } from "../people-records/tag-search.js";
 import { canManagePeopleFields } from "../people-records/field-privacy.js";
+import { hasGroupVisibility } from "../church-calendar/appointment-audience.js";
+import { searchCalendarAppointments } from "../church-calendar/appointment-search.js";
 import { isResourceBookingManager } from "../../resource-booking-policy.js";
 import { worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 
-type SearchResult = { id: string; type: "person" | "group" | "wiki" | "song" | "event" | "resource" | "booking"; title: string; detail?: string };
+type SearchResult = { id: string; title: string; detail?: string } & (
+  { type: "person" | "group" | "wiki" | "song" | "event" | "resource" | "booking" }
+  | { type: "appointment"; appointmentPath: string }
+);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function canSearchPeople(request: FastifyRequest) {
@@ -26,10 +31,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!pool || !isDatabaseReady()) return reply.code(503).send({ error: "Search is unavailable because the database is not ready." });
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
+    reply.header("Cache-Control", "private, no-store");
     const rawQuery = request.query.q?.trim() ?? "";
-    const emptyCategories = { people: [], groups: [], wiki: [], songs: [], events: [], resources: [], bookings: [] };
+    const emptyCategories = { people: [], groups: [], wiki: [], songs: [], events: [], appointments: [], resources: [], bookings: [] };
     if (/^tag:/i.test(rawQuery)) {
-      reply.header("cache-control", "private, no-store");
       const tag = rawQuery.slice(4).trim();
       const empty = { isIdQuery: false, canSearchPeople: false, categories: emptyCategories };
       if (!tag || /[\u0000-\u001f\u007f]/.test(tag) || !canSearchPeople(request) || !isServerModuleEnabled("people-records")) return empty;
@@ -71,6 +76,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       wikiSourceReady: boolean;
       songsReady: boolean;
       communityEnabled: boolean;
+      calendarReady: boolean;
       contactSourceReady: boolean;
       groupSourceReady: boolean;
       migrationLinksReady: boolean;
@@ -80,6 +86,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               to_regclass('public.churchtools_migration_wiki_pages') IS NOT NULL AS "wikiSourceReady",
               to_regclass('public.worship_songs') IS NOT NULL AS "songsReady",
               $3::text = ANY(location.enabled_modules) AS "communityEnabled",
+              'church-calendar'=ANY(location.enabled_modules)
+                AND to_regclass('public.church_calendar_appointments') IS NOT NULL
+                AND to_regclass('public.church_calendar_calendars') IS NOT NULL
+                AND to_regclass('public.church_calendar_appointment_exceptions') IS NOT NULL
+                AND to_regclass('public.church_calendar_extra_dates') IS NOT NULL
+                AND EXISTS (SELECT 1 FROM pg_attribute
+                  WHERE attrelid=to_regclass('public.church_calendar_appointments') AND attname='time_zone' AND NOT attisdropped) AS "calendarReady",
               EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='contacts' AND column_name='source_system')
                 AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='contacts' AND column_name='source_id') AS "contactSourceReady",
               EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='church_groups' AND column_name='source_system')
@@ -92,7 +105,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          FROM departments location WHERE location.id=$1`,
       [departmentId, "wiki", "community"],
     );
-    const state = optional.rows[0] ?? { wikiEnabled: false, wikiReady: false, wikiSourceReady: false, songsReady: false, communityEnabled: false, contactSourceReady: false, groupSourceReady: false, migrationLinksReady: false };
+    const state = optional.rows[0] ?? { wikiEnabled: false, wikiReady: false, wikiSourceReady: false, songsReady: false, communityEnabled: false, calendarReady: false, contactSourceReady: false, groupSourceReady: false, migrationLinksReady: false };
     const wikiIdCondition = state.wikiSourceReady ? `(page.id=$2 OR EXISTS (
       SELECT 1 FROM churchtools_migration_wiki_pages source
       WHERE source.department_id=page.department_id AND source.page_id=page.id AND source.source_guid=$2
@@ -103,7 +116,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       WHERE audience_member.group_id=page.audience_group_id AND audience_member.status='active' AND audience_user.user_id=$4
     )))`;
 
-    const [peopleRows, groupRows, wikiRows, songRows, eventRows, resourceRows, bookingRows] = await Promise.all([
+    const [peopleRows, groupRows, wikiRows, songRows, eventRows, resourceRows, bookingRows, appointmentRows] = await Promise.all([
       canViewPrivatePeople ? pool.query<{ id: string; title: string }>(
         localUuidQuery
           ? `SELECT id,concat_ws(' ',first_name,last_name) AS title FROM contacts WHERE department_id=$1 AND archived_at IS NULL AND id=$2`
@@ -166,6 +179,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             : `SELECT booking.id,booking.purpose AS title,concat(resource.name,' · ',to_char(booking.starts_at,'YYYY-MM-DD HH24:MI'),' · ',booking.status) AS detail FROM resource_bookings booking JOIN bookable_resources resource ON resource.id=booking.resource_id AND resource.department_id=booking.department_id WHERE booking.department_id=$1 AND (booking.purpose ILIKE $2 OR resource.name ILIKE $2) AND booking.ends_at>now()-interval '30 days' AND booking.starts_at<now()+interval '6 months' AND (resource.active=true OR $3::boolean) AND (booking.requested_by=$4 OR can_view_bookable_resource(resource.department_id,resource.visibility_group_id,$4,$3)) ORDER BY booking.starts_at,resource.name LIMIT 6`,
         validIdQuery && !localUuidQuery ? [departmentId] : localUuidQuery ? [...values, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), request.authenticatedUser!.id] : [...values, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), request.authenticatedUser!.id],
       ).then((result) => result.rows) : Promise.resolve([]),
+      state.calendarReady && isServerModuleEnabled("church-calendar") && (!validIdQuery || localUuidQuery) ?
+        searchCalendarAppointments(pool, {
+          departmentId, userId: request.authenticatedUser!.id, canViewGroupCalendars: hasGroupVisibility(request),
+          query: searchText, exactId: localUuidQuery ? id : undefined,
+        }) : Promise.resolve([]),
     ]);
 
     const categories = {
@@ -174,6 +192,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       wiki: wikiRows.map((row): SearchResult => ({ id: row.id, type: "wiki", title: row.title, ...(row.detail ? { detail: row.detail } : {}) })),
       songs: songRows.map((row): SearchResult => ({ id: row.id, type: "song", title: row.title, ...(row.detail ? { detail: row.detail } : {}) })),
       events: eventRows.map((row): SearchResult => ({ id: row.id, type: "event", title: row.title, detail: row.detail })),
+      appointments: appointmentRows.map((row): SearchResult => ({ ...row, type: "appointment" })),
       resources: resourceRows.map((row): SearchResult => ({ id: row.id, type: "resource", title: row.title, detail: row.detail })),
       bookings: bookingRows.map((row): SearchResult => ({ id: row.id, type: "booking", title: row.title, detail: row.detail })),
     };

@@ -20,6 +20,7 @@ import { registerCalendarBookingDescriptions } from "./booking-descriptions.js";
 import { loadPublicAgenda, registerCalendarAgendaPublications } from "./calendar-agenda-publications.js";
 import { calendarEmbedContentPolicy, publicEmbedCalendarSelection, publicEmbedDateRange, publicEmbedCalendarWindow, renderCalendarEmbed, type EmbedAppointment, type EmbedSettings } from "./calendar-embed.js";
 import { registerCalendarTagDefinitions } from "./tag-definitions.js";
+import { calendarAppointmentAudienceSql, hasGroupVisibility } from "./appointment-audience.js";
 import { loadOccurrenceRequestScope, occurrenceRequestKey, registerCalendarMeetingRequests } from "./meeting-requests.js";
 import { foldIcsLine, hashFeedToken, icsEscape } from "../../calendar-feed-format.js";
 import { isResourceBookingManager } from "../../resource-booking-policy.js";
@@ -232,10 +233,6 @@ function canManageServiceEvents(request: FastifyRequest) {
 function canSeePrivatePeople(request: FastifyRequest) {
   return request.activeDepartmentRole === "site_admin"
     || (request.activeDepartmentPermissions ?? []).some((permission) => permission === "people_view_private" || permission === "people_manage");
-}
-
-function hasGroupVisibility(request: FastifyRequest) {
-  return request.activeDepartmentRole === "site_admin" || (request.activeDepartmentModulePermissions?.["church-calendar"] ?? []).includes("manage") || (request.activeDepartmentPermissions ?? []).some((permission) => permission === "groups_manage" || permission === "events_manage");
 }
 
 function responseError(reply: { code: (status: number) => { send: (body: object) => unknown } }, status: number, message: string) {
@@ -1093,9 +1090,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                        WHERE exception.appointment_id=appointment.id AND NOT exception.cancelled AND (${overrideWindow}))
               OR EXISTS (SELECT 1 FROM church_calendar_extra_dates extra WHERE extra.appointment_id=appointment.id AND extra.starts_at <= $3::timestamp AND ${overlapping ? 'extra.ends_at' : 'extra.starts_at'} >= $2::timestamp)
             )))
-          AND (calendar.scope='community' OR calendar.owner_user_id=$4 OR (calendar.scope='group' AND ($5 OR EXISTS (
-            SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
-             WHERE membership.user_id=$4 AND membership.department_id=$1 AND member.group_id=calendar.group_id AND member.status='active'))))
+          AND ${calendarAppointmentAudienceSql("$1", "$4", "$5")}
         ORDER BY appointment.starts_at,appointment.title LIMIT 2000`,
       [departmentId, from, to, userId(request), hasGroupVisibility(request), projected, appointmentId ?? null],
     );
