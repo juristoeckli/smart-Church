@@ -1,4 +1,5 @@
 import { canDeliverCalendarEmail, queueCalendarEmailUpdates } from "../church-calendar/email-subscriptions.js";
+import { loadCalendarMeetingRequestEmail } from "../church-calendar/meeting-requests.js";
 import { activeResourceBookingRequestNotice } from "../../resource-booking-notices.js";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
@@ -17,7 +18,7 @@ import { deliverDutyRequestReminders, maxDutyRequestReminderHours, readDutyReque
   writeDutyRequestReminderDelay } from "./duty-request-reminders.js";
 import { deliverCalendarReminders } from "../../calendar-reminders.js";
 import type { PoolClient } from "pg";
-import { renderNotificationEmail, type NotificationEmailTemplate } from "./email-templates.js";
+import { calendarAppointmentActionLabel, renderNotificationEmail, type NotificationEmailTemplate } from "./email-templates.js";
 import { getAnnouncementAudienceCounts, getAnnouncementRecipientIds, type AnnouncementAudience } from "./announcement-audience.js";
 import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, loadStaffEmailRecipients, loadStaffSongLists, staffMailActions, staffSongListText, staffSongSections, type EventStaffMailScope } from "./event-staff-mail.js";
 import type { StaffEmailRecipient } from "./staff-email-format.js";
@@ -48,7 +49,7 @@ type NotificationRow = {
   read_at: Date | string | null;
 };
 
-type PendingEmail = { duty_request_event_id: string | null; confirmed_duty_event_id: string | null; staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
+type PendingEmail = { duty_request_event_id: string | null; confirmed_duty_event_id: string | null; staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; calendar_meeting_request: boolean; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
 type ResendWebhookPayload = { type?: string; data?: { email_id?: string; to?: string[]; [key: string]: unknown } };
 type StoredResendEvent = { provider_event_id: string; event_type: string; provider_email_id: string };
 type StoredWebhookEvent = { provider_event_id: string; event_type: string; provider_email_id: string; received_at: Date | string; processed_at: Date | string | null };
@@ -505,6 +506,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                   CASE WHEN ${ordinaryServiceDutyNotice} THEN ${serviceDutyNoticeEventId} END AS duty_request_event_id,
                   CASE WHEN notification.kind='confirmed_duty_reminder' THEN notification.event_id END AS confirmed_duty_event_id,
                   notification.kind='calendar_new_appointments' AS calendar_email_update,
+                  notification.kind='calendar_meeting_request' AS calendar_meeting_request,
                   (suppressed.email IS NOT NULL) AS email_suppressed,
                   COALESCE(batch.audience='people',false) AS personal_announcement,
                   (account.is_enabled AND NOT account.is_service_user AND trim(account.email)=trim(delivery.recipient_email) AND EXISTS (
@@ -526,7 +528,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         );
         if (!result.rowCount) { await client.query("COMMIT"); break; }
         const delivery = result.rows[0];
-        if ((delivery.personal_announcement || delivery.calendar_email_update || delivery.duty_request_event_id || delivery.confirmed_duty_event_id)
+        if ((delivery.personal_announcement || delivery.calendar_email_update || delivery.calendar_meeting_request || delivery.duty_request_event_id || delivery.confirmed_duty_event_id)
           && !await context.lockDepartmentForWrite(client, delivery.department_id)) {
           await client.query("ROLLBACK");
           break;
@@ -599,10 +601,26 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           const confirmedOrigin = confirmed ? eventStaffMailOrigin(process.env.SMART_CHURCH_WEB_ORIGIN) : null;
           if (confirmed && confirmedOrigin && delivery.confirmed_duty_event_id)
             actions.push({ label: confirmed.action, url: confirmedOrigin + "/#services-events/" + delivery.department_id + "/" + delivery.confirmed_duty_event_id });
+          const meeting = delivery.calendar_meeting_request
+            ? await loadCalendarMeetingRequestEmail(client, {
+              notificationId: delivery.notification_id, departmentId: delivery.department_id, userId: delivery.recipient_user_id,
+              recipientEmail: delivery.recipient_email, webOrigin: process.env.SMART_CHURCH_WEB_ORIGIN,
+            }) : null;
+          if (delivery.calendar_meeting_request && !meeting) {
+            await client.query("UPDATE module_notification_email_deliveries SET status='skipped',last_error=NULL,updated_at=now() WHERE notification_id=$1", [delivery.notification_id]);
+            await client.query("COMMIT");
+            continue;
+          }
+          if (meeting?.appointmentUrl) {
+            actions.push({ label: calendarAppointmentActionLabel[delivery.recipient_language], url: meeting.appointmentUrl });
+          }
           const emailContent = renderNotificationEmail(confirmed?.title ?? duty?.title ?? delivery.title, confirmed?.body ?? duty?.body ?? delivery.body,
             process.env.SMART_CHURCH_WEB_ORIGIN, delivery.recipient_language, { subjectTemplate: delivery.template_subject, bodyTemplate: delivery.template_body }, actions, songText, staffRecipient);
-          const recipient = delivery.personal_announcement || delivery.calendar_email_update ? { recipientEmail: delivery.recipient_email.trim() } : { recipientUserId: delivery.recipient_user_id };
-          const sent = await context.email.send({ ...recipient, ...emailContent }, delivery.department_id);
+          const recipient = delivery.personal_announcement || delivery.calendar_email_update || delivery.calendar_meeting_request
+            ? { recipientEmail: delivery.recipient_email.trim() } : { recipientUserId: delivery.recipient_user_id };
+          const sent = await context.email.send({ ...recipient, ...emailContent,
+            ...(meeting ? { attachments: [meeting.attachment] } : {}),
+          }, delivery.department_id);
           if (confirmed?.responseSlots.length && delivery.confirmed_duty_event_id) {
             await recordConfirmedDutyReminderSent(client, { notificationId: delivery.notification_id, recipientEmail: delivery.current_email,
               providerMessageId: sent.messageId, attempts, departmentId: delivery.department_id, eventId: delivery.confirmed_duty_event_id,

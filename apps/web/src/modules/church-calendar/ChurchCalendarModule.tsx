@@ -84,7 +84,7 @@ function todayInZone(timeZone: string) {
 const displayStart = (appointment: Appointment) => appointment.viewStartsAt ?? appointment.occurrenceStartAt;
 const weekDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const pad = (n: number) => String(n).padStart(2, "0");
-function dateInput(date: Date) { return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`; }
+function dateInput(date: Date) { return `${String(date.getFullYear()).padStart(4, "0")}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`; }
 function dateTimeInput(date: Date) { return `${dateInput(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`; }
 function monthlyWeekdayParts(date: Date) { const last = new Date(date); last.setDate(last.getDate() + 7); return { weekday: date.getDay(), weekOfMonth: last.getMonth() !== date.getMonth() ? -1 : Math.floor((date.getDate() - 1) / 7) + 1 }; }
 function dateFromLocal(value: string) { return new Date(`${value.slice(0,10)}T00:00:00`); }
@@ -523,8 +523,13 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const showAppointment = (occurrence?: Appointment) => {
       if (latestCalendarOpen.current?.requestId !== target.requestId) return;
       onCalendarAppointmentOpened?.(target.requestId);
-      if (occurrence) void openEdit(occurrence);
-      else setError("The linked appointment is no longer available.");
+      if (!occurrence) {
+        setError("The linked appointment is no longer available.");
+        return;
+      }
+      const displayedDate = displayStart(occurrence).slice(0, 10);
+      if (displayedDate !== target.date) setAnchor(new Date(`${displayedDate}T12:00:00`));
+      void openEdit(occurrence);
     };
     const occurrence = appointments.find(matchesTarget);
     if (occurrence) showAppointment(occurrence);

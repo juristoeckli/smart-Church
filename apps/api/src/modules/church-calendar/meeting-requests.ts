@@ -1,30 +1,35 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
+import { eventDescriptionPlainText } from "@smart-church/contracts";
 import { calendarBookingWindow, calendarOccurrenceExists, cleanLocalDateTime, localDateTime, wallDate, type Recurrence } from "../../calendar-occurrences.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
+import { effectiveCalendarDescription } from "./appointment-description.js";
+import { meetingRequestCalendar } from "./meeting-request-calendar.js";
 
 type ResponseStatus = "accepted" | "declined";
 type CalendarPermission = (request: FastifyRequest, scope: "group", ownerId: null) => boolean;
 type AppointmentRow = {
   group_id: string; starts_at: string; ends_at: string; all_day: boolean;
   recurrence: Recurrence | null; time_zone: string | null; location_time_zone: string;
+  title: string; description: string; description_markdown: string | null; place: string; url: string;
 };
 type Membership = { userId: string; name: string };
 
-async function currentOccurrence(client: PoolClient, departmentId: string, appointmentId: string, originalStart: string) {
+async function currentOccurrence(client: PoolClient, departmentId: string, appointmentId: string, originalStart: string, withDetails = false) {
   const { rows: [appointment] } = await client.query<AppointmentRow>(
     `SELECT calendar.group_id,appointment.recurrence,appointment.all_day,appointment.time_zone,department.time_zone AS location_time_zone,
             to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,
             to_char(appointment.ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at
+            ${withDetails ? ",appointment.title,appointment.description,appointment.description_markdown,appointment.place,appointment.url" : ""}
        FROM church_calendar_appointments appointment
        JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
        JOIN departments department ON department.id=appointment.department_id
        JOIN church_groups church_group ON church_group.id=calendar.group_id AND church_group.department_id=calendar.department_id
       WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL
         AND calendar.scope='group' AND calendar.archived_at IS NULL AND church_group.status='active'
-      FOR UPDATE OF appointment FOR SHARE OF calendar,church_group`, [appointmentId, departmentId],
+      FOR UPDATE OF appointment FOR SHARE OF calendar,church_group${withDetails ? ",department" : ""}`, [appointmentId, departmentId],
   );
   if (!appointment) return null;
   const { rows: [exception] } = await client.query<{ cancelled: boolean; overrides: Record<string, unknown> }>(
@@ -43,8 +48,19 @@ async function currentOccurrence(client: PoolClient, departmentId: string, appoi
   const allDay = (exception?.overrides.allDay ?? appointment.all_day) === true;
   const zone = canonicalTimeZone(appointment.time_zone ?? appointment.location_time_zone);
   const window = zone && calendarBookingWindow(startsAt, endsAt, allDay, zone);
-  if (!window || Date.parse(window.endsAtUtc) <= Date.now() || Date.parse(window.startsAtUtc) >= Date.parse(window.endsAtUtc)) return null;
-  return { groupId: appointment.group_id, startsAt: window.startsAtUtc, endsAt: window.endsAtUtc };
+  if (!zone || !window || Date.parse(window.endsAtUtc) <= Date.now() || Date.parse(window.startsAtUtc) >= Date.parse(window.endsAtUtc)) return null;
+  const override = exception?.overrides;
+  const value = (key: "title" | "place" | "url") => typeof override?.[key] === "string" ? override[key] : appointment[key];
+  const details = withDetails ? effectiveCalendarDescription(appointment, override) : null;
+  return {
+    groupId: appointment.group_id, startsAt: window.startsAtUtc, endsAt: window.endsAtUtc,
+    details: details ? {
+      localDate: startsAt.slice(0, 10), timeZone: zone, allDay,
+      title: value("title"), place: value("place"), website: value("url"),
+      description: details.descriptionMarkdown || details.description.includes("[[")
+        ? eventDescriptionPlainText(details.descriptionMarkdown ?? details.description) : details.description,
+    } : null,
+  };
 }
 
 async function eligibleMembers(client: PoolClient, departmentId: string, groupId: string, userIds: string[] | null) {
@@ -59,6 +75,61 @@ async function eligibleMembers(client: PoolClient, departmentId: string, groupId
       FOR SHARE OF membership,account,contact,member`, [departmentId, groupId, userIds],
   );
   return result.rows;
+}
+
+type MeetingRequestEmailContext = {
+  notificationId: string;
+  departmentId: string;
+  userId: string;
+  recipientEmail: string;
+  webOrigin?: string | null;
+};
+
+// The delivery worker holds its transaction and the location write fence until the email outcome is recorded.
+export async function loadCalendarMeetingRequestEmail(client: PoolClient, {
+  notificationId, departmentId, userId, recipientEmail, webOrigin,
+}: MeetingRequestEmailContext) {
+  if (!isServerModuleEnabled("church-calendar") || !recipientEmail.trim()) return null;
+  const { rows: [storage] } = await client.query<{ present: boolean }>(
+    "SELECT to_regclass('public.church_calendar_meeting_requests') IS NOT NULL AS present",
+  );
+  if (!storage?.present) return null;
+  const { rows: [target] } = await client.query<{ appointmentId: string; originalStartAt: string }>(
+    `SELECT invitation.appointment_id AS "appointmentId",to_char(invitation.original_start,'YYYY-MM-DD"T"HH24:MI:SS') AS "originalStartAt"
+       FROM church_calendar_meeting_requests invitation
+       JOIN church_calendar_appointments appointment ON appointment.id=invitation.appointment_id AND appointment.department_id=$2
+      WHERE invitation.notice_id=$1 AND invitation.recipient_user_id=$3 AND invitation.status='pending'`,
+    [notificationId, departmentId, userId],
+  );
+  if (!target) return null;
+
+  // Resolve and lock the occurrence first, as the invitation write paths do.
+  const occurrence = await currentOccurrence(client, departmentId, target.appointmentId, target.originalStartAt, true);
+  if (!occurrence?.details || !(await eligibleMembers(client, departmentId, occurrence.groupId, [userId])).length) return null;
+  const { rows: [invitation] } = await client.query<{ invitedAt: Date }>(
+    `SELECT invitation.invited_at AS "invitedAt"
+       FROM church_calendar_meeting_requests invitation
+       JOIN module_notifications notification ON notification.id=invitation.notice_id
+         AND notification.department_id=$2 AND notification.recipient_user_id=$3
+         AND notification.kind='calendar_meeting_request' AND notification.email_enabled
+       JOIN departments department ON department.id=notification.department_id
+       JOIN app_users account ON account.id=invitation.recipient_user_id AND account.is_enabled AND NOT account.is_service_user
+       JOIN module_notification_preferences preference ON preference.department_id=$2 AND preference.user_id=$3
+         AND preference.email_notifications_enabled
+      WHERE invitation.notice_id=$1 AND invitation.recipient_user_id=$3 AND btrim(account.email)=btrim($4)
+        AND invitation.appointment_id=$5 AND invitation.original_start=$6::timestamp
+        AND invitation.scheduled_start=$7::timestamptz AND invitation.scheduled_end=$8::timestamptz
+        AND invitation.scheduled_end>statement_timestamp() AND invitation.status='pending'
+        AND department.enabled_modules @> ARRAY['church-calendar','notifications']::text[]
+        AND NOT EXISTS (SELECT 1 FROM module_notification_email_suppressions suppressed WHERE suppressed.email=lower(btrim(account.email)))
+      FOR SHARE OF invitation,notification,account,preference`,
+    [notificationId, departmentId, userId, recipientEmail, target.appointmentId, target.originalStartAt, occurrence.startsAt, occurrence.endsAt],
+  );
+  if (!invitation || !Number.isFinite(+new Date(invitation.invitedAt))) return null;
+  return meetingRequestCalendar({
+    ...target, ...occurrence.details, departmentId, webOrigin, invitedAt: invitation.invitedAt,
+    startsAt: occurrence.startsAt, endsAt: occurrence.endsAt,
+  });
 }
 
 async function queueInvitationNotices(client: PoolClient, departmentId: string, actor: string, invited: Array<{ recipient_user_id: string; notice_id: string }>) {

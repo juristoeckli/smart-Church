@@ -51,4 +51,17 @@ assert.doesNotMatch(withActions.html + withActions.text, /Omitted body|External 
 assert.deepEqual(renderNotificationEmail("Service", "Body", undefined, "en", undefined, actions), renderNotificationEmail("Service", "Body"));
 assert.deepEqual(renderNotificationEmail("Service", "Body", "https://church.example", "en", undefined, []), renderNotificationEmail("Service", "Body", "https://church.example"));
 
+const appointmentHash = "#church-calendar/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002/2026-12-02T19%3A00%3A00/2026-12-03";
+const appointmentUrl = "https://church.example/" + appointmentHash;
+const appointment = renderNotificationEmail("Meeting invitation", "An appointment is ready to review.", "https://church.example", "en", undefined, [
+  { label: "Open Calendar appointment", url: appointmentUrl },
+  { label: "Wrong location", url: appointmentUrl.replace("church.example", "external.example") },
+  { label: "Wrong time", url: appointmentUrl.replace("T19", "T99") },
+  { label: "Wrong suffix", url: appointmentUrl + "/another" },
+  { label: "Unexpected query", url: appointmentUrl.replace("/#", "/?q=more#") },
+]);
+assert.ok(appointment.text.includes("Open Calendar appointment: " + appointmentUrl));
+assert.ok(appointment.html.includes('href="' + appointmentUrl + '"'));
+assert.doesNotMatch(appointment.text + appointment.html, /Wrong location|Wrong time|Wrong suffix|Unexpected query/);
+
 console.log("Notification email template tests passed: escaped content and safe optional application link.");

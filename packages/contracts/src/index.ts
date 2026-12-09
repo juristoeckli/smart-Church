@@ -1,6 +1,7 @@
 export function isPastorServiceRole(name: string) { return /^(?:pastor(?:in|e|a)?|pfarrer(?:in)?|pasteur(?:e)?|ministre)$/iu.test(name.trim()); }
 
 export { isWikiAttachmentDownloadPath, wikiAttachmentDownloadPath, wikiAttachmentSignInLocation } from "./wiki-download.js";
+export { calendarAppointmentLinkFromHash, calendarAppointmentLinkPath } from "./calendar-appointment-link.js";
 export { readProPresenter7Presentation } from "./pro-presenter7-presentation.js";
 export * from "./event-description.js";
 export { applyServiceRoleSlotCounts, serviceRoleSlotLimit, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "./service-role-slot-counts.js";

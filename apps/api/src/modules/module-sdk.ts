@@ -75,7 +75,10 @@ type EmailContent = {
   text: string;
   html?: string;
   replyTo?: string;
+  attachments?: EmailAttachment[];
 };
+
+export type EmailAttachment = { filename: string; contentType: string; content: Buffer };
 
 export type EmailMessage = EmailContent & (
   | { recipientUserId: string; recipientEmail?: never }

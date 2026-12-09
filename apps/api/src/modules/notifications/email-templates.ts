@@ -1,9 +1,16 @@
-import type { UserLanguage } from "@smart-church/contracts";
+import { calendarAppointmentLinkFromHash, type UserLanguage } from "@smart-church/contracts";
 import { escapeHtml, personalizeStaffEmail, renderStaffEmailBody, type StaffEmailRecipient } from "./staff-email-format.js";
 
 export type NotificationEmailContent = { subject: string; text: string; html: string };
 export type NotificationEmailTemplate = { subjectTemplate: string | null; bodyTemplate: string | null };
 export type NotificationEmailAction = { label: string; url: string };
+
+export const calendarAppointmentActionLabel: Record<UserLanguage, string> = {
+  en: "Open Calendar appointment",
+  de: "Termin im Kalender öffnen",
+  fr: "Ouvrir le rendez-vous dans le calendrier",
+  it: "Apri l’appuntamento nel calendario",
+};
 
 function applicationUrl(value: string | undefined) {
   if (!value?.trim()) return null;
@@ -22,7 +29,7 @@ function applicationUrl(value: string | undefined) {
 const uuidPart = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
 const serviceEventActionHash = new RegExp("^#services-events/" + uuidPart + "/" + uuidPart + "(?:/attachments|/duties)?$", "i");
 
-function serviceEventEmailActions(actions: readonly NotificationEmailAction[], appUrl: string | null) {
+function applicationEmailActions(actions: readonly NotificationEmailAction[], appUrl: string | null) {
   if (!appUrl) return [];
   return actions.flatMap(action => {
     const label = action.label.replace(/[\r\n]+/g, " ").trim();
@@ -30,7 +37,8 @@ function serviceEventEmailActions(actions: readonly NotificationEmailAction[], a
     try {
       const target = new URL(action.url);
       // The normalized application URL is the origin root, with no query or credentials.
-      if (!serviceEventActionHash.test(target.hash) || target.href !== appUrl + target.hash) return [];
+      if (target.href !== appUrl + target.hash) return [];
+      if (!serviceEventActionHash.test(target.hash) && !calendarAppointmentLinkFromHash(target.hash)) return [];
       return [{ label, url: target.href }];
     } catch { return []; }
   });
@@ -70,7 +78,7 @@ export function renderNotificationEmail(title: string, body: string, webOrigin?:
   // template is restored from an older or manually edited database snapshot.
   const subject = configuredSubject.replace(/[\r\n]+/g, " ").trim().slice(0, 160)
     || title.replace(/[\r\n]+/g, " ").trim().slice(0, 160);
-  const links = serviceEventEmailActions(actions, url);
+  const links = applicationEmailActions(actions, url);
   const actionText = links.map(({ label, url }) => `\n\n${label}: ${url}`).join("");
   const text = `${renderBody.trim()}${actionText}${url ? `\n\n${copy.open}: ${url}` : ""}\n\n${copy.footer}`;
   const actionLinks = links.map(({ label, url }) =>

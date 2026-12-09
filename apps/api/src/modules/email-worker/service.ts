@@ -3,7 +3,7 @@ import { resolveMx } from "node:dns/promises";
 import net, { type Socket } from "node:net";
 import tls from "node:tls";
 import type { Pool } from "pg";
-import type { EmailConnector, EmailMessage } from "../module-sdk.js";
+import type { EmailAttachment, EmailConnector, EmailMessage } from "../module-sdk.js";
 
 export type EmailMode = "direct" | "smtp";
 export type SmtpSecurity = "none" | "starttls" | "tls";
@@ -44,7 +44,29 @@ function validEmail(value: string) {
   return value.length <= 254 && /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(value);
 }
 
-type SmtpMessage = { subject: string; text: string; html?: string; replyTo?: string; to: string[] };
+type SmtpMessage = {
+  subject: string; text: string; html?: string; replyTo?: string; to: string[]; attachment?: EmailAttachment;
+};
+
+const calendarAttachmentBytes = 64 * 1024;
+const calendarAttachmentType = "text/calendar; charset=UTF-8";
+
+function calendarAttachment(attachments: EmailMessage["attachments"]): EmailAttachment | undefined {
+  if (attachments === undefined) return undefined;
+  if (!Array.isArray(attachments) || attachments.length > 1) {
+    throw new Error("An email can contain at most one Calendar file.");
+  }
+  if (attachments.length === 0) return undefined;
+  const attachment = attachments[0];
+  if (!attachment || typeof attachment.filename !== "string" || attachment.filename !== cleanHeader(attachment.filename)
+    || !/^[a-z0-9][a-z0-9 _-]{0,79}\.ics$/i.test(attachment.filename)
+    || typeof attachment.contentType !== "string" || attachment.contentType !== cleanHeader(attachment.contentType)
+    || !/^text\/calendar(?:; *charset=UTF-8)?$/i.test(attachment.contentType)
+    || !Buffer.isBuffer(attachment.content) || attachment.content.length < 1 || attachment.content.length > calendarAttachmentBytes) {
+    throw new Error("Use a valid .ics file of up to 64 KiB for the Calendar attachment.");
+  }
+  return { filename: attachment.filename, contentType: calendarAttachmentType, content: Buffer.from(attachment.content) };
+}
 
 function ready(settings: DbSettings) {
   return settings.enabled && validEmail(settings.from_email) && (settings.mode === "direct" || Boolean(settings.smtp_host.trim()));
@@ -120,8 +142,19 @@ async function smtpConnect(host: string, port: number, secure: boolean) {
 function cleanHeader(value: string) { return value.replace(/[\r\n]+/g, " ").trim(); }
 function encodedHeader(value: string) { return /^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value).toString("base64")}?=`; }
 function formatAddress(name: string, email: string) { return name.trim() ? `"${cleanHeader(name).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}" <${email}>` : email; }
-function mimeMessage(fromName: string, fromEmail: string, message: SmtpMessage) {
+function base64MimePart(data: string | Buffer, headers: string[]) {
+  const bytes = typeof data === "string" ? Buffer.from(data) : data;
+  const encoded = bytes.toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
+  return [...headers, "Content-Transfer-Encoding: base64", "", encoded].join("\r\n");
+}
+
+function multipartMime(subtype: "alternative" | "mixed", parts: string[]) {
   const boundary = `smart-church-${randomBytes(16).toString("hex")}`;
+  return [`Content-Type: multipart/${subtype}; boundary="${boundary}"`, "",
+    ...parts.map(part => `--${boundary}\r\n${part}`), `--${boundary}--`].join("\r\n");
+}
+
+function mimeMessage(fromName: string, fromEmail: string, message: SmtpMessage) {
   const to = message.to.map((address) => address.trim());
   const headers = [
     `From: ${formatAddress(fromName, fromEmail)}`, `To: ${to.join(", ")}`,
@@ -129,8 +162,15 @@ function mimeMessage(fromName: string, fromEmail: string, message: SmtpMessage) 
     `Message-ID: <${randomUUID()}@${fromEmail.split("@").at(-1)}>`, "MIME-Version: 1.0",
     ...(message.replyTo ? [`Reply-To: ${cleanHeader(message.replyTo)}`] : []),
   ];
-  if (message.html) return `${headers.join("\r\n")}\r\nContent-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n--${boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(message.text).toString("base64").replace(/.{1,76}/g, "$&\r\n")}\r\n--${boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(message.html).toString("base64").replace(/.{1,76}/g, "$&\r\n")}\r\n--${boundary}--\r\n`;
-  return `${headers.join("\r\n")}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(message.text).toString("base64").replace(/.{1,76}/g, "$&\r\n")}\r\n`;
+  const plain = base64MimePart(message.text, ["Content-Type: text/plain; charset=UTF-8"]);
+  const body = message.html ? multipartMime("alternative", [
+    plain, base64MimePart(message.html, ["Content-Type: text/html; charset=UTF-8"]),
+  ]) : plain;
+  const attachment = message.attachment && base64MimePart(message.attachment.content, [
+    `Content-Type: ${message.attachment.contentType}`,
+    `Content-Disposition: attachment; filename="${message.attachment.filename}"`,
+  ]);
+  return [...headers, attachment ? multipartMime("mixed", [body, attachment]) : body, ""].join("\r\n");
 }
 
 async function deliver(host: string, port: number, security: SmtpSecurity, opportunisticTls: boolean, username: string, password: string, fromName: string, fromEmail: string, message: SmtpMessage) {
@@ -190,6 +230,7 @@ export function createEmailConnector(pool: Pool | null, isDatabaseReady: () => b
       if (process.env.SMART_CHURCH_DEMO_MODE === "1") {
         throw new Error("Email sending is disabled in this demo.");
       }
+      const attachment = calendarAttachment(message.attachments);
       const current = await settings(departmentId);
       if (!current || !ready(current)) throw new Error("Email delivery is not configured by the server administrator.");
       if (!pool || !isDatabaseReady()) throw new Error("User email addresses are unavailable because the database is offline.");
@@ -215,7 +256,7 @@ export function createEmailConnector(pool: Pool | null, isDatabaseReady: () => b
         let lastError: unknown;
         for (const mx of hosts) {
           try {
-            await deliver(mx.exchange, current.mode === "smtp" ? current.smtp_port : 25, current.mode === "smtp" ? current.smtp_security : "none", current.mode === "direct", current.mode === "smtp" ? current.smtp_username : "", current.mode === "smtp" ? password : "", current.from_name, current.from_email, { ...message, to: [recipientEmail] });
+            await deliver(mx.exchange, current.mode === "smtp" ? current.smtp_port : 25, current.mode === "smtp" ? current.smtp_security : "none", current.mode === "direct", current.mode === "smtp" ? current.smtp_username : "", current.mode === "smtp" ? password : "", current.from_name, current.from_email, { ...message, attachment, to: [recipientEmail] });
             lastError = null;
             break;
           } catch (error) { lastError = error; }
