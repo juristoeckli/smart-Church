@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseCalendarTemplateCreationSettings as parse } from "@smart-church/contracts";
+import { parseCalendarTemplateCreationSettings as parse, parseCalendarTemplateTiming } from "@smart-church/contracts";
 import { calendarImageContentDisposition, parseCalendarImageUpload } from "../src/modules/church-calendar/appointment-image-upload.ts";
 
 const groupId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
@@ -30,6 +30,23 @@ for (const invalid of [
 ]) {
   assert.equal(parse(invalid), null, JSON.stringify(invalid));
 }
+const timed = { allDay: false, startMinute: 600, durationMinutes: 90, timeZone: "Europe/Zurich", recurrence: null };
+assert.deepEqual(parseCalendarTemplateTiming(timed), timed);
+const weekly = { frequency: "weekly", interval: 2, weekdays: [5, 1, 5], count: 6, endAfterDays: 80 };
+assert.deepEqual(parseCalendarTemplateTiming({ ...timed, recurrence: weekly })?.recurrence, { ...weekly, weekdays: [1, 5] });
+const manual = { frequency: "manual", interval: 1, dateOffsets: [10, 0, 10, 3] };
+assert.deepEqual(parseCalendarTemplateTiming({ ...timed, recurrence: manual })?.recurrence, { ...manual, dateOffsets: [0, 3, 10] });
+const allDay = { ...timed, allDay: true, startMinute: 0, durationMinutes: 2880, timeZone: null };
+assert.deepEqual(parseCalendarTemplateTiming(allDay), allDay);
+for (const invalid of [
+  { ...timed, startMinute: 1440 }, { ...timed, timeZone: "+02:00" }, { ...timed, timeZone: "Unknown/Zone" },
+  { ...allDay, startMinute: 60 }, { ...allDay, durationMinutes: 0 }, { ...allDay, durationMinutes: 2881 },
+  { ...timed, recurrence: { ...manual, dateOffsets: [-1] } },
+  { ...timed, recurrence: { ...manual, dates: ["2030-02-01"] } },
+  { ...timed, recurrence: { ...weekly, count: 501 } },
+  { ...timed, recurrence: { frequency: "monthly_weekday", interval: 1, weekday: 5, weekOfMonth: 5 } },
+]) assert.equal(parseCalendarTemplateTiming(invalid), null, JSON.stringify(invalid));
+
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jno0AAAAASUVORK5CYII=", "base64");
 const upload = { filename: "Bühne/🎵.png", contentType: "image/png", data: png.toString("base64") };
 const uploaded = parseCalendarImageUpload(upload);
@@ -42,4 +59,4 @@ assert.equal(typeof parseCalendarImageUpload({ ...upload, metadata: { ...uploade
 const largerImage = Buffer.concat([png, Buffer.alloc(1_048_577 - png.length)]);
 assert.equal(typeof parseCalendarImageUpload({ ...upload, data: largerImage.toString("base64") }), "string");
 
-console.log("Reusable Calendar template settings and image uploads passed validation.");
+console.log("Reusable Calendar template settings, timing and image uploads passed validation.");

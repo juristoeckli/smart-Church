@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import type { CalendarTemplateCreationSettings } from "@smart-church/contracts";
+import type { CalendarTemplateCreationSettings, CalendarTemplateTiming } from "@smart-church/contracts";
 import { appointmentImageUpload, type AppointmentDraftImage } from "./AppointmentImage";
 import type { AppointmentTemplate, AppointmentTemplateFields } from "./appointment-template-draft";
 
 type DraftFields = AppointmentTemplateFields & { tags: string | string[] };
 
-export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draft, canSelectPeople, creationSettings, creationSettingsIssue,
+export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draft, canSelectPeople, creationSettings, creationSettingsIssue, timing,
   draftImage, sourceAppointmentId, imageBlocked, apply }: {
   departmentId: string; calendarId: string; csrfToken: string; draft: DraftFields; canSelectPeople: boolean;
   creationSettings?: CalendarTemplateCreationSettings;
   creationSettingsIssue?: string;
+  timing?: CalendarTemplateTiming;
   draftImage?: AppointmentDraftImage | null;
   sourceAppointmentId?: string;
   imageBlocked?: boolean;
-  apply?: (template: AppointmentTemplate) => void;
+  apply?: (template: AppointmentTemplate) => string | void;
 }) {
   const saveOnly = !apply;
   const [open, setOpen] = useState(false);
@@ -72,6 +73,7 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
         ...(action !== "delete" ? { body: JSON.stringify({ name: name.trim(), title, subtitle, description, place, url,
           ...(descriptionMarkdown != null || action === "update" ? { descriptionMarkdown: descriptionMarkdown ?? null } : {}),
           ...(canSelectPeople && responsibleContactId !== undefined ? { responsibleContactId: responsibleContactId || null } : {}),
+          ...(timing ? { timing } : {}),
           ...(saveOnly && sourceAppointmentId ? { sourceAppointmentId }
             : !saveOnly && image !== undefined ? { image } : {}),
           ...(!saveOnly && creationSettings && Object.values(creationSettings).some((value) => value !== undefined) ? { creationSettings } : {}),
@@ -103,8 +105,8 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
     <summary>{saveOnly ? "Save appointment as template" : "Appointment templates"}</summary>
     {open && <div className="church-calendar-form-grid">
       <p className="wide">{saveOnly
-        ? "Copies the saved title and details from this occurrence into a new template in its calendar."
-        : "A template fills in appointment details, its image and available creation settings so you can review them before saving. Dates, recurrence and existing links stay as selected. On behalf of requires private People access."}</p>
+        ? "Copies the saved details and timing from this occurrence into a new template in its calendar."
+        : "A template fills in appointment details and available creation settings. When it includes timing, the start day stays selected and recurrence dates move relative to that day. On behalf of requires private People access."}</p>
       {visibleError && <p className="wide" role="alert">{visibleError}</p>}
       {notice && <p className="wide" role="status">{notice}</p>}
       {!saveOnly && !templates && !visibleError && <p className="wide" role="status">Loading templates…</p>}
@@ -119,7 +121,7 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
           </select></label>
           {selected?.image && <small className="wide">Template image · {selected.image.filename}</small>}
           <button className="button button-secondary" type="button" disabled={!selected || busy} onClick={() => {
-            if (selected && apply) { apply(selected); setNotice("Template applied to the draft."); }
+            if (selected && apply) setNotice(apply(selected) ?? "Template applied to the draft.");
           }}>Apply to draft</button>
         </>}
         <label>Template name<input value={name} disabled={busy} maxLength={120} onChange={(event) => setName(event.target.value)} /></label>

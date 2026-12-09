@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { parseCalendarTemplateCreationSettings } from "@smart-church/contracts";
+import { parseCalendarTemplateCreationSettings, parseCalendarTemplateTiming } from "@smart-church/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { canReadPrivateContactDetails } from "../../location-grants.js";
@@ -14,7 +14,7 @@ import { prepareTemplateImage, storeTemplateImage, templateImageDetails, type Te
 type CalendarScope = "community" | "group" | "personal";
 type TemplateInput = {
   name: string; title: string; subtitle?: string; place?: string; url?: string;
-  internalOnly?: boolean; tags?: string[]; responsibleContactId?: string | null; creationSettings?: unknown;
+  internalOnly?: boolean; tags?: string[]; responsibleContactId?: string | null; creationSettings?: unknown; timing?: unknown;
   image?: CalendarImageUpload | null;
 } & CalendarDescriptionInput;
 type CalendarAuthorization = (request: FastifyRequest, scope: CalendarScope, ownerId: string | null) => boolean;
@@ -28,6 +28,7 @@ const bodySchema = { type: "object", additionalProperties: false, required: ["na
   internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } },
   responsibleContactId: { type: ["string", "null"], format: "uuid" },
   creationSettings: { type: "object", maxProperties: 3 },
+  timing: { type: ["object", "null"], maxProperties: 5 },
   image: { anyOf: [calendarImageUploadSchema, { type: "null" }] },
 } };
 const createBodySchema = { ...bodySchema, properties: { ...bodySchema.properties, sourceAppointmentId: uuid } };
@@ -35,7 +36,7 @@ const updateBodySchema = { ...bodySchema, properties: { ...bodySchema.properties
 const fields = `id,name,title,subtitle,description,description_markdown AS "descriptionMarkdown",place,url,internal_only AS "internalOnly",tags`;
 type TemplatePerson = { id: string; name: string };
 type TemplateLocation = { departmentId: string; calendarId: string; calendarScope: CalendarScope };
-type StoredTemplate = { id: string; creation_settings: unknown; internalOnly: boolean; image?: TemplateImageFields | null } & Record<string, unknown>;
+type StoredTemplate = { id: string; creation_settings: unknown; timing: unknown; internalOnly: boolean; image?: TemplateImageFields | null } & Record<string, unknown>;
 
 function canReadTemplatePerson(request: FastifyRequest) {
   return canReadPrivateContactDetails(request.activeDepartmentRole ?? null, request.activeDepartmentPermissions ?? null);
@@ -63,8 +64,9 @@ async function contactForWrite(
 }
 
 async function visibleTemplate(db: Pick<PoolClient, "query">, request: FastifyRequest, location: TemplateLocation, row: StoredTemplate) {
-  const { creation_settings, image, ...fields } = row;
-  const details = { ...fields, image: templateImageDetails(image) };
+  const { creation_settings, image, timing: savedTiming, ...fields } = row;
+  const timing = parseCalendarTemplateTiming(savedTiming);
+  const details = { ...fields, image: templateImageDetails(image), ...(timing ? { timing } : {}) };
   const parsed = parseCalendarTemplateCreationSettings(creation_settings);
   if (!parsed || !Object.keys(parsed).length) return details;
   const creationSettings = await filterTemplateCreationSettings(db, request, { ...location, internalOnly: details.internalOnly }, parsed);
@@ -129,7 +131,7 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
       SELECT id AS person_id,concat_ws(' ',first_name,last_name) AS person_name FROM contacts
        WHERE department_id=template.department_id AND id=template.responsible_contact_id AND archived_at IS NULL
     ) person ON true` : "";
-    const result = await context.pool!.query<StoredTemplate>(`SELECT ${fields},template.creation_settings${selection},
+    const result = await context.pool!.query<StoredTemplate>(`SELECT ${fields},template.creation_settings,template.timing${selection},
         CASE WHEN image.template_id IS NOT NULL THEN jsonb_build_object(
           'filename',image.filename,'contentType',image.content_type,'metadata',image.image_metadata,'revision',image.revision) END AS image
       FROM church_calendar_appointment_templates template
@@ -194,14 +196,19 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
     if ("status" in contact) return contact;
     const creation = await creationSettingsForWrite(db, request, location, request.body);
     if (creation.problem) return creation.problem;
+    const timing = parseCalendarTemplateTiming(request.body.timing);
+    if (request.body.timing != null && !timing) return { status: 400, body: { error: "Choose valid appointment template timing." } };
+    if (timing?.recurrence && creation.settings?.event) {
+      return { status: 400, body: { error: "Linked service event defaults require one-time appointment timing." } };
+    }
     const photo = await prepareTemplateImage(db, dept, request.params.id, request.body.image, request.body.sourceAppointmentId);
     if ("problem" in photo) return photo.problem;
     const description = calendarDescriptionForWrite(values.description);
     const stored = await db.query<StoredTemplate>(`INSERT INTO church_calendar_appointment_templates
-      (id,department_id,calendar_id,name,title,subtitle,place,url,internal_only,tags,description,description_markdown,responsible_contact_id,creation_settings)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb) RETURNING ${fields},creation_settings`,
+      (id,department_id,calendar_id,name,title,subtitle,place,url,internal_only,tags,description,description_markdown,responsible_contact_id,creation_settings,timing)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15::jsonb) RETURNING ${fields},creation_settings,timing`,
     [randomUUID(), dept, request.params.id, ...values.fields, description.description, description.descriptionMarkdown,
-      contact.person?.id ?? null, JSON.stringify(creation.settings)]);
+      contact.person?.id ?? null, JSON.stringify(creation.settings), timing ? JSON.stringify(timing) : null]);
     const image = photo.image ? await storeTemplateImage(db, dept, stored.rows[0].id, photo.image) : null;
     const details = await visibleTemplate(db, request, location, { ...stored.rows[0], image });
     return { status: 201, body: { ...details, ...(canReadTemplatePerson(request) ? personFields(contact.person) : {}) } };
@@ -213,8 +220,8 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
   }, (request, reply) => write(request, reply, request.params.id, async (db, dept, location) => {
     const values = templateValues(request.body);
     if (!values) return { status: 400, body: { error: "Enter the template name and appointment title, with a valid HTTP(S) link if needed." } };
-    const { rows: [previous] } = await db.query<{ description: string; description_markdown: string | null; responsible_contact_id: string | null; creation_settings: unknown }>(
-      "SELECT description,description_markdown,responsible_contact_id,creation_settings FROM church_calendar_appointment_templates WHERE department_id=$1 AND calendar_id=$2 AND id=$3 FOR UPDATE",
+    const { rows: [previous] } = await db.query<{ description: string; description_markdown: string | null; responsible_contact_id: string | null; creation_settings: unknown; timing: unknown }>(
+      "SELECT description,description_markdown,responsible_contact_id,creation_settings,timing FROM church_calendar_appointment_templates WHERE department_id=$1 AND calendar_id=$2 AND id=$3 FOR UPDATE",
       [dept, request.params.id, request.params.templateId],
     );
     if (!previous) return { status: 404, body: { error: "Appointment template not found." } };
@@ -223,15 +230,22 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
     const preserveContact = request.body.responsibleContactId === undefined;
     const creation = await creationSettingsForWrite(db, request, location, request.body);
     if (creation.problem) return creation.problem;
+    const timing = parseCalendarTemplateTiming(request.body.timing === undefined ? previous.timing : request.body.timing);
+    if (request.body.timing != null && !timing) return { status: 400, body: { error: "Choose valid appointment template timing." } };
+    if (timing?.recurrence && creation.settings?.event) {
+      return { status: 400, body: { error: "Linked service event defaults require one-time appointment timing." } };
+    }
     const photo = await prepareTemplateImage(db, dept, request.params.id, request.body.image);
     if ("problem" in photo) return photo.problem;
     const creationSettings = { ...parseCalendarTemplateCreationSettings(previous.creation_settings), ...creation.settings };
     const description = calendarDescriptionForWrite(values.description, effectiveCalendarDescription(previous));
     const stored = await db.query<StoredTemplate>(`UPDATE church_calendar_appointment_templates SET name=$4,title=$5,subtitle=$6,
-      place=$7,url=$8,internal_only=$9,tags=$10,description=$11,description_markdown=$12,responsible_contact_id=$13,creation_settings=$14::jsonb
-      WHERE department_id=$1 AND calendar_id=$2 AND id=$3 RETURNING ${fields},creation_settings`,
+      place=$7,url=$8,internal_only=$9,tags=$10,description=$11,description_markdown=$12,responsible_contact_id=$13,creation_settings=$14::jsonb,
+      timing=CASE WHEN $15::boolean THEN $16::jsonb ELSE timing END
+      WHERE department_id=$1 AND calendar_id=$2 AND id=$3 RETURNING ${fields},creation_settings,timing`,
     [dept, request.params.id, request.params.templateId, ...values.fields, description.description, description.descriptionMarkdown,
-      preserveContact ? previous.responsible_contact_id : contact.person?.id ?? null, JSON.stringify(creationSettings)]);
+      preserveContact ? previous.responsible_contact_id : contact.person?.id ?? null, JSON.stringify(creationSettings),
+      request.body.timing !== undefined, timing ? JSON.stringify(timing) : null]);
     const people = canReadTemplatePerson(request)
       ? personFields(preserveContact ? await templatePerson(db, dept, previous.responsible_contact_id) : contact.person) : {};
     const image = await storeTemplateImage(db, dept, request.params.templateId, photo.image);

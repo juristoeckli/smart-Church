@@ -33,6 +33,8 @@ import "./church-calendar.css";
 import { calendarPrintDocument } from "./calendar-print";
 import { AppointmentTemplates } from "./AppointmentTemplates";
 import { applyAppointmentTemplate, signupDraftFromTemplate, signupSettingsFromDraft, type AppointmentSignupDraft, type AppointmentTemplate } from "./appointment-template-draft";
+import { appointmentRecurrenceFromDraft, captureAppointmentTemplateTiming, matchesMonthlyTemplateStart, timingFromAppointmentTemplate,
+  type AppointmentRecurrence, type AppointmentTimingDraft } from "./appointment-template-timing";
 import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
 import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
@@ -43,8 +45,8 @@ import { calendarRoleCounts, calendarSlotKeys } from "./calendar-role-slots";
 type Scope = "community" | "group" | "personal";
 type View = "day" | "week" | "month" | "year" | "list";
 type Calendar = { id: string; name: string; scope: Scope; groupId: string | null; groupName?: string; ownerUserId: string | null; color: string; sortOrder?: number; isOwner?: boolean; canManage?: boolean; canCreateAppointment?: boolean; allowMemberAppointments?: boolean; defaultServicePlanTemplateId?: string | null; hasPublicFeed?: boolean; canSubscribe?: boolean; hasSubscription?: boolean };
-type Frequency = "daily" | "weekly" | "monthly" | "monthly_weekday" | "yearly" | "manual";
-type Recurrence = { frequency: Frequency; interval: number; weekdays: number[]; weekday?: number; weekOfMonth?: number; endsOn?: string; count?: number; dates?: string[] };
+type Frequency = AppointmentTimingDraft["frequency"];
+type Recurrence = AppointmentRecurrence;
 type EventRegistration = Pick<PublicRegistrationEvent, "registrationState" | "waitlistMode"> & {
   token: string; capacity: number | null; open: boolean; registered: number; waitlisted: number;
 };
@@ -78,7 +80,7 @@ type ArchivedAppointment = { appointmentId: string; title: string; startsAt: str
 type ExtraDate = { startsAt: string; endsAt: string };
 type ChoiceSet = { registrationFormTemplates?: CalendarSignupTemplate[]; signupGroupsAvailable?: boolean; signupSchedulesAvailable?: boolean; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: Array<{ id: string; title: string; event_date: string }>; resourceBookings: Array<{ id: string; purpose: string; starts_at: string }>; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
 type PersonChoice = { id: string; name: string; qualificationIds?: string[] };
-type Draft = { timeZone: string; calendarId: string; title: string; subtitle: string; description: string; descriptionMarkdown?: string | null; startsAt: string; endsAt: string; allDay: boolean; place: string; url: string; internalOnly: boolean; tags: string; repeat: boolean; frequency: Frequency; interval: number; weekdays: number[]; weekday: number; weekOfMonth: number; endsOn: string; count: string; manualDates: string; linkedEventId: string; resourceBookingIds: string[]; signupGroupId: string; responsibleContactId: string };
+type Draft = AppointmentTimingDraft & { calendarId: string; title: string; subtitle: string; description: string; descriptionMarkdown?: string | null; place: string; url: string; internalOnly: boolean; tags: string; linkedEventId: string; resourceBookingIds: string[]; signupGroupId: string; responsibleContactId: string };
 const initialDraft = (): Draft => ({ timeZone: "", calendarId: "", title: "", subtitle: "", description: "", startsAt: "", endsAt: "", allDay: false, place: "", url: "", internalOnly: false, tags: "", repeat: false, frequency: "weekly", interval: 1, weekdays: [], weekday: 0, weekOfMonth: 1, endsOn: "", count: "", manualDates: "", linkedEventId: "", resourceBookingIds: [], signupGroupId: "", responsibleContactId: "" });
 const namedTimeZones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
 const displayPreferencePrefix = "display-time-zone:";
@@ -563,7 +565,14 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const signupDraftUnavailable = Boolean(!editing && newSignupGroup && (!canCreateSignupGroup || (newSignupGroup.scheduled && !canScheduleNewSignupGroup)));
   const savedSignupScheduleEligible = editing?.recurrence ? !savedSignupReason : !editing?.internalOnly && !editing?.signupGroupId;
   const templateSignup = newSignupGroup ? signupSettingsFromDraft(newSignupGroup) : null;
-  const templateCreationIssue = newSignupGroup && (signupDraftUnavailable || !templateSignup)
+  const templateTiming = editing ? captureAppointmentTemplateTiming({
+    startsAt: editing.occurrenceStartAt, endsAt: editing.occurrenceEndAt, allDay: editing.allDay,
+    timeZone: editing.seriesTimeZone === undefined ? editing.timeZone ?? null : editing.seriesTimeZone,
+    recurrence: editing.recurrence, seriesStartsAt: editing.seriesStartsAt,
+  }, true) : captureAppointmentTemplateTiming({ ...draft, recurrence: appointmentRecurrenceFromDraft(draft) });
+  const templateCreationIssue = !editing && !templateTiming
+    ? "Review the appointment dates, time and recurrence before saving this template."
+    : newSignupGroup && (signupDraftUnavailable || !templateSignup)
     ? "Review the registration group settings before saving this template."
     : canCreateEventWithAppointment && createEventTemplateId && !appointmentPositions
       ? "Review the staffing slot counts before saving this template." : undefined;
@@ -577,7 +586,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   };
 
   function applyTemplateToAppointment(template: AppointmentTemplate) {
-    const next = applyAppointmentTemplate(draft, template, canSelectTemplatePeople);
+    const timing = template.timing ? timingFromAppointmentTemplate(template.timing, draft.startsAt.slice(0, 10) || dateInput(anchor)) : undefined;
+    const next = { ...applyAppointmentTemplate(draft, template, canSelectTemplatePeople), ...timing };
+    if (timing) {
+      setInitialSeriesAdjustments(emptyInitialSeriesAdjustments());
+      if (newSignupGroup && !newSignupGroup.scheduled) setNewSignupGroup({ ...newSignupGroup, throughDate: next.endsOn });
+    }
     if (!contributorDraft) {
       const url = `/api/modules/church-calendar/calendars/${encodeURIComponent(draft.calendarId)}/appointment-templates/${encodeURIComponent(template.id)}/image`;
       void draftImage.applyTemplateImage(template.image, url, headers);
@@ -596,8 +610,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       const throughDate = next.endsOn >= next.startsAt.slice(0, 10) ? next.endsOn : "";
       setNewSignupGroup(signupDraftFromTemplate(throughDate, signup));
     }
-    if (canCreateEventWithAppointment && event === null) selectAppointmentEventTemplate("");
-    if (canCreateEventWithAppointment && event && !next.internalOnly) {
+    const canApplyEvent = eventControlAvailable && !next.repeat && !next.internalOnly && !next.linkedEventId;
+    if (canApplyEvent && event === null) selectAppointmentEventTemplate("");
+    if (canApplyEvent && event) {
       const eventTemplate = draftTemplates.find(({ id }) => id === event.templateId);
       if (eventTemplate) {
         const counts = event.roleSlotCounts ?? [];
@@ -607,6 +622,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     }
     if (canBookWithDraft && resources !== undefined) setNewResourceBookings(resources);
     setDraft(next);
+    if (template.timing && !timing) return "Template details applied. Choose a date within the Calendar range to apply its timing.";
+    if (timing && !matchesMonthlyTemplateStart(timing)) return "Template applied. Choose a start date that matches the template’s monthly weekday before creating the appointment.";
   }
 
   function openNew(date?: Date) {
@@ -707,8 +724,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const form = appointmentForm.current;
     setAppointmentSaveIssue(undefined);
     setBusy(true); setError(""); setNotice("");
-    const manualDates = draft.manualDates.split(",").map((date) => date.trim()).filter(Boolean);
-    const recurrence: Recurrence | null = draft.repeat ? { frequency: draft.frequency, interval: draft.interval, weekdays: draft.frequency === "weekly" ? draft.weekdays : [], ...(draft.frequency === "monthly_weekday" ? { weekday: draft.weekday, weekOfMonth: draft.weekOfMonth } : {}), ...(draft.endsOn ? { endsOn: draft.endsOn } : {}), ...(draft.count ? { count: Number(draft.count) } : {}), ...(draft.frequency === "manual" ? { dates: manualDates } : {}) } : null;
+    const recurrence = appointmentRecurrenceFromDraft(draft);
     const seriesAdjustments = !editing && recurrence ? initialSeriesAdjustmentsPayload(initialSeriesAdjustments, draft.allDay) : undefined;
     const descriptionChanged = !editing || editing.description !== draft.description
       || (editing.descriptionMarkdown ?? null) !== (draft.descriptionMarkdown ?? null);
@@ -1357,7 +1373,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   <AppointmentTemplates key={`${accountId ?? ""}:${departmentId}:${templateCalendar.id}:${editing?.appointmentId ?? "new"}:${editing?.occurrenceStartAt ?? ""}`}
     departmentId={departmentId} calendarId={templateCalendar.id} csrfToken={csrfToken} draft={editing ?? draft}
     canSelectPeople={canSelectTemplatePeople} creationSettings={editing ? undefined : templateCreationSettings}
-    creationSettingsIssue={editing ? undefined : templateCreationIssue}
+    creationSettingsIssue={editing ? undefined : templateCreationIssue} timing={templateTiming}
     draftImage={editing ? undefined : draftImage.image} imageBlocked={!editing && imageBlocked}
     sourceAppointmentId={editing?.imageUrl ? editing.appointmentId : undefined} apply={editing ? undefined : applyTemplateToAppointment} />}
 <label className="wide">Title<input required maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>Calendar<select required value={draft.calendarId} onChange={(event) => { selectAppointmentEventTemplate(); setNewResourceBookings([]); setNewSignupGroup(undefined); draftImage.cancel(); setDraft({ ...draft, calendarId: event.target.value }); }}>{(editing ? writableCalendars.filter((calendar) => calendar.canManage) : writableCalendars).map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}</select></label><label>Subtitle<input maxLength={240} value={draft.subtitle} onChange={(event) => setDraft({ ...draft, subtitle: event.target.value })} /></label>{!contributorDraft && choices.canSelectPeople && <div className="church-calendar-person-picker"><label>On behalf of · search People<input type="search" minLength={2} maxLength={80} value={personSearch} onChange={(event) => { setPersonSearch(event.target.value); setDraft({ ...draft, responsibleContactId: "" }); }} placeholder="Enter a name" /></label><label>Person<select value={draft.responsibleContactId} onChange={(event) => setDraft({ ...draft, responsibleContactId: event.target.value })}><option value="">No person selected</option>{personChoices.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label><small>Only People records in this location are available. Contact details are not shared with other calendar viewers.</small></div>}{zoneField}<label>Starts<input type="datetime-local" required value={draft.startsAt} onChange={(event) => setDraft({ ...draft, startsAt: event.target.value })} /></label><label>Ends<input type="datetime-local" required value={draft.endsAt} onChange={(event) => setDraft({ ...draft, endsAt: event.target.value })} /></label><label>Place<input maxLength={200} value={draft.place} onChange={(event) => setDraft({ ...draft, place: event.target.value })} /></label><label>Web link<input type="url" maxLength={1000} value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="https://" /></label>{!contributorDraft && (!editing || editing.canManage) && <><label>Appointment image<input type="file" accept={appointmentImageTypes} disabled={busy}
