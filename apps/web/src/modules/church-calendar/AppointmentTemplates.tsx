@@ -6,13 +6,14 @@ import type { AppointmentTemplate, AppointmentTemplateFields } from "./appointme
 type DraftFields = AppointmentTemplateFields & { tags: string | string[] };
 
 export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draft, canSelectPeople, creationSettings, creationSettingsIssue, timing,
-  draftImage, sourceAppointmentId, imageBlocked, apply }: {
+  draftImage, sourceAppointmentId, timingSourceAppointmentId, imageBlocked, apply }: {
   departmentId: string; calendarId: string; csrfToken: string; draft: DraftFields; canSelectPeople: boolean;
   creationSettings?: CalendarTemplateCreationSettings;
   creationSettingsIssue?: string;
   timing?: CalendarTemplateTiming;
   draftImage?: AppointmentDraftImage | null;
   sourceAppointmentId?: string;
+  timingSourceAppointmentId?: string;
   imageBlocked?: boolean;
   apply?: (template: AppointmentTemplate) => string | void;
 }) {
@@ -74,6 +75,7 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
           ...(descriptionMarkdown != null || action === "update" ? { descriptionMarkdown: descriptionMarkdown ?? null } : {}),
           ...(canSelectPeople && responsibleContactId !== undefined ? { responsibleContactId: responsibleContactId || null } : {}),
           ...(timing ? { timing } : {}),
+          ...(saveOnly && timing?.recurrence && timingSourceAppointmentId ? { timingSourceAppointmentId } : {}),
           ...(saveOnly && sourceAppointmentId ? { sourceAppointmentId }
             : !saveOnly && image !== undefined ? { image } : {}),
           ...(!saveOnly && creationSettings && Object.values(creationSettings).some((value) => value !== undefined) ? { creationSettings } : {}),

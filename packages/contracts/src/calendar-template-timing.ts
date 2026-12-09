@@ -1,5 +1,10 @@
 type CalendarTemplateFrequency = "daily" | "weekly" | "monthly" | "monthly_weekday" | "yearly" | "manual";
 
+export type CalendarTemplateSeriesAdjustments = {
+  excludedDayOffsets: number[];
+  extraDates: Array<{ startMinuteOffset: number; endMinuteOffset: number }>;
+};
+
 export type CalendarTemplateTiming = {
   allDay: boolean;
   startMinute: number;
@@ -14,6 +19,7 @@ export type CalendarTemplateTiming = {
     endAfterDays?: number;
     count?: number;
     dateOffsets?: number[];
+    adjustments?: CalendarTemplateSeriesAdjustments;
   } | null;
 };
 
@@ -34,10 +40,33 @@ function orderedIntegers(value: unknown, low: number, high: number, limit: numbe
   return [...new Set(value as number[])].sort((left, right) => left - right);
 }
 
-function recurrenceForTemplate(value: unknown): CalendarTemplateTiming["recurrence"] | undefined {
+function relativeAdjustments(value: unknown, startMinute: number, allDay: boolean): CalendarTemplateSeriesAdjustments | null {
+  if (!record(value) || Object.keys(value).length !== 2
+    || !Object.hasOwn(value, "excludedDayOffsets") || !Object.hasOwn(value, "extraDates")) return null;
+  const excludedDayOffsets = orderedIntegers(value.excludedDayOffsets, 0, daysInCalendarRange, 100);
+  if (!excludedDayOffsets || !Array.isArray(value.excludedDayOffsets)
+    || excludedDayOffsets.length !== value.excludedDayOffsets.length
+    || !Array.isArray(value.extraDates) || value.extraDates.length > 100) return null;
+  const starts = new Set(excludedDayOffsets.map(day => day * minutesPerDay + startMinute));
+  const extraDates: CalendarTemplateSeriesAdjustments["extraDates"] = [];
+  const maxOffset = daysInCalendarRange * minutesPerDay;
+  for (const extra of value.extraDates) {
+    if (!record(extra) || Object.keys(extra).length !== 2) return null;
+    const { startMinuteOffset, endMinuteOffset } = extra;
+    if (!integer(startMinuteOffset, -maxOffset, maxOffset) || !integer(endMinuteOffset, -maxOffset, maxOffset)
+      || endMinuteOffset < startMinuteOffset || starts.has(startMinuteOffset)
+      || (allDay && (startMinuteOffset % minutesPerDay !== 0 || endMinuteOffset % minutesPerDay !== 0
+        || endMinuteOffset === startMinuteOffset))) return null;
+    starts.add(startMinuteOffset);
+    extraDates.push({ startMinuteOffset, endMinuteOffset });
+  }
+  return { excludedDayOffsets, extraDates: extraDates.sort((left, right) => left.startMinuteOffset - right.startMinuteOffset) };
+}
+
+function recurrenceForTemplate(value: unknown, startMinute: number, allDay: boolean): CalendarTemplateTiming["recurrence"] | undefined {
   if (value === null) return null;
   if (!record(value) || Object.keys(value).some(key =>
-    !["frequency", "interval", "weekdays", "weekday", "weekOfMonth", "endAfterDays", "count", "dateOffsets"].includes(key))) return undefined;
+    !["frequency", "interval", "weekdays", "weekday", "weekOfMonth", "endAfterDays", "count", "dateOffsets", "adjustments"].includes(key))) return undefined;
   const { frequency, interval, weekdays, weekday, weekOfMonth, endAfterDays, count, dateOffsets } = value;
   if (!calendarFrequencies.some(candidate => candidate === frequency) || !integer(interval, 1, 365)
     || (endAfterDays !== undefined && !integer(endAfterDays, 0, daysInCalendarRange))
@@ -64,6 +93,11 @@ function recurrenceForTemplate(value: unknown): CalendarTemplateTiming["recurren
     if (!offsets?.length) return undefined;
     result.dateOffsets = offsets;
   } else if (dateOffsets !== undefined) return undefined;
+  if (value.adjustments !== undefined) {
+    const adjustments = relativeAdjustments(value.adjustments, startMinute, allDay);
+    if (!adjustments) return undefined;
+    result.adjustments = adjustments;
+  }
   return result;
 }
 
@@ -84,6 +118,6 @@ export function parseCalendarTemplateTiming(value: unknown): CalendarTemplateTim
       return null;
     }
   }
-  const recurrence = recurrenceForTemplate(value.recurrence);
+  const recurrence = recurrenceForTemplate(value.recurrence, startMinute, allDay);
   return recurrence === undefined ? null : { allDay, startMinute, durationMinutes, timeZone, recurrence };
 }

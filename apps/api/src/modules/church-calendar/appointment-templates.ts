@@ -10,6 +10,7 @@ import { filterTemplateCreationSettings, validateTemplateCreationSettings } from
 import { calendarImageContentDisposition, calendarImageUploadBodyLimit, calendarImageUploadSchema,
   type CalendarImageUpload } from "./appointment-image-upload.js";
 import { prepareTemplateImage, storeTemplateImage, templateImageDetails, type TemplateImageFields } from "./appointment-template-images.js";
+import { captureTemplateSeriesAdjustments } from "./appointment-template-series.js";
 
 type CalendarScope = "community" | "group" | "personal";
 type TemplateInput = {
@@ -31,8 +32,8 @@ const bodySchema = { type: "object", additionalProperties: false, required: ["na
   timing: { type: ["object", "null"], maxProperties: 5 },
   image: { anyOf: [calendarImageUploadSchema, { type: "null" }] },
 } };
-const createBodySchema = { ...bodySchema, properties: { ...bodySchema.properties, sourceAppointmentId: uuid } };
-const updateBodySchema = { ...bodySchema, properties: { ...bodySchema.properties, sourceAppointmentId: false } };
+const createBodySchema = { ...bodySchema, properties: { ...bodySchema.properties, sourceAppointmentId: uuid, timingSourceAppointmentId: uuid } };
+const updateBodySchema = { ...bodySchema, properties: { ...bodySchema.properties, sourceAppointmentId: false, timingSourceAppointmentId: false } };
 const fields = `id,name,title,subtitle,description,description_markdown AS "descriptionMarkdown",place,url,internal_only AS "internalOnly",tags`;
 type TemplatePerson = { id: string; name: string };
 type TemplateLocation = { departmentId: string; calendarId: string; calendarScope: CalendarScope };
@@ -186,7 +187,7 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
     } finally { client.release(); }
   }
 
-  app.post<{ Params: { id: string }; Body: TemplateInput & { sourceAppointmentId?: string } }>("/api/modules/church-calendar/calendars/:id/appointment-templates", {
+  app.post<{ Params: { id: string }; Body: TemplateInput & { sourceAppointmentId?: string; timingSourceAppointmentId?: string } }>("/api/modules/church-calendar/calendars/:id/appointment-templates", {
     bodyLimit: calendarImageUploadBodyLimit,
     schema: { params: calendarParams, body: createBodySchema },
   }, (request, reply) => write(request, reply, request.params.id, async (db, dept, location) => {
@@ -196,10 +197,18 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
     if ("status" in contact) return contact;
     const creation = await creationSettingsForWrite(db, request, location, request.body);
     if (creation.problem) return creation.problem;
-    const timing = parseCalendarTemplateTiming(request.body.timing);
+    let timing = parseCalendarTemplateTiming(request.body.timing);
     if (request.body.timing != null && !timing) return { status: 400, body: { error: "Choose valid appointment template timing." } };
     if (timing?.recurrence && creation.settings?.event) {
       return { status: 400, body: { error: "Linked service event defaults require one-time appointment timing." } };
+    }
+    if (request.body.timingSourceAppointmentId !== undefined) {
+      if (!timing?.recurrence || timing.recurrence.adjustments) {
+        return { status: 400, body: { error: "Copying saved series dates requires recurring template timing without supplied adjustments." } };
+      }
+      const captured = await captureTemplateSeriesAdjustments(db, location, request.body.timingSourceAppointmentId, { ...timing, recurrence: timing.recurrence });
+      if ("status" in captured) return captured;
+      timing = captured.timing;
     }
     const photo = await prepareTemplateImage(db, dept, request.params.id, request.body.image, request.body.sourceAppointmentId);
     if ("problem" in photo) return photo.problem;

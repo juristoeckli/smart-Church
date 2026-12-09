@@ -1,4 +1,5 @@
 import { parseCalendarTemplateTiming, type CalendarTemplateTiming } from "@smart-church/contracts";
+import { emptyInitialSeriesAdjustments, type InitialSeriesAdjustments, type initialSeriesAdjustmentsPayload } from "./CalendarInitialSeriesAdjustments";
 
 type Frequency = NonNullable<CalendarTemplateTiming["recurrence"]>["frequency"];
 
@@ -32,6 +33,13 @@ function wallTimestamp(value: string) {
   return dayTimestamp(match[1]) + (Number(match[2]) * 60 + Number(match[3])) * minuteMs + Number(match[4] ?? 0) * 1000;
 }
 
+function formatWallMinute(timestamp: number) {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return "";
+  const value = date.toISOString().slice(0, 16);
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) && !value.startsWith("0000-") ? value : "";
+}
+
 export function appointmentRecurrenceFromDraft(draft: AppointmentTimingDraft): AppointmentRecurrence | null {
   if (!draft.repeat) return null;
   return {
@@ -42,9 +50,10 @@ export function appointmentRecurrenceFromDraft(draft: AppointmentTimingDraft): A
   };
 }
 
-export function captureAppointmentTemplateTiming({ startsAt, endsAt, allDay, timeZone, recurrence, seriesStartsAt = startsAt }: {
+export function captureAppointmentTemplateTiming({ startsAt, endsAt, allDay, timeZone, recurrence, seriesStartsAt = startsAt, adjustments }: {
   startsAt: string; endsAt: string; allDay: boolean; timeZone: string | null;
   recurrence: AppointmentRecurrence | null; seriesStartsAt?: string;
+  adjustments?: ReturnType<typeof initialSeriesAdjustmentsPayload>;
 }, allowInvalidRecurrence = false): CalendarTemplateTiming | undefined {
   const start = wallTimestamp(startsAt);
   const end = wallTimestamp(endsAt);
@@ -67,6 +76,13 @@ export function captureAppointmentTemplateTiming({ startsAt, endsAt, allDay, tim
     ...(recurrence.endsOn !== undefined ? { endAfterDays: offset(recurrence.endsOn) } : {}),
     ...(recurrence.count !== undefined ? { count: recurrence.count } : {}),
     ...(recurrence.frequency === "manual" ? { dateOffsets: (recurrence.dates ?? []).map(offset) } : {}),
+    ...(adjustments ? { adjustments: {
+      excludedDayOffsets: (adjustments.excludedDates ?? []).map(offset),
+      extraDates: (adjustments.extraDates ?? []).map(({ startsAt, endsAt }) => ({
+        startMinuteOffset: (wallTimestamp(startsAt) - seriesDay) / minuteMs,
+        endMinuteOffset: (wallTimestamp(endsAt) - seriesDay) / minuteMs,
+      })),
+    } } : {}),
   };
   return parseCalendarTemplateTiming({ ...timing, recurrence: rule })
     ?? (allowInvalidRecurrence ? parseCalendarTemplateTiming(timing) ?? undefined : undefined);
@@ -76,15 +92,9 @@ export function timingFromAppointmentTemplate(timing: CalendarTemplateTiming, se
   const day = dayTimestamp(selectedDay);
   if (!Number.isFinite(day)) return undefined;
   const start = day + timing.startMinute * minuteMs;
-  const iso = (time: number) => {
-    const date = new Date(time);
-    if (!Number.isFinite(date.getTime())) return "";
-    const value = date.toISOString().slice(0, 16);
-    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? value : "";
-  };
-  const startsAt = iso(start);
-  const endsAt = iso(start + timing.durationMinutes * minuteMs);
-  const dateAtOffset = (offset: number) => iso(day + offset * dayMs).slice(0, 10);
+  const startsAt = formatWallMinute(start);
+  const endsAt = formatWallMinute(start + timing.durationMinutes * minuteMs);
+  const dateAtOffset = (offset: number) => formatWallMinute(day + offset * dayMs).slice(0, 10);
   const rule = timing.recurrence;
   const endsOn = rule?.endAfterDays !== undefined ? dateAtOffset(rule.endAfterDays) : "";
   const manualDates = rule?.dateOffsets?.map(dateAtOffset) ?? [];
@@ -97,6 +107,24 @@ export function timingFromAppointmentTemplate(timing: CalendarTemplateTiming, se
     weekOfMonth: rule?.weekOfMonth ?? (isLastWeekdayOfMonth(day, selected) ? -1 : Math.floor((selected.getUTCDate() - 1) / 7) + 1),
     endsOn, count: rule?.count === undefined ? "" : String(rule.count), manualDates: manualDates.join(", "),
   };
+}
+
+export function seriesAdjustmentsFromAppointmentTemplate(timing: CalendarTemplateTiming, selectedDay: string): InitialSeriesAdjustments | undefined {
+  const adjustments = timing.recurrence?.adjustments;
+  if (!adjustments) return emptyInitialSeriesAdjustments();
+  const day = dayTimestamp(selectedDay);
+  const excludedDates = adjustments.excludedDayOffsets.map(offset => formatWallMinute(day + offset * dayMs).slice(0, 10));
+  if (excludedDates.some(date => !date)) return undefined;
+  const extraDates: InitialSeriesAdjustments["extraDates"] = [];
+  for (const { startMinuteOffset, endMinuteOffset } of adjustments.extraDates) {
+    const startsAt = formatWallMinute(day + startMinuteOffset * minuteMs);
+    const exclusiveEnd = day + endMinuteOffset * minuteMs;
+    const payloadEnd = formatWallMinute(exclusiveEnd);
+    const endsAt = timing.allDay ? formatWallMinute(exclusiveEnd - dayMs) : payloadEnd;
+    if (!startsAt || !payloadEnd || !endsAt) return undefined;
+    extraDates.push({ startsAt: startsAt + ":00", endsAt: endsAt + ":00" });
+  }
+  return { excludedDates, extraDates };
 }
 
 export function matchesMonthlyTemplateStart(draft: AppointmentTimingDraft) {
