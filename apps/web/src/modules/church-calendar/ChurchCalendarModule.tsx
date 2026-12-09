@@ -31,9 +31,9 @@ import { GroupMeetingAttendance, type GroupMeetingTarget } from "../check-in/Gro
 import "./church-calendar.css";
 import { calendarPrintDocument } from "./calendar-print";
 import { AppointmentTemplates } from "./AppointmentTemplates";
-import { applyAppointmentTemplate } from "./appointment-template-draft";
+import { applyAppointmentTemplate, signupDraftFromTemplate, signupSettingsFromDraft, type AppointmentSignupDraft, type AppointmentTemplate } from "./appointment-template-draft";
 import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
-import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
+import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { translateFor } from "../../i18n";
 import { publicText } from "../../public-translations";
@@ -232,7 +232,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [eventTemplateOverride, setEventTemplateOverride] = useState<string>();
   const [appointmentRoleSlotCounts, setAppointmentRoleSlotCounts] = useState<StaffingRoleSlotCount[]>([]);
-  const [newSignupGroup, setNewSignupGroup] = useState<{ templateGroupId: string; throughDate: string; scheduled: boolean; leadDays: string; autoPublish: boolean; deactivateAfterDays: string }>();
+  const [newSignupGroup, setNewSignupGroup] = useState<AppointmentSignupDraft>();
   const [newResourceBookings, setNewResourceBookings] = useState<CalendarDraftResource[]>([]);
   const layoutScope = JSON.stringify([accountId, departmentId]);
   const layoutKey = accountId ? "smart-church-calendar-compact:" + layoutScope : undefined;
@@ -525,9 +525,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const canSelectTemplatePeople = calendarsReady && choices.canSelectPeople === true && !contributorDraft;
   const canBookWithDraft = !editing && draftCalendar?.canManage && draftCalendar.scope !== "personal"
     && !!department.enabledModules?.includes("resource-scheduler");
-  const canCreateEventWithAppointment = !editing && canManageEvents
-    && draftCalendar?.scope === "community" && draftCalendar.canManage && !draft.repeat && !draft.internalOnly && !draft.linkedEventId
-    && draftTemplates.length > 0;
+  const eventControlAvailable = !editing && canManageEvents && draftCalendar?.scope === "community" && draftCalendar.canManage && draftTemplates.length > 0;
+  const canCreateEventWithAppointment = eventControlAvailable && !draft.repeat && !draft.internalOnly && !draft.linkedEventId;
   const calendarTemplateId = draftCalendar?.defaultServicePlanTemplateId;
   const requestedEventTemplateId = eventTemplateOverride ?? calendarTemplateId;
   const createEventTemplateId = canCreateEventWithAppointment &&
@@ -558,6 +557,48 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const canScheduleNewSignupGroup = draftCalendar?.scope === "community" && signupSchedulesAvailable;
   const signupDraftUnavailable = Boolean(!editing && newSignupGroup && (!canCreateSignupGroup || (newSignupGroup.scheduled && !canScheduleNewSignupGroup)));
   const savedSignupScheduleEligible = editing?.recurrence ? !savedSignupReason : !editing?.internalOnly && !editing?.signupGroupId;
+  const templateSignup = newSignupGroup ? signupSettingsFromDraft(newSignupGroup) : null;
+  const templateCreationIssue = newSignupGroup && (signupDraftUnavailable || !templateSignup)
+    ? "Review the registration group settings before saving this template."
+    : canCreateEventWithAppointment && createEventTemplateId && !appointmentPositions
+      ? "Review the staffing slot counts before saving this template." : undefined;
+  const templateCreationSettings: CalendarTemplateCreationSettings = {
+    ...(canCreateSignupGroup ? { signup: templateSignup } : {}),
+    ...(canCreateEventWithAppointment
+      ? { event: createEventTemplateId ? (appointmentPositions ? {
+        templateId: createEventTemplateId, ...(appointmentRoleSlotCounts.length ? { roleSlotCounts: appointmentRoleSlotCounts } : {}),
+      } : undefined) : null } : {}),
+    ...(canBookWithDraft ? { resources: newResourceBookings } : {}),
+  };
+
+  function applyTemplateToAppointment(template: AppointmentTemplate) {
+    const next = applyAppointmentTemplate(draft, template, canSelectTemplatePeople);
+    if (canSelectTemplatePeople && template.responsibleContactId !== undefined) {
+      const person = template.responsibleContactId
+        ? { id: template.responsibleContactId, name: template.responsiblePersonName ?? "" } : undefined;
+      setPersonSearch(person?.name ?? "");
+      setPersonChoices(person ? [person] : []);
+    }
+    const { signup, event, resources } = template.creationSettings ?? {};
+    if (canCreateSignupGroup && signup === null) setNewSignupGroup(undefined);
+    if (canCreateSignupGroup && signup && !next.internalOnly
+      && (signup.leadDays === undefined || canScheduleNewSignupGroup)
+      && (!signup.templateGroupId || choices.registrationFormTemplates?.some(({ id }) => id === signup.templateGroupId))) {
+      const throughDate = next.endsOn >= next.startsAt.slice(0, 10) ? next.endsOn : "";
+      setNewSignupGroup(signupDraftFromTemplate(throughDate, signup));
+    }
+    if (canCreateEventWithAppointment && event === null) selectAppointmentEventTemplate("");
+    if (canCreateEventWithAppointment && event && !next.internalOnly) {
+      const eventTemplate = draftTemplates.find(({ id }) => id === event.templateId);
+      if (eventTemplate) {
+        const counts = event.roleSlotCounts ?? [];
+        setEventTemplateOverride(eventTemplate.id);
+        setAppointmentRoleSlotCounts(applyServiceRoleSlotCounts(eventTemplate.positions, staffingRoles, counts) ? counts : []);
+      }
+    }
+    if (canBookWithDraft && resources !== undefined) setNewResourceBookings(resources);
+    setDraft(next);
+  }
 
   function openNew(date?: Date) {
     if (!writableCalendars.length) {
@@ -1300,15 +1341,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
 {templateCalendar && canManageTemplates && (!editing || editing.canManage) &&
   <AppointmentTemplates key={`${accountId ?? ""}:${departmentId}:${templateCalendar.id}:${editing?.appointmentId ?? "new"}:${editing?.occurrenceStartAt ?? ""}`}
     departmentId={departmentId} calendarId={templateCalendar.id} csrfToken={csrfToken} draft={editing ?? draft}
-    canSelectPeople={canSelectTemplatePeople} apply={editing ? undefined : (template) => {
-      if (canSelectTemplatePeople && template.responsibleContactId !== undefined) {
-        const person = template.responsibleContactId
-          ? { id: template.responsibleContactId, name: template.responsiblePersonName ?? "" } : undefined;
-        setPersonSearch(person?.name ?? "");
-        setPersonChoices(person ? [person] : []);
-      }
-      setDraft((current) => applyAppointmentTemplate(current, template, canSelectTemplatePeople));
-    }} />}
+    canSelectPeople={canSelectTemplatePeople} creationSettings={editing ? undefined : templateCreationSettings}
+    creationSettingsIssue={editing ? undefined : templateCreationIssue} apply={editing ? undefined : applyTemplateToAppointment} />}
 <label className="wide">Title<input required maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>Calendar<select required value={draft.calendarId} onChange={(event) => { selectAppointmentEventTemplate(); setNewResourceBookings([]); setNewSignupGroup(undefined); setDraft({ ...draft, calendarId: event.target.value }); }}>{(editing ? writableCalendars.filter((calendar) => calendar.canManage) : writableCalendars).map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}</select></label><label>Subtitle<input maxLength={240} value={draft.subtitle} onChange={(event) => setDraft({ ...draft, subtitle: event.target.value })} /></label>{!contributorDraft && choices.canSelectPeople && <div className="church-calendar-person-picker"><label>On behalf of · search People<input type="search" minLength={2} maxLength={80} value={personSearch} onChange={(event) => { setPersonSearch(event.target.value); setDraft({ ...draft, responsibleContactId: "" }); }} placeholder="Enter a name" /></label><label>Person<select value={draft.responsibleContactId} onChange={(event) => setDraft({ ...draft, responsibleContactId: event.target.value })}><option value="">No person selected</option>{personChoices.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label><small>Only People records in this location are available. Contact details are not shared with other calendar viewers.</small></div>}{zoneField}<label>Starts<input type="datetime-local" required value={draft.startsAt} onChange={(event) => setDraft({ ...draft, startsAt: event.target.value })} /></label><label>Ends<input type="datetime-local" required value={draft.endsAt} onChange={(event) => setDraft({ ...draft, endsAt: event.target.value })} /></label><label>Place<input maxLength={200} value={draft.place} onChange={(event) => setDraft({ ...draft, place: event.target.value })} /></label><label>Web link<input type="url" maxLength={1000} value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="https://" /></label>{!contributorDraft && (!editing || editing.canManage) && <><label>Appointment image<input type="file" accept="image/jpeg,image/png,image/gif,image/webp" onChange={(event) => { const file = event.target.files?.[0] ?? null; setImageMetadata(emptyAppointmentImageMetadata); if (file && file.size > 1048576) { setError("Choose an image smaller than 1 MiB."); setImageFile(null); } else { setError(""); setImageFile(file); } }} /><small>JPEG, PNG, GIF or WebP, up to 1 MiB.</small></label></>}{imageFile && <NewAppointmentImage key={imageFile.name} file={imageFile} metadata={imageMetadata} onChange={setImageMetadata} disabled={busy} />}
       {!imageFile && editing?.imageUrl && <SavedAppointmentImage
         key={JSON.stringify([departmentId, accountId, editing.appointmentId, editing.occurrenceStartAt])}
@@ -1360,7 +1394,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           <option value={editing.signupGroupId}>{editing.signupGroupName ?? "Linked registration group"}</option>}
         {choices.signupGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select><small>Existing public group signup page.</small></label>{canCreateSignupGroup && !signupDraftUnavailable && <div className="church-calendar-extra-date wide">
         <label className="church-calendar-check"><input type="checkbox" checked={!!newSignupGroup}
-          onChange={(event) => setNewSignupGroup(event.target.checked ? { templateGroupId: "", throughDate: draft.endsOn, scheduled: false, leadDays: "14", autoPublish: false, deactivateAfterDays: "" } : undefined)} /> {draft.repeat ? "Create registration groups for this series" : "Create a registration group"}</label>
+          onChange={(event) => setNewSignupGroup(event.target.checked ? signupDraftFromTemplate(draft.endsOn) : undefined)} /> {draft.repeat ? "Create registration groups for this series" : "Create a registration group"}</label>
         {newSignupGroup && <>
           {canScheduleNewSignupGroup && <label>When to create registration drafts
             <select value={newSignupGroup.scheduled ? "scheduled" : "now"}

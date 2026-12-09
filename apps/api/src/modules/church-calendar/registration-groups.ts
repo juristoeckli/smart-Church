@@ -49,16 +49,20 @@ export async function loadRegistrationTemplates(db: Pick<PoolClient, "query">, d
   return rows;
 }
 
-export async function lockRegistrationTemplate(client: PoolClient, departmentId: string, templateGroupId: string) {
-  if (!(await registrationTemplateStorage(client))?.ready) {
+export async function registrationTemplateProblem(db: Pick<PoolClient, "query">, departmentId: string, templateGroupId: string, lock = false) {
+  if (!(await registrationTemplateStorage(db))?.ready) {
     return { status: 409, error: "Registration group templates are unavailable at this site." } as const;
   }
-  const template = await client.query(
+  const template = await db.query(
     `SELECT id FROM church_groups WHERE id=$1 AND department_id=$2
-      AND status IN ('active','draft') AND source_system IS NULL FOR SHARE`,
+      AND status IN ('active','draft') AND source_system IS NULL${lock ? " FOR SHARE" : ""}`,
     [templateGroupId, departmentId],
   );
   return template.rowCount ? null : { status: 404, error: "Registration group template not found in this location." } as const;
+}
+
+export function lockRegistrationTemplate(client: PoolClient, departmentId: string, templateGroupId: string) {
+  return registrationTemplateProblem(client, departmentId, templateGroupId, true);
 }
 
 export async function copyRegistrationTemplate(client: PoolClient, departmentId: string, templateGroupId: string, groupIds: string[]) {

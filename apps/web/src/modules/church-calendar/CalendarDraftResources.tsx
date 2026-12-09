@@ -18,9 +18,10 @@ export function CalendarDraftResources({ draftDate, recurring, headers, selectio
   const [data, setData] = useState<{ resources: Resource[]; canManage: boolean }>();
   const [error, setError] = useState("");
   const day = draftDate.slice(0, 10);
+  const expanded = open || selections.length > 0;
 
   useEffect(() => {
-    if (!open || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+    if (!expanded || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
     const controller = new AbortController();
     setError("");
     const query = new URLSearchParams({ from: day, to: day });
@@ -33,7 +34,7 @@ export function CalendarDraftResources({ draftDate, recurring, headers, selectio
         if (!controller.signal.aborted) { setData(undefined); setError("The resource list could not be loaded."); }
       });
     return () => controller.abort();
-  }, [day, headers, open]);
+  }, [day, expanded, headers]);
 
   const resources = data?.resources.filter((resource) => resource.active && !resource.intakeOnly && (!resource.managerBookingOnly || data.canManage)) ?? [];
   const available = resources.filter((resource) => !selections.some((selection) => selection.resourceId === resource.id));
@@ -51,7 +52,7 @@ export function CalendarDraftResources({ draftDate, recurring, headers, selectio
     onChange(selections.map((selection) => selection.resourceId === id ? { ...selection, [field]: value } : selection));
   }
 
-  if (!open) return <div className="wide"><button type="button" className="button button-secondary"
+  if (!expanded) return <div className="wide"><button type="button" className="button button-secondary"
     disabled={disabled || !day} onClick={() => setOpen(true)}>Book resources with this appointment</button></div>;
   return <section className="church-calendar-extra-date wide" aria-label="Book resources with this appointment">
     <strong>New resource bookings</strong>
@@ -69,7 +70,7 @@ export function CalendarDraftResources({ draftDate, recurring, headers, selectio
     {selections.map((choice) => {
       const resource = resources.find(({ id }) => id === choice.resourceId);
       return <fieldset key={choice.resourceId} disabled={disabled} className="church-calendar-form-grid">
-        <legend>{resource?.name ?? "Unavailable resource"}</legend>
+        <legend>{resource?.name ?? (data || error ? "Unavailable resource" : "Loading resource…")}</legend>
         <label>Quantity<input type="number" min={1} max={resource?.totalUnits ?? 10000} required value={choice.quantity || ""}
           onChange={(event) => update(choice.resourceId, "quantity", Number(event.target.value))} /></label>
         <label>Setup minutes<input type="number" min={0} max={10080} required value={choice.leadInMinutes}
