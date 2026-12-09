@@ -16,18 +16,21 @@ export async function addResourcesToNewCalendarAppointment(client: PoolClient, o
 }) {
   const { departmentId, calendarId, appointmentId, userId, canManageResources } = options;
   if (!isServerModuleEnabled("resource-scheduler")) return { status: 409, error: "Resource Scheduler is unavailable at this location." } as const;
-  const site = (await client.query<{ time_zone: string; available: boolean }>(
-    `SELECT site.time_zone,
+  const site = (await client.query<{ time_zone: string; available: boolean; scope: "community" | "group" | "personal" }>(
+    `SELECT site.time_zone,calendar.scope,
             ('resource-scheduler'=ANY(site.enabled_modules)
              AND to_regclass('public.resource_booking_series') IS NOT NULL
              AND to_regclass('public.resource_scheduler_settings') IS NOT NULL) AS available
        FROM departments site JOIN church_calendar_calendars calendar ON calendar.id=$2 AND calendar.department_id=site.id
-      WHERE site.id=$1 AND calendar.scope<>'personal' AND calendar.archived_at IS NULL FOR SHARE OF calendar`,
-    [departmentId, calendarId],
+      WHERE site.id=$1 AND calendar.archived_at IS NULL AND (calendar.scope<>'personal' OR calendar.owner_user_id=$3)
+      FOR SHARE OF calendar`,
+    [departmentId, calendarId, userId],
   )).rows[0];
   if (!site?.available || !await hasResourceSchedulerCapacityGuard(client)) {
     return { status: 409, error: "Resource Scheduler is unavailable at this location." } as const;
   }
+  // The shared resource schedule can be read independently from the Calendar appointment.
+  const purpose = options.privateTitle || site.scope === "personal" ? "Calendar booking" : options.title;
   const timeZone = canonicalTimeZone(site.time_zone);
   if (!timeZone) return { status: 409, error: "Configure a valid location time zone before booking." } as const;
   const authoredZone = options.authoredTimeZone ?? timeZone;
@@ -100,7 +103,7 @@ export async function addResourcesToNewCalendarAppointment(client: PoolClient, o
       await client.query("SAVEPOINT calendar_resource_attempt");
       try {
         const booking = await insertBookingSeries(client, {
-          ...selection, departmentId, userId, purpose: options.privateTitle ? "Calendar booking" : options.title,
+          ...selection, departmentId, userId, purpose,
           startsAt, endsAt, timeZone, repeat: { frequency: "once" }, extraDates: [], excludedDates: [],
           instances: [{ startsAt, endsAt, localDate }], status, appointmentId, occurrenceStart: original, allDayDate,
         });

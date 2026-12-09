@@ -26,6 +26,7 @@ import { EventDescription, EventDescriptionEditor } from "../../EventDescription
 import { EventDescriptionReferencePicker, useEventDescriptionReferences } from "../../EventDescriptionReferences";
 import { serviceTemplateLabel, serviceTemplatesForCalendar } from "../../service-plan-template-metadata";
 import { CalendarResourceRequest } from "./CalendarResourceRequest";
+import { privateCalendarBookingPurpose } from "./calendar-resource-booking-copy";
 import { CalendarGroupMeeting } from "./CalendarGroupMeeting";
 import { GroupMeetingAttendance, type GroupMeetingTarget } from "../check-in/GroupMeetingAttendance";
 import "./church-calendar.css";
@@ -524,7 +525,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const calendarDefaultTemplates = serviceTemplatesForCalendar(choices.servicePlanTemplates, calendarEdit?.id);
   const contributorDraft = !editing && !!draftCalendar && !draftCalendar.canManage;
   const canSelectTemplatePeople = calendarsReady && choices.canSelectPeople === true && !contributorDraft;
-  const canBookWithDraft = !editing && draftCalendar?.canManage && draftCalendar.scope !== "personal"
+  const canBookWithDraft = !editing && draftCalendar?.canManage && (draftCalendar.scope !== "personal" || draftCalendar.isOwner === true)
     && !!department.enabledModules?.includes("resource-scheduler");
   const eventControlAvailable = !editing && canManageEvents && draftCalendar?.scope === "community" && draftCalendar.canManage && draftTemplates.length > 0;
   const canCreateEventWithAppointment = eventControlAvailable && !draft.repeat && !draft.internalOnly && !draft.linkedEventId;
@@ -1031,6 +1032,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const reminderZones = [...new Set([reminderClockZone, viewerZone, ...viewerTimeZones])];
   const canManageCalendarResources = Boolean(editing?.canManage && editing.calendarScope !== "personal" && department.enabledModules?.includes("resource-scheduler")
     && (department.role === "site_admin" || (department.permissions ?? []).includes("resources_manage") || (department.modulePermissions?.["resource-scheduler"] ?? []).includes("manage")));
+  const canBookSavedPersonalOccurrence = Boolean(editing?.canManage && editing.calendarScope === "personal"
+    && department.enabledModules?.includes("resource-scheduler")
+    && calendars.some(calendar => calendar.id === editing.calendarId && calendar.isOwner === true && calendar.canManage === true));
   const linkedResourceBookings = editedOccurrence?.resourceBookings ?? editing?.resourceBookings ?? [];
   const canOpenCheckIn = (item: Appointment) => canManageGroups && item.calendarScope !== "personal" &&
     Boolean(onOpenCheckInAppointment && department.enabledModules?.includes("check-in"));
@@ -1336,13 +1340,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         </li>)}</ul>
       </div>}
       {canBookWithDraft && <CalendarDraftResources key={JSON.stringify([departmentId, accountId, draft.calendarId])}
-        draftDate={draft.startsAt} recurring={draft.repeat} headers={headers} selections={newResourceBookings} onChange={setNewResourceBookings} disabled={busy} />}
-      {canManageCalendarResources && editing?.resourceWindow && editing.resourceWindow.endsAt > editing.resourceWindow.startsAt && <CalendarResourceRequest
-        key={departmentId + ":" + editing.appointmentId + ":" + editing.occurrenceStartAt}
+        draftDate={draft.startsAt} recurring={draft.repeat} privatePurpose={draftCalendar?.scope !== "community" || draft.internalOnly}
+        language={language} headers={headers} selections={newResourceBookings} onChange={setNewResourceBookings} disabled={busy} />}
+      {(canManageCalendarResources || canBookSavedPersonalOccurrence) && editing?.resourceWindow && editing.resourceWindow.endsAt > editing.resourceWindow.startsAt && <CalendarResourceRequest
+        key={JSON.stringify([departmentId, accountId, editing.appointmentId, editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt])}
         appointmentId={editing.appointmentId} occurrenceStartAt={editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt}
-        defaultPurpose={editing.calendarScope === "group" || editing.internalOnly ? "Calendar booking" : editing.title}
+        defaultPurpose={editing.calendarScope !== "community" || editing.internalOnly ? privateCalendarBookingPurpose : editing.title}
+        privatePurpose={canBookSavedPersonalOccurrence} language={language}
         startsAt={editing.resourceWindow.startsAt} endsAt={editing.resourceWindow.endsAt}
-        headers={mutationHeaders} onCreated={() => { setNotice("Resource booking linked to this occurrence."); void load(); }}
+        headers={mutationHeaders} onCreated={(message) => { setNotice(message); void load(); }}
       />}
 {templateCalendar && canManageTemplates && (!editing || editing.canManage) &&
   <AppointmentTemplates key={`${accountId ?? ""}:${departmentId}:${templateCalendar.id}:${editing?.appointmentId ?? "new"}:${editing?.occurrenceStartAt ?? ""}`}

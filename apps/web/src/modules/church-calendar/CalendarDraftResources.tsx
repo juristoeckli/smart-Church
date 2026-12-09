@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { UserLanguage } from "@smart-church/contracts";
+import { calendarBookingPrivacy } from "./calendar-resource-booking-copy";
 
 type Resource = {
   id: string; name: string; location: string; active: boolean; intakeOnly?: boolean;
@@ -10,8 +12,9 @@ export type CalendarDraftResource = {
   resourceId: string; quantity: number; leadInMinutes: number; cleanupMinutes: number;
 };
 
-export function CalendarDraftResources({ draftDate, recurring, headers, selections, onChange, disabled }: {
+export function CalendarDraftResources({ draftDate, recurring, privatePurpose, language, headers, selections, onChange, disabled }: {
   draftDate: string; recurring: boolean; headers: Record<string, string>; selections: CalendarDraftResource[];
+  privatePurpose: boolean; language: UserLanguage;
   onChange: (items: CalendarDraftResource[]) => void; disabled: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -59,6 +62,7 @@ export function CalendarDraftResources({ draftDate, recurring, headers, selectio
     <small>{recurring
       ? "This requests the selected resources for every occurrence. Choose a repeat end or count, or enter manual dates. The whole series must fit in the next twelve months. A conflict on any date prevents the save."
       : "Resources are requested for the appointment’s start and end. Availability is checked when you save."}</small>
+    {privatePurpose && <small>{calendarBookingPrivacy[language]}</small>}
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Loading resources…</p>}
     {data && <label>Add resource<select value="" disabled={disabled || !available.length || selections.length >= 20} onChange={(event) => add(event.target.value)}>

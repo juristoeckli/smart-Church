@@ -307,16 +307,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return Boolean(result.rowCount);
   }
 
-  async function lockOccurrenceWindow(client: PoolClient, request: FastifyRequest, departmentId: string, appointmentId: string, original: string, locationTimeZone: string) {
-    const access = sharedCalendarLinkAccess(request);
-    const result = await client.query<{ starts_at: string; ends_at: string; recurrence: Recurrence | null; time_zone: string | null; all_day: boolean }>(
+  async function lockOccurrenceWindow(client: PoolClient, request: FastifyRequest, departmentId: string, appointmentId: string, original: string,
+    locationTimeZone: string, allowPersonal = false,
+  ) {
+    const access = allowPersonal && !isManager(request) ? { community: false, group: false } : sharedCalendarLinkAccess(request);
+    const owner = allowPersonal ? request.authenticatedUser?.id ?? null : null;
+    const result = await client.query<{ starts_at: string; ends_at: string; recurrence: Recurrence | null; time_zone: string | null; all_day: boolean;
+      scope: "community" | "group" | "personal" }>(
       `SELECT to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,
-              to_char(appointment.ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at,appointment.recurrence,appointment.time_zone,appointment.all_day
+              to_char(appointment.ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at,appointment.recurrence,appointment.time_zone,appointment.all_day,calendar.scope
          FROM church_calendar_appointments appointment
          JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
         WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
-          AND ((calendar.scope='community' AND $3::boolean) OR (calendar.scope='group' AND $4::boolean))
-        FOR UPDATE OF appointment FOR SHARE OF calendar`, [appointmentId, departmentId, access.community, access.group],
+          AND ((calendar.scope='community' AND $3::boolean) OR (calendar.scope='group' AND $4::boolean)
+            OR (calendar.scope='personal' AND calendar.owner_user_id=$5))
+        FOR UPDATE OF appointment FOR SHARE OF calendar`, [appointmentId, departmentId, access.community, access.group, owner],
     );
     const appointment = result.rows[0];
     if (!appointment) return null;
@@ -334,7 +339,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const startsAt = cleanLocalDateTime(overrides.startsAt) ?? original;
     const endsAt = cleanLocalDateTime(overrides.endsAt) ?? extra?.ends_at ?? localDateTime(new Date(wallDate(original).getTime() + duration));
     const timeZone = appointment.time_zone ?? canonicalTimeZone(locationTimeZone) ?? "UTC";
-    return calendarBookingWindow(startsAt, endsAt, (overrides.allDay ?? appointment.all_day) === true, timeZone);
+    const window = calendarBookingWindow(startsAt, endsAt, (overrides.allDay ?? appointment.all_day) === true, timeZone);
+    return window ? { ...window, scope: appointment.scope } : null;
   }
 
   async function calculateFutureEdit(departmentId: string, seriesId: string, input: FutureEditInput, queryable: Pick<PoolClient, "query">, apply = false) {
@@ -673,7 +679,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       WHERE link.resource_booking_id=booking.id AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
         AND (link.occurrence_start IS NOT NULL OR appointment.recurrence IS NULL)
         AND COALESCE(exception.cancelled,false)=false
-        AND (calendar.scope='community' OR (calendar.scope='group' AND (${groupAccess} OR EXISTS (
+        AND (calendar.scope='community' OR (calendar.scope='personal' AND calendar.owner_user_id=${user})
+          OR (calendar.scope='group' AND (${groupAccess} OR EXISTS (
           SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
            WHERE membership.department_id=booking.department_id AND membership.user_id=${user}
              AND member.group_id=calendar.group_id AND member.status='active'
@@ -1017,9 +1024,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       resources: resourceSelectionListSchema,
     } } },
   }, async (request, reply) => {
-    const departmentId = await location(request, reply, true);
+    const departmentId = await location(request, reply);
     if (!departmentId) return reply;
     if (!context.validateMutation(request, reply)) return reply;
+    const manager = isManager(request);
+    const actorId = request.authenticatedUser!.id;
     const { linkedAppointmentId: appointmentId } = request.body;
     const occurrenceStart = cleanLocalDateTime(request.body.linkedOccurrenceStartAt);
     const purpose = request.body.purpose.trim();
@@ -1039,7 +1048,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     // Every batch locks the occurrence first and takes resource locks in the same order.
     selections.sort((left, right) => left.resourceId.localeCompare(right.resourceId));
     const client = await context.pool!.connect();
-    const created: Array<{ resourceId: string; seriesId: string; bookingId: string }> = [];
+    const created: Array<{ resourceId: string; seriesId: string; bookingId: string; status: "requested" | "approved" }> = [];
     let resourceName = "";
     try {
       await client.query("BEGIN");
@@ -1056,10 +1065,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "Configure a valid location time zone before booking." });
       }
-      const window = await lockOccurrenceWindow(client, request, departmentId, appointmentId, occurrenceStart, site.time_zone);
+      const window = await lockOccurrenceWindow(client, request, departmentId, appointmentId, occurrenceStart, site.time_zone, true);
       if (!window) {
         await client.query("ROLLBACK");
-        return reply.code(404).send({ error: "Shared calendar occurrence not found in this location." });
+        return manager ? reply.code(404).send({ error: "Editable calendar occurrence not found in this location." })
+          : reply.code(403).send({ error: "Resource management or ownership of this personal calendar is required." });
       }
       if (Date.parse(window.startsAtUtc) !== startsAt.getTime() || Date.parse(window.endsAtUtc) !== endsAt.getTime()) {
         await client.query("ROLLBACK");
@@ -1068,22 +1078,29 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const instances = [{ startsAt, endsAt, localDate: occurrenceDateKey(startsAt, site.time_zone) }];
       for (const selection of selections) {
         const policy = await lockResourceBookingPolicy(client, departmentId, selection.resourceId);
-        if (policy?.intake_only) {
+        if (!policy?.active || !await canViewResource(client, departmentId, policy.visibility_group_id, actorId, manager)) {
+          await client.query("ROLLBACK");
+          return reply.code(404).send({ error: "One of the selected resources is no longer available in this location." });
+        }
+        if (policy.intake_only) {
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "Request an intake resource from Resource Scheduler." });
         }
-        if (!policy?.active) {
+        if (policy.manager_booking_only && !manager) {
           await client.query("ROLLBACK");
-          return reply.code(404).send({ error: "One of the selected resources is no longer active in this location." });
+          return reply.code(403).send({ error: resourceManagerRequired });
         }
         resourceName = policy.name;
+        const status = policy.requires_approval && !manager ? "requested" : "approved";
         const booking = await insertBookingSeries(client, {
-          ...selection, departmentId, userId: request.authenticatedUser!.id, purpose, startsAt, endsAt,
+          ...selection, departmentId, userId: actorId, purpose: window.scope === "personal" ? "Calendar booking" : purpose, startsAt, endsAt,
           timeZone: site.time_zone, repeat: { frequency: "once" }, extraDates: [], excludedDates: [],
-          instances, status: "approved", appointmentId, occurrenceStart,
+          instances, status, appointmentId, occurrenceStart,
         });
-        created.push({ resourceId: selection.resourceId, seriesId: booking.seriesId, bookingId: booking.bookingIds[0] });
+        created.push({ resourceId: selection.resourceId, seriesId: booking.seriesId, bookingId: booking.bookingIds[0], status });
       }
+      await recordPendingResourceBookingRequest(client, departmentId, actorId,
+        created.filter(booking => booking.status === "requested").map(booking => booking.bookingId));
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");

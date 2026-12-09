@@ -95,8 +95,8 @@ async function resourcePolicies(
   db: Database, request: FastifyRequest, scope: TemplateScope, selections: readonly ResourceSelection[], lock: boolean,
 ): Promise<ResourcePolicies> {
   const userId = request.authenticatedUser?.id;
-  if (!userId || scope.calendarScope === "personal") {
-    return { error: problem(403, "Shared calendar management is required to book resources with an appointment.") };
+  if (!userId) {
+    return { error: problem(403, "Calendar management access is required to book resources with an appointment.") };
   }
   const unavailable = problem(409, "Resource Scheduler is unavailable at this location.");
   if (!isServerModuleEnabled("resource-scheduler")) return { error: unavailable };

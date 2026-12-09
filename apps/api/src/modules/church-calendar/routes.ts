@@ -1814,8 +1814,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
     }
     const newResourceBookings = request.body.newResourceBookings;
-    if (newResourceBookings) {
-      if (isContributor || calendar.scope === "personal") return responseError(reply, 403, "Shared calendar management is required to book resources with an appointment.");
+    if (newResourceBookings && isContributor) {
+      return responseError(reply, 403, "Calendar management access is required to book resources with an appointment.");
     }
     if (createEventTemplateId) {
       if (isContributor || !canManageServiceEvents(request)) {
