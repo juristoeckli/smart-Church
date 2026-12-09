@@ -1,9 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { appendDutyRequestHistory } from "./event-staffing-request-history.js";
+import { queueStaffingRoleWatchChanges } from "./event-staffing-role-watch-changes.js";
 import { isSourceManagedServicePosition, type StoredServicePosition } from "./event-multi-event-staffing.js";
 
-type UndoResponse = { event_id: string; position_index: number; id: string; expiresAt: string; title: string; date: string; time: string; positionName: string };
+type UndoResponse = { status: "accepted" | "declined"; event_id: string; position_index: number; id: string; expiresAt: string; title: string; date: string; time: string; positionName: string };
 type Query = Pick<PoolClient, "query">;
 type Dependencies = {
   pool: Pool | null;
@@ -17,7 +18,7 @@ async function undoableResponses(db: Query, departmentId: string, contactId: str
   return (await db.query<UndoResponse>(`
     SELECT response.event_id,response.position_index,latest.id,
       (latest.recorded_at+interval '10 minutes')::text AS "expiresAt",event.title,
-      event.event_date::text AS date,to_char(event.start_time,'HH24:MI') AS time,latest.position_name AS "positionName"
+      event.event_date::text AS date,to_char(event.start_time,'HH24:MI') AS time,latest.position_name AS "positionName",response.status
     FROM event_position_responses response
     JOIN service_events event ON event.id=response.event_id AND event.department_id=$1
     CROSS JOIN LATERAL (
@@ -62,7 +63,7 @@ export async function readHomeDutyResponseUndo(db: Query, departmentId: string, 
     WHERE member.department_id=$1 AND member.user_id=$2`, [departmentId, userId]);
   if (!member) return [];
   const rows = await undoableResponses(db, departmentId, member.id, null, null, 20);
-  return rows.map(({ event_id, position_index, id, expiresAt, ...summary }) => ({
+  return rows.map(({ event_id, position_index, id, expiresAt, status: _status, ...summary }) => ({
     ...summary, eventId: event_id, positionIndex: position_index, undo: { id, expiresAt: new Date(expiresAt).toISOString() },
   }));
 }
@@ -115,6 +116,9 @@ export function registerDutyResponseUndo(app: FastifyInstance, deps: Dependencie
         await appendDutyRequestHistory(client, departmentId, eventId, [{
           contactId: member.contact_id, positionIndex: index, positionName: position.name, status: "pending",
         }], "volunteer");
+        await queueStaffingRoleWatchChanges(client, departmentId, eventId, {
+          positions: [position], responses: new Map([[0, { contactId: member.contact_id, status: response.status }]]),
+        }, { positions: [position] });
         await client.query("COMMIT");
         committed = true;
         return { status: "pending" };

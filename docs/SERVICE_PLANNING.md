@@ -4,6 +4,12 @@ Service-plan roles can have separate staff notes. These notes are stored indepen
 
 Imported ChurchTools and Elvanto event assignments remain read-only, so staff notes cannot be changed on those events. Notes are limited to 500 characters. This first version does not provide separate note visibility groups, attachments, or per-item note threads.
 
+## Follow a staffing role
+
+In Services & Events, open an eligible staffing role in the roster or an event's Staffing section. Choose immediate email, a three-hour digest, or Off. The setting follows the catalog role across dates and applies once even when an event has more than one seat for that role. An email includes signed-in links to the affected events. Location email delivery and the recipient's email preference must be enabled.
+
+Smart-Church checks current role visibility before delivery. Native upcoming events can trigger updates when managers change staffing, when volunteers respond or undo a response, when a volunteer claims a duty or accepts a swap, and when Calendar generates a staffed event. Free-text roles and unlinked imported assignments are outside the watch catalog. Core standby restores each subscription and delivery mode. Delivery jobs are local to the site that queued them.
+
 ## Volunteer duty swaps
 
 An assigned volunteer can request a swap with someone on the same upcoming event or someone serving in the same role on a different upcoming event. Select one or more eligible volunteers and send swap requests together. Smart-Church verifies the whole selection before sending requests. If one volunteer accepts, the assignments are exchanged and the other pending offers for those assignments close. A volunteer can decline their own offer while the others stay open. The requester can cancel pending offers individually. Swaps within one event return both assignments to pending. Swaps across events confirm both assignments. Requests appear in Services & Events and on Home, and opted-in recipients can also receive email notifications.

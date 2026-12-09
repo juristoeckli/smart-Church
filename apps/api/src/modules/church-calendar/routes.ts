@@ -13,6 +13,7 @@ import { registerCalendarBookingDecisions } from "./booking-decisions.js";
 import { addResourcesToNewCalendarAppointment, type CalendarCreatedBooking } from "./new-appointment-resources.js";
 import { newCalendarSeriesAdjustmentsSchema, normalizeNewCalendarSeriesAdjustments, type NewCalendarSeriesAdjustmentsInput } from "./new-series-adjustments.js";
 import { appendDutyRequestHistory } from "../../event-staffing-request-history.js";
+import { queueStaffingRoleWatchChanges } from "../../event-staffing-role-watch-changes.js";
 import { publicRegistrationWindow, registrationStateSql, registrationTimeZoneJoinSql, registrationTimeZoneSql, type PublicRegistrationWindow } from "../../event-registration-window.js";
 import { loadCalendarStaffingTitleAdditions } from "../../event-staffing-calendar-title.js";
 import { resourceSelectionListSchema, type ResourceSelection } from "../../resource-booking-series-write.js";
@@ -1644,6 +1645,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             contactId, positionIndex, positionName: positions[positionIndex].name, status: "pending",
           })), "roster");
         }
+        await queueStaffingRoleWatchChanges(client, departmentId, eventId, { positions: [] }, { positions: positionsWithAssignments });
         await client.query(
           `INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides,updated_by)
            VALUES($1,$2::timestamp,false,jsonb_build_object('linkedEventId',$3::text),$4)

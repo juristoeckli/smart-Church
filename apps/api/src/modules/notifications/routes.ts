@@ -9,6 +9,7 @@ import type { UserLanguage } from "@smart-church/contracts";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { deliverEventParticipantUpdates, deliverEventRegistrationEmails } from "../../event-registration-emails.js";
 import { deliverOpenDutyDigests } from "../../open-duty-digest.js";
+import { deliverStaffingRoleWatchEmails } from "./staffing-role-watch-email.js";
 import { deliverPeerDutyDeclines, readPeerDutyDeclineSnapshot, registerPeerDutyDeclineSettings,
   remapPeerDutyDeclineSnapshot, restorePeerDutyDeclineSnapshot, validatePeerDutyDeclineSnapshot } from "./peer-duty-decline-email.js";
 import { confirmedDutyReminderSettingsTableSql, defaultConfirmedDutyReminderHours, loadConfirmedDutyReminder,
@@ -513,6 +514,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!writableIds.length) return;
     const configuredIds: string[] = [];
     for (const departmentId of writableIds) if (await context.email.isConfigured(departmentId)) configuredIds.push(departmentId);
+    try {
+      await deliverStaffingRoleWatchEmails(pool, configuredIds, context.email, context.lockDepartmentForWrite,
+        process.env.SMART_CHURCH_WEB_ORIGIN, writableIds);
+    } catch (error) { app.log.error({ err: error }, "Could not deliver staffing role watch emails."); }
     if (!configuredIds.length) return;
     try {
       await deliverEventRegistrationEmails(pool, configuredIds, context.email, context.lockDepartmentForWrite);

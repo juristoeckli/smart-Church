@@ -5,6 +5,7 @@ import { isSourceManagedServicePosition, type StoredServicePosition } from "./ev
 import { canViewStaffingPosition, staffingCategoryKey } from "./event-staffing-categories.js";
 import { canSelfClaimStaffingRole } from "./event-staffing-role-group-requirement.js";
 import { appendDutyRequestHistory } from "./event-staffing-request-history.js";
+import { queueStaffingRoleWatchChanges } from "./event-staffing-role-watch-changes.js";
 import { staffingAssignmentAvailability } from "./event-staffing-suggestions.js";
 
 type ClaimPosition = StoredServicePosition & { churchToolsStaffingRef?: string; sourceAssignmentId?: string };
@@ -134,6 +135,9 @@ export function registerDutyClaimRoutes(app: FastifyInstance, deps: Dependencies
       [eventId, positionIndex, member.contact_id]);
       await appendDutyRequestHistory(client, departmentId, eventId,
         [{ contactId: member.contact_id, positionIndex, positionName: position.name, status: "accepted" }], "volunteer");
+      await queueStaffingRoleWatchChanges(client, departmentId, eventId, { positions: [position] }, {
+        positions: [nextPosition], responses: new Map([[0, { contactId: member.contact_id, status: "accepted" }]]),
+      });
       await client.query("COMMIT");
       committed = true;
       return reply.code(201).send({ status: "accepted" });

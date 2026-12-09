@@ -33,7 +33,9 @@ import { prepareWorshipAgendaWrite, readWorshipAgendaSongAccess, sanitizeWorship
 import { factSelectionProperties, normalizeEventFactSelection, validSelectedFactDefinitions } from "./service-event-fact-selection.js";
 import { activeTemplateResponsibleContactIds, normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
 import { appendDutyRequestHistory, normalizeDutyDeclineReason, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
+import { queueStaffingRoleWatchChanges } from "./event-staffing-role-watch-changes.js";
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
+import { registerEventStaffingSubscriptions } from "./event-staffing-subscriptions.js";
 import { readStaffingRoleDescriptions } from "./event-staffing-role-details.js";
 import { isClaimableDutyVacancy, registerDutyClaimRoutes, upcomingDutyClaimSql } from "./event-duty-claim.js";
 import { readDutyResponseUndo, registerDutyResponseUndo } from "./event-duty-undo.js";
@@ -1058,6 +1060,7 @@ async function syncEventPositionResponses(
     retained.set(nextIndex, response);
   }
 
+  const nextResponses = new Map<number, { contactId: string; status: "pending" | "accepted" | "declined" }>();
   await client.query("DELETE FROM event_position_responses WHERE event_id=$1", [eventId]);
   for (let index = 0; index < currentPositions.length; index += 1) {
     const contactId = currentPositions[index].contactId;
@@ -1066,6 +1069,7 @@ async function syncEventPositionResponses(
     if (!previousResponse && isSourceManagedServicePosition(currentPositions[index])) continue;
     const changedAt = new Date();
     const status = previousResponse?.status ?? (confirmedPositions.has(index) ? "accepted" : "pending");
+    nextResponses.set(index, { contactId, status });
     const respondedAt = previousResponse ? previousResponse.responded_at : status === "accepted" ? changedAt : null;
     if (!previousResponse) history.push({ contactId, positionIndex: index, positionName: currentPositions[index].name, status });
     const sameReminderRole = previousResponse &&
@@ -1081,6 +1085,10 @@ async function syncEventPositionResponses(
     );
   }
   await appendDutyRequestHistory(client, departmentId, eventId, history, "roster");
+  await queueStaffingRoleWatchChanges(client, departmentId, eventId, {
+    positions: oldPositions,
+    responses: new Map(existing.rows.map(row => [row.position_index, { contactId: row.contact_id, status: row.status }])),
+  }, { positions: currentPositions, responses: nextResponses });
 }
 
 async function persistWorshipSong(departmentId: string, userId: string, id: string, input: WorshipSongInput) {
@@ -4032,7 +4040,7 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
         return reply.code(403).send({ error: "Contact an event manager to decline this role." });
       }
     }
-    const { rows: [previousResponse] } = await client.query<{ status: string }>(
+    const { rows: [previousResponse] } = await client.query<{ status: "pending" | "accepted" | "declined" }>(
       "SELECT status FROM event_position_responses WHERE event_id=$1 AND position_index=$2", [request.params.id, positionIndex],
     );
     if (confirmationComment && previousResponse?.status === "accepted") {
@@ -4053,6 +4061,9 @@ app.put<{ Params: { id: string; positionIndex: string }; Body: { status: "pendin
     if (previousResponse?.status !== request.body.status) {
       const [transition] = await appendDutyRequestHistory(client, selectedDepartmentId, request.params.id,
         [{ contactId, positionIndex, positionName: position.name, status: request.body.status, declineReason, confirmationComment }], "volunteer");
+      await queueStaffingRoleWatchChanges(client, selectedDepartmentId, request.params.id, {
+        positions: [position], responses: new Map([[0, { contactId, status: previousResponse?.status ?? "pending" }]]),
+      }, { positions: [position], responses: new Map([[0, { contactId, status: request.body.status }]]) });
       if (transition && request.body.status === "declined" && !csrfError && !isSourceManagedServicePosition(position)
         && !request.authenticatedUser?.isServiceUser && !request.headers.authorization && isServerModuleEnabled("notifications")) {
         await queuePeerDutyDecline(client, selectedDepartmentId, transition.id);
@@ -4682,6 +4693,12 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
       }
       const { sourceAssigneeName: _fromName, sourcePastorName: _fromPastor, sourceResponseStatus: _fromResponse, churchToolsManaged: _fromManaged, churchToolsAgendaGroup: _fromProof, ...fromRole } = from as StoredServicePosition;
       const { sourceAssigneeName: _toName, sourcePastorName: _toPastor, sourceResponseStatus: _toResponse, churchToolsManaged: _toManaged, churchToolsAgendaGroup: _toProof, ...toRole } = to as StoredServicePosition;
+      const swapEvents = acrossEvents ? [source, target] : [source];
+      const beforeSwap = new Map(swapEvents.map(event => [event.id, event.positions.slice()]));
+      const responsesBeforeSwap = await client.query<{ event_id: string; position_index: number; contact_id: string; status: "pending" | "accepted" | "declined" }>(
+        "SELECT event_id,position_index,contact_id,status FROM event_position_responses WHERE event_id=ANY($1::uuid[])",
+        [swapEvents.map(event => event.id)],
+      );
       source.positions[row.from_position_index] = { ...fromRole, contactId: row.target_contact_id };
       target.positions[row.to_position_index] = { ...toRole, contactId: row.requester_contact_id };
       const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId,
@@ -4690,7 +4707,7 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
       if (!await lockActiveDutySwapContacts(client, selectedDepartmentId, [row.requester_contact_id, row.target_contact_id])) {
         await client.query("ROLLBACK"); return reply.code(409).send({ error: "A volunteer is no longer active for this swap." });
       }
-      for (const event of acrossEvents ? [source, target] : [source]) {
+      for (const event of swapEvents) {
         const qualificationError = await validatePositionRequirements(selectedDepartmentId, event.positions, client, event.event_date);
         if (qualificationError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: `The swap cannot be completed: ${qualificationError}` }); }
         await client.query("UPDATE service_events SET positions=$2::jsonb,updated_at=now() WHERE id=$1", [event.id, JSON.stringify(positionsForStorage(event.positions))]);
@@ -4712,6 +4729,16 @@ app.put<{ Params: { id: string }; Body: { decision: "accepted" | "declined" | "c
           { contactId: oldContactId, positionIndex, positionName, status: "reassigned" },
           { contactId: newContactId, positionIndex, positionName, status },
         ], "swap");
+      }
+      for (const event of swapEvents) {
+        const before = new Map(responsesBeforeSwap.rows.filter(response => response.event_id === event.id)
+          .map(response => [response.position_index, { contactId: response.contact_id, status: response.status }]));
+        const after = new Map(before);
+        const status = acrossEvents ? "accepted" : "pending";
+        if (event.id === source.id) after.set(row.from_position_index, { contactId: row.target_contact_id, status });
+        if (event.id === target.id) after.set(row.to_position_index, { contactId: row.requester_contact_id, status });
+        await queueStaffingRoleWatchChanges(client, selectedDepartmentId, event.id,
+          { positions: beforeSwap.get(event.id) ?? [], responses: before }, { positions: event.positions, responses: after });
       }
     }
     await client.query("UPDATE event_position_swap_requests SET status=$2,responded_at=now() WHERE id=$1", [request.params.id, request.body.decision]);
@@ -5126,6 +5153,9 @@ registerDutyRequestHistoryRoutes(app, { pool: pool ?? null, available: () => dat
 registerEventStaffingRoleRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
   validateMutation: validModuleMutation, lockDepartmentForWrite });
+
+registerEventStaffingSubscriptions(app, { pool: pool ?? null, available: () => databaseReady,
+  resolveScope: activeDepartmentId, validateMutation: validModuleMutation, lockDepartmentForWrite });
 
 registerEventStaffingCategories(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: (request, reply, manage) => activeDepartmentId(request, reply, false, false, manage ? "events_manage" : undefined),
