@@ -71,6 +71,11 @@ export function registerGroupDuplication(routes: FastifyInstance, context: Modul
          SELECT department_id,$3,tag_id FROM group_tag_assignments WHERE department_id=$1 AND group_id=$2`,
         [departmentId, request.params.id, id],
       );
+      await client.query(
+        `INSERT INTO group_audience_assignments (department_id,group_id,definition_id,kind)
+         SELECT department_id,$3,definition_id,kind FROM group_audience_assignments WHERE department_id=$1 AND group_id=$2`,
+        [departmentId, request.params.id, id],
+      );
       if (request.body.copyFields) {
         const fields = await client.query(
           `INSERT INTO group_member_field_definitions(id,department_id,group_id,label,field_type,options,default_value,created_by,created_at)

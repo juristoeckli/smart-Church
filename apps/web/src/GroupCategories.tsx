@@ -9,7 +9,7 @@ type CategoryAction =
   | ({ kind: "assign"; categoryId: string | null } & GroupCategoryAssignment)
   | { kind: "bulk"; categoryId: string | null; groups: GroupCategoryAssignment[] };
 
-type CategoryState = { departmentId: string; categories: GroupCategory[]; ready: boolean; busy: boolean; error: string; message: string };
+type CategoryState = { departmentId: string; categories: GroupCategory[]; ready: boolean; settled: boolean; busy: boolean; error: string; message: string };
 const categoriesPath = "/api/groups/categories";
 const emptyCategories: GroupCategory[] = [];
 const maxBulkGroups = 100;
@@ -24,7 +24,7 @@ async function loadCategoryCatalog(departmentId: string, signal: AbortSignal) {
 export function useGroupCategories(departmentId: string, csrfToken: string,
   onAssignmentsChanged: (signal: AbortSignal) => Promise<void>, onCategoryDeleted: (categoryId: string, signal: AbortSignal) => Promise<void>,
 ) {
-  const emptyState = (): CategoryState => ({ departmentId, categories: emptyCategories, ready: false, busy: false, error: "", message: "" });
+  const emptyState = (): CategoryState => ({ departmentId, categories: emptyCategories, ready: false, settled: false, busy: false, error: "", message: "" });
   const [state, setState] = useState(emptyState);
   const scope = useRef<{ departmentId: string; controller: AbortController; writing: boolean } | null>(null);
 
@@ -37,7 +37,9 @@ export function useGroupCategories(departmentId: string, csrfToken: string,
     void loadCategoryCatalog(departmentId, signal)
       .then(categories => {
         if (!signal.aborted && categories) setState(current => ({ ...current, categories, ready: true }));
-      }).catch(() => { /* Categories are unavailable when using an older server. */ });
+      }).catch(() => { /* Categories are unavailable when using an older server. */ }).finally(() => {
+        if (!signal.aborted) setState(current => ({ ...current, settled: true }));
+      });
     return () => controller.abort();
   }, [departmentId]);
 

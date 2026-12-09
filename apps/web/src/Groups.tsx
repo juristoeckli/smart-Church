@@ -1,4 +1,8 @@
 import { GroupSignupAppointments } from "./GroupSignupAppointments";
+import { GroupDirectoryLinks } from "./GroupDirectoryLinks";
+import type { GroupDirectoryFacet } from "./group-directory-link";
+import { emptyAudienceValues, GroupAudienceCatalog, GroupAudienceFilters, GroupAudienceInputs, GroupAudienceLabels,
+  GroupAudienceOverview, GroupBulkAudiences, useGroupAudiences, type AudienceValues } from "./GroupAudiences";
 import { GroupBulkCategory, GroupCategoryCatalog, GroupCategoryOverview, useGroupCategories } from "./GroupCategories";
 import { GroupTagCatalog, GroupTagChips, GroupTagFilter, GroupTagOverview, useGroupTags } from "./GroupTags";
 import { GroupNotesPanel, groupNoteUnavailableMessage } from "./modules/group-hierarchy/GroupNotesPanel";
@@ -33,9 +37,16 @@ const groupColumns = [
   { key: "end", label: "End date", value: (group: ChurchGroup) => group.endsOn && formatUserDate(group.endsOn) },
 ] as const;
 type GroupColumn = (typeof groupColumns)[number]["key"];
+type DirectoryLinkNavigation = { kind: GroupDirectoryFacet; id: string; requestId: number; onHandled: (requestId: number) => void };
+type DirectoryLinkResult = Omit<DirectoryLinkNavigation, "onHandled"> & { departmentId: string; available: boolean };
+
+function groupAudienceValues(group: ChurchGroup): AudienceValues {
+  return { targetGroupId: group.targetGroupId ?? null, ageGroupIds: group.ageGroupIds ?? [] };
+}
+
 const defaultGroupColumns: GroupColumn[] = groupColumns.map(({ key }) => key);
 
-type SavedGroupView = { id: string; name: string; searchText: string; statusFilter: GroupStatusFilter; groupTypeFilter?: string; sourceFilter?: GroupSourceFilter; myGroupsOnly?: boolean; sortOrder?: GroupSortOrder; displayMode?: "list" | "table" | "map"; visibleColumns?: GroupColumn[]; categoryFilter?: string; tagIds?: string[]; createdAt: string; updatedAt: string };
+type SavedGroupView = { id: string; name: string; searchText: string; statusFilter: GroupStatusFilter; groupTypeFilter?: string; sourceFilter?: GroupSourceFilter; myGroupsOnly?: boolean; sortOrder?: GroupSortOrder; displayMode?: "list" | "table" | "map"; visibleColumns?: GroupColumn[]; categoryFilter?: string; tagIds?: string[]; targetGroupFilter?: string; ageGroupIds?: string[]; createdAt: string; updatedAt: string };
 
 function csvCell(value: string | number) {
   const text = String(value);
@@ -102,15 +113,36 @@ function GroupTypeHistory({ departmentId, groupId, groupType }: { departmentId: 
   </details>;
 }
 
-export function Groups({ departmentId, contacts, canManage, csrfToken, navigationTarget, directorySearch: directorySearchNavigation, createRequestId = 0, onNavigationHandled, onOpenGroupPeople, onOpenCalendarAppointment, canAssignCalendarSignup = false, groupNotesEnabled = false, onDismissGroupNoteLink }: { departmentId: string; contacts: Contact[]; canManage: boolean; csrfToken: string; navigationTarget?: { id: string; requestId: number; noteId?: string } | null; directorySearch?: DirectorySearchNavigation; createRequestId?: number; onNavigationHandled?: (requestId: number) => void; onOpenGroupPeople?: (groupId: string) => void; onOpenCalendarAppointment?: (target: CalendarAppointmentTarget) => void; canAssignCalendarSignup?: boolean; groupNotesEnabled?: boolean; onDismissGroupNoteLink?: (target: { groupId: string; noteId: string }) => void }) {
+export function Groups({ departmentId, contacts, canManage, csrfToken, navigationTarget, directorySearch: directorySearchNavigation, createRequestId = 0, onNavigationHandled, onOpenGroupPeople, onOpenCalendarAppointment, canAssignCalendarSignup = false, groupNotesEnabled = false, onDismissGroupNoteLink, groupDirectoryNavigation, onDismissGroupDirectoryLink }: { departmentId: string; contacts: Contact[]; canManage: boolean; csrfToken: string; navigationTarget?: { id: string; requestId: number; noteId?: string } | null; directorySearch?: DirectorySearchNavigation; createRequestId?: number; onNavigationHandled?: (requestId: number) => void; onOpenGroupPeople?: (groupId: string) => void; onOpenCalendarAppointment?: (target: CalendarAppointmentTarget) => void; canAssignCalendarSignup?: boolean; groupNotesEnabled?: boolean; onDismissGroupNoteLink?: (target: { groupId: string; noteId: string }) => void; groupDirectoryNavigation?: DirectoryLinkNavigation; onDismissGroupDirectoryLink?: () => void }) {
   const [groups, setGroups] = useState<(ChurchGroup & { isMyGroup?: boolean })[]>([]);
   const [loadedDepartmentId, setLoadedDepartmentId] = useState("");
+  const [directoryLinkResult, setDirectoryLinkResult] = useState<DirectoryLinkResult | null>(null);
+  const resolvedDirectoryLink = directoryLinkResult?.departmentId === departmentId ? directoryLinkResult : null;
+  const pendingDirectoryLink = Boolean(groupDirectoryNavigation && groupDirectoryNavigation.requestId !== resolvedDirectoryLink?.requestId);
+
   const [directorySearch, setDirectorySearch] = useState("");
   const [myGroupsOnly, setMyGroupsOnly] = useState(false);
   const [statusFilter, setStatusFilter] = useState<GroupStatusFilter>("all");
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [categoryFilter, setCategoryFilter] = useState("");
   const [newGroupCategoryId, setNewGroupCategoryId] = useState("");
+  const [targetGroupFilter, setTargetGroupFilter] = useState("");
+  const [ageGroupFilter, setAgeGroupFilter] = useState<string[]>([]);
+  const [newGroupAudience, setNewGroupAudience] = useState(emptyAudienceValues);
+  const groupAudiences = useGroupAudiences(departmentId, csrfToken, loadGroups, async (id, signal) => {
+    setTargetGroupFilter(current => current === id ? "" : current);
+    setAgeGroupFilter(current => current.filter(age => age !== id));
+    setNewGroupAudience(current => ({
+      targetGroupId: current.targetGroupId === id ? null : current.targetGroupId,
+      ageGroupIds: current.ageGroupIds.filter(age => age !== id),
+    }));
+    await loadSavedViews(signal);
+  });
+  const audienceNames = useMemo(() => new Map(groupAudiences.audiences.map(audience => [audience.id, audience.name])), [groupAudiences.audiences]);
+  const audienceKinds = useMemo(() => new Map(groupAudiences.audiences.map(audience => [audience.id, audience.kind])), [groupAudiences.audiences]);
+  const activeTargetFilter = groupAudiences.ready && (targetGroupFilter === "uncategorized" || audienceKinds.get(targetGroupFilter) === "target") ? targetGroupFilter : "";
+  const activeAgeFilter = useMemo(() => ageGroupFilter.filter(id => audienceKinds.get(id) === "age"), [ageGroupFilter, audienceKinds]);
+
   const groupCategories = useGroupCategories(departmentId, csrfToken, loadGroups, async (categoryId, signal) => {
     setCategoryFilter(current => current === categoryId ? "" : current);
     setNewGroupCategoryId(current => current === categoryId ? "" : current);
@@ -123,6 +155,14 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
     await loadSavedViews(signal);
   });
   const availableTagFilter = useMemo(() => tagFilter.filter(id => groupTags.tags.some(tag => tag.id === id)), [groupTags.tags, tagFilter]);
+  const directoryLinkAvailable = resolvedDirectoryLink?.available && (resolvedDirectoryLink.kind === "category"
+    ? categoryNames.has(resolvedDirectoryLink.id)
+    : audienceKinds.get(resolvedDirectoryLink.id) === resolvedDirectoryLink.kind);
+  const unavailableDirectoryLink = Boolean(resolvedDirectoryLink && !directoryLinkAvailable);
+  const directoryLinkChoices = [
+    ...groupCategories.categories.map(category => ({ ...category, kind: "category" as const })),
+    ...groupAudiences.audiences,
+  ];
   const [groupTypeFilter, setGroupTypeFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState<GroupSourceFilter>("all");
   const [sortOrder, setSortOrder] = useState<GroupSortOrder>("name_asc");
@@ -177,12 +217,16 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
     const categoryName = (group: ChurchGroup) => categoryNames.get(group.categoryId ?? "") ?? "";
     return groups.filter((group) => {
       const matchesCategory = !availableCategoryFilter || (availableCategoryFilter === "uncategorized" ? !group.categoryId : group.categoryId === availableCategoryFilter);
-      return matchesCategory &&
+      const matchesTarget = !activeTargetFilter || (activeTargetFilter === "uncategorized" ? !group.targetGroupId : group.targetGroupId === activeTargetFilter);
+      return matchesCategory && matchesTarget &&
+        (!activeAgeFilter.length || group.ageGroupIds?.some(id => activeAgeFilter.includes(id))) &&
         (!availableTagFilter.length || group.tagIds?.some(id => availableTagFilter.includes(id))) &&
         (sourceFilter === "all" || (group.importedFrom ?? "local") === sourceFilter) &&
         (!myGroupsOnly || group.isMyGroup) && (statusFilter === "all" || group.status === statusFilter) &&
         (!groupTypeFilter || group.groupType === groupTypeFilter) &&
-        (!normalized || [group.name, group.groupType, group.description, categoryName(group)].join(" ").toLocaleLowerCase().includes(normalized));
+        (!normalized || [group.name, group.groupType, group.description, categoryName(group),
+          audienceNames.get(group.targetGroupId ?? ""), ...(group.ageGroupIds ?? []).map(id => audienceNames.get(id))
+        ].join(" ").toLocaleLowerCase().includes(normalized));
     }).sort((left, right) => {
       const compareName = left.name.localeCompare(right.name);
       if (sortOrder === "name_desc") return -compareName;
@@ -196,7 +240,7 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
       }
       return compareName;
     });
-  }, [availableCategoryFilter, availableTagFilter, categoryNames, directorySearch, groupTypeFilter, groups, myGroupsOnly, sortOrder, sourceFilter, statusFilter]);
+  }, [activeAgeFilter, activeTargetFilter, audienceNames, availableCategoryFilter, availableTagFilter, categoryNames, directorySearch, groupTypeFilter, groups, myGroupsOnly, sortOrder, sourceFilter, statusFilter]);
   const availableGroupTypes = useMemo(() => [...new Set([
     ...groups.map((group) => group.groupType?.trim()).filter((type): type is string => Boolean(type)),
     ...savedViews.map((view) => view.groupTypeFilter?.trim()).filter((type): type is string => Boolean(type)),
@@ -209,7 +253,7 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
   ])].sort(), [groups, savedViews, statusFilter]);
   const directoryPageSize = 50;
   const directoryPageCount = Math.max(1, Math.ceil(visibleGroups.length / directoryPageSize));
-  const directoryFilterKey = JSON.stringify([departmentId, directorySearch, statusFilter, groupTypeFilter, myGroupsOnly, sortOrder, sourceFilter, availableTagFilter, availableCategoryFilter]);
+  const directoryFilterKey = JSON.stringify([departmentId, directorySearch, statusFilter, groupTypeFilter, myGroupsOnly, sortOrder, sourceFilter, availableTagFilter, availableCategoryFilter, activeTargetFilter, activeAgeFilter]);
   const [directoryPagination, setDirectoryPagination] = useState({ filterKey: "", page: 1 });
   const directoryPage = directoryPagination.filterKey === directoryFilterKey
     ? Math.min(directoryPagination.page, directoryPageCount)
@@ -233,7 +277,11 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
 
   const selected = visibleGroups.find((group) => group.id === selectedId) ?? null;
   const currentDetailGroup = groups.find(group => group.id === detailsGroup?.id);
-  const groupClassificationsBusy = groupTags.busy || groupCategories.busy;
+  const groupClassificationsBusy = groupTags.busy || groupCategories.busy || groupAudiences.busy;
+  const groupAudienceFeedback = <>
+    {groupAudiences.error && <p role="alert">{groupAudiences.error}</p>}
+    {groupAudiences.message && <p role="status">{groupAudiences.message}</p>}
+  </>;
   const groupCategoryFeedback = <>
     {groupCategories.error && <p role="alert">{groupCategories.error}</p>}
     {groupCategories.message && <p role="status">{groupCategories.message}</p>}
@@ -329,6 +377,7 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
     if (dismissNoteLink && groupNoteTarget?.departmentId === departmentId) onDismissGroupNoteLink?.(groupNoteTarget);
     setDetailsGroup(null);
     setNewGroupCategoryId("");
+    setNewGroupAudience(emptyAudienceValues);
     setGroupNoteTarget(null);
     setUnavailableNoteDepartment("");
   }
@@ -337,6 +386,12 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
     closeGroupDetails(dismissNoteLink);
     setSelectedId(group.id);
     setDetailsGroup(group);
+  }
+
+  function dismissDirectoryLink() {
+    if (!resolvedDirectoryLink && !groupDirectoryNavigation) return;
+    setDirectoryLinkResult(null);
+    onDismissGroupDirectoryLink?.();
   }
 
   function startNewGroup() {
@@ -394,6 +449,8 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
     setDirectorySelection(new Set());
     setTagFilter([]);
     setCategoryFilter("");
+    setTargetGroupFilter("");
+    setAgeGroupFilter([]);
     setDirectorySearch(""); setStatusFilter("all"); setGroupTypeFilter(""); setSortOrder("name_asc"); setDisplayMode("list"); setVisibleColumns(defaultGroupColumns); setSavedViews([]); setSelectedSavedViewId(""); setSavedViewName("");
     void loadSavedViews(controller.signal);
     return () => controller.abort();
@@ -407,6 +464,7 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
     if (!navigationTarget || loading || loadedDepartmentId !== departmentId) return;
     const group = groups.find((item) => item.id === navigationTarget.id);
     const noteId = navigationTarget.noteId;
+    dismissDirectoryLink();
     if (noteId && (!group || !groupNotesEnabled)) {
       setGroupNoteTarget({ departmentId, groupId: navigationTarget.id, noteId, requestId: navigationTarget.requestId });
       setDetailsGroup(null);
@@ -415,6 +473,8 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
       setDirectorySearch("");
       setTagFilter([]);
       setCategoryFilter("");
+      setTargetGroupFilter("");
+      setAgeGroupFilter([]);
       setStatusFilter("all");
       setGroupTypeFilter("");
       setSourceFilter("all");
@@ -426,10 +486,42 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
   }, [navigationTarget, groups, loading, loadedDepartmentId, departmentId, groupNotesEnabled, onNavigationHandled]);
 
   useEffect(() => {
+    if (!groupDirectoryNavigation || !pendingDirectoryLink || loading) return;
+    const { kind, id, requestId, onHandled } = groupDirectoryNavigation;
+    if (!(kind === "category" ? groupCategories.settled : groupAudiences.settled)) return;
+    const available = loadedDepartmentId === departmentId && (kind === "category" ? categoryNames.has(id) : audienceKinds.get(id) === kind);
+    closeGroupDetails(false);
+    const firstMatch = available ? groups.find(group => kind === "category" ? group.categoryId === id
+      : kind === "target" ? group.targetGroupId === id : group.ageGroupIds?.includes(id)) : undefined;
+    setSelectedId(firstMatch?.id ?? "");
+    setDirectorySearch("");
+    setTagFilter([]);
+    setStatusFilter("all");
+    setGroupTypeFilter("");
+    setSourceFilter("all");
+    setMyGroupsOnly(false);
+    setSortOrder("name_asc");
+    setSelectedSavedViewId("");
+    setSavedViewName("");
+    setEditing(false);
+    setDirectorySelection(new Set());
+    setDirectoryPagination({ filterKey: "", page: 1 });
+    setCategoryFilter(available && kind === "category" ? id : "");
+    setTargetGroupFilter(available && kind === "target" ? id : "");
+    setAgeGroupFilter(available && kind === "age" ? [id] : []);
+    setDirectoryLinkResult({ departmentId, kind, id, requestId, available });
+    onHandled(requestId);
+  }, [groupDirectoryNavigation, pendingDirectoryLink, loading, loadedDepartmentId, departmentId, groupCategories.settled,
+    groupAudiences.settled, categoryNames, audienceKinds, groups]);
+
+  useEffect(() => {
     if (!directorySearchNavigation) return;
+    dismissDirectoryLink();
     setDirectorySearch(directorySearchNavigation.query);
     setTagFilter([]);
     setCategoryFilter("");
+    setTargetGroupFilter("");
+    setAgeGroupFilter([]);
     setStatusFilter("active");
     setGroupTypeFilter("");
     setSourceFilter("all");
@@ -454,7 +546,7 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
     try {
       const url = action === "save" ? "/api/groups/views" : "/api/groups/views/" + encodeURIComponent(selectedSavedViewId);
       const name = savedViewName.trim();
-      const body = action === "rename" ? { name } : { name, searchText: directorySearch, statusFilter, groupTypeFilter, sourceFilter, myGroupsOnly, sortOrder, displayMode, visibleColumns, ...(groupTags.ready ? { tagIds: availableTagFilter } : {}), ...(groupCategories.ready ? { categoryFilter: availableCategoryFilter } : {}) };
+      const body = action === "rename" ? { name } : { name, searchText: directorySearch, statusFilter, groupTypeFilter, sourceFilter, myGroupsOnly, sortOrder, displayMode, visibleColumns, ...(groupTags.ready ? { tagIds: availableTagFilter } : {}), ...(groupCategories.ready ? { categoryFilter: availableCategoryFilter } : {}), ...(groupAudiences.ready ? { targetGroupFilter: activeTargetFilter, ageGroupIds: activeAgeFilter } : {}) };
       const response = await fetch(url, { method: action === "save" ? "POST" : "PATCH", headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken }, body: JSON.stringify(body) });
       const result = await response.json() as SavedGroupView | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? "Could not save this view." : "Could not save this view.");
@@ -485,11 +577,15 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
   }
 
   function applySavedView(id: string) {
+    dismissDirectoryLink();
     setNewGroupCategoryId("");
+    setNewGroupAudience(emptyAudienceValues);
     const view = savedViews.find((item) => item.id === id);
     setSelectedSavedViewId(id); setMyGroupsOnly(view?.myGroupsOnly ?? false); setSourceFilter(view?.sourceFilter ?? "all"); setSavedViewName(view?.name ?? ""); setDirectorySearch(view?.searchText ?? ""); setStatusFilter(view?.statusFilter ?? "all"); setGroupTypeFilter(view?.groupTypeFilter ?? ""); setSortOrder(view?.sortOrder ?? "name_asc");
     setTagFilter(view?.tagIds ?? []);
     setCategoryFilter(view?.categoryFilter ?? "");
+    setTargetGroupFilter(view?.targetGroupFilter ?? "");
+    setAgeGroupFilter(view?.ageGroupIds ?? []);
     setDisplayMode(view?.displayMode ?? "list");
     setVisibleColumns(view?.visibleColumns ?? defaultGroupColumns);
   }
@@ -574,6 +670,10 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
         headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
         body: JSON.stringify({ name, description, groupType: groupType.trim(), status: groupStatus, startsOn: startsOn || null, endsOn: endsOn || null,
           ...(!editing && groupCategories.ready ? { categoryId: categoryNames.has(newGroupCategoryId) ? newGroupCategoryId : null } : {}),
+          ...(!editing && groupAudiences.ready ? {
+            targetGroupId: audienceKinds.get(newGroupAudience.targetGroupId ?? "") === "target" ? newGroupAudience.targetGroupId : null,
+            ageGroupIds: newGroupAudience.ageGroupIds.filter(id => audienceKinds.get(id) === "age"),
+          } : {}),
         }),
       });
       const result = await response.json() as ChurchGroup | { error?: string };
@@ -583,6 +683,7 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
       else { setGroups((current) => [...current, result].sort((a, b) => a.name.localeCompare(b.name))); setSelectedId(result.id); }
       setEditing(false);
       setNewGroupCategoryId("");
+      setNewGroupAudience(emptyAudienceValues);
     } catch (reason) {
       if (currentGroupDepartment.current === departmentId) setError(reason instanceof Error ? reason.message : "Could not save the group.");
     }
@@ -751,23 +852,38 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
 
   return <>
     <div className={`demo-notice ${error ? "demo-notice-error" : ""}`}><span className="demo-dot" />{error ? translateModuleMessage("core-groups", getActiveLanguage(), error) : feedback || translate("groups.notice").replace("{place}", translate(departmentId ? "groups.yourChurch" : "groups.thisSite"))}{error && <button className="event-retry" type="button" onClick={() => void loadGroups()}>{translate("groups.tryAgain")}</button>}</div>
-    <section className="page-heading"><div><div className="eyebrow">{translate("groups.eyebrow")}</div><h1>{translate("groups.title")}</h1><p className="page-subtitle">{translate("groups.subtitle")}</p></div>{canManage && <button className="button button-primary" type="button" onClick={startNewGroup}><Plus size={17} />{" "}{translate("groups.new")}</button>}</section>
-    <section className="community-groups-layout">
+    <section className="page-heading"><div><div className="eyebrow">{translate("groups.eyebrow")}</div><h1>{translate("groups.title")}</h1><p className="page-subtitle">{translate("groups.subtitle")}</p></div>{canManage && !pendingDirectoryLink && !unavailableDirectoryLink && <button className="button button-primary" type="button" onClick={startNewGroup}><Plus size={17} />{" "}{translate("groups.new")}</button>}</section>
+    {pendingDirectoryLink || unavailableDirectoryLink ? <section className="directory-card">
+      <p role="status">{pendingDirectoryLink ? "Loading the group directory filter…" : "This group directory filter is unavailable."}</p>
+      <button type="button" className="button button-secondary" onClick={dismissDirectoryLink}>Show group directory</button>
+    </section> : <section className="community-groups-layout">
       <section className="directory-card community-group-list"><div className="directory-heading"><div><h2>{translate("groups.listTitle")}</h2><p>{(visibleGroups.length === 1 ? translate("groups.countOne") : translate("groups.count")).replace("{count}", String(visibleGroups.length))}</p></div></div>
-        <div className="community-group-directory-tools"><label className="search-field"><Search size={15} /><input type="search" value={directorySearch} onChange={(event) => { setDirectorySearch(event.target.value); }} placeholder={groupCategories.ready ? "Search groups by name, type, category or description" : "Search groups by name, type or description"}
-          aria-label={groupCategories.ready ? "Search groups by name, type, category or description" : "Search groups by name, type or description"} /></label><label><input type="checkbox" checked={myGroupsOnly} onChange={(event) => setMyGroupsOnly(event.target.checked)} /> My groups only</label><label className="community-group-status-filter">Group status<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as GroupStatusFilter); }}><option value="all">All statuses</option>{availableStatuses.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}</select></label><label className="community-group-status-filter">Group type<select value={groupTypeFilter} onChange={(event) => { setGroupTypeFilter(event.target.value); }}><option value="">All types</option>{availableGroupTypes.map((type) => <option key={type} value={type}>{type}</option>)}</select></label><label className="community-group-status-filter">Group source<select value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value as GroupSourceFilter)}><option value="all">All sources</option><option value="local">Local</option><option value="churchtools">ChurchTools</option><option value="elvanto">Elvanto</option></select></label><label className="community-group-status-filter">Sort groups<select value={sortOrder} onChange={(event) => { setSortOrder(event.target.value as GroupSortOrder); }}><option value="name_asc">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="members_desc">Most members</option><option value="start_desc">Newest start date</option>{groupCategories.ready && <option value="category_asc">Category A–Z</option>}</select></label>
+        <div className="community-group-directory-tools" onChange={dismissDirectoryLink}><label className="search-field"><Search size={15} /><input type="search" value={directorySearch} onChange={(event) => { setDirectorySearch(event.target.value); }} placeholder={groupAudiences.ready ? "Search groups by name or details" : groupCategories.ready ? "Search groups by name, type, category or description" : "Search groups by name, type or description"}
+          aria-label={groupAudiences.ready ? "Search groups by name or details" : groupCategories.ready ? "Search groups by name, type, category or description" : "Search groups by name, type or description"} /></label><label><input type="checkbox" checked={myGroupsOnly} onChange={(event) => setMyGroupsOnly(event.target.checked)} /> My groups only</label><label className="community-group-status-filter">Group status<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as GroupStatusFilter); }}><option value="all">All statuses</option>{availableStatuses.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}</select></label><label className="community-group-status-filter">Group type<select value={groupTypeFilter} onChange={(event) => { setGroupTypeFilter(event.target.value); }}><option value="">All types</option>{availableGroupTypes.map((type) => <option key={type} value={type}>{type}</option>)}</select></label><label className="community-group-status-filter">Group source<select value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value as GroupSourceFilter)}><option value="all">All sources</option><option value="local">Local</option><option value="churchtools">ChurchTools</option><option value="elvanto">Elvanto</option></select></label><label className="community-group-status-filter">Sort groups<select value={sortOrder} onChange={(event) => { setSortOrder(event.target.value as GroupSortOrder); }}><option value="name_asc">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="members_desc">Most members</option><option value="start_desc">Newest start date</option>{groupCategories.ready && <option value="category_asc">Category A–Z</option>}</select></label>
           {groupCategories.ready && <label className="community-group-status-filter">Group category<select value={availableCategoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
             <option value="">All categories</option><option value="uncategorized">Uncategorized</option>
             {groupCategories.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
           </select></label>}
         </div>
-        <GroupTagFilter tags={groupTags.tags} selectedIds={availableTagFilter} onChange={setTagFilter} />
+        {groupAudiences.ready && <GroupAudienceFilters audiences={groupAudiences.audiences} target={activeTargetFilter} ages={activeAgeFilter}
+          onTargetChange={id => { dismissDirectoryLink(); setTargetGroupFilter(id); }}
+          onAgesChange={ids => { dismissDirectoryLink(); setAgeGroupFilter(ids); }} />}
+        <GroupTagFilter tags={groupTags.tags} selectedIds={availableTagFilter} onChange={ids => { dismissDirectoryLink(); setTagFilter(ids); }} />
+        {directoryLinkChoices.length > 0 && <GroupDirectoryLinks key={departmentId} departmentId={departmentId} choices={directoryLinkChoices} />}
         {canManage && groupTags.ready && <GroupTagCatalog key={departmentId} {...groupTags} busy={classificationControlsDisabled} />}
         {canManage && groupCategories.ready && <GroupCategoryCatalog key={`category-catalog:${departmentId}`} {...groupCategories} busy={classificationControlsDisabled} />}
-        {!detailsGroup && <>{groupTagFeedback}{groupCategoryFeedback}</>}
+        {canManage && groupAudiences.ready && <>
+          <GroupAudienceCatalog key={departmentId + ":target"} {...groupAudiences} audienceKind="target" busy={classificationControlsDisabled} />
+          <GroupAudienceCatalog key={departmentId + ":age"} {...groupAudiences} audienceKind="age" busy={classificationControlsDisabled} />
+        </>}
+        {!detailsGroup && <>{groupTagFeedback}{groupCategoryFeedback}{groupAudienceFeedback}</>}
         <div className="community-saved-group-views"><select aria-label="Load a saved group view" value={selectedSavedViewId} onChange={(event) => applySavedView(event.target.value)}><option value="">Saved views</option>{savedViews.map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}</select><input value={savedViewName} maxLength={80} onChange={(event) => setSavedViewName(event.target.value)} placeholder="View name" aria-label="Saved view name" /><button className="button button-secondary" type="button" disabled={saving || groupClassificationsBusy || !savedViewName.trim()} onClick={() => void saveDirectoryView()}>{saving ? "Saving..." : "Save view"}</button>{selectedSavedViewId && <><button className="button button-secondary" type="button" disabled={saving || groupClassificationsBusy || !savedViewName.trim()} onClick={() => void saveDirectoryView("update")}>Update view</button><button className="button button-secondary" type="button" disabled={saving || groupClassificationsBusy || !savedViewName.trim()} onClick={() => void saveDirectoryView("rename")}>Rename</button><button className="button button-secondary" type="button" disabled={saving || groupClassificationsBusy} onClick={() => void deleteSavedView()}>Delete</button></>}</div>
         <div className="community-group-directory-tools">
           <button className="button button-secondary" type="button" disabled={loading || loadedDepartmentId !== departmentId || visibleGroups.length === 0} onClick={() => downloadGroupDirectory()}><Download size={14} />Export directory CSV</button>
+          {canManage && groupAudiences.ready && displayMode === "table" && loadedDepartmentId === departmentId && selectedDirectoryGroups.length > 0 && <GroupBulkAudiences
+            key={departmentId + ":audiences"} {...groupAudiences} busy={classificationControlsDisabled || loading} groups={selectedDirectoryGroups.map(group => ({
+              groupId: group.id, expectedTargetGroupId: group.targetGroupId ?? null, expectedAgeGroupIds: group.ageGroupIds ?? [],
+            }))} />}
           {canManage && groupCategories.ready && displayMode === "table" && loadedDepartmentId === departmentId && selectedDirectoryGroups.length > 0 && <GroupBulkCategory
             key={departmentId} {...groupCategories} busy={classificationControlsDisabled || loading}
             groups={selectedDirectoryGroups.map(group => ({ groupId: group.id, expectedCategoryId: group.categoryId ?? null }))} />}
@@ -837,12 +953,13 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
                 <td><button type="button" className="button button-secondary" onClick={() => { openGroupDetails(group); }}>{group.name}</button>
                   {categoryNames.has(group.categoryId ?? "") && <div data-no-translate>{categoryNames.get(group.categoryId ?? "")}</div>}
                   <GroupTagChips tags={groupTags.tags} tagIds={group.tagIds} />
+                  <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(group)} />
                 </td>
                 {displayedColumns.map(({ key, value }) => <td key={key}>{value(group) ?? "—"}</td>)}
               </tr>)}</tbody>
             </table>
           </div>
-        ) : <div className="community-group-options">{pageGroups.map((group) => <button type="button" key={group.id} className={`community-group-option${selectedId === group.id ? " is-active" : ""}`} onClick={() => { openGroupDetails(group); }}><span className="community-group-icon"><ContactRound size={17} /></span><span><strong>{group.name}</strong><small>{group.groupType ? `${group.groupType} · ` : ""}{group.memberCount} {group.memberCount === 1 ? translate("groups.person") : translate("groups.people")} · {group.status}</small>{categoryNames.has(group.categoryId ?? "") && <small data-no-translate>{categoryNames.get(group.categoryId ?? "")}</small>}<GroupTagChips tags={groupTags.tags} tagIds={group.tagIds} /></span></button>)}</div> : <p className="community-empty">{((directorySearch || statusFilter !== "all" || groupTypeFilter || sourceFilter !== "all" || myGroupsOnly || availableTagFilter.length || availableCategoryFilter) ? "No groups match these filters." : translate("groups.none"))}</p>}
+        ) : <div className="community-group-options">{pageGroups.map((group) => <button type="button" key={group.id} className={`community-group-option${selectedId === group.id ? " is-active" : ""}`} onClick={() => { openGroupDetails(group); }}><span className="community-group-icon"><ContactRound size={17} /></span><span><strong>{group.name}</strong><small>{group.groupType ? `${group.groupType} · ` : ""}{group.memberCount} {group.memberCount === 1 ? translate("groups.person") : translate("groups.people")} · {group.status}</small>{categoryNames.has(group.categoryId ?? "") && <small data-no-translate>{categoryNames.get(group.categoryId ?? "")}</small>}<GroupTagChips tags={groupTags.tags} tagIds={group.tagIds} /><GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(group)} /></span></button>)}</div> : <p className="community-empty">{((directorySearch || statusFilter !== "all" || groupTypeFilter || sourceFilter !== "all" || myGroupsOnly || availableTagFilter.length || availableCategoryFilter || activeAgeFilter.length || activeTargetFilter) ? "No groups match these filters." : translate("groups.none"))}</p>}
         {!loading && loadedDepartmentId === departmentId && directoryPageCount > 1 && <nav className="table-footer" aria-label="Groups directory pages">
           <span aria-live="polite">Showing {directoryOffset + 1}–{directoryOffset + pageGroups.length} of {visibleGroups.length} groups</span>
           <div className="form-actions">
@@ -855,6 +972,11 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
       <section className="directory-card community-group-detail">
         {selected ? <>
           <div className="directory-heading"><div><h2>{selected.name}</h2><p>{selected.importedFrom ? translate("groups.importedReadOnly") : selected.description || translate("groups.descriptionFallback")}</p><small className="community-group-lifecycle">{selected.groupType ? `${selected.groupType} · ` : ""}{selected.status}{selected.startsOn ? ` · starts ${formatUserDate(selected.startsOn)}` : ""}{selected.endsOn ? ` · ends ${formatUserDate(selected.endsOn)}` : ""}</small></div>{canManage && !selected.importedFrom && <div className="community-inline-actions"><button className="button button-secondary" type="button" onClick={() => setEditing((current) => !current)}><Pencil size={14} />{editing ? translate("groups.cancelEdit") : translate("groups.edit")}</button><button className="button button-danger" type="button" onClick={() => void deleteGroup(selected)}><Trash2 size={14} />{translate("groups.delete")}</button></div>}</div>
+          {groupAudiences.ready && loadedDepartmentId === departmentId && !detailsGroup && <>
+            <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(selected)} details />
+            {canManage && <GroupAudienceOverview key={selected.id + ":audiences"} {...groupAudiences}
+              value={groupAudienceValues(selected)} groupId={selected.id} busy={classificationControlsDisabled} />}
+          </>}
           {groupCategories.ready && loadedDepartmentId === departmentId && !detailsGroup && <GroupCategoryOverview
             key={`category:${selected.id}`} {...groupCategories} busy={classificationControlsDisabled} groupId={selected.id} categoryId={selected.categoryId ?? null} canManage={canManage} />}
           {groupTags.ready && loadedDepartmentId === departmentId && !detailsGroup && <GroupTagOverview
@@ -934,26 +1056,32 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
           onChange={event => setNewGroupCategoryId(event.target.value)} disabled={classificationControlsDisabled}>
           <option value="">Uncategorized</option>
           {groupCategories.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
-        </select></label>}<label>Lifecycle status<select value={groupStatus} onChange={(event) => setGroupStatus(event.target.value as GroupLifecycleStatus)}><option value="active">Active</option><option value="draft">Draft</option><option value="ended">Ended</option><option value="archived">Archived</option></select></label><label>Start date <span className="optional-label">optional</span><input type="date" value={startsOn} onChange={(event) => setStartsOn(event.target.value)} /></label><label>End date <span className="optional-label">optional</span><input type="date" value={endsOn} onChange={(event) => setEndsOn(event.target.value)} min={startsOn || undefined} /></label><div className="community-inline-actions">
+        </select></label>}{groupAudiences.ready && <GroupAudienceInputs audiences={groupAudiences.audiences} value={newGroupAudience}
+          onChange={setNewGroupAudience} busy={classificationControlsDisabled} />}<label>Lifecycle status<select value={groupStatus} onChange={(event) => setGroupStatus(event.target.value as GroupLifecycleStatus)}><option value="active">Active</option><option value="draft">Draft</option><option value="ended">Ended</option><option value="archived">Archived</option></select></label><label>Start date <span className="optional-label">optional</span><input type="date" value={startsOn} onChange={(event) => setStartsOn(event.target.value)} /></label><label>End date <span className="optional-label">optional</span><input type="date" value={endsOn} onChange={(event) => setEndsOn(event.target.value)} min={startsOn || undefined} /></label><div className="community-inline-actions">
           <button className="button button-primary" type="submit" disabled={classificationControlsDisabled || loadedDepartmentId !== departmentId || !name.trim()}><Plus size={16} />{translate("groups.create")}</button>
           {visibleGroups.length > 0 && <button className="button button-secondary" type="button" disabled={saving}
-            onClick={() => { setNewGroupCategoryId(""); setSelectedId(visibleGroups[0].id); }}>{translate("events.cancel")}</button>}
+            onClick={() => { setNewGroupCategoryId(""); setNewGroupAudience(emptyAudienceValues); setSelectedId(visibleGroups[0].id); }}>{translate("events.cancel")}</button>}
         </div></form> : <p className="community-empty">{translate("groups.selectHint")}</p>}
       </section>
-    </section>
-    {!loadingDirectNote && unavailableNoteDepartment === departmentId && <div className="community-empty">
+    </section>}
+    {!pendingDirectoryLink && !unavailableDirectoryLink && !loadingDirectNote && unavailableNoteDepartment === departmentId && <div className="community-empty">
       <p role="status">{groupNoteUnavailableMessage(getActiveLanguage())}</p>
       <button className="button button-secondary" type="button" onClick={() => closeGroupDetails()}>{translate("events.close")}</button>
     </div>}
-    {!loadingDirectNote && loadedDepartmentId === departmentId && detailsGroup && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeGroupDetails()}><section className="modal item-details-modal" role="dialog" aria-modal="true" aria-labelledby="group-details-title"><div className="modal-heading"><div><span className="eyebrow">{translate("groups.eyebrow")}</span><h2 id="group-details-title">{detailsGroup.name}</h2><p>{detailsGroup.groupType ? `${detailsGroup.groupType} · ` : ""}{detailsGroup.importedFrom ? translate("groups.importedReadOnly") : translate("groups.personCount").replace("{count}", String(detailsGroup.memberCount))}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => closeGroupDetails()}>×</button></div><dl className="event-details-grid"><div><dt>Group type</dt><dd>{detailsGroup.groupType || "Not set"}</dd></div><div><dt>{translate("groups.members")}</dt><dd>{detailsGroup.memberCount}</dd></div><div><dt>{translate("groups.description")}</dt><dd>{detailsGroup.description || translate("groups.descriptionFallback")}</dd></div></dl>{loadedDepartmentId === departmentId && selected?.id === detailsGroup.id && selected.meetingPlace
+    {!pendingDirectoryLink && !unavailableDirectoryLink && !loadingDirectNote && loadedDepartmentId === departmentId && detailsGroup && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeGroupDetails()}><section className="modal item-details-modal" role="dialog" aria-modal="true" aria-labelledby="group-details-title"><div className="modal-heading"><div><span className="eyebrow">{translate("groups.eyebrow")}</span><h2 id="group-details-title">{detailsGroup.name}</h2><p>{detailsGroup.groupType ? `${detailsGroup.groupType} · ` : ""}{detailsGroup.importedFrom ? translate("groups.importedReadOnly") : translate("groups.personCount").replace("{count}", String(detailsGroup.memberCount))}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => closeGroupDetails()}>×</button></div><dl className="event-details-grid"><div><dt>Group type</dt><dd>{detailsGroup.groupType || "Not set"}</dd></div><div><dt>{translate("groups.members")}</dt><dd>{detailsGroup.memberCount}</dd></div><div><dt>{translate("groups.description")}</dt><dd>{detailsGroup.description || translate("groups.descriptionFallback")}</dd></div></dl>{loadedDepartmentId === departmentId && selected?.id === detailsGroup.id && selected.meetingPlace
       && <GroupMeetingPlaceDetails place={selected.meetingPlace} />}{loadedDepartmentId === departmentId && selected?.id === detailsGroup.id && onOpenCalendarAppointment &&
       <GroupSignupAppointments key={departmentId + ":" + detailsGroup.id} departmentId={departmentId} groupId={detailsGroup.id}
         onOpen={(target) => { closeGroupDetails(); onOpenCalendarAppointment(target); }} />}
+      {groupAudiences.ready && currentDetailGroup && <>
+        <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(currentDetailGroup)} details />
+        {canManage && <GroupAudienceOverview key={detailsGroup.id + ":audiences"} {...groupAudiences}
+          value={groupAudienceValues(currentDetailGroup)} groupId={detailsGroup.id} busy={classificationControlsDisabled} />}
+      </>}
       {groupCategories.ready && currentDetailGroup && <GroupCategoryOverview key={`category:${detailsGroup.id}`} {...groupCategories} busy={classificationControlsDisabled}
         groupId={detailsGroup.id} categoryId={currentDetailGroup.categoryId ?? null} canManage={canManage} />}
       {groupTags.ready && <GroupTagOverview key={detailsGroup.id} {...groupTags} busy={classificationControlsDisabled} groupId={detailsGroup.id}
         tagIds={currentDetailGroup?.tagIds} canManage={canManage} />}
-      {groupTagFeedback}{groupCategoryFeedback}
+      {groupTagFeedback}{groupCategoryFeedback}{groupAudienceFeedback}
       {groupNotesEnabled && <GroupNotesPanel key={groupNoteTarget?.requestId ?? 0} departmentId={departmentId}
         groupId={detailsGroup.id} csrfToken={csrfToken} language={getActiveLanguage()}
         targetNoteId={groupNoteTarget?.departmentId === departmentId && groupNoteTarget.groupId === detailsGroup.id ? groupNoteTarget.noteId : undefined} />}

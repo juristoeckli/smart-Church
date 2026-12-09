@@ -27,3 +27,9 @@ Signed-in location members see assigned tags in the Groups directory. They can f
 Groups managers can maintain a category catalog for each location and assign a category to one or several groups. They can select a category when creating a group or classify an imported group locally. Duplicate drafts carry the source group's category and tags. A bulk change checks every selected group's current category before applying any updates. Deleting a category clears its assignments and saved-view filters.
 
 Readers can search by category name, sort by category, and filter to a category or to uncategorized groups. A saved view can combine a category filter with tags and other directory filters. Category definitions and assignments are included in the Community standby snapshot.
+
+## Target and age groups
+
+Groups managers maintain separate target and age catalogs for each location. They can add, rename, reorder, and delete choices. A group can have one target group and up to 50 age groups. Managers can enter the choices during creation or update selected groups in bulk. Duplicate drafts carry their source's audience choices.
+
+Readers see available classifications in the group directory and can search by audience name. They can filter by one target group and by any selected age group, in combination with categories and tags. Named views save these filters. Direct category, target-group, and age-group links open the exact directory filter after the viewer signs in and the location is selected. Deleting a choice clears its assignments and removes it from saved filters. The Community standby snapshot preserves definitions, ordering, and assignments.

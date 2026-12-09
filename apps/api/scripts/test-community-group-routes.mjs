@@ -29,6 +29,13 @@ try {
     ["DELETE", "/api/groups/categories/:categoryId"],
     ["PUT", "/api/groups/:groupId/category"],
     ["PUT", "/api/groups/bulk-category"],
+    ["GET", "/api/groups/audiences"],
+    ["POST", "/api/groups/audiences"],
+    ["PUT", "/api/groups/audiences/:id"],
+    ["DELETE", "/api/groups/audiences/:id"],
+    ["PUT", "/api/groups/audiences/order"],
+    ["PUT", "/api/groups/:groupId/audiences"],
+    ["PUT", "/api/groups/bulk-audiences"],
   ];
   for (const [method, url] of expectedRoutes) {
     assert.equal(app.hasRoute({ method, url }), true, `${method} ${url} is registered`);

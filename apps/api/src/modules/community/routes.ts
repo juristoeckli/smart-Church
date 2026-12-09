@@ -19,7 +19,8 @@ import { defaultSignupPolicy, editableSignupPolicy, normalizeSignupPolicy, signu
 import { sendPublicSignupQr } from "../../public-signup-qr.js";
 import { registerGroupDuplication } from "./group-duplication.js";
 import { createGroupWithdrawalReceipt, registerPublicGroupWithdrawal } from "./group-withdrawal.js";
-import { registerGroupTags } from "./group-tags.js";
+import { normalizeGroupTagIds, registerGroupTags } from "./group-tags.js";
+import { ageGroupIdsSchema, registerGroupAudiences, targetGroupIdSchema } from "./group-audiences.js";
 import { registerGroupCategories } from "./group-categories.js";
 import { registerGroupDirectoryViews } from "./group-directory-views.js";
 import { registerCommunityReplication } from "./replication.js";
@@ -36,9 +37,9 @@ type BookingRow = {
   purpose: string; starts_at: Date | string; ends_at: Date | string; status: ResourceBooking["status"]; is_intake_request?: boolean; created_at: Date | string;
 };
 
-function mapGroup(row: { id: string; name: string; description: string; group_type?: string | null; tag_ids?: string[]; category_id?: string | null; status?: GroupLifecycleStatus; starts_on?: string | Date | null; ends_on?: string | Date | null; member_count: number; member_ids: string[]; member_details?: ChurchGroup["memberDetails"]; created_at: Date | string; source_system?: string | null; public_signup_enabled?: boolean; public_signup_token?: string | null }): ChurchGroup {
+function mapGroup(row: { id: string; name: string; description: string; group_type?: string | null; tag_ids?: string[]; category_id?: string | null; target_group_id?: string | null; age_group_ids?: string[]; status?: GroupLifecycleStatus; starts_on?: string | Date | null; ends_on?: string | Date | null; member_count: number; member_ids: string[]; member_details?: ChurchGroup["memberDetails"]; created_at: Date | string; source_system?: string | null; public_signup_enabled?: boolean; public_signup_token?: string | null }): ChurchGroup {
   const memberDetails = (row.member_details ?? []).map((member) => ({ contactId: member.contactId, role: member.role, status: member.status, ...(member.joinedOn ? { joinedOn: String(member.joinedOn).slice(0, 10) } : {}) }));
-  return { id: row.id, name: row.name, description: row.description, ...(row.group_type?.trim() ? { groupType: row.group_type.trim() } : {}), ...(row.tag_ids ? { tagIds: row.tag_ids } : {}), ...(row.category_id !== undefined ? { categoryId: row.category_id } : {}), status: row.status ?? "active", startsOn: row.starts_on ? String(row.starts_on).slice(0, 10) : null, endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null, memberCount: Number(row.member_count), memberIds: row.member_ids ?? [], memberDetails, createdAt: new Date(row.created_at).toISOString(), publicSignupEnabled: row.public_signup_enabled ?? false, ...(row.public_signup_token ? { publicSignupToken: row.public_signup_token } : {}), ...(row.source_system === "churchtools" || row.source_system === "elvanto" ? { importedFrom: row.source_system } : {}) };
+  return { id: row.id, name: row.name, description: row.description, ...(row.group_type?.trim() ? { groupType: row.group_type.trim() } : {}), ...(row.tag_ids ? { tagIds: row.tag_ids } : {}), ...(row.category_id !== undefined ? { categoryId: row.category_id } : {}), ...(row.target_group_id !== undefined ? { targetGroupId: row.target_group_id } : {}), ...(row.age_group_ids ? { ageGroupIds: row.age_group_ids } : {}), status: row.status ?? "active", startsOn: row.starts_on ? String(row.starts_on).slice(0, 10) : null, endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null, memberCount: Number(row.member_count), memberIds: row.member_ids ?? [], memberDetails, createdAt: new Date(row.created_at).toISOString(), publicSignupEnabled: row.public_signup_enabled ?? false, ...(row.public_signup_token ? { publicSignupToken: row.public_signup_token } : {}), ...(row.source_system === "churchtools" || row.source_system === "elvanto" ? { importedFrom: row.source_system } : {}) };
 }
 
 function mapBookableResource(row: BookableResourceRow): BookableResource & { calendarRequired: boolean; managerBookingOnly: boolean } {
@@ -63,6 +64,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
 
     registerGroupTags(routes, dependencies, department);
     registerGroupCategories(routes, dependencies, department);
+    registerGroupAudiences(routes, dependencies, department);
     routes.get("/api/groups", async (request, reply) => {
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
@@ -80,6 +82,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
                  WHERE membership.department_id=g.department_id AND membership.user_id=$2 AND own_member.status='active') AS is_my_group,
                 ARRAY(SELECT tag.tag_id FROM group_tag_assignments tag WHERE tag.department_id=g.department_id AND tag.group_id=g.id ORDER BY tag.tag_id) AS tag_ids,
                 (SELECT category.category_id FROM group_category_assignments category WHERE category.department_id=g.department_id AND category.group_id=g.id) AS category_id,
+                (SELECT definition_id FROM group_audience_assignments WHERE department_id=g.department_id AND group_id=g.id AND kind='target') AS target_group_id,
+                ARRAY(SELECT definition_id FROM group_audience_assignments WHERE department_id=g.department_id AND group_id=g.id AND kind='age' ORDER BY definition_id) AS age_group_ids,
                 count(gm.contact_id)::int AS member_count,
                 COALESCE(array_agg(gm.contact_id) FILTER (WHERE gm.contact_id IS NOT NULL), ARRAY[]::uuid[]) AS member_ids,
                 COALESCE(json_agg(json_build_object('contactId',gm.contact_id,'role',gm.role,'status',gm.status,'joinedOn',gm.joined_on) ORDER BY lower(c.last_name),lower(c.first_name)) FILTER (WHERE gm.contact_id IS NOT NULL), '[]'::json) AS member_details
@@ -109,12 +113,15 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     registerGroupDirectoryViews(routes, dependencies, department);
     registerGroupDuplication(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
 
-    routes.post<{ Body: { name: string; description?: string; groupType?: string; categoryId?: string | null; status?: GroupLifecycleStatus; startsOn?: string | null; endsOn?: string | null } }>("/api/groups", { schema: {
-      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, groupType: { type: "string", maxLength: 80 }, categoryId: { type: ["string", "null"], format: "uuid" }, status: { type: "string", enum: ["active", "draft", "ended", "archived"] }, startsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] }, endsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } },
+    routes.post<{ Body: { name: string; description?: string; groupType?: string; categoryId?: string | null; targetGroupId?: string | null; ageGroupIds?: string[]; status?: GroupLifecycleStatus; startsOn?: string | null; endsOn?: string | null } }>("/api/groups", { schema: {
+      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, groupType: { type: "string", maxLength: 80 }, categoryId: { type: ["string", "null"], format: "uuid" }, targetGroupId: targetGroupIdSchema, ageGroupIds: ageGroupIdsSchema, status: { type: "string", enum: ["active", "draft", "ended", "archived"] }, startsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] }, endsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } },
     } }, async (request, reply) => {
       const departmentId = await department(request, reply, "groups_manage");
       if (!departmentId) return reply;
-      if (request.body.categoryId != null && !validateMutation(request, reply)) return reply;
+      const { categoryId = null, targetGroupId = null } = request.body;
+      const ageGroupIds = normalizeGroupTagIds(request.body.ageGroupIds ?? []);
+      if (!ageGroupIds) return reply.code(400).send({ error: "Choose distinct age groups." });
+      if ((categoryId || targetGroupId || ageGroupIds.length) && !validateMutation(request, reply)) return reply;
       const name = request.body.name.trim();
       const description = request.body.description?.trim() ?? "";
       const groupType = request.body.groupType?.trim() ?? "";
@@ -127,19 +134,33 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         const result = await pool!.query(
           `WITH category AS (
              SELECT id FROM group_category_definitions WHERE department_id=$2 AND id=$9::uuid FOR KEY SHARE
+           ), target AS (
+             SELECT id,kind FROM group_audience_definitions WHERE department_id=$2 AND kind='target' AND id=$10::uuid FOR KEY SHARE
+           ), ages AS (
+             SELECT id,kind FROM group_audience_definitions WHERE department_id=$2 AND kind='age' AND id=ANY($11::uuid[])
+              ORDER BY id FOR KEY SHARE
            ), created AS (
              INSERT INTO church_groups (id,department_id,name,description,group_type,status,starts_on,ends_on)
-             SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE $9::uuid IS NULL OR EXISTS(SELECT 1 FROM category)
+             SELECT $1,$2,$3,$4,$5,$6,$7,$8
+              WHERE ($9::uuid IS NULL OR EXISTS(SELECT 1 FROM category))
+                AND ($10::uuid IS NULL OR EXISTS(SELECT 1 FROM target))
+                AND (SELECT count(*) FROM ages)=cardinality($11::uuid[])
              RETURNING id,name,description,group_type,status,starts_on,ends_on,created_at
            ), assigned AS (
              INSERT INTO group_category_assignments (department_id,group_id,category_id)
              SELECT $2,created.id,category.id FROM created CROSS JOIN category
              RETURNING group_id,category_id
+           ), audiences AS (
+             INSERT INTO group_audience_assignments (department_id,group_id,definition_id,kind)
+             SELECT $2,created.id,selected.id,selected.kind
+               FROM created CROSS JOIN (SELECT id,kind FROM target UNION ALL SELECT id,kind FROM ages) selected
            )
-           SELECT created.*,assigned.category_id FROM created LEFT JOIN assigned ON assigned.group_id=created.id`,
-          [randomUUID(), departmentId, name, description, groupType, status, startsOn, endsOn, request.body.categoryId ?? null],
+           SELECT created.*,assigned.category_id,(SELECT id FROM target) AS target_group_id,
+                  ARRAY(SELECT id FROM ages ORDER BY id) AS age_group_ids
+             FROM created LEFT JOIN assigned ON assigned.group_id=created.id`,
+          [randomUUID(), departmentId, name, description, groupType, status, startsOn, endsOn, categoryId, targetGroupId, ageGroupIds],
         );
-        if (!result.rowCount) return reply.code(400).send({ error: "Choose a category from this location." });
+        if (!result.rowCount) return reply.code(400).send({ error: "Choose a category, target group and age groups from this location." });
         return reply.code(201).send(mapGroup({ ...result.rows[0], member_count: 0, member_ids: [] }));
       } catch (error) {
         if (error && typeof error === "object" && "code" in error && error.code === "23505") return reply.code(409).send({ error: "A group with that name already exists." });

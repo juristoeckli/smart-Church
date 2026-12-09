@@ -3,6 +3,13 @@ import type { PoolClient } from "pg";
 import type { LocationPermission } from "@smart-church/contracts";
 import type { ModuleServerContext } from "../module-sdk.js";
 
+const filterId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+export function normalizeGroupDirectoryFilter(value: string) {
+  if (value === "" || value === "uncategorized") return value;
+  return value.length === 36 && filterId.test(value) ? value.toLowerCase() : null;
+}
+
 export type GroupCatalogDepartment = (request: FastifyRequest, reply: FastifyReply, permission?: LocationPermission) => Promise<string | null>;
 
 export async function lockGroupDirectoryCatalog(client: Pick<PoolClient, "query">, departmentId: string) {

@@ -8,7 +8,6 @@ type Category = { id: string; name: string };
 type SelectedGroup = { groupId: string; expectedCategoryId: string | null };
 type CategoryChange = { categoryId: string | null };
 type AssignmentState = { id: string; categoryId: string | null };
-const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const uuid = { type: "string", format: "uuid" } as const;
 const nullableUuid = { type: ["string", "null"], format: "uuid" } as const;
 const categoryParams = { type: "object", additionalProperties: false, required: ["categoryId"], properties: { categoryId: uuid } } as const;
@@ -17,11 +16,6 @@ const categoryName = { type: "object", additionalProperties: false, required: ["
   properties: { name: { type: "string", minLength: 1, maxLength: 80 } },
 } as const;
 const groupsLimit = 100;
-
-export function normalizeGroupCategoryFilter(value: string) {
-  if (value === "" || value === "uncategorized") return value;
-  return value.length === 36 && uuidPattern.test(value) ? value.toLowerCase() : null;
-}
 
 export async function groupCategoryExists(db: Pick<PoolClient, "query">, departmentId: string, categoryId: string) {
   const found = await db.query("SELECT 1 FROM group_category_definitions WHERE department_id=$1 AND id=$2", [departmentId, categoryId]);
