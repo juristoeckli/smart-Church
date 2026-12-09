@@ -12,6 +12,7 @@ export async function addResourcesToNewCalendarAppointment(client: PoolClient, o
   departmentId: string; calendarId: string; appointmentId: string; userId: string; canManageResources: boolean;
   startsAt: string; endsAt: string; authoredTimeZone?: string | null; allDay: boolean; privateTitle: boolean; title: string;
   selections: ResourceSelection[]; recurrence?: Recurrence | null;
+  seriesAdjustments?: { excludedStarts: string[]; extraDates: Array<{ startsAt: string; endsAt: string }> };
 }) {
   const { departmentId, calendarId, appointmentId, userId, canManageResources } = options;
   if (!isServerModuleEnabled("resource-scheduler")) return { status: 409, error: "Resource Scheduler is unavailable at this location." } as const;
@@ -45,22 +46,27 @@ export async function addResourcesToNewCalendarAppointment(client: PoolClient, o
   }
   const endByHorizon = recurrence?.endsOn && recurrence.endsOn <= horizonDate ? recurrence.endsOn : undefined;
   const through = manualDates?.at(-1) ?? endByHorizon ?? horizonDate;
+  const excludedStarts = new Set(options.seriesAdjustments?.excludedStarts);
+  const extraEnds = new Map(options.seriesAdjustments?.extraDates.map(({ startsAt, endsAt }) => [startsAt, endsAt]));
+  // Keep a sentinel past the effective limit, even when every skipped occurrence appears in the expansion.
   const originals = recurrence ? occurrenceStarts(
-    { starts_at: options.startsAt, recurrence }, startDate + "T00:00:00", through + "T23:59:59", 101,
+    { starts_at: options.startsAt, recurrence }, startDate + "T00:00:00", through + "T23:59:59", 101 + excludedStarts.size,
   ).map(localDateTime) : [options.startsAt];
-  if (originals.length > 100 || originals.length * options.selections.length > 500) {
+  const bookingStarts = [...originals, ...extraEnds.keys()].filter((original) => !excludedStarts.has(original)).sort();
+  if (bookingStarts.length > 100 || bookingStarts.length * options.selections.length > 500) {
     return { status: 400, error: "Reserve up to 100 dates and 500 total resource bookings per appointment save." } as const;
   }
-  if (!originals.length) return { status: 400, error: "There are no occurrences to reserve. Review the repeat dates." } as const;
+  if (!bookingStarts.length) return { status: 400, error: "There are no occurrences to reserve. Review the repeat dates." } as const;
   if (recurrence && !manualDates && !endByHorizon && (!recurrence.count || originals.length < recurrence.count)) {
     return { status: 400, error: "The full booking series must fit within the next twelve months." } as const;
   }
   const duration = wallDate(options.endsAt).getTime() - wallDate(options.startsAt).getTime();
   const occurrences: Array<{ original: string; startsAt: Date; endsAt: Date; localDate: string; allDayDate?: string }> = [];
-  for (const original of originals) {
-    const end = localDateTime(new Date(wallDate(original).getTime() + duration));
+  for (const original of bookingStarts) {
+    const extraEnd = extraEnds.get(original);
+    const end = extraEnd ?? localDateTime(new Date(wallDate(original).getTime() + duration));
     const window = calendarBookingWindow(original, end, options.allDay, authoredZone);
-    if (!window || (window.shifted && !options.allDay && (!recurrence || original === options.startsAt))) {
+    if (!window || (window.shifted && !options.allDay && (extraEnd || !recurrence || original === options.startsAt))) {
       return { status: 400, error: "Choose valid booking times for the appointment on " + original.slice(0, 10) + "." } as const;
     }
     const startsAt = new Date(window.startsAtUtc), endsAt = new Date(window.endsAtUtc);

@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { addDays, cleanLocalDateTime, localDateTime, calendarOccurrenceExists, occurrenceStarts, startOfDay, type Recurrence } from "../../calendar-occurrences.js";
 import { appointmentWallTime, canonicalTimeZone, resolveAppointmentWallTime } from "../../calendar-time.js";
 import { calendarAppointmentAudienceSql } from "./appointment-audience.js";
+import { countedCalendarOccurrenceStarts } from "./counted-occurrences.js";
 
 type Search = {
   departmentId: string;
@@ -39,39 +40,6 @@ const effectiveStart = `left(replace(btrim(exception.overrides->>'startsAt'),' '
 const whenMoved = `${effectiveStart} BETWEEN to_char($6::timestamp,'YYYY-MM-DD"T"HH24:MI:SS') AND to_char($7::timestamp,'YYYY-MM-DD"T"HH24:MI:SS')`;
 const overrideFields = ["title", "subtitle", "place"].map(field => `(${effectiveField(field)}) ILIKE $5 ESCAPE '!'`).join(" OR ");
 
-function calendarPeriod(date: Date, frequency: Recurrence["frequency"]) {
-  const first = new Date(date);
-  if (frequency === "weekly") return addDays(first, -((first.getUTCDay() + 6) % 7));
-  if (frequency === "monthly" || frequency === "monthly_weekday" || frequency === "yearly") first.setUTCDate(1);
-  return first;
-}
-
-function nextPeriod(date: Date, frequency: Recurrence["frequency"], interval: number) {
-  if (frequency === "daily" || frequency === "weekly") return addDays(date, interval * (frequency === "weekly" ? 7 : 1));
-  const next = new Date(date);
-  if (frequency === "yearly") next.setUTCFullYear(next.getUTCFullYear() + interval);
-  else next.setUTCMonth(next.getUTCMonth() + interval);
-  return next;
-}
-
-function countedStarts(series: Series, through: string) {
-  const rule = series.recurrence!;
-  const count = Math.min(rule.count!, 500);
-  const interval = Math.min(365, Math.max(1, Math.floor(Number(rule.interval) || 1)));
-  const limit = rule.endsOn && rule.endsOn < through.slice(0, 10) ? rule.endsOn : through.slice(0, 10);
-  const lastDay = startOfDay(limit);
-  const dates: string[] = [];
-  const matchSeries = { ...series, recurrence: { ...rule, count: undefined } };
-  const first = calendarPeriod(startOfDay(series.starts_at), rule.frequency);
-  for (let period = first; dates.length < count && period <= lastDay; period = nextPeriod(period, rule.frequency, interval)) {
-    // Skip ineligible periods while reusing the Calendar matcher for weekday and date rules.
-    const end = localDateTime(addDays(nextPeriod(period, rule.frequency === "yearly" ? "monthly" : rule.frequency, 1), -1)).slice(0, 10);
-    const matches = occurrenceStarts(matchSeries, localDateTime(period), (end > limit ? limit : end) + lastSecond, count - dates.length);
-    dates.push(...matches.map(localDateTime));
-  }
-  return dates;
-}
-
 function originalStarts(series: Series, from: string, to: string, exact: boolean) {
   const rule = series.recurrence;
   const fallbackStart = series.starts_at.slice(0, 10) + midnight;
@@ -82,7 +50,7 @@ function originalStarts(series: Series, from: string, to: string, exact: boolean
   });
   if (rule?.count && rule.frequency !== "manual") {
     const through = [to, ...(exact ? [fallbackEnd] : []), ...seeds.map(seed => seed.start)].sort().at(-1)!;
-    const counted = new Set(countedStarts(series, through));
+    const counted = new Set(countedCalendarOccurrenceStarts({ starts_at: series.starts_at, recurrence: rule }, through));
     return new Set([...seeds.filter(seed => seed.extra || counted.has(seed.start)).map(seed => seed.start),
       ...[...counted].filter(original => exact || (original >= from && original <= to))]);
   }

@@ -9,6 +9,7 @@
     "test:signage": "node --import tsx scripts/test-signage.mjs",
     "test:datasets": "node --experimental-strip-types scripts/test-datasets.mjs",
     "test:churchtools-event-time": "node --experimental-strip-types scripts/test-churchtools-event-time.mjs",
+    "test:calendar-new-series-adjustments": "node --import tsx scripts/test-calendar-new-series-adjustments.mjs",
     "test:email-worker": "node --import tsx scripts/test-email-worker.mjs",
     "test:runtime-diagnostics": "node --import tsx scripts/test-runtime-diagnostics.mjs",
     "test:server-permissions": "node --experimental-strip-types scripts/test-server-permissions.mjs",

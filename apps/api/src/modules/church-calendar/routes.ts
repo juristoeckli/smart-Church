@@ -10,6 +10,7 @@ import { registrationFormTemplatesInstalled, lockRegistrationTemplate, copyRegis
 import { registerCalendarRemoval } from "./remove-appointment.js";
 import { registerCalendarBookingDecisions } from "./booking-decisions.js";
 import { addResourcesToNewCalendarAppointment, type CalendarCreatedBooking } from "./new-appointment-resources.js";
+import { newCalendarSeriesAdjustmentsSchema, normalizeNewCalendarSeriesAdjustments, type NewCalendarSeriesAdjustmentsInput } from "./new-series-adjustments.js";
 import { appendDutyRequestHistory } from "../../event-staffing-request-history.js";
 import { publicRegistrationWindow, registrationStateSql, registrationTimeZoneJoinSql, registrationTimeZoneSql, type PublicRegistrationWindow } from "../../event-registration-window.js";
 import { loadCalendarStaffingTitleAdditions } from "../../event-staffing-calendar-title.js";
@@ -1703,9 +1704,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return reply.type(file.content_type).header("Content-Disposition", `inline; filename="${file.filename.replace(/["\\\r\n]/g, "_")}"`).header("Cache-Control", "private, no-store").header("X-Calendar-Image-Revision", file.revision).send(file.content);
   });
 
-  app.post<{ Body: AppointmentInput & { createEventTemplateId?: string; roleSlotCounts?: StaffingRoleSlotCount[]; newResourceBookings?: ResourceSelection[]; newSignupGroup?: { templateGroupId?: string; throughDate?: string; leadDays?: number; autoPublish?: boolean; deactivateAfterDays?: number } } }>("/api/modules/church-calendar/appointments", { schema: { body: {
+  app.post<{ Body: AppointmentInput & { seriesAdjustments?: NewCalendarSeriesAdjustmentsInput; createEventTemplateId?: string; roleSlotCounts?: StaffingRoleSlotCount[]; newResourceBookings?: ResourceSelection[]; newSignupGroup?: { templateGroupId?: string; throughDate?: string; leadDays?: number; autoPublish?: boolean; deactivateAfterDays?: number } } }>("/api/modules/church-calendar/appointments", { schema: { body: {
     type: "object", additionalProperties: false, required: ["calendarId", "title", "startsAt", "endsAt"],
-    properties: { newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
+    properties: { seriesAdjustments: newCalendarSeriesAdjustmentsSchema, newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
   } } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1729,6 +1730,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     );
     const calendar = calendarResult.rows[0];
     if (!calendar) return responseError(reply, 404, "The calendar was not found.");
+    const seriesAdjustments = normalizeNewCalendarSeriesAdjustments(request.body.seriesAdjustments, normalized,
+      normalized.timeZone ?? canonicalTimeZone(calendar.time_zone) ?? "UTC");
+    if (typeof seriesAdjustments === "string") return responseError(reply, 400, seriesAdjustments);
+    const hasSeriesAdjustments = seriesAdjustments.excludedStarts.length > 0 || seriesAdjustments.extraDates.length > 0;
     const isContributor = !canManageCalendar(request, calendar.scope, calendar.owner_user_id);
     const createEventTemplateId = request.body.createEventTemplateId;
     if (request.body.roleSlotCounts?.length && !createEventTemplateId) return responseError(reply, 400, "Choose a service-plan template before changing staffing counts.");
@@ -1761,10 +1766,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         if (!throughDate || !cleanLocalDateTime(throughDate + "T00:00:00") || throughDate < startDate || throughDate > localDateTime(last).slice(0, 10)) {
           return responseError(reply, 400, "Choose a registration end date from the series start through five years ahead.");
         }
-        signupOccurrenceStarts = occurrenceStarts(
+        const excluded = new Set(seriesAdjustments.excludedStarts);
+        const through = throughDate + "T23:59:59";
+        const recurringStarts = occurrenceStarts(
           { starts_at: normalized.startsAt, recurrence: normalized.recurrence },
-          startDate + "T00:00:00", throughDate + "T23:59:59", 501,
-        ).map(localDateTime);
+          startDate + "T00:00:00", through, 501 + excluded.size,
+        ).map(localDateTime).filter(start => !excluded.has(start));
+        const additionalStarts = seriesAdjustments.extraDates.map(date => date.startsAt).filter(start => start <= through);
+        signupOccurrenceStarts = [...recurringStarts, ...additionalStarts].sort();
         if (signupOccurrenceStarts.length > 500) {
           return responseError(reply, 400, "Choose a registration range containing at most 500 occurrences.");
         }
@@ -1817,7 +1826,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const client = await context.pool.connect();
     try {
       await client.query("BEGIN");
-      if ((isContributor || createEventTemplateId || newResourceBookings || newSignupGroup) && !await context.lockDepartmentForWrite(client, departmentId)) {
+      if ((isContributor || createEventTemplateId || newResourceBookings || newSignupGroup || hasSeriesAdjustments) && !await context.lockDepartmentForWrite(client, departmentId)) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "This location is read-only on this installation.");
       }
@@ -1904,6 +1913,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          VALUES($1,$2,$3,$4,$5,$6,$7::timestamp,$8::timestamp,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20)`,
         [id, departmentId, normalized.calendarId, normalized.title, normalized.subtitle, description.description, normalized.startsAt, normalized.endsAt, normalized.allDay ?? false, normalized.place, normalized.url, normalized.internalOnly ?? false, normalized.tags, normalized.recurrence ? JSON.stringify(normalized.recurrence) : null, linkedEventId, signupGroupId, canSeePrivatePeople(request) ? normalized.responsibleContactId ?? null : null, userId(request), normalized.timeZone ?? null, description.descriptionMarkdown],
       );
+      if (seriesAdjustments.excludedStarts.length) {
+        await client.query(
+          `INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides,updated_by)
+           SELECT $1,start,true,'{}'::jsonb,$3 FROM unnest($2::timestamp[]) AS cancelled(start)`,
+          [id, seriesAdjustments.excludedStarts, userId(request)],
+        );
+      }
+      if (seriesAdjustments.extraDates.length) {
+        await client.query(
+          `INSERT INTO church_calendar_extra_dates(appointment_id,starts_at,ends_at,created_by)
+           SELECT $1,date."startsAt",date."endsAt",$3
+             FROM jsonb_to_recordset($2::jsonb) AS date("startsAt" timestamp,"endsAt" timestamp)`,
+          [id, JSON.stringify(seriesAdjustments.extraDates), userId(request)],
+        );
+      }
       for (const start of signupOccurrenceStarts) {
         const groupId = await createDraftRegistrationGroup(client, departmentId, id, normalized.title, start);
         await client.query(
@@ -1931,7 +1955,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           canManageResources: isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")),
           startsAt: normalized.startsAt, endsAt: normalized.endsAt, authoredTimeZone: normalized.timeZone,
           allDay: normalized.allDay ?? false, privateTitle: calendar.scope === "group" || normalized.internalOnly === true,
-          title: normalized.title, selections: newResourceBookings, recurrence: normalized.recurrence,
+          title: normalized.title, selections: newResourceBookings, recurrence: normalized.recurrence, seriesAdjustments,
         });
         if (result.error !== undefined) {
           await client.query("ROLLBACK");
