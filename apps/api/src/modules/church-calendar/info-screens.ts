@@ -12,6 +12,7 @@ type ScreenRow = { id: string; name: string; settings: unknown };
 type Choice = { id: string; name: string };
 
 const base = "/api/modules/church-calendar/info-screens";
+const writeConfig = { realtimeBroadcast: false } as const;
 const params = { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } } as const;
 const properties = { name: { type: "string", minLength: 1, maxLength: 120 }, ...calendarInfoScreenSettingsProperties } as const;
 const body = { type: "object", additionalProperties: false, required: Object.keys(properties), properties } as const;
@@ -146,11 +147,11 @@ export function registerCalendarInfoScreens(app: FastifyInstance, context: Modul
     return { id: screenId, name, ...settings };
   }
 
-  app.post<{ Body: ScreenInput }>(base, { schema: { body } }, (request, reply) =>
+  app.post<{ Body: ScreenInput }>(base, { config: writeConfig, schema: { body } }, (request, reply) =>
     write(request, reply, (client, departmentId, ownerId) => save(request.body, request, reply, client, departmentId, ownerId)));
-  app.put<{ Params: { id: string }; Body: ScreenInput }>(base + "/:id", { schema: { params, body } }, (request, reply) =>
+  app.put<{ Params: { id: string }; Body: ScreenInput }>(base + "/:id", { config: writeConfig, schema: { params, body } }, (request, reply) =>
     write(request, reply, (client, departmentId, ownerId) => save(request.body, request, reply, client, departmentId, ownerId, request.params.id)));
-  app.delete<{ Params: { id: string } }>(base + "/:id", { schema: { params } }, (request, reply) =>
+  app.delete<{ Params: { id: string } }>(base + "/:id", { config: writeConfig, schema: { params } }, (request, reply) =>
     write(request, reply, async (client, departmentId, ownerId) => {
       const result = await client.query(
         "DELETE FROM church_calendar_info_screens WHERE department_id=$1 AND owner_user_id=$2 AND id=$3",

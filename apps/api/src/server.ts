@@ -150,6 +150,9 @@ let videoWorker: VideoWorkerSupervisor | null = null;
 let removeVideoActivationListener: (() => void) | null = null;
 
 declare module "fastify" {
+  interface FastifyContextConfig {
+    realtimeBroadcast?: false;
+  }
   interface FastifyRequest {
     authenticatedUser: AuthenticatedUser | null;
     activeDepartmentRole: "site_admin" | "member" | null;
@@ -608,7 +611,8 @@ app.addHook("onResponse", async (request, reply) => {
     const safeRoute = route?.startsWith("/api/") ? route : "<unmatched API route>";
     recordRuntimeLog("api/http", level, `${request.method} ${safeRoute} ${reply.statusCode} (${Math.round(reply.elapsedTime)} ms)`);
   }
-  if (!request.authenticatedUser || reply.statusCode >= 400 || !new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase())) return;
+  if (request.routeOptions.config?.realtimeBroadcast === false || !request.authenticatedUser || reply.statusCode >= 400
+    || !new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase())) return;
   let pathname: string;
   try { pathname = new URL(request.url, "http://localhost").pathname; }
   catch { return; }
