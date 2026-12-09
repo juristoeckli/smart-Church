@@ -6,7 +6,7 @@ import { CalendarRemoval } from "./CalendarRemoval";
 import { CalendarBookingDecision } from "./CalendarBookingDecision";
 import { CalendarDraftResources, type CalendarDraftResource } from "./CalendarDraftResources";
 import { CalendarResourceConflicts, calendarResourceConflicts, type CalendarResourceConflict } from "./CalendarResourceConflicts";
-import { NewAppointmentImage, SavedAppointmentImage, emptyAppointmentImageMetadata } from "./AppointmentImage";
+import { NewAppointmentImage, SavedAppointmentImage, appointmentImageTypes, appointmentImageUpload, useAppointmentDraftImage } from "./AppointmentImage";
 import { CalendarEmailUpdates } from "./CalendarEmailUpdates";
 import { CalendarTimeGrid } from "./CalendarTimeGrid";
 import { CalendarAppointmentPreview } from "./CalendarAppointmentPreview";
@@ -269,6 +269,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   }
   function closeAppointmentForm() {
     resetAppointmentSaveIssue();
+    draftImage.reset();
     setShowForm(false);
   }
   const [showCalendarForm, setShowCalendarForm] = useState(false);
@@ -309,8 +310,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [eventStaffAssignments, setEventStaffAssignments] = useState<Record<string, string>>({});
   const [seriesRoleSlotCounts, setSeriesRoleSlotCounts] = useState<StaffingRoleSlotCount[]>([]);
   const [eventStaffLabels, setEventStaffLabels] = useState<Record<string, string>>({});
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imageMetadata, setImageMetadata] = useState(emptyAppointmentImageMetadata);
+  const draftImage = useAppointmentDraftImage(visibilityScope);
+  const imageBlocked = draftImage.loading || Boolean(draftImage.error);
   const [issuedFeed, setIssuedFeed] = useState<{ url: string; embedUrl?: string; departmentId: string; name: string; confidential: boolean } | null>(null);
   const canManageShared = canManageSite || (department.modulePermissions?.["church-calendar"] ?? []).includes("manage") || (department.permissions ?? []).some((permission) => ["events_manage", "groups_manage"].includes(permission));
   const canManageGroups = canManageSite || department.role === "site_admin" || (department.permissions ?? []).includes("groups_manage");
@@ -573,6 +574,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
 
   function applyTemplateToAppointment(template: AppointmentTemplate) {
     const next = applyAppointmentTemplate(draft, template, canSelectTemplatePeople);
+    if (!contributorDraft) {
+      const url = `/api/modules/church-calendar/calendars/${encodeURIComponent(draft.calendarId)}/appointment-templates/${encodeURIComponent(template.id)}/image`;
+      void draftImage.applyTemplateImage(template.image, url, headers);
+    }
     if (canSelectTemplatePeople && template.responsibleContactId !== undefined) {
       const person = template.responsibleContactId
         ? { id: template.responsibleContactId, name: template.responsiblePersonName ?? "" } : undefined;
@@ -609,7 +614,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     if (view === "month" || view === "year" || view === "list") start.setHours(18,0,0,0);
     const end = new Date(start); end.setMinutes(end.getMinutes()+60);
     resetAppointmentSaveIssue();
-    setEditing(null); setConfirmRemoval(false); selectAppointmentEventTemplate(); setNewSignupGroup(undefined); setNewResourceBookings([]); setNotifyCreator(false); setExtraDates([]); setImageFile(null); setScope("series");
+    setEditing(null); setConfirmRemoval(false); selectAppointmentEventTemplate(); setNewSignupGroup(undefined); setNewResourceBookings([]); setNotifyCreator(false); setExtraDates([]); draftImage.reset(); setScope("series");
     setPersonSearch(""); setPersonChoices([]);
     setInitialSeriesAdjustments(emptyInitialSeriesAdjustments());
     setDraft({ ...initialDraft(), ...monthlyWeekdayParts(start), timeZone: viewerZone === locationTimeZone ? "" : viewerZone, calendarId: writableCalendars.find((item) => item.scope === "personal" && item.isOwner)?.id ?? writableCalendars.find((item) => item.scope === "community")?.id ?? writableCalendars[0].id, startsAt: dateTimeInput(start), endsAt: dateTimeInput(end) });
@@ -623,7 +628,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setEventRegistrationEnabled(false);
     setEventRegistrationCapacity("");
     setNewResourceBookings([]);
-    setImageFile(null);
+    draftImage.reset();
     setPersonSearch(item.responsiblePersonName ?? ""); setPersonChoices(item.responsibleContactId && item.responsiblePersonName ? [{ id: item.responsibleContactId, name: item.responsiblePersonName }] : []);
     setEditing(item); setNotifyCreator(false); setReminderLead(item.reminder?.minutesBefore ?? 30);
     setReminderClock(item.reminder?.clockTime ?? "09:00");
@@ -689,7 +694,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       onCalendarAppointmentOpened, openEdit, printScope, queryTimeZone, range, view]);
 
   async function saveAppointment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (busy || signupDraftUnavailable) return;
+    event.preventDefault(); if (busy || signupDraftUnavailable || imageBlocked) return;
     if (createEventTemplateId && !appointmentPositions) {
       setAppointmentSaveIssue({ form: appointmentForm.current, message: "The staffing roles changed. Select the service-plan template again and review the staffing counts." });
       return;
@@ -720,7 +725,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       ...(choices.canSelectPeople ? { responsibleContactId: draft.responsibleContactId || null } : {}),
     } : {}), ...(editing ? { occurrenceStartAt: editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt, ...(editing.canManage && notifyCreator ? { notifyCreator } : {}) } : {}) };
     try {
-      let appointmentId = editing?.appointmentId;
+      const image = draftImage.image && !contributorDraft ? await appointmentImageUpload(draftImage.image) : undefined;
+      if (appointmentForm.current !== form) return;
       let creatorNotificationQueued = false;
       let responsibleNotificationQueued = false;
       let createdEventId: string | undefined;
@@ -730,18 +736,18 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       if (editing) ({ creatorNotificationQueued = false } = await api<{ creatorNotificationQueued?: boolean }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}?scope=${scope}`, { method: "PUT", headers: mutationHeaders, body: JSON.stringify(payload) }));
       else {
         const created = await api<{ id: string; linkedEventId?: string; responsibleNotificationQueued?: boolean; signupGroupId?: string; signupGroupCount?: number; signupScheduled?: boolean; bookings?: Array<{ status: "requested" | "approved"; occurrenceStart: string }> }>("/api/modules/church-calendar/appointments", {
-          method: "POST", headers: mutationHeaders, body: JSON.stringify(payload),
+          method: "POST", headers: mutationHeaders, body: JSON.stringify({ ...payload, ...(image ? { newImage: image } : {}) }),
         });
-        appointmentId = created.id;
         createdEventId = created.linkedEventId;
         responsibleNotificationQueued = created.responsibleNotificationQueued === true;
         createdSignupGroupCount = created.signupGroupCount ?? (created.signupGroupId ? 1 : 0);
         signupScheduled = created.signupScheduled ?? false;
         bookings = created.bookings;
       }
-      if (!contributorDraft && imageFile && appointmentId) {
-        const data = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1] ?? ""); reader.onerror = () => reject(new Error("Could not read the appointment image.")); reader.readAsDataURL(imageFile); });
-        await api(`/api/modules/church-calendar/appointments/${appointmentId}/image`, { method: "PUT", headers: mutationHeaders, body: JSON.stringify({ filename: imageFile.name, contentType: imageFile.type, data, metadata: imageMetadata }) });
+      if (editing && image) {
+        await api(`/api/modules/church-calendar/appointments/${editing.appointmentId}/image`, {
+          method: "PUT", headers: mutationHeaders, body: JSON.stringify(image),
+        });
       }
       const pending = bookings?.filter(({ status }) => status === "requested").length ?? 0;
       const approved = (bookings?.length ?? 0) - pending;
@@ -1342,9 +1348,27 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   <AppointmentTemplates key={`${accountId ?? ""}:${departmentId}:${templateCalendar.id}:${editing?.appointmentId ?? "new"}:${editing?.occurrenceStartAt ?? ""}`}
     departmentId={departmentId} calendarId={templateCalendar.id} csrfToken={csrfToken} draft={editing ?? draft}
     canSelectPeople={canSelectTemplatePeople} creationSettings={editing ? undefined : templateCreationSettings}
-    creationSettingsIssue={editing ? undefined : templateCreationIssue} apply={editing ? undefined : applyTemplateToAppointment} />}
-<label className="wide">Title<input required maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>Calendar<select required value={draft.calendarId} onChange={(event) => { selectAppointmentEventTemplate(); setNewResourceBookings([]); setNewSignupGroup(undefined); setDraft({ ...draft, calendarId: event.target.value }); }}>{(editing ? writableCalendars.filter((calendar) => calendar.canManage) : writableCalendars).map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}</select></label><label>Subtitle<input maxLength={240} value={draft.subtitle} onChange={(event) => setDraft({ ...draft, subtitle: event.target.value })} /></label>{!contributorDraft && choices.canSelectPeople && <div className="church-calendar-person-picker"><label>On behalf of · search People<input type="search" minLength={2} maxLength={80} value={personSearch} onChange={(event) => { setPersonSearch(event.target.value); setDraft({ ...draft, responsibleContactId: "" }); }} placeholder="Enter a name" /></label><label>Person<select value={draft.responsibleContactId} onChange={(event) => setDraft({ ...draft, responsibleContactId: event.target.value })}><option value="">No person selected</option>{personChoices.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label><small>Only People records in this location are available. Contact details are not shared with other calendar viewers.</small></div>}{zoneField}<label>Starts<input type="datetime-local" required value={draft.startsAt} onChange={(event) => setDraft({ ...draft, startsAt: event.target.value })} /></label><label>Ends<input type="datetime-local" required value={draft.endsAt} onChange={(event) => setDraft({ ...draft, endsAt: event.target.value })} /></label><label>Place<input maxLength={200} value={draft.place} onChange={(event) => setDraft({ ...draft, place: event.target.value })} /></label><label>Web link<input type="url" maxLength={1000} value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="https://" /></label>{!contributorDraft && (!editing || editing.canManage) && <><label>Appointment image<input type="file" accept="image/jpeg,image/png,image/gif,image/webp" onChange={(event) => { const file = event.target.files?.[0] ?? null; setImageMetadata(emptyAppointmentImageMetadata); if (file && file.size > 1048576) { setError("Choose an image smaller than 1 MiB."); setImageFile(null); } else { setError(""); setImageFile(file); } }} /><small>JPEG, PNG, GIF or WebP, up to 1 MiB.</small></label></>}{imageFile && <NewAppointmentImage key={imageFile.name} file={imageFile} metadata={imageMetadata} onChange={setImageMetadata} disabled={busy} />}
-      {!imageFile && editing?.imageUrl && <SavedAppointmentImage
+    creationSettingsIssue={editing ? undefined : templateCreationIssue}
+    draftImage={editing ? undefined : draftImage.image} imageBlocked={!editing && imageBlocked}
+    sourceAppointmentId={editing?.imageUrl ? editing.appointmentId : undefined} apply={editing ? undefined : applyTemplateToAppointment} />}
+<label className="wide">Title<input required maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>Calendar<select required value={draft.calendarId} onChange={(event) => { selectAppointmentEventTemplate(); setNewResourceBookings([]); setNewSignupGroup(undefined); draftImage.cancel(); setDraft({ ...draft, calendarId: event.target.value }); }}>{(editing ? writableCalendars.filter((calendar) => calendar.canManage) : writableCalendars).map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}</select></label><label>Subtitle<input maxLength={240} value={draft.subtitle} onChange={(event) => setDraft({ ...draft, subtitle: event.target.value })} /></label>{!contributorDraft && choices.canSelectPeople && <div className="church-calendar-person-picker"><label>On behalf of · search People<input type="search" minLength={2} maxLength={80} value={personSearch} onChange={(event) => { setPersonSearch(event.target.value); setDraft({ ...draft, responsibleContactId: "" }); }} placeholder="Enter a name" /></label><label>Person<select value={draft.responsibleContactId} onChange={(event) => setDraft({ ...draft, responsibleContactId: event.target.value })}><option value="">No person selected</option>{personChoices.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label><small>Only People records in this location are available. Contact details are not shared with other calendar viewers.</small></div>}{zoneField}<label>Starts<input type="datetime-local" required value={draft.startsAt} onChange={(event) => setDraft({ ...draft, startsAt: event.target.value })} /></label><label>Ends<input type="datetime-local" required value={draft.endsAt} onChange={(event) => setDraft({ ...draft, endsAt: event.target.value })} /></label><label>Place<input maxLength={200} value={draft.place} onChange={(event) => setDraft({ ...draft, place: event.target.value })} /></label><label>Web link<input type="url" maxLength={1000} value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="https://" /></label>{!contributorDraft && (!editing || editing.canManage) && <><label>Appointment image<input type="file" accept={appointmentImageTypes} disabled={busy}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file) draftImage.select(file);
+        }} /><small>JPEG, PNG, GIF or WebP, up to 1 MiB.</small></label>
+        {draftImage.loading && <div className="calendar-image-actions wide">
+          <span role="status">Loading the template image…</span>
+          <button type="button" className="button button-secondary" onClick={draftImage.cancel}>Keep current draft image</button>
+        </div>}
+        {draftImage.error && <div className="calendar-image-actions wide">
+          <span role="alert">{draftImage.error}</span>
+          <button type="button" className="button button-secondary" onClick={draftImage.cancel}>Keep current draft image</button>
+        </div>}
+        {draftImage.image && <NewAppointmentImage file={draftImage.image.file} metadata={draftImage.image.metadata}
+          onChange={draftImage.setMetadata} onRemove={draftImage.clear} disabled={busy} />}
+      </>}
+      {!draftImage.image && editing?.imageUrl && <SavedAppointmentImage
         key={JSON.stringify([departmentId, accountId, editing.appointmentId, editing.occurrenceStartAt])}
         imageUrl={editing.imageUrl} departmentId={departmentId} csrfToken={csrfToken} editable={editing.canManage}
         busy={busy} isRecurring={!!editing.recurrence} onRemove={() => void removeAppointmentImage()} />}
@@ -1472,7 +1496,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     {saveIssue && ("conflicts" in saveIssue
       ? <CalendarResourceConflicts conflicts={saveIssue.conflicts} language={language} timeZone={saveIssue.timeZone} allDay={saveIssue.allDay} />
       : <p className="church-calendar-message church-calendar-error" role="alert">{saveIssue.message}</p>)}
-    <footer>{editing?.canManage && !confirmRemoval && <button type="button" className="button button-danger" onClick={() => setConfirmRemoval(true)} disabled={busy}><Trash2 size={15} /> Remove</button>}<span /><button type="button" className="button button-secondary" disabled={busy && confirmRemoval} onClick={closeAppointmentForm}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || signupDraftUnavailable || !draft.title.trim() || !draft.calendarId}><Plus size={15} /> {busy ? "Saving…" : editing ? "Save changes" : "Create appointment"}</button></footer></form></section></div>}
+    <footer>{editing?.canManage && !confirmRemoval && <button type="button" className="button button-danger" onClick={() => setConfirmRemoval(true)} disabled={busy}><Trash2 size={15} /> Remove</button>}<span /><button type="button" className="button button-secondary" disabled={busy && confirmRemoval} onClick={closeAppointmentForm}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || signupDraftUnavailable || imageBlocked || !draft.title.trim() || !draft.calendarId}><Plus size={15} /> {busy ? "Saving…" : editing ? "Save changes" : "Create appointment"}</button></footer></form></section></div>}
     {describedTag && hasCalendarTagDescription(describedTag) && <CalendarTagDescriptionDialog key={`${departmentId}:${describedTag.key}`}
       departmentId={departmentId} tag={describedTag} language={language} onClose={() => setOpenTagDescription(undefined)}
       onOpenReference={onNavigateEntity ? (reference) => {

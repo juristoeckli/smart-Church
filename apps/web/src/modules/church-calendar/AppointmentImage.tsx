@@ -7,6 +7,95 @@ export const emptyAppointmentImageMetadata: AppointmentImageMetadata = {
   altText: "", credit: "", sourceUrl: "", focalX: 50, focalY: 50, aiGenerated: false,
 };
 type StoredImageMetadata = { metadata: AppointmentImageMetadata; revision: string };
+export type AppointmentTemplateImage = StoredImageMetadata & { filename: string; contentType: string };
+export type AppointmentDraftImage = { file: File; metadata: AppointmentImageMetadata };
+export const appointmentImageTypes = "image/jpeg,image/png,image/gif,image/webp";
+const maxImageBytes = 1024 * 1024;
+
+export async function appointmentImageUpload({ file, metadata }: AppointmentDraftImage) {
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+    reader.onerror = () => reject(new Error("Could not read the appointment image."));
+    reader.readAsDataURL(file);
+  });
+  return { filename: file.name, contentType: file.type, data, metadata };
+}
+
+export function useAppointmentDraftImage(scope: string) {
+  const [selection, setSelection] = useState<{ scope: string; image: AppointmentDraftImage | null }>();
+  const [transfer, setTransfer] = useState<{ scope: string; error?: string }>();
+  const request = useRef<AbortController>(undefined);
+  useEffect(() => {
+    setSelection((current) => current?.scope === scope ? current : undefined);
+    setTransfer((current) => current?.scope === scope ? current : undefined);
+    return () => request.current?.abort();
+  }, [scope]);
+  const image = selection?.scope === scope ? selection.image : undefined;
+  const loading = transfer?.scope === scope && !transfer.error;
+  const error = transfer?.scope === scope ? transfer.error : undefined;
+
+  function cancel() {
+    request.current?.abort();
+    request.current = undefined;
+    setTransfer(undefined);
+  }
+
+  function reset() {
+    cancel();
+    setSelection(undefined);
+  }
+
+  function clear() {
+    cancel();
+    setSelection({ scope, image: null });
+  }
+
+  function select(file: File) {
+    cancel();
+    if (file.size > maxImageBytes) {
+      setTransfer({ scope, error: "Choose an image no larger than 1 MiB." });
+    } else if (!file.size || !appointmentImageTypes.split(",").includes(file.type)) {
+      setTransfer({ scope, error: "Choose a JPEG, PNG, GIF or WebP image." });
+    } else {
+      setSelection({ scope, image: { file, metadata: emptyAppointmentImageMetadata } });
+    }
+  }
+
+  function setMetadata(metadata: AppointmentImageMetadata) {
+    setSelection((current) => current?.scope === scope && current.image
+      ? { scope, image: { ...current.image, metadata } } : current);
+  }
+
+  async function applyTemplateImage(summary: AppointmentTemplateImage | null | undefined, url: string, headers: HeadersInit) {
+    cancel();
+    if (summary === undefined) return;
+    if (summary === null) { clear(); return; }
+    const controller = new AbortController();
+    request.current = controller;
+    setTransfer({ scope });
+    try {
+      const response = await fetch(url, { headers, cache: "no-store", signal: controller.signal });
+      if (!response.ok) throw new Error("The template image could not be loaded.");
+      if (response.headers.get("X-Calendar-Image-Revision") !== summary.revision) {
+        throw new Error("The template image changed. Reopen the template list and apply it again.");
+      }
+      const blob = await response.blob();
+      if (!blob.size || blob.size > maxImageBytes || blob.type !== summary.contentType || !appointmentImageTypes.split(",").includes(blob.type)) {
+        throw new Error("The template image is unavailable.");
+      }
+      if (controller.signal.aborted) return;
+      setSelection({ scope, image: { file: new File([blob], summary.filename, { type: blob.type }), metadata: summary.metadata } });
+      setTransfer(undefined);
+    } catch (reason) {
+      if (!controller.signal.aborted) setTransfer({ scope, error: reason instanceof Error ? reason.message : "The template image could not be loaded." });
+    } finally {
+      if (request.current === controller) request.current = undefined;
+    }
+  }
+
+  return { image, loading, error, reset, clear, select, setMetadata, cancel, applyTemplateImage };
+}
 
 function useImagePreview(file?: Blob) {
   const [url, setUrl] = useState<string>();
@@ -50,14 +139,17 @@ function ImageMetadataFields({ metadata, onChange, disabled, validateSource }: {
   </fieldset>;
 }
 
-export function NewAppointmentImage({ file, metadata, onChange, disabled }: {
+export function NewAppointmentImage({ file, metadata, onChange, onRemove, disabled }: {
   file: File; metadata: AppointmentImageMetadata; onChange: (metadata: AppointmentImageMetadata) => void; disabled?: boolean;
+  onRemove?: () => void;
 }) {
   const url = useImagePreview(file);
   return <section className="calendar-image-settings wide" aria-label="New appointment image">
     <strong>{file.name}</strong>
     {url && <ImagePreviews url={url} metadata={metadata} />}
     <ImageMetadataFields metadata={metadata} onChange={onChange} disabled={disabled} validateSource />
+    {onRemove && <div className="calendar-image-actions"><button type="button" className="button button-secondary"
+      onClick={onRemove} disabled={disabled}>Remove draft image</button></div>}
   </section>;
 }
 

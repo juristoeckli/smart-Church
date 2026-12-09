@@ -1,5 +1,6 @@
 import { eventDescriptionPlainText, parseCalendarTemplateCreationSettings } from "@smart-church/contracts";
 import { normalizeCalendarImageMetadata } from "./image-metadata.js";
+import { calendarImageContentMatches } from "./appointment-image-upload.js";
 import type { PoolClient } from "pg";
 import { collectCalendarBookingEvidence, requireCalendarBookingModules, validateCalendarBookingSnapshots } from "../../calendar-booking-replication.js";
 import type { ModuleServerContext, ReplicationExportContext, ReplicationRestoreContext } from "../module-sdk.js";
@@ -14,6 +15,7 @@ const tables = {
   dates: { name: "church_calendar_extra_dates", key: "appointment_id,starts_at", columns: "appointment_id starts_at ends_at created_by historical_actor_id historical_actor_name", child: true },
   images: { name: "church_calendar_appointment_images", key: "appointment_id", columns: "appointment_id content_type filename content uploaded_by updated_at historical_actor_id historical_actor_name image_metadata revision" },
   templates: { name: "church_calendar_appointment_templates", key: "id", columns: "id calendar_id name title subtitle description description_markdown place url internal_only tags responsible_contact_id creation_settings" },
+  templateImages: { name: "church_calendar_appointment_template_images", key: "template_id", columns: "template_id filename content_type content image_metadata revision" },
   generations: { name: "church_calendar_event_generations", key: "id", columns: "id appointment_id occurrence_start service_event_id template_id actor_user_id created_at historical_actor_id historical_actor_name" },
   tags: { name: "church_calendar_tag_definitions", key: "tag_key", columns: "tag_key name color description description_markdown" },
   feeds: { name: "church_calendar_public_feeds", key: "calendar_id", columns: "calendar_id token_hash created_by created_at revoked_at historical_actor_id historical_actor_name" },
@@ -27,7 +29,7 @@ const tables = {
 } satisfies Record<string, { name: string; columns: string; key: string; child?: boolean }>;
 type Table = keyof typeof tables;
 type Row = Record<string, unknown>;
-type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12; calendarBookingEvidence?: string } & Record<Table, Row[]>;
+type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12 | 13; calendarBookingEvidence?: string } & Record<Table, Row[]>;
 const keys = Object.keys(tables) as Table[];
 const descriptionVersions: Partial<Record<Table, number>> = { appointments: 9, templates: 9, tags: 10 };
 const wallTimes = new Set(["starts_at", "ends_at", "original_start", "occurrence_start"]);
@@ -54,23 +56,55 @@ function normalizeTemplateCreationSettings(row: Row): Row {
   return { ...row, creation_settings: settings };
 }
 
+function snapshotImageBytes(data: unknown): Buffer | null {
+  if (typeof data !== "string" || !data.length || data.length > Math.ceil(1048576 / 3) * 4
+    || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
+  const bytes = Buffer.from(data, "base64");
+  return bytes.length <= 1048576 && bytes.toString("base64") === data ? bytes : null;
+}
+
+function validateTemplateImages(snapshot: Snapshot) {
+  const templates = new Set(snapshot.templates.map(row => row.id));
+  const owners = new Set<string>();
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  for (const image of snapshot.templateImages) {
+    const { template_id, image_metadata, revision, filename, content_type, content } = image;
+    if (typeof template_id !== "string" || !uuid.test(template_id) || !templates.has(template_id) || owners.has(template_id)) {
+      throw new Error("A Church Calendar template image has an invalid or duplicate owner.");
+    }
+    owners.add(template_id);
+    if (!record(image_metadata) || Object.keys(image_metadata).length !== 6 || !normalizeCalendarImageMetadata(image_metadata)
+      || typeof revision !== "string" || !uuid.test(revision) || typeof filename !== "string" || filename.length > 180
+      || !filename.trim() || /[\\/\u0000-\u001f\u007f]/.test(filename)) {
+      throw new Error("A Church Calendar template image has invalid metadata, filename or revision.");
+    }
+    const bytes = snapshotImageBytes(content);
+    if (typeof content_type !== "string" || !bytes || !calendarImageContentMatches(content_type, bytes)) {
+      throw new Error("A Church Calendar template image has invalid binary content or image type.");
+    }
+  }
+}
+
 function readSnapshot(input: unknown): Snapshot {
-  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12)) {
+  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12 && input.version !== 13)) {
     throw new Error("The Church Calendar snapshot is invalid.");
   }
   const version = input.version;
+  const rowsByTable: Partial<Record<Table, Row[]>> = {};
   for (const key of keys) {
     const columns = tables[key].columns.split(" ").filter(column =>
       (column !== "description_markdown" || version >= (descriptionVersions[key] ?? 0))
       && (column !== "responsible_contact_id" || key !== "templates" || version >= 11)
       && (column !== "creation_settings" || version >= 12));
-    const rows = input.version === 7 && key === "eventChatSettings" ? [] : input[key];
-    if (!Array.isArray(rows) || !rows.every((row) => record(row) &&
+    const legacyTemplateImages = version < 13 && key === "templateImages";
+    const rows = (version === 7 && key === "eventChatSettings") || (legacyTemplateImages && !Object.hasOwn(input, key)) ? [] : input[key];
+    if (!Array.isArray(rows) || (legacyTemplateImages && rows.length !== 0) || !rows.every((row) => record(row) &&
       Object.keys(row).length === columns.length && columns.every((column) => Object.hasOwn(row, column)))) {
       throw new Error(`Church Calendar snapshot rows for ${key} are invalid.`);
     }
+    rowsByTable[key] = rows;
   }
-  const snapshot = (input.version === 7 ? { ...input, eventChatSettings: [] } : input) as Snapshot;
+  const snapshot = { ...input, ...rowsByTable, version } as Snapshot;
   if (version >= 9 && [...snapshot.appointments, ...snapshot.templates].some(row =>
     row.description_markdown !== null && !validRichDescription(row.description_markdown, row.description))) {
     throw new Error("A Church Calendar snapshot appointment or template has an invalid formatted description.");
@@ -83,10 +117,16 @@ function readSnapshot(input: unknown): Snapshot {
     && (version < 9 || (row.overrides.descriptionMarkdown !== null && !validRichDescription(row.overrides.descriptionMarkdown, row.overrides.description))))) {
     throw new Error("A Church Calendar snapshot occurrence has an invalid formatted description override.");
   }
+  validateTemplateImages(snapshot);
   return version >= 12 ? { ...snapshot, templates: snapshot.templates.map(normalizeTemplateCreationSettings) } : snapshot;
 }
 
 async function rejectSnapshotDowngrade(client: Pick<PoolClient, "query">, departmentId: string, snapshot: Snapshot) {
+  if (snapshot.version >= 13) return;
+  const protectedTemplateImages = await client.query(
+    "SELECT 1 FROM church_calendar_appointment_template_images WHERE department_id=$1 LIMIT 1", [departmentId],
+  );
+  if (protectedTemplateImages.rowCount) throw new Error("The older Church Calendar snapshot omits this location's appointment template images.");
   if (snapshot.version >= 12) return;
   const protectedCreationSettings = await client.query(
     "SELECT 1 FROM church_calendar_appointment_templates WHERE department_id=$1 AND creation_settings<>'{}'::jsonb LIMIT 1",
@@ -208,16 +248,12 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
       || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(image.revision)) {
       throw new Error("A Church Calendar image has invalid metadata or revision.");
     }
-    const data = image.content;
-    if (typeof data !== "string" || !data.length || data.length > Math.ceil(1048576 / 3) * 4 ||
-        !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error("A Church Calendar image has invalid binary content.");
-    const bytes = Buffer.from(data, "base64");
-    if (bytes.length > 1048576 || bytes.toString("base64") !== data) throw new Error("A Church Calendar image has invalid binary content.");
+    if (!snapshotImageBytes(image.content)) throw new Error("A Church Calendar image has invalid binary content.");
   }
 }
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<Snapshot> {
-  const snapshot = { version: 12 } as Snapshot;
+  const snapshot = { version: 13 } as Snapshot;
   for (const key of keys) {
     const table = tables[key];
     const columns = table.columns.split(" ").map((column) => {
@@ -280,7 +316,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     return totals.rows[0].count;
   };
   context.replication.register({
-    schemaVersion: "12",
+    schemaVersion: "13",
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean(await count(pool, departmentId) || (await blockers(pool, departmentId)).length);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { parseCalendarTemplateCreationSettings as parse } from "@smart-church/contracts";
+import { calendarImageContentDisposition, parseCalendarImageUpload } from "../src/modules/church-calendar/appointment-image-upload.ts";
 
 const groupId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
 const templateId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -29,4 +30,16 @@ for (const invalid of [
 ]) {
   assert.equal(parse(invalid), null, JSON.stringify(invalid));
 }
-console.log("Reusable Calendar appointment template settings validation passed.");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jno0AAAAASUVORK5CYII=", "base64");
+const upload = { filename: "Bühne/🎵.png", contentType: "image/png", data: png.toString("base64") };
+const uploaded = parseCalendarImageUpload(upload);
+assert.equal(uploaded.filename, "Bühne_🎵.png");
+assert.deepEqual(uploaded.content, png);
+assert.match(calendarImageContentDisposition(uploaded.filename), /filename\*=UTF-8''B%C3%BChne_%F0%9F%8E%B5\.png/);
+assert.equal(typeof parseCalendarImageUpload({ ...upload, contentType: "image/jpeg" }), "string");
+assert.equal(typeof parseCalendarImageUpload({ ...upload, data: png.toString("base64") + "\n" }), "string");
+assert.equal(typeof parseCalendarImageUpload({ ...upload, metadata: { ...uploaded.metadata, sourceUrl: "javascript:alert(1)" } }), "string");
+const largerImage = Buffer.concat([png, Buffer.alloc(1_048_577 - png.length)]);
+assert.equal(typeof parseCalendarImageUpload({ ...upload, data: largerImage.toString("base64") }), "string");
+
+console.log("Reusable Calendar template settings and image uploads passed validation.");

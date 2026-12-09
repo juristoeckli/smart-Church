@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { CalendarTemplateCreationSettings } from "@smart-church/contracts";
+import { appointmentImageUpload, type AppointmentDraftImage } from "./AppointmentImage";
 import type { AppointmentTemplate, AppointmentTemplateFields } from "./appointment-template-draft";
 
 type DraftFields = AppointmentTemplateFields & { tags: string | string[] };
 
-export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draft, canSelectPeople, creationSettings, creationSettingsIssue, apply }: {
+export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draft, canSelectPeople, creationSettings, creationSettingsIssue,
+  draftImage, sourceAppointmentId, imageBlocked, apply }: {
   departmentId: string; calendarId: string; csrfToken: string; draft: DraftFields; canSelectPeople: boolean;
   creationSettings?: CalendarTemplateCreationSettings;
   creationSettingsIssue?: string;
+  draftImage?: AppointmentDraftImage | null;
+  sourceAppointmentId?: string;
+  imageBlocked?: boolean;
   apply?: (template: AppointmentTemplate) => void;
 }) {
   const saveOnly = !apply;
@@ -50,12 +55,16 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
 
   async function change(action: "create" | "update" | "delete") {
     if (saveOnly && action !== "create") return;
+    if (action !== "delete" && (creationSettingsIssue || imageBlocked)) return;
     const id = action === "create" ? "" : selected?.id;
     if (id === undefined || (action === "delete" && !window.confirm(`Delete template “${selected?.name}”?`))) return;
     const signal = lifetime.current?.signal;
     setBusy(true); setError(""); setNotice("");
     try {
       const { title, subtitle, description, descriptionMarkdown, place, url, internalOnly, tags, responsibleContactId } = draft;
+      const image = action !== "delete" && !saveOnly
+        ? draftImage ? await appointmentImageUpload(draftImage) : draftImage : undefined;
+      if (signal?.aborted) return;
       const response = await fetch(id ? `${path}/${id}` : path, {
         method: action === "create" ? "POST" : action === "update" ? "PUT" : "DELETE", signal,
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken,
@@ -63,6 +72,8 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
         ...(action !== "delete" ? { body: JSON.stringify({ name: name.trim(), title, subtitle, description, place, url,
           ...(descriptionMarkdown != null || action === "update" ? { descriptionMarkdown: descriptionMarkdown ?? null } : {}),
           ...(canSelectPeople && responsibleContactId !== undefined ? { responsibleContactId: responsibleContactId || null } : {}),
+          ...(saveOnly && sourceAppointmentId ? { sourceAppointmentId }
+            : !saveOnly && image !== undefined ? { image } : {}),
           ...(!saveOnly && creationSettings && Object.values(creationSettings).some((value) => value !== undefined) ? { creationSettings } : {}),
           internalOnly, tags: (Array.isArray(tags) ? tags : tags.split(",")).map((tag) => tag.trim()).filter(Boolean) }) } : {}),
       });
@@ -93,7 +104,7 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
     {open && <div className="church-calendar-form-grid">
       <p className="wide">{saveOnly
         ? "Copies the saved title and details from this occurrence into a new template in its calendar."
-        : "A template fills in appointment details and available creation settings so you can review them before saving. Dates, recurrence and existing links stay as selected. On behalf of requires private People access."}</p>
+        : "A template fills in appointment details, its image and available creation settings so you can review them before saving. Dates, recurrence and existing links stay as selected. On behalf of requires private People access."}</p>
       {visibleError && <p className="wide" role="alert">{visibleError}</p>}
       {notice && <p className="wide" role="status">{notice}</p>}
       {!saveOnly && !templates && !visibleError && <p className="wide" role="status">Loading templates…</p>}
@@ -106,6 +117,7 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
             <option value="">Choose a template</option>
             {templates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
           </select></label>
+          {selected?.image && <small className="wide">Template image · {selected.image.filename}</small>}
           <button className="button button-secondary" type="button" disabled={!selected || busy} onClick={() => {
             if (selected && apply) { apply(selected); setNotice("Template applied to the draft."); }
           }}>Apply to draft</button>
@@ -113,9 +125,9 @@ export function AppointmentTemplates({ departmentId, calendarId, csrfToken, draf
         <label>Template name<input value={name} disabled={busy} maxLength={120} onChange={(event) => setName(event.target.value)} /></label>
         {creationSettingsIssue && <small className="wide" role="status">{creationSettingsIssue}</small>}
         <div className="wide">
-          <button className="button button-secondary" type="button" disabled={!name.trim() || !draft.title.trim() || busy || Boolean(creationSettingsIssue)} onClick={() => void change("create")}>Save as new template</button>
+          <button className="button button-secondary" type="button" disabled={!name.trim() || !draft.title.trim() || busy || Boolean(creationSettingsIssue) || imageBlocked} onClick={() => void change("create")}>Save as new template</button>
           {!saveOnly && selected && <>
-            <button className="button button-secondary" type="button" disabled={!name.trim() || !draft.title.trim() || busy || Boolean(creationSettingsIssue)} onClick={() => void change("update")}>Update selected template</button>
+            <button className="button button-secondary" type="button" disabled={!name.trim() || !draft.title.trim() || busy || Boolean(creationSettingsIssue) || imageBlocked} onClick={() => void change("update")}>Update selected template</button>
             <button className="button button-quiet" type="button" disabled={busy} onClick={() => void change("delete")}>Delete template</button>
           </>}
         </div>

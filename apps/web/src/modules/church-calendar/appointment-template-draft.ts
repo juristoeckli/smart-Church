@@ -1,4 +1,5 @@
 import type { CalendarTemplateCreationSettings } from "@smart-church/contracts";
+import type { AppointmentTemplateImage } from "./AppointmentImage";
 
 export type AppointmentTemplateFields = {
   title: string;
@@ -13,6 +14,7 @@ export type AppointmentTemplateFields = {
 export type AppointmentTemplate = AppointmentTemplateFields & {
   id: string; name: string; tags: string[]; responsiblePersonName?: string | null;
   creationSettings?: CalendarTemplateCreationSettings;
+  image?: AppointmentTemplateImage | null;
 };
 
 export type AppointmentSignupDraft = {

@@ -17,6 +17,8 @@ import { publicRegistrationWindow, registrationStateSql, registrationTimeZoneJoi
 import { loadCalendarStaffingTitleAdditions } from "../../event-staffing-calendar-title.js";
 import { resourceSelectionListSchema, type ResourceSelection } from "../../resource-booking-series-write.js";
 import { calendarImageMetadataSchema, defaultCalendarImageMetadata, normalizeCalendarImageMetadata, type CalendarImageMetadata } from "./image-metadata.js";
+import { calendarImageContentDisposition, calendarImageUploadBodyLimit, calendarImageUploadSchema, parseCalendarImageUpload, storeCalendarAppointmentImage,
+  type CalendarImageUpload } from "./appointment-image-upload.js";
 import { registerCalendarEmailSubscriptions } from "./email-subscriptions.js";
 import { firstAssignedAppointmentOccurrence, queueAppointmentCreatedForYou } from "./appointment-created-for-you.js";
 import { registerCalendarBookingDescriptions } from "./booking-descriptions.js";
@@ -1607,9 +1609,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     finally { client.release(); }
   });
 
-  app.put<{ Params: { id: string }; Body: { filename: string; contentType: string; data: string; metadata?: CalendarImageMetadata } }>("/api/modules/church-calendar/appointments/:id/image", { schema: {
+  app.put<{ Params: { id: string }; Body: CalendarImageUpload }>("/api/modules/church-calendar/appointments/:id/image", { bodyLimit: calendarImageUploadBodyLimit, schema: {
     params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["filename", "contentType", "data"], properties: { filename: { type: "string", minLength: 1, maxLength: 180 }, contentType: { type: "string", enum: ["image/jpeg", "image/png", "image/gif", "image/webp"] }, data: { type: "string", minLength: 4, maxLength: 1398104 }, metadata: calendarImageMetadataSchema } },
+    body: calendarImageUploadSchema,
   } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1621,26 +1623,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const row = appointment.rows[0];
     if (!row) return responseError(reply, 404, "Appointment not found.");
     if (!canManageCalendar(request, row.scope, row.owner_user_id)) return responseError(reply, 403, "You cannot change this appointment image.");
-    const metadata = request.body.metadata ? normalizeCalendarImageMetadata(request.body.metadata) : defaultCalendarImageMetadata;
-    if (!metadata) return responseError(reply, 400, "Use plain image credit and alternative text and an HTTP or HTTPS source link without credentials.");
-    const cleanName = request.body.filename.replace(/[\\/\u0000-\u001f\u007f]/g, "_").trim().slice(0, 180) || "appointment-image";
-    const data = request.body.data;
-    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) return responseError(reply, 400, "The image data is invalid.");
-    const bytes = Buffer.from(data, "base64");
-    if (!bytes.length || bytes.length > 1_048_576) return responseError(reply, 400, "Appointment images must be 1 MiB or smaller.");
-    const validSignature = request.body.contentType === "image/jpeg" ? bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
-      : request.body.contentType === "image/png" ? bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
-      : request.body.contentType === "image/gif" ? bytes.subarray(0, 3).toString("ascii") === "GIF"
-      : bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
-    if (!validSignature) return responseError(reply, 400, "The file contents do not match the selected image type.");
-    await context.pool.query(
-      `INSERT INTO church_calendar_appointment_images(appointment_id,department_id,content_type,filename,content,uploaded_by,image_metadata,revision)
-       VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)
-       ON CONFLICT(appointment_id) DO UPDATE SET department_id=EXCLUDED.department_id,content_type=EXCLUDED.content_type,
-         filename=EXCLUDED.filename,content=EXCLUDED.content,uploaded_by=EXCLUDED.uploaded_by,updated_at=now(),
-         image_metadata=EXCLUDED.image_metadata,revision=EXCLUDED.revision`,
-      [request.params.id, departmentId, request.body.contentType, cleanName, bytes, userId(request), JSON.stringify(metadata), randomUUID()],
-    );
+    const image = parseCalendarImageUpload(request.body);
+    if (typeof image === "string") return responseError(reply, 400, image);
+    await storeCalendarAppointmentImage(context.pool, { appointmentId: request.params.id, departmentId, actorId: userId(request), image });
     context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-image-updated", appointmentId: request.params.id });
     return { imageUrl: `/api/modules/church-calendar/appointments/${request.params.id}/image` };
   });
@@ -1744,12 +1729,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       [request.params.id, departmentId, userId(request), hasGroupVisibility(request)]);
     const file = image.rows[0];
     if (!file) return responseError(reply, 404, "Appointment image not found.");
-    return reply.type(file.content_type).header("Content-Disposition", `inline; filename="${file.filename.replace(/["\\\r\n]/g, "_")}"`).header("Cache-Control", "private, no-store").header("X-Calendar-Image-Revision", file.revision).send(file.content);
+    return reply.type(file.content_type).header("Content-Disposition", calendarImageContentDisposition(file.filename))
+      .header("Cache-Control", "private, no-store").header("X-Content-Type-Options", "nosniff")
+      .header("X-Calendar-Image-Revision", file.revision).send(file.content);
   });
 
-  app.post<{ Body: AppointmentInput & { seriesAdjustments?: NewCalendarSeriesAdjustmentsInput; createEventTemplateId?: string; roleSlotCounts?: StaffingRoleSlotCount[]; newResourceBookings?: ResourceSelection[]; newSignupGroup?: { templateGroupId?: string; throughDate?: string; leadDays?: number; autoPublish?: boolean; deactivateAfterDays?: number } } }>("/api/modules/church-calendar/appointments", { schema: { body: {
+  app.post<{ Body: AppointmentInput & { newImage?: CalendarImageUpload; seriesAdjustments?: NewCalendarSeriesAdjustmentsInput; createEventTemplateId?: string; roleSlotCounts?: StaffingRoleSlotCount[]; newResourceBookings?: ResourceSelection[]; newSignupGroup?: { templateGroupId?: string; throughDate?: string; leadDays?: number; autoPublish?: boolean; deactivateAfterDays?: number } } }>("/api/modules/church-calendar/appointments", { bodyLimit: calendarImageUploadBodyLimit, schema: { body: {
     type: "object", additionalProperties: false, required: ["calendarId", "title", "startsAt", "endsAt"],
-    properties: { seriesAdjustments: newCalendarSeriesAdjustmentsSchema, newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
+    properties: { newImage: calendarImageUploadSchema, seriesAdjustments: newCalendarSeriesAdjustmentsSchema, newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
   } } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1774,6 +1761,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (typeof seriesAdjustments === "string") return responseError(reply, 400, seriesAdjustments);
     const hasSeriesAdjustments = seriesAdjustments.excludedStarts.length > 0 || seriesAdjustments.extraDates.length > 0;
     const isContributor = !canManageCalendar(request, calendar.scope, calendar.owner_user_id);
+    if (request.body.newImage && isContributor) return responseError(reply, 403, "Calendar management access is required to add an appointment image.");
+    const newImage = request.body.newImage && parseCalendarImageUpload(request.body.newImage);
+    if (typeof newImage === "string") return responseError(reply, 400, newImage);
     const createEventTemplateId = request.body.createEventTemplateId;
     if (request.body.roleSlotCounts?.length && !createEventTemplateId) return responseError(reply, 400, "Choose a service-plan template before changing staffing counts.");
     const newSignupGroup = request.body.newSignupGroup;
@@ -1866,10 +1856,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const client = await context.pool.connect();
     try {
       await client.query("BEGIN");
-      if ((isContributor || createEventTemplateId || newResourceBookings || newSignupGroup || hasSeriesAdjustments || normalized.responsibleContactId)
+      if ((isContributor || newImage || createEventTemplateId || newResourceBookings || newSignupGroup || hasSeriesAdjustments || normalized.responsibleContactId)
         && !await context.lockDepartmentForWrite(client, departmentId)) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "This location is read-only on this installation.");
+      }
+      if (newImage) {
+        const { rows: [target] } = await client.query<{ scope: CalendarScope; owner_user_id: string | null }>(
+          "SELECT scope,owner_user_id FROM church_calendar_calendars WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR SHARE",
+          [normalized.calendarId, departmentId],
+        );
+        if (!target || !canManageCalendar(request, target.scope, target.owner_user_id)) {
+          await client.query("ROLLBACK");
+          return responseError(reply, 409, "The calendar changed. Open the appointment draft again before saving the image.");
+        }
       }
       if (normalized.responsibleContactId) {
         const activePerson = await client.query(
@@ -1969,6 +1969,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          VALUES($1,$2,$3,$4,$5,$6,$7::timestamp,$8::timestamp,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20)`,
         [id, departmentId, normalized.calendarId, normalized.title, normalized.subtitle, description.description, normalized.startsAt, normalized.endsAt, normalized.allDay ?? false, normalized.place, normalized.url, normalized.internalOnly ?? false, normalized.tags, normalized.recurrence ? JSON.stringify(normalized.recurrence) : null, linkedEventId, signupGroupId, canSeePrivatePeople(request) ? normalized.responsibleContactId ?? null : null, userId(request), normalized.timeZone ?? null, description.descriptionMarkdown],
       );
+      if (newImage) await storeCalendarAppointmentImage(client, { appointmentId: id, departmentId, actorId: userId(request), image: newImage });
       if (seriesAdjustments.excludedStarts.length) {
         await client.query(
           `INSERT INTO church_calendar_appointment_exceptions(appointment_id,original_start,cancelled,overrides,updated_by)
