@@ -6,6 +6,8 @@ import { CalendarDraftResources, type CalendarDraftResource } from "./CalendarDr
 import { NewAppointmentImage, SavedAppointmentImage, emptyAppointmentImageMetadata } from "./AppointmentImage";
 import { CalendarEmailUpdates } from "./CalendarEmailUpdates";
 import { CalendarTimeGrid } from "./CalendarTimeGrid";
+import { CalendarAppointmentPreview } from "./CalendarAppointmentPreview";
+import { CalendarRecurrenceMark, calendarRecurrenceLabel } from "./CalendarRecurrenceMark";
 import { CalendarBookingDescription } from "./CalendarBookingDescription";
 import { CalendarEmbedCode } from "./CalendarEmbedCode";
 import { CalendarPublicAgendas } from "./CalendarPublicAgendas";
@@ -48,6 +50,12 @@ type LinkedResourceBooking = {
 };
 type MeetingRequestScope = "all" | "mine" | "invitations";
 const requestLabels = { pending: "Awaiting response", accepted: "Accepted", declined: "Declined" } as const;
+const calendarListSearchText = {
+  en: { label: "Search appointments", clear: "Clear search", empty: "No matching appointments", help: "Try another search or clear it to see all appointments in this view." },
+  de: { label: "Termine suchen", clear: "Suche löschen", empty: "Keine passenden Termine", help: "Ändere oder lösche die Suche, um Termine in dieser Ansicht zu sehen." },
+  fr: { label: "Rechercher des rendez-vous", clear: "Effacer la recherche", empty: "Aucun rendez-vous correspondant", help: "Modifiez ou effacez la recherche pour voir les rendez-vous dans cette vue." },
+  it: { label: "Cerca appuntamenti", clear: "Cancella la ricerca", empty: "Nessun appuntamento corrispondente", help: "Modifica o cancella la ricerca per vedere gli appuntamenti in questa vista." },
+} as const;
 type Appointment = {
   myMeetingResponse?: keyof typeof requestLabels;
   appointmentId: string; occurrenceStartAt: string; occurrenceEndAt: string; originalOccurrenceStartAt?: string; seriesTimeZone?: string | null; timeZone?: string; startsAtUtc?: string | null; timeShifted?: boolean; seriesStartsAt: string; calendarId: string; calendarName: string; calendarScope: Scope;
@@ -201,6 +209,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     }
   }
   const [view, setView] = useState<View>("month");
+  const [listSearch, setListSearch] = useState<{ scope: string; value: string }>();
+  const listSearchInput = useRef<HTMLInputElement>(null);
+  const listSearchText = listSearch?.scope === visibilityScope ? listSearch.value : "";
+  const listSearchLabels = calendarListSearchText[language];
+  useEffect(() => setListSearch((current) => current?.scope === visibilityScope ? current : undefined), [visibilityScope]);
+  function clearListSearch() {
+    setListSearch(undefined);
+    listSearchInput.current?.focus();
+  }
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [eventTemplateOverride, setEventTemplateOverride] = useState<string>();
   const [appointmentRoleSlotCounts, setAppointmentRoleSlotCounts] = useState<StaffingRoleSlotCount[]>([]);
@@ -393,6 +410,13 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const visibleAppointments = selectedTags?.size
     ? calendarAppointments.filter(({ tags }) => tags.some((tag) => selectedTags.has(tag.toLowerCase())))
     : calendarAppointments;
+  const listQuery = listSearchText.trim().normalize("NFC").toLowerCase();
+  const listMatches = (value: string | undefined) => value?.normalize("NFC").toLowerCase().includes(listQuery);
+  const displayedAppointments = view === "list" && listQuery
+    ? visibleAppointments.filter(({ title, subtitle, place, calendarName, tags }) =>
+      [title, subtitle, place, calendarName].some(listMatches)
+      || tags.some((tag) => listMatches(tag) || listMatches(definitionsByKey.get(tag.toLowerCase())?.name)))
+    : visibleAppointments;
 
   function toggleTag(key: string, label: string, checked: boolean) {
     setTagFilter((current) => {
@@ -842,6 +866,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const eventsForDay = (day: Date) => visibleAppointments.filter((event) => displayStart(event).slice(0,10) === dateInput(day));
   const monthGridStart = new Date(anchor.getFullYear(), anchor.getMonth(), 1); monthGridStart.setDate(monthGridStart.getDate()-((monthGridStart.getDay()+6)%7));
   const locale = language;
+  const recurrenceLabel = calendarRecurrenceLabel(language);
   const clockFormatter = useMemo(() => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }), [locale]);
   const timeLabel = (item: Appointment) => item.allDay ? "All day" : clockFormatter.format(new Date(`${displayStart(item)}Z`));
 
@@ -856,13 +881,14 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const output = calendarPrintDocument({
       view,
       title: printParts.join(" · "),
+      recurrenceLabel,
       from: range.from.slice(0, 10),
       through: range.to.slice(0, 10),
       locale,
       calendarNames: calendars.filter((calendar) => selectedCalendarIds.includes(calendar.id)).map(({ name }) => name),
-      appointments: visibleAppointments.map((item) => ({
+      appointments: displayedAppointments.map((item) => ({
         date: displayStart(item).slice(0, 10), time: timeLabel(item), title: item.displayTitle ?? item.title,
-        subtitle: item.subtitle, calendarName: item.calendarName, place: item.place,
+        subtitle: item.subtitle, calendarName: item.calendarName, place: item.place, recurring: Boolean(item.recurrence),
       })),
     });
     const preview = window.open("", "_blank");
@@ -917,12 +943,42 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {linkedEventId && onNavigateEntity && <button type="button" className="church-calendar-event-link" aria-label={`Open event for ${item.title}`} onClick={() => onNavigateEntity("event", linkedEventId)}>Open linked event</button>}
     </>;
   }
+  function listAppointment(item: Appointment) {
+    const start = displayStart(item);
+    const date = dayLabel(dateFromLocal(start), language);
+    const time = timeLabel(item);
+    const end = item.viewEndsAt ?? item.occurrenceEndAt;
+    const lastDay = dateFromLocal(end);
+    if (item.allDay && end.slice(11, 16) === "00:00" && end.slice(0, 10) > start.slice(0, 10)) lastDay.setDate(lastDay.getDate() - 1);
+    const previewDate = dateInput(lastDay) > start.slice(0, 10) ? `${date} – ${dayLabel(lastDay, language)}` : date;
+    const previewTime = item.allDay ? time : `${time} – ${clockFormatter.format(new Date(`${end}Z`))}`;
+    const tooltip = [item.displayTitle ?? item.title, item.subtitle, `${previewDate} · ${previewTime}`,
+      [item.calendarName, item.place].filter(Boolean).join(" · "), item.description?.trim().slice(0, 280)].filter(Boolean).join("\n");
+    return <Fragment key={`${item.appointmentId}:${item.originalOccurrenceStartAt ?? item.occurrenceStartAt}`}>
+      <div className="church-calendar-list-appointment">
+        <button type="button" className="church-calendar-list-open" title={tooltip} onClick={() => openEdit(item)}>
+          <span className="church-calendar-list-date">{date}</span>
+          <span className="church-calendar-list-title">
+            <strong>{item.displayTitle ?? item.title}{item.recurrence && <CalendarRecurrenceMark label={recurrenceLabel} />}</strong>
+            {item.myMeetingResponse && <small>Meeting request · {requestLabels[item.myMeetingResponse]}</small>}
+            <small>{item.calendarName}{item.place ? ` · ${item.place}` : ""}{item.responsiblePersonName ? ` · On behalf of ${item.responsiblePersonName}` : ""}</small>
+          </span>
+          <span>{time}</span><ChevronRight size={16} />
+        </button>
+        <CalendarAppointmentPreview departmentId={departmentId} appointment={item} date={previewDate} time={previewTime}
+          language={language} tagLabels={tagOptions} onOpenReference={openDescriptionReference} />
+      </div>
+      {(canOpenCheckIn(item) || item.signupGroupName || item.linkedEventId || item.resourceBookings?.some((booking) => booking.scope === "occurrence")) &&
+        <div className="church-calendar-list-links">{appointmentLinks(item)}</div>}
+    </Fragment>;
+  }
+
   function appointmentButton(item: Appointment) {
     const authoredZoneLabel = viewerPreference === "appointments" && item.timeZone !== locationTimeZone ? item.timeZone : undefined;
     return (
       <div key={`${item.appointmentId}:${item.originalOccurrenceStartAt ?? item.occurrenceStartAt}`} className="church-calendar-appointment-entry">
         <button type="button" className="church-calendar-event" style={{ "--calendar-accent": calendars.find((calendar) => calendar.id === item.calendarId)?.color ?? "#3b82f6" } as CSSProperties} onClick={() => openEdit(item)}>
-          <strong>{timeLabel(item)} {item.displayTitle ?? item.title}</strong>
+          <strong>{timeLabel(item)} {item.displayTitle ?? item.title}{item.recurrence && <CalendarRecurrenceMark label={recurrenceLabel} />}</strong>
           {!item.allDay && (authoredZoneLabel || item.timeShifted) && <small>{authoredZoneLabel}{authoredZoneLabel && item.timeShifted ? " · " : ""}{item.timeShifted ? "Adjusted for clock change" : ""}</small>}
           {item.myMeetingResponse && <small>Meeting request · {requestLabels[item.myMeetingResponse]}</small>}
           {item.place && <span><MapPin size={12} /> {item.place}</span>}
@@ -1028,6 +1084,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         {!issuedFeed.confidential && issuedFeed.embedUrl && <CalendarEmbedCode key={issuedFeed.embedUrl} url={issuedFeed.embedUrl} />}
       </section>}{!calendars.length && !loading && <p className="church-calendar-empty">Create your first personal calendar or a shared calendar.</p>}</aside>
       <section className="church-calendar-main"><div className="church-calendar-toolbar"><div className="church-calendar-date-nav"><button type="button" className="icon-button" aria-label="Previous" onClick={() => move(-1)}><ChevronLeft size={18} /></button><button type="button" className="icon-button" aria-label="Next" onClick={() => move(1)}><ChevronRight size={18} /></button><h2>{view === "year" ? anchor.getFullYear() : monthLabel(anchor, language)}</h2><button type="button" className="church-calendar-today" onClick={() => setAnchor(todayInZone(viewerZone))}>Today</button></div><div className="church-calendar-views" role="group" aria-label="Calendar view">{(["day", "week", "month", "year", "list"] as View[]).map((item) => <button type="button" key={item} className={view === item ? "active" : ""} aria-pressed={view === item} onClick={() => setView(item)}>{item[0].toUpperCase()+item.slice(1)}</button>)}</div>{dayOrWeek && <label className="church-calendar-check"><input type="checkbox" checked={compact} onChange={(event) => setCompact(event.target.checked)} /> Compact layout</label>}<button type="button" className="button button-secondary" disabled={loading || loadedPrintScope !== printScope} onClick={printCalendar}><Printer size={15} /> Print calendar</button></div>
+        {view === "list" && <div className="church-calendar-list-search" role="search" aria-label={listSearchLabels.label}>
+          <label>{listSearchLabels.label}<input ref={listSearchInput} type="search" value={listSearchText} maxLength={160}
+            onChange={(event) => setListSearch({ scope: visibilityScope, value: event.target.value })}
+            onKeyDown={(event) => { if (event.key === "Escape" && listSearchText) { event.preventDefault(); clearListSearch(); } }} /></label>
+          {listSearchText && <button type="button" className="button button-secondary" onClick={clearListSearch}>{listSearchLabels.clear}</button>}
+        </div>}
         {loading ? <div className="church-calendar-loading"><RotateCcw size={18} className="spinning" /> Loading appointments…</div> : view === "month" ? <div className="church-calendar-month"><div className="church-calendar-weekdays">{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) => <span key={day}>{day}</span>)}</div><div className="church-calendar-month-grid">{Array.from({ length: 42 }, (_, index) => { const day = new Date(monthGridStart); day.setDate(day.getDate()+index); return <div key={index} className={`church-calendar-day ${day.getMonth() !== anchor.getMonth() ? "outside" : ""}`}><button className="church-calendar-day-number" type="button" onClick={() => { setAnchor(day); setView("day"); }}>{day.getDate()}</button>{eventsForDay(day).slice(0,4).map(appointmentButton)}{eventsForDay(day).length > 4 && <small>+{eventsForDay(day).length-4} more</small>}</div>; })}</div></div> : showTimeGrid ? <CalendarTimeGrid
           days={Array.from({ length: view === "day" ? 1 : 7 }, (_, index) => {
             const day = dateFromLocal(range.from);
@@ -1037,16 +1099,20 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           events={visibleAppointments.map((item) => ({
             id: item.appointmentId + ":" + (item.originalOccurrenceStartAt ?? item.occurrenceStartAt),
             startsAt: displayStart(item), endsAt: item.viewEndsAt ?? item.occurrenceEndAt, allDay: item.allDay,
-            title: item.displayTitle ?? item.title, time: timeLabel(item), color: calendars.find((calendar) => calendar.id === item.calendarId)?.color,
+            title: item.displayTitle ?? item.title, time: timeLabel(item), recurring: Boolean(item.recurrence), color: calendars.find((calendar) => calendar.id === item.calendarId)?.color,
             detail: [viewerPreference === "appointments" && !item.allDay && item.timeZone !== locationTimeZone ? item.timeZone : null,
               item.timeShifted ? "Adjusted for clock change" : null, item.myMeetingResponse && requestLabels[item.myMeetingResponse],
               item.place].filter(Boolean).join(" · "),
             open: () => openEdit(item),
           }))}
+          recurrenceLabel={recurrenceLabel}
           formatHour={(hour) => clockFormatter.format(new Date(Date.UTC(2000, 0, 1, hour)))}
-        /> : dayOrWeek ? <div className={`church-calendar-columns church-calendar-columns-${view}`}>{Array.from({ length: view === "day" ? 1 : 7 }, (_, index) => { const day = new Date(anchor); if (view === "week") day.setDate(day.getDate()-((day.getDay()+6)%7)+index); return <section key={index} className="church-calendar-column"><header><strong>{dayLabel(day, language)}</strong><button type="button" aria-label={`New appointment ${dateInput(day)}`} onClick={() => openNew(day)}><Plus size={14} /></button></header>{eventsForDay(day).map(appointmentButton)}{!eventsForDay(day).length && <button type="button" className="church-calendar-add-slot" onClick={() => openNew(day)}>Add appointment</button>}</section>; })}</div> : view === "year" ? <div className="church-calendar-year">{Array.from({ length: 12 }, (_, month) => { const first = new Date(anchor.getFullYear(), month, 1); const count = visibleAppointments.filter((event) => Number(displayStart(event).slice(5,7)) === month + 1).length; return <button type="button" key={month} onClick={() => { setAnchor(first); setView("month"); }}><strong>{new Intl.DateTimeFormat(locale, { month: "long" }).format(first)}</strong><span>{count} appointments</span></button>; })}</div> : <div className="church-calendar-list-view">{visibleAppointments.map((item) => <Fragment key={`${item.appointmentId}:${item.originalOccurrenceStartAt ?? item.occurrenceStartAt}`}><button type="button" onClick={() => openEdit(item)}><span className="church-calendar-list-date">{dayLabel(dateFromLocal(displayStart(item)), language)}</span><span className="church-calendar-list-title"><strong>{item.displayTitle ?? item.title}</strong>{item.myMeetingResponse && <small>Meeting request · {requestLabels[item.myMeetingResponse]}</small>}<small>{item.calendarName}{item.place ? ` · ${item.place}` : ""}{item.responsiblePersonName ? ` · On behalf of ${item.responsiblePersonName}` : ""}</small></span><span>{timeLabel(item)}</span><ChevronRight size={16} /></button>{(canOpenCheckIn(item) || item.signupGroupName || item.linkedEventId || item.resourceBookings?.some((booking) => booking.scope === "occurrence")) && <div className="church-calendar-list-links">{appointmentLinks(item)}</div>}</Fragment>)}</div>}
-        {!loading && !visibleAppointments.length && <div className="church-calendar-empty-state"><CalendarDays size={28} />
-          {calendars.length > 0 && selectedCalendarIds.length === 0 ? <><strong>{visibilityText.empty}</strong><span>{visibilityText.help}</span></> : <>
+        /> : dayOrWeek ? <div className={`church-calendar-columns church-calendar-columns-${view}`}>{Array.from({ length: view === "day" ? 1 : 7 }, (_, index) => { const day = new Date(anchor); if (view === "week") day.setDate(day.getDate()-((day.getDay()+6)%7)+index); return <section key={index} className="church-calendar-column"><header><strong>{dayLabel(day, language)}</strong><button type="button" aria-label={`New appointment ${dateInput(day)}`} onClick={() => openNew(day)}><Plus size={14} /></button></header>{eventsForDay(day).map(appointmentButton)}{!eventsForDay(day).length && <button type="button" className="church-calendar-add-slot" onClick={() => openNew(day)}>Add appointment</button>}</section>; })}</div> : view === "year" ? <div className="church-calendar-year">{Array.from({ length: 12 }, (_, month) => { const first = new Date(anchor.getFullYear(), month, 1); const count = visibleAppointments.filter((event) => Number(displayStart(event).slice(5,7)) === month + 1).length; return <button type="button" key={month} onClick={() => { setAnchor(first); setView("month"); }}><strong>{new Intl.DateTimeFormat(locale, { month: "long" }).format(first)}</strong><span>{count} appointments</span></button>; })}</div> : <div className="church-calendar-list-view">{displayedAppointments.map(listAppointment)}</div>}
+        {!loading && !displayedAppointments.length && <div className="church-calendar-empty-state"><CalendarDays size={28} />
+          {calendars.length > 0 && selectedCalendarIds.length === 0 ? <><strong>{visibilityText.empty}</strong><span>{visibilityText.help}</span></>
+            : view === "list" && listQuery && visibleAppointments.length ? <div role="status">
+              <strong>{listSearchLabels.empty}</strong><br /><span>{listSearchLabels.help}</span>
+            </div> : <>
             <strong>No appointments in this view</strong><span>{selectedTags?.size ? "Choose another tag or date to show more appointments." : "Try another date or add an appointment."}</span>
             <button type="button" className="button button-primary" onClick={() => openNew()}><Plus size={15} /> New appointment</button>
           </>}

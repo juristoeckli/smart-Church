@@ -1,8 +1,9 @@
 import { Plus } from "lucide-react";
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { CalendarRecurrenceMark } from "./CalendarRecurrenceMark";
 
 type GridEvent = {
-  id: string; startsAt: string; endsAt: string; allDay?: boolean;
+  id: string; startsAt: string; endsAt: string; allDay?: boolean; recurring?: boolean;
   title: string; time: string; detail?: string; color?: string; open: () => void;
 };
 type GridDay = { date: string; label: string; add: () => void };
@@ -45,20 +46,20 @@ export function layoutCalendarDay(date: string, events: GridEvent[]) {
   };
 }
 
-function GridButton({ event, className, style, showTime = true }: {
-  event: GridEvent; className?: string; style?: CSSProperties; showTime?: boolean;
+function GridButton({ event, className, style, showTime = true, recurrenceLabel }: {
+  event: GridEvent; className?: string; style?: CSSProperties; showTime?: boolean; recurrenceLabel: string;
 }) {
   const text = [event.time, event.title].join(" ");
-  const label = [text, event.detail].filter(Boolean).join(" · ");
+  const label = [text, event.detail, event.recurring ? recurrenceLabel : undefined].filter(Boolean).join(" · ");
   return <button type="button" title={label} aria-label={label} className={["church-calendar-grid-event", className].filter(Boolean).join(" ")}
     style={{ "--calendar-accent": event.color ?? "#3b82f6", ...style } as CSSProperties} onClick={event.open}>
-    <strong>{showTime ? text : event.title}</strong>
+    <strong>{event.recurring && <><CalendarRecurrenceMark label={recurrenceLabel} />{" "}</>}{showTime ? text : event.title}</strong>
     {event.detail && <span>{event.detail}</span>}
   </button>;
 }
 
-export function CalendarTimeGrid({ days, events, formatHour }: {
-  days: GridDay[]; events: GridEvent[]; formatHour: (hour: number) => string;
+export function CalendarTimeGrid({ days, events, formatHour, recurrenceLabel = "Recurring appointment" }: {
+  days: GridDay[]; events: GridEvent[]; formatHour: (hour: number) => string; recurrenceLabel?: string;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
@@ -80,12 +81,12 @@ export function CalendarTimeGrid({ days, events, formatHour }: {
       <div className="church-calendar-time-all-day">
         <span>All day</span>
         {columns.map(({ date, allDay }) => <div key={date}>{allDay.map((event) =>
-          <GridButton key={event.id} event={event} showTime={false} />)}</div>)}
+          <GridButton key={event.id} event={event} showTime={false} recurrenceLabel={recurrenceLabel} />)}</div>)}
       </div>
       <div className="church-calendar-time-body" ref={timeline}>
         <div className="church-calendar-time-hours" aria-hidden="true">{hours.map((hour) => <div key={hour}>{formatHour(hour)}</div>)}</div>
         {columns.map(({ date, label, timed }) => <div className="church-calendar-time-day" key={date} aria-label={label} role="group">
-          {timed.map(({ event, start, end, lane, lanes }) => <GridButton key={event.id} event={event} className="church-calendar-timed-event"
+          {timed.map(({ event, start, end, lane, lanes }) => <GridButton key={event.id} event={event} className="church-calendar-timed-event" recurrenceLabel={recurrenceLabel}
             style={{ top: (start / minutesPerDay * 100) + "%", height: ((end - start) / minutesPerDay * 100) + "%",
               left: (lane / lanes * 100) + "%", width: (100 / lanes) + "%" }} />)}
         </div>)}

@@ -7,6 +7,7 @@ type PrintableAppointment = {
   subtitle: string;
   calendarName: string;
   place: string;
+  recurring?: boolean;
 };
 type PrintView = "day" | "week" | "month" | "year" | "list";
 type PrintOptions = {
@@ -17,9 +18,12 @@ type PrintOptions = {
   locale: string;
   calendarNames: string[];
   appointments: PrintableAppointment[];
+  recurrenceLabel?: string;
 };
 
-export function calendarPrintDocument({ view, title, from, through, locale, calendarNames, appointments }: PrintOptions) {
+export function calendarPrintDocument({
+  view, title, from, through, locale, calendarNames, appointments, recurrenceLabel = "Recurring appointment",
+}: PrintOptions) {
   const grid = view === "week" || view === "month";
   const date = (day: string) => new Date(`${day}T12:00:00Z`);
   const formatted = (day: string, options: Intl.DateTimeFormatOptions) =>
@@ -33,7 +37,8 @@ export function calendarPrintDocument({ view, title, from, through, locale, cale
     byDate.set(appointment.date, group);
   }
   const appointmentItems = (items: PrintableAppointment[]) => items.map((item) => `<li>
-    <span class="time">${printHtml(item.time)}</span> <strong>${printHtml(item.title)}</strong>
+    <span class="time">${printHtml(item.time)}</span> <strong>${printHtml(item.title)}</strong>${item.recurring
+      ? ` <span class="recurrence">(${printHtml(recurrenceLabel)})</span>` : ""}
     ${item.subtitle ? `<div>${printHtml(item.subtitle)}</div>` : ""}
     <small>${printHtml([item.calendarName, item.place].filter(Boolean).join(" · "))}</small>
   </li>`).join("");
@@ -68,6 +73,7 @@ export function calendarPrintDocument({ view, title, from, through, locale, cale
       td { min-height: 2rem; } .date { font-weight: 650; }
       ul { list-style: none; padding: 0; margin: .2rem 0; } li { break-inside: avoid; margin: .3rem 0; }
       small { display: block; color: #364348; } .time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .recurrence { color: #364348; font-size: .85em; }
     </style></head><body>
       <header><h1>${printHtml(title)}</h1><p>${printHtml(longDate(from))} – ${printHtml(longDate(through))}</p>
       <p>${printHtml(calendarNames.length ? calendarNames.join(" · ") : "No calendars selected")}</p></header>
