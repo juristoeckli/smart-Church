@@ -99,6 +99,7 @@
 .church-calendar-resource-conflicts h4,
 .church-calendar-resource-conflicts p { margin: 0; }
 .church-calendar-resource-conflicts ul { margin: .25rem 0 0; padding-inline-start: 1.25rem; }
+.church-calendar-signup-generation-note { margin: 0; padding: .65rem .75rem; font-size: .82rem; border: 1px solid var(--line, #d0d5dd); border-radius: 8px; }
 .church-calendar-resource-conflicts h3:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .calendar-image-crop-previews { max-width: 32rem; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .calendar-image-crop-previews img { display: block; width: 100%; aspect-ratio: 2; object-fit: cover; border-radius: 6px; }

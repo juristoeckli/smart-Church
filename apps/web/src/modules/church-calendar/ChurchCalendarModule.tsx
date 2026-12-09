@@ -1,5 +1,6 @@
 import { CalendarEventChatSettings } from "./CalendarEventChatSettings";
 import { CalendarSignupSchedule } from "./CalendarSignupSchedule";
+import { CalendarSignupGenerationNote, calendarSignupGenerationReason, signupGenerationNotice, type CalendarSignupGenerationReason } from "./CalendarSignupGeneration";
 import { CalendarRemoval } from "./CalendarRemoval";
 import { CalendarBookingDecision } from "./CalendarBookingDecision";
 import { CalendarDraftResources, type CalendarDraftResource } from "./CalendarDraftResources";
@@ -67,7 +68,9 @@ type Appointment = {
   resourceBookings?: LinkedResourceBooking[];
   resourceWindow?: { startsAt: string; endsAt: string } | null;
   linkedEventCancelled?: boolean; eventRegistration?: EventRegistration | null;
-  imageUrl?: string | null; signupGroupId?: string | null; signupGroupName?: string | null; signupToken?: string | null; responsibleContactId?: string | null; responsiblePersonName?: string | null;
+  imageUrl?: string | null; signupGroupId?: string | null; signupGroupName?: string | null; signupToken?: string | null;
+  signupGenerationUnavailable?: CalendarSignupGenerationReason | null;
+  responsibleContactId?: string | null; responsiblePersonName?: string | null;
 };
 type ArchivedAppointment = { appointmentId: string; title: string; startsAt: string; calendarId: string; calendarName: string; calendarScope: Scope; ownerUserId: string | null };
 type ExtraDate = { startsAt: string; endsAt: string };
@@ -257,6 +260,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const appointmentForm = useRef({ scope: visibilityScope });
   if (appointmentForm.current.scope !== visibilityScope) appointmentForm.current = { scope: visibilityScope };
   const saveIssue = appointmentSaveIssue?.form === appointmentForm.current ? appointmentSaveIssue : undefined;
+  const [signupGenerationFeedback, setSignupGenerationFeedback] = useState<{ form: { scope: string }; message: string; error?: boolean }>();
+  const signupFeedback = signupGenerationFeedback?.form === appointmentForm.current ? signupGenerationFeedback : undefined;
   function resetAppointmentSaveIssue() {
     appointmentForm.current = { scope: visibilityScope };
     setAppointmentSaveIssue(undefined);
@@ -532,8 +537,19 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setAppointmentRoleSlotCounts([]);
   }
 
-  const canCreateSignupGroup = !editing && canManageGroups && department.enabledModules?.includes("community")
-    && draftCalendar && draftCalendar.scope !== "personal" && draftCalendar.canManage && !draft.internalOnly && !draft.signupGroupId;
+  const groupsEnabled = department.enabledModules?.includes("community") === true;
+  const newSignupReason = !editing && draftCalendar
+    ? calendarSignupGenerationReason({ calendarScope: draftCalendar.scope, groupsEnabled, internalOnly: draft.internalOnly,
+      manageCalendar: draftCalendar.canManage === true, manageGroups: canManageGroups, linked: Boolean(draft.signupGroupId) })
+    : undefined;
+  const savedSignupReason = editing?.recurrence
+    ? editing.signupGenerationUnavailable ?? calendarSignupGenerationReason({ calendarScope: editing.calendarScope, groupsEnabled,
+      internalOnly: editing.signupGenerationUnavailable === undefined && editing.internalOnly,
+      manageCalendar: editing.canManage, manageGroups: canManageGroups })
+    : undefined;
+  const showSavedSignup = Boolean(editing?.recurrence && (editing.canManage || canManageGroups));
+  const canGenerateSavedSignup = Boolean(showSavedSignup && !savedSignupReason && editing?.canManage && canManageGroups && groupsEnabled);
+  const canCreateSignupGroup = !editing && !!draftCalendar && !newSignupReason;
   const canScheduleNewSignupGroup = draftCalendar?.scope === "community";
 
   function openNew(date?: Date) {
@@ -698,14 +714,23 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   }
 
   async function generateRegistrationGroups() {
-    if (!editing?.recurrence || !registrationThrough || busy) return;
+    if (!editing?.recurrence || !canGenerateSavedSignup || !registrationThrough || busy) return;
     if (!window.confirm(`Create one unpublished group for each generated appointment occurrence through ${registrationThrough}? Public signup will stay disabled until a group manager enables it.`)) return;
+    const form = appointmentForm.current;
+    setSignupGenerationFeedback(undefined);
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await api<{ created: number; alreadyLinked: number; skippedCancelled: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/registration-groups`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ throughDate: registrationThrough, templateGroupId: registrationTemplateId || undefined }) });
-      setNotice(`${result.created} registration groups created; ${result.alreadyLinked} occurrences already linked; ${result.skippedCancelled} cancelled occurrences skipped.`);
-      await load();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not generate registration groups."); }
+      const result = await api<{ created: number; alreadyLinked: number; skippedCancelled: number; skippedInternal?: number }>(`/api/modules/church-calendar/appointments/${editing.appointmentId}/registration-groups`, { method: "POST", headers: mutationHeaders, body: JSON.stringify({ throughDate: registrationThrough, templateGroupId: registrationTemplateId || undefined }) });
+      if (appointmentForm.current === form) {
+        const message = signupGenerationNotice(language, result);
+        setSignupGenerationFeedback({ form, message });
+        setNotice(message);
+      }
+      if (appointmentForm.current.scope === form.scope) await load();
+    } catch (reason) {
+      if (appointmentForm.current === form) setSignupGenerationFeedback({ form, error: true,
+        message: reason instanceof Error ? reason.message : "Could not generate registration groups." });
+    }
     finally { setBusy(false); }
   }
 
@@ -1348,21 +1373,27 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           </label>}
           <small>{newSignupGroup.scheduled ? (newSignupGroup.autoPublish ? "Signup opens when each occurrence enters the lead time." : "Drafts are prepared when each occurrence enters the lead time.") : draft.repeat ? "Each occurrence through that date gets its own draft group with an empty roster." : "A draft group with an empty roster is created with the appointment."} A group manager can review and enable signup in Groups.</small>
         </>}
-      </div>}{editing?.canManage && canManageGroups && draftCalendar?.scope === "community" && department.enabledModules?.includes("community") &&
+      </div>}{editing?.canManage && canManageGroups && draftCalendar?.scope === "community" && groupsEnabled &&
         <CalendarSignupSchedule key={departmentId + ":" + editing.appointmentId} appointmentId={editing.appointmentId}
-          departmentId={departmentId} csrfToken={csrfToken} templates={choices.registrationFormTemplates ?? []} />
-      }{(!editing?.recurrence || scope !== "occurrence") && <label>Link approved resource bookings to the appointment<select multiple value={draft.resourceBookingIds} onChange={(event) => setDraft({ ...draft, resourceBookingIds: Array.from(event.currentTarget.selectedOptions, (option) => option.value) })}>{choices.resourceBookings.map((booking) => <option key={booking.id} value={booking.id}>{booking.starts_at.slice(0,16).replace("T", " ")} · {booking.purpose}</option>)}</select><small>Hold Ctrl or Command to select multiple bookings.</small></label>}</>}<label className="church-calendar-check"><input type="checkbox" checked={draft.allDay} onChange={(event) => setDraft({ ...draft, allDay: event.target.checked })} /> All day</label><label className="church-calendar-check"><input type="checkbox" checked={draft.internalOnly} onChange={(event) => { setNewSignupGroup(undefined); setDraft({ ...draft, internalOnly: event.target.checked }); }} /> Internal appointment</label><label className="church-calendar-check wide"><input type="checkbox" checked={draft.repeat} onChange={(event) => setDraft({ ...draft, repeat: event.target.checked })} /><Repeat2 size={15} /> Repeat appointment</label>{draft.repeat && <div className="church-calendar-recurrence wide"><label>Repeat pattern<select value={draft.frequency} onChange={(event) => setDraft({ ...draft, frequency: event.target.value as Frequency })}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly by date</option><option value="monthly_weekday">Monthly by weekday</option><option value="yearly">Yearly</option><option value="manual">Manual dates</option></select></label><label>Every<input type="number" min={1} max={365} value={draft.interval} onChange={(event) => setDraft({ ...draft, interval: Number(event.target.value) })} /></label>{draft.frequency === "weekly" && <fieldset><legend>Days of week</legend>{weekDays.map((day, index) => <label key={day}><input type="checkbox" checked={draft.weekdays.includes(index)} onChange={(event) => setDraft({ ...draft, weekdays: event.target.checked ? [...draft.weekdays, index] : draft.weekdays.filter((value) => value !== index) })} />{day}</label>)}</fieldset>}{draft.frequency === "monthly_weekday" && <><label>Week of month<select value={draft.weekOfMonth} onChange={(event) => setDraft({ ...draft, weekOfMonth: Number(event.target.value) })}><option value={1}>First</option><option value={2}>Second</option><option value={3}>Third</option><option value={4}>Fourth</option><option value={-1}>Last</option></select></label><label>Weekday<select value={draft.weekday} onChange={(event) => setDraft({ ...draft, weekday: Number(event.target.value) })}>{weekDays.map((day, index) => <option key={day} value={index}>{day}</option>)}</select></label></>}{draft.frequency === "manual" && <div className="church-calendar-manual-dates"><label className="wide">Manual dates<input type="text" placeholder="YYYY-MM-DD, YYYY-MM-DD" value={draft.manualDates} onChange={(event) => setDraft({ ...draft, manualDates: event.target.value })} /><small>Enter up to 100 dates separated by commas.</small></label></div>}<label>End date<input type="date" value={draft.endsOn} onChange={(event) => setDraft({ ...draft, endsOn: event.target.value })} /></label><label>Or after occurrences<input type="number" min={1} max={500} value={draft.count} onChange={(event) => setDraft({ ...draft, count: event.target.value })} /></label></div>}
+          departmentId={departmentId} csrfToken={csrfToken} templates={choices.registrationFormTemplates ?? []}
+          canEnable={editing.recurrence ? !savedSignupReason : !editing.internalOnly} />
+      }{(!editing?.recurrence || scope !== "occurrence") && <label>Link approved resource bookings to the appointment<select multiple value={draft.resourceBookingIds} onChange={(event) => setDraft({ ...draft, resourceBookingIds: Array.from(event.currentTarget.selectedOptions, (option) => option.value) })}>{choices.resourceBookings.map((booking) => <option key={booking.id} value={booking.id}>{booking.starts_at.slice(0,16).replace("T", " ")} · {booking.purpose}</option>)}</select><small>Hold Ctrl or Command to select multiple bookings.</small></label>}</>}
+      {newSignupReason && <CalendarSignupGenerationNote reason={newSignupReason} language={language} />}
+      <label className="church-calendar-check"><input type="checkbox" checked={draft.allDay} onChange={(event) => setDraft({ ...draft, allDay: event.target.checked })} /> All day</label><label className="church-calendar-check"><input type="checkbox" checked={draft.internalOnly} onChange={(event) => { setNewSignupGroup(undefined); setDraft({ ...draft, internalOnly: event.target.checked }); }} /> Internal appointment</label><label className="church-calendar-check wide"><input type="checkbox" checked={draft.repeat} onChange={(event) => setDraft({ ...draft, repeat: event.target.checked })} /><Repeat2 size={15} /> Repeat appointment</label>{draft.repeat && <div className="church-calendar-recurrence wide"><label>Repeat pattern<select value={draft.frequency} onChange={(event) => setDraft({ ...draft, frequency: event.target.value as Frequency })}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly by date</option><option value="monthly_weekday">Monthly by weekday</option><option value="yearly">Yearly</option><option value="manual">Manual dates</option></select></label><label>Every<input type="number" min={1} max={365} value={draft.interval} onChange={(event) => setDraft({ ...draft, interval: Number(event.target.value) })} /></label>{draft.frequency === "weekly" && <fieldset><legend>Days of week</legend>{weekDays.map((day, index) => <label key={day}><input type="checkbox" checked={draft.weekdays.includes(index)} onChange={(event) => setDraft({ ...draft, weekdays: event.target.checked ? [...draft.weekdays, index] : draft.weekdays.filter((value) => value !== index) })} />{day}</label>)}</fieldset>}{draft.frequency === "monthly_weekday" && <><label>Week of month<select value={draft.weekOfMonth} onChange={(event) => setDraft({ ...draft, weekOfMonth: Number(event.target.value) })}><option value={1}>First</option><option value={2}>Second</option><option value={3}>Third</option><option value={4}>Fourth</option><option value={-1}>Last</option></select></label><label>Weekday<select value={draft.weekday} onChange={(event) => setDraft({ ...draft, weekday: Number(event.target.value) })}>{weekDays.map((day, index) => <option key={day} value={index}>{day}</option>)}</select></label></>}{draft.frequency === "manual" && <div className="church-calendar-manual-dates"><label className="wide">Manual dates<input type="text" placeholder="YYYY-MM-DD, YYYY-MM-DD" value={draft.manualDates} onChange={(event) => setDraft({ ...draft, manualDates: event.target.value })} /><small>Enter up to 100 dates separated by commas.</small></label></div>}<label>End date<input type="date" value={draft.endsOn} onChange={(event) => setDraft({ ...draft, endsOn: event.target.value })} /></label><label>Or after occurrences<input type="number" min={1} max={500} value={draft.count} onChange={(event) => setDraft({ ...draft, count: event.target.value })} /></label></div>}
       {!editing && draft.repeat && <CalendarInitialSeriesAdjustments value={initialSeriesAdjustments}
         onChange={setInitialSeriesAdjustments} allDay={draft.allDay} language={language} disabled={busy} />}
-      {editing?.canManage && <label className="church-calendar-check wide"><input type="checkbox" checked={notifyCreator} onChange={(event) => setNotifyCreator(event.target.checked)} /> Notify the appointment creator</label>}{editing?.recurrence && <label className="wide">Apply changes<select disabled={busy} value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="occurrence">This appointment only</option><option value="future">This and following</option><option value="series">Entire series</option></select></label>}{editing?.recurrence && canManageGroups && <div className="church-calendar-extra-date wide"><strong>Generate registration groups</strong>
+      {editing?.canManage && <label className="church-calendar-check wide"><input type="checkbox" checked={notifyCreator} onChange={(event) => setNotifyCreator(event.target.checked)} /> Notify the appointment creator</label>}{editing?.recurrence && <label className="wide">Apply changes<select disabled={busy} value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="occurrence">This appointment only</option><option value="future">This and following</option><option value="series">Entire series</option></select></label>}{showSavedSignup && savedSignupReason && <CalendarSignupGenerationNote reason={savedSignupReason} language={language} />}
+      {editing?.recurrence && canGenerateSavedSignup && <div className="church-calendar-extra-date wide"><strong>Generate registration groups</strong>
       {!!choices.registrationFormTemplates?.length && <label>Signup form template
         <select value={registrationTemplateId} onChange={(event) => setRegistrationTemplateId(event.target.value)}>
           <option value="">Start with an empty form</option>
           {choices.registrationFormTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
         </select>
-        <small>Copies questions, heading, default role and capacity. Each new group uses review before admission.</small>
+        <small>Copies questions, heading, default role, capacity and admission settings.</small>
       </label>}
-      <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={registrationThrough} onChange={(event) => setRegistrationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Generate groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small></div>}{editing?.recurrence && canManageEvents && <div className="church-calendar-extra-date wide"><strong>Generate service events from a template</strong><div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{seriesPositions && <StaffingRoleSlotCounts roles={staffingRoles} positions={seriesPositionsWithStaff}
+      <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={registrationThrough} onChange={(event) => setRegistrationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Generate groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small>
+      {signupFeedback && <small role={signupFeedback.error ? "alert" : "status"}>{signupFeedback.message}</small>}
+      </div>}{editing?.recurrence && canManageEvents && <div className="church-calendar-extra-date wide"><strong>Generate service events from a template</strong><div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{seriesPositions && <StaffingRoleSlotCounts roles={staffingRoles} positions={seriesPositionsWithStaff}
         onApply={changeSeriesRoleCount} disabled={busy} />}{choices.canSelectPeople && seriesPositions && seriesPositions.length > 0 && <div className="church-calendar-staff-picker"><label className="wide">Search People to assign<input type="search" minLength={2} maxLength={80} value={eventStaffSearch} onChange={(event) => setEventStaffSearch(event.target.value)} placeholder="Enter at least two letters" /></label>{seriesGroupCandidates.incomplete && <p className="wide" role="status">{translateFor(language, seriesGroupCandidates.loading ? "events.strictGroupsLoading" : "events.strictGroupsUnavailable")} {!seriesGroupCandidates.loading && <button type="button" onClick={seriesGroupCandidates.retry}>{translateFor(language, "events.strictGroupsRetry")}</button>}</p>}<div className="church-calendar-staff-roles">{seriesPositions.map((position, index) => {
           const selectedId = eventStaffAssignments[seriesKeys[index]];
           const eligible = eventStaffOptions.filter(person => canAssignSeriesRole(position, person.id)

@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 
 type Schedule = { leadDays: number; templateGroupId?: string | null; autoPublish?: boolean; deactivateAfterDays?: number | null };
 
-export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken, templates }: {
-  appointmentId: string; departmentId: string; csrfToken: string; templates: Array<{ id: string; name: string }>;
+export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken, templates, canEnable = true }: {
+  appointmentId: string; departmentId: string; csrfToken: string; templates: Array<{ id: string; name: string }>; canEnable?: boolean;
 }) {
   const url = "/api/modules/church-calendar/appointments/" + appointmentId + "/signup-schedule";
   const [schedule, setSchedule] = useState<Schedule | null>();
@@ -33,6 +33,7 @@ export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken,
   }, [url, departmentId]);
 
   async function save(next: Schedule | null) {
+    if (next && !canEnable) return;
     setBusy(true);
     setError("");
     setMessage("");
@@ -60,26 +61,28 @@ export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken,
     {message && <p role="status">{message}</p>}
     {schedule !== undefined && <>
       <small>{schedule ? `Scheduled ${schedule.leadDays} days ahead · ${schedule.autoPublish ? "Public signup" : "Unpublished drafts"}` : "Scheduling is disabled"}</small>
-      <label>Days before each appointment
-        <input inputMode="numeric" value={leadDays} onChange={(event) => setLeadDays(event.target.value)} />
-      </label>
-      {(templates.length > 0 || templateGroupId) && <label>Scheduled signup form template
-        <select value={templateGroupId} onChange={(event) => setTemplateGroupId(event.target.value)}>
-          <option value="">Blank signup form</option>
-          {templateGroupId && !templates.some(({ id }) => id === templateGroupId) && <option value={templateGroupId}>Saved template</option>}
-          {templates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-        </select>
-      </label>}
-      <label className="church-calendar-check">
-        <input type="checkbox" checked={autoPublish} onChange={(event) => setAutoPublish(event.target.checked)} /> Publish signup automatically
-      </label>
-      {autoPublish && <small>The appointment title and signup form will be public. Requests use manager review. Signup closes when a timed appointment starts, or at the end of an all-day occurrence’s date.</small>}
-      {autoPublish && <label>End group this many days after signup closes
-        <input inputMode="numeric" placeholder="Leave active" value={deactivateAfterDays} onChange={(event) => setDeactivateAfterDays(event.target.value)} />
-        <small>Optional. Use 0–365 days. Ending removes the public signup link and keeps members and history.</small>
-      </label>}
-      <button type="button" disabled={busy || !leadDays || !Number.isInteger(days) || days < 0 || days > 365 || !validDeactivation}
-        onClick={() => void save({ leadDays: days, autoPublish, ...(autoPublish && deactivateAfterDays ? { deactivateAfterDays: deactivationDays } : {}), ...(templateGroupId ? { templateGroupId } : {}) })}>Save signup schedule</button>
+      {canEnable && <>
+        <label>Days before each appointment
+          <input inputMode="numeric" value={leadDays} onChange={(event) => setLeadDays(event.target.value)} />
+        </label>
+        {(templates.length > 0 || templateGroupId) && <label>Scheduled signup form template
+          <select value={templateGroupId} onChange={(event) => setTemplateGroupId(event.target.value)}>
+            <option value="">Blank signup form</option>
+            {templateGroupId && !templates.some(({ id }) => id === templateGroupId) && <option value={templateGroupId}>Saved template</option>}
+            {templates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>}
+        <label className="church-calendar-check">
+          <input type="checkbox" checked={autoPublish} onChange={(event) => setAutoPublish(event.target.checked)} /> Publish signup automatically
+        </label>
+        {autoPublish && <small>The appointment title and signup form will be public. Requests use manager review. Signup closes when a timed appointment starts, or at the end of an all-day occurrence’s date.</small>}
+        {autoPublish && <label>End group this many days after signup closes
+          <input inputMode="numeric" placeholder="Leave active" value={deactivateAfterDays} onChange={(event) => setDeactivateAfterDays(event.target.value)} />
+          <small>Optional. Use 0–365 days. Ending removes the public signup link and keeps members and history.</small>
+        </label>}
+        <button type="button" disabled={busy || !leadDays || !Number.isInteger(days) || days < 0 || days > 365 || !validDeactivation}
+          onClick={() => void save({ leadDays: days, autoPublish, ...(autoPublish && deactivateAfterDays ? { deactivateAfterDays: deactivationDays } : {}), ...(templateGroupId ? { templateGroupId } : {}) })}>Save signup schedule</button>
+      </>}
       {schedule && <button type="button" disabled={busy} onClick={() => void save(null)}>Disable signup schedule</button>}
     </>}
   </div>;
