@@ -5,7 +5,7 @@ import type { PoolClient } from "pg";
 import { addDays, calendarOccurrenceExists, cleanLocalDateTime, localDateTime, occurrenceStarts, wallDate, type Recurrence } from "../../calendar-occurrences.js";
 import { appointmentWallTime, canonicalTimeZone, resolveAppointmentWallTime } from "../../calendar-time.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
-import { copyRegistrationForm, createDraftRegistrationGroup, loadCalendarSignupAvailability, lockRegistrationTemplate } from "./registration-groups.js";
+import { copyRegistrationTemplate, createDraftRegistrationGroup, loadCalendarSignupAvailability, lockRegistrationTemplate } from "./registration-groups.js";
 
 type SignupSchedule = { leadDays: number; templateGroupId?: string; autoPublish?: boolean; deactivateAfterDays?: number };
 type Appointment = {
@@ -110,7 +110,7 @@ export function registerCalendarSignupSchedule(app: FastifyInstance, context: Mo
   });
 }
 
-async function canPublishScheduledSignup(client: PoolClient, departmentId: string, actorId: string) {
+async function canManageScheduledSignup(client: PoolClient, departmentId: string, actorId: string) {
   const result = await client.query(
     `SELECT 1 FROM department_memberships membership JOIN app_users actor ON actor.id=membership.user_id
       WHERE membership.department_id=$1 AND membership.user_id=$2 AND actor.is_enabled AND NOT actor.is_service_user
@@ -145,7 +145,7 @@ async function generate(client: PoolClient, appointment: Appointment, schedule: 
   if (appointment.internal_only || appointment.signup_group_id || !schedule.created_by) return 0;
   const zone = canonicalTimeZone(appointment.time_zone ?? appointment.site_zone);
   if (!zone) return 0;
-  if (schedule.auto_publish && !await canPublishScheduledSignup(client, appointment.department_id, schedule.created_by)) return 0;
+  if ((schedule.auto_publish || schedule.template_group_id) && !await canManageScheduledSignup(client, appointment.department_id, schedule.created_by)) return 0;
   const localNow = appointmentWallTime(now, zone);
   const from = localNow.slice(0, 10) + "T00:00:00";
   const through = localDateTime(addDays(wallDate(from), schedule.lead_days)).slice(0, 10) + "T23:59:59";
@@ -218,7 +218,7 @@ async function generate(client: PoolClient, appointment: Appointment, schedule: 
       toPublish.push({ id: groupId, closesAt, deactivateAt });
     }
   }
-  if (schedule.template_group_id) await copyRegistrationForm(client, appointment.department_id, schedule.template_group_id, created);
+  if (schedule.template_group_id) await copyRegistrationTemplate(client, appointment.department_id, schedule.template_group_id, created);
   for (const { id, closesAt, deactivateAt } of toPublish) await publishScheduledSignup(client, appointment.department_id, id, closesAt, deactivateAt);
   return created.length;
 }

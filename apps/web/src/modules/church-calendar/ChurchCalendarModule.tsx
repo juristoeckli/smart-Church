@@ -1,5 +1,6 @@
 import { CalendarEventChatSettings } from "./CalendarEventChatSettings";
 import { CalendarSignupSchedule } from "./CalendarSignupSchedule";
+import { CalendarSignupTemplatePicker, type CalendarSignupTemplate } from "./CalendarSignupTemplatePicker";
 import { CalendarSignupGenerationNote, calendarSignupGenerationReason, clearSignupGroupRequestLabel, signupGenerationNotice, type CalendarSignupGenerationReason } from "./CalendarSignupGeneration";
 import { CalendarRemoval } from "./CalendarRemoval";
 import { CalendarBookingDecision } from "./CalendarBookingDecision";
@@ -74,7 +75,7 @@ type Appointment = {
 };
 type ArchivedAppointment = { appointmentId: string; title: string; startsAt: string; calendarId: string; calendarName: string; calendarScope: Scope; ownerUserId: string | null };
 type ExtraDate = { startsAt: string; endsAt: string };
-type ChoiceSet = { registrationFormTemplates?: Array<{ id: string; name: string }>; signupGroupsAvailable?: boolean; signupSchedulesAvailable?: boolean; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: Array<{ id: string; title: string; event_date: string }>; resourceBookings: Array<{ id: string; purpose: string; starts_at: string }>; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
+type ChoiceSet = { registrationFormTemplates?: CalendarSignupTemplate[]; signupGroupsAvailable?: boolean; signupSchedulesAvailable?: boolean; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: Array<{ id: string; title: string; event_date: string }>; resourceBookings: Array<{ id: string; purpose: string; starts_at: string }>; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
 type PersonChoice = { id: string; name: string; qualificationIds?: string[] };
 type Draft = { timeZone: string; calendarId: string; title: string; subtitle: string; description: string; descriptionMarkdown?: string | null; startsAt: string; endsAt: string; allDay: boolean; place: string; url: string; internalOnly: boolean; tags: string; repeat: boolean; frequency: Frequency; interval: number; weekdays: number[]; weekday: number; weekOfMonth: number; endsOn: string; count: string; manualDates: string; linkedEventId: string; resourceBookingIds: string[]; signupGroupId: string; responsibleContactId: string };
 const initialDraft = (): Draft => ({ timeZone: "", calendarId: "", title: "", subtitle: "", description: "", startsAt: "", endsAt: "", allDay: false, place: "", url: "", internalOnly: false, tags: "", repeat: false, frequency: "weekly", interval: 1, weekdays: [], weekday: 0, weekOfMonth: 1, endsOn: "", count: "", manualDates: "", linkedEventId: "", resourceBookingIds: [], signupGroupId: "", responsibleContactId: "" });
@@ -1379,7 +1380,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
               <input type="checkbox" checked={newSignupGroup.autoPublish}
                 onChange={(event) => setNewSignupGroup({ ...newSignupGroup, autoPublish: event.target.checked })} /> Publish signup automatically
             </label>
-            {newSignupGroup.autoPublish && <small>The appointment title and signup form will be public. Requests use manager review. Signup closes when a timed appointment starts, or at the end of an all-day occurrence’s date.</small>}
+            {newSignupGroup.autoPublish && <small>The appointment title and signup form will be public. Signup follows the group’s admission settings and closes when a timed appointment starts, or at the end of an all-day occurrence’s date.</small>}
             {newSignupGroup.autoPublish && <label>End group this many days after signup closes
               <input type="number" min={0} max={365} placeholder="Leave active" value={newSignupGroup.deactivateAfterDays}
                 onChange={(event) => setNewSignupGroup({ ...newSignupGroup, deactivateAfterDays: event.target.value })} />
@@ -1390,17 +1391,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
             <input type="date" required min={draft.startsAt.slice(0, 10)} value={newSignupGroup.throughDate}
               onChange={(event) => setNewSignupGroup({ ...newSignupGroup, throughDate: event.target.value })} />
           </label>}
-          {!!choices.registrationFormTemplates?.length && <label>Signup form template
-            <select value={newSignupGroup.templateGroupId} onChange={(event) => setNewSignupGroup({ ...newSignupGroup, templateGroupId: event.target.value })}>
-              <option value="">Blank signup form</option>
-              {choices.registrationFormTemplates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </label>}
-          <small>{newSignupGroup.scheduled ? (newSignupGroup.autoPublish ? "Signup opens when each occurrence enters the lead time." : "Drafts are prepared when each occurrence enters the lead time.") : draft.repeat ? "Each occurrence through that date gets its own draft group with an empty roster." : "A draft group with an empty roster is created with the appointment."} A group manager can review and enable signup in Groups.</small>
+          <CalendarSignupTemplatePicker templates={choices.registrationFormTemplates ?? []} value={newSignupGroup.templateGroupId}
+            language={language} scheduled={newSignupGroup.scheduled} disabled={busy}
+            onChange={(templateGroupId) => setNewSignupGroup({ ...newSignupGroup, templateGroupId })} />
+          <small>{newSignupGroup.scheduled ? (newSignupGroup.autoPublish ? "Signup opens when each occurrence enters the lead time." : "Drafts are prepared when each occurrence enters the lead time.") : draft.repeat ? "Each occurrence through that date gets its own draft group." : "A draft group is created with the appointment."}
+            {(!newSignupGroup.scheduled || !newSignupGroup.autoPublish) && " A group manager can review and enable signup in Groups."}</small>
         </>}
       </div>}{editing?.canManage && canManageGroups && draftCalendar?.scope === "community" &&
         <CalendarSignupSchedule key={JSON.stringify([accountId, departmentId, editing.appointmentId])} appointmentId={editing.appointmentId}
-          departmentId={departmentId} csrfToken={csrfToken} templates={choices.registrationFormTemplates ?? []}
+          departmentId={departmentId} csrfToken={csrfToken} templates={choices.registrationFormTemplates ?? []} language={language}
           canEnable={signupSchedulesAvailable && savedSignupScheduleEligible}
           unavailableNote={signupGroupsAvailable && !signupSchedulesAvailable && savedSignupScheduleEligible
             ? <CalendarSignupGenerationNote reason="scheduling_unavailable" language={language} /> : undefined} />
@@ -1415,13 +1414,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         onChange={setInitialSeriesAdjustments} allDay={draft.allDay} language={language} disabled={busy} />}
       {editing?.canManage && <label className="church-calendar-check wide"><input type="checkbox" checked={notifyCreator} onChange={(event) => setNotifyCreator(event.target.checked)} /> Notify the appointment creator</label>}{editing?.recurrence && <label className="wide">Apply changes<select disabled={busy} value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="occurrence">This appointment only</option><option value="future">This and following</option><option value="series">Entire series</option></select></label>}{showSavedSignup && savedSignupReason && <CalendarSignupGenerationNote reason={savedSignupReason} language={language} />}
       {editing?.recurrence && canGenerateSavedSignup && <div className="church-calendar-extra-date wide"><strong>Generate registration groups</strong>
-      {!!choices.registrationFormTemplates?.length && <label>Signup form template
-        <select value={registrationTemplateId} onChange={(event) => setRegistrationTemplateId(event.target.value)}>
-          <option value="">Start with an empty form</option>
-          {choices.registrationFormTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
-        </select>
-        <small>Copies questions, heading, default role, capacity and admission settings.</small>
-      </label>}
+      <CalendarSignupTemplatePicker templates={choices.registrationFormTemplates ?? []} value={registrationTemplateId}
+        language={language} disabled={busy} onChange={setRegistrationTemplateId} />
       <div><label>Generate through<input type="date" min={editing.seriesStartsAt.slice(0,10)} max={(() => { const date = new Date(`${editing.seriesStartsAt.slice(0,10)}T00:00:00`); date.setFullYear(date.getFullYear() + 5); return dateInput(date); })()} value={registrationThrough} onChange={(event) => setRegistrationThrough(event.target.value)} /></label><button type="button" className="button button-secondary" onClick={() => void generateRegistrationGroups()} disabled={!registrationThrough || busy}><Plus size={14} /> Generate groups</button></div><small>Creates an unpublished group for each occurrence through this date. Signup starts disabled. Up to 500 occurrences are processed.</small>
       {signupFeedback && <small role={signupFeedback.error ? "alert" : "status"}>{signupFeedback.message}</small>}
       </div>}{editing?.recurrence && canManageEvents && <div className="church-calendar-extra-date wide"><strong>Generate service events from a template</strong><div><label>Service-plan template<select value={eventTemplateId} onChange={(event) => selectEventTemplate(event.target.value)}><option value="">Choose a template…</option>{seriesTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select></label>{seriesPositions && <StaffingRoleSlotCounts roles={staffingRoles} positions={seriesPositionsWithStaff}

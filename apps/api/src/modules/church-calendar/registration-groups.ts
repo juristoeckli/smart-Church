@@ -17,46 +17,87 @@ export async function loadCalendarSignupAvailability(db: Pick<PoolClient, "query
   return { signupGroupsAvailable, signupSchedulesAvailable: signupGroupsAvailable && Boolean(schema?.schedules) };
 }
 
-export async function registrationFormTemplatesInstalled(db: Pick<PoolClient, "query">) {
-  const result = await db.query<{ installed: boolean }>(
-    `SELECT count(*)=3 AS installed FROM pg_attribute
-         WHERE attrelid=to_regclass('public.group_signup_forms') AND NOT attisdropped
-           AND attname IN ('active_seat_limit','waitlist_limit','counted_roles')`,
+async function registrationTemplateStorage(db: Pick<PoolClient, "query">) {
+  const { rows: [schema] } = await db.query<{ ready: boolean; hasForms: boolean }>(
+    `SELECT to_regclass('public.group_signup_forms') IS NOT NULL AS "hasForms",
+            (EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.church_groups')
+                     AND attname='group_type' AND NOT attisdropped)
+               AND (SELECT count(*)=2 FROM pg_attribute WHERE attrelid=to_regclass('public.group_members')
+                       AND attname IN ('role','status') AND NOT attisdropped)) AS ready`,
   );
-  return Boolean(result.rows[0]?.installed);
+  return schema;
+}
+
+const templateMemberships = `FROM group_members member
+  JOIN contacts person ON person.id=member.contact_id AND person.department_id=$1 AND person.archived_at IS NULL
+ WHERE member.status IN ('active','paused')`;
+
+export async function loadRegistrationTemplates(db: Pick<PoolClient, "query">, departmentId: string) {
+  const storage = await registrationTemplateStorage(db);
+  if (!storage?.ready) return [];
+  const formPriority = storage.hasForms
+    ? `EXISTS (SELECT 1 FROM group_signup_forms form WHERE form.group_id=source.id AND form.department_id=$1) DESC,` : "";
+  const { rows } = await db.query<{ id: string; name: string; memberCount: number }>(
+    `SELECT template.id,template.name,
+            (SELECT count(*)::int ${templateMemberships} AND member.group_id=template.id) AS "memberCount"
+       FROM (SELECT id,name FROM church_groups source
+              WHERE department_id=$1 AND status IN ('active','draft') AND source_system IS NULL
+              ORDER BY ${formPriority} lower(name),id LIMIT 500) template
+      ORDER BY lower(template.name),template.id`,
+    [departmentId],
+  );
+  return rows;
 }
 
 export async function lockRegistrationTemplate(client: PoolClient, departmentId: string, templateGroupId: string) {
-  if (!await registrationFormTemplatesInstalled(client)) {
-    return { status: 409, error: "Registration form templates are unavailable at this site." } as const;
+  if (!(await registrationTemplateStorage(client))?.ready) {
+    return { status: 409, error: "Registration group templates are unavailable at this site." } as const;
   }
   const template = await client.query(
-    `SELECT form.group_id FROM church_groups groups
-       JOIN group_signup_forms form ON form.group_id=groups.id AND form.department_id=groups.department_id
-      WHERE groups.id=$1 AND groups.department_id=$2 AND groups.status IN ('active','draft')
-        AND groups.source_system IS NULL FOR SHARE OF groups,form`,
+    `SELECT id FROM church_groups WHERE id=$1 AND department_id=$2
+      AND status IN ('active','draft') AND source_system IS NULL FOR SHARE`,
     [templateGroupId, departmentId],
   );
-  return template.rowCount ? null : { status: 404, error: "Signup form template not found in this location." } as const;
+  return template.rowCount ? null : { status: 404, error: "Registration group template not found in this location." } as const;
 }
 
-export async function copyRegistrationForm(client: PoolClient, departmentId: string, templateGroupId: string, groupIds: string[]) {
-  // Older Community schemas support templates without the immediate admission option.
-  const schema = await client.query<{ supported: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.group_signup_forms')
-         AND attname='connected_admission' AND NOT attisdropped
-     ) AS supported`,
-  );
-  const connectedAdmission = schema.rows[0]?.supported;
-  // Copy form settings only. Draft groups start empty with public signup disabled.
+export async function copyRegistrationTemplate(client: PoolClient, departmentId: string, templateGroupId: string, groupIds: string[]) {
+  const values = [departmentId, templateGroupId, groupIds];
+  const generatedGroups = `SELECT id FROM church_groups
+      WHERE department_id=$1 AND id=ANY($3::uuid[]) AND id<>$2 AND status='draft' AND source_system IS NULL`;
   await client.query(
-    `INSERT INTO group_signup_forms(group_id,department_id,revision,questions,default_role,heading,active_seat_limit,waitlist_limit,counted_roles${connectedAdmission ? ",connected_admission" : ""})
-     SELECT generated.group_id,template.department_id,gen_random_uuid(),template.questions,template.default_role,template.heading,
-            template.active_seat_limit,template.waitlist_limit,template.counted_roles${connectedAdmission ? ",template.connected_admission" : ""}
-       FROM group_signup_forms template CROSS JOIN unnest($3::uuid[]) generated(group_id)
-      WHERE template.group_id=$1 AND template.department_id=$2`,
-    [templateGroupId, departmentId, groupIds],
+    `UPDATE church_groups target SET description=template.description,group_type=template.group_type
+       FROM church_groups template
+      WHERE template.id=$2 AND template.department_id=$1 AND target.id IN (${generatedGroups})`,
+    values,
+  );
+  // Copy current members with fresh membership records. Signup attempts belong to the source group.
+  await client.query(
+    `WITH source_members AS (
+       SELECT member.contact_id,member.role,member.status ${templateMemberships}
+         AND member.group_id=$2 ORDER BY member.contact_id FOR SHARE OF member,person
+     )
+     INSERT INTO group_members(group_id,contact_id,role,status)
+     SELECT generated.id,source.contact_id,source.role,source.status
+       FROM (${generatedGroups}) generated CROSS JOIN source_members source`,
+    values,
+  );
+  const { rows: [form] } = await client.query<{ ready: boolean; connectedAdmission: boolean }>(
+    `SELECT count(*) FILTER (WHERE attname IN ('active_seat_limit','waitlist_limit','counted_roles'))=3 AS ready,
+            count(*) FILTER (WHERE attname='connected_admission')=1 AS "connectedAdmission"
+       FROM pg_attribute WHERE attrelid=to_regclass('public.group_signup_forms') AND NOT attisdropped`,
+  );
+  if (!form?.ready) return;
+  const connectedColumn = form.connectedAdmission ? ",connected_admission" : "";
+  const connectedValue = form.connectedAdmission ? ",template.connected_admission" : "";
+  await client.query(
+    `INSERT INTO group_signup_forms(group_id,department_id,revision,questions,default_role,heading,
+                                     active_seat_limit,waitlist_limit,counted_roles${connectedColumn})
+     SELECT generated.id,template.department_id,gen_random_uuid(),template.questions,template.default_role,template.heading,
+            template.active_seat_limit,template.waitlist_limit,template.counted_roles${connectedValue}
+       FROM group_signup_forms template CROSS JOIN (${generatedGroups}) generated
+      WHERE template.group_id=$2 AND template.department_id=$1`,
+    values,
   );
 }
 

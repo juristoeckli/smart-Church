@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
+import type { UserLanguage } from "@smart-church/contracts";
+import { CalendarSignupTemplatePicker, type CalendarSignupTemplate } from "./CalendarSignupTemplatePicker";
 
 type Schedule = { leadDays: number; templateGroupId?: string | null; autoPublish?: boolean; deactivateAfterDays?: number | null };
 
-export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken, templates, canEnable = true, unavailableNote }: {
-  appointmentId: string; departmentId: string; csrfToken: string; templates: Array<{ id: string; name: string }>; canEnable?: boolean;
+export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken, templates, language, canEnable = true, unavailableNote }: {
+  appointmentId: string; departmentId: string; csrfToken: string; templates: readonly CalendarSignupTemplate[]; language: UserLanguage; canEnable?: boolean;
   unavailableNote?: ReactNode;
 }) {
   const url = "/api/modules/church-calendar/appointments/" + appointmentId + "/signup-schedule";
@@ -68,17 +70,12 @@ export function CalendarSignupSchedule({ appointmentId, departmentId, csrfToken,
         <label>Days before each appointment
           <input inputMode="numeric" value={leadDays} onChange={(event) => setLeadDays(event.target.value)} />
         </label>
-        {(templates.length > 0 || templateGroupId) && <label>Scheduled signup form template
-          <select value={templateGroupId} onChange={(event) => setTemplateGroupId(event.target.value)}>
-            <option value="">Blank signup form</option>
-            {templateGroupId && !templates.some(({ id }) => id === templateGroupId) && <option value={templateGroupId}>Saved template</option>}
-            {templates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-          </select>
-        </label>}
+        <CalendarSignupTemplatePicker templates={templates} value={templateGroupId} onChange={setTemplateGroupId}
+          language={language} scheduled disabled={busy} />
         <label className="church-calendar-check">
           <input type="checkbox" checked={autoPublish} onChange={(event) => setAutoPublish(event.target.checked)} /> Publish signup automatically
         </label>
-        {autoPublish && <small>The appointment title and signup form will be public. Requests use manager review. Signup closes when a timed appointment starts, or at the end of an all-day occurrence’s date.</small>}
+        {autoPublish && <small>The appointment title and signup form will be public. Signup follows the group’s admission settings and closes when a timed appointment starts, or at the end of an all-day occurrence’s date.</small>}
         {autoPublish && <label>End group this many days after signup closes
           <input inputMode="numeric" placeholder="Leave active" value={deactivateAfterDays} onChange={(event) => setDeactivateAfterDays(event.target.value)} />
           <small>Optional. Use 0–365 days. Ending removes the public signup link and keeps members and history.</small>

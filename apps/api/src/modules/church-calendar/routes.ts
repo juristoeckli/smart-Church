@@ -6,7 +6,7 @@ import { registerSignupAssignment } from "./signup-assignment.js";
 import { registerSignupAppointmentLinks } from "./signup-appointment-links.js";
 import { registerCalendarEventChatSchedule, startCalendarEventChatSchedule } from "./event-chat-schedule.js";
 import { registerCalendarSignupSchedule, setSignupSchedule, signupLeadDaysSchema, signupDeactivateDaysSchema, startCalendarSignupWorker } from "./signup-schedule.js";
-import { loadCalendarSignupAvailability, registrationFormTemplatesInstalled, lockRegistrationTemplate, copyRegistrationForm, createDraftRegistrationGroup } from "./registration-groups.js";
+import { loadCalendarSignupAvailability, loadRegistrationTemplates, lockRegistrationTemplate, copyRegistrationTemplate, createDraftRegistrationGroup } from "./registration-groups.js";
 import { planCalendarSignupOccurrences } from "./signup-generation-plan.js";
 import { registerCalendarRemoval } from "./remove-appointment.js";
 import { registerCalendarBookingDecisions } from "./booking-decisions.js";
@@ -663,13 +663,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     )).rows : [];
     const canSelectPeople = canSeePrivatePeople(request);
     const canManageGroups = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
-    const registrationFormTemplates = canManageGroups && availability.signupGroupsAvailable && await registrationFormTemplatesInstalled(context.pool)
-      ? (await context.pool.query<{ id: string; name: string }>(
-        `SELECT groups.id,groups.name FROM church_groups groups
-             JOIN group_signup_forms form ON form.group_id=groups.id AND form.department_id=groups.department_id
-            WHERE groups.department_id=$1 AND groups.status IN ('active','draft') AND groups.source_system IS NULL
-            ORDER BY lower(groups.name),groups.id LIMIT 500`, [departmentId],
-      )).rows : [];
+    const registrationFormTemplates = canManageGroups && availability.signupGroupsAvailable
+      ? await loadRegistrationTemplates(context.pool, departmentId) : [];
     return { ...availability, registrationFormTemplates, groups: groups.rows, signupGroups, events: events.rows, resourceBookings: bookings.rows, servicePlanTemplates, staffingRoles, canSelectPeople };
   });
 
@@ -1407,7 +1402,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         );
         createdGroupIds.push(groupId);
       }
-      if (templateGroupId && createdGroupIds.length) await copyRegistrationForm(client, departmentId, templateGroupId, createdGroupIds);
+      if (templateGroupId && createdGroupIds.length) await copyRegistrationTemplate(client, departmentId, templateGroupId, createdGroupIds);
       const created = createdGroupIds.length;
       await client.query("COMMIT");
       if (created) {
@@ -2002,7 +1997,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await setSignupSchedule(client, id, userId(request), { leadDays: newSignupGroup.leadDays, templateGroupId: newSignupGroup.templateGroupId, autoPublish: newSignupGroup.autoPublish, deactivateAfterDays: newSignupGroup.deactivateAfterDays });
       }
       if (newSignupGroup?.templateGroupId && createdSignupGroupIds.length) {
-        await copyRegistrationForm(client, departmentId, newSignupGroup.templateGroupId, createdSignupGroupIds);
+        await copyRegistrationTemplate(client, departmentId, newSignupGroup.templateGroupId, createdSignupGroupIds);
       }
       if (createEventTemplateId && linkedEventId) {
         await client.query(
