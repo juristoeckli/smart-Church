@@ -125,20 +125,56 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
+const calendarVisibilityText = {
+  en: { group: "Calendar visibility", all: "Select all", none: "Deselect all", empty: "No calendars selected", help: "Select a calendar to see its appointments." },
+  de: { group: "Kalenderanzeige", all: "Alle auswählen", none: "Alle abwählen", empty: "Keine Kalender ausgewählt", help: "Wähle einen Kalender aus, um seine Termine zu sehen." },
+  fr: { group: "Calendriers affichés", all: "Tout sélectionner", none: "Tout désélectionner", empty: "Aucun calendrier sélectionné", help: "Sélectionnez un calendrier pour voir ses rendez-vous." },
+  it: { group: "Calendari visualizzati", all: "Seleziona tutti", none: "Deseleziona tutti", empty: "Nessun calendario selezionato", help: "Seleziona un calendario per vedere i suoi appuntamenti." },
+};
+
+function savedCalendarSelection(key?: string): string[] | null {
+  if (!key) return null;
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored === null) return null;
+    const value: unknown = JSON.parse(stored);
+    return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string" && Boolean(id)))] : null;
+  } catch { return null; }
+}
+
 export function ChurchCalendarModule({ departmentId, accountId, csrfToken, department, canManageSite, language, realtime, onNavigateEntity, state, onStateChange, calendarAppointmentNavigation, onCalendarAppointmentOpened, onOpenCheckInAppointment }: ModuleContext) {
   const viewerPreference = displayPreference(state);
   const locationTimeZone = validNamedZone(department.timeZone) ?? "UTC";
   const deviceTimeZone = validNamedZone(Intl.DateTimeFormat().resolvedOptions().timeZone) ?? "UTC";
   const queryTimeZone = viewerPreference === "device" ? deviceTimeZone : viewerPreference;
   const viewerZone = queryTimeZone === "appointments" || queryTimeZone === "location" ? locationTimeZone : queryTimeZone;
-  const [calendars, setCalendars] = useState<Calendar[]>([]);
+  const visibilityScope = JSON.stringify([accountId, departmentId]);
+  const visibilityKey = accountId && departmentId ? "smart-church-calendar-visibility:" + visibilityScope : undefined;
+  const [loadedCalendars, setLoadedCalendars] = useState<{ scope: string; rows: Calendar[] }>();
+  const calendarsReady = loadedCalendars?.scope === visibilityScope;
+  const calendars = calendarsReady ? loadedCalendars.rows : [];
+  const [visibility, setVisibility] = useState<{ scope: string; ids: string[] | null }>();
+  const rememberedCalendars = useMemo(() => savedCalendarSelection(visibilityKey), [visibilityKey]);
+  const chosenCalendars = visibility?.scope === visibilityScope ? visibility.ids : rememberedCalendars;
+  const activeVisibility = useRef({ scope: visibilityScope, ids: chosenCalendars });
+  activeVisibility.current = { scope: visibilityScope, ids: chosenCalendars };
+  const selectedCalendarIds = calendars.filter(({ id }) => chosenCalendars === null || chosenCalendars.includes(id)).map(({ id }) => id);
+  const visibilityText = calendarVisibilityText[language];
+  function rememberCalendarSelection(ids: string[] | null) {
+    activeVisibility.current = { scope: visibilityScope, ids };
+    setVisibility({ scope: visibilityScope, ids });
+    if (visibilityKey) {
+      try {
+        if (ids === null) localStorage.removeItem(visibilityKey);
+        else localStorage.setItem(visibilityKey, JSON.stringify(ids));
+      } catch { /* Keep the in-memory selection when storage is unavailable. */ }
+    }
+  }
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [archivedAppointments, setArchivedAppointments] = useState<ArchivedAppointment[]>([]);
   const [choices, setChoices] = useState<ChoiceSet>({ groups: [], signupGroups: [], events: [], resourceBookings: [], servicePlanTemplates: [], canSelectPeople: false });
   const [personSearch, setPersonSearch] = useState("");
   const [personChoices, setPersonChoices] = useState<PersonChoice[]>([]);
-  const [selectedCalendarIds, setSelectedCalendarIds] = useState<string[]>([]);
-  const selectionLocation = useRef<string | null>(null);
   const [tagDefinitions, setTagDefinitions] = useState<{ departmentId: string; rows: CalendarTagDefinition[] }>();
   const [tagManagerDepartment, setTagManagerDepartment] = useState<string>();
   const [openTagDescription, setOpenTagDescription] = useState<{ departmentId: string; key: string }>();
@@ -253,21 +289,16 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         api<ChoiceSet>("/api/modules/church-calendar/choices", { headers }),
       ]);
       if (version !== loadVersion.current) return;
-      setCalendars(calendarRows);
+      setLoadedCalendars({ scope: visibilityScope, rows: calendarRows });
       setAppointments(eventRows);
       setLoadedPrintScope(printScope);
       setChoices(choiceRows);
-      const firstLoadForLocation = selectionLocation.current !== departmentId;
-      selectionLocation.current = departmentId;
-      setSelectedCalendarIds((current) => firstLoadForLocation
-        ? calendarRows.map((item) => item.id)
-        : current.filter((id) => calendarRows.some((item) => item.id === id)));
     } catch (reason) {
       if (version === loadVersion.current) setError(reason instanceof Error ? reason.message : "Could not load the calendar.");
     } finally {
       if (version === loadVersion.current) setLoading(false);
     }
-  }, [departmentId, headers, printScope, range.from, range.to, queryTimeZone, meetingRequests, showTimeGrid]);
+  }, [headers, printScope, range.from, range.to, queryTimeZone, meetingRequests, showTimeGrid, visibilityScope]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -431,7 +462,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       return next;
     });
   }
-  const writableCalendars = selectionLocation.current === departmentId ? calendars.filter((calendar) => calendar.canCreateAppointment) : [];
+  const writableCalendars = calendars.filter((calendar) => calendar.canCreateAppointment);
   const draftCalendar = writableCalendars.find((calendar) => calendar.id === draft.calendarId);
   const draftTemplates = serviceTemplatesForCalendar(choices.servicePlanTemplates, draftCalendar?.id);
   const calendarDefaultTemplates = serviceTemplatesForCalendar(choices.servicePlanTemplates, calendarEdit?.id);
@@ -715,7 +746,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setBusy(true); setError("");
     try {
       const created = await api<Calendar>("/api/modules/church-calendar/calendars", { method: "POST", headers: mutationHeaders, body: JSON.stringify({ name: calendarName, scope: calendarScope, ...(calendarScope === "group" ? { groupId, allowMemberAppointments } : {}), color: calendarColor, sortOrder: Number(calendarSortOrder) }) });
-      setCalendarName(""); setGroupId(""); setCalendarSortOrder("0"); setAllowMemberAppointments(false); setShowCalendarForm(false); await load(); setSelectedCalendarIds((current) => [...new Set([...current, created.id])]);
+      setCalendarName(""); setGroupId(""); setCalendarSortOrder("0"); setAllowMemberAppointments(false); setShowCalendarForm(false);
+      await load();
+      const current = activeVisibility.current;
+      if (current.scope === visibilityScope && current.ids && !current.ids.includes(created.id)) rememberCalendarSelection([...current.ids, created.id]);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not create this calendar."); }
     finally { setBusy(false); }
   }
@@ -946,14 +980,23 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           {Boolean(selectedTags?.size) && <button type="button" className="church-calendar-feed-button" onClick={() => setTagFilter(undefined)}>Clear tags</button>}
         </fieldset>
       </details>}
-      <h2>My calendars</h2><div className="church-calendar-list">{calendars.map((calendar) => <div className="church-calendar-list-row" key={calendar.id}><label><input type="checkbox" checked={selectedCalendarIds.includes(calendar.id)} onChange={(event) => setSelectedCalendarIds((current) => event.target.checked ? [...current, calendar.id] : current.filter((id) => id !== calendar.id))} /><i style={{ background: calendar.color }} /><span>{calendar.name}</span><small>{calendar.scope === "personal" ? "Personal" : calendar.scope === "group" ? calendar.groupName ?? "Group" : "Community"}</small></label>
-        {calendar.canManage && selectionLocation.current === departmentId && <button type="button" className="icon-button"
+      <h2>My calendars</h2>
+      {calendars.length > 0 && <div className="church-calendar-visibility-actions" role="group" aria-label={visibilityText.group}>
+        <button type="button" disabled={selectedCalendarIds.length === calendars.length} onClick={() => rememberCalendarSelection(null)}>{visibilityText.all}</button>
+        <button type="button" disabled={selectedCalendarIds.length === 0} onClick={() => rememberCalendarSelection([])}>{visibilityText.none}</button>
+      </div>}
+      <div className="church-calendar-list">{calendars.map((calendar) => <div className="church-calendar-list-row" key={calendar.id}>
+        <label><input type="checkbox" checked={selectedCalendarIds.includes(calendar.id)} onChange={(event) => {
+          const ids = event.target.checked ? [...selectedCalendarIds, calendar.id] : selectedCalendarIds.filter(id => id !== calendar.id);
+          rememberCalendarSelection(ids.length === calendars.length ? null : ids);
+        }} /><i style={{ background: calendar.color }} /><span>{calendar.name}</span><small>{calendar.scope === "personal" ? "Personal" : calendar.scope === "group" ? calendar.groupName ?? "Group" : "Community"}</small></label>
+        {calendar.canManage && <button type="button" className="icon-button"
           aria-label={`Edit calendar ${calendar.name}`} disabled={busy} onClick={() => {
             setCalendarEdit({ departmentId, id: calendar.id, name: calendar.name, color: calendar.color, sortOrder: String(calendar.sortOrder ?? 0),
               allowMemberAppointments: calendar.scope === "group" ? calendar.allowMemberAppointments === true : undefined,
               defaultServicePlanTemplateId: calendar.defaultServicePlanTemplateId, initialDefaultServicePlanTemplateId: calendar.defaultServicePlanTemplateId });
             setError(""); setNotice("");
-          }}><Pencil size={14} /></button>}</div>)}</div>{canManageShared && calendars.filter((calendar) => calendar.scope === "community").length > 0 && <section className="church-calendar-public-feed-settings"><h2>Public calendar feeds</h2>{calendars.filter((calendar) => calendar.scope === "community").map((calendar) => <div key={calendar.id}><span>{calendar.name}</span>{calendar.hasPublicFeed ? <><small>Feed enabled</small><button type="button" className="church-calendar-feed-button" onClick={() => void issuePublicFeed(calendar)} disabled={busy}>Rotate link</button><button type="button" className="church-calendar-feed-button" onClick={() => void revokePublicFeed(calendar)} disabled={busy}>Revoke</button></> : <button type="button" className="church-calendar-feed-button" onClick={() => void issuePublicFeed(calendar)} disabled={busy}>Create feed link</button>}</div>)}</section>}{selectionLocation.current === departmentId && department.enabledModules?.includes("chat")
+          }}><Pencil size={14} /></button>}</div>)}</div>{canManageShared && calendars.filter((calendar) => calendar.scope === "community").length > 0 && <section className="church-calendar-public-feed-settings"><h2>Public calendar feeds</h2>{calendars.filter((calendar) => calendar.scope === "community").map((calendar) => <div key={calendar.id}><span>{calendar.name}</span>{calendar.hasPublicFeed ? <><small>Feed enabled</small><button type="button" className="church-calendar-feed-button" onClick={() => void issuePublicFeed(calendar)} disabled={busy}>Rotate link</button><button type="button" className="church-calendar-feed-button" onClick={() => void revokePublicFeed(calendar)} disabled={busy}>Revoke</button></> : <button type="button" className="church-calendar-feed-button" onClick={() => void issuePublicFeed(calendar)} disabled={busy}>Create feed link</button>}</div>)}</section>}{calendarsReady && department.enabledModules?.includes("chat")
         && (canManageSite || (department.permissions ?? []).includes("events_manage"))
         && <CalendarEventChatSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
           calendars={calendars.filter(calendar => calendar.scope !== "personal" && calendar.canManage)} />}{calendars.some((calendar) => calendar.canSubscribe || calendar.hasSubscription) && <section className="church-calendar-public-feed-settings">
@@ -966,7 +1009,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       </section>}
       <CalendarEmailUpdates key={JSON.stringify([accountId, departmentId])} departmentId={departmentId} csrfToken={csrfToken} />
       {canManageTags && <CalendarPublicAgendas key={`${accountId ?? ""}:${departmentId}`} departmentId={departmentId} csrfToken={csrfToken}
-        calendars={selectionLocation.current === departmentId ? calendars.filter((calendar) => calendar.scope === "community" && calendar.hasPublicFeed) : []} />}
+        calendars={calendars.filter((calendar) => calendar.scope === "community" && calendar.hasPublicFeed)} />}
       {issuedFeed?.departmentId === departmentId && <section className="church-calendar-feed-result" aria-label="Calendar link">
         <strong>{issuedFeed.name}</strong>
         <label>Calendar link <input value={issuedFeed.url} readOnly onFocus={(event) => event.target.select()} /></label>
@@ -996,7 +1039,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           }))}
           formatHour={(hour) => clockFormatter.format(new Date(Date.UTC(2000, 0, 1, hour)))}
         /> : dayOrWeek ? <div className={`church-calendar-columns church-calendar-columns-${view}`}>{Array.from({ length: view === "day" ? 1 : 7 }, (_, index) => { const day = new Date(anchor); if (view === "week") day.setDate(day.getDate()-((day.getDay()+6)%7)+index); return <section key={index} className="church-calendar-column"><header><strong>{dayLabel(day, language)}</strong><button type="button" aria-label={`New appointment ${dateInput(day)}`} onClick={() => openNew(day)}><Plus size={14} /></button></header>{eventsForDay(day).map(appointmentButton)}{!eventsForDay(day).length && <button type="button" className="church-calendar-add-slot" onClick={() => openNew(day)}>Add appointment</button>}</section>; })}</div> : view === "year" ? <div className="church-calendar-year">{Array.from({ length: 12 }, (_, month) => { const first = new Date(anchor.getFullYear(), month, 1); const count = visibleAppointments.filter((event) => Number(displayStart(event).slice(5,7)) === month + 1).length; return <button type="button" key={month} onClick={() => { setAnchor(first); setView("month"); }}><strong>{new Intl.DateTimeFormat(locale, { month: "long" }).format(first)}</strong><span>{count} appointments</span></button>; })}</div> : <div className="church-calendar-list-view">{visibleAppointments.map((item) => <Fragment key={`${item.appointmentId}:${item.originalOccurrenceStartAt ?? item.occurrenceStartAt}`}><button type="button" onClick={() => openEdit(item)}><span className="church-calendar-list-date">{dayLabel(dateFromLocal(displayStart(item)), language)}</span><span className="church-calendar-list-title"><strong>{item.displayTitle ?? item.title}</strong>{item.myMeetingResponse && <small>Meeting request · {requestLabels[item.myMeetingResponse]}</small>}<small>{item.calendarName}{item.place ? ` · ${item.place}` : ""}{item.responsiblePersonName ? ` · On behalf of ${item.responsiblePersonName}` : ""}</small></span><span>{timeLabel(item)}</span><ChevronRight size={16} /></button>{(canOpenCheckIn(item) || item.signupGroupName || item.linkedEventId || item.resourceBookings?.some((booking) => booking.scope === "occurrence")) && <div className="church-calendar-list-links">{appointmentLinks(item)}</div>}</Fragment>)}</div>}
-        {!loading && !visibleAppointments.length && <div className="church-calendar-empty-state"><CalendarDays size={28} /><strong>No appointments in this view</strong><span>{selectedTags?.size ? "Choose another tag or date to show more appointments." : "Try another date or add an appointment."}</span><button type="button" className="button button-primary" onClick={() => openNew()}><Plus size={15} /> New appointment</button></div>}
+        {!loading && !visibleAppointments.length && <div className="church-calendar-empty-state"><CalendarDays size={28} />
+          {calendars.length > 0 && selectedCalendarIds.length === 0 ? <><strong>{visibilityText.empty}</strong><span>{visibilityText.help}</span></> : <>
+            <strong>No appointments in this view</strong><span>{selectedTags?.size ? "Choose another tag or date to show more appointments." : "Try another date or add an appointment."}</span>
+            <button type="button" className="button button-primary" onClick={() => openNew()}><Plus size={15} /> New appointment</button>
+          </>}
+        </div>}
       </section></div>
     {calendarEdit?.departmentId === departmentId && <div className="church-calendar-modal-backdrop" role="presentation">
       <section className="church-calendar-modal" role="dialog" aria-modal="true" aria-labelledby="calendar-edit-heading">

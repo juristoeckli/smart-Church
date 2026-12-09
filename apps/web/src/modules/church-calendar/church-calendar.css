@@ -22,6 +22,9 @@
 .church-calendar-feed-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 
 .church-calendar-list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .25rem; }
+.church-calendar-visibility-actions { display: flex; flex-wrap: wrap; gap: .375rem; margin: 0 0 .5rem; }
+.church-calendar-visibility-actions button { padding: .3rem .5rem; border: 1px solid var(--line, #d0d5dd); border-radius: .375rem; background: var(--surface, #fff); color: inherit; font: inherit; font-size: .75rem; cursor: pointer; }
+.church-calendar-visibility-actions button:disabled { opacity: .55; cursor: default; }
 
 .church-calendar-tag-filter summary { cursor: pointer; }
 .church-calendar-tag-filter fieldset { display: grid; gap: .45rem; min-width: 0; margin: .35rem 0 0; padding: .5rem; border: 1px solid var(--line, #d0d5dd); border-radius: 8px; }
