@@ -482,6 +482,7 @@ export interface ChurchGroup {
   memberDetails?: ChurchGroupMembership[];
   createdAt: string;
   publicSignupEnabled?: boolean;
+  publicSignupState?: GroupPublicSignupState;
   publicSignupToken?: string;
   meetingPin?: { latitude: number; longitude: number };
   meetingPlace?: GroupMeetingPlace;
@@ -499,6 +500,7 @@ export type GroupMeetingPlace = {
 };
 
 export type GroupLifecycleStatus = "active" | "draft" | "ended" | "archived";
+export type GroupPublicSignupState = "open" | "scheduled" | "closed" | "disabled";
 
 export interface ChurchGroupMembership {
   contactId: string;

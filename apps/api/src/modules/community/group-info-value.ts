@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-export const groupInfoKinds = ["text", "multiline", "number", "boolean", "date", "datetime", "select", "multiselect"] as const;
+export const groupInfoKinds = ["text", "multiline", "number", "boolean", "date", "datetime", "select", "multiselect", "either_or"] as const;
 export const groupInfoAudiences = ["location", "members", "leaders", "managers"] as const;
 export const groupInfoFieldLimit = 100;
 export const groupInfoPositionLimit = 10_000;
@@ -29,8 +29,12 @@ export function normalizeGroupInfoLabel(input: string) {
   return value && !invalidText.test(value) ? value : null;
 }
 
+export function groupInfoHasOptions(kind: GroupInfoKind) {
+  return kind === "select" || kind === "multiselect" || kind === "either_or";
+}
+
 export function normalizeGroupInfoOptions(kind: GroupInfoKind, input: GroupInfoOptionDraft[], previous: GroupInfoOption[] = []) {
-  if (kind !== "select" && kind !== "multiselect") return input.length ? null : [];
+  if (!groupInfoHasOptions(kind)) return input.length ? null : [];
   if (!input.length) return null;
   const knownIds = new Set(previous.map(option => option.id));
   const labels = new Set<string>();
@@ -79,6 +83,7 @@ export function normalizeGroupInfoValue(field: GroupInfoDefinition, value: unkno
       const [, date, hours, minutes, seconds = "00"] = match;
       return `${date}T${hours}:${minutes}:${seconds}`;
     }
+    case "either_or":
     case "select": {
       const id = typeof value === "string" ? value.toLowerCase() : null;
       return id && field.options.some(option => option.id === id) ? id : undefined;

@@ -73,7 +73,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
       const result = await pool!.query(
-        `SELECT g.id, g.name, g.description, g.group_type, g.status, g.starts_on, g.ends_on, g.created_at, g.source_system, g.public_signup_enabled, g.public_signup_token, pin.latitude, pin.longitude, meeting.place AS meeting_place,
+        `SELECT g.id, g.name, g.description, g.group_type, g.status, g.starts_on, g.ends_on, g.created_at, g.source_system, g.public_signup_enabled, g.public_signup_token, signup.opens_at AS signup_opens_at, signup.closes_at AS signup_closes_at,
+                pin.latitude, pin.longitude, meeting.place AS meeting_place,
                 (g.public_signup_enabled AND g.status='active'
                 AND meeting.public_approval_hash=encode(sha256(convert_to(g.public_signup_token::text || ':' || meeting.place::text,'UTF8')),'hex')) AS place_public,
                 EXISTS (SELECT 1 FROM department_memberships membership
@@ -93,22 +94,33 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
                 COALESCE(json_agg(json_build_object('contactId',gm.contact_id,'role',gm.role,'status',gm.status,'joinedOn',gm.joined_on) ORDER BY lower(c.last_name),lower(c.first_name)) FILTER (WHERE gm.contact_id IS NOT NULL), '[]'::json) AS member_details
            FROM church_groups g LEFT JOIN group_meeting_pins pin ON pin.group_id=g.id AND pin.department_id=g.department_id
            LEFT JOIN group_meeting_places meeting ON meeting.group_id=g.id AND meeting.department_id=g.department_id
+           LEFT JOIN group_signup_forms signup ON signup.group_id=g.id AND signup.department_id=g.department_id
            LEFT JOIN group_members gm ON gm.group_id = g.id LEFT JOIN contacts c ON c.id=gm.contact_id
-          WHERE g.department_id = $1 GROUP BY g.id,pin.latitude,pin.longitude,meeting.place,meeting.public_approval_hash ORDER BY lower(g.name), g.created_at`,
+          WHERE g.department_id = $1 GROUP BY g.id,pin.latitude,pin.longitude,meeting.place,meeting.public_approval_hash,signup.opens_at,signup.closes_at
+          ORDER BY lower(g.name),g.created_at`,
         [departmentId, request.authenticatedUser!.id],
       );
       const canManageGroups = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
       reply.header('cache-control', 'private, no-store');
-      return result.rows.map((row) => {
+      const now = Date.now();
+      let signupRefreshAt = Infinity;
+      const groups = result.rows.map((row) => {
+        const publicSignupState = row.public_signup_enabled && row.public_signup_token && row.status === "active" && row.source_system === null
+          ? signupState(row.signup_opens_at, row.signup_closes_at, now) : "disabled";
+        const nextSignupBoundary = publicSignupState === "scheduled" ? row.signup_opens_at
+          : publicSignupState === "open" ? row.signup_closes_at : null;
+        if (nextSignupBoundary) signupRefreshAt = Math.min(signupRefreshAt, new Date(nextSignupBoundary).getTime());
         const pinVisible = row.status === "active" || (canManageGroups && row.status !== "archived");
         const placeVisible = row.status !== "archived" && (canManageGroups || (row.status === "active" && row.can_read_meeting_place));
-        const group = { ...mapGroup(row), isMyGroup: row.is_my_group === true,
+        const group = { ...mapGroup(row), publicSignupState, isMyGroup: row.is_my_group === true,
           ...(placeVisible && row.meeting_place ? { meetingPlace: row.meeting_place } : {}),
           ...(canManageGroups && row.meeting_place ? { publicMeetingPlace: row.place_public === true } : {}),
           ...(pinVisible && typeof row.latitude === "number" && typeof row.longitude === "number"
             ? { meetingPin: { latitude: row.latitude, longitude: row.longitude } } : {}) };
         return canManageGroups ? group : (({ publicSignupToken: _token, ...safeGroup }) => safeGroup)(group);
       });
+      if (Number.isFinite(signupRefreshAt)) reply.header("x-group-signup-refresh-in-ms", Math.max(0, signupRefreshAt - Date.now()));
+      return groups;
     });
 
     registerGroupMeetingPins(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
@@ -471,6 +483,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       if (request.body.enabled && existing.rows[0].status !== "active") return reply.code(400).send({ error: "Public signup can only be enabled for active groups." });
       const result = await setGroupPublicSignup(pool!, departmentId, request.params.id, request.body.enabled);
       if (!result) return reply.code(409).send({ error: "Group signup changed. Reload the group and try again." });
+      realtime.publish("core:groups:changed", departmentId, { groupId: request.params.id, action: "group-signup-updated" });
       return { enabled: result.public_signup_enabled, ...(result.public_signup_token ? { token: result.public_signup_token } : {}) };
     });
 

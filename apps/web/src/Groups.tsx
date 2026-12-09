@@ -3,7 +3,7 @@ import { GroupFavoriteButton, GroupFavoritesShelf, useGroupFavorites } from "./G
 import { GroupInfoPanel } from "./GroupInfoPanel";
 import { GroupInfoSettings } from "./GroupInfoSettings";
 import { GroupDirectoryLinks } from "./GroupDirectoryLinks";
-import type { GroupDirectoryFacet } from "./group-directory-link";
+import { groupSignupStateLabels, isGroupSignupState, type GroupDirectoryFacet } from "./group-directory-link";
 import { emptyAudienceValues, GroupAudienceCatalog, GroupAudienceFilters, GroupAudienceInputs, GroupAudienceLabels,
   GroupAudienceOverview, GroupBulkAudiences, useGroupAudiences, type AudienceValues } from "./GroupAudiences";
 import { GroupBulkCategory, GroupCategoryCatalog, GroupCategoryOverview, useGroupCategories } from "./GroupCategories";
@@ -13,7 +13,7 @@ import { GroupMeetingPlaceDetails, GroupMeetingPlaceEditor } from "./GroupMeetin
 import { GroupDirectoryMap, GroupMeetingPinEditor } from "./GroupDirectoryMap";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Check, ContactRound, Download, Link2, Pencil, Plus, Search, Trash2 } from "lucide-react";
-import type { ChurchGroup, Contact, GroupLifecycleStatus } from "@smart-church/contracts";
+import type { ChurchGroup, Contact, GroupLifecycleStatus, GroupPublicSignupState } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getGroupAttendance, groupAttendanceChanges, groupAttendanceUrl, setGroupAttendanceCompletion, type GroupAttendanceEntry as AttendanceEntry, type GroupAttendanceSnapshot, type CompletionFeedbackDraft } from "./group-attendance";
 import { GroupDuplicateForm } from "./GroupDuplicateForm";
@@ -24,12 +24,14 @@ import { GroupWaitlist } from "./GroupWaitlist";
 import { GroupAttendanceReport } from "./GroupAttendanceReport";
 import type { CalendarAppointmentTarget, DirectorySearchNavigation } from "./module-registry";
 import { getActiveLanguage, translate } from "./i18n";
+import { subscribeRealtime } from "./realtime";
 import { translateModuleMessage } from "./modules/translations";
 
 type GroupMeeting = { id: string; date: string; title: string; attendeeCount: number; presentCount: number; completedAt?: string | null };
 
 type GroupJoinRequest = { id: string; groupId: string; firstName: string; lastName: string; email: string; status: "pending"; createdAt: string; defaultRole?: string; answers?: { questionId: string; label: string; value: string }[] };
 type GroupStatusFilter = "all" | GroupLifecycleStatus;
+type GroupSignupFilter = "all" | GroupPublicSignupState;
 type GroupSourceFilter = "all" | "local" | NonNullable<ChurchGroup["importedFrom"]>;
 type GroupSortOrder = "name_asc" | "name_desc" | "members_desc" | "start_desc" | "category_asc";
 const groupColumns = [
@@ -43,13 +45,18 @@ type GroupColumn = (typeof groupColumns)[number]["key"];
 type DirectoryLinkNavigation = { kind: GroupDirectoryFacet; id: string; requestId: number; onHandled: (requestId: number) => void };
 type DirectoryLinkResult = Omit<DirectoryLinkNavigation, "onHandled"> & { departmentId: string; available: boolean };
 
+function publicSignupState(group: ChurchGroup): GroupPublicSignupState {
+  return group.status === "active" && !group.importedFrom && group.publicSignupEnabled
+    ? group.publicSignupState ?? "disabled" : "disabled";
+}
+
 function groupAudienceValues(group: ChurchGroup): AudienceValues {
   return { targetGroupId: group.targetGroupId ?? null, ageGroupIds: group.ageGroupIds ?? [] };
 }
 
 const defaultGroupColumns: GroupColumn[] = groupColumns.map(({ key }) => key);
 
-type SavedGroupView = { id: string; name: string; searchText: string; statusFilter: GroupStatusFilter; groupTypeFilter?: string; sourceFilter?: GroupSourceFilter; myGroupsOnly?: boolean; sortOrder?: GroupSortOrder; displayMode?: "list" | "table" | "map"; visibleColumns?: GroupColumn[]; categoryFilter?: string; tagIds?: string[]; targetGroupFilter?: string; ageGroupIds?: string[]; createdAt: string; updatedAt: string };
+type SavedGroupView = { id: string; name: string; searchText: string; statusFilter: GroupStatusFilter; signupFilter?: GroupSignupFilter; groupTypeFilter?: string; sourceFilter?: GroupSourceFilter; myGroupsOnly?: boolean; sortOrder?: GroupSortOrder; displayMode?: "list" | "table" | "map"; visibleColumns?: GroupColumn[]; categoryFilter?: string; tagIds?: string[]; targetGroupFilter?: string; ageGroupIds?: string[]; createdAt: string; updatedAt: string };
 
 function csvCell(value: string | number) {
   const text = String(value);
@@ -128,6 +135,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   const [directorySearch, setDirectorySearch] = useState("");
   const [myGroupsOnly, setMyGroupsOnly] = useState(false);
   const [statusFilter, setStatusFilter] = useState<GroupStatusFilter>("all");
+  const [signupFilter, setSignupFilter] = useState<GroupSignupFilter>("all");
+  const [signupRefreshAt, setSignupRefreshAt] = useState<number | null>(null);
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [categoryFilter, setCategoryFilter] = useState("");
   const [newGroupCategoryId, setNewGroupCategoryId] = useState("");
@@ -162,11 +171,12 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   const availableTagFilter = useMemo(() => tagFilter.filter(id => groupTags.tags.some(tag => tag.id === id)), [groupTags.tags, tagFilter]);
   const directoryLinkAvailable = resolvedDirectoryLink?.available && (resolvedDirectoryLink.kind === "category"
     ? categoryNames.has(resolvedDirectoryLink.id)
-    : audienceKinds.get(resolvedDirectoryLink.id) === resolvedDirectoryLink.kind);
+    : resolvedDirectoryLink.kind === "signup" || audienceKinds.get(resolvedDirectoryLink.id) === resolvedDirectoryLink.kind);
   const unavailableDirectoryLink = Boolean(resolvedDirectoryLink && !directoryLinkAvailable);
   const directoryLinkChoices = [
     ...groupCategories.categories.map(category => ({ ...category, kind: "category" as const })),
     ...groupAudiences.audiences,
+    ...Object.entries(groupSignupStateLabels).map(([id, name]) => ({ id, name, kind: "signup" as const })),
   ];
   const [groupTypeFilter, setGroupTypeFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState<GroupSourceFilter>("all");
@@ -223,7 +233,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     return groups.filter((group) => {
       const matchesCategory = !availableCategoryFilter || (availableCategoryFilter === "uncategorized" ? !group.categoryId : group.categoryId === availableCategoryFilter);
       const matchesTarget = !activeTargetFilter || (activeTargetFilter === "uncategorized" ? !group.targetGroupId : group.targetGroupId === activeTargetFilter);
-      return matchesCategory && matchesTarget &&
+      return matchesCategory && matchesTarget && (signupFilter === "all" || publicSignupState(group) === signupFilter) &&
         (!activeAgeFilter.length || group.ageGroupIds?.some(id => activeAgeFilter.includes(id))) &&
         (!availableTagFilter.length || group.tagIds?.some(id => availableTagFilter.includes(id))) &&
         (sourceFilter === "all" || (group.importedFrom ?? "local") === sourceFilter) &&
@@ -245,7 +255,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       }
       return compareName;
     });
-  }, [activeAgeFilter, activeTargetFilter, audienceNames, availableCategoryFilter, availableTagFilter, categoryNames, directorySearch, groupTypeFilter, groups, myGroupsOnly, sortOrder, sourceFilter, statusFilter]);
+  }, [activeAgeFilter, activeTargetFilter, audienceNames, availableCategoryFilter, availableTagFilter, categoryNames, directorySearch, groupTypeFilter, groups, myGroupsOnly, sortOrder, sourceFilter, statusFilter, signupFilter]);
   const availableGroupTypes = useMemo(() => [...new Set([
     ...groups.map((group) => group.groupType?.trim()).filter((type): type is string => Boolean(type)),
     ...savedViews.map((view) => view.groupTypeFilter?.trim()).filter((type): type is string => Boolean(type)),
@@ -258,7 +268,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   ])].sort(), [groups, savedViews, statusFilter]);
   const directoryPageSize = 50;
   const directoryPageCount = Math.max(1, Math.ceil(visibleGroups.length / directoryPageSize));
-  const directoryFilterKey = JSON.stringify([departmentId, directorySearch, statusFilter, groupTypeFilter, myGroupsOnly, sortOrder, sourceFilter, availableTagFilter, availableCategoryFilter, activeTargetFilter, activeAgeFilter]);
+  const directoryFilterKey = JSON.stringify([departmentId, directorySearch, statusFilter, signupFilter, groupTypeFilter, myGroupsOnly, sortOrder, sourceFilter, availableTagFilter, availableCategoryFilter, activeTargetFilter, activeAgeFilter]);
   const [directoryPagination, setDirectoryPagination] = useState({ filterKey: "", page: 1 });
   const directoryPage = directoryPagination.filterKey === directoryFilterKey
     ? Math.min(directoryPagination.page, directoryPageCount)
@@ -422,7 +432,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   const groupsRequest = useRef(0);
   const savedViewsRequest = useRef(0);
   async function loadGroups(signal?: AbortSignal) {
-    if (signal?.aborted || currentGroupDepartment.current !== departmentId) return;
+    if (!departmentId || signal?.aborted || currentGroupDepartment.current !== departmentId) return;
     const request = ++groupsRequest.current;
     const isCurrent = () => !signal?.aborted && request === groupsRequest.current && currentGroupDepartment.current === departmentId;
     setLoading(true);
@@ -432,6 +442,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       const result = await response.json() as (ChurchGroup & { isMyGroup?: boolean })[] | { error?: string };
       if (!response.ok || !Array.isArray(result)) throw new Error(!Array.isArray(result) ? result.error ?? "Could not load groups." : "Could not load groups.");
       if (!isCurrent()) return;
+      const refreshDelay = response.headers.get("x-group-signup-refresh-in-ms");
+      setSignupRefreshAt(refreshDelay !== null && Number.isFinite(Number(refreshDelay)) ? Date.now() + Math.max(0, Number(refreshDelay)) : null);
       setGroups(result);
       setLoadedDepartmentId(departmentId);
       setSelectedId((current) => result.some((group) => group.id === current) ? current : result[0]?.id ?? "");
@@ -440,7 +452,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   }
 
   async function loadSavedViews(signal: AbortSignal) {
-    if (signal.aborted || currentGroupDepartment.current !== departmentId) return;
+    if (!departmentId || signal.aborted || currentGroupDepartment.current !== departmentId) return;
     const request = ++savedViewsRequest.current;
     const isCurrent = () => !signal.aborted && request === savedViewsRequest.current && currentGroupDepartment.current === departmentId;
     try {
@@ -462,10 +474,32 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     setCategoryFilter("");
     setTargetGroupFilter("");
     setAgeGroupFilter([]);
+    setSignupFilter("all");
     setDirectorySearch(""); setStatusFilter("all"); setGroupTypeFilter(""); setSortOrder("name_asc"); setDisplayMode("list"); setVisibleColumns(defaultGroupColumns); setSavedViews([]); setSelectedSavedViewId(""); setSavedViewName("");
     void loadSavedViews(controller.signal);
     return () => controller.abort();
   }, [departmentId]);
+
+  useEffect(() => {
+    if (!departmentId) return;
+    const controller = new AbortController();
+    const unsubscribe = subscribeRealtime("core:groups:changed", event => {
+      const action = (event.payload as { action?: string } | undefined)?.action;
+      if (event.departmentId === departmentId && (action === "group-signup-updated" || action === "group-signup-form-updated")) {
+        void loadGroups(controller.signal);
+      }
+    });
+    return () => { unsubscribe(); controller.abort(); };
+  }, [departmentId]);
+
+  useEffect(() => {
+    if (signupRefreshAt === null || loadedDepartmentId !== departmentId) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void loadGroups(controller.signal);
+    }, Math.max(250, Math.min(2_147_483_647, signupRefreshAt - Date.now())));
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [departmentId, loadedDepartmentId, signupRefreshAt]);
 
   useEffect(() => {
     if (selectedId && !visibleGroups.some((group) => group.id === selectedId)) setSelectedId(visibleGroups[0]?.id ?? "");
@@ -487,6 +521,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       setTargetGroupFilter("");
       setAgeGroupFilter([]);
       setStatusFilter("all");
+      setSignupFilter("all");
       setGroupTypeFilter("");
       setSourceFilter("all");
       setMyGroupsOnly(false);
@@ -499,15 +534,24 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   useEffect(() => {
     if (!groupDirectoryNavigation || !pendingDirectoryLink || loading) return;
     const { kind, id, requestId, onHandled } = groupDirectoryNavigation;
-    if (!(kind === "category" ? groupCategories.settled : groupAudiences.settled)) return;
-    const available = loadedDepartmentId === departmentId && (kind === "category" ? categoryNames.has(id) : audienceKinds.get(id) === kind);
+    if (kind !== "signup" && !(kind === "category" ? groupCategories.settled : groupAudiences.settled)) return;
+    const linkedSignup = kind === "signup" && isGroupSignupState(id) ? id : "all";
+    const available = Boolean(departmentId && loadedDepartmentId === departmentId && (kind === "signup"
+      ? linkedSignup !== "all" : kind === "category" ? categoryNames.has(id) : audienceKinds.get(id) === kind));
     closeGroupDetails(false);
-    const firstMatch = available ? groups.find(group => kind === "category" ? group.categoryId === id
-      : kind === "target" ? group.targetGroupId === id : group.ageGroupIds?.includes(id)) : undefined;
+    const firstMatch = available ? groups.find(group => {
+      switch (kind) {
+        case "signup": return publicSignupState(group) === linkedSignup;
+        case "category": return group.categoryId === id;
+        case "target": return group.targetGroupId === id;
+        case "age": return group.ageGroupIds?.includes(id);
+      }
+    }) : undefined;
     setSelectedId(firstMatch?.id ?? "");
     setDirectorySearch("");
     setTagFilter([]);
     setStatusFilter("all");
+    setSignupFilter(linkedSignup);
     setGroupTypeFilter("");
     setSourceFilter("all");
     setMyGroupsOnly(false);
@@ -534,6 +578,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     setTargetGroupFilter("");
     setAgeGroupFilter([]);
     setStatusFilter("active");
+    setSignupFilter("all");
     setGroupTypeFilter("");
     setSourceFilter("all");
     setMyGroupsOnly(false);
@@ -557,7 +602,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     try {
       const url = action === "save" ? "/api/groups/views" : "/api/groups/views/" + encodeURIComponent(selectedSavedViewId);
       const name = savedViewName.trim();
-      const body = action === "rename" ? { name } : { name, searchText: directorySearch, statusFilter, groupTypeFilter, sourceFilter, myGroupsOnly, sortOrder, displayMode, visibleColumns, ...(groupTags.ready ? { tagIds: availableTagFilter } : {}), ...(groupCategories.ready ? { categoryFilter: availableCategoryFilter } : {}), ...(groupAudiences.ready ? { targetGroupFilter: activeTargetFilter, ageGroupIds: activeAgeFilter } : {}) };
+      const body = action === "rename" ? { name } : { name, searchText: directorySearch, statusFilter, signupFilter, groupTypeFilter, sourceFilter, myGroupsOnly, sortOrder, displayMode, visibleColumns, ...(groupTags.ready ? { tagIds: availableTagFilter } : {}), ...(groupCategories.ready ? { categoryFilter: availableCategoryFilter } : {}), ...(groupAudiences.ready ? { targetGroupFilter: activeTargetFilter, ageGroupIds: activeAgeFilter } : {}) };
       const response = await fetch(url, { method: action === "save" ? "POST" : "PATCH", headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken }, body: JSON.stringify(body) });
       const result = await response.json() as SavedGroupView | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? "Could not save this view." : "Could not save this view.");
@@ -593,6 +638,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     setNewGroupAudience(emptyAudienceValues);
     const view = savedViews.find((item) => item.id === id);
     setSelectedSavedViewId(id); setMyGroupsOnly(view?.myGroupsOnly ?? false); setSourceFilter(view?.sourceFilter ?? "all"); setSavedViewName(view?.name ?? ""); setDirectorySearch(view?.searchText ?? ""); setStatusFilter(view?.statusFilter ?? "all"); setGroupTypeFilter(view?.groupTypeFilter ?? ""); setSortOrder(view?.sortOrder ?? "name_asc");
+    setSignupFilter(view?.signupFilter ?? "all");
     setTagFilter(view?.tagIds ?? []);
     setCategoryFilter(view?.categoryFilter ?? "");
     setTargetGroupFilter(view?.targetGroupFilter ?? "");
@@ -705,10 +751,10 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     if (!selected) return;
     setSignupSaving(true); setError("");
     try {
-      const response = await fetch(`/api/groups/${selected.id}/public-signup`, { method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify({ enabled }) });
+      const response = await fetch(`/api/groups/${selected.id}/public-signup`, { method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken }, body: JSON.stringify({ enabled }) });
       const result = await response.json() as { enabled?: boolean; token?: string; error?: string };
       if (!response.ok || result.enabled === undefined) throw new Error(result.error ?? "Could not update group sign-up settings.");
-      setGroups((current) => current.map((group) => group.id === selected.id ? { ...group, publicSignupEnabled: result.enabled, publicSignupToken: result.token } : group));
+      await loadGroups();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not update group sign-up settings."); }
     finally { setSignupSaving(false); }
   }
@@ -879,6 +925,14 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
             {groupCategories.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
           </select></label>}
         </div>
+        <label className="community-group-status-filter">Public signup<select value={signupFilter} onChange={event => {
+          dismissDirectoryLink();
+          const value = event.target.value;
+          setSignupFilter(isGroupSignupState(value) ? value : "all");
+        }}>
+          <option value="all">All signup states</option>
+          {Object.entries(groupSignupStateLabels).map(([state, label]) => <option key={state} value={state}>{label}</option>)}
+        </select></label>
         {groupAudiences.ready && <GroupAudienceFilters audiences={groupAudiences.audiences} target={activeTargetFilter} ages={activeAgeFilter}
           onTargetChange={id => { dismissDirectoryLink(); setTargetGroupFilter(id); }}
           onAgesChange={ids => { dismissDirectoryLink(); setAgeGroupFilter(ids); }} />}
@@ -973,12 +1027,13 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
                   {categoryNames.has(group.categoryId ?? "") && <div data-no-translate>{categoryNames.get(group.categoryId ?? "")}</div>}
                   <GroupTagChips tags={groupTags.tags} tagIds={group.tagIds} />
                   <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(group)} />
+                  {publicSignupState(group) !== "disabled" && <small>{groupSignupStateLabels[publicSignupState(group)]}</small>}
                 </td>
                 {displayedColumns.map(({ key, value }) => <td key={key}>{value(group) ?? "—"}</td>)}
               </tr>)}</tbody>
             </table>
           </div>
-        ) : <div className="community-group-options">{pageGroups.map((group) => <div className="group-favorite-card" key={group.id}><button type="button" className={`community-group-option${selectedId === group.id ? " is-active" : ""}`} onClick={() => { openGroupDetails(group); }}><span className="community-group-icon"><ContactRound size={17} /></span><span><strong>{group.name}</strong><small>{group.groupType ? `${group.groupType} · ` : ""}{group.memberCount} {group.memberCount === 1 ? translate("groups.person") : translate("groups.people")} · {group.status}</small>{categoryNames.has(group.categoryId ?? "") && <small data-no-translate>{categoryNames.get(group.categoryId ?? "")}</small>}<GroupTagChips tags={groupTags.tags} tagIds={group.tagIds} /><GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(group)} /></span></button>{favoriteGroupControl(group)}</div>)}</div> : <p className="community-empty">{((directorySearch || statusFilter !== "all" || groupTypeFilter || sourceFilter !== "all" || myGroupsOnly || availableTagFilter.length || availableCategoryFilter || activeAgeFilter.length || activeTargetFilter) ? "No groups match these filters." : translate("groups.none"))}</p>}
+        ) : <div className="community-group-options">{pageGroups.map((group) => <div className="group-favorite-card" key={group.id}><button type="button" className={`community-group-option${selectedId === group.id ? " is-active" : ""}`} onClick={() => { openGroupDetails(group); }}><span className="community-group-icon"><ContactRound size={17} /></span><span><strong>{group.name}</strong><small>{group.groupType ? `${group.groupType} · ` : ""}{group.memberCount} {group.memberCount === 1 ? translate("groups.person") : translate("groups.people")} · {group.status}</small>{categoryNames.has(group.categoryId ?? "") && <small data-no-translate>{categoryNames.get(group.categoryId ?? "")}</small>}{publicSignupState(group) !== "disabled" && <small>{groupSignupStateLabels[publicSignupState(group)]}</small>}<GroupTagChips tags={groupTags.tags} tagIds={group.tagIds} /><GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(group)} /></span></button>{favoriteGroupControl(group)}</div>)}</div> : <p className="community-empty">{((directorySearch || statusFilter !== "all" || signupFilter !== "all" || groupTypeFilter || sourceFilter !== "all" || myGroupsOnly || availableTagFilter.length || availableCategoryFilter || activeAgeFilter.length || activeTargetFilter) ? "No groups match these filters." : translate("groups.none"))}</p>}
         {!loading && loadedDepartmentId === departmentId && directoryPageCount > 1 && <nav className="table-footer" aria-label="Groups directory pages">
           <span aria-live="polite">Showing {directoryOffset + 1}–{directoryOffset + pageGroups.length} of {visibleGroups.length} groups</span>
           <div className="form-actions">
@@ -992,6 +1047,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
         {selected ? <>
           <div className="directory-heading"><div><h2>{selected.name}</h2><p>{selected.importedFrom ? translate("groups.importedReadOnly") : selected.description || translate("groups.descriptionFallback")}</p><small className="community-group-lifecycle">{selected.groupType ? `${selected.groupType} · ` : ""}{selected.status}{selected.startsOn ? ` · starts ${formatUserDate(selected.startsOn)}` : ""}{selected.endsOn ? ` · ends ${formatUserDate(selected.endsOn)}` : ""}</small></div>{canManage && !selected.importedFrom && <div className="community-inline-actions"><button className="button button-secondary" type="button" onClick={() => setEditing((current) => !current)}><Pencil size={14} />{editing ? translate("groups.cancelEdit") : translate("groups.edit")}</button><button className="button button-danger" type="button" onClick={() => void deleteGroup(selected)}><Trash2 size={14} />{translate("groups.delete")}</button></div>}</div>
           {!detailsGroup && favoriteGroupControl(selected)}
+          {!detailsGroup && <p>{groupSignupStateLabels[publicSignupState(selected)]}</p>}
           {groupAudiences.ready && loadedDepartmentId === departmentId && !detailsGroup && <>
             <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(selected)} details />
             {canManage && <GroupAudienceOverview key={selected.id + ":audiences"} {...groupAudiences}
@@ -1022,6 +1078,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
               if (currentGroupDepartment.current !== departmentId) return;
               setDirectorySearch("");
               setStatusFilter("all");
+              setSignupFilter("all");
               setSourceFilter("all");
               setGroupTypeFilter("");
               setMyGroupsOnly(false);
@@ -1038,7 +1095,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
           {selected.status === "active" && selected.publicSignupEnabled && selected.publicSignupToken && !selected.importedFrom &&
             <GroupSignupQr key={selected.id + ":" + selected.publicSignupToken} departmentId={departmentId} groupId={selected.id} />}</section>}
           {canManage && !selected.importedFrom && loadedDepartmentId === departmentId && <GroupSignupFormEditor
-            key={departmentId + ":" + selected.id} departmentId={departmentId} groupId={selected.id} csrfToken={csrfToken}
+            key={departmentId + ":" + selected.id} departmentId={departmentId} groupId={selected.id} csrfToken={csrfToken} onSaved={() => void loadGroups()}
           />}
           {canManage && !selected.importedFrom && loadedDepartmentId === departmentId && <GroupTypeHistory key={departmentId + ":" + selected.id} departmentId={departmentId} groupId={selected.id} groupType={selected.groupType} />}
           {canManage && !selected.importedFrom && <section className="group-join-requests"><div className="community-members-heading"><div><h3>{translate("groups.joinRequests")}</h3><p>{translate("groups.waitingReview").replace("{count}", String(joinRequests.length))}</p></div></div>{joinRequests.length ? <div className="group-join-request-list">{joinRequests.map((joinRequest) => {
@@ -1107,6 +1164,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       {groupTags.ready && <GroupTagOverview key={detailsGroup.id} {...groupTags} busy={classificationControlsDisabled} groupId={detailsGroup.id}
         tagIds={currentDetailGroup?.tagIds} canManage={canManage} />}
       {groupTagFeedback}{groupCategoryFeedback}{groupAudienceFeedback}
+      {currentDetailGroup && <p>{groupSignupStateLabels[publicSignupState(currentDetailGroup)]}</p>}
       {currentDetailGroup && <GroupInfoPanel departmentId={departmentId} accountId={accountId} groupId={detailsGroup.id}
         csrfToken={csrfToken} catalogRevision={groupInfoCatalogRevision} />}
       {groupNotesEnabled && <GroupNotesPanel key={groupNoteTarget?.requestId ?? 0} departmentId={departmentId}

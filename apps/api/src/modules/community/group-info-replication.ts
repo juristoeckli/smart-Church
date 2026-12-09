@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { groupInfoAudiences, groupInfoFieldLimit, groupInfoKinds, groupInfoPositionLimit,
+import { groupInfoAudiences, groupInfoFieldLimit, groupInfoHasOptions, groupInfoKinds, groupInfoPositionLimit,
   normalizeGroupInfoLabel, normalizeGroupInfoValue, type GroupInfoDefinition, type GroupInfoValue } from "./group-info-value.js";
 
 type GroupInfoValueSet = { group_id: string; revision: number; values: Record<string, GroupInfoValue> };
@@ -31,10 +31,12 @@ function isLabel(value: unknown): value is string {
 
 function isDefinition(row: unknown): row is GroupInfoDefinition {
   if (!isRecord(row) || Object.keys(row).length !== 8 || !isUuid(row.id) || !isLabel(row.label)
-    || !groupInfoKinds.some(kind => kind === row.kind) || !groupInfoAudiences.some(audience => audience === row.audience)
+    || !groupInfoAudiences.some(audience => audience === row.audience)
     || typeof row.active !== "boolean" || !isIntegerInRange(row.position, 0, groupInfoPositionLimit)
     || !isIntegerInRange(row.revision, 1, 2_147_483_647) || !Array.isArray(row.options)) return false;
-  if (row.kind !== "select" && row.kind !== "multiselect") return row.options.length === 0;
+  const kind = groupInfoKinds.find(candidate => candidate === row.kind);
+  if (!kind) return false;
+  if (!groupInfoHasOptions(kind)) return row.options.length === 0;
   if (!row.options.length || row.options.length > groupInfoFieldLimit) return false;
   const ids = new Set<string>();
   const labels = new Set<string>();
@@ -64,6 +66,9 @@ export function groupInfoFromSnapshot(snapshot: SnapshotInput): GroupInfo {
   const fields = new Map<string, GroupInfoDefinition>();
   for (const definition of definitions) {
     if (!isDefinition(definition) || fields.has(definition.id)) throw new Error("A Community group information field is invalid.");
+    if (definition.kind === "either_or" && snapshot.version < 17) {
+      throw new Error("The older Community snapshot contains an unsupported Either-or group information field.");
+    }
     fields.set(definition.id, definition);
   }
   const groups = new Set<string>();
@@ -105,6 +110,14 @@ export async function protectExistingGroupInfo(client: Pick<PoolClient, "query">
     [departmentId],
   );
   if (existing.rows[0]?.present) throw new Error("The incoming Community snapshot omits existing group information.");
+}
+
+export async function protectExistingEitherOrFields(client: Pick<PoolClient, "query">, departmentId: string) {
+  const existing = await client.query(
+    "SELECT 1 FROM group_info_field_definitions WHERE department_id=$1 AND kind='either_or' LIMIT 1",
+    [departmentId],
+  );
+  if (existing.rowCount) throw new Error("The incoming Community snapshot omits existing Either-or group information fields.");
 }
 
 export async function restoreGroupInfo(client: PoolClient, departmentId: string, info: GroupInfo) {

@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { groupDirectoryLinkPath, type GroupDirectoryFacet } from "./group-directory-link";
 
 type DirectoryLinkChoice = { kind: GroupDirectoryFacet; id: string; name: string };
-const facetLabels = { category: "Categories", target: "Target groups", age: "Age groups" } as const;
+const facetLabels = { category: "Categories", target: "Target groups", age: "Age groups", signup: "Public signup" } as const;
 const facets = Object.keys(facetLabels) as GroupDirectoryFacet[];
 
 export function GroupDirectoryLinks({ departmentId, choices }: { departmentId: string; choices: DirectoryLinkChoice[] }) {

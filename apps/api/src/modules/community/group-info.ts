@@ -202,7 +202,10 @@ export function registerGroupInfoFields(routes: FastifyInstance, context: Module
       const normalized = normalizeGroupInfoValue(field, input);
       if (normalized === undefined) return reject(reply, 400, "A group information value is invalid for its field type.");
       if (normalized === null) {
-        if (Object.hasOwn(next, id)) { delete next[id]; changed = true; }
+        if (!Object.hasOwn(next, id)) continue;
+        if (field.kind === "either_or") return reject(reply, 409, "Choose another option for this either-or field. An existing selection cannot be cleared.");
+        delete next[id];
+        changed = true;
       } else if (JSON.stringify(next[id]) !== JSON.stringify(normalized)) {
         next[id] = normalized;
         changed = true;

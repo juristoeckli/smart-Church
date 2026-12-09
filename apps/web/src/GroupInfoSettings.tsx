@@ -5,7 +5,7 @@ import "./group-info.css";
 const endpoint = "/api/groups/info-fields";
 const typeLabels: Record<GroupInfoFieldKind, string> = {
   text: "Short text", multiline: "Long text", number: "Number", boolean: "Yes or no", date: "Date", datetime: "Date and time",
-  select: "Single choice", multiselect: "Multiple choices",
+  select: "Single choice", multiselect: "Multiple choices", either_or: "Either-or choice",
 };
 const audienceLabels: Record<GroupInfoAudience, string> = {
   location: "Signed-in location members", members: "Active group members, leaders and managers", leaders: "Group leaders and managers", managers: "Group managers only",
@@ -120,7 +120,7 @@ function ScopedGroupInfoSettings({ departmentId, csrfToken, onChange }: Settings
     });
   }
 
-  const expectsOptions = draft?.kind === "select" || draft?.kind === "multiselect";
+  const expectsOptions = draft?.kind === "select" || draft?.kind === "multiselect" || draft?.kind === "either_or";
   const options = draft?.options.map(({ label, id }) => ({ label: label.trim(), ...(id ? { id } : {}) })) ?? [];
   const duplicateOptions = new Set(options.map(option => option.label.toLocaleLowerCase())).size !== options.length;
   const invalidOptions = expectsOptions && (!options.length || options.some(option => !option.label) || duplicateOptions);

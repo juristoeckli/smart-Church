@@ -6,7 +6,9 @@ type SignupForm = { revision: string | null; questions: SignupQuestion[]; policy
 const emptyPolicy: SignupPolicy = { opensAt: null, closesAt: null, defaultRole: "Member", heading: "", timeZone: "UTC" };
 type QuestionDraft = Omit<SignupQuestion, "options"> & { optionText: string };
 
-export function GroupSignupFormEditor({ departmentId, groupId, csrfToken }: { departmentId: string; groupId: string; csrfToken: string }) {
+export function GroupSignupFormEditor({ departmentId, groupId, csrfToken, onSaved }: {
+  departmentId: string; groupId: string; csrfToken: string; onSaved?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [revision, setRevision] = useState<string | null>(null);
@@ -70,6 +72,7 @@ export function GroupSignupFormEditor({ departmentId, groupId, csrfToken }: { de
       if (!response.ok || !Array.isArray(result.questions)) throw new Error(result.error ?? "Could not save signup questions.");
       apply(result);
       setNotice("Signup settings saved.");
+      onSaved?.();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save signup questions."); }
     finally { setBusy(false); }
   }

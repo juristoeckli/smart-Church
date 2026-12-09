@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { formatUserDate, getUserDateTimeFormat } from "./date-format";
 import { subscribeRealtime } from "./realtime";
 import "./group-info.css";
 
-export type GroupInfoFieldKind = "text" | "multiline" | "number" | "boolean" | "date" | "datetime" | "select" | "multiselect";
+export type GroupInfoFieldKind = "text" | "multiline" | "number" | "boolean" | "date" | "datetime" | "select" | "multiselect" | "either_or";
 export type GroupInfoAudience = "location" | "members" | "leaders" | "managers";
 export type GroupInfoField = {
   id: string;
@@ -46,7 +46,7 @@ function sameValue(left: FieldValue | null, right: FieldValue | null): boolean {
 function displayGroupInfoValue(field: GroupInfoField, value: FieldValue | undefined) {
   if (value == null) return "Not set";
   if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (field.kind === "select") return field.options.find(option => option.id === value)?.label ?? "Not set";
+  if (field.kind === "select" || field.kind === "either_or") return field.options.find(option => option.id === value)?.label ?? "Not set";
   if (field.kind === "multiselect" && Array.isArray(value)) return field.options.filter(option => value.includes(option.id)).map(option => option.label).join(", ") || "Not set";
   if (field.kind === "date" && typeof value === "string") return formatUserDate(value);
   if (field.kind === "datetime" && typeof value === "string") {
@@ -60,12 +60,14 @@ function displayGroupInfoValue(field: GroupInfoField, value: FieldValue | undefi
   return String(value);
 }
 
-function GroupInfoInput({ field, draft, disabled, onChange }: {
+function GroupInfoInput({ field, draft, stored, disabled, onChange }: {
   field: GroupInfoField;
   draft: FieldDraft;
+  stored?: FieldValue;
   disabled: boolean;
   onChange: (value: FieldDraft) => void;
 }) {
+  const descriptionId = useId();
   if (field.kind === "multiselect") {
     const checked = Array.isArray(draft) ? draft : [];
     return <fieldset className="group-info-options" disabled={disabled}>
@@ -78,16 +80,21 @@ function GroupInfoInput({ field, draft, disabled, onChange }: {
   }
 
   const value = typeof draft === "string" ? draft : "";
-  return <label className="group-info-input"><span data-no-translate>{field.label}</span>
-    {field.kind === "select" || field.kind === "boolean" ? <select disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>
-      <option value="">Not set</option>
-      {field.kind === "boolean" ? <><option value="true">Yes</option><option value="false">No</option></> : field.options.map(option =>
-        <option value={option.id} key={option.id} data-no-translate>{option.label}</option>)}
-    </select> : field.kind === "multiline" ? <textarea rows={3} maxLength={4000} disabled={disabled} value={value} onChange={event => onChange(event.target.value)} />
-      : <input type={field.kind === "datetime" ? "datetime-local" : field.kind} value={value} disabled={disabled}
-        maxLength={field.kind === "text" ? 500 : undefined} step={field.kind === "number" ? "any" : field.kind === "datetime" ? 1 : undefined}
-        onChange={event => onChange(event.target.value)} />}
-  </label>;
+  const eitherOr = field.kind === "either_or";
+  return <>
+    <label className="group-info-input"><span data-no-translate>{field.label}</span>
+      {field.kind === "select" || field.kind === "boolean" || eitherOr ? <select disabled={disabled} value={value}
+        aria-describedby={eitherOr ? descriptionId : undefined} onChange={event => onChange(event.target.value)}>
+        {(!eitherOr || stored == null) && <option value="">Not set</option>}
+        {field.kind === "boolean" ? <><option value="true">Yes</option><option value="false">No</option></> : field.options.map(option =>
+          <option value={option.id} key={option.id} data-no-translate>{option.label}</option>)}
+      </select> : field.kind === "multiline" ? <textarea rows={3} maxLength={4000} disabled={disabled} value={value} onChange={event => onChange(event.target.value)} />
+        : <input type={field.kind === "datetime" ? "datetime-local" : field.kind} value={value} disabled={disabled}
+          maxLength={field.kind === "text" ? 500 : undefined} step={field.kind === "number" ? "any" : field.kind === "datetime" ? 1 : undefined}
+          onChange={event => onChange(event.target.value)} />}
+    </label>
+    {eitherOr && <small id={descriptionId}>{stored == null ? "You can leave this blank until you save a choice." : "Choose another option to change the saved answer."}</small>}
+  </>;
 }
 
 export function GroupInfoPanel(props: PanelProps) {
@@ -113,7 +120,9 @@ function ScopedGroupInfoPanel({ departmentId, csrfToken, groupId, catalogRevisio
   for (const field of info?.fields ?? []) {
     if (!Object.hasOwn(draft, field.id)) continue;
     const value = fieldValue(field, draft[field.id]);
-    if (!sameValue(value, info?.values[field.id] ?? null)) patch[field.id] = value;
+    const saved = info?.values[field.id] ?? null;
+    if (field.kind === "either_or" && saved !== null && value === null) continue;
+    if (!sameValue(value, saved)) patch[field.id] = value;
   }
   const hasChanges = Object.keys(patch).length > 0;
   const canWrite = Boolean(info?.canEdit && hasRevisionToken(info.revision));
@@ -270,7 +279,13 @@ function ScopedGroupInfoPanel({ departmentId, csrfToken, groupId, catalogRevisio
     {(stale || (!info && error)) && <button type="button" className="button button-secondary" onClick={reload} disabled={busy}>Reload group info</button>}
     {revalidating ? <p role="status">Loading group info…</p> : info && (editing ? <form className="group-info-form" onSubmit={save}>
       {info.fields.map(field => <GroupInfoInput key={field.id} field={field} disabled={busy || stale}
-        draft={draft[field.id] ?? fieldDraft(field, info.values[field.id])} onChange={value => setDraft(current => ({ ...current, [field.id]: value }))} />)}
+        draft={draft[field.id] ?? fieldDraft(field, info.values[field.id])} stored={info.values[field.id]}
+        onChange={value => setDraft(current => {
+          const next = { ...current };
+          if (sameValue(fieldValue(field, value), info.values[field.id] ?? null)) delete next[field.id];
+          else next[field.id] = value;
+          return next;
+        })} />)}
       <div className="community-inline-actions">
         <button type="submit" className="button button-primary" disabled={!hasChanges || busy || stale}>Save group info</button>
         <button type="button" className="button button-secondary" disabled={busy} onClick={() => { setEditing(false); setDraft({}); }}>Cancel</button>
