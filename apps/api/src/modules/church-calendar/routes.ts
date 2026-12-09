@@ -31,6 +31,8 @@ import { foldIcsLine, hashFeedToken, icsEscape } from "../../calendar-feed-forma
 import { isResourceBookingManager } from "../../resource-booking-policy.js";
 import { prepareWorshipAgendaWrite } from "../../worship-agenda-song-access.js";
 import { registerAppointmentTemplates } from "./appointment-templates.js";
+import { loadCalendarInfoScreen, registerCalendarInfoScreens } from "./info-screens.js";
+import { isCalendarInfoScreenId } from "./info-screen-settings.js";
 import { calendarDescriptionForWrite, calendarDescriptionOverride, calendarDescriptionProperties, effectiveCalendarDescription,
   generatedCalendarEventDescription, normalizeCalendarDescription, type CalendarDescriptionInput } from "./appointment-description.js";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -348,6 +350,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerCalendarEmailSubscriptions(app, context);
   registerCalendarReplication(context);
   registerAppointmentTemplates(app, context, canManageCalendar);
+  registerCalendarInfoScreens(app, context);
   registerSignupAppointmentLinks(app, context, hasGroupVisibility);
   registerSignupAssignment(app, context, canManageCalendar);
   registerCalendarSignupSchedule(app, context, (request) => canManageCalendar(request, "community", null)
@@ -1047,33 +1050,44 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return { removed: true };
   });
 
-  app.get<{ Querystring: { from?: string; to?: string; displayTimeZone?: string; appointmentId?: string; includeOverlapping?: string; meetingRequests?: "mine" | "invitations" } }>("/api/modules/church-calendar/appointments", async (request, reply) => {
+  app.get<{ Querystring: { from?: string; to?: string; displayTimeZone?: string; appointmentId?: string; includeOverlapping?: string; meetingRequests?: "mine" | "invitations"; infoScreenId?: string } }>("/api/modules/church-calendar/appointments", async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const appointmentId = request.query.appointmentId;
+    const infoScreenId = request.query.infoScreenId;
+    if (infoScreenId !== undefined && (typeof infoScreenId !== "string" || !isCalendarInfoScreenId(infoScreenId))) {
+      return responseError(reply, 400, "Invalid Calendar info screen identifier.");
+    }
+    if (infoScreenId && !request.authenticatedUser) return responseError(reply, 401, "Sign in to open Calendar info screens.");
+    if (infoScreenId) reply.header("Cache-Control", "private, no-store");
+    const infoScreen = infoScreenId ? await loadCalendarInfoScreen(context.pool, departmentId, infoScreenId) : null;
+    if (infoScreenId && !infoScreen) return responseError(reply, 404, "Calendar info screen not found.");
+    const appointmentId = infoScreen ? undefined : request.query.appointmentId;
     if (appointmentId !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(appointmentId)) {
       return responseError(reply, 400, "Invalid appointment identifier.");
     }
-    const meetingRequests = request.query.meetingRequests;
+    const meetingRequests = infoScreen ? undefined : request.query.meetingRequests;
     if (meetingRequests !== undefined && meetingRequests !== "mine" && meetingRequests !== "invitations") {
       return responseError(reply, 400, "Choose a valid meeting request filter.");
     }
     if (meetingRequests) reply.header("Cache-Control", "private, no-store");
     const preference = request.query.displayTimeZone;
-    const projected = preference !== undefined;
-    const overlapping = projected && request.query.includeOverlapping === "true";
-    let displayZone = preference === "appointments" || preference === undefined ? null : canonicalTimeZone(preference);
-    if (preference === "location") {
+    const projected = Boolean(infoScreen) || preference !== undefined;
+    const overlapping = Boolean(infoScreen) || (projected && request.query.includeOverlapping === "true");
+    let displayZone = infoScreen?.locationTimeZone ?? (preference === "appointments" || preference === undefined ? null : canonicalTimeZone(preference));
+    if (!infoScreen && preference === "location") {
       const location = await context.pool.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [departmentId]);
       displayZone = canonicalTimeZone(location.rows[0]?.time_zone) ?? "UTC";
-    } else if (projected && preference !== "appointments" && !displayZone) {
+    } else if (!infoScreen && projected && preference !== "appointments" && !displayZone) {
       return responseError(reply, 400, "Choose a valid display time zone.");
     }
     const when = (instant: number) => displayZone ? appointmentWallTime(instant, displayZone) : localDateTime(new Date(instant));
     const now = Date.now();
-    const visibleFrom = cleanLocalDateTime(request.query.from ?? `${when(now).slice(0, 10)}T00:00`);
-    const visibleTo = cleanLocalDateTime(request.query.to ?? `${when(now + 31 * 86_400_000).slice(0, 10)}T23:59:59`);
+    const localNow = when(now);
+    const today = localNow.slice(0, 10);
+    const screenEnd = infoScreen ? localDateTime(addDays(startOfDay(today), infoScreen.settings.days - 1)).slice(0, 10) : null;
+    const visibleFrom = cleanLocalDateTime((infoScreen ? undefined : request.query.from) ?? `${today}T00:00`);
+    const visibleTo = cleanLocalDateTime(screenEnd ? `${screenEnd}T23:59:59` : request.query.to ?? `${when(now + 31 * 86_400_000).slice(0, 10)}T23:59:59`);
     if (!visibleFrom || !visibleTo || visibleTo < visibleFrom || ((projected || meetingRequests) && wallDate(visibleTo).getTime() - wallDate(visibleFrom).getTime() > 400 * 86_400_000)) {
       return responseError(reply, 400, "Choose a valid calendar date range of up to 400 days.");
     }
@@ -1100,6 +1114,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
         WHERE appointment.department_id=$1 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
           AND ($7::uuid IS NULL OR appointment.id=$7)
+          AND ($8::uuid[] IS NULL OR calendar.id=ANY($8::uuid[]))
           AND ((appointment.starts_at <= $3::timestamp
             AND ((appointment.recurrence IS NULL AND appointment.ends_at >= $2::timestamp)
               OR (appointment.recurrence IS NOT NULL AND COALESCE(appointment.recurrence->>'endsOn','9999-12-31')::date >= $2::timestamp::date ${overlapping ? ' - (appointment.ends_at - appointment.starts_at)' : ''})))
@@ -1110,17 +1125,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             )))
           AND ${calendarAppointmentAudienceSql("$1", "$4", "$5")}
         ORDER BY appointment.starts_at,appointment.title LIMIT 2000`,
-      [departmentId, from, to, userId(request), hasGroupVisibility(request), projected, appointmentId ?? null],
+      [departmentId, from, to, userId(request), hasGroupVisibility(request), projected, appointmentId ?? null, infoScreen?.settings.calendarIds ?? null],
     );
     const appointments = result.rows;
     if (!appointments.length) return [];
-    const { signupGroupsAvailable } = await loadCalendarSignupAvailability(context.pool);
+    const signupGroupsAvailable = !infoScreen && (await loadCalendarSignupAvailability(context.pool)).signupGroupsAvailable;
     const ids = appointments.map((row) => row.id);
-    const reminders = new Map((await context.pool.query<{ appointment_id: string; original: string; minutes_before: number | null; clock_time: string | null; clock_time_zone: string | null; delivered: boolean }>(
+    const reminders = new Map((infoScreen ? [] : (await context.pool.query<{ appointment_id: string; original: string; minutes_before: number | null; clock_time: string | null; clock_time_zone: string | null; delivered: boolean }>(
       `SELECT appointment_id,to_char(original_start,'YYYY-MM-DD"T"HH24:MI:SS') AS original,minutes_before,
               left(clock_time::text,5) AS clock_time,clock_time_zone,delivered_at IS NOT NULL AS delivered
          FROM church_calendar_reminders WHERE department_id=$1 AND user_id=$2 AND appointment_id=ANY($3::uuid[])`, [departmentId, userId(request), ids],
-    )).rows.map((reminder) => [`${reminder.appointment_id}:${reminder.original}`, {
+    )).rows).map((reminder) => [`${reminder.appointment_id}:${reminder.original}`, {
       ...(reminder.minutes_before != null ? { minutesBefore: reminder.minutes_before } : { clockTime: reminder.clock_time, clockTimeZone: reminder.clock_time_zone }),
       delivered: reminder.delivered,
     }]));
@@ -1136,10 +1151,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                  WHERE exception.appointment_id=extra.appointment_id AND exception.original_start=extra.starts_at
                    AND NOT exception.cancelled AND (${overrideWindow}))))`, [ids, from, to, projected],
     );
-    const resourceLinks = await context.pool.query<{
+    const resourceSchedulerEnabled = isServerModuleEnabled("resource-scheduler");
+    const screenResources = infoScreen?.settings.resourceIds;
+    type OccurrenceResourceLink = {
       appointment_id: string; resource_booking_id: string; occurrence_start: string | null; name: string; status: string;
       lead_in_minutes: number; cleanup_minutes: number; starts_at: Date; ends_at: Date; can_manage_status: boolean;
-    }>(
+    };
+    const resourceLinks = infoScreen && (!resourceSchedulerEnabled || !screenResources?.length) ? [] : (await context.pool.query<OccurrenceResourceLink>(
       `SELECT link.appointment_id,link.resource_booking_id,to_char(link.occurrence_start,'YYYY-MM-DD"T"HH24:MI:SS') AS occurrence_start,
               resource.name,booking.status,
               COALESCE((to_jsonb(booking)->>'lead_in_minutes')::int,0) AS lead_in_minutes,
@@ -1154,8 +1172,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          JOIN bookable_resources resource ON resource.id=booking.resource_id AND resource.department_id=$2
         WHERE link.appointment_id=ANY($1::uuid[])
           AND (booking.requested_by=$3 OR can_view_bookable_resource(resource.department_id,resource.visibility_group_id,$3,$4))
-        ORDER BY resource.name,booking.starts_at,link.resource_booking_id`, [ids, departmentId, userId(request), isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"))],
-    );
+          AND ($5::uuid[] IS NULL OR (resource.id=ANY($5::uuid[]) AND resource.active AND booking.status='approved'
+            AND can_view_bookable_resource(resource.department_id,resource.visibility_group_id,$3,$4)))
+        ORDER BY resource.name,booking.starts_at,link.resource_booking_id`, [
+          ids, departmentId, userId(request), isResourceBookingManager(request, resourceSchedulerEnabled), screenResources ?? null,
+        ],
+    )).rows;
     const exceptionMap = new Map(exceptions.rows.map((row) => [`${row.appointment_id}:${row.original_start}`, row]));
     const movedStarts = new Map<string, string[]>();
     if (projected) for (const exception of exceptions.rows) {
@@ -1166,7 +1188,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const list = movedStarts.get(exception.appointment_id);
       if (list) list.push(exception.original_start); else movedStarts.set(exception.appointment_id, [exception.original_start]);
     }
-    const canViewResponsiblePeople = canSeePrivatePeople(request);
+    const canViewResponsiblePeople = !infoScreen && canSeePrivatePeople(request);
     const responsibleIds = [...new Set([
       ...appointments.map((row) => row.responsible_contact_id).filter((id): id is string => Boolean(id && /^[0-9a-f-]{36}$/i.test(id))),
       ...exceptions.rows.map((row) => typeof row.overrides?.responsibleContactId === "string" && /^[0-9a-f-]{36}$/i.test(row.overrides.responsibleContactId) ? row.overrides.responsibleContactId : null).filter((id): id is string => Boolean(id)),
@@ -1187,7 +1209,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ...appointments.map((row) => row.linked_event_id),
       ...exceptions.rows.filter((row) => !row.cancelled).map((row) => row.overrides?.linkedEventId),
     ].filter((id): id is string => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)).map((id) => id.toLowerCase()))];
-    const linkedEvents = new Map(eventIds.length ? (await context.pool.query<PublicRegistrationWindow & {
+    const linkedEvents = new Map(!infoScreen && eventIds.length ? (await context.pool.query<PublicRegistrationWindow & {
       id: string; cancelled: boolean; token: string | null; waitlist_count: number;
     }>(
       `SELECT event.id,event.cancelled_at IS NOT NULL AS cancelled,
@@ -1203,12 +1225,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          ) counts
         WHERE event.department_id=$1 AND event.id=ANY($2::uuid[])`, [departmentId, eventIds],
     )).rows.map((event) => [event.id, event] as const) : []);
-    const staffingTitleAdditions = await loadCalendarStaffingTitleAdditions(context.pool, departmentId, eventIds,
-      userId(request), canManageServiceEvents(request));
+    const staffingTitleAdditions = infoScreen && !infoScreen.settings.showStaffing ? new Map<string, string>()
+      : await loadCalendarStaffingTitleAdditions(context.pool, departmentId, eventIds, userId(request), canManageServiceEvents(request));
     const extraMap = new Map<string, Array<{ startsAt: string; endsAt: string }>>();
     for (const row of extraDates.rows) extraMap.set(row.appointment_id, [...(extraMap.get(row.appointment_id) ?? []), { startsAt: row.starts_at.replace(" ", "T"), endsAt: row.ends_at.replace(" ", "T") }]);
-    const links = new Map<string, typeof resourceLinks.rows>();
-    for (const row of resourceLinks.rows) {
+    const links = new Map<string, OccurrenceResourceLink[]>();
+    for (const row of resourceLinks) {
       const key = row.occurrence_start ? `${row.appointment_id}:${row.occurrence_start}` : row.appointment_id;
       const existing = links.get(key);
       if (existing) existing.push(row); else links.set(key, [row]);
@@ -1218,6 +1240,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       visibleFrom, visibleTo,
     ) : undefined;
     const output: Occurrence[] = [];
+    const screenOutput: Array<{
+      id: string; startsAt: string; endsAt: string; allDay: boolean; title: string;
+      subtitle: string; description: string; calendarName: string; staffing: string[]; resources: string[];
+      startsAtUtc: string | null;
+    }> = [];
     const groupPermission = canManageRegistrationGroups(request);
     for (const row of appointments) {
       const canManage = canManageCalendar(request, row.calendar_scope, row.owner_user_id);
@@ -1242,11 +1269,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         if (exception?.cancelled) continue;
         const override = exception?.overrides ?? {};
         const signupGroupId = Object.prototype.hasOwnProperty.call(override, "signupGroupId") ? override.signupGroupId as string | null : row.signup_group_id;
-        const effectiveEventId = Object.prototype.hasOwnProperty.call(override, "linkedEventId") ? override.linkedEventId : row.linked_event_id;
-        const linkedEvent = typeof effectiveEventId === "string" ? linkedEvents.get(effectiveEventId.toLowerCase()) : undefined;
+        const rawEventId = Object.prototype.hasOwnProperty.call(override, "linkedEventId") ? override.linkedEventId : row.linked_event_id;
+        const effectiveEventId = typeof rawEventId === "string" ? rawEventId.toLowerCase() : null;
+        const linkedEvent = effectiveEventId ? linkedEvents.get(effectiveEventId) : undefined;
         const internalOnly = (override.internalOnly ?? row.internal_only) === true;
+        if (infoScreen && !infoScreen.settings.includeInternal && internalOnly) continue;
         const title = override.title ?? row.title;
-        const staffingAddition = linkedEvent && staffingTitleAdditions.get(linkedEvent.id);
+        const subtitle = override.subtitle ?? row.subtitle;
+        const staffingAddition = effectiveEventId ? staffingTitleAdditions.get(effectiveEventId) : undefined;
         const registrationWindow = linkedEvent?.token && row.calendar_scope === "community" && !row.internal_only && !internalOnly
           ? publicRegistrationWindow(linkedEvent)
           : null;
@@ -1262,6 +1292,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         if (!projected && (endAt < from || startAt > to)) continue;
         const allDay = (override.allDay ?? row.all_day) === true;
         const instants = allDay ? null : appointmentInstants(startAt, endAt, timeZone);
+        if (infoScreen && !allDay && (instants ? Date.parse(instants.endsAtUtc) <= now : endAt <= localNow)) continue;
         const viewTimeZone = displayZone ?? timeZone;
         const viewStartsAt = instants ? appointmentWallTime(Date.parse(instants.startsAtUtc), viewTimeZone) : startAt;
         const resourceWindow = allDay ? calendarBookingWindow(startAt, endAt, true, timeZone) : instants;
@@ -1275,7 +1306,24 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         if (requestScope && (meetingRequests === "invitations" ? !myMeetingResponse : myMeetingResponse === null)) continue;
 
         const seriesBookings = links.get(row.id) ?? [];
-        const resourceBookings = [...seriesBookings, ...(links.get(`${row.id}:${original}`) ?? [])].map((booking) => ({
+        const bookings = [...seriesBookings, ...(links.get(`${row.id}:${original}`) ?? [])];
+        if (infoScreen) {
+          const start = resourceWindow ? Date.parse(resourceWindow.startsAtUtc) : Number.NaN;
+          const end = resourceWindow ? Date.parse(resourceWindow.endsAtUtc) : Number.NaN;
+          const bookingNames = bookings.filter((booking) => booking.ends_at.getTime() > start
+            && (start === end ? booking.starts_at.getTime() <= start : booking.starts_at.getTime() < end)).map((booking) => booking.name);
+          screenOutput.push({
+            id: `${row.id}:${original}`, startsAt: viewStartsAt, endsAt: viewEndsAt, allDay, startsAtUtc: instants?.startsAtUtc ?? null,
+            title: typeof title === "string" ? title : row.title,
+            subtitle: infoScreen.settings.showSubtitle && typeof subtitle === "string" ? subtitle : "",
+            description: infoScreen.settings.showDescription ? effectiveCalendarDescription(row, override).description : "",
+            calendarName: row.calendar_name,
+            staffing: staffingAddition ? [staffingAddition] : [],
+            resources: [...new Set(bookingNames)],
+          });
+          continue;
+        }
+        const resourceBookings = bookings.map((booking) => ({
           id: booking.resource_booking_id, name: booking.name, status: booking.status,
           leadInMinutes: booking.lead_in_minutes, cleanupMinutes: booking.cleanup_minutes,
           ...(booking.occurrence_start ? { scope: "occurrence", canManageStatus: booking.can_manage_status, timeMismatch: !resourceWindow
@@ -1288,7 +1336,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           startsAtUtc: instants?.startsAtUtc ?? null, endsAtUtc: instants?.endsAtUtc ?? null, timeShifted: instants?.shifted ?? false, seriesStartsAt: row.starts_at, calendarId: row.calendar_id,
           calendarName: row.calendar_name, calendarScope: row.calendar_scope, groupId: row.group_id,
           title, ...(staffingAddition ? { displayTitle: title + " · " + staffingAddition } : {}),
-          subtitle: override.subtitle ?? row.subtitle, ...effectiveCalendarDescription(row, override),
+          subtitle, ...effectiveCalendarDescription(row, override),
           allDay, place: override.place ?? row.place, url: override.url ?? row.url,
           internalOnly, tags: override.tags ?? row.tags,
           recurrence: row.recurrence, linkedEventId: linkedEvent?.id ?? null, linkedEventCancelled: linkedEvent?.cancelled ?? false, eventRegistration,
@@ -1303,6 +1351,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           canManage, ...(row.recurrence ? { signupGenerationUnavailable } : {}),
         });
       }
+    }
+    if (infoScreen) {
+      return screenOutput.sort((left, right) => left.startsAt.slice(0, 10).localeCompare(right.startsAt.slice(0, 10))
+        || Number(right.allDay) - Number(left.allDay)
+        || (left.startsAtUtc && right.startsAtUtc ? left.startsAtUtc.localeCompare(right.startsAtUtc) : left.startsAt.localeCompare(right.startsAt))
+        || left.title.localeCompare(right.title)).slice(0, 2500).map(({ startsAtUtc, ...entry }) => entry);
     }
     return output.sort((left, right) => {
       if (!projected) return left.occurrenceStartAt.localeCompare(right.occurrenceStartAt);

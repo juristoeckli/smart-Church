@@ -1,7 +1,7 @@
 import { WikiAttachmentDownload } from "./WikiAttachmentDownload";
 import { isPeopleTagLookup, peopleGroupNavigationState, peopleTagNavigationState } from "./people-group-navigation";
 import { AccountSetupInvitation, PersonAccountOnboarding } from "./AccountSetupInvitation";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Bell,
   Building2,
@@ -33,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { calendarAppointmentLinkFromHash, calendarAppointmentLinkPath, isWikiAttachmentDownloadPath } from "@smart-church/contracts";
+import { calendarInfoScreenLinkFromHash } from "./modules/church-calendar/calendar-info-screen-link";
 import type { AuthenticatedUser, AuthStatus, Contact, ContactStatus, CreateSiteUser, DepartmentProfile, HttpAccessMode, LocationPermission, PresenterPermission, ServerPermission, SiteUser, UserMenuPreferences, UserPhoneLabel, UserPhoneNumber, UserRelationshipInput, UserRelationshipKind, VideoPermission } from "@smart-church/contracts";
 import { Authentication, DemoResetBanner, PasswordChangeRequired } from "./Authentication";
 import { SelfSignupPage } from "./SelfSignup";
@@ -121,6 +122,11 @@ type ChatNotification = { id: string; conversationId: string; author: string; bo
 const SYSTEM_NOTIFICATIONS_STORAGE_KEY = "smart-church-system-notifications";
 const modulePage = (id: string) => `module:${id}` as WorkspacePage;
 const calendarPage = modulePage("church-calendar");
+const CalendarInfoScreenDisplay = lazy(() => import("./modules/church-calendar/CalendarInfoScreenDisplay"));
+
+function calendarWorkspaceLinkFromHash(hash: string) {
+  return calendarAppointmentLinkFromHash(hash) ?? calendarInfoScreenLinkFromHash(hash);
+}
 const moduleForPage = (page: WorkspacePage) => page.startsWith("module:") ? registeredModules.find((module) => module.id === page.slice("module:".length)) : undefined;
 function moduleAvailable(module: (typeof registeredModules)[number], department: DepartmentProfile, canManageSite: boolean) {
   const enabled = Boolean(module.required) || (department.enabledModules ?? []).includes(module.id);
@@ -148,7 +154,7 @@ const workspacePageHashes: Record<WorkspacePage, string> = {
 };
 function workspacePageFromHash(hash: string): WorkspacePage | null {
   if (servicePlanLinkFromHash(hash)) return "Services & events";
-  if (calendarAppointmentLinkFromHash(hash)) return calendarPage;
+  if (calendarWorkspaceLinkFromHash(hash)) return calendarPage;
   const entry = Object.entries(workspacePageHashes).find(([, route]) => route === hash);
   if (entry) return entry[0] as WorkspacePage;
   const oldModuleHash = { "#video-streaming": "video-steffisburg", "#module-video": "video-steffisburg", "#presenter": "presenter", "#sync": "sync", "#system-laptop": "remote-desktop", "#file-storage": "file-storage" }[hash as "#video-streaming" | "#module-video" | "#presenter" | "#sync" | "#system-laptop" | "#file-storage"];
@@ -575,7 +581,7 @@ function WorkspaceApp() {
       setModuleRegistryRevision((revision) => revision + 1);
       setModulesReady(true);
       const hash = window.location.hash;
-      if (calendarAppointmentLinkFromHash(hash)) return;
+      if (calendarWorkspaceLinkFromHash(hash)) return;
       const routePage = workspacePageFromHash(hash);
       const savedPage = savedWorkspacePage();
       if (routePage?.startsWith("module:")) setPage(routePage);
@@ -591,7 +597,7 @@ function WorkspaceApp() {
     }
     if (!department.id || !modulesReady || appliedStartPageUserId.current === authUser.id) return;
     appliedStartPageUserId.current = authUser.id;
-    if (calendarAppointmentLinkFromHash(window.location.hash)) return;
+    if (calendarWorkspaceLinkFromHash(window.location.hash)) return;
     const startPageId = authUser.menuPreferences?.startPageId;
     if (!startPageId) return;
     const corePages: Record<string, WorkspacePage> = {
@@ -794,7 +800,7 @@ function WorkspaceApp() {
     if (!modulesReady) return;
     const hash = workspacePageHash(page);
     if (page === "Services & events" && servicePlanLinkFromHash(window.location.hash)) return;
-    if (page === calendarPage && calendarAppointmentLinkFromHash(window.location.hash)) return;
+    if (page === calendarPage && calendarWorkspaceLinkFromHash(window.location.hash)) return;
     if (window.location.hash !== hash) window.location.hash = hash;
   }, [modulesReady, page]);
 
@@ -846,7 +852,7 @@ function WorkspaceApp() {
   }, [authUser, department.id, departments, modulesReady, page, workspaceHash, switchDepartment]);
 
   useEffect(() => {
-    const link = calendarAppointmentLinkFromHash(workspaceHash);
+    const link = calendarWorkspaceLinkFromHash(workspaceHash);
     if (!authUser || !link) {
       openedCalendarLink.current = "";
       return;
@@ -856,7 +862,8 @@ function WorkspaceApp() {
     const destination = departments.find(item => item.id === link.departmentId && item.role !== "unassigned");
     if (!destination || !destination.enabledModules?.includes("church-calendar")) {
       openedCalendarLink.current = workspaceHash;
-      setNotice(destination ? "Calendar is unavailable in the location for this link." : "You do not have access to the location for this appointment link.");
+      setNotice(destination ? "Calendar is unavailable in the location for this link."
+        : "screenId" in link ? "You do not have access to the location for this Info Screen." : "You do not have access to the location for this appointment link.");
       setPage("Overview");
       return;
     }
@@ -872,7 +879,8 @@ function WorkspaceApp() {
       setPage("Overview");
       return;
     }
-    setCalendarAppointmentNavigation({ ...link, requestId: ++entityNavigationRequestId.current });
+    if ("appointmentId" in link) setCalendarAppointmentNavigation({ ...link, requestId: ++entityNavigationRequestId.current });
+    else setCalendarAppointmentNavigation(null);
   }, [authUser, department, departments, moduleRegistryRevision, page, switchDepartment, workspaceHash]);
 
   useEffect(() => {
@@ -883,7 +891,7 @@ function WorkspaceApp() {
 
   useEffect(() => {
     const module = moduleForPage(page);
-    if (page === calendarPage && calendarAppointmentLinkFromHash(workspaceHash)) return;
+    if (page === calendarPage && calendarWorkspaceLinkFromHash(workspaceHash)) return;
     if (authUser && department.id && departments.length > 0 && page.startsWith("module:") && (!module || !moduleAvailable(module, department, department.role === "site_admin"))) setPage("People");
   }, [authUser, department.id, department.role, department.videoPermissions, department.presenterPermissions, department.enabledModules, departments.length, page, workspaceHash]);
 
@@ -971,8 +979,8 @@ function WorkspaceApp() {
         try { selectedId = localStorage.getItem("smart-church-location") ?? ""; } catch { /* Use the first location when storage is unavailable. */ }
         const accessibleDepartments = availableDepartments.filter((item) => item.role !== "unassigned" || authUser.role === "server_admin");
         const hash = window.location.hash;
-        const appointmentLink = window.location.pathname === "/" && openedCalendarLink.current !== hash ? calendarAppointmentLinkFromHash(hash) : null;
-        const linkedDepartment = appointmentLink && accessibleDepartments.find((item) => item.id === appointmentLink.departmentId
+        const calendarLink = window.location.pathname === "/" && openedCalendarLink.current !== hash ? calendarWorkspaceLinkFromHash(hash) : null;
+        const linkedDepartment = calendarLink && accessibleDepartments.find((item) => item.id === calendarLink.departmentId
           && item.role !== "unassigned" && item.enabledModules?.includes("church-calendar"));
         const selected = linkedDepartment || accessibleDepartments.find((item) => item.id === selectedId) || accessibleDepartments[0];
         if (selected) setDepartment(selected);
@@ -1515,6 +1523,20 @@ function WorkspaceApp() {
   const canManageResources = hasLocationPermission("resources_manage");
   const activeLanguage = authUser.languageIsCustom ? authUser.language : browserDefaultLanguage();
   const enabledDynamicModules = registeredModules.filter((module) => !module.hiddenFromNavigation && moduleAvailable(module, department, canManageSite));
+  const calendarScreen = page === calendarPage && window.location.pathname === "/" && workspaceHash === window.location.hash
+    ? calendarInfoScreenLinkFromHash(workspaceHash) : null;
+  if (calendarScreen) {
+    const ready = departmentsLoadedForUser.current === authUser.id && department.id === calendarScreen.departmentId
+      && department.role !== "unassigned" && modulesLoadedForDepartment.current === department.id
+      && enabledDynamicModules.some(module => module.id === "church-calendar");
+    const pending = <main className="auth-page"><section className="auth-card auth-loading" role={loadError ? "alert" : "status"}>
+      <p>{loadError || "Opening Calendar Info Screen…"}</p>{loadError && <a href="/#overview">Back to Smart Church</a>}
+    </section></main>;
+    return ready
+      ? <Suspense fallback={pending}><CalendarInfoScreenDisplay key={`${authUser.id}:${department.id}:${calendarScreen.screenId}`}
+        departmentId={department.id} screenId={calendarScreen.screenId} language={activeLanguage} /></Suspense>
+      : pending;
+  }
   const openEventChat = enabledDynamicModules.some((module) => module.id === "chat")
     ? (conversationId: string) => {
         setRequestedChatConversationId(conversationId);

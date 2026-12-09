@@ -17,6 +17,7 @@ import { CalendarPublicAgendas } from "./CalendarPublicAgendas";
 import { CalendarTagManager, type CalendarTagDefinition } from "./CalendarTagManager";
 import { CalendarTagDescriptionButton, CalendarTagDescriptionDialog, hasCalendarTagDescription } from "./CalendarTagDescription";
 import { CalendarMeetingRequests } from "./CalendarMeetingRequests";
+import { CalendarInfoScreenManager } from "./CalendarInfoScreenManager";
 import { CalendarInitialSeriesAdjustments, duplicateInitialSeriesAdjustments, emptyInitialSeriesAdjustments, initialSeriesAdjustmentsPayload } from "./CalendarInitialSeriesAdjustments";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, Printer, Repeat2, RotateCcw, Trash2, X } from "lucide-react";
@@ -276,6 +277,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setShowForm(false);
   }
   const [showCalendarForm, setShowCalendarForm] = useState(false);
+  const [showInfoScreens, setShowInfoScreens] = useState(false);
   const [calendarEdit, setCalendarEdit] = useState<{ departmentId: string; id: string; name: string; color: string; sortOrder: string; allowMemberAppointments?: boolean; defaultServicePlanTemplateId?: string | null; initialDefaultServicePlanTemplateId?: string | null } | null>(null);
   const [showArchive, setShowArchive] = useState(false);
   const [editing, setEditing] = useState<Appointment | null>(null);
@@ -1152,7 +1154,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       departmentId={departmentId} csrfToken={csrfToken} realtime={realtime} onBack={() => setAttendance(undefined)} />;
   }
   return <main className="church-calendar-page">
-    <header className="church-calendar-header"><div><span className="eyebrow">PLANNING</span><h1>Calendar</h1><p>Appointments across your community, groups and personal calendars.</p></div><div className="church-calendar-header-actions"><button type="button" className="button button-secondary" onClick={() => void toggleArchive()}>{showArchive ? "Hide archive" : "Archive"}</button><button type="button" className="button button-secondary" onClick={() => setShowCalendarForm(true)}><Plus size={15} /> New calendar</button><button type="button" className="button button-primary" onClick={() => openNew()}><Plus size={15} /> New appointment</button></div></header>
+    <header className="church-calendar-header"><div><span className="eyebrow">PLANNING</span><h1>Calendar</h1><p>Appointments across your community, groups and personal calendars.</p></div><div className="church-calendar-header-actions"><button type="button" className="button button-secondary" disabled={!calendarsReady} onClick={() => setShowInfoScreens(true)}>Info Screens</button><button type="button" className="button button-secondary" onClick={() => void toggleArchive()}>{showArchive ? "Hide archive" : "Archive"}</button><button type="button" className="button button-secondary" onClick={() => setShowCalendarForm(true)}><Plus size={15} /> New calendar</button><button type="button" className="button button-primary" onClick={() => openNew()}><Plus size={15} /> New appointment</button></div></header>
     {error && <div className="church-calendar-message church-calendar-error" role="alert">{error}</div>}{notice && <div className="church-calendar-message church-calendar-success" role="status">{notice}</div>}
     {showArchive && <section className="church-calendar-archive" aria-label="Archived appointments"><header><div><h2>Archived appointments</h2><p>Restore an appointment to return it to its calendar.</p></div><span>{archivedAppointments.length}</span></header>{archivedAppointments.length ? archivedAppointments.map((item) => <article key={item.appointmentId}><div><strong>{item.title}</strong><small>{item.calendarName} · {dayLabel(new Date(item.startsAt), language)}</small></div><button type="button" className="button button-secondary" onClick={() => void restoreAppointment(item.appointmentId)} disabled={busy}>Restore</button></article>) : <p className="church-calendar-empty">No archived appointments.</p>}</section>}
     <div className="church-calendar-layout"><aside className="church-calendar-sidebar"><div className="church-calendar-mini-head"><strong>{monthLabel(anchor, language)}</strong><button className="icon-button" aria-label="Previous month" type="button" onClick={() => setAnchor((date) => shiftCalendarMonth(date, -1))}><ChevronLeft size={15} /></button><button className="icon-button" aria-label="Next month" type="button" onClick={() => setAnchor((date) => shiftCalendarMonth(date, 1))}><ChevronRight size={15} /></button></div><div className="church-calendar-mini-grid">{weekDays.map((day) => <span key={day}>{day[0]}</span>)}{Array.from({ length: 42 }, (_, index) => { const day = new Date(monthGridStart); day.setDate(day.getDate()+index); return <button key={index} className={`${day.getMonth() === anchor.getMonth() ? "" : "outside"} ${dateInput(day) === dateInput(anchor) ? "selected" : ""}`} type="button" onClick={() => setAnchor(day)}>{day.getDate()}</button>; })}</div><button type="button" className="church-calendar-today" onClick={() => setAnchor(todayInZone(viewerZone))}>Today</button>
@@ -1276,6 +1278,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           </>}
         </div>}
       </section></div>
+    {showInfoScreens && calendarsReady && <CalendarInfoScreenManager key={visibilityScope} departmentId={departmentId}
+      csrfToken={csrfToken} calendars={calendars} selectedCalendarIds={selectedCalendarIds} onClose={() => setShowInfoScreens(false)} />}
     {calendarEdit?.departmentId === departmentId && <div className="church-calendar-modal-backdrop" role="presentation">
       <section className="church-calendar-modal" role="dialog" aria-modal="true" aria-labelledby="calendar-edit-heading">
         <header><h2 id="calendar-edit-heading">Edit calendar</h2><button type="button" className="icon-button" aria-label="Close" onClick={() => setCalendarEdit(null)}><X size={18} /></button></header>

@@ -1,6 +1,7 @@
 import { eventDescriptionPlainText, parseCalendarTemplateCreationSettings, parseCalendarTemplateTiming } from "@smart-church/contracts";
 import { normalizeCalendarImageMetadata } from "./image-metadata.js";
 import { calendarImageContentMatches } from "./appointment-image-upload.js";
+import { parseCalendarInfoScreenName, parseCalendarInfoScreenSettings } from "./info-screen-settings.js";
 import type { PoolClient } from "pg";
 import { collectCalendarBookingEvidence, requireCalendarBookingModules, validateCalendarBookingSnapshots } from "../../calendar-booking-replication.js";
 import type { ModuleServerContext, ReplicationExportContext, ReplicationRestoreContext } from "../module-sdk.js";
@@ -25,18 +26,20 @@ const tables = {
   bookingLinks: { name: "church_calendar_resource_links", key: "appointment_id,resource_booking_id", child: true, columns: "appointment_id resource_booking_id occurrence_start created_by historical_actor_id historical_actor_name" },
   emailSubscriptions: { name: "church_calendar_email_subscriptions", key: "calendar_id,user_id", columns: "calendar_id user_id cadence checked_through next_check_at notice_id notice_since" },
   reminders: { name: "church_calendar_reminders", key: "id", columns: "id appointment_id user_id original_start minutes_before clock_time clock_time_zone next_check_at delivered_at" },
+  infoScreens: { name: "church_calendar_info_screens", key: "id", columns: "id owner_user_id name settings created_at updated_at" },
   meetingRequests: { name: "church_calendar_meeting_requests", key: "appointment_id,original_start,recipient_user_id", columns: "appointment_id original_start recipient_user_id notice_id invited_by scheduled_start scheduled_end status invited_at responded_at historical_actor_id historical_actor_name", child: true },
 } satisfies Record<string, { name: string; columns: string; key: string; child?: boolean }>;
 type Table = keyof typeof tables;
 type Row = Record<string, unknown>;
-type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14; calendarBookingEvidence?: string } & Record<Table, Row[]>;
+type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15; calendarBookingEvidence?: string } & Record<Table, Row[]>;
 const keys = Object.keys(tables) as Table[];
 const descriptionVersions: Partial<Record<Table, number>> = { appointments: 9, templates: 9, tags: 10 };
 const wallTimes = new Set(["starts_at", "ends_at", "original_start", "occurrence_start"]);
 const tokenTables = ["feeds", "agendaPublications", "subscriptions"] as const;
-const jsonColumns = new Set(["recurrence", "overrides", "image_metadata"]);
+const jsonColumns = new Set(["recurrence", "overrides", "image_metadata", "settings"]);
 const userColumns = new Set(["owner_user_id", "created_by", "updated_by", "uploaded_by", "actor_user_id", "invited_by", "user_id", "recipient_user_id"]);
 const tokenHash = /^[0-9a-f]{64}$/;
+const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const scopeBlocker = "Calendar contains an appointment linked to a calendar in a different location.";
 const memberBlocker = "Church Calendar has a personal calendar or meeting request for an account outside the location.";
 
@@ -70,15 +73,14 @@ function snapshotImageBytes(data: unknown): Buffer | null {
 function validateTemplateImages(snapshot: Snapshot) {
   const templates = new Set(snapshot.templates.map(row => row.id));
   const owners = new Set<string>();
-  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
   for (const image of snapshot.templateImages) {
     const { template_id, image_metadata, revision, filename, content_type, content } = image;
-    if (typeof template_id !== "string" || !uuid.test(template_id) || !templates.has(template_id) || owners.has(template_id)) {
+    if (typeof template_id !== "string" || !canonicalUuid.test(template_id) || !templates.has(template_id) || owners.has(template_id)) {
       throw new Error("A Church Calendar template image has an invalid or duplicate owner.");
     }
     owners.add(template_id);
     if (!record(image_metadata) || Object.keys(image_metadata).length !== 6 || !normalizeCalendarImageMetadata(image_metadata)
-      || typeof revision !== "string" || !uuid.test(revision) || typeof filename !== "string" || filename.length > 180
+      || typeof revision !== "string" || !canonicalUuid.test(revision) || typeof filename !== "string" || filename.length > 180
       || !filename.trim() || /[\\/\u0000-\u001f\u007f]/.test(filename)) {
       throw new Error("A Church Calendar template image has invalid metadata, filename or revision.");
     }
@@ -89,8 +91,23 @@ function validateTemplateImages(snapshot: Snapshot) {
   }
 }
 
+function normalizeInfoScreens(rows: Row[]) {
+  const ids = new Set<string>();
+  return rows.map(row => {
+    const { id, owner_user_id, name } = row;
+    const settings = parseCalendarInfoScreenSettings(row.settings);
+    if (typeof id !== "string" || id.length !== 36 || !canonicalUuid.test(id) || ids.has(id)
+      || typeof owner_user_id !== "string" || owner_user_id.length !== 36 || !canonicalUuid.test(owner_user_id)
+      || typeof name !== "string" || parseCalendarInfoScreenName(name) !== name || !settings) {
+      throw new Error("A Church Calendar Info Screen has invalid or duplicate snapshot data.");
+    }
+    ids.add(id);
+    return { ...row, settings };
+  });
+}
+
 function readSnapshot(input: unknown): Snapshot {
-  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12 && input.version !== 13 && input.version !== 14)) {
+  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12 && input.version !== 13 && input.version !== 14 && input.version !== 15)) {
     throw new Error("The Church Calendar snapshot is invalid.");
   }
   const version = input.version;
@@ -101,13 +118,13 @@ function readSnapshot(input: unknown): Snapshot {
       && (column !== "responsible_contact_id" || key !== "templates" || version >= 11)
       && (column !== "creation_settings" || version >= 12)
       && (column !== "timing" || version >= 14));
-    const legacyTemplateImages = version < 13 && key === "templateImages";
-    const rows = (version === 7 && key === "eventChatSettings") || (legacyTemplateImages && !Object.hasOwn(input, key)) ? [] : input[key];
-    if (!Array.isArray(rows) || (legacyTemplateImages && rows.length !== 0) || !rows.every((row) => record(row) &&
+    const legacyMissingTable = (version < 13 && key === "templateImages") || (version < 15 && key === "infoScreens");
+    const rows = (version === 7 && key === "eventChatSettings") || (legacyMissingTable && !Object.hasOwn(input, key)) ? [] : input[key];
+    if (!Array.isArray(rows) || (legacyMissingTable && rows.length !== 0) || !rows.every((row) => record(row) &&
       Object.keys(row).length === columns.length && columns.every((column) => Object.hasOwn(row, column)))) {
       throw new Error(`Church Calendar snapshot rows for ${key} are invalid.`);
     }
-    rowsByTable[key] = rows;
+    rowsByTable[key] = key === "infoScreens" ? normalizeInfoScreens(rows) : rows;
   }
   const snapshot = { ...input, ...rowsByTable, version } as Snapshot;
   if (version >= 9 && [...snapshot.appointments, ...snapshot.templates].some(row =>
@@ -127,6 +144,11 @@ function readSnapshot(input: unknown): Snapshot {
 }
 
 async function rejectSnapshotDowngrade(client: Pick<PoolClient, "query">, departmentId: string, snapshot: Snapshot) {
+  if (snapshot.version >= 15) return;
+  const protectedInfoScreens = await client.query(
+    "SELECT 1 FROM church_calendar_info_screens WHERE department_id=$1 LIMIT 1", [departmentId],
+  );
+  if (protectedInfoScreens.rowCount) throw new Error("The older Church Calendar snapshot omits this location's Info Screens.");
   if (snapshot.version >= 14) return;
   const protectedTiming = await client.query(
     "SELECT 1 FROM church_calendar_appointment_templates WHERE department_id=$1 AND timing IS NOT NULL LIMIT 1",
@@ -202,6 +224,10 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
   };
   const groups = ids("church_groups"), people = ids("contacts"), events = ids("service_events"), serviceTemplates = ids("service_plan_templates");
   const members = ids("department_memberships", "user_id");
+  // Selected calendars and resources are preferences. Access and availability are checked when a screen is opened.
+  if (snapshot.infoScreens.some(row => !members.has(row.owner_user_id))) {
+    throw new Error("A Church Calendar Info Screen owner is outside the Core location.");
+  }
   const calendars = new Set(snapshot.calendars.map((row) => row.id));
   const sharedCalendars = new Set(snapshot.calendars.filter(row => row.scope === "community" || row.scope === "group").map(row => row.id));
   const validScheduleDays = (days: unknown) => Number.isInteger(days) && Number(days) >= 0 && Number(days) <= 365;
@@ -264,7 +290,7 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
 }
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<Snapshot> {
-  const snapshot = { version: 14 } as Snapshot;
+  const snapshot = { version: 15 } as Snapshot;
   for (const key of keys) {
     const table = tables[key];
     const columns = table.columns.split(" ").map((column) => {
@@ -277,7 +303,8 @@ async function collect(client: Pick<PoolClient, "query">, departmentId: string):
       : "WHERE item.department_id=$1";
     const order = table.key.split(",").map((column) => `item.${column}`).join(",");
     const { rows } = await client.query(`SELECT ${columns} FROM ${table.name} item ${scope} ORDER BY ${order}`, [departmentId]);
-    snapshot[key] = key === "templates" ? rows.map(row => normalizeTemplateSettings(row, true)) : rows;
+    snapshot[key] = key === "templates" ? rows.map(row => normalizeTemplateSettings(row, true))
+      : key === "infoScreens" ? normalizeInfoScreens(rows) : rows;
   }
   return snapshot;
 }
@@ -328,7 +355,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     return totals.rows[0].count;
   };
   context.replication.register({
-    schemaVersion: "14",
+    schemaVersion: "15",
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean(await count(pool, departmentId) || (await blockers(pool, departmentId)).length);
@@ -380,7 +407,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     },
     async prepareRestore(client, departmentId, input) {
       if (input === undefined) return;
-      for (const key of ["eventChatSettings", "calendars", "generations", "tags", "agendaPublications", "signupDeactivations"] as const) {
+      for (const key of ["infoScreens", "eventChatSettings", "calendars", "generations", "tags", "agendaPublications", "signupDeactivations"] as const) {
         await client.query(`DELETE FROM ${tables[key].name} WHERE department_id=$1`, [departmentId]);
       }
     },
