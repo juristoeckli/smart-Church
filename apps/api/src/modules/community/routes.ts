@@ -19,6 +19,8 @@ import { defaultSignupPolicy, editableSignupPolicy, normalizeSignupPolicy, signu
 import { sendPublicSignupQr } from "../../public-signup-qr.js";
 import { registerGroupDuplication } from "./group-duplication.js";
 import { createGroupWithdrawalReceipt, registerPublicGroupWithdrawal } from "./group-withdrawal.js";
+import { registerGroupTags } from "./group-tags.js";
+import { registerGroupDirectoryViews } from "./group-directory-views.js";
 import { registerCommunityReplication } from "./replication.js";
 
 const uuidPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -33,9 +35,9 @@ type BookingRow = {
   purpose: string; starts_at: Date | string; ends_at: Date | string; status: ResourceBooking["status"]; is_intake_request?: boolean; created_at: Date | string;
 };
 
-function mapGroup(row: { id: string; name: string; description: string; group_type?: string | null; status?: GroupLifecycleStatus; starts_on?: string | Date | null; ends_on?: string | Date | null; member_count: number; member_ids: string[]; member_details?: ChurchGroup["memberDetails"]; created_at: Date | string; source_system?: string | null; public_signup_enabled?: boolean; public_signup_token?: string | null }): ChurchGroup {
+function mapGroup(row: { id: string; name: string; description: string; group_type?: string | null; tag_ids?: string[]; status?: GroupLifecycleStatus; starts_on?: string | Date | null; ends_on?: string | Date | null; member_count: number; member_ids: string[]; member_details?: ChurchGroup["memberDetails"]; created_at: Date | string; source_system?: string | null; public_signup_enabled?: boolean; public_signup_token?: string | null }): ChurchGroup {
   const memberDetails = (row.member_details ?? []).map((member) => ({ contactId: member.contactId, role: member.role, status: member.status, ...(member.joinedOn ? { joinedOn: String(member.joinedOn).slice(0, 10) } : {}) }));
-  return { id: row.id, name: row.name, description: row.description, ...(row.group_type?.trim() ? { groupType: row.group_type.trim() } : {}), status: row.status ?? "active", startsOn: row.starts_on ? String(row.starts_on).slice(0, 10) : null, endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null, memberCount: Number(row.member_count), memberIds: row.member_ids ?? [], memberDetails, createdAt: new Date(row.created_at).toISOString(), publicSignupEnabled: row.public_signup_enabled ?? false, ...(row.public_signup_token ? { publicSignupToken: row.public_signup_token } : {}), ...(row.source_system === "churchtools" || row.source_system === "elvanto" ? { importedFrom: row.source_system } : {}) };
+  return { id: row.id, name: row.name, description: row.description, ...(row.group_type?.trim() ? { groupType: row.group_type.trim() } : {}), ...(row.tag_ids ? { tagIds: row.tag_ids } : {}), status: row.status ?? "active", startsOn: row.starts_on ? String(row.starts_on).slice(0, 10) : null, endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null, memberCount: Number(row.member_count), memberIds: row.member_ids ?? [], memberDetails, createdAt: new Date(row.created_at).toISOString(), publicSignupEnabled: row.public_signup_enabled ?? false, ...(row.public_signup_token ? { publicSignupToken: row.public_signup_token } : {}), ...(row.source_system === "churchtools" || row.source_system === "elvanto" ? { importedFrom: row.source_system } : {}) };
 }
 
 function mapBookableResource(row: BookableResourceRow): BookableResource & { calendarRequired: boolean; managerBookingOnly: boolean } {
@@ -58,6 +60,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       return resolveDepartmentId(request, reply, false, false, permission);
     }
 
+    registerGroupTags(routes, dependencies, department);
     routes.get("/api/groups", async (request, reply) => {
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
@@ -73,6 +76,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
                 EXISTS (SELECT 1 FROM department_memberships membership
                   JOIN group_members own_member ON own_member.contact_id=membership.contact_id AND own_member.group_id=g.id
                  WHERE membership.department_id=g.department_id AND membership.user_id=$2 AND own_member.status='active') AS is_my_group,
+                ARRAY(SELECT tag.tag_id FROM group_tag_assignments tag WHERE tag.department_id=g.department_id AND tag.group_id=g.id ORDER BY tag.tag_id) AS tag_ids,
                 count(gm.contact_id)::int AS member_count,
                 COALESCE(array_agg(gm.contact_id) FILTER (WHERE gm.contact_id IS NOT NULL), ARRAY[]::uuid[]) AS member_ids,
                 COALESCE(json_agg(json_build_object('contactId',gm.contact_id,'role',gm.role,'status',gm.status,'joinedOn',gm.joined_on) ORDER BY lower(c.last_name),lower(c.first_name)) FILTER (WHERE gm.contact_id IS NOT NULL), '[]'::json) AS member_details
@@ -99,78 +103,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     registerGroupMeetingPins(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
     registerGroupMeetingPlaces(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
 
-    routes.get("/api/groups/views", async (request, reply) => {
-      const departmentId = await department(request, reply);
-      if (!departmentId) return reply;
-      return (await pool!.query(
-        `SELECT id,name,search_text AS "searchText",status_filter AS "statusFilter",group_type_filter AS "groupTypeFilter",source_filter AS "sourceFilter",my_groups_only AS "myGroupsOnly",sort_order AS "sortOrder",display_mode AS "displayMode",visible_columns AS "visibleColumns",created_at AS "createdAt",updated_at AS "updatedAt"
-           FROM group_directory_views WHERE department_id=$1 AND user_id=$2 ORDER BY lower(name),created_at`,
-        [departmentId, request.authenticatedUser!.id],
-      )).rows;
-    });
-
-    routes.post<{ Body: { name: string; searchText?: string; statusFilter?: "all" | GroupLifecycleStatus; groupTypeFilter?: string; sourceFilter?: "all" | "local" | "churchtools" | "elvanto"; myGroupsOnly?: boolean; sortOrder?: "name_asc" | "name_desc" | "members_desc" | "start_desc"; displayMode?: "list" | "table" | "map"; visibleColumns?: string[] } }>("/api/groups/views", { schema: {
-      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, searchText: { type: "string", maxLength: 120 }, statusFilter: { type: "string", enum: ["all", "active", "draft", "ended", "archived"] }, groupTypeFilter: { type: "string", maxLength: 80 }, sourceFilter: { type: "string", enum: ["all", "local", "churchtools", "elvanto"] }, myGroupsOnly: { type: "boolean" }, sortOrder: { type: "string", enum: ["name_asc", "name_desc", "members_desc", "start_desc"] }, displayMode: { type: "string", enum: ["list", "table", "map"] }, visibleColumns: { type: "array", maxItems: 5, uniqueItems: true, items: { type: "string", enum: ["type", "status", "members", "start", "end"] } } } },
-    } }, async (request, reply) => {
-      if (!validateMutation(request, reply)) return reply;
-      const departmentId = await department(request, reply);
-      if (!departmentId) return reply;
-      const name = request.body.name.trim();
-      if (!name) return reply.code(400).send({ error: "Enter a name for this saved view." });
-      const searchText = (request.body.searchText ?? "").trim().slice(0, 120);
-      const statusFilter = request.body.statusFilter ?? "all";
-      const groupTypeFilter = (request.body.groupTypeFilter ?? "").trim();
-      const result = await pool!.query(
-        `INSERT INTO group_directory_views(id,department_id,user_id,name,search_text,status_filter,group_type_filter,sort_order,display_mode,visible_columns,source_filter,my_groups_only)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9,'list'),COALESCE($10,ARRAY['type','status','members','start','end']::TEXT[]),COALESCE($11,'all'),COALESCE($12,false))
-         ON CONFLICT(department_id,user_id,(lower(name))) DO UPDATE
-           SET name=EXCLUDED.name,search_text=EXCLUDED.search_text,status_filter=EXCLUDED.status_filter,group_type_filter=EXCLUDED.group_type_filter,sort_order=EXCLUDED.sort_order,display_mode=COALESCE($9,group_directory_views.display_mode),visible_columns=COALESCE($10,group_directory_views.visible_columns),source_filter=COALESCE($11,group_directory_views.source_filter),my_groups_only=COALESCE($12,group_directory_views.my_groups_only),updated_at=now()
-         RETURNING id,name,search_text AS "searchText",status_filter AS "statusFilter",group_type_filter AS "groupTypeFilter",source_filter AS "sourceFilter",my_groups_only AS "myGroupsOnly",sort_order AS "sortOrder",display_mode AS "displayMode",visible_columns AS "visibleColumns",created_at AS "createdAt",updated_at AS "updatedAt"`,
-        [randomUUID(), departmentId, request.authenticatedUser!.id, name, searchText, statusFilter, groupTypeFilter, request.body.sortOrder ?? "name_asc", request.body.displayMode ?? null, request.body.visibleColumns ?? null, request.body.sourceFilter ?? null, request.body.myGroupsOnly ?? null],
-      );
-      return reply.code(200).send(result.rows[0]);
-    });
-
-    routes.patch<{ Params: { id: string }; Body: { name: string; searchText?: string; statusFilter?: "all" | GroupLifecycleStatus; groupTypeFilter?: string; sourceFilter?: "all" | "local" | "churchtools" | "elvanto"; myGroupsOnly?: boolean; sortOrder?: string; displayMode?: string; visibleColumns?: string[] } }>("/api/groups/views/:id", { schema: {
-      params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 80 }, searchText: { type: "string", maxLength: 120 }, statusFilter: { type: "string", enum: ["all", "active", "draft", "ended", "archived"] }, groupTypeFilter: { type: "string", maxLength: 80 }, sourceFilter: { type: "string", enum: ["all", "local", "churchtools", "elvanto"] }, myGroupsOnly: { type: "boolean" }, sortOrder: { type: "string", enum: ["name_asc", "name_desc", "members_desc", "start_desc"] }, displayMode: { type: "string", enum: ["list", "table", "map"] }, visibleColumns: { type: "array", maxItems: 5, uniqueItems: true, items: { type: "string", enum: ["type", "status", "members", "start", "end"] } } } },
-    } }, async (request, reply) => {
-      if (!validateMutation(request, reply)) return reply;
-      const departmentId = await department(request, reply);
-      if (!departmentId) return reply;
-      const { searchText, statusFilter, groupTypeFilter, sortOrder, displayMode, visibleColumns, sourceFilter, myGroupsOnly } = request.body;
-      const name = request.body.name.trim();
-      if (!name) return reply.code(400).send({ error: "Enter a name for this saved view." });
-      try {
-        const updated = await pool!.query(
-          `UPDATE group_directory_views
-              SET name=$4,search_text=COALESCE($5,search_text),status_filter=COALESCE($6,status_filter),
-                  group_type_filter=COALESCE($7,group_type_filter),sort_order=COALESCE($8,sort_order),
-                  display_mode=COALESCE($9,display_mode),visible_columns=COALESCE($10,visible_columns),source_filter=COALESCE($11,source_filter),my_groups_only=COALESCE($12,my_groups_only),updated_at=now()
-            WHERE id=$1 AND department_id=$2 AND user_id=$3
-            RETURNING id,name,search_text AS "searchText",status_filter AS "statusFilter",group_type_filter AS "groupTypeFilter",source_filter AS "sourceFilter",my_groups_only AS "myGroupsOnly",
-                      sort_order AS "sortOrder",display_mode AS "displayMode",visible_columns AS "visibleColumns",
-                      created_at AS "createdAt",updated_at AS "updatedAt"`,
-          [request.params.id, departmentId, request.authenticatedUser!.id, name, searchText?.trim() ?? null,
-            statusFilter ?? null, groupTypeFilter?.trim() ?? null, sortOrder ?? null, displayMode ?? null, visibleColumns ?? null, sourceFilter ?? null, myGroupsOnly ?? null],
-        );
-        if (!updated.rowCount) return reply.code(404).send({ error: "Saved group view not found." });
-        return updated.rows[0];
-      } catch (error) {
-        if ((error as { code?: string }).code === "23505") return reply.code(409).send({ error: "A saved view already uses this name." });
-        throw error;
-      }
-    });
-    routes.delete<{ Params: { id: string } }>("/api/groups/views/:id", { schema: { params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } }, async (request, reply) => {
-      if (!validateMutation(request, reply)) return reply;
-      const departmentId = await department(request, reply);
-      if (!departmentId) return reply;
-      const deleted = await pool!.query("DELETE FROM group_directory_views WHERE id=$1 AND department_id=$2 AND user_id=$3 RETURNING id", [request.params.id, departmentId, request.authenticatedUser!.id]);
-      if (!deleted.rowCount) return reply.code(404).send({ error: "Saved group view not found." });
-      return { deleted: true };
-    });
-
-    registerGroupDuplication(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
+    registerGroupDirectoryViews(routes, dependencies, department);
 
     routes.post<{ Body: { name: string; description?: string; groupType?: string; status?: GroupLifecycleStatus; startsOn?: string | null; endsOn?: string | null } }>("/api/groups", { schema: {
       body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, groupType: { type: "string", maxLength: 80 }, status: { type: "string", enum: ["active", "draft", "ended", "archived"] }, startsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] }, endsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } },

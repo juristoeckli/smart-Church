@@ -12,6 +12,12 @@ Draft and archived groups are hidden from Check-in choices and are rejected by C
 
 Groups also have an optional location-scoped type label (up to 80 characters). Managers can set it on local groups; it appears on directory cards and details, participates in text search, and can be used as a directory filter. Saved per-user views now include this optional type filter alongside name and lifecycle status. Existing saved views migrate with an empty type filter, preserving their previous behavior. Existing and imported groups default to an empty type. Provider group types are not imported or synchronized.
 
-ChurchTools and Elvanto imported groups stay source-managed and read-only in the Groups UI. Existing imports receive the database default `active`; source sync does not currently map lifecycle status or dates from either provider, so those values are not authoritative external data. The application does not currently synchronize lifecycle edits back to those providers.
+The Groups UI treats source-managed fields on ChurchTools and Elvanto groups as read-only. Existing imports receive the database default `active`; source sync does not currently map lifecycle status or dates from either provider, so those values are not authoritative external data. The application does not currently synchronize lifecycle edits back to those providers.
 
 Core standby snapshots include `church_groups` through the core snapshot's `SELECT *`. Snapshot schema version 8 carries lifecycle columns. Restore accepts earlier core snapshots (versions 1–7) and supplies `active`/null date defaults for older group rows. Per-user directory views are local preference records and are not replicated.
+
+## Group tags
+
+Groups managers can create, rename, recolor, describe, and delete tags for the selected location. They can assign existing tags to a group or create a tag and assign it in one save. Assignments on imported groups are managed locally. A tag keeps its ID when it is renamed, and deletion removes its group assignments and saved-view filters.
+
+Signed-in location members see assigned tags in the Groups directory. They can filter the list to groups matching any selected tag and save that selection with other view preferences. The Community standby snapshot carries tag definitions and assignments with their stable IDs.

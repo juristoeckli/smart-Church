@@ -1,0 +1,72 @@
+.group-tag-chips,
+.group-tag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  min-width: 0;
+}
+
+.group-tag-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .4em;
+  padding: .15em .55em;
+  border: 1px solid var(--line, var(--border, currentColor));
+  border-radius: .7rem;
+  font-size: .82rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.group-tag-dot {
+  width: .6em;
+  height: .6em;
+  flex: 0 0 .6em;
+  border-radius: 50%;
+}
+
+.group-tag-description {
+  color: var(--muted, var(--text-secondary));
+}
+
+.group-tag-controls,
+.group-tag-overview,
+.group-tag-form {
+  margin: .65rem 0;
+}
+
+.group-tag-controls summary {
+  cursor: pointer;
+  margin-bottom: .45rem;
+}
+
+.group-tag-overview h3 {
+  margin: 0 0 .45rem;
+}
+
+.group-tag-choices,
+.group-tag-form {
+  display: grid;
+  gap: .5rem;
+}
+
+.group-tag-choices label {
+  display: flex;
+  align-items: center;
+  gap: .4em;
+}
+
+.group-tag-catalog {
+  display: grid;
+  gap: .5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.group-tag-catalog li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem;
+}

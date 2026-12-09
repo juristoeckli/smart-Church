@@ -5,7 +5,10 @@ import type { ModuleServerContext } from "../module-sdk.js";
 
 type GroupJoinRequest = Record<string, unknown>;
 type FormRow = { department_id: string; group_id: string; revision: string; questions: unknown[]; opens_at?: string | Date | null; closes_at?: string | Date | null; default_role?: string; heading?: string; active_seat_limit?: number | null; waitlist_limit?: number | null; counted_roles?: string[]; connected_admission?: boolean };
-type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>> };
+type GroupTagDefinition = { id: string; name: string; color: string; description: string };
+type GroupTagAssignment = { group_id: string; tag_id: string };
+type GroupTags = { tagDefinitions: GroupTagDefinition[]; tagAssignments: GroupTagAssignment[] };
+type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>> } & Partial<GroupTags>;
 const requestColumns = "id,department_id,group_id,first_name,last_name,email,status,contact_id,created_at,reviewed_at,reviewed_by,answer_snapshot,withdrawal_hash,withdrawn_at";
 async function loadForms(client: PoolClient, departmentId: string) {
   return (await client.query<FormRow>(
@@ -28,10 +31,87 @@ function remapReviewer(row: GroupJoinRequest, userIdMap: Map<string, string>, de
   return copy;
 }
 
+async function loadGroupTags(client: Pick<PoolClient, "query">, departmentId: string): Promise<GroupTags> {
+  const { rows: tagDefinitions } = await client.query<GroupTagDefinition>(
+    "SELECT id,name,color,description FROM group_tag_definitions WHERE department_id=$1 ORDER BY id", [departmentId],
+  );
+  const { rows: tagAssignments } = await client.query<GroupTagAssignment>(
+    "SELECT group_id,tag_id FROM group_tag_assignments WHERE department_id=$1 ORDER BY group_id,tag_id", [departmentId],
+  );
+  return { tagDefinitions, tagAssignments };
+}
+
+function groupTagsFromSnapshot(snapshot: Snapshot): GroupTags {
+  const { tagDefinitions, tagAssignments } = snapshot;
+  if (snapshot.version < 12) {
+    if ((tagDefinitions !== undefined && (!Array.isArray(tagDefinitions) || tagDefinitions.length))
+      || (tagAssignments !== undefined && (!Array.isArray(tagAssignments) || tagAssignments.length))) {
+      throw new Error("The older Community snapshot contains unsupported group tags.");
+    }
+    return { tagDefinitions: [], tagAssignments: [] };
+  }
+  const tagIds = new Set<string>();
+  const links = new Set<string>();
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  if (!Array.isArray(tagDefinitions) || tagDefinitions.length > 100_000
+    || !Array.isArray(tagAssignments) || tagAssignments.length > 500_000) {
+    throw new Error("The Community group-tag snapshot is invalid or exceeds the supported limits.");
+  }
+  for (const tag of tagDefinitions) {
+    if (!tag || typeof tag !== "object" || Array.isArray(tag) || Object.keys(tag).length !== 4
+      || typeof tag.id !== "string" || !uuid.test(tag.id) || tagIds.has(tag.id)
+      || typeof tag.name !== "string" || tag.name.trim() !== tag.name || !tag.name || Array.from(tag.name).length > 80
+      || typeof tag.color !== "string" || !/^#[0-9a-f]{6}$/.test(tag.color)
+      || typeof tag.description !== "string" || Array.from(tag.description).length > 500) {
+      throw new Error("The Community group-tag snapshot contains an invalid or duplicate definition.");
+    }
+    tagIds.add(tag.id);
+  }
+  for (const link of tagAssignments) {
+    if (!link || typeof link !== "object" || Array.isArray(link) || Object.keys(link).length !== 2
+      || typeof link.group_id !== "string" || !uuid.test(link.group_id)
+      || typeof link.tag_id !== "string" || !tagIds.has(link.tag_id)) {
+      throw new Error("The Community snapshot contains an invalid group-tag assignment.");
+    }
+    const key = link.group_id + ":" + link.tag_id;
+    if (links.has(key)) throw new Error("The Community snapshot contains a duplicate group-tag assignment.");
+    links.add(key);
+  }
+  return { tagDefinitions, tagAssignments };
+}
+
+async function protectExistingGroupTags(client: Pick<PoolClient, "query">, departmentId: string) {
+  const local = await client.query("SELECT 1 FROM group_tag_definitions WHERE department_id=$1 LIMIT 1", [departmentId]);
+  if (local.rowCount) throw new Error("The older or missing Community snapshot omits group tags already present at the standby location.");
+}
+
+async function restoreGroupTags(client: PoolClient, departmentId: string, tags: GroupTags) {
+  await client.query("DELETE FROM group_tag_definitions WHERE department_id=$1", [departmentId]);
+  if (tags.tagDefinitions.length) {
+    await client.query(
+      "INSERT INTO group_tag_definitions(id,department_id,name,color,description) SELECT id,$1,name,color,description "
+      + "FROM jsonb_to_recordset($2::jsonb) AS tag(id uuid,name text,color text,description text)",
+      [departmentId, JSON.stringify(tags.tagDefinitions)],
+    );
+  }
+  if (tags.tagAssignments.length) {
+    const inserted = await client.query(
+      "INSERT INTO group_tag_assignments(department_id,group_id,tag_id) "
+      + "SELECT $1,group_row.id,tag.id FROM jsonb_to_recordset($2::jsonb) AS link(group_id uuid,tag_id uuid) "
+      + "JOIN church_groups group_row ON group_row.department_id=$1 AND group_row.id=link.group_id "
+      + "JOIN group_tag_definitions tag ON tag.department_id=$1 AND tag.id=link.tag_id",
+      [departmentId, JSON.stringify(tags.tagAssignments)],
+    );
+    if (inserted.rowCount !== tags.tagAssignments.length) {
+      throw new Error("A group-tag assignment references a group or tag outside the restored location.");
+    }
+  }
+}
+
 export function registerCommunityReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: "11",
+    schemaVersion: "12",
     inspect: async (departmentId) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Community database is unavailable."], recordCount: 0 };
       try {
@@ -42,23 +122,29 @@ export function registerCommunityReplication(context: ModuleServerContext) {
             UNION ALL SELECT to_jsonb(form) FROM group_signup_forms form WHERE form.department_id=$1
             UNION ALL SELECT to_jsonb(pin) FROM group_meeting_pins pin WHERE pin.department_id=$1
             UNION ALL SELECT to_jsonb(place) FROM group_meeting_places place WHERE place.department_id=$1
+            UNION ALL SELECT to_jsonb(tag) FROM group_tag_definitions tag WHERE tag.department_id=$1
+            UNION ALL SELECT to_jsonb(link) FROM group_tag_assignments link WHERE link.department_id=$1
           ) data`, [departmentId]);
         const row = result.rows[0];
-        const blockers = Number(row.bytes) > maxSnapshotBytes ? ["Community group-join requests exceed the 50 MiB snapshot limit."] : [];
+        const blockers = Number(row.bytes) > maxSnapshotBytes ? ["Community data exceeds the 50 MiB snapshot limit."] : [];
         return { ready: !blockers.length, blockers, recordCount: Number(row.count) };
       } catch {
-        return { ready: false, blockers: ["Community group-join request storage is not initialized on this server."], recordCount: 0 };
+        return { ready: false, blockers: ["Community replication storage is not initialized on this server."], recordCount: 0 };
       }
     },
     exportSnapshot: async (client: PoolClient, departmentId) => {
       const result = await client.query(`SELECT ${requestColumns}
         FROM group_join_requests WHERE department_id=$1 ORDER BY created_at,id`, [departmentId]);
-      return { version: 11, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
-        meetingPins: await loadGroupMeetingPins(client, departmentId), meetingPlaces: await loadGroupMeetingPlaces(client, departmentId) };
+      return { version: 12, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
+        meetingPins: await loadGroupMeetingPins(client, departmentId), meetingPlaces: await loadGroupMeetingPlaces(client, departmentId),
+        ...await loadGroupTags(client, departmentId) };
+    },
+    validateRestoreTarget: async (client, departmentId, input) => {
+      if ((input as Snapshot | undefined)?.version !== 12) await protectExistingGroupTags(client, departmentId);
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as Snapshot;
-      if (!snapshot || (snapshot.version !== 2 && snapshot.version !== 3 && snapshot.version !== 4 && snapshot.version !== 5 && snapshot.version !== 6 && snapshot.version !== 7 && snapshot.version !== 8 && snapshot.version !== 9 && snapshot.version !== 10 && snapshot.version !== 11) || !Array.isArray(snapshot.groupJoinRequests) || snapshot.groupJoinRequests.length > 100_000 || Buffer.byteLength(JSON.stringify(snapshot)) > maxSnapshotBytes) throw new Error("The Community group-join request snapshot is invalid or exceeds the supported limits.");
+      if (!snapshot || (snapshot.version !== 2 && snapshot.version !== 3 && snapshot.version !== 4 && snapshot.version !== 5 && snapshot.version !== 6 && snapshot.version !== 7 && snapshot.version !== 8 && snapshot.version !== 9 && snapshot.version !== 10 && snapshot.version !== 11 && snapshot.version !== 12) || !Array.isArray(snapshot.groupJoinRequests) || snapshot.groupJoinRequests.length > 100_000 || Buffer.byteLength(JSON.stringify(snapshot)) > maxSnapshotBytes) throw new Error("The Community group-join request snapshot is invalid or exceeds the supported limits.");
       if (snapshot.version >= 4 && (!Array.isArray(snapshot.signupForms) || snapshot.signupForms.length > 100_000)) throw new Error("The Community signup-form snapshot is invalid.");
       if (snapshot.version >= 9 && (!Array.isArray(snapshot.meetingPins) || snapshot.meetingPins.length > 100_000)) {
         throw new Error("The Community meeting-pin snapshot is invalid.");
@@ -66,6 +152,9 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       if (snapshot.version >= 10 && (!Array.isArray(snapshot.meetingPlaces) || snapshot.meetingPlaces.length > 100_000)) {
         throw new Error("The Community meeting-place snapshot is invalid.");
       }
+      const tags = groupTagsFromSnapshot(snapshot);
+      if (snapshot.version >= 12) await restoreGroupTags(client, departmentId, tags);
+      else await protectExistingGroupTags(client, departmentId);
       await restoreGroupMeetingPins(client, departmentId, snapshot.version >= 9 ? snapshot.meetingPins ?? [] : []);
       await restoreGroupMeetingPlaces(client, departmentId, snapshot.version >= 10 ? snapshot.meetingPlaces ?? [] : [], snapshot.version >= 11);
       await client.query("DELETE FROM group_signup_forms WHERE department_id=$1", [departmentId]);
@@ -86,11 +175,11 @@ export function registerCommunityReplication(context: ModuleServerContext) {
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14)`, [row.id, departmentId, row.group_id, row.first_name, row.last_name, row.email, row.status, row.contact_id, row.created_at, row.reviewed_at, row.reviewed_by, JSON.stringify(row.answer_snapshot), row.withdrawal_hash, row.withdrawn_at]);
       }
       return { recordCount: snapshot.groupJoinRequests.length + (snapshot.signupForms?.length ?? 0) + (snapshot.version >= 9 ? snapshot.meetingPins?.length ?? 0 : 0)
-        + (snapshot.version >= 10 ? snapshot.meetingPlaces?.length ?? 0 : 0) };
+        + (snapshot.version >= 10 ? snapshot.meetingPlaces?.length ?? 0 : 0) + tags.tagDefinitions.length + tags.tagAssignments.length };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as Snapshot;
-      if (!snapshot || (snapshot.version !== 2 && snapshot.version !== 3 && snapshot.version !== 4 && snapshot.version !== 5 && snapshot.version !== 6 && snapshot.version !== 7 && snapshot.version !== 8 && snapshot.version !== 9 && snapshot.version !== 10 && snapshot.version !== 11) || !Array.isArray(snapshot.groupJoinRequests)) return { ready: false, blockers: ["No supported Community group-join request snapshot is available."] };
+      if (!snapshot || (snapshot.version !== 2 && snapshot.version !== 3 && snapshot.version !== 4 && snapshot.version !== 5 && snapshot.version !== 6 && snapshot.version !== 7 && snapshot.version !== 8 && snapshot.version !== 9 && snapshot.version !== 10 && snapshot.version !== 11 && snapshot.version !== 12) || !Array.isArray(snapshot.groupJoinRequests)) return { ready: false, blockers: ["No supported Community group-join request snapshot is available."] };
       const actual = (await client.query(`SELECT ${requestColumns}
         FROM group_join_requests WHERE department_id=$1 ORDER BY created_at,id`, [departmentId])).rows as GroupJoinRequest[];
       const expectedRows = snapshot.groupJoinRequests.map((row) => canonical(remapReviewer(row, restoreContext?.userIdMap ?? new Map(), departmentId))).sort();
@@ -109,6 +198,17 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       const actualPlaces = (await loadGroupMeetingPlaces(client, departmentId)).map(canonical).sort();
       if ((snapshot.version >= 10 && !Array.isArray(snapshot.meetingPlaces)) || canonical(expectedPlaces) !== canonical(actualPlaces)) {
         return { ready: false, blockers: ["Community meeting places differ from the source snapshot after restore."] };
+      }
+      let expectedTags: GroupTags;
+      try {
+        expectedTags = groupTagsFromSnapshot(snapshot);
+      } catch {
+        return { ready: false, blockers: ["The Community group-tag snapshot is invalid."] };
+      }
+      const actualTags = await loadGroupTags(client, departmentId);
+      if (canonical(expectedTags.tagDefinitions.map(canonical).sort()) !== canonical(actualTags.tagDefinitions.map(canonical).sort())
+        || canonical(expectedTags.tagAssignments.map(canonical).sort()) !== canonical(actualTags.tagAssignments.map(canonical).sort())) {
+        return { ready: false, blockers: ["Community group tags or assignments differ from the source snapshot after restore."] };
       }
       const matches = expectedRows.length === actualRows.length && expectedRows.every((row, index) => row === actualRows[index]);
       return matches ? { ready: true, blockers: [] } : { ready: false, blockers: ["Community group-join requests differ from the source snapshot after restore."] };

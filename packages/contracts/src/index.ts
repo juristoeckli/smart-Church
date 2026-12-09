@@ -470,6 +470,7 @@ export interface ChurchGroup {
   name: string;
   description: string;
   groupType?: string;
+  tagIds?: string[];
   status: GroupLifecycleStatus;
   startsOn: string | null;
   endsOn: string | null;
