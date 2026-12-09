@@ -61,7 +61,7 @@ export async function addResourcesToNewCalendarAppointment(client: PoolClient, o
     return { status: 400, error: "The full booking series must fit within the next twelve months." } as const;
   }
   const duration = wallDate(options.endsAt).getTime() - wallDate(options.startsAt).getTime();
-  const occurrences: Array<{ original: string; startsAt: Date; endsAt: Date; localDate: string; allDayDate?: string }> = [];
+  const occurrences: Array<{ original: string; authoredEnd: string; startsAt: Date; endsAt: Date; localDate: string; allDayDate?: string }> = [];
   for (const original of bookingStarts) {
     const extraEnd = extraEnds.get(original);
     const end = extraEnd ?? localDateTime(new Date(wallDate(original).getTime() + duration));
@@ -76,7 +76,7 @@ export async function addResourcesToNewCalendarAppointment(client: PoolClient, o
     const localDate = appointmentWallTime(startsAt.getTime(), timeZone).slice(0, 10);
     const siteDay = options.allDay ? calendarBookingWindow(localDate + "T00:00:00", localDate + "T00:00:00", true, timeZone) : null;
     const allDayDate = siteDay?.startsAtUtc === window.startsAtUtc && siteDay.endsAtUtc === window.endsAtUtc ? localDate : undefined;
-    occurrences.push({ original, startsAt, endsAt, localDate, allDayDate });
+    occurrences.push({ original, authoredEnd: end, startsAt, endsAt, localDate, allDayDate });
   }
   const selections = options.selections.map((selection) => ({ ...selection, resourceId: selection.resourceId.toLowerCase() }))
     .sort((left, right) => left.resourceId.localeCompare(right.resourceId));
@@ -85,37 +85,43 @@ export async function addResourcesToNewCalendarAppointment(client: PoolClient, o
   }
 
   const bookings: CalendarCreatedBooking[] = [];
-  let currentResource = "";
-  let currentDate = "";
-  try {
-    for (const selection of selections) {
-      const policy = await lockResourceBookingPolicy(client, departmentId, selection.resourceId);
-      if (!policy?.active || !await canViewResource(client, departmentId, policy.visibility_group_id, userId, canManageResources)) {
-        return { status: 404, error: "A selected resource is no longer available at this location." } as const;
-      }
-      if (policy.intake_only) return { status: 400, error: "Request intake resources from Resource Scheduler." } as const;
-      if (policy.manager_booking_only && !canManageResources) return { status: 403, error: resourceManagerRequired } as const;
-      currentResource = policy.name;
-      const status = policy.requires_approval && !canManageResources ? "requested" : "approved";
-      for (const occurrence of occurrences) {
-        const { original, startsAt, endsAt, localDate, allDayDate } = occurrence;
-        currentDate = original.slice(0, 10);
+  const conflicts: Array<{ resourceId: string; resourceName: string; startsAt: string; endsAt: string }> = [];
+  for (const selection of selections) {
+    const policy = await lockResourceBookingPolicy(client, departmentId, selection.resourceId);
+    if (!policy?.active || !await canViewResource(client, departmentId, policy.visibility_group_id, userId, canManageResources)) {
+      return { status: 404, error: "A selected resource is no longer available at this location." } as const;
+    }
+    if (policy.intake_only) return { status: 400, error: "Request intake resources from Resource Scheduler." } as const;
+    if (policy.manager_booking_only && !canManageResources) return { status: 403, error: resourceManagerRequired } as const;
+    const status = policy.requires_approval && !canManageResources ? "requested" : "approved";
+    for (const { original, authoredEnd, startsAt, endsAt, localDate, allDayDate } of occurrences) {
+      // Keep earlier successful attempts visible to the scheduler so overlapping draft
+      // occurrences also count against capacity. The caller rolls back the whole save on conflict.
+      await client.query("SAVEPOINT calendar_resource_attempt");
+      try {
         const booking = await insertBookingSeries(client, {
           ...selection, departmentId, userId, purpose: options.privateTitle ? "Calendar booking" : options.title,
           startsAt, endsAt, timeZone, repeat: { frequency: "once" }, extraDates: [], excludedDates: [],
           instances: [{ startsAt, endsAt, localDate }], status, appointmentId, occurrenceStart: original, allDayDate,
         });
-        bookings.push({ resourceId: selection.resourceId, status, bookingId: booking.bookingIds[0], occurrenceStart: original });
+        bookings.push({ resourceId: selection.resourceId, bookingId: booking.bookingIds[0], occurrenceStart: original, status });
+      } catch (error) {
+        const code = error && typeof error === "object" && "code" in error ? error.code : null;
+        if (code !== "23P01" && code !== "23505") throw error;
+        await client.query("ROLLBACK TO SAVEPOINT calendar_resource_attempt");
+        conflicts.push({ resourceId: selection.resourceId, resourceName: policy.name, startsAt: original, endsAt: authoredEnd });
       }
+      await client.query("RELEASE SAVEPOINT calendar_resource_attempt");
     }
-    await recordPendingResourceBookingRequest(client, departmentId, userId,
-      bookings.filter(({ status }) => status === "requested").map(({ bookingId }) => bookingId));
-    return { bookings };
-  } catch (error) {
-    const code = error && typeof error === "object" && "code" in error ? error.code : null;
-    if (code === "23P01" || code === "23505") {
-      return { status: 409, error: currentResource + " on " + currentDate + " conflicts with another reservation or exceeds available units. The appointment was not saved." } as const;
-    }
-    throw error;
   }
+  if (conflicts.length) {
+    const first = conflicts[0];
+    const error = conflicts.length === 1
+      ? first.resourceName + " on " + first.startsAt.slice(0, 10) + " conflicts with another reservation or exceeds available units. The appointment was not saved."
+      : "Resources are unavailable for some of the selected occurrences. The appointment was not saved.";
+    return { status: 409, error, conflicts } as const;
+  }
+  await recordPendingResourceBookingRequest(client, departmentId, userId,
+    bookings.filter(({ status }) => status === "requested").map(({ bookingId }) => bookingId));
+  return { bookings };
 }

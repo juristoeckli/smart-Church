@@ -94,6 +94,12 @@
 .church-calendar-initial-series-dates p { margin: 0; font-size: .8rem; }
 .church-calendar-series-date-inputs { display: flex; align-items: flex-end; flex-wrap: wrap; gap: .5rem; }
 .church-calendar-series-date-inputs label { flex: 1 1 10rem; min-width: 0; }
+.church-calendar-resource-conflicts { display: grid; gap: .45rem; overflow-wrap: anywhere; }
+.church-calendar-resource-conflicts h3,
+.church-calendar-resource-conflicts h4,
+.church-calendar-resource-conflicts p { margin: 0; }
+.church-calendar-resource-conflicts ul { margin: .25rem 0 0; padding-inline-start: 1.25rem; }
+.church-calendar-resource-conflicts h3:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .calendar-image-crop-previews { max-width: 32rem; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .calendar-image-crop-previews img { display: block; width: 100%; aspect-ratio: 2; object-fit: cover; border-radius: 6px; }
 .calendar-image-crop-previews div:last-child img { aspect-ratio: 1; }

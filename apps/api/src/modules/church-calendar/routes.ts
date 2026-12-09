@@ -1959,6 +1959,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         });
         if (result.error !== undefined) {
           await client.query("ROLLBACK");
+          if ("conflicts" in result && result.conflicts) {
+            return reply.code(result.status).send({ error: result.error, conflicts: result.conflicts });
+          }
           return responseError(reply, result.status, result.error);
         }
         bookings = result.bookings;

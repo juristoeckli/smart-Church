@@ -3,6 +3,7 @@ import { CalendarSignupSchedule } from "./CalendarSignupSchedule";
 import { CalendarRemoval } from "./CalendarRemoval";
 import { CalendarBookingDecision } from "./CalendarBookingDecision";
 import { CalendarDraftResources, type CalendarDraftResource } from "./CalendarDraftResources";
+import { CalendarResourceConflicts, calendarResourceConflicts, type CalendarResourceConflict } from "./CalendarResourceConflicts";
 import { NewAppointmentImage, SavedAppointmentImage, emptyAppointmentImageMetadata } from "./AppointmentImage";
 import { CalendarEmailUpdates } from "./CalendarEmailUpdates";
 import { CalendarTimeGrid } from "./CalendarTimeGrid";
@@ -127,11 +128,17 @@ function getRange(date: Date, view: View) {
   return { from: `${dateInput(start)}T00:00:00`, to: `${dateInput(end)}T23:59:59` };
 }
 
+class CalendarRequestError extends Error {
+  constructor(message: string, readonly status: number, readonly conflicts: unknown) {
+    super(message);
+  }
+}
+
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
-  const body = await response.json().catch(() => ({})) as { error?: string } & T;
-  if (!response.ok) throw new Error(body.error ?? "The calendar request failed.");
-  return body;
+  const body = await response.json().catch(() => ({})) as ({ error?: string; conflicts?: unknown } & T) | null;
+  if (!response.ok) throw new CalendarRequestError(body?.error ?? "The calendar request failed.", response.status, body?.conflicts);
+  return body as T;
 }
 
 const calendarVisibilityText = {
@@ -244,6 +251,20 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [appointmentSaveIssue, setAppointmentSaveIssue] = useState<
+    { form: { scope: string }; message: string } | { form: { scope: string }; conflicts: CalendarResourceConflict[]; timeZone: string; allDay: boolean }
+  >();
+  const appointmentForm = useRef({ scope: visibilityScope });
+  if (appointmentForm.current.scope !== visibilityScope) appointmentForm.current = { scope: visibilityScope };
+  const saveIssue = appointmentSaveIssue?.form === appointmentForm.current ? appointmentSaveIssue : undefined;
+  function resetAppointmentSaveIssue() {
+    appointmentForm.current = { scope: visibilityScope };
+    setAppointmentSaveIssue(undefined);
+  }
+  function closeAppointmentForm() {
+    resetAppointmentSaveIssue();
+    setShowForm(false);
+  }
   const [showCalendarForm, setShowCalendarForm] = useState(false);
   const [calendarEdit, setCalendarEdit] = useState<{ departmentId: string; id: string; name: string; color: string; sortOrder: string; allowMemberAppointments?: boolean; defaultServicePlanTemplateId?: string | null; initialDefaultServicePlanTemplateId?: string | null } | null>(null);
   const [showArchive, setShowArchive] = useState(false);
@@ -257,7 +278,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const [initialSeriesAdjustments, setInitialSeriesAdjustments] = useState(emptyInitialSeriesAdjustments);
   const descriptionLabels = useEventDescriptionReferences(departmentId, showForm ? draft.descriptionMarkdown : undefined);
   const openDescriptionReference = onNavigateEntity && ((reference: EventDescriptionReference) => {
-    setShowForm(false);
+    closeAppointmentForm();
     onNavigateEntity(reference.kind, reference.id);
   });
   const [calendarName, setCalendarName] = useState("");
@@ -523,6 +544,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const start = date ? new Date(date) : new Date(anchor);
     if (view === "month" || view === "year" || view === "list") start.setHours(18,0,0,0);
     const end = new Date(start); end.setMinutes(end.getMinutes()+60);
+    resetAppointmentSaveIssue();
     setEditing(null); setConfirmRemoval(false); selectAppointmentEventTemplate(); setNewSignupGroup(undefined); setNewResourceBookings([]); setNotifyCreator(false); setExtraDates([]); setImageFile(null); setScope("series");
     setPersonSearch(""); setPersonChoices([]);
     setInitialSeriesAdjustments(emptyInitialSeriesAdjustments());
@@ -530,6 +552,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setShowForm(true);
   }
   async function openEdit(item: Appointment) {
+    resetAppointmentSaveIssue();
     setConfirmRemoval(false);
     const defaultTemplateId = calendars.find((calendar) => calendar.id === item.calendarId)?.defaultServicePlanTemplateId;
     selectEventTemplate(defaultTemplateId && item.canManage && item.recurrence && serviceTemplatesForCalendar(choices.servicePlanTemplates, item.calendarId).some(template => template.id === defaultTemplateId) ? defaultTemplateId : "");
@@ -604,10 +627,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   async function saveAppointment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (busy) return;
     if (createEventTemplateId && !appointmentPositions) {
-      setError("The staffing roles changed. Select the service-plan template again and review the staffing counts.");
+      setAppointmentSaveIssue({ form: appointmentForm.current, message: "The staffing roles changed. Select the service-plan template again and review the staffing counts." });
       return;
     }
     if (!editing && draft.repeat && duplicateInitialSeriesAdjustments(initialSeriesAdjustments, draft.allDay, language)) return;
+    const form = appointmentForm.current;
+    setAppointmentSaveIssue(undefined);
     setBusy(true); setError(""); setNotice("");
     const manualDates = draft.manualDates.split(",").map((date) => date.trim()).filter(Boolean);
     const recurrence: Recurrence | null = draft.repeat ? { frequency: draft.frequency, interval: draft.interval, weekdays: draft.frequency === "weekly" ? draft.weekdays : [], ...(draft.frequency === "monthly_weekday" ? { weekday: draft.weekday, weekOfMonth: draft.weekOfMonth } : {}), ...(draft.endsOn ? { endsOn: draft.endsOn } : {}), ...(draft.count ? { count: Number(draft.count) } : {}), ...(draft.frequency === "manual" ? { dates: manualDates } : {}) } : null;
@@ -657,8 +682,18 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       const bookedDates = new Set(bookings?.map(({ occurrenceStart }) => occurrenceStart)).size;
       const bookingNotice = bookings?.length ? " Resources: " + approved + " confirmed, " + pending + " pending"
         + (bookedDates > 1 ? " across " + bookedDates + " occurrences." : ".") : "";
-      setNotice(editing ? (notifyCreator ? (creatorNotificationQueued ? "Appointment updated. Creator notification queued." : "Appointment updated. No creator notification was queued.") : "Appointment updated.") : (createdEventId ? "Appointment and linked service event created." : "Appointment created.") + (createdSignupGroupCount ? (createdSignupGroupCount === 1 ? " Draft registration group created." : ` ${createdSignupGroupCount} draft registration groups created.`) : "") + (signupScheduled ? " Registration group creation scheduled." : "") + bookingNotice); setShowForm(false); await load();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save this appointment."); }
+      if (appointmentForm.current !== form) {
+        if (appointmentForm.current.scope === form.scope) await load();
+        return;
+      }
+      setNotice(editing ? (notifyCreator ? (creatorNotificationQueued ? "Appointment updated. Creator notification queued." : "Appointment updated. No creator notification was queued.") : "Appointment updated.") : (createdEventId ? "Appointment and linked service event created." : "Appointment created.") + (createdSignupGroupCount ? (createdSignupGroupCount === 1 ? " Draft registration group created." : ` ${createdSignupGroupCount} draft registration groups created.`) : "") + (signupScheduled ? " Registration group creation scheduled." : "") + bookingNotice); closeAppointmentForm(); await load();
+    } catch (reason) {
+      if (appointmentForm.current !== form) return;
+      const conflicts = !editing && canBookWithDraft && reason instanceof CalendarRequestError && reason.status === 409
+        ? calendarResourceConflicts(reason.conflicts) : [];
+      setAppointmentSaveIssue(conflicts.length ? { form, conflicts, timeZone: draft.timeZone || locationTimeZone, allDay: draft.allDay }
+        : { form, message: reason instanceof Error ? reason.message : "Could not save this appointment." });
+    }
     finally { setBusy(false); }
   }
 
@@ -1150,7 +1185,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       <label>Sort order<input type="number" required min={0} max={2_147_483_647} value={calendarSortOrder} onChange={(event) => setCalendarSortOrder(event.target.value)} /><small>Lower numbers appear first within the calendar type.</small></label>
       {calendarScope === "group" && <label className="church-calendar-check"><input type="checkbox" checked={allowMemberAppointments}
         onChange={(event) => setAllowMemberAppointments(event.target.checked)} /> Allow active group members to add appointments</label>}<footer><button type="button" className="button button-secondary" onClick={() => setShowCalendarForm(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || !calendarName.trim()}><Plus size={15} /> Create calendar</button></footer></form></section></div>}
-    {showForm && <div className="church-calendar-modal-backdrop" role="presentation"><section className="church-calendar-modal church-calendar-appointment-modal" role="dialog" aria-modal="true" aria-labelledby="appointment-heading"><header><div><span className="eyebrow">{editing ? "APPOINTMENT DETAILS" : "NEW APPOINTMENT"}</span><h2 id="appointment-heading">{editing ? "Edit appointment" : "Create appointment"}</h2></div><button className="icon-button" type="button" aria-label="Close" disabled={busy && confirmRemoval} onClick={() => setShowForm(false)}><X size={18} /></button></header><form onSubmit={(event) => void saveAppointment(event)}><div className="church-calendar-form-grid">
+    {showForm && <div className="church-calendar-modal-backdrop" role="presentation"><section className="church-calendar-modal church-calendar-appointment-modal" role="dialog" aria-modal="true" aria-labelledby="appointment-heading"><header><div><span className="eyebrow">{editing ? "APPOINTMENT DETAILS" : "NEW APPOINTMENT"}</span><h2 id="appointment-heading">{editing ? "Edit appointment" : "Create appointment"}</h2></div><button className="icon-button" type="button" aria-label="Close" disabled={busy && confirmRemoval} onClick={closeAppointmentForm}><X size={18} /></button></header><form onSubmit={(event) => void saveAppointment(event)}><div className="church-calendar-form-grid">
       {editing?.calendarScope === "group" && <CalendarMeetingRequests
         key={`${departmentId}:${editing.appointmentId}:${editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt}`}
         departmentId={departmentId} csrfToken={csrfToken} appointmentId={editing.appointmentId}
@@ -1339,11 +1374,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       appointmentId={editing.appointmentId} scope={scope} original={editing.originalOccurrenceStartAt ?? editing.occurrenceStartAt}
       departmentId={departmentId} csrfToken={csrfToken} busy={busy} onBusy={setBusy} onBack={() => setConfirmRemoval(false)}
       onRemoved={(released) => {
-        setShowForm(false); setConfirmRemoval(false);
+        closeAppointmentForm(); setConfirmRemoval(false);
         setNotice(released ? "Appointment removed. " + released + " resource reservations released." : "Appointment removed.");
         void load();
       }}
-    />}<footer>{editing?.canManage && !confirmRemoval && <button type="button" className="button button-danger" onClick={() => setConfirmRemoval(true)} disabled={busy}><Trash2 size={15} /> Remove</button>}<span /><button type="button" className="button button-secondary" disabled={busy && confirmRemoval} onClick={() => setShowForm(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || !draft.title.trim() || !draft.calendarId}><Plus size={15} /> {busy ? "Saving…" : editing ? "Save changes" : "Create appointment"}</button></footer></form></section></div>}
+    />}
+    {saveIssue && ("conflicts" in saveIssue
+      ? <CalendarResourceConflicts conflicts={saveIssue.conflicts} language={language} timeZone={saveIssue.timeZone} allDay={saveIssue.allDay} />
+      : <p className="church-calendar-message church-calendar-error" role="alert">{saveIssue.message}</p>)}
+    <footer>{editing?.canManage && !confirmRemoval && <button type="button" className="button button-danger" onClick={() => setConfirmRemoval(true)} disabled={busy}><Trash2 size={15} /> Remove</button>}<span /><button type="button" className="button button-secondary" disabled={busy && confirmRemoval} onClick={closeAppointmentForm}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || !draft.title.trim() || !draft.calendarId}><Plus size={15} /> {busy ? "Saving…" : editing ? "Save changes" : "Create appointment"}</button></footer></form></section></div>}
     {describedTag && hasCalendarTagDescription(describedTag) && <CalendarTagDescriptionDialog key={`${departmentId}:${describedTag.key}`}
       departmentId={departmentId} tag={describedTag} language={language} onClose={() => setOpenTagDescription(undefined)}
       onOpenReference={onNavigateEntity ? (reference) => {
