@@ -64,4 +64,48 @@ assert.ok(appointment.text.includes("Open Calendar appointment: " + appointmentU
 assert.ok(appointment.html.includes('href="' + appointmentUrl + '"'));
 assert.doesNotMatch(appointment.text + appointment.html, /Wrong location|Wrong time|Wrong suffix|Unexpected query/);
 
-console.log("Notification email template tests passed: escaped content and safe optional application link.");
+const referenceId = "ABCDEF12-0000-4000-8000-000000000099";
+const calendarDetails = {
+  appointmentTitle: "Arrangements <December> " + "[[person:" + referenceId + "]]",
+  description: "Ignored fallback",
+  descriptionMarkdown: [
+    "**Final** *prayer* ~~previous~~ <script>never</script>",
+    "Ahead [[person:" + referenceId + "]] tonight",
+    "",
+    "- First **item**",
+    "- [[group:" + referenceId + "]]",
+    "",
+    "3. Music [[song:" + referenceId + "]]",
+    "4. [Schedule](https://example.org/?view=1&day=2)",
+    "",
+    "[Unsafe](javascript:alert) [Credentials](https://someuser:secret@example.org/) https://example.org",
+  ].join("\n"),
+  tags: [
+    { name: "<Welcome> & team", descriptionMarkdown: "*Before* check-in [[wiki:" + referenceId + "]]" },
+    { name: "Legacy", description: "**Literal** <img>\n[[WIKI:" + referenceId + "]]" },
+    { name: "[[song:" + referenceId + "]]", description: "Ignore a tag with no visible name" },
+  ],
+};
+const calendarChange = renderNotificationEmail("Calendar appointment updated", "The organizer changed this appointment.", "https://church.example", "fr", {
+  subjectTemplate: null, bodyTemplate: "Voici le changement",
+}, [{ label: "Ouvrir le rendez-vous", url: appointmentUrl }], "Information supplémentaire", undefined, calendarDetails);
+assert.equal(calendarChange.subject, "Calendar appointment updated");
+assert.ok(calendarChange.text.startsWith("Voici le changement\n\nInformation supplémentaire\n\nArrangements <December>"));
+assert.match(calendarChange.text, /Description du rendez-vous\nFinal prayer previous <script>never<\/script>/);
+assert.match(calendarChange.text, /- First item\n\n3\. Music\n4\. Schedule \(https:\/\/example\.org\/\?view=1&day=2\)/);
+assert.match(calendarChange.text, /Étiquettes du rendez-vous\n<Welcome> & team\nBefore check-in\n\nLegacy\n\*\*Literal\*\* <img>/);
+assert.match(calendarChange.html, /<h2>Arrangements &lt;December&gt;<\/h2><h3>Description du rendez-vous<\/h3>/);
+assert.match(calendarChange.html, /<strong>Final<\/strong> <em>prayer<\/em> <del>previous<\/del> &lt;script&gt;never&lt;\/script&gt;/);
+assert.match(calendarChange.html, /<ul><li>First <strong>item<\/strong><\/li><\/ul><ol start="3">/);
+assert.match(calendarChange.html, /<a href="https:\/\/example\.org\/\?view=1&amp;day=2"[^>]+>Schedule<\/a>/);
+assert.match(calendarChange.html, /<strong>&lt;Welcome&gt; &amp; team<\/strong><p><em>Before<\/em> check-in/);
+assert.match(calendarChange.html, /<strong>Legacy<\/strong><p>\*\*Literal\*\* &lt;img&gt;<\/p>/);
+assert.ok(calendarChange.html.indexOf("Étiquettes du rendez-vous") < calendarChange.html.indexOf(appointmentUrl));
+assert.doesNotMatch(calendarChange.html, /<script|<img|javascript:|someuser:secret/);
+assert.doesNotMatch(calendarChange.text + calendarChange.html, new RegExp(referenceId + "|\\[\\[|Ignore a tag|Ignored fallback", "i"));
+assert.deepEqual(renderNotificationEmail("Reminder", "Existing body", undefined, "en", undefined, [], "", undefined, {
+  description: "[[person:" + referenceId + "]]",
+  tags: [],
+}), renderNotificationEmail("Reminder", "Existing body"));
+
+console.log("Notification email template tests passed for plain notifications, safe action links, and rich Calendar details.");

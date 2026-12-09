@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { calendarAppointmentLinkPath, safeEventDescriptionLink } from "@smart-church/contracts";
+import { safeEventDescriptionLink } from "@smart-church/contracts";
 import { foldIcsLine, icsEscape } from "../../calendar-feed-format.js";
 import { appointmentWallTime } from "../../calendar-time.js";
+import { calendarAppointmentEmailUrl } from "./appointment-email-url.js";
 
 type MeetingCalendarInput = {
   departmentId: string;
@@ -24,23 +25,11 @@ function calendarText(value: string, maximum: number) {
   return Array.from(value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").trim()).slice(0, maximum).join("");
 }
 
-function meetingAppointmentUrl(input: MeetingCalendarInput) {
-  const configured = input.webOrigin?.trim() ?? "";
-  if (configured.length > 2_048) return null;
-  const safe = safeEventDescriptionLink(configured);
-  if (!safe) return null;
-  const origin = new URL(safe);
-  if (origin.pathname !== "/" || origin.search || origin.hash) return null;
-  const path = calendarAppointmentLinkPath({
-    departmentId: input.departmentId, appointmentId: input.appointmentId, originalStartAt: input.originalStartAt, date: input.localDate,
-  });
-  return path ? origin.origin + path : null;
-}
-
 export function meetingRequestCalendar(input: MeetingCalendarInput) {
   const instant = (time: Date | string) => new Date(time).toISOString().replace(/[-:]|\.\d{3}/g, "");
   const date = (time: string) => appointmentWallTime(Date.parse(time), input.timeZone).slice(0, 10).replaceAll("-", "");
-  const appointmentUrl = meetingAppointmentUrl(input);
+  const appointmentUrl = calendarAppointmentEmailUrl({ departmentId: input.departmentId, appointmentId: input.appointmentId,
+    originalStartAt: input.originalStartAt, date: input.localDate }, input.webOrigin);
   const website = input.website.length <= 1_000 ? safeEventDescriptionLink(input.website.trim()) : null;
   const title = calendarText(input.title, 160) || "Calendar meeting";
   const description = [calendarText(input.description, 8_000), website].filter(Boolean).join("\n\n");

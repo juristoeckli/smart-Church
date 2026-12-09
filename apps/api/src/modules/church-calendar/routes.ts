@@ -261,14 +261,22 @@ const calendarSubscriptionAudience = `(
   ))
 )`;
 
-async function notifyAppointmentCreator(client: PoolClient, departmentId: string, appointmentId: string, actorId: string) {
+async function notifyAppointmentCreator(client: PoolClient, departmentId: string, appointmentId: string, actorId: string,
+  target: { appointmentId: string; originalStartAt: string } | null,
+) {
   if (!isServerModuleEnabled("notifications")) return false;
-  const storage = await client.query<{ installed: boolean }>("SELECT to_regclass('public.module_notifications') IS NOT NULL AS installed");
-  if (!storage.rows[0]?.installed) return false;
+  const { rows: [storage] } = await client.query<{ installed: boolean; storesContext: boolean }>(
+    `SELECT to_regclass('public.module_notifications') IS NOT NULL AS installed,
+       EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.module_notifications')
+         AND attname='calendar_change_context' AND NOT attisdropped) AS "storesContext"`,
+  );
+  if (!storage?.installed) return false;
+  const bindings = [appointmentId, departmentId, actorId, randomUUID(), ...(storage.storesContext ? [target && JSON.stringify(target)] : [])];
   const result = await client.query(
-    `INSERT INTO module_notifications (id,department_id,recipient_user_id,sender_user_id,kind,title,body,in_app_enabled,email_enabled)
+    `INSERT INTO module_notifications (id,department_id,recipient_user_id,sender_user_id,kind,title,body,in_app_enabled,email_enabled
+       ${storage.storesContext ? ",calendar_change_context" : ""})
      SELECT $4,calendar.department_id,account.id,$3,'calendar_appointment_updated','Calendar appointment updated',
-            'An appointment you created changed. Open Calendar to see current appointments.',true,true
+            'An appointment you created changed. Open Calendar to see current appointments.',true,true${storage.storesContext ? ",$5::jsonb" : ""}
        FROM church_calendar_appointments appointment
        JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
        JOIN department_memberships membership ON membership.department_id=calendar.department_id AND membership.user_id=appointment.created_by
@@ -276,7 +284,7 @@ async function notifyAppointmentCreator(client: PoolClient, departmentId: string
       WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL
         AND calendar.archived_at IS NULL AND account.id<>$3
         AND (calendar.scope='community' OR ${calendarSubscriptionAudience})`,
-    [appointmentId, departmentId, actorId, randomUUID()],
+    bindings,
   );
   return Boolean(result.rowCount);
 }
@@ -2112,6 +2120,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
     const client = await context.pool.connect();
     let futureAppointmentId: string | undefined;
+    let noticeOriginalStart: string | null = normalized.startsAt;
     let creatorNotificationQueued = false;
     try {
       await client.query("BEGIN");
@@ -2136,6 +2145,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       )).rows[0] : undefined;
       const selectedDescription = effectiveCalendarDescription(current, selected?.overrides);
       if (scope === "occurrence" && row.recurrence) {
+        noticeOriginalStart = occurrenceStart;
         const overrides = Object.fromEntries(calendarFields.filter(field => field !== "description" && field !== "descriptionMarkdown" && field in values)
           .map(field => [field, values[field]]));
         Object.assign(overrides, calendarDescriptionOverride(values, current, selected?.overrides));
@@ -2211,6 +2221,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           [newId, userId(request), JSON.stringify(plan.addedExtras)],
         );
         await moveCalendarOccurrenceLinks(client, row.id, newId, occurrenceStart!, selectedOverrides, plan.targetOccurrence);
+        noticeOriginalStart = plan.targetOccurrence(occurrenceStart!) ?? next.startsAt;
         await client.query(
           `INSERT INTO church_calendar_resource_links(appointment_id,resource_booking_id,created_by,historical_actor_id,historical_actor_name)
            SELECT $2,resource_booking_id,created_by,historical_actor_id,historical_actor_name FROM church_calendar_resource_links WHERE appointment_id=$1 AND occurrence_start IS NULL`, [row.id, newId],
@@ -2225,6 +2236,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const seriesStartAt = localDateTime(seriesStart);
         const seriesDuration = Math.max(0, wallDate(normalized.endsAt).getTime() - wallDate(normalized.startsAt).getTime());
         const seriesEndAt = localDateTime(new Date(seriesStart.getTime() + seriesDuration));
+        if (request.body.notifyCreator && (row.recurrence || normalized.recurrence)) {
+          // A series rule can start later than its authored anchor or replace the previously selected date.
+          const updatedRule = normalized.recurrence ?? null;
+          const updatedStart = row.recurrence ? seriesStartAt : normalized.startsAt;
+          const updatedSeries = { starts_at: updatedStart, recurrence: updatedRule };
+          const preferred = currentOccurrenceStart ? normalized.startsAt : updatedStart;
+          const through = updatedRule?.frequency === "manual" ? updatedRule.dates?.slice().sort().at(-1)
+            : localDateTime(addDays(startOfDay(updatedStart), 366)).slice(0, 10);
+          const first = through ? occurrenceStarts(updatedSeries, updatedStart, through + "T23:59:59", 1)[0] : undefined;
+          noticeOriginalStart = calendarOccurrenceExists(updatedSeries, preferred) ? preferred : first ? localDateTime(first) : null;
+        }
         await client.query(
           "DELETE FROM church_calendar_meeting_requests WHERE appointment_id=$1 AND EXISTS (SELECT 1 FROM church_calendar_appointments WHERE id=$1 AND recurrence IS DISTINCT FROM $2::jsonb)",
           [row.id, normalized.recurrence ? JSON.stringify(normalized.recurrence) : null],
@@ -2239,7 +2261,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         );
       }
       if (updateSeriesLinks) await updateCalendarSeriesResources(client, futureAppointmentId ?? row.id, resourceIds, userId(request), isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")));
-      if (request.body.notifyCreator) creatorNotificationQueued = await notifyAppointmentCreator(client, departmentId, row.id, userId(request));
+      if (request.body.notifyCreator) creatorNotificationQueued = await notifyAppointmentCreator(client, departmentId, row.id, userId(request),
+        noticeOriginalStart ? { appointmentId: futureAppointmentId ?? row.id, originalStartAt: noticeOriginalStart } : null);
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
