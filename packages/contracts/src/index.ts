@@ -471,6 +471,7 @@ export interface ChurchGroup {
   description: string;
   groupType?: string;
   tagIds?: string[];
+  categoryId?: string | null;
   status: GroupLifecycleStatus;
   startsOn: string | null;
   endsOn: string | null;

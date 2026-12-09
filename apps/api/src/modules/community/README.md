@@ -21,3 +21,9 @@ Core standby snapshots include `church_groups` through the core snapshot's `SELE
 Groups managers can create, rename, recolor, describe, and delete tags for the selected location. They can assign existing tags to a group or create a tag and assign it in one save. Assignments on imported groups are managed locally. A tag keeps its ID when it is renamed, and deletion removes its group assignments and saved-view filters.
 
 Signed-in location members see assigned tags in the Groups directory. They can filter the list to groups matching any selected tag and save that selection with other view preferences. The Community standby snapshot carries tag definitions and assignments with their stable IDs.
+
+## Group categories
+
+Groups managers can maintain a category catalog for each location and assign a category to one or several groups. They can select a category when creating a group or classify an imported group locally. Duplicate drafts carry the source group's category and tags. A bulk change checks every selected group's current category before applying any updates. Deleting a category clears its assignments and saved-view filters.
+
+Readers can search by category name, sort by category, and filter to a category or to uncategorized groups. A saved view can combine a category filter with tags and other directory filters. Category definitions and assignments are included in the Community standby snapshot.

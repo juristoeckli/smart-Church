@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { lockGroupDirectoryCatalog } from "./group-directory-catalog.js";
 
 type Location = (request: FastifyRequest, reply: FastifyReply) => Promise<string | null>;
 
@@ -28,6 +29,7 @@ export function registerGroupDuplication(routes: FastifyInstance, context: Modul
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
       }
+      await lockGroupDirectoryCatalog(client, departmentId);
       const source = await client.query<{ description: string; group_type: string | null; source_system: string | null }>(
         "SELECT description,group_type,source_system FROM church_groups WHERE department_id=$1 AND id=$2 FOR SHARE",
         [departmentId, request.params.id],
@@ -58,6 +60,16 @@ export function registerGroupDuplication(routes: FastifyInstance, context: Modul
         `INSERT INTO church_groups(id,department_id,name,description,group_type,status,public_signup_enabled,public_signup_token)
          VALUES($1,$2,$3,$4,$5,'draft',false,NULL)`,
         [id, departmentId, name, description, groupType ?? ""],
+      );
+      await client.query(
+        `INSERT INTO group_category_assignments (department_id,group_id,category_id)
+         SELECT department_id,$3,category_id FROM group_category_assignments WHERE department_id=$1 AND group_id=$2`,
+        [departmentId, request.params.id, id],
+      );
+      await client.query(
+        `INSERT INTO group_tag_assignments (department_id,group_id,tag_id)
+         SELECT department_id,$3,tag_id FROM group_tag_assignments WHERE department_id=$1 AND group_id=$2`,
+        [departmentId, request.params.id, id],
       );
       if (request.body.copyFields) {
         const fields = await client.query(

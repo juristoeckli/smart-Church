@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
-import type { LocationPermission } from "@smart-church/contracts";
 import type { ModuleServerContext } from "../module-sdk.js";
 
-type Department = (request: FastifyRequest, reply: FastifyReply, permission?: LocationPermission) => Promise<string | null>;
+import { groupCatalogWriter, type GroupCatalogDepartment } from "./group-directory-catalog.js";
 type TagInput = { name: string; color: string; description?: string };
 type Tag = Required<TagInput> & { id: string };
 type GroupTagAssignment = { tagIds: string[]; expectedTagIds: string[] };
@@ -20,10 +19,6 @@ export const groupTagIdsSchema = { type: "array", maxItems: 50, uniqueItems: tru
 export function normalizeGroupTagIds(input: string[]) {
   const ids = input.map(id => id.toLowerCase()).sort();
   return new Set(ids).size === ids.length ? ids : null;
-}
-
-export async function lockGroupTagCatalog(client: Pick<PoolClient, "query">, departmentId: string) {
-  await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`group-tags:${departmentId}`]);
 }
 
 export async function groupTagIdsExist(client: Pick<PoolClient, "query">, departmentId: string, ids: string[]) {
@@ -55,8 +50,9 @@ function validDefinition(input: TagInput) {
   return { name, description, color: input.color.toLowerCase() };
 }
 
-export function registerGroupTags(routes: FastifyInstance, context: ModuleServerContext, department: Department) {
+export function registerGroupTags(routes: FastifyInstance, context: ModuleServerContext, department: GroupCatalogDepartment) {
   const path = "/api/groups/tags";
+  const write = groupCatalogWriter(context, department, "A group tag already uses this name.");
   routes.get(path, async (request, reply) => {
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;
@@ -65,28 +61,6 @@ export function registerGroupTags(routes: FastifyInstance, context: ModuleServer
     );
     return reply.header("Cache-Control", "private, no-store").send(rows);
   });
-
-  async function write(request: FastifyRequest, reply: FastifyReply, apply: (client: PoolClient, departmentId: string) => Promise<unknown>) {
-    if (!context.validateMutation(request, reply)) return reply;
-    const departmentId = await department(request, reply, "groups_manage");
-    if (!departmentId) return reply;
-    const client = await context.pool!.connect();
-    try {
-      await client.query("BEGIN");
-      if (!await context.lockDepartmentForWrite(client, departmentId)) {
-        await client.query("ROLLBACK");
-        return reply.code(423).send({ error: "This location is read-only." });
-      }
-      await lockGroupTagCatalog(client, departmentId);
-      const result = await apply(client, departmentId);
-      await client.query(reply.statusCode >= 400 ? "ROLLBACK" : "COMMIT");
-      return reply.header("Cache-Control", "private, no-store").send(result);
-    } catch (error) {
-      await client.query("ROLLBACK");
-      if ((error as { code?: string } | null)?.code === "23505") return reply.code(409).send({ error: "A group tag already uses this name." });
-      throw error;
-    } finally { client.release(); }
-  }
 
   routes.post<{ Body: TagInput & { groupId?: string } }>(path, {
     schema: { body: { type: "object", additionalProperties: false, required: ["name", "color"], properties: { ...definition, groupId: uuid } } },
