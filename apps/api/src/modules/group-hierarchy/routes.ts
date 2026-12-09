@@ -7,6 +7,8 @@ import { isSafeGroupParent, lockGroupHierarchy } from "../../group-hierarchy-par
 import { registerTypedMembershipFields } from "./typed-membership-fields.js";
 import { registerGroupNotesReplication } from "./note-replication.js";
 
+const groupLeaderRoleSql = "regexp_replace(lower(member.role),'[^a-z]','','g') IN ('leader','coleader','groupowner','groupmanager')";
+
 type TreeRow = { id: string; name: string; description: string; parentId: string | null; memberCount: number; activeCount: number; subgroupCount: number; imported: boolean; status: string };
 
 function cleanObject(value: unknown): Record<string, string | number | boolean | null> | null {
@@ -38,7 +40,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       `SELECT 1 FROM department_memberships account
        JOIN group_members member ON member.contact_id=account.contact_id AND member.group_id=$1
        WHERE account.user_id=$2 AND account.department_id=$3 AND member.status='active'
-         AND regexp_replace(lower(member.role),'[^a-z]','','g') IN ('leader','coleader','groupowner','groupmanager') LIMIT 1`,
+         AND ${groupLeaderRoleSql} LIMIT 1`,
       [groupId, request.authenticatedUser!.id, departmentId],
     );
     return Boolean(result.rowCount);
@@ -170,37 +172,77 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return result.rows;
   });
 
-  const noteAudiences = ["group_leaders", "group_managers"] as const;
+  const noteAudiences = ["group_members", "group_leaders", "group_managers"] as const;
   const noteAudienceSchema = { type: "string", enum: noteAudiences } as const;
   type NoteAudience = typeof noteAudiences[number];
   const noteRevision = `to_char(note.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-  app.get<{ Params: { id: string } }>("/api/modules/group-hierarchy/groups/:id/notes", {
-    schema: { params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
-  }, async (request, reply) => {
+  const notePath = "/api/modules/group-hierarchy/groups/:id/notes";
+  const noteWriteConfig = { realtimeBroadcast: false } as const;
+  const noteEditParams = { type: "object", additionalProperties: false, required: ["id", "noteId"],
+    properties: { id: { type: "string", format: "uuid" }, noteId: { type: "string", format: "uuid" } },
+  } as const;
+  type NoteParams = { id: string; noteId: string };
+  type NoteReadRow = {
+    id: string; title: string; body: string; audience: NoteAudience; createdAt: string;
+    updatedAt: string; revision: string; authorName: string; createdBy: string | null;
+  };
+
+  async function readGroupNotes(request: FastifyRequest<{ Params: { id: string; noteId?: string } }>, reply: FastifyReply) {
     if (!pool || !isDatabaseReady()) return unavailable(reply);
+    reply.header("Cache-Control", "private, no-store");
+    if (!request.authenticatedUser) return reply.code(401).send({ error: "Sign in to view group notes." });
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const group = await pool.query("SELECT id FROM church_groups WHERE id=$1 AND department_id=$2", [request.params.id, departmentId]);
-    if (!group.rowCount) return reply.code(404).send({ error: "Group not found." });
-    const canManageAudience = managerGrant(request);
-    const canManageNotes = canManageAudience || await canManageGroup(request, request.params.id, departmentId);
-    reply.header("Cache-Control", "private, no-store");
-    if (!canManageNotes) return { notes: [], canManage: false, canManageAudience: false };
-    const result = await pool.query(
-      `SELECT note.id,note.title,note.body,note.audience,note.created_at AS "createdAt",note.updated_at AS "updatedAt",${noteRevision} AS revision,
-              COALESCE(actor.display_name,'Former user') AS "authorName",note.created_by AS "createdBy"
-         FROM group_notes note LEFT JOIN app_users actor ON actor.id=note.created_by
-        WHERE note.department_id=$1 AND note.group_id=$2 AND note.archived_at IS NULL AND (note.audience='group_leaders' OR $3::boolean)
-        ORDER BY note.created_at DESC,note.id DESC LIMIT 200`,
-      [departmentId, request.params.id, canManageAudience],
+    const { id, noteId } = request.params;
+    const actorId = request.authenticatedUser.id;
+    const manager = managerGrant(request);
+    const result = await pool.query<{ canManage: boolean; canViewMembers: boolean; note: NoteReadRow | null }>(
+      `WITH viewer AS (
+          SELECT group_row.id,($4::boolean OR COALESCE(membership.leader,false)) AS can_manage,
+                 (group_row.status='active' AND COALESCE(membership.active_profile,false)) AS can_view_members
+            FROM church_groups group_row
+            LEFT JOIN LATERAL (
+              SELECT ${groupLeaderRoleSql} AS leader, person.archived_at IS NULL AS active_profile
+                FROM department_memberships account
+                JOIN group_members member ON member.contact_id=account.contact_id AND member.group_id=group_row.id
+                JOIN contacts person ON person.id=account.contact_id AND person.department_id=group_row.department_id
+               WHERE account.user_id=$3 AND account.department_id=group_row.department_id AND member.status='active'
+            ) membership ON true
+           WHERE group_row.department_id=$1 AND group_row.id=$2
+         )
+         SELECT viewer.can_manage AS "canManage",viewer.can_view_members AS "canViewMembers",to_jsonb(detail) AS note
+           FROM viewer LEFT JOIN LATERAL (
+             SELECT note.id,note.title,note.body,note.audience,note.created_at AS "createdAt",note.updated_at AS "updatedAt",
+                    ${noteRevision} AS revision,COALESCE(actor.display_name,'Former user') AS "authorName",note.created_by AS "createdBy"
+               FROM group_notes note LEFT JOIN app_users actor ON actor.id=note.created_by
+              WHERE note.department_id=$1 AND note.group_id=viewer.id AND note.archived_at IS NULL
+                AND ($5::uuid IS NULL OR note.id=$5)
+                AND ($4::boolean OR (viewer.can_manage AND note.audience<>'group_managers')
+                  OR (viewer.can_view_members AND note.audience='group_members'))
+              ORDER BY note.created_at DESC,note.id DESC LIMIT 200
+           ) detail ON true
+           ORDER BY detail."createdAt" DESC,detail.id DESC`,
+      [departmentId, id, actorId, manager, noteId ?? null],
     );
-    return { notes: result.rows.map(row => {
-      const canChange = canManageAudience || row.createdBy === request.authenticatedUser?.id;
-      return { ...row, canEdit: canChange, canArchive: canChange };
-    }), canManage: true, canManageAudience };
-  });
+    const viewer = result.rows[0];
+    if (!viewer) return reply.code(404).send({ error: noteId ? "Group note not found." : "Group not found." });
+    const notes = result.rows.flatMap(({ note }) => {
+      if (!note) return [];
+      const { createdBy, ...details } = note;
+      const canChange = manager || (viewer.canManage && createdBy === actorId);
+      return [{ ...details, ...(viewer.canManage ? { createdBy } : {}), canEdit: canChange, canArchive: canChange }];
+    });
+    if (noteId) return notes[0] ?? reply.code(404).send({ error: "Group note not found." });
+    return { notes, canView: viewer.canManage || viewer.canViewMembers, canManage: viewer.canManage, canManageAudience: manager };
+  }
 
-  app.post<{ Params: { id: string }; Body: { title: string; body: string; audience?: NoteAudience } }>("/api/modules/group-hierarchy/groups/:id/notes", {
+  app.get<{ Params: { id: string } }>(notePath, {
+    schema: { params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
+  }, readGroupNotes);
+  app.get<{ Params: NoteParams }>(notePath + "/:noteId", { schema: { params: noteEditParams } }, readGroupNotes);
+
+  app.post<{ Params: { id: string }; Body: { title: string; body: string; audience?: NoteAudience } }>(notePath, {
+    config: noteWriteConfig,
     schema: {
       params: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
       body: { type: "object", additionalProperties: false, required: ["title", "body"], properties: {
@@ -245,17 +287,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally { client.release(); }
-    if (audience === "group_leaders") {
-      realtime.publish("core:groups:changed", departmentId, { groupId, action: "note-created" });
-    }
+    if (audience !== "group_managers") realtime.publish("module:group-hierarchy:notes-changed", departmentId);
     return reply.header("Cache-Control", "private, no-store").code(201)
       .send({ ...note, authorName: request.authenticatedUser?.displayName ?? "You", canEdit: true, canArchive: true });
   });
 
-  const noteEditParams = { type: "object", additionalProperties: false, required: ["id", "noteId"],
-    properties: { id: { type: "string", format: "uuid" }, noteId: { type: "string", format: "uuid" } },
-  } as const;
-  type NoteParams = { id: string; noteId: string };
   type NoteEdit = { title: string; body: string; revision: string; audience?: NoteAudience };
 
   async function changeGroupNote(request: FastifyRequest<{ Params: NoteParams }>, reply: FastifyReply, edit?: NoteEdit) {
@@ -274,7 +310,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       return reply.code(403).send({ error: "Only group managers can set a manager-only audience." });
     }
     const client = await pool.connect();
-    let notifyLeaders = false;
+    let notifyViewers = false;
     try {
       await client.query("BEGIN");
       if (!await context.lockDepartmentForWrite(client, departmentId)) {
@@ -291,7 +327,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const note = await client.query<{ revision: string; audience: NoteAudience }>(
         `SELECT ${noteRevision} AS revision,note.audience FROM group_notes note
           WHERE note.id=$1 AND note.group_id=$2 AND note.department_id=$3 AND note.archived_at IS NULL
-            AND (note.audience='group_leaders' OR $5::boolean)
+            AND (note.audience<>'group_managers' OR $5::boolean)
             AND (note.created_by=$4 OR $5::boolean) FOR UPDATE`,
         values,
       );
@@ -305,7 +341,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       const previousAudience = note.rows[0].audience;
       const audience = edit?.audience ?? previousAudience;
-      notifyLeaders = previousAudience === "group_leaders" || audience === "group_leaders";
+      notifyViewers = previousAudience !== "group_managers" || audience !== "group_managers";
       if (edit) {
         await client.query(
           `UPDATE group_notes SET title=$4,body=$5,audience=$6,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond')
@@ -323,11 +359,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally { client.release(); }
-    if (notifyLeaders) realtime.publish("core:groups:changed", departmentId, { groupId, action: edit ? "note-edited" : "note-archived" });
+    if (notifyViewers) realtime.publish("module:group-hierarchy:notes-changed", departmentId);
     return edit ? { edited: true } : { archived: true };
   }
 
-  app.put<{ Params: NoteParams; Body: NoteEdit }>("/api/modules/group-hierarchy/groups/:id/notes/:noteId", {
+  app.put<{ Params: NoteParams; Body: NoteEdit }>(notePath + "/:noteId", {
+    config: noteWriteConfig,
     schema: { params: noteEditParams, body: {
       type: "object", additionalProperties: false, required: ["title", "body", "revision"],
       properties: {
@@ -338,7 +375,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } },
   }, (request, reply) => changeGroupNote(request, reply, request.body));
 
-  app.delete<{ Params: NoteParams }>("/api/modules/group-hierarchy/groups/:id/notes/:noteId", {
+  app.delete<{ Params: NoteParams }>(notePath + "/:noteId", {
+    config: noteWriteConfig,
     schema: { params: noteEditParams },
   }, (request, reply) => changeGroupNote(request, reply));
 

@@ -20,13 +20,6 @@
 .gh-invite { display: grid; grid-template-columns: minmax(180px, 1fr) auto; align-items: end; gap: .65rem; margin-top: 1rem; }
 .gh-history { padding: .65rem 0; border-bottom: 1px solid var(--border, #e5e7eb); }
 .gh-history pre { overflow: auto; max-height: 220px; padding: .7rem; background: var(--surface-hover, #f5f7f9); border-radius: 6px; }
-.gh-note-form { display: grid; gap: .75rem; margin: 1rem 0 1.25rem; }
-.gh-note-form label { display: grid; gap: .35rem; font-size: .875rem; font-weight: 600; }
-.gh-note-form input, .gh-note-form textarea { width: 100%; padding: .6rem .7rem; border: 1px solid var(--border, #d0d5dd); border-radius: 6px; background: var(--surface, #fff); color: inherit; font: inherit; }
-.gh-note-form textarea { resize: vertical; }
-.gh-note-form button, .gh-note-archive { justify-self: start; padding: .45rem .7rem; border: 1px solid var(--border, #d0d5dd); border-radius: 6px; background: var(--surface-hover, #f5f7f9); color: inherit; cursor: pointer; }
-.gh-note-body { margin: .5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
-.gh-note-archive { font-size: .8rem; }
 .gh-alert { padding: .7rem; border-radius: 7px; color: #8a1c1c; background: #fff0f0; }
 .gh-message { padding: .7rem; border-radius: 7px; color: #155b35; background: #e9f7ef; }
 .gh-modal-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 1rem; background: #0008; }

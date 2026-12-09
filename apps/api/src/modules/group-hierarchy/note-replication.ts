@@ -7,7 +7,7 @@ type Note = {
   group_id: string;
   title: string;
   body: string;
-  audience: "group_leaders" | "group_managers";
+  audience: "group_members" | "group_leaders" | "group_managers";
   created_by: string | null;
   archived_by: string | null;
   created_at: string;
@@ -20,15 +20,18 @@ const fields = columns.split(",");
 const maxRows = 50_000;
 const maxBytes = 35 * 1024 * 1024;
 
-function checkedNotes(input: unknown): Note[] {
+function checkedSnapshot(input: unknown): { version: 1 | 2; notes: Note[] } {
   const snapshot = input as { version?: number; notes?: Note[] } | null;
-  if (snapshot?.version !== 1 || !Array.isArray(snapshot.notes) || snapshot.notes.length > maxRows
+  const version = snapshot?.version;
+  if ((version !== 1 && version !== 2) || !Array.isArray(snapshot?.notes) || snapshot.notes.length > maxRows
     || snapshot.notes.some((row) => !row || !fields.every((field) => Object.hasOwn(row, field))
-      || Object.keys(row).length !== fields.length || !["group_leaders", "group_managers"].includes(row.audience))
+      || Object.keys(row).length !== fields.length
+      || (row.audience !== "group_leaders" && row.audience !== "group_managers"
+        && (version !== 2 || row.audience !== "group_members")))
     || Buffer.byteLength(JSON.stringify(snapshot)) > maxBytes) {
     throw new Error("The group note snapshot is invalid or exceeds the supported size.");
   }
-  return snapshot.notes;
+  return { version, notes: snapshot.notes };
 }
 
 async function readNotes(client: Pick<PoolClient, "query">, departmentId: string) {
@@ -54,7 +57,7 @@ function remap(note: Note, departmentId: string, users: Map<string, string>): No
 
 export function registerGroupNotesReplication({ pool, isDatabaseReady, replication }: ModuleServerContext) {
   replication.register({
-    schemaVersion: "1",
+    schemaVersion: "2",
     async inspect(departmentId) {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Group note storage is unavailable."], recordCount: 0 };
       try {
@@ -69,13 +72,19 @@ export function registerGroupNotesReplication({ pool, isDatabaseReady, replicati
       }
     },
     async exportSnapshot(client, departmentId) {
-      const snapshot = { version: 1, notes: await readNotes(client, departmentId) };
-      checkedNotes(snapshot);
+      const snapshot = { version: 2, notes: await readNotes(client, departmentId) };
+      checkedSnapshot(snapshot);
       return snapshot;
     },
     async prepareRestore(client, departmentId, input) {
       if (input !== undefined) {
-        checkedNotes(input);
+        const { version } = checkedSnapshot(input);
+        if (version === 1) {
+          const memberNotes = await client.query(
+            "SELECT 1 FROM group_notes WHERE department_id=$1 AND audience='group_members' LIMIT 1", [departmentId],
+          );
+          if (memberNotes.rowCount) throw new Error("The older snapshot omits notes shared with group members at this location.");
+        }
         await client.query("DELETE FROM group_notes WHERE department_id=$1", [departmentId]);
         return;
       }
@@ -83,7 +92,7 @@ export function registerGroupNotesReplication({ pool, isDatabaseReady, replicati
       if (existing.rowCount) throw new Error("The source snapshot omits group notes already present at the standby location.");
     },
     async restoreSnapshot(client, departmentId, input, { userIdMap }) {
-      const notes = checkedNotes(input);
+      const { notes } = checkedSnapshot(input);
       for (let first = 0; first < notes.length; first += 250) {
         const batch = notes.slice(first, first + 250).map((note) => remap(note, departmentId, userIdMap));
         const inserted = await client.query(`
@@ -97,7 +106,7 @@ export function registerGroupNotesReplication({ pool, isDatabaseReady, replicati
       return { recordCount: notes.length };
     },
     async verifySnapshot(client, departmentId, input, context) {
-      const expected = checkedNotes(input)
+      const expected = checkedSnapshot(input).notes
         .map((note) => remap(note, departmentId, context?.userIdMap ?? new Map()))
         .sort((left, right) => left.id.localeCompare(right.id));
       const actual = await readNotes(client, departmentId);

@@ -14,4 +14,6 @@ Role matching normalizes punctuation and case, so common values such as `Co-Lead
 
 ## Group notes
 
-Active group leaders and location group managers can view and add private notes scoped to a local or imported group. Notes include a title, body, author, and timestamps; note bodies are limited to 10,000 characters and the list returns the latest 200 active notes. Authors can archive their own notes, and group managers can archive any note. Archiving retains the note row for audit retention, but archived notes are not displayed in the module. Other users receive an empty notes list and cannot read note content.
+Active group leaders and location group managers can write notes in the group overview or Group Administration. Notes default to leaders and managers. Leaders and managers can choose to share a note with active members of an active group, while managers can restrict a note to other managers. Leaders can edit or archive notes they authored. Managers can edit or archive any group note. Notes include a title, body, author, and timestamps. The body can contain up to 10,000 characters.
+
+The overview lists the latest 200 notes the signed-in viewer can read. A direct link can open an older note subject to the same group and location permissions. Archiving retains the note for audit and removes it from the list and direct link. Changes to group membership or note audience apply the next time a note is fetched.

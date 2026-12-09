@@ -1,0 +1,42 @@
+.group-notes-panel {
+  display: grid;
+  gap: .85rem;
+  margin: 1rem 0;
+  min-width: 0;
+}
+
+.group-notes-panel h3,
+.group-note h4,
+.group-notes-panel p {
+  margin: 0;
+}
+
+.group-notes-form,
+.group-note {
+  display: grid;
+  gap: .6rem;
+  padding: .85rem;
+  border: 1px solid var(--border, currentColor);
+  border-radius: 12px;
+  min-width: 0;
+}
+
+.group-notes-panel label {
+  display: grid;
+  gap: .3rem;
+}
+
+.group-notes-actions {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.group-note h4,
+.group-note-body {
+  overflow-wrap: anywhere;
+}
+
+.group-note-body {
+  white-space: pre-wrap;
+}

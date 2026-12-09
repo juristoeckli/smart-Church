@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ModuleContext } from "../../module-registry";
 import { GroupMembershipFields } from "./GroupMembershipFields";
+import { GroupNotesPanel } from "./GroupNotesPanel";
 import "./styles.css";
 
 type Group = { id: string; name: string; description: string; parentId: string | null; memberCount: number; activeCount: number; subgroupCount: number; imported: boolean; status: string };
 type Member = { contactId: string; firstName: string; lastName: string; email: string | null; role: string; status: "active" | "paused" | "waitlist"; joinedOn: string | null; customFields: Record<string, string | number | boolean | null> };
 type History = { id: string; entityKind: string; entityId: string; action: string; beforeData: unknown; afterData: unknown; createdAt: string; actorName: string };
 type Leader = { groupId: string; groupName: string; groupDescription: string; parentGroupName: string | null; contactId: string; firstName: string; lastName: string; email: string | null; role: string; joinedOn: string | null };
-type NoteAudience = "group_leaders" | "group_managers";
-type GroupNote = { audience: NoteAudience; id: string; title: string; body: string; createdAt: string; updatedAt: string; authorName: string; revision: string; canEdit: boolean; canArchive: boolean };
 type GroupInvitation = { id: string; contactId: string; firstName: string; lastName: string; createdAt: string; expiresAt: string; acceptedAt: string | null; revokedAt: string | null; status: "pending" | "accepted" | "revoked" | "expired" };
 
 function historyRecord(value: unknown): Record<string, unknown> {
@@ -48,13 +47,7 @@ export function GroupHierarchyModule({ departmentId, csrfToken, language, onOpen
   const refreshTypedRoster = () => setTypedRosterRevision(value => value + 1);
   const [history, setHistory] = useState<History[]>([]);
   const [membershipHistoryOnly, setMembershipHistoryOnly] = useState(false);
-  const [notes, setNotes] = useState<GroupNote[]>([]);
-  const [noteScope, setNoteScope] = useState("");
-  const [canManageNotes, setCanManageNotes] = useState(false);
-  const [canManageNoteAudience, setCanManageNoteAudience] = useState(false);
-  const [noteDraft, setNoteDraft] = useState<{ title: string; body: string; audience: NoteAudience }>({ title: "", body: "", audience: "group_leaders" });
-  const [editingNote, setEditingNote] = useState<GroupNote | null>(null);
-  const [noteSaving, setNoteSaving] = useState(false);
+  const [noteManagement, setNoteManagement] = useState<{ scope: string; allowed: boolean } | null>(null);
   const [rules, setRules] = useState<Array<{ contactStatus: "member" | "visitor"; enabled: boolean }>>([]);
   const [parentId, setParentId] = useState("");
   const [error, setError] = useState("");
@@ -69,9 +62,9 @@ export function GroupHierarchyModule({ departmentId, csrfToken, language, onOpen
   const [leaders, setLeaders] = useState<Leader[] | null>(null);
   const selected = groups.find((group) => group.id === selectedId) ?? null;
   const groupScope = `${departmentId}:${selectedId}`;
-  const currentNoteScope = useRef(groupScope);
-  currentNoteScope.current = groupScope;
-  const currentNotes = noteScope === groupScope ? notes : [];
+  const onNoteManagementChange = useCallback((allowed: boolean) => {
+    setNoteManagement({ scope: groupScope, allowed });
+  }, [groupScope]);
   const currentRoster = rosterScope === groupScope ? members : [];
   const memberRoles = [...new Set(currentRoster.map((member) => member.role))].filter(Boolean).sort((a, b) => a.localeCompare(b, language));
   const memberSearch = memberQuery.trim().toLocaleLowerCase(language);
@@ -86,12 +79,10 @@ export function GroupHierarchyModule({ departmentId, csrfToken, language, onOpen
     if (memberSort === "joined") return (b.joinedOn ?? "").localeCompare(a.joinedOn ?? "") || compareNames(a, b);
     return compareNames(a, b);
   });
-  const canBulkEdit = Boolean(selected && !selected.imported && rosterScope === groupScope && canManageNotes);
+  const canBulkEdit = Boolean(selected && !selected.imported && rosterScope === groupScope && noteManagement?.scope === groupScope && noteManagement.allowed);
   const bulkIds = bulkSelection.scope === groupScope ? bulkSelection.ids.filter((id) => visibleMembers.some((member) => member.contactId === id)) : [];
   useEffect(() => {
     setEdit(null);
-    setEditingNote(null);
-    setNoteDraft({ title: "", body: "", audience: "group_leaders" });
     setBulkSelection({ scope: "", ids: [] });
     setBulkRole("");
     setBulkStatus("");
@@ -109,25 +100,19 @@ export function GroupHierarchyModule({ departmentId, csrfToken, language, onOpen
     setSelectedId((current) => data.some((group) => group.id === current) ? current : data[0]?.id ?? "");
   }, [headers]);
   const loadDetails = useCallback(async (id: string) => {
-    if (!id) { setMembers([]); setHistory([]); setNotes([]); setNoteScope(""); setCanManageNotes(false); setCanManageNoteAudience(false); setInvitations([]); setCanManageInvitations(false); return; }
-    const [memberResponse, historyResponse, ruleResponse, noteResponse, invitationResponse] = await Promise.all([
+    if (!id) { setMembers([]); setHistory([]); setInvitations([]); setCanManageInvitations(false); return; }
+    const [memberResponse, historyResponse, ruleResponse, invitationResponse] = await Promise.all([
       fetch(`/api/modules/group-hierarchy/groups/${id}/members`, { headers }),
       fetch(`/api/modules/group-hierarchy/groups/${id}/history${membershipHistoryOnly ? "?entityKind=membership" : ""}`, { headers }),
       fetch(`/api/modules/group-hierarchy/groups/${id}/membership-rules`, { headers }),
-      fetch(`/api/modules/group-hierarchy/groups/${id}/notes`, { headers }),
       fetch(`/api/modules/group-hierarchy/groups/${id}/invitations`, { headers }),
     ]);
-    if (!memberResponse.ok || !historyResponse.ok || !ruleResponse.ok || !noteResponse.ok || !invitationResponse.ok) throw new Error("Could not load group details.");
+    if (!memberResponse.ok || !historyResponse.ok || !ruleResponse.ok || !invitationResponse.ok) throw new Error("Could not load group details.");
     const roster = await memberResponse.json() as Member[];
     setMembers(roster);
     setRosterScope(`${headers["x-department-id"]}:${id}`);
     setHistory(await historyResponse.json() as History[]);
     setRules(await ruleResponse.json() as Array<{ contactStatus: "member" | "visitor"; enabled: boolean }>);
-    const noteData = await noteResponse.json() as { notes: GroupNote[]; canManage: boolean; canManageAudience: boolean };
-    setNotes(noteData.notes);
-    setNoteScope(`${headers["x-department-id"]}:${id}`);
-    setCanManageNoteAudience(noteData.canManageAudience);
-    setCanManageNotes(noteData.canManage);
     const invitationData = await invitationResponse.json() as { invitations: GroupInvitation[]; canManage: boolean };
     setInvitations(invitationData.invitations);
     setCanManageInvitations(invitationData.canManage);
@@ -144,30 +129,8 @@ export function GroupHierarchyModule({ departmentId, csrfToken, language, onOpen
   };
   const saveParent = async () => { try { await mutate(`/api/modules/group-hierarchy/groups/${selectedId}/parent`, "PUT", { parentId: parentId || null }); await load(); setMessage("Group hierarchy saved."); } catch (reason) { setError((reason as Error).message); } };
   const saveRules = async () => { try { await mutate(`/api/modules/group-hierarchy/groups/${selectedId}/membership-rules`, "PUT", { rules }); await loadDetails(selectedId); setMessage("Automatic membership rules saved."); } catch (reason) { setError((reason as Error).message); } };
-  const saveNote = async () => {
-    if (noteSaving || !noteDraft.title.trim() || !noteDraft.body.trim()) return;
-    setNoteSaving(true);
-    try {
-      const endpoint = `/api/modules/group-hierarchy/groups/${selectedId}/notes`;
-      if (editingNote) {
-        await mutate(endpoint + "/" + editingNote.id, "PUT", { ...noteDraft, revision: editingNote.revision });
-      } else await mutate(endpoint, "POST", noteDraft);
-      if (currentNoteScope.current !== groupScope) return;
-      setNoteDraft({ title: "", body: "", audience: "group_leaders" });
-      setEditingNote(null);
-      await loadDetails(selectedId);
-      if (currentNoteScope.current === groupScope) setMessage(editingNote ? "Group note saved." : "Group note added.");
-    } catch (reason) { if (currentNoteScope.current === groupScope) setError((reason as Error).message); }
-    finally { setNoteSaving(false); }
-  };
-  const cancelNoteEdit = () => {
-    setEditingNote(null);
-    setNoteDraft({ title: "", body: "", audience: "group_leaders" });
-  };
-  const archiveNote = async (note: GroupNote) => {
-    if (!window.confirm(`Archive “${note.title}”?`)) return;
-    try { await mutate(`/api/modules/group-hierarchy/groups/${selectedId}/notes/${note.id}`, "DELETE", {}); await loadDetails(selectedId); setMessage("Group note archived."); }
-    catch (reason) { setError((reason as Error).message); }
+  const refreshAfterNoteChange = () => {
+    void loadDetails(selectedId).catch((reason: Error) => setError(reason.message));
   };
   const saveMember = async () => {
     if (!edit) return;
@@ -278,13 +241,8 @@ export function GroupHierarchyModule({ departmentId, csrfToken, language, onOpen
           {canManageInvitations && <section className="gh-invitations"><h3>Invitation history <small>({invitations.length})</small></h3>{invitations.length ? <div className="gh-member-list">{invitations.map((invitation) => <article className="gh-member" key={invitation.id}><div><strong>{invitation.firstName} {invitation.lastName}</strong><small>{invitation.status} · Created {new Date(invitation.createdAt).toLocaleString()} · Expires {new Date(invitation.expiresAt).toLocaleDateString()}</small></div>{invitation.status === "pending" && <button onClick={() => void revokeInvite(invitation)}>Revoke</button>}</article>)}</div> : <p>No invitations have been created for this group.</p>}</section>}
         </div>
         <div className="gh-panel"><h2>Automatic membership</h2><p>Rules affect future people and only remove memberships created by these rules.</p>{(["member", "visitor"] as const).map((status) => <label className="gh-check" key={status}><input type="checkbox" checked={rules.some((rule) => rule.contactStatus === status && rule.enabled)} onChange={(event) => setRules((current) => [...current.filter((rule) => rule.contactStatus !== status), ...(event.target.checked ? [{ contactStatus: status, enabled: true }] : [])])} /> Automatically add {status}s</label>)}<button disabled={selected.imported} onClick={() => void saveRules()}>Save rules</button></div>
-        <div className="gh-panel"><h2>Group notes <small>({currentNotes.length})</small></h2><p>Group managers can restrict notes to managers only.</p>
-          {noteScope === groupScope && canManageNotes && <form className="gh-note-form" onSubmit={(event) => { event.preventDefault(); void saveNote(); }}><label>Title<input required maxLength={160} value={noteDraft.title} onChange={(event) => setNoteDraft({ ...noteDraft, title: event.target.value })} /></label><label>Note<textarea required maxLength={10000} rows={4} value={noteDraft.body} onChange={(event) => setNoteDraft({ ...noteDraft, body: event.target.value })} /></label>{canManageNoteAudience && <label>Audience<select value={noteDraft.audience} disabled={noteSaving}
-            onChange={event => setNoteDraft({ ...noteDraft, audience: event.target.value as NoteAudience })}>
-            <option value="group_leaders">Group leaders and managers</option><option value="group_managers">Group managers only</option>
-          </select></label>}<button disabled={noteSaving || !noteDraft.title.trim() || !noteDraft.body.trim()}>{editingNote ? "Save note" : "Add note"}</button>{editingNote && <button type="button" disabled={noteSaving} onClick={cancelNoteEdit}>Cancel edit</button>}</form>}
-          {currentNotes.length ? currentNotes.map((note) => <article className="gh-history" key={note.id}><strong>{note.title}</strong><small>{note.authorName} · {new Date(note.createdAt).toLocaleString()}{note.audience === "group_managers" && " · Group managers only"}</small><p className="gh-note-body">{note.body}</p>{note.canEdit && <button type="button" disabled={noteSaving} onClick={() => { setEditingNote(note); setNoteDraft({ title: note.title, body: note.body, audience: note.audience }); }}>Edit note</button>}{note.canArchive && <button type="button" className="gh-note-archive" disabled={noteSaving || editingNote?.id === note.id} onClick={() => void archiveNote(note)}>Archive note</button>}</article>) : <p>No group notes yet.</p>}
-        </div>
+        <GroupNotesPanel departmentId={departmentId} groupId={selectedId} csrfToken={csrfToken} language={language}
+          onManageChange={onNoteManagementChange} onChanged={refreshAfterNoteChange} />
         <div className="gh-panel">
           <h2>{text.history}</h2>
           <label className="gh-check"><input type="checkbox" checked={membershipHistoryOnly} onChange={(event) => setMembershipHistoryOnly(event.target.checked)} /> Membership changes only</label>
