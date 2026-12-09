@@ -22,6 +22,7 @@ import { createGroupWithdrawalReceipt, registerPublicGroupWithdrawal } from "./g
 import { normalizeGroupTagIds, registerGroupTags } from "./group-tags.js";
 import { ageGroupIdsSchema, registerGroupAudiences, targetGroupIdSchema } from "./group-audiences.js";
 import { registerGroupCategories } from "./group-categories.js";
+import { registerGroupFavorites } from "./group-favorites.js";
 import { registerGroupDirectoryViews } from "./group-directory-views.js";
 import { registerCommunityReplication } from "./replication.js";
 
@@ -65,6 +66,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     registerGroupTags(routes, dependencies, department);
     registerGroupCategories(routes, dependencies, department);
     registerGroupAudiences(routes, dependencies, department);
+    registerGroupFavorites(routes, dependencies, department);
     routes.get("/api/groups", async (request, reply) => {
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;

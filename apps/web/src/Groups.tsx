@@ -1,4 +1,5 @@
 import { GroupSignupAppointments } from "./GroupSignupAppointments";
+import { GroupFavoriteButton, GroupFavoritesShelf, useGroupFavorites } from "./GroupFavorites";
 import { GroupDirectoryLinks } from "./GroupDirectoryLinks";
 import type { GroupDirectoryFacet } from "./group-directory-link";
 import { emptyAudienceValues, GroupAudienceCatalog, GroupAudienceFilters, GroupAudienceInputs, GroupAudienceLabels,
@@ -113,9 +114,10 @@ function GroupTypeHistory({ departmentId, groupId, groupType }: { departmentId: 
   </details>;
 }
 
-export function Groups({ departmentId, contacts, canManage, csrfToken, navigationTarget, directorySearch: directorySearchNavigation, createRequestId = 0, onNavigationHandled, onOpenGroupPeople, onOpenCalendarAppointment, canAssignCalendarSignup = false, groupNotesEnabled = false, onDismissGroupNoteLink, groupDirectoryNavigation, onDismissGroupDirectoryLink }: { departmentId: string; contacts: Contact[]; canManage: boolean; csrfToken: string; navigationTarget?: { id: string; requestId: number; noteId?: string } | null; directorySearch?: DirectorySearchNavigation; createRequestId?: number; onNavigationHandled?: (requestId: number) => void; onOpenGroupPeople?: (groupId: string) => void; onOpenCalendarAppointment?: (target: CalendarAppointmentTarget) => void; canAssignCalendarSignup?: boolean; groupNotesEnabled?: boolean; onDismissGroupNoteLink?: (target: { groupId: string; noteId: string }) => void; groupDirectoryNavigation?: DirectoryLinkNavigation; onDismissGroupDirectoryLink?: () => void }) {
+export function Groups({ departmentId, accountId, contacts, canManage, csrfToken, navigationTarget, directorySearch: directorySearchNavigation, createRequestId = 0, onNavigationHandled, onOpenGroupPeople, onOpenCalendarAppointment, canAssignCalendarSignup = false, groupNotesEnabled = false, onDismissGroupNoteLink, groupDirectoryNavigation, onDismissGroupDirectoryLink }: { departmentId: string; accountId?: string; contacts: Contact[]; canManage: boolean; csrfToken: string; navigationTarget?: { id: string; requestId: number; noteId?: string } | null; directorySearch?: DirectorySearchNavigation; createRequestId?: number; onNavigationHandled?: (requestId: number) => void; onOpenGroupPeople?: (groupId: string) => void; onOpenCalendarAppointment?: (target: CalendarAppointmentTarget) => void; canAssignCalendarSignup?: boolean; groupNotesEnabled?: boolean; onDismissGroupNoteLink?: (target: { groupId: string; noteId: string }) => void; groupDirectoryNavigation?: DirectoryLinkNavigation; onDismissGroupDirectoryLink?: () => void }) {
   const [groups, setGroups] = useState<(ChurchGroup & { isMyGroup?: boolean })[]>([]);
   const [loadedDepartmentId, setLoadedDepartmentId] = useState("");
+  const groupFavorites = useGroupFavorites(departmentId, accountId, csrfToken);
   const [directoryLinkResult, setDirectoryLinkResult] = useState<DirectoryLinkResult | null>(null);
   const resolvedDirectoryLink = directoryLinkResult?.departmentId === departmentId ? directoryLinkResult : null;
   const pendingDirectoryLink = Boolean(groupDirectoryNavigation && groupDirectoryNavigation.requestId !== resolvedDirectoryLink?.requestId);
@@ -371,6 +373,12 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
     } finally {
       setBulkSaving(false);
     }
+  }
+
+  function favoriteGroupControl(group: ChurchGroup) {
+    if (!groupFavorites.ready || loadedDepartmentId !== departmentId) return null;
+    return <GroupFavoriteButton groupName={group.name} favorite={groupFavorites.groupIds.includes(group.id)}
+      disabled={groupFavorites.busy} onChange={favorite => void groupFavorites.change(group.id, favorite)} />;
   }
 
   function closeGroupDetails(dismissNoteLink = true) {
@@ -858,6 +866,9 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
       <button type="button" className="button button-secondary" onClick={dismissDirectoryLink}>Show group directory</button>
     </section> : <section className="community-groups-layout">
       <section className="directory-card community-group-list"><div className="directory-heading"><div><h2>{translate("groups.listTitle")}</h2><p>{(visibleGroups.length === 1 ? translate("groups.countOne") : translate("groups.count")).replace("{count}", String(visibleGroups.length))}</p></div></div>
+        {groupFavorites.ready && loadedDepartmentId === departmentId && <GroupFavoritesShelf key={departmentId + ":" + accountId}
+          groups={groups} {...groupFavorites} onOpen={openGroupDetails} onChange={groupFavorites.change} />}
+        {!detailsGroup && groupFavorites.error && <p role="alert">{groupFavorites.error}</p>}
         <div className="community-group-directory-tools" onChange={dismissDirectoryLink}><label className="search-field"><Search size={15} /><input type="search" value={directorySearch} onChange={(event) => { setDirectorySearch(event.target.value); }} placeholder={groupAudiences.ready ? "Search groups by name or details" : groupCategories.ready ? "Search groups by name, type, category or description" : "Search groups by name, type or description"}
           aria-label={groupAudiences.ready ? "Search groups by name or details" : groupCategories.ready ? "Search groups by name, type, category or description" : "Search groups by name, type or description"} /></label><label><input type="checkbox" checked={myGroupsOnly} onChange={(event) => setMyGroupsOnly(event.target.checked)} /> My groups only</label><label className="community-group-status-filter">Group status<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as GroupStatusFilter); }}><option value="all">All statuses</option>{availableStatuses.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}</select></label><label className="community-group-status-filter">Group type<select value={groupTypeFilter} onChange={(event) => { setGroupTypeFilter(event.target.value); }}><option value="">All types</option>{availableGroupTypes.map((type) => <option key={type} value={type}>{type}</option>)}</select></label><label className="community-group-status-filter">Group source<select value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value as GroupSourceFilter)}><option value="all">All sources</option><option value="local">Local</option><option value="churchtools">ChurchTools</option><option value="elvanto">Elvanto</option></select></label><label className="community-group-status-filter">Sort groups<select value={sortOrder} onChange={(event) => { setSortOrder(event.target.value as GroupSortOrder); }}><option value="name_asc">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="members_desc">Most members</option><option value="start_desc">Newest start date</option>{groupCategories.ready && <option value="category_asc">Category A–Z</option>}</select></label>
           {groupCategories.ready && <label className="community-group-status-filter">Group category<select value={availableCategoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
@@ -950,7 +961,10 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
                 <td><input type="checkbox" aria-label={"Select " + group.name}
                   disabled={loading || loadedDepartmentId !== departmentId} checked={directorySelection.has(group.id)}
                   onChange={(event) => selectDirectoryRows([group], event.target.checked)} /></td>
-                <td><button type="button" className="button button-secondary" onClick={() => { openGroupDetails(group); }}>{group.name}</button>
+                <td><div className="group-favorite-card">
+                    <button type="button" className="button button-secondary" onClick={() => openGroupDetails(group)}>{group.name}</button>
+                    {favoriteGroupControl(group)}
+                  </div>
                   {categoryNames.has(group.categoryId ?? "") && <div data-no-translate>{categoryNames.get(group.categoryId ?? "")}</div>}
                   <GroupTagChips tags={groupTags.tags} tagIds={group.tagIds} />
                   <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(group)} />
@@ -959,7 +973,7 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
               </tr>)}</tbody>
             </table>
           </div>
-        ) : <div className="community-group-options">{pageGroups.map((group) => <button type="button" key={group.id} className={`community-group-option${selectedId === group.id ? " is-active" : ""}`} onClick={() => { openGroupDetails(group); }}><span className="community-group-icon"><ContactRound size={17} /></span><span><strong>{group.name}</strong><small>{group.groupType ? `${group.groupType} · ` : ""}{group.memberCount} {group.memberCount === 1 ? translate("groups.person") : translate("groups.people")} · {group.status}</small>{categoryNames.has(group.categoryId ?? "") && <small data-no-translate>{categoryNames.get(group.categoryId ?? "")}</small>}<GroupTagChips tags={groupTags.tags} tagIds={group.tagIds} /><GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(group)} /></span></button>)}</div> : <p className="community-empty">{((directorySearch || statusFilter !== "all" || groupTypeFilter || sourceFilter !== "all" || myGroupsOnly || availableTagFilter.length || availableCategoryFilter || activeAgeFilter.length || activeTargetFilter) ? "No groups match these filters." : translate("groups.none"))}</p>}
+        ) : <div className="community-group-options">{pageGroups.map((group) => <div className="group-favorite-card" key={group.id}><button type="button" className={`community-group-option${selectedId === group.id ? " is-active" : ""}`} onClick={() => { openGroupDetails(group); }}><span className="community-group-icon"><ContactRound size={17} /></span><span><strong>{group.name}</strong><small>{group.groupType ? `${group.groupType} · ` : ""}{group.memberCount} {group.memberCount === 1 ? translate("groups.person") : translate("groups.people")} · {group.status}</small>{categoryNames.has(group.categoryId ?? "") && <small data-no-translate>{categoryNames.get(group.categoryId ?? "")}</small>}<GroupTagChips tags={groupTags.tags} tagIds={group.tagIds} /><GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(group)} /></span></button>{favoriteGroupControl(group)}</div>)}</div> : <p className="community-empty">{((directorySearch || statusFilter !== "all" || groupTypeFilter || sourceFilter !== "all" || myGroupsOnly || availableTagFilter.length || availableCategoryFilter || activeAgeFilter.length || activeTargetFilter) ? "No groups match these filters." : translate("groups.none"))}</p>}
         {!loading && loadedDepartmentId === departmentId && directoryPageCount > 1 && <nav className="table-footer" aria-label="Groups directory pages">
           <span aria-live="polite">Showing {directoryOffset + 1}–{directoryOffset + pageGroups.length} of {visibleGroups.length} groups</span>
           <div className="form-actions">
@@ -972,6 +986,7 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
       <section className="directory-card community-group-detail">
         {selected ? <>
           <div className="directory-heading"><div><h2>{selected.name}</h2><p>{selected.importedFrom ? translate("groups.importedReadOnly") : selected.description || translate("groups.descriptionFallback")}</p><small className="community-group-lifecycle">{selected.groupType ? `${selected.groupType} · ` : ""}{selected.status}{selected.startsOn ? ` · starts ${formatUserDate(selected.startsOn)}` : ""}{selected.endsOn ? ` · ends ${formatUserDate(selected.endsOn)}` : ""}</small></div>{canManage && !selected.importedFrom && <div className="community-inline-actions"><button className="button button-secondary" type="button" onClick={() => setEditing((current) => !current)}><Pencil size={14} />{editing ? translate("groups.cancelEdit") : translate("groups.edit")}</button><button className="button button-danger" type="button" onClick={() => void deleteGroup(selected)}><Trash2 size={14} />{translate("groups.delete")}</button></div>}</div>
+          {!detailsGroup && favoriteGroupControl(selected)}
           {groupAudiences.ready && loadedDepartmentId === departmentId && !detailsGroup && <>
             <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(selected)} details />
             {canManage && <GroupAudienceOverview key={selected.id + ":audiences"} {...groupAudiences}
@@ -1068,10 +1083,13 @@ export function Groups({ departmentId, contacts, canManage, csrfToken, navigatio
       <p role="status">{groupNoteUnavailableMessage(getActiveLanguage())}</p>
       <button className="button button-secondary" type="button" onClick={() => closeGroupDetails()}>{translate("events.close")}</button>
     </div>}
-    {!pendingDirectoryLink && !unavailableDirectoryLink && !loadingDirectNote && loadedDepartmentId === departmentId && detailsGroup && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeGroupDetails()}><section className="modal item-details-modal" role="dialog" aria-modal="true" aria-labelledby="group-details-title"><div className="modal-heading"><div><span className="eyebrow">{translate("groups.eyebrow")}</span><h2 id="group-details-title">{detailsGroup.name}</h2><p>{detailsGroup.groupType ? `${detailsGroup.groupType} · ` : ""}{detailsGroup.importedFrom ? translate("groups.importedReadOnly") : translate("groups.personCount").replace("{count}", String(detailsGroup.memberCount))}</p></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => closeGroupDetails()}>×</button></div><dl className="event-details-grid"><div><dt>Group type</dt><dd>{detailsGroup.groupType || "Not set"}</dd></div><div><dt>{translate("groups.members")}</dt><dd>{detailsGroup.memberCount}</dd></div><div><dt>{translate("groups.description")}</dt><dd>{detailsGroup.description || translate("groups.descriptionFallback")}</dd></div></dl>{loadedDepartmentId === departmentId && selected?.id === detailsGroup.id && selected.meetingPlace
+    {!pendingDirectoryLink && !unavailableDirectoryLink && !loadingDirectNote && loadedDepartmentId === departmentId && detailsGroup && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeGroupDetails()}><section className="modal item-details-modal" role="dialog" aria-modal="true" aria-labelledby="group-details-title"><div className="modal-heading"><div><span className="eyebrow">{translate("groups.eyebrow")}</span><h2 id="group-details-title">{detailsGroup.name}</h2><p>{detailsGroup.groupType ? `${detailsGroup.groupType} · ` : ""}{detailsGroup.importedFrom ? translate("groups.importedReadOnly") : translate("groups.personCount").replace("{count}", String(detailsGroup.memberCount))}</p></div><div className="community-inline-actions">{favoriteGroupControl(detailsGroup)}
+        <button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => closeGroupDetails()}>×</button>
+      </div></div><dl className="event-details-grid"><div><dt>Group type</dt><dd>{detailsGroup.groupType || "Not set"}</dd></div><div><dt>{translate("groups.members")}</dt><dd>{detailsGroup.memberCount}</dd></div><div><dt>{translate("groups.description")}</dt><dd>{detailsGroup.description || translate("groups.descriptionFallback")}</dd></div></dl>{loadedDepartmentId === departmentId && selected?.id === detailsGroup.id && selected.meetingPlace
       && <GroupMeetingPlaceDetails place={selected.meetingPlace} />}{loadedDepartmentId === departmentId && selected?.id === detailsGroup.id && onOpenCalendarAppointment &&
       <GroupSignupAppointments key={departmentId + ":" + detailsGroup.id} departmentId={departmentId} groupId={detailsGroup.id}
         onOpen={(target) => { closeGroupDetails(); onOpenCalendarAppointment(target); }} />}
+      {groupFavorites.error && <p role="alert">{groupFavorites.error}</p>}
       {groupAudiences.ready && currentDetailGroup && <>
         <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(currentDetailGroup)} details />
         {canManage && <GroupAudienceOverview key={detailsGroup.id + ":audiences"} {...groupAudiences}
