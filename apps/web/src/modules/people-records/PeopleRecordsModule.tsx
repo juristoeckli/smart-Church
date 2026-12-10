@@ -1,6 +1,7 @@
 import { WebsitePeopleImportSettings } from "./WebsitePeopleImportSettings";
 import { WebsitePeopleCards } from "./WebsitePeopleCards";
 import { WebsitePeopleTags } from "./WebsitePeopleTags";
+import { WebsitePeopleSections } from "./WebsitePeopleSections";
 import { PeopleCreateForm } from "./PeopleCreateForm";
 import { PersonalFollowupOverview } from "./PersonalFollowupOverview";
 import { PersonPersonalFollowups } from "./PersonPersonalFollowups";
@@ -659,6 +660,7 @@ export function PeopleRecordsModule({departmentId,csrfToken,department,canManage
         <WebsitePeopleCards key={"cards:" + accountId} departmentId={departmentId} csrfToken={csrfToken} language={language}
           onOpenContact={id => onNavigateEntity?.("person", id)} />
         <WebsitePeopleTags key={"tags:" + accountId} departmentId={departmentId} csrfToken={csrfToken} language={language} />
+        <WebsitePeopleSections key={"sections:" + accountId} departmentId={departmentId} csrfToken={csrfToken} language={language} />
       </>}
       {canManagePeopleRecords && loadedFields?.scope === fieldScope && (
         createScope === fieldScope ?

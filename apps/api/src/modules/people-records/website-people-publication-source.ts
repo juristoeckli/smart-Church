@@ -52,7 +52,7 @@ export type WebsitePublicPersonCard = {
 export async function readWebsitePublicPersonCards(
   db: Db, departmentId: string, filters: {
     showEmail: boolean; showPhone: boolean; search: string; limit: number; offset: number;
-    visitorTagId?: string; contentTagIds?: readonly string[];
+    visitorTagId?: string; contentTagIds?: readonly string[]; cardIds?: readonly string[]; roleContactIds?: readonly string[];
   },
 ) {
   const { cte, params } = await prepareWebsitePeoplePublication(db, departmentId);
@@ -64,7 +64,7 @@ export async function readWebsitePublicPersonCards(
              card.description,
              CASE WHEN $5 AND card.show_email THEN COALESCE(person.email,card.email) END AS email,
              CASE WHEN $6 AND card.show_phone THEN COALESCE(person.phone,card.phone) END AS phone,
-             card.id
+             card.id, card.contact_id
         FROM people_website_cards card
         LEFT JOIN website_publication_contacts person ON person.contact_id=card.contact_id
        WHERE card.department_id=$1 AND card.published_at<=now()
@@ -79,9 +79,11 @@ export async function readWebsitePublicPersonCards(
        AND ($11::uuid[] IS NULL OR EXISTS (
          SELECT 1 FROM people_website_card_tags tag WHERE tag.department_id=$1 AND tag.card_id=cards.id AND tag.tag_id=ANY($11)
        ))
-     ORDER BY lower("lastName"),lower("firstName"),id LIMIT $8 OFFSET $9`,
+       AND ($12::uuid[] IS NULL OR cards.id=ANY($12))
+       AND ($13::uuid[] IS NULL OR cards.contact_id=ANY($13))
+     ORDER BY array_position($12::uuid[],id),lower("lastName"),lower("firstName"),id LIMIT $8 OFFSET $9`,
     [...params, filters.showEmail, filters.showPhone, filters.search, filters.limit, filters.offset,
-      filters.visitorTagId ?? null, filters.contentTagIds ?? null],
+      filters.visitorTagId ?? null, filters.contentTagIds ?? null, filters.cardIds ?? null, filters.roleContactIds ?? null],
   );
   return rows;
 }

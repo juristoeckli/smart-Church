@@ -1,11 +1,14 @@
-import type { FastifyInstance } from "fastify";
-import type { Pool } from "pg";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readWebsitePublicPersonCards, type WebsitePublicPersonCard } from "./website-people-publication-source.js";
-import { readWebsitePeoplePortraitMetadata, type WebsitePeoplePortraitMetadata } from "./website-people-portraits.js";
+import { isWebsitePeoplePortrait, maxWebsitePeoplePortraitBytes, readWebsitePeoplePortraitMetadata,
+  type WebsitePeoplePortraitMetadata } from "./website-people-portraits.js";
+import { prepareWebsitePeopleSectionSelection, readPublishedWebsitePeopleSection } from "./website-people-sections.js";
 import { readWebsitePeoplePublicTagSelection, type WebsitePeoplePublicTag } from "./website-people-tags.js";
 
 const base = "/api/public/people-records/website-people/";
+const sectionBase = base + "sections/";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const pageSize = 24;
 const phrases = {
@@ -94,18 +97,7 @@ function renderPage(language: Language, path: string, title: string, filters: Fi
   const form = `<form method="get" action="${path}"><label>${escapeHtml(copy.search)}
     <input type="search" name="q" maxlength="120" value="${escapeHtml(filters.q)}"></label>${tagSelect}
     <button type="submit">${escapeHtml(copy.submit)}</button><a href="${path}">${escapeHtml(copy.clear)}</a></form>`;
-  const people = entries.slice(0, pageSize).map(card => {
-    const portrait = portraits.get(card.cardId);
-    const picture = portrait ? `<figure><img src="${path}/portraits/${card.cardId}" alt="${escapeHtml(portrait.altText)}" loading="lazy">
-      ${portrait.credit ? `<figcaption>${escapeHtml(portrait.credit)}</figcaption>` : ""}</figure>` : "";
-    return `<li><article>${picture}
-    <h2>${escapeHtml(card.firstName)} ${escapeHtml(card.lastName)}</h2>
-    ${card.roleTitle ? `<p class="role">${escapeHtml(card.roleTitle)}</p>` : ""}
-    ${card.description ? `<p class="bio">${escapeHtml(card.description)}</p>` : ""}
-    ${contactLinks(card, language)}
-  </article></li>`;
-  });
-  const directory = people.length ? `<ul class="people">${people.join("")}</ul>` : `<p>${escapeHtml(copy.empty)}</p>`;
+  const directory = renderCards(language, path, entries.slice(0, pageSize), portraits);
   function link(page: number, rel: "prev" | "next", label: string) {
     const params = new URLSearchParams();
     if (filters.q) params.set("q", filters.q);
@@ -119,10 +111,38 @@ function renderPage(language: Language, path: string, title: string, filters: Fi
   return pageHtml(language, title, form + directory + nav);
 }
 
-async function readPublicPage(pool: Pool, pageId: string, filters: Filters) {
+function renderCards(language: Language, path: string, entries: readonly WebsitePublicPersonCard[], portraits: ReadonlyMap<string, WebsitePeoplePortraitMetadata>) {
+  const people = entries.map(card => {
+    const portrait = portraits.get(card.cardId);
+    const picture = portrait ? `<figure><img src="${path}/portraits/${card.cardId}" alt="${escapeHtml(portrait.altText)}" loading="lazy">
+      ${portrait.credit ? `<figcaption>${escapeHtml(portrait.credit)}</figcaption>` : ""}</figure>` : "";
+    return `<li><article>${picture}
+    <h2>${escapeHtml(card.firstName)} ${escapeHtml(card.lastName)}</h2>
+    ${card.roleTitle ? `<p class="role">${escapeHtml(card.roleTitle)}</p>` : ""}
+    ${card.description ? `<p class="bio">${escapeHtml(card.description)}</p>` : ""}
+    ${contactLinks(card, language)}
+  </article></li>`;
+  });
+  return people.length ? `<ul class="people">${people.join("")}</ul>` : `<p>${escapeHtml(phrases[language].empty)}</p>`;
+}
+
+async function websitePeopleRead<T>(pool: Pool, get: (client: PoolClient) => Promise<T>) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const result = await get(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function readPublicPage(pool: Pool, pageId: string, filters: Filters) {
+  return websitePeopleRead(pool, async client => {
     const { rows: [page] } = await client.query<Page>(
       `SELECT site.id AS "departmentId", settings.title, settings.show_email AS "showEmail", settings.show_phone AS "showPhone",settings.show_portraits AS "showPortraits"
          FROM people_website_public_settings settings
@@ -138,25 +158,33 @@ async function readPublicPage(pool: Pool, pageId: string, filters: Filters) {
     }) : [];
     const portraits = page?.showPortraits
       ? await readWebsitePeoplePortraitMetadata(client, page.departmentId, cards.slice(0, pageSize).map(card => card.cardId)) : new Map();
-    await client.query("COMMIT");
     return page ? { title: page.title, cards, portraits, tags: tags?.visitorTags ?? [] } : null;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
+}
+
+async function readSectionCards(client: PoolClient, sectionId: string) {
+  const section = await readPublishedWebsitePeopleSection(client, sectionId);
+  if (!section) return null;
+  const selection = await prepareWebsitePeopleSectionSelection(client, section.departmentId, section.selection);
+  const cards = await readWebsitePublicPersonCards(client, section.departmentId, {
+    showEmail: section.showEmail, showPhone: section.showPhone, search: "", limit: section.maxCards, offset: 0,
+    visitorTagId: selection.tagId ?? undefined, cardIds: selection.cardIds ?? undefined,
+    roleContactIds: selection.roleContactIds ?? undefined,
+  });
+  return { section, cards };
+}
+
+function websitePeoplePageHeaders(reply: FastifyReply) {
+  reply.type("text/html; charset=utf-8")
+    .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    .header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer").header("Vary", "Accept-Language");
 }
 
 export function registerPublicWebsitePeople(
   app: FastifyInstance, context: Pick<ModuleServerContext, "activation" | "pool" | "isDatabaseReady">,
 ) {
   app.get<{ Params: { pageId: string }; Querystring: Record<string, unknown> }>(base + ":pageId", async (request, reply) => {
-    reply.type("text/html; charset=utf-8")
-      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-      .header("Cache-Control", "no-store")
-      .header("Referrer-Policy", "no-referrer")
-      .header("Vary", "Accept-Language");
+    websitePeoplePageHeaders(reply);
     const language = languagePreference(request.headers["accept-language"]);
     const unavailable = () => reply.code(404).send(pageHtml(language, phrases[language].title, `<p>${escapeHtml(phrases[language].unavailable)}</p>`));
     const filters = parseFilters(request.query);
@@ -167,6 +195,54 @@ export function registerPublicWebsitePeople(
       return page ? reply.send(renderPage(language, base + id, page.title, filters, page.cards, page.portraits, page.tags)) : unavailable();
     } catch (error) {
       request.log.error({ err: error }, "Could not read the public Website People page.");
+      return unavailable();
+    }
+  });
+
+  app.get<{ Params: { sectionId: string } }>(sectionBase + ":sectionId", async (request, reply) => {
+    websitePeoplePageHeaders(reply);
+    const language = languagePreference(request.headers["accept-language"]);
+    const copy = phrases[language];
+    const unavailable = () => reply.code(404).send(pageHtml(language, copy.title, `<p>${escapeHtml(copy.unavailable)}</p>`));
+    const { sectionId } = request.params;
+    if (!context.pool || !context.isDatabaseReady() || !context.activation.isEnabled() || !uuid.test(sectionId)) return unavailable();
+    const id = sectionId.toLowerCase();
+    try {
+      const page = await websitePeopleRead(context.pool, async client => {
+        const scope = await readSectionCards(client, id);
+        if (!scope) return null;
+        const { section, cards } = scope;
+        const portraits = section.showPortraits
+          ? await readWebsitePeoplePortraitMetadata(client, section.departmentId, cards.map(card => card.cardId)) : new Map();
+        return { title: section.title, cards, portraits };
+      });
+      return page ? reply.send(pageHtml(language, page.title, renderCards(language, sectionBase + id, page.cards, page.portraits))) : unavailable();
+    } catch (error) {
+      request.log.error({ err: error }, "Could not read this public Website People section.");
+      return unavailable();
+    }
+  });
+
+  app.get<{ Params: { sectionId: string; cardId: string } }>(sectionBase + ":sectionId/portraits/:cardId", async (request, reply) => {
+    reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff");
+    const unavailable = () => reply.code(404).type("text/plain; charset=utf-8").send("This Website People portrait is unavailable.");
+    const { sectionId, cardId } = request.params;
+    if (!context.pool || !context.isDatabaseReady() || !context.activation.isEnabled() || !uuid.test(sectionId) || !uuid.test(cardId)) return unavailable();
+    const id = cardId.toLowerCase();
+    try {
+      const image = await websitePeopleRead(context.pool, async client => {
+        const scope = await readSectionCards(client, sectionId.toLowerCase());
+        if (!scope?.section.showPortraits || !scope.cards.some(card => card.cardId === id)) return undefined;
+        const { rows: [portrait] } = await client.query<{ contentType: string; content: Buffer }>(
+          `SELECT content_type AS "contentType",content FROM people_website_portraits
+            WHERE department_id=$1 AND card_id=$2 AND octet_length(content) BETWEEN 1 AND $3`,
+          [scope.section.departmentId, id, maxWebsitePeoplePortraitBytes],
+        );
+        return portrait && isWebsitePeoplePortrait(portrait.contentType, portrait.content) ? portrait : undefined;
+      });
+      return image ? reply.type(image.contentType).header("Content-Disposition", "inline").send(image.content) : unavailable();
+    } catch (error) {
+      request.log.error({ err: error }, "Could not read this public Website People section portrait.");
       return unavailable();
     }
   });

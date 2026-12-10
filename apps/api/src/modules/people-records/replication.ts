@@ -3,12 +3,17 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext, ReplicationRestoreContext } from "../module-sdk.js";
 import { isPortraitPng } from "./portrait-png.js";
 import {
+  assertWebsitePeopleSectionDependencies, checkWebsitePeopleSectionScope, clearWebsitePeopleSections, insertWebsitePeopleSections,
+  loadWebsitePeopleSections, protectWebsitePeopleSections, websitePeopleSectionsAdapterVersion, websitePeopleSectionsFromSnapshot,
+  websitePeopleSectionsPayloadVersion, type WebsitePeopleSectionSnapshot,
+} from "./website-people-sections-replication.js";
+import {
   insertWebsitePeoplePortraits, loadWebsitePeoplePortraits, protectWebsitePeoplePortraits,
   websitePeoplePortraitPayloadVersion, websitePeoplePortraitsFromSnapshot, type WebsitePeoplePortraitSnapshot,
 } from "./website-people-portraits-replication.js";
 import {
   checkWebsitePeopleTagScope, insertWebsitePeopleTags, loadWebsitePeopleTags, protectWebsitePeopleTags,
-  websitePeopleTagsAdapterVersion, websitePeopleTagsFromSnapshot, websitePeopleTagsPayloadVersion, type WebsitePeopleTagsSnapshot,
+  websitePeopleTagsFromSnapshot, websitePeopleTagsPayloadVersion, type WebsitePeopleTagsSnapshot,
 } from "./website-people-tags-replication.js";
 import {
   assertWebsitePeoplePublicationDependencies, checkWebsitePeoplePublicationScope, clearWebsitePeoplePublication,
@@ -49,10 +54,13 @@ type PublicationSnapshot = Omit<ImportSnapshot, "version"> & {
 type PortraitSnapshot = Omit<PublicationSnapshot, "version"> & {
   version: typeof websitePeoplePortraitPayloadVersion; websitePeoplePortraits: WebsitePeoplePortraitSnapshot;
 };
-type CurrentSnapshot = Omit<PortraitSnapshot, "version"> & {
+type TagsSnapshot = Omit<PortraitSnapshot, "version"> & {
   version: typeof websitePeopleTagsPayloadVersion; websitePeopleTags: WebsitePeopleTagsSnapshot;
+};
+type CurrentSnapshot = Omit<TagsSnapshot, "version"> & {
+  version: typeof websitePeopleSectionsPayloadVersion; websitePeopleSections: WebsitePeopleSectionSnapshot[];
 } & Record<Table, Row[]>;
-type Snapshot = (({ version: 1 } | ImportSnapshot | PublicationSnapshot | PortraitSnapshot) & Record<Table, Row[]>) | CurrentSnapshot;
+type Snapshot = (({ version: 1 } | ImportSnapshot | PublicationSnapshot | PortraitSnapshot | TagsSnapshot) & Record<Table, Row[]>) | CurrentSnapshot;
 const keys = Object.keys(tables) as Table[];
 const dateColumns = new Set(["expires_at", "date_value", "due_on"]);
 const jsonColumns = new Set(["options", "postal_address", "value", "before_value", "after_value", "outcomes", "source_snapshot", "criteria", "steps", "mappings"]);
@@ -71,13 +79,14 @@ function record(value: unknown): value is Row {
 function readSnapshot(input: unknown): Snapshot {
   if (!record(input) || (input.version !== 1 && input.version !== websitePeoplePayloadVersion
     && input.version !== websitePeoplePublicationPayloadVersion && input.version !== websitePeoplePortraitPayloadVersion
-    && input.version !== websitePeopleTagsPayloadVersion)) {
+    && input.version !== websitePeopleTagsPayloadVersion && input.version !== websitePeopleSectionsPayloadVersion)) {
     throw new Error("The People Records snapshot is invalid.");
   }
   if ((input.version === 1 && (Object.hasOwn(input, "websitePeopleImport") || Object.hasOwn(input, "sourceDepartmentId")))
     || (input.version < websitePeoplePublicationPayloadVersion && Object.hasOwn(input, "websitePeoplePublication"))
     || (input.version < websitePeoplePortraitPayloadVersion && Object.hasOwn(input, "websitePeoplePortraits"))
-    || (input.version < websitePeopleTagsPayloadVersion && Object.hasOwn(input, "websitePeopleTags"))) {
+    || (input.version < websitePeopleTagsPayloadVersion && Object.hasOwn(input, "websitePeopleTags"))
+    || (input.version < websitePeopleSectionsPayloadVersion && Object.hasOwn(input, "websitePeopleSections"))) {
     throw new Error("The People Records snapshot is invalid.");
   }
   const website = input.version !== 1 ? websitePeopleImportFromSnapshot(input.websitePeopleImport, input.sourceDepartmentId) : null;
@@ -85,8 +94,10 @@ function readSnapshot(input: unknown): Snapshot {
     ? websitePeoplePublicationFromSnapshot(input.websitePeoplePublication, input.sourceDepartmentId) : null;
   const portraits = input.version >= websitePeoplePortraitPayloadVersion && publication
     ? websitePeoplePortraitsFromSnapshot(input.websitePeoplePortraits, input.sourceDepartmentId, publication) : null;
-  const tags = input.version === websitePeopleTagsPayloadVersion && publication
+  const tags = input.version >= websitePeopleTagsPayloadVersion && publication
     ? websitePeopleTagsFromSnapshot(input.websitePeopleTags, input.sourceDepartmentId, publication) : null;
+  const sections = input.version === websitePeopleSectionsPayloadVersion
+    ? websitePeopleSectionsFromSnapshot(input.websitePeopleSections, input.sourceDepartmentId) : [];
   for (const key of keys) {
     const columns = tables[key].columns.split(" ");
     const rows = input[key];
@@ -101,7 +112,7 @@ function readSnapshot(input: unknown): Snapshot {
   }
   const websiteRecords = (website ? Number(Boolean(website.settings)) + website.drafts.length : 0)
     + (publication ? Number(Boolean(publication.settings)) + publication.cards.length : 0) + (portraits?.portraits.length ?? 0)
-    + (tags ? tags.tags.length + tags.assignments.length : 0);
+    + (tags ? tags.tags.length + tags.assignments.length : 0) + sections.length;
   if (keys.reduce((total, key) => total + (input[key] as Row[]).length, websiteRecords) > maxRecords) throw new Error(overLimit);
   return input as Snapshot;
 }
@@ -126,6 +137,8 @@ async function readiness(client: Pick<PoolClient, "query">, departmentId: string
       FROM people_website_tags item WHERE department_id=$1
     UNION ALL SELECT count(*),COALESCE(sum(octet_length(row_to_json(item)::text)),0)
       FROM people_website_card_tags item WHERE department_id=$1
+    UNION ALL SELECT count(*),COALESCE(sum(octet_length(row_to_json(item)::text)),0)
+      FROM people_website_sections item WHERE department_id=$1
   ) SELECT sum(records)::text AS count,sum(bytes)::text AS bytes,
     EXISTS(SELECT 1 FROM people_record_saved_views item WHERE item.department_id=$1
       AND NOT EXISTS(SELECT 1 FROM department_memberships member WHERE member.department_id=$1 AND member.user_id=item.user_id))
@@ -145,8 +158,11 @@ function assertDependencies(snapshot: Snapshot, core: unknown, community: unknow
     assertWebsitePeopleImportDependencies(snapshot.websitePeopleImport, snapshot.sourceDepartmentId, core, community);
   }
   if (snapshot.version === websitePeoplePublicationPayloadVersion || snapshot.version === websitePeoplePortraitPayloadVersion
-      || snapshot.version === websitePeopleTagsPayloadVersion) {
+      || snapshot.version === websitePeopleTagsPayloadVersion || snapshot.version === websitePeopleSectionsPayloadVersion) {
     assertWebsitePeoplePublicationDependencies(snapshot.websitePeoplePublication, snapshot.sourceDepartmentId, core);
+  }
+  if (snapshot.version === websitePeopleSectionsPayloadVersion) {
+    assertWebsitePeopleSectionDependencies(snapshot.websitePeopleSections, snapshot.sourceDepartmentId, core, community);
   }
   const ids = (name: string, key = "id") => {
     const rows = (core.tables as Row)[name];
@@ -184,11 +200,12 @@ function assertDependencies(snapshot: Snapshot, core: unknown, community: unknow
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<CurrentSnapshot> {
   const snapshot = {
-    version: websitePeopleTagsPayloadVersion, sourceDepartmentId: departmentId,
+    version: websitePeopleSectionsPayloadVersion, sourceDepartmentId: departmentId,
     websitePeopleImport: await loadWebsitePeopleImport(client, departmentId),
     websitePeoplePublication: await loadWebsitePeoplePublication(client, departmentId),
     websitePeoplePortraits: await loadWebsitePeoplePortraits(client, departmentId),
     websitePeopleTags: await loadWebsitePeopleTags(client, departmentId),
+    websitePeopleSections: await loadWebsitePeopleSections(client, departmentId),
   } as CurrentSnapshot;
   for (const key of keys) {
     const table = tables[key];
@@ -244,7 +261,7 @@ function normalizeConsentTimeForComparison(value: unknown) {
 export function registerPeopleRecordsReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: websitePeopleTagsAdapterVersion,
+    schemaVersion: websitePeopleSectionsAdapterVersion,
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean((await readiness(pool, departmentId)).recordCount);
@@ -261,6 +278,7 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       await checkWebsitePeopleImportScope(client, departmentId, snapshot.websitePeopleImport);
       await checkWebsitePeoplePublicationScope(client, departmentId, snapshot.websitePeoplePublication);
       await checkWebsitePeopleTagScope(client, departmentId, snapshot.websitePeopleTags);
+      await checkWebsitePeopleSectionScope(client, departmentId, snapshot.websitePeopleSections, snapshot.websitePeoplePublication, snapshot.websitePeopleTags);
       if (Buffer.byteLength(JSON.stringify(snapshot)) > maxSnapshotBytes) throw new Error(overLimit);
       return readSnapshot(snapshot);
     },
@@ -306,17 +324,23 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       if (snapshot.version === 1 || snapshot.version === websitePeoplePayloadVersion) await protectWebsitePeoplePublication(client, departmentId);
       else await checkWebsitePeoplePublicationScope(client, departmentId, snapshot.websitePeoplePublication);
       if (snapshot.version < websitePeoplePortraitPayloadVersion) await protectWebsitePeoplePortraits(client, departmentId);
-      if (snapshot.version !== websitePeopleTagsPayloadVersion) await protectWebsitePeopleTags(client, departmentId);
-      else await checkWebsitePeopleTagScope(client, departmentId, snapshot.websitePeopleTags);
+      if (snapshot.version === websitePeopleTagsPayloadVersion || snapshot.version === websitePeopleSectionsPayloadVersion) {
+        await checkWebsitePeopleTagScope(client, departmentId, snapshot.websitePeopleTags);
+      } else await protectWebsitePeopleTags(client, departmentId);
+      if (snapshot.version === websitePeopleSectionsPayloadVersion) {
+        await checkWebsitePeopleSectionScope(client, departmentId, snapshot.websitePeopleSections, snapshot.websitePeoplePublication, snapshot.websitePeopleTags);
+      } else await protectWebsitePeopleSections(client, departmentId);
     },
     async prepareRestore(client, departmentId, input) {
       if (input === undefined) return;
       const snapshot = readSnapshot(input);
       if (snapshot.version === 1) await protectWebsitePeopleImport(client, departmentId);
       if (snapshot.version < websitePeoplePortraitPayloadVersion) await protectWebsitePeoplePortraits(client, departmentId);
-      if (snapshot.version !== websitePeopleTagsPayloadVersion) await protectWebsitePeopleTags(client, departmentId);
+      if (snapshot.version < websitePeopleTagsPayloadVersion) await protectWebsitePeopleTags(client, departmentId);
+      if (snapshot.version !== websitePeopleSectionsPayloadVersion) await protectWebsitePeopleSections(client, departmentId);
       if (snapshot.version === 1 || snapshot.version === websitePeoplePayloadVersion) await protectWebsitePeoplePublication(client, departmentId);
-      else await clearWebsitePeoplePublication(client, departmentId);
+      if (snapshot.version === websitePeopleSectionsPayloadVersion) await clearWebsitePeopleSections(client, departmentId);
+      if (snapshot.version >= websitePeoplePublicationPayloadVersion) await clearWebsitePeoplePublication(client, departmentId);
       if (snapshot.version !== 1) await clearWebsitePeopleImport(client, departmentId);
       // Delete children before the owning lookup tables and before Core contacts.
       for (const key of [...keys].reverse()) {
@@ -338,18 +362,24 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
         websiteRecords = Number(Boolean(snapshot.websitePeopleImport.settings)) + snapshot.websitePeopleImport.drafts.length;
       }
       if (snapshot.version === websitePeoplePublicationPayloadVersion || snapshot.version === websitePeoplePortraitPayloadVersion
-      || snapshot.version === websitePeopleTagsPayloadVersion) {
+        || snapshot.version === websitePeopleTagsPayloadVersion || snapshot.version === websitePeopleSectionsPayloadVersion) {
         await checkWebsitePeoplePublicationScope(client, departmentId, snapshot.websitePeoplePublication);
         await insertWebsitePeoplePublication(client, departmentId, snapshot.websitePeoplePublication);
         websiteRecords += Number(Boolean(snapshot.websitePeoplePublication.settings)) + snapshot.websitePeoplePublication.cards.length;
       }
-      if (snapshot.version === websitePeoplePortraitPayloadVersion || snapshot.version === websitePeopleTagsPayloadVersion) {
+      if (snapshot.version === websitePeoplePortraitPayloadVersion || snapshot.version === websitePeopleTagsPayloadVersion
+        || snapshot.version === websitePeopleSectionsPayloadVersion) {
         await insertWebsitePeoplePortraits(client, departmentId, snapshot.websitePeoplePortraits);
         websiteRecords += snapshot.websitePeoplePortraits.portraits.length;
       }
-      if (snapshot.version === websitePeopleTagsPayloadVersion) {
+      if (snapshot.version === websitePeopleTagsPayloadVersion || snapshot.version === websitePeopleSectionsPayloadVersion) {
         await insertWebsitePeopleTags(client, departmentId, snapshot.websitePeopleTags);
         websiteRecords += snapshot.websitePeopleTags.tags.length + snapshot.websitePeopleTags.assignments.length;
+      }
+      if (snapshot.version === websitePeopleSectionsPayloadVersion) {
+        await checkWebsitePeopleSectionScope(client, departmentId, snapshot.websitePeopleSections, snapshot.websitePeoplePublication, snapshot.websitePeopleTags);
+        await insertWebsitePeopleSections(client, departmentId, snapshot.websitePeopleSections);
+        websiteRecords += snapshot.websitePeopleSections.length;
       }
       return { recordCount: keys.reduce((sum, key) => sum + snapshot[key].length, websiteRecords) };
     },
@@ -374,7 +404,7 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
         return { ready: false, blockers: ["Website People import differs from the signed snapshot."] };
       }
       const publication = snapshot.version === websitePeoplePublicationPayloadVersion || snapshot.version === websitePeoplePortraitPayloadVersion
-      || snapshot.version === websitePeopleTagsPayloadVersion
+        || snapshot.version === websitePeopleTagsPayloadVersion || snapshot.version === websitePeopleSectionsPayloadVersion
         ? snapshot.websitePeoplePublication : { settings: null, cards: [] };
       const publicationRemapped = {
         settings: publication.settings && { ...publication.settings, department_id: departmentId },
@@ -384,6 +414,7 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
         return { ready: false, blockers: ["Website People publication differs from the signed snapshot."] };
       }
       const portraits = snapshot.version === websitePeoplePortraitPayloadVersion || snapshot.version === websitePeopleTagsPayloadVersion
+        || snapshot.version === websitePeopleSectionsPayloadVersion
         ? snapshot.websitePeoplePortraits : { showPortraits: false, portraits: [] };
       const portraitsRemapped = {
         showPortraits: portraits.showPortraits,
@@ -392,7 +423,7 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       if (JSON.stringify(canonical(portraitsRemapped)) !== JSON.stringify(canonical(actual.websitePeoplePortraits))) {
         return { ready: false, blockers: ["Website People portraits differ from the signed snapshot."] };
       }
-      const tags = snapshot.version === websitePeopleTagsPayloadVersion
+      const tags = snapshot.version === websitePeopleTagsPayloadVersion || snapshot.version === websitePeopleSectionsPayloadVersion
         ? snapshot.websitePeopleTags : { visitorTagIds: [], contentTagIds: [], tags: [], assignments: [] };
       const tagsRemapped = {
         visitorTagIds: tags.visitorTagIds, contentTagIds: tags.contentTagIds,
@@ -402,6 +433,11 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       };
       if (JSON.stringify(canonical(tagsRemapped)) !== JSON.stringify(canonical(actual.websitePeopleTags))) {
         return { ready: false, blockers: ["Website People tags differ from the signed snapshot."] };
+      }
+      const sections = snapshot.version === websitePeopleSectionsPayloadVersion ? snapshot.websitePeopleSections : [];
+      const sectionsRemapped = sections.map(row => ({ ...row, department_id: departmentId })).sort((left, right) => left.id.localeCompare(right.id));
+      if (JSON.stringify(canonical(sectionsRemapped)) !== JSON.stringify(canonical(actual.websitePeopleSections))) {
+        return { ready: false, blockers: ["Website People sections differ from the signed snapshot."] };
       }
       return { ready: true, blockers: [] };
     },

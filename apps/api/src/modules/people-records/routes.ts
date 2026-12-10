@@ -1,6 +1,7 @@
 import { registerWebsitePeopleImport, runDueWebsitePeopleImports } from "./website-people-import.js";
 import { registerWebsitePeopleCards } from "./website-people-cards.js";
 import { registerWebsitePeopleTags } from "./website-people-tags.js";
+import { registerWebsitePeopleSections } from "./website-people-sections.js";
 import { registerPublicWebsitePeople } from "./website-people-public.js";
 import { registerPublicWebsitePeoplePortrait, registerWebsitePeoplePortraitAdmin } from "./website-people-portraits.js";
 import { registerPersonCreation } from "./create-person.js";
@@ -135,6 +136,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerWebsitePeopleImport(app, context);
   registerWebsitePeopleCards(app, context);
   registerWebsitePeopleTags(app, context);
+  registerWebsitePeopleSections(app, context);
   registerPublicWebsitePeople(app, context);
   registerPublicWebsitePeoplePortrait(app, context);
   registerWebsitePeoplePortraitAdmin(app, context);

@@ -39,6 +39,8 @@ The website editor can upload a portrait copy with alternative text and credit. 
 
 Use **Website People topics** to manage public or private tags with stable link suffixes. Site administrators can assign tags to cards, choose which topics visitors can filter by, and independently limit the page to cards with any selected content tag. Visitor topic and search filters apply within that page selection. If the last selected content tag is deleted or made private, the page remains limited until an administrator changes its selection. The encrypted standby snapshot preserves the catalog, settings, and assignments.
 
+Use **Website People sections** to publish independent selections of ordered cards, a website tag, or an exact native group role. Each section has its own link, card limit, and email, phone, and portrait display choices. Section choices can only narrow the site’s public field settings. Sections can be published separately from the overview. Every visit checks the cards’ current publication, eligibility, and consent. Image links check that the image belongs to a card within the current section selection and limit.
+
 ## Access and data boundaries
 
 Read APIs require `people_view_private` or `people_manage` at the resolved location. Mutations require `people_manage`, CSRF validation, and location-scoped record queries. The module manifest also advertises `view` and `manage` grants. API responses do not include another location's records.
