@@ -126,10 +126,13 @@ export function useEventStaffingSubscriptions(departmentId: string, accountId: s
 }
 
 export function EventStaffingSubscriptions({ positionRoles, watch }: {
-  positionRoles: readonly Pick<ServicePosition, "name" | "staffingRoleId">[];
+  positionRoles: readonly Pick<ServicePosition, "name" | "staffingRoleId" | "watchableStaffingRoleId">[];
   watch: ReturnType<typeof useEventStaffingSubscriptions>;
 }) {
-  const ids = new Set(positionRoles.flatMap(role => role.name && role.staffingRoleId ? [role.staffingRoleId.toLowerCase()] : []));
+  const ids = new Set(positionRoles.flatMap(role => {
+    const id = role.watchableStaffingRoleId ?? role.staffingRoleId;
+    return role.name && id ? [id.toLowerCase()] : [];
+  }));
   const roles = watch.roles.filter(role => ids.has(role.id));
   if (!roles.length) return null;
   const language = getActiveLanguage();

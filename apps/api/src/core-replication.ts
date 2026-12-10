@@ -748,8 +748,8 @@ const dependentModuleRecords = [
   },
   {
     moduleId: "churchtools-sync",
-    tables: ["churchtools_migration_agenda_group_notes", "churchtools_event_recorded_facts", "churchtools_event_attachment_copies"],
-    message: "This location has restricted ChurchTools agenda notes, imported event facts, or saved attachments. A matching ChurchTools Sync snapshot is required to preserve them.",
+    tables: ["churchtools_migration_agenda_group_notes", "churchtools_event_recorded_facts", "churchtools_event_attachment_copies", "churchtools_event_staffing_role_mappings"],
+    message: "This location has restricted ChurchTools agenda notes, imported event facts, saved attachments, or staffing role mappings. A matching ChurchTools Sync snapshot is required to preserve them.",
   },
   {
     moduleId: "group-operations",

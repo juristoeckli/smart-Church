@@ -34,6 +34,7 @@ import { factSelectionProperties, normalizeEventFactSelection, validSelectedFact
 import { activeTemplateResponsibleContactIds, normalizeEventTemplateDefaults, serviceEventTemplateDefaultsSchema } from "./service-event-template-defaults.js";
 import { appendDutyRequestHistory, normalizeDutyDeclineReason, registerDutyRequestHistoryRoutes, type DutyRequestHistoryEntry } from "./event-staffing-request-history.js";
 import { queueStaffingRoleWatchChanges } from "./event-staffing-role-watch-changes.js";
+import { churchToolsWatchSourceRef, readChurchToolsStaffingWatchMappings, type ChurchToolsStaffingWatchPosition } from "./event-churchtools-staffing-watch.js";
 import { registerDutyPreferenceRoutes } from "./service-duty-preferences.js";
 import { registerEventStaffingSubscriptions } from "./event-staffing-subscriptions.js";
 import { readStaffingRoleDescriptions } from "./event-staffing-role-details.js";
@@ -815,9 +816,11 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     ...(!row.source_system ? { canManageAttachments: true } : {}),
     assetIds: row.asset_ids ?? [],
     positions: (row.positions ?? []).map(({
-      churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef, sourceAssignmentId: _sourceAssignmentId, canClaim: _claim, responseUndo: _undo, canCommentOnConfirmation: _confirmationComment,
+      churchToolsAgendaGroup: _privateProof, churchToolsStaffingRef: _staffingRef,
+      churchToolsStaffingServiceRef: _serviceRef, churchToolsStaffingConcealed: _concealed,
+      watchableStaffingRoleId: _watchRole, sourceAssignmentId: _sourceAssignmentId, canClaim: _claim, responseUndo: _undo, canCommentOnConfirmation: _confirmationComment,
       lastConfirmedReminderEmailSentAt: _lastConfirmedReminder, lastUnansweredReminderEmailSentAt: _lastUnansweredReminder, ...position
-    }: StoredServicePosition & { churchToolsStaffingRef?: string; sourceAssignmentId?: string }) => ({
+    }: StoredServicePosition & ChurchToolsStaffingWatchPosition & { sourceAssignmentId?: string }) => ({
       ...position, ...(position.guestAssigneeName ? { assigneeName: position.guestAssigneeName } : {}),
     })),
     timePlan: row.time_plan ?? [],
@@ -3447,6 +3450,9 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
   const responsesByPosition = new Map(responseRows.rows.map((row) => [`${row.event_id}:${row.position_index}`, row]));
   const staffingCategories = canManageRegistrations ? null : await readStaffingCategoryMap(pool, selectedDepartmentId);
   const staffingRoleDetails = await readStaffingRoleDescriptions(pool, selectedDepartmentId);
+  const churchToolsWatchRoles = isServerModuleEnabled("churchtools-sync") && result.rows.some(row =>
+    (!row.source_system || row.source_system === "churchtools") && row.positions?.some(churchToolsWatchSourceRef))
+    ? await readChurchToolsStaffingWatchMappings(pool, selectedDepartmentId) : null;
   const claimRoles = currentContactId && linkedContact.rows[0]?.active_contact && request.authenticatedUser
     && !request.authenticatedUser.isServiceUser && !request.headers.authorization
     ? await readSelfClaimStaffingRoles(pool, selectedDepartmentId, currentContactId) : new Map<string, string>();
@@ -3482,6 +3488,11 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
       const canSwap = Boolean(openLocalEvent && isLocalRoleAssignment(row.positions?.[index])
         && position.swapAllowed !== false && metadata?.volunteer_swap_allowed !== false);
       const storedPosition = row.positions?.[index];
+      const serviceRef = !row.source_system || row.source_system === "churchtools" ? churchToolsWatchSourceRef(storedPosition) : undefined;
+      const watchRole = serviceRef && !row.cancelled_at ? churchToolsWatchRoles?.get(serviceRef) : undefined;
+      const watchableStaffingRoleId = watchRole && (!staffingCategories || (
+        canViewStaffingPosition(staffingCategories, position) && canViewStaffingPosition(staffingCategories, watchRole)))
+        ? watchRole.staffing_role_id : undefined;
       const claimCategory = isClaimableDutyVacancy(storedPosition) ? claimRoles.get(storedPosition.staffingRoleId.toLowerCase()) : undefined;
       const canClaim = canClaimEventDuty && index < 40 && claimCategory !== undefined && (!staffingCategories
         || (canViewStaffingPosition(staffingCategories, position)
@@ -3492,6 +3503,7 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
           && !request.authenticatedUser?.isServiceUser && !request.headers.authorization ? { canCommentOnConfirmation: true } : {}),
         ...(assignedToCurrentUser && openLocalEvent && position.staffingRoleId && restrictedRoles.has(position.staffingRoleId.toLowerCase()) ? { canDecline: false } : {}),
         ...(canEditAssignment ? { canEditAssignment: true } : {}),
+        ...(watchableStaffingRoleId ? { watchableStaffingRoleId } : {}),
         ...(roleDetails?.only_assign_from_groups ? { onlyAssignFromGroups: true } : {}),
         ...(reminderResponse?.last_confirmed_reminder_email_sent_at
           ? { lastConfirmedReminderEmailSentAt: reminderResponse.last_confirmed_reminder_email_sent_at.toISOString() } : {}),

@@ -58,6 +58,7 @@ export interface ServicePosition {
   category?: string;
   contactId?: string;
   staffingRoleId?: string;
+  watchableStaffingRoleId?: string;
   staffingRoleDescription?: string;
   staffingRoleSortOrder?: number;
   qualificationIds?: string[];

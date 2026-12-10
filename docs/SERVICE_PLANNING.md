@@ -10,6 +10,12 @@ In Services & Events, open an eligible staffing role in the roster or an event's
 
 Smart-Church checks current role visibility before delivery. Native upcoming events can trigger updates when managers change staffing, when volunteers respond or undo a response, when a volunteer claims a duty or accepts a swap, and when Calendar generates a staffed event. Free-text roles and unlinked imported assignments are outside the watch catalog. Core standby restores each subscription and delivery mode. Delivery jobs are local to the site that queued them.
 
+### Follow staffing imported from ChurchTools
+
+A site administrator can open **ChurchTools Sync → ChurchTools staffing role mappings**, choose **Review staffing roles**, and link an upstream service definition to an active Smart-Church staffing role. Run an event sync or refresh staffing on an existing linked event to establish the source assignment. Members can follow the mapped role when both the imported slot and the native role are visible to them. The event keeps the original ChurchTools role name and assignment.
+
+The first import establishes a baseline. Later verified changes to the same visible source assignment can trigger the normal immediate email or digest. Concealed assignments and ambiguous source matches are excluded. The connection, mapping, current event, and recipient permissions are checked again before delivery.
+
 ## Volunteer duty swaps
 
 An assigned volunteer can request a swap with someone on the same upcoming event or someone serving in the same role on a different upcoming event. Select one or more eligible volunteers and send swap requests together. Smart-Church verifies the whole selection before sending requests. If one volunteer accepts, the assignments are exchanged and the other pending offers for those assignments close. A volunteer can decline their own offer while the others stay open. The requester can cancel pending offers individually. Swaps within one event return both assignments to pending. Swaps across events confirm both assignments. Requests appear in Services & Events and on Home, and opted-in recipients can also receive email notifications.

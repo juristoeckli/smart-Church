@@ -14,6 +14,7 @@ const {
   churchToolsStaffingRef,
   preserveUnchangedChurchToolsStaffing,
   reconcileChurchToolsStaffing,
+  refreshManagedChurchToolsStaffing,
 } = await import("../src/modules/churchtools-sync/event-staffing-repair.ts");
 const { concealedChurchToolsAssigneeLabel } = await import("../src/modules/churchtools-sync/event-assignee.ts");
 hook.deregister();
@@ -69,7 +70,8 @@ assert.equal(redacted.redacted, 1);
 assert.deepEqual(redacted.positions, [
   local,
   { name: "Band", category: "Music", swapAllowed: false, qualificationIds, churchToolsManaged: true,
-    churchToolsStaffingRef: band.ref, sourceAssigneeName: concealedChurchToolsAssigneeLabel, sourceResponseStatus: "pending" },
+    churchToolsStaffingRef: band.ref, churchToolsStaffingConcealed: true,
+    sourceAssigneeName: concealedChurchToolsAssigneeLabel, sourceResponseStatus: "pending" },
   first.positions[2],
 ]);
 const repeatedShield = reconcileChurchToolsStaffing(redacted.positions, [shield, pastor], false, scope);
@@ -83,5 +85,26 @@ const submitted = [
 ];
 const preserved = preserveUnchangedChurchToolsStaffing(first.positions, submitted);
 assert.deepEqual(preserved, [submitted[0], first.positions[1], first.positions[2]]);
+
+const serviceRef = "a".repeat(64);
+const evidenced = { ...first.positions[1], churchToolsStaffingServiceRef: serviceRef };
+const paired = {
+  ...band,
+  position: { ...band.position, churchToolsStaffingServiceRef: serviceRef },
+};
+const repaired = reconcileChurchToolsStaffing(first.positions, [paired], false, scope);
+assert.equal(repaired.identityChanged, true);
+assert.deepEqual(repaired.positions, [local, evidenced, first.positions[2]]);
+
+const uncertain = reconcileChurchToolsStaffing([local, evidenced], [paired, shield], false, scope);
+assert.equal(uncertain.identityChanged, true);
+assert.equal(uncertain.positions[1].churchToolsStaffingServiceRef, undefined);
+assert.equal(uncertain.positions[1].contactId, contactId);
+
+const replacement = { ...evidenced, contactId: undefined, sourceAssigneeName: "New volunteer" };
+assert.deepEqual(refreshManagedChurchToolsStaffing([local, evidenced], [replacement]), [local, replacement]);
+assert.deepEqual(refreshManagedChurchToolsStaffing([local, evidenced], [
+  { ...replacement, churchToolsStaffingRef: ref(12) },
+]), [local, first.positions[1]]);
 
 console.log("ChurchTools staffing repair preserves local slots, repeats safely, handles ambiguity and concealment, and retains private metadata on unchanged editor rows.");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, Database, RefreshCw, Trash2 } from "lucide-react";
 import { formatUserDate } from "../../date-format";
 import { getActiveLanguage } from "../../i18n";
@@ -8,6 +8,7 @@ import { CalendarSeriesImport } from "./CalendarSeriesImport";
 import { ArrangementMediaReview } from "./ArrangementMediaReview";
 import { RecordedEventFactsImport } from "./RecordedEventFactsImport";
 import { ServiceTemplateImport } from "./ServiceTemplateImport";
+import { EventStaffingRoleMappings } from "./EventStaffingRoleMappings";
 import { VolunteerResponseImport } from "./VolunteerResponseImport";
 import { VolunteerAbsencePreview } from "./VolunteerAbsencePreview";
 import { MembershipHistoryReview } from "./MembershipHistoryReview";
@@ -30,7 +31,7 @@ type SyncStatus = {
   resourceCount: number;
   migration?: { page: number; total: number; created: number; updated: number; skipped: number; failed?: number; failedRecords?: Array<{ area: string; sourceId: string }>; complete: boolean; previewAt: string; startDate: string; endDate: string } | null;
 };
-type StaffingSyncSummary = { positions: number; eventsWithPositions: number; eventsChecked: number };
+type StaffingSyncSummary = { positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number };
 type ChurchToolsMigrationPreview = { complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; unmappedFields?: string[] }> };
 
 function shiftUtcYear(years: number) {
@@ -39,10 +40,16 @@ function shiftUtcYear(years: number) {
 
 export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: { departmentId: string; csrfToken: string; settingsPanel?: boolean }) {
   const t = (message: string) => translateModuleMessage("sync", getActiveLanguage(), message);
-  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [loadedStatus, setLoadedStatus] = useState<{ departmentId: string; status: SyncStatus } | null>(null);
+  const status = loadedStatus?.departmentId === departmentId ? loadedStatus.status : null;
+  const currentDepartment = useRef(departmentId);
+  currentDepartment.current = departmentId;
+  const statusRequest = useRef(0);
   const [instanceUrl, setInstanceUrl] = useState("");
   const [loginToken, setLoginToken] = useState("");
   const [busy, setBusy] = useState(false);
+  const [changingConnection, setChangingConnection] = useState<string>();
+  const [connectionRevision, setConnectionRevision] = useState(0);
   const [feedback, setFeedback] = useState("");
   const [staffingResult, setStaffingResult] = useState<{ departmentId: string; summary: StaffingSyncSummary }>();
   const staffingSummary = staffingResult?.departmentId === departmentId ? staffingResult.summary : undefined;
@@ -58,17 +65,22 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
   const [includeMembershipCustomFields, setIncludeMembershipCustomFields] = useState(false);
 
   const load = useCallback(async () => {
+    if (currentDepartment.current !== departmentId) return;
+    const request = ++statusRequest.current;
+    const isCurrent = () => currentDepartment.current === departmentId && request === statusRequest.current;
     try {
       const response = await fetch("/api/modules/sync/churchtools", { headers: { "x-department-id": departmentId } });
       const result = await response.json() as SyncStatus | { error?: string };
+      if (!isCurrent()) return;
+      if (response.status === 401 || response.status === 403 || response.status === 404) setLoadedStatus(null);
       if (!response.ok || !("configured" in result)) throw new Error("error" in result ? result.error ?? t("Could not load sync settings.") : t("Could not load sync settings."));
-      setStatus(result);
+      setLoadedStatus({ departmentId, status: result });
       setInstanceUrl(result.instanceUrl ?? "");
       setError("");
-    } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not load sync settings.")); }
+    } catch (reason) { if (isCurrent()) setError(reason instanceof Error ? t(reason.message) : t("Could not load sync settings.")); }
   }, [departmentId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setInstanceUrl(""); setLoginToken(""); void load(); }, [load]);
 
   async function request<T extends object = Record<string, unknown>>(path: string, method: string, body?: object) {
     const response = await fetch(path, { method, headers: { "x-department-id": departmentId, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -84,14 +96,16 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setFeedback(""); setError("");
+    event.preventDefault(); setBusy(true); setChangingConnection(departmentId); setFeedback(""); setError("");
     try {
       await request("/api/modules/sync/churchtools", "PUT", { instanceUrl, ...(loginToken.trim() ? { loginToken: loginToken.trim() } : {}) });
+      if (currentDepartment.current !== departmentId) return;
+      setConnectionRevision(current => current + 1);
       setLoginToken("");
       await runSync();
       setFeedback(t("ChurchTools connection saved and the first sync is complete.")); await load();
     } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not save ChurchTools settings.")); await load(); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setChangingConnection(current => current === departmentId ? undefined : current); }
   }
 
   async function syncNow() {
@@ -132,10 +146,10 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
 
   async function remove() {
     if (!window.confirm(t("Remove ChurchTools sync and permanently delete all people, groups, services, and resources imported by this sync? Bookings attached to imported resources and facts recorded on imported services will also be removed."))) return;
-    setBusy(true); setError(""); setFeedback("");
+    setBusy(true); setChangingConnection(departmentId); setError(""); setFeedback("");
     try { await request("/api/modules/sync/churchtools", "DELETE"); setLoginToken(""); setFeedback(t("Sync settings and imported data removed.")); await load(); }
     catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not remove imported data.")); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setChangingConnection(current => current === departmentId ? undefined : current); }
   }
 
   const totalImported = (status?.peopleCount ?? 0) + (status?.groupCount ?? 0) + (status?.serviceCount ?? 0) + (status?.resourceCount ?? 0);
@@ -159,6 +173,8 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
           .replace("{positions}", String(staffingSummary.positions))
           .replace("{staffed}", String(staffingSummary.eventsWithPositions))
           .replace("{checked}", String(staffingSummary.eventsChecked))}</p>
+        {Boolean(staffingSummary.skippedAmbiguousRoster) && <p>{t("Skipped {count} event matches that had local staffing, an existing ChurchTools link, or multiple matching local events.")
+          .replace("{count}", String(staffingSummary.skippedAmbiguousRoster))}</p>}
         {staffingSummary.eventsChecked > 0 && <p>{t("If you expected more roles, check the ChurchTools account’s event and service-group visibility.")}</p>}
       </div>}
       {status?.lastSyncError && <p className="sync-feedback sync-feedback-error" role="alert"><CircleAlert size={15} />{t("Last sync failed:")} {t(status.lastSyncError)}</p>}
@@ -190,6 +206,8 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
     {settingsPanel && status?.configured && <MembershipDetails key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} revision={`${status.migration?.previewAt ?? ""}|${status.migration?.page ?? 0}`} t={t} />}
     {settingsPanel && status?.configured && <ArrangementMediaReview key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {settingsPanel && status?.configured && <RecordedEventFactsImport key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
+    {settingsPanel && status?.configured && status.enabled && changingConnection !== departmentId && <EventStaffingRoleMappings
+      key={`${departmentId}|${status.instanceUrl}|${connectionRevision}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {settingsPanel && status?.configured && <ServiceTemplateImport key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {settingsPanel && status?.configured && <VolunteerResponseImport key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {settingsPanel && status?.configured && <VolunteerAbsencePreview key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}

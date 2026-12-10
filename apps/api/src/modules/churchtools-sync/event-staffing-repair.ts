@@ -10,6 +10,8 @@ export type StoredChurchToolsStaffingPosition = Record<string, unknown> & {
   sourcePastorName?: string;
   churchToolsManaged?: boolean;
   churchToolsStaffingRef?: string;
+  churchToolsStaffingServiceRef?: string;
+  churchToolsStaffingConcealed?: true;
 };
 
 export type ChurchToolsStaffingCandidate = {
@@ -78,10 +80,17 @@ export function reconcileChurchToolsStaffing(
   let redacted = 0;
   let adopted = 0;
   let reviewRequired = 0;
+  let identityChanged = false;
   for (const candidate of candidates) {
     const { ref, concealed, position } = candidate;
     const indexes = ref ? storedRefs.get(ref) ?? [] : [];
     if ((ref && !refs.has(ref)) || indexes.length > 1) {
+      for (const index of indexes) {
+        if (!positions[index].churchToolsStaffingServiceRef) continue;
+        const { churchToolsStaffingServiceRef: _ambiguous, ...role } = positions[index];
+        positions[index] = role;
+        identityChanged = true;
+      }
       reviewRequired++;
       continue;
     }
@@ -94,14 +103,32 @@ export function reconcileChurchToolsStaffing(
     const currentPosition = current[index];
     if (concealed) {
       const { contactId, sourceAssigneeName, sourcePastorName, sourceResponseStatus, churchToolsAgendaGroup,
-        assigneeName, responseStatus, ...role } = currentPosition;
+        assigneeName, responseStatus, churchToolsStaffingServiceRef, churchToolsStaffingConcealed, ...role } = currentPosition;
       const currentSourceStatus = position?.sourceResponseStatus;
       concealedIndexes.push(index);
       if (contactId || sourceAssigneeName !== concealedChurchToolsAssigneeLabel || sourcePastorName || sourceResponseStatus !== currentSourceStatus
         || churchToolsAgendaGroup || assigneeName || responseStatus) {
-        positions[index] = { ...role, sourceAssigneeName: concealedChurchToolsAssigneeLabel,
+        positions[index] = { ...role, churchToolsStaffingConcealed: true, sourceAssigneeName: concealedChurchToolsAssigneeLabel,
           ...(currentSourceStatus ? { sourceResponseStatus: currentSourceStatus } : {}) };
         redacted++;
+      } else if (churchToolsStaffingServiceRef || !churchToolsStaffingConcealed) {
+        positions[index] = { ...role, churchToolsStaffingConcealed: true, sourceAssigneeName: concealedChurchToolsAssigneeLabel,
+          ...(currentSourceStatus ? { sourceResponseStatus: currentSourceStatus } : {}) };
+        identityChanged = true;
+      }
+    } else {
+      const confirmed = position && !candidate.unresolvedAssignee && sameRole(currentPosition, position)
+        && label(currentPosition.category) === label(position.category) && sameVisibleAssignee(currentPosition, position);
+      const nextServiceRef = confirmed ? position.churchToolsStaffingServiceRef : undefined;
+      if (currentPosition.churchToolsStaffingServiceRef !== nextServiceRef
+        || (confirmed && currentPosition.churchToolsStaffingConcealed)) {
+        const { churchToolsStaffingServiceRef: _serviceRef, churchToolsStaffingConcealed, ...role } = currentPosition;
+        positions[index] = {
+          ...role,
+          ...(!confirmed && churchToolsStaffingConcealed ? { churchToolsStaffingConcealed } : {}),
+          ...(nextServiceRef ? { churchToolsStaffingServiceRef: nextServiceRef } : {}),
+        };
+        identityChanged = true;
       }
     }
     if (ref && !currentPosition.churchToolsStaffingRef) {
@@ -130,7 +157,8 @@ export function reconcileChurchToolsStaffing(
       const { ref, position } = unmatched[i];
       if (ref && position && label(row.category) === label(position.category)) {
         const { sourceAssignmentId: _legacyId, ...role } = row;
-        positions[index] = { ...role, churchToolsManaged: true, churchToolsStaffingRef: ref };
+        positions[index] = { ...role, churchToolsManaged: true, churchToolsStaffingRef: ref,
+          ...(position.churchToolsStaffingServiceRef ? { churchToolsStaffingServiceRef: position.churchToolsStaffingServiceRef } : {}) };
         adopted++;
       }
     }
@@ -148,7 +176,32 @@ export function reconcileChurchToolsStaffing(
     positions.push({ ...position, churchToolsManaged: true, ...(ref ? { churchToolsStaffingRef: ref } : {}) });
     imported++;
   }
-  return { positions, imported, redacted, adopted, reviewRequired, concealedIndexes };
+  return { positions, imported, redacted, adopted, reviewRequired, concealedIndexes, identityChanged };
+}
+
+// Refresh only source-owned slots proven equivalent by their occurrence assignment ID.
+// Locally edited and ambiguous slots stay in their original order.
+export function refreshManagedChurchToolsStaffing(
+  current: readonly StoredChurchToolsStaffingPosition[],
+  source: readonly StoredChurchToolsStaffingPosition[],
+) {
+  const unique = (positions: readonly StoredChurchToolsStaffingPosition[]) =>
+    uniqueChurchToolsStaffingRefs(positions.map(position => ({ ref: position.churchToolsStaffingRef })));
+  const currentRefs = unique(current);
+  const sourceRefs = unique(source);
+  const replacements = new Map(source.flatMap(position => {
+    const ref = position.churchToolsStaffingRef;
+    return ref && sourceRefs.has(ref) ? [[ref, position] as const] : [];
+  }));
+  return current.map(position => {
+    if (!position.churchToolsManaged) return position;
+    const ref = position.churchToolsStaffingRef;
+    const replacement = ref && currentRefs.has(ref) ? replacements.get(ref) : undefined;
+    if (replacement) return replacement;
+    if (!position.churchToolsStaffingServiceRef) return position;
+    const { churchToolsStaffingServiceRef: _unverified, ...role } = position;
+    return role;
+  });
 }
 
 type EditableStaffingPosition = {

@@ -4,7 +4,8 @@ import { isSourceManagedServicePosition, type StoredServicePosition } from "./ev
 
 type DutyResponse = "pending" | "accepted" | "declined";
 type ResponseAtIndex = { contactId: string; status: DutyResponse };
-type ChangeScope = { staffing_role_id: string; category_key: string };
+export type StaffingRoleWatchScope = { staffing_role_id: string; category_key: string; source_service_ref?: string };
+type ChangeScope = Omit<StaffingRoleWatchScope, "source_service_ref">;
 type DutyRoster = {
   positions: readonly StoredServicePosition[];
   responses?: ReadonlyMap<number, ResponseAtIndex>;
@@ -54,14 +55,22 @@ export async function queueStaffingRoleWatchChanges(
   before: DutyRoster,
   after: DutyRoster,
 ) {
-  const changes = staffingRoleWatchChanges(before, after);
+  await enqueueStaffingRoleWatchScopes(client, departmentId, eventId, staffingRoleWatchChanges(before, after));
+}
+
+export async function enqueueStaffingRoleWatchScopes(
+  client: Pick<PoolClient, "query">,
+  departmentId: string,
+  eventId: string,
+  changes: readonly StaffingRoleWatchScope[],
+) {
   if (!changes.length) return;
   await client.query(
-    `INSERT INTO service_staffing_role_watch_jobs(department_id,user_id,staffing_role_id,event_id,category_key,mode,due_at)
-     SELECT event.department_id,subscription.user_id,role.id,event.id,change.category_key,subscription.mode,
+    `INSERT INTO service_staffing_role_watch_jobs(department_id,user_id,staffing_role_id,event_id,category_key,source_service_ref,mode,due_at)
+     SELECT event.department_id,subscription.user_id,role.id,event.id,change.category_key,change.source_service_ref,subscription.mode,
             CASE WHEN subscription.mode='instant' THEN now()
                  ELSE date_bin(INTERVAL '3 hours',now(),TIMESTAMPTZ '2000-01-01 00:00:00Z')+INTERVAL '3 hours' END
-       FROM jsonb_to_recordset($3::jsonb) change(staffing_role_id uuid,category_key text)
+       FROM jsonb_to_recordset($3::jsonb) change(staffing_role_id uuid,category_key text,source_service_ref text)
        JOIN service_staffing_roles role ON role.department_id=$1 AND role.id=change.staffing_role_id
        JOIN service_staffing_role_subscriptions subscription ON subscription.department_id=$1 AND subscription.staffing_role_id=role.id
        JOIN department_memberships member ON member.department_id=$1 AND member.user_id=subscription.user_id
@@ -71,7 +80,8 @@ export async function queueStaffingRoleWatchChanges(
        LEFT JOIN pg_timezone_names zone ON zone.name=site.time_zone
        LEFT JOIN service_staffing_categories role_category ON role_category.department_id=$1 AND role_category.category_key=lower(btrim(role.category))
        LEFT JOIN service_staffing_categories event_category ON event_category.department_id=$1 AND event_category.category_key=change.category_key
-      WHERE role.archived_at IS NULL AND event.source_system IS NULL AND event.cancelled_at IS NULL
+      WHERE role.archived_at IS NULL AND event.cancelled_at IS NULL
+        AND (event.source_system IS NULL OR (change.source_service_ref IS NOT NULL AND event.source_system='churchtools'))
         AND account.is_enabled AND NOT account.is_service_user AND NOT (account.must_change_password AND account.can_change_password)
         AND (member.role='site_admin' OR 'events_manage'=ANY(member.permissions) OR
           (role_category.member_visible IS DISTINCT FROM FALSE AND event_category.member_visible IS DISTINCT FROM FALSE))

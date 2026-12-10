@@ -4,6 +4,7 @@ import { staffingCategoryKey } from "../../event-staffing-categories.js";
 import type { EmailConnector, ModuleServerContext } from "../module-sdk.js";
 import { renderNotificationEmail } from "./email-templates.js";
 import { eventStaffMailOrigin } from "./event-staff-mail.js";
+import { churchToolsWatchSourceRef, type ChurchToolsStaffingWatchPosition } from "../../event-churchtools-staffing-watch.js";
 
 type Batch = { department_id: string; user_id: string; staffing_role_id: string; mode: "instant" | "digest"; due_at: string };
 type Recipient = { email: string; language: UserLanguage; manager: boolean; role_category: string };
@@ -121,6 +122,31 @@ async function eventsWithOnlyHiddenPositions(client: PoolClient, key: string[], 
     .map(event => event.id);
 }
 
+async function eligibleChurchToolsJobs(client: PoolClient, key: string[], hidden: ReadonlySet<string>) {
+  const { rows: [storage] } = await client.query<{ ready: boolean }>(`
+    SELECT to_regclass('public.churchtools_event_staffing_role_mappings') IS NOT NULL
+       AND EXISTS (SELECT 1 FROM service_staffing_role_watch_jobs job
+         WHERE ${claimFilter} AND job.source_service_ref IS NOT NULL) AS ready`, key);
+  if (!storage?.ready) return [];
+  const { rows } = await client.query<{
+    id: string; source_service_ref: string; category_key: string; positions: ChurchToolsStaffingWatchPosition[] | null;
+  }>(`
+    SELECT job.id,job.source_service_ref,job.category_key,event.positions
+    FROM service_staffing_role_watch_jobs job
+    JOIN churchtools_event_staffing_role_mappings mapping ON mapping.department_id=job.department_id
+      AND mapping.staffing_role_id=job.staffing_role_id AND mapping.source_service_ref=job.source_service_ref
+      AND mapping.updated_at<=job.created_at
+    JOIN churchtools_sync_settings settings ON settings.department_id=mapping.department_id
+      AND settings.instance_url=mapping.instance_url AND settings.enabled
+    JOIN service_events event ON event.department_id=job.department_id AND event.id=job.event_id
+    WHERE ${claimFilter} AND (event.source_system IS NULL OR event.source_system='churchtools')
+    ORDER BY event.id,job.id FOR SHARE OF settings,mapping,event`, key);
+  return rows.filter(job => !hidden.has(job.category_key)
+    && Array.isArray(job.positions) && job.positions.some(position =>
+      churchToolsWatchSourceRef(position) === job.source_service_ref && staffingCategoryKey(position.category) === job.category_key))
+    .map(job => job.id);
+}
+
 async function readEligibleEvents(client: PoolClient, key: string[], recipient: Recipient, hasRedundancy: boolean) {
   const siteId = key[0];
   const { rows: [site] } = await client.query<{ zone: string }>(`
@@ -135,6 +161,7 @@ async function readEligibleEvents(client: PoolClient, key: string[], recipient: 
     if (hidden.has(staffingCategoryKey(recipient.role_category))) return [];
   }
   const hiddenEvents = hidden.size ? await eventsWithOnlyHiddenPositions(client, key, hidden) : [];
+  const churchToolsJobs = await eligibleChurchToolsJobs(client, key, hidden);
   const { rows: events } = await client.query<VisibleEvent>(`
     WITH eligible AS MATERIALIZED (
       SELECT job.id,event.id AS event_id,event.title,event.event_date,event.start_time
@@ -142,11 +169,12 @@ async function readEligibleEvents(client: PoolClient, key: string[], recipient: 
       JOIN service_events event ON event.department_id=job.department_id AND event.id=job.event_id
       ${hasRedundancy ? "LEFT JOIN sync_site_redundancy redundancy ON redundancy.department_id=job.department_id" : ""}
       WHERE ${claimFilter}
-        AND event.source_system IS NULL AND event.cancelled_at IS NULL
+        AND event.cancelled_at IS NULL
+        AND ((job.source_service_ref IS NULL AND event.source_system IS NULL
+               AND job.category_key<>ALL($8::text[]) AND event.id<>ALL($9::uuid[])) OR job.id=ANY($10::uuid[]))
         AND ((event.is_all_day AND event.event_date>=(statement_timestamp() AT TIME ZONE $7)::date)
           OR (NOT event.is_all_day AND (event.event_date+event.start_time) AT TIME ZONE $7>statement_timestamp()))
         ${hasRedundancy ? "AND (redundancy.promoted_at IS NULL OR job.created_at>=redundancy.promoted_at)" : ""}
-        AND job.category_key<>ALL($8::text[]) AND event.id<>ALL($9::uuid[])
       FOR UPDATE OF job FOR SHARE OF event
     ), skipped AS (
       UPDATE service_staffing_role_watch_jobs job SET state='skipped'
@@ -155,7 +183,7 @@ async function readEligibleEvents(client: PoolClient, key: string[], recipient: 
       SELECT DISTINCT event_id,title,event_date,start_time FROM eligible
     )
     SELECT event_id,title,count(*) OVER()::int AS total FROM events ORDER BY event_date,start_time,event_id LIMIT 12`,
-  [...key, site.zone, [...hidden], hiddenEvents]);
+  [...key, site.zone, [...hidden], hiddenEvents, churchToolsJobs]);
   return events;
 }
 
