@@ -3,6 +3,8 @@ import type { Pool } from "pg";
 import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
 import type { WebsitePageCalendarOccurrence } from "./calendar-content.js";
 import type { WebsiteSiteIdentity } from "./site-identity.js";
+import { websiteRedirectRequestPath } from "./redirect-path.js";
+import { readWebsitePageRedirect } from "./redirects.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readPublishedWebsitePage, type PublicWebsitePage } from "./publication-source.js";
 
@@ -252,13 +254,14 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     ${renderSiteIdentity(language, view.identity)}`, siteIdentityHead(view.identity, view.siteTitle));
 }
 
-async function readPage(pool: Pool, siteId: string, segments: string[]) {
+async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const result = await readPublishedWebsitePage(client, siteId, segments);
+    const page = segments ? await readPublishedWebsitePage(client, siteId, segments) : null;
+    const redirect = !page && redirectPath ? await readWebsitePageRedirect(client, siteId, redirectPath) : null;
     await client.query("COMMIT");
-    return result;
+    return { page, redirect };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -279,11 +282,17 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
     const { siteId } = request.params;
     const path = request.params["*"]?.replace(/\/$/, "") ?? "";
     const segments = path ? path.split("/") : [];
-    if (!pool || !isDatabaseReady() || !activation.isEnabled() || !uuid.test(siteId) || segments.length > 16
-        || segments.some(segment => segment.length > 80 || !slug.test(segment))) return unavailable();
+    if (!pool || !isDatabaseReady() || !activation.isEnabled() || !uuid.test(siteId)) return unavailable();
+    const normalizedSiteId = siteId.toLowerCase();
+    const legacy = websiteRedirectRequestPath(request.url);
+    const redirectPath = legacy?.siteId === normalizedSiteId ? legacy.sourcePath : null;
+    const canonical = segments.length <= 16 && segments.every(segment => segment.length <= 80 && slug.test(segment));
+    if (!canonical && !redirectPath) return unavailable();
     try {
-      const view = await readPage(pool, siteId.toLowerCase(), segments);
-      return view ? reply.send(renderPage(language, view)) : unavailable();
+      const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath);
+      if (page) return reply.send(renderPage(language, page));
+      if (redirect) return reply.redirect(redirect.location, redirect.status);
+      return unavailable();
     } catch (error) {
       request.log.error({ err: error }, "Could not read the public website page.");
       return unavailable();

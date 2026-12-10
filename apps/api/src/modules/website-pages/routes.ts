@@ -12,6 +12,7 @@ import { registerPublicWebsitePages } from "./public-page.js";
 import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from "./image-library.js";
 import { registerPublicWebsitePageImages } from "./public-image.js";
 import { readWebsiteSiteIdentity, saveWebsiteSiteIdentity } from "./site-identity.js";
+import { registerWebsitePageRedirects } from "./redirects.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
 import { isWebsitePageCalendarSelectable, listWebsitePageCalendars, readWebsitePageCalendarContent } from "./calendar-content.js";
@@ -317,6 +318,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   }
 
   registerWebsitePageImageLibrary(app, operate);
+  registerWebsitePageRedirects(app, operate);
 
   function target(request: FastifyRequest<Target>, reply: FastifyReply, write: boolean, run: (id: string) => Operation) {
     const id = normalizeWebsitePageId(request.params.id);

@@ -1,0 +1,45 @@
+.website-redirects-layout {
+  display: grid;
+  grid-template-columns: minmax(14rem, 1fr) minmax(0, 1.5fr);
+  align-items: start;
+  gap: 1.25rem;
+  margin-top: 1rem;
+}
+
+.website-redirects-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+  align-items: end;
+  margin-block: .55rem;
+}
+
+.website-redirects-search label,
+.website-redirects-editor label {
+  display: grid;
+  gap: .25rem;
+}
+
+.website-redirects-search input,
+.website-redirects-editor input:not([type="checkbox"]),
+.website-redirects-editor select {
+  min-width: 0;
+  width: 100%;
+}
+
+.website-redirects-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.website-redirects-layout nav { margin-top: .5rem; }
+.website-redirects-editor { display: grid; gap: .65rem; }
+.website-redirects-editor .website-redirects-checkbox { display: flex; align-items: center; gap: .45rem; }
+.website-redirects-list { display: grid; gap: .45rem; list-style: none; padding: 0; margin: 0; }
+.website-redirects-list button { display: grid; gap: .25rem; width: 100%; text-align: left; overflow-wrap: anywhere; }
+.website-redirects-list button[aria-pressed="true"] { outline: .125rem solid currentColor; }
+.website-redirects-layout p, .website-redirects-layout h4 { margin: 0; }
+.website-redirects-layout h3 { margin: 0 0 .55rem; }
+.website-redirects-layout p + h3 { margin-top: .65rem; }
+.website-redirects-confirm { margin-top: .7rem; border: 1px solid var(--line, currentColor); border-radius: .45rem; padding: .65rem; }
+.website-redirects-confirm p { margin-block: .5rem; overflow-wrap: anywhere; }
+
+@media (max-width: 50rem) {
+  .website-redirects-layout { grid-template-columns: minmax(0, 1fr); }
+}

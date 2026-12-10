@@ -1,5 +1,6 @@
 import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
+import { websiteRedirectRequestPath } from "./modules/website-pages/redirect-path.js";
 import { isRequiredGroupLeaderError } from "./modules/community/group-type-leadership.js";
 import { normalizeEventDescription } from "./service-event-description.js";
 import { prepareSignupQuestions, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
@@ -585,7 +586,8 @@ app.addHook("preHandler", async (request, reply) => {
       || publicWebsiteFeedEmbedPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteNewsPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteCalendarPath.test(new URL(request.url, "http://localhost").pathname)
-      || publicWebsitePagesPath.test(new URL(request.url, "http://localhost").pathname)
+      || publicWebsitePagesPath.test(request.url.split("?", 1)[0] ?? "")
+      || websiteRedirectRequestPath(request.url) !== null
       || publicWebsitePageImagePath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsitePeoplePath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteGroupsPath.test(new URL(request.url, "http://localhost").pathname)
