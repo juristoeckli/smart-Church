@@ -11,7 +11,8 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const wallFormat = 'YYYY-MM-DD"T"HH24:MI:SS';
 
 export type RegistrationLinks = { groupHref: string | null; eventHref: string | null };
-type AppointmentLinks = WebsiteCalendarReference & { groupId: string | null; eventId: string | null };
+type NativeSignup = { groupId: string | null; eventId: string | null };
+type AppointmentLinks = WebsiteCalendarReference & NativeSignup;
 
 function asUuid(value: unknown) {
   return typeof value === "string" && uuid.test(value) ? value.toLowerCase() : null;
@@ -69,11 +70,28 @@ async function readEventHrefs(client: PoolClient, departmentId: string, eventIds
   return hrefs;
 }
 
+/** Resolve form links after the caller has cleared the website content for publication. */
+export async function readWebsiteCalendarDirectRegistrationLinks(
+  client: PoolClient, departmentId: string, entries: readonly (NativeSignup & { key: string })[], clock: Date,
+): Promise<Map<string, RegistrationLinks>> {
+  const result = new Map<string, RegistrationLinks>();
+  const links = entries.map(row => ({ ...row, groupId: asUuid(row.groupId), eventId: asUuid(row.eventId) }));
+  const groupIds = [...new Set(links.flatMap(row => row.groupId === null ? [] : [row.groupId]))];
+  const eventIds = [...new Set(links.flatMap(row => row.eventId === null ? [] : [row.eventId]))];
+  const groups = await readGroupHrefs(client, departmentId, groupIds, clock);
+  const events = await readEventHrefs(client, departmentId, eventIds);
+  for (const row of links) {
+    const groupHref = row.groupId === null ? null : groups.get(row.groupId) ?? null;
+    const eventHref = row.eventId === null ? null : events.get(row.eventId) ?? null;
+    if (groupHref || eventHref) result.set(row.key, { groupHref, eventHref });
+  }
+  return result;
+}
+
 /** Resolve capabilities only for occurrences already cleared by the public page, in the caller's read transaction. */
 export async function readWebsiteCalendarRegistrationLinks(
   client: PoolClient, departmentId: string, occurrences: readonly WebsiteCalendarReference[], clock: Date,
 ): Promise<Map<string, RegistrationLinks>> {
-  const result = new Map<string, RegistrationLinks>();
   const unique = new Map<string, WebsiteCalendarReference>();
   for (const occurrence of occurrences) {
     const appointmentId = asUuid(occurrence.appointmentId);
@@ -83,7 +101,7 @@ export async function readWebsiteCalendarRegistrationLinks(
     unique.set(occurrenceKey(reference), reference);
   }
   const references = [...unique.values()];
-  if (!references.length) return result;
+  if (!references.length) return new Map();
 
   const { rows } = await client.query<AppointmentLinks>(
     `SELECT appointment.id AS "appointmentId",to_char(reference.original_start,'${wallFormat}') AS "originalStart",
@@ -106,15 +124,5 @@ export async function readWebsiteCalendarRegistrationLinks(
     [departmentId, references.map(row => row.appointmentId), references.map(row => row.originalStart)],
   );
 
-  const links = rows.map(row => ({ ...row, groupId: asUuid(row.groupId), eventId: asUuid(row.eventId) }));
-  const groupIds = [...new Set(links.flatMap(row => row.groupId === null ? [] : [row.groupId]))];
-  const eventIds = [...new Set(links.flatMap(row => row.eventId === null ? [] : [row.eventId]))];
-  const groups = await readGroupHrefs(client, departmentId, groupIds, clock);
-  const events = await readEventHrefs(client, departmentId, eventIds);
-  for (const row of links) {
-    const groupHref = row.groupId === null ? null : groups.get(row.groupId) ?? null;
-    const eventHref = row.eventId === null ? null : events.get(row.eventId) ?? null;
-    if (groupHref || eventHref) result.set(occurrenceKey(row), { groupHref, eventHref });
-  }
-  return result;
+  return readWebsiteCalendarDirectRegistrationLinks(client, departmentId, rows.map(row => ({ ...row, key: occurrenceKey(row) })), clock);
 }

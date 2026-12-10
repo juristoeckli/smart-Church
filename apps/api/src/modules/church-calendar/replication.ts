@@ -2,6 +2,8 @@ import { eventDescriptionPlainText, parseCalendarTemplateCreationSettings, parse
 import { normalizeCalendarImageMetadata } from "./image-metadata.js";
 import { calendarImageContentMatches } from "./appointment-image-upload.js";
 import { parseCalendarInfoScreenName, parseCalendarInfoScreenSettings } from "./info-screen-settings.js";
+import { assertWebsiteCalendarManualReferences, protectExistingWebsiteCalendarManualAppointments,
+  validateWebsiteCalendarManualSnapshot, websiteCalendarManualScopeError } from "./website-calendar-manual-replication.js";
 import { validateWebsiteCalendarSnapshot } from "./website-calendar-snapshot.js";
 import type { PoolClient } from "pg";
 import { collectCalendarBookingEvidence, requireCalendarBookingModules, validateCalendarBookingSnapshots } from "../../calendar-booking-replication.js";
@@ -32,10 +34,11 @@ const tables = {
   websiteSettings: { name: "church_calendar_website_settings", key: "department_id", columns: "page_id revision title calendar_ids horizon_days display_limit enabled last_import_at next_import_at import_complete show_registration_links show_appointment_images website_tag_keys" },
   websiteOccurrences: { name: "church_calendar_website_occurrences", key: "appointment_id,original_start", columns: "appointment_id original_start calendar_id starts_at projected" },
   websiteCustomizations: { name: "church_calendar_website_customizations", key: "appointment_id,original_start", columns: "appointment_id original_start revision preview_title preview_text hidden" },
+  websiteManualAppointments: { name: "church_calendar_website_manual_appointments", key: "id", columns: "id revision title description place url all_day starts_at ends_at topic_keys group_id event_id published_at" },
 } satisfies Record<string, { name: string; columns: string; key: string; child?: boolean }>;
 type Table = keyof typeof tables;
 type Row = Record<string, unknown>;
-type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20; calendarBookingEvidence?: string } & Record<Table, Row[]>;
+type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21; calendarBookingEvidence?: string } & Record<Table, Row[]>;
 const keys = Object.keys(tables) as Table[];
 const descriptionVersions: Partial<Record<Table, number>> = { appointments: 9, templates: 9, tags: 10 };
 const wallTimes = new Set(["starts_at", "ends_at", "original_start", "occurrence_start"]);
@@ -111,7 +114,7 @@ function normalizeInfoScreens(rows: Row[]) {
 }
 
 function readSnapshot(input: unknown): Snapshot {
-  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12 && input.version !== 13 && input.version !== 14 && input.version !== 15 && input.version !== 16 && input.version !== 17 && input.version !== 18 && input.version !== 19 && input.version !== 20)) {
+  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12 && input.version !== 13 && input.version !== 14 && input.version !== 15 && input.version !== 16 && input.version !== 17 && input.version !== 18 && input.version !== 19 && input.version !== 20 && input.version !== 21)) {
     throw new Error("The Church Calendar snapshot is invalid.");
   }
   const version = input.version;
@@ -126,7 +129,8 @@ function readSnapshot(input: unknown): Snapshot {
       && (column !== "show_appointment_images" || version >= 19)
       && (column !== "website_tag_keys" || version >= 20));
     const legacyMissingTable = (version < 13 && key === "templateImages") || (version < 15 && key === "infoScreens")
-      || (version < 16 && (key === "websiteSettings" || key === "websiteOccurrences")) || (version < 17 && key === "websiteCustomizations");
+      || (version < 16 && (key === "websiteSettings" || key === "websiteOccurrences")) || (version < 17 && key === "websiteCustomizations")
+      || (version < 21 && key === "websiteManualAppointments");
     const rows = (version === 7 && key === "eventChatSettings") || (legacyMissingTable && !Object.hasOwn(input, key)) ? [] : input[key];
     if (!Array.isArray(rows) || (legacyMissingTable && rows.length !== 0) || !rows.every((row) => record(row) &&
       Object.keys(row).length === columns.length && columns.every((column) => Object.hasOwn(row, column)))) {
@@ -153,10 +157,13 @@ function readSnapshot(input: unknown): Snapshot {
   }
   validateTemplateImages(snapshot);
   validateWebsiteCalendarSnapshot(snapshot.websiteSettings, snapshot.websiteOccurrences, snapshot.websiteCustomizations);
+  validateWebsiteCalendarManualSnapshot(snapshot.websiteManualAppointments);
   return version >= 12 ? { ...snapshot, templates: snapshot.templates.map(row => normalizeTemplateSettings(row, version >= 14)) } : snapshot;
 }
 
 async function rejectSnapshotDowngrade(client: Pick<PoolClient, "query">, departmentId: string, snapshot: Snapshot) {
+  if (snapshot.version >= 21) return;
+  await protectExistingWebsiteCalendarManualAppointments(client, departmentId);
   if (snapshot.version >= 20) return;
   const websiteTopics = await client.query(
     "SELECT 1 FROM church_calendar_website_settings WHERE department_id=$1 AND cardinality(website_tag_keys)>0", [departmentId],
@@ -237,17 +244,21 @@ async function linkBlocker(client: Pick<PoolClient, "query">, departmentId: stri
 }
 
 async function blockers(client: Pick<PoolClient, "query">, departmentId: string, replication?: ReplicationExportContext) {
-  const state = await client.query<{ stale_member: boolean; invalid_scope: boolean }>(`SELECT
+  const state = await client.query<{ stale_member: boolean; invalid_scope: boolean; invalid_manual_scope: boolean }>(`SELECT
     EXISTS (SELECT 1 FROM church_calendar_calendars calendar WHERE calendar.department_id=$1 AND calendar.scope='personal'
       AND NOT EXISTS (SELECT 1 FROM department_memberships member WHERE member.department_id=$1 AND member.user_id=calendar.owner_user_id))
     OR EXISTS (SELECT 1 FROM church_calendar_meeting_requests request JOIN church_calendar_appointments appointment ON appointment.id=request.appointment_id
       WHERE appointment.department_id=$1
       AND NOT EXISTS (SELECT 1 FROM department_memberships member WHERE member.department_id=$1 AND member.user_id=request.recipient_user_id)) AS stale_member,
     EXISTS (SELECT 1 FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id
-      WHERE calendar.department_id<>appointment.department_id AND (calendar.department_id=$1 OR appointment.department_id=$1)) AS invalid_scope`, [departmentId]);
+      WHERE calendar.department_id<>appointment.department_id AND (calendar.department_id=$1 OR appointment.department_id=$1)) AS invalid_scope,
+    EXISTS (SELECT 1 FROM church_calendar_website_manual_appointments manual
+      LEFT JOIN church_groups grp ON grp.id=manual.group_id
+      LEFT JOIN service_events event ON event.id=manual.event_id
+      WHERE manual.department_id=$1 AND (grp.department_id<>$1 OR event.department_id<>$1)) AS invalid_manual_scope`, [departmentId]);
   const local = state.rows[0];
   return [await linkBlocker(client, departmentId, replication), local.stale_member ? memberBlocker : null,
-    local.invalid_scope ? scopeBlocker : null].filter((value): value is string => !!value);
+    local.invalid_scope ? scopeBlocker : null, local.invalid_manual_scope ? websiteCalendarManualScopeError : null].filter((value): value is string => !!value);
 }
 
 function assertDependencies(snapshot: Snapshot, core: unknown) {
@@ -324,12 +335,12 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
 }
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<Snapshot> {
-  const snapshot = { version: 20 } as Snapshot;
+  const snapshot = { version: 21 } as Snapshot;
   for (const key of keys) {
     const table = tables[key];
     const columns = table.columns.split(" ").map((column) => {
       if (wallTimes.has(column)) return `to_char(item.${column},'YYYY-MM-DD HH24:MI:SS.US') AS ${column}`;
-      if (column === "last_import_at" || column === "next_import_at") {
+      if (column === "last_import_at" || column === "next_import_at" || column === "published_at") {
         return `to_char(item.${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${column}`;
       }
       if (column === "content") return "replace(encode(item.content,'base64'),chr(10),'') AS content";
@@ -343,6 +354,7 @@ async function collect(client: Pick<PoolClient, "query">, departmentId: string):
     snapshot[key] = key === "templates" ? rows.map(row => normalizeTemplateSettings(row, true))
       : key === "infoScreens" ? normalizeInfoScreens(rows) : rows;
   }
+  validateWebsiteCalendarManualSnapshot(snapshot.websiteManualAppointments);
   return snapshot;
 }
 
@@ -401,7 +413,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     return totals.rows[0].count;
   };
   context.replication.register({
-    schemaVersion: "20",
+    schemaVersion: "21",
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean(await count(pool, departmentId) || (await blockers(pool, departmentId)).length);
@@ -451,6 +463,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
       }
       const snapshot = readSnapshot(input);
       await rejectSnapshotDowngrade(client, departmentId, snapshot);
+      await assertWebsiteCalendarManualReferences(client, departmentId, snapshot.websiteManualAppointments);
       const pageId = snapshot.websiteSettings[0]?.page_id;
       if (pageId) {
         const collision = await client.query(
@@ -461,12 +474,16 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     },
     async prepareRestore(client, departmentId, input) {
       if (input === undefined) return;
+      if (record(input) && input.version === 21) {
+        await client.query("DELETE FROM church_calendar_website_manual_appointments WHERE department_id=$1", [departmentId]);
+      }
       for (const key of ["websiteSettings", "infoScreens", "eventChatSettings", "calendars", "generations", "tags", "agendaPublications", "signupDeactivations"] as const) {
         await client.query(`DELETE FROM ${tables[key].name} WHERE department_id=$1`, [departmentId]);
       }
     },
     async restoreSnapshot(client, departmentId, input, restoreContext) {
       const snapshot = readSnapshot(input);
+      await assertWebsiteCalendarManualReferences(client, departmentId, snapshot.websiteManualAppointments);
       // Restore exceptions and extra dates before reminders and meeting requests.
       for (const key of keys) await insert(client, departmentId, key, snapshot[key], restoreContext);
       return { recordCount: keys.reduce((sum, key) => sum + snapshot[key].length, 0) };

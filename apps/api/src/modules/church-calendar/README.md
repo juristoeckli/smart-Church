@@ -47,6 +47,8 @@ Site administrators can separately enable **Show appointment images**. Public im
 
 Site administrators can approve managed Calendar tags as visitor topics. Visitors can combine a calendar and a topic filter. Per-occurrence tags take precedence over series tags. Topic approvals follow the stable source key when a tag is renamed and stop showing tags whose definitions are removed. Calendar standby snapshots preserve topic approvals from v20.
 
+Use **Standalone website appointments** to draft, publish, withdraw and duplicate timed or all-day entries created for the website. Timed appointments follow the location’s clock. Each entry can include a place, an HTTPS link, approved topics, and existing public native group or service-event signup links. The public page combines standalone and imported entries in date order and applies the same horizon, selected topic and display limit. An explicit source calendar filter shows only that calendar. The standalone drafts and publication state are included in Calendar standby snapshots from v21.
+
 ## Follow-up parity work
 
 The iCalendar feed expands appointments one year ahead. Resource bookings and event staffing remain available through the signed-in Calendar.

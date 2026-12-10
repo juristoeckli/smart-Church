@@ -3,7 +3,8 @@ import type { Pool, PoolClient } from "pg";
 import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { websiteCalendarWindow } from "./website-calendar.js";
-import { readWebsiteCalendarRegistrationLinks, type RegistrationLinks } from "./website-calendar-registration-links.js";
+import { readWebsiteCalendarDirectRegistrationLinks, readWebsiteCalendarRegistrationLinks, type RegistrationLinks } from "./website-calendar-registration-links.js";
+import { readPublishedWebsiteCalendarManualAppointments, type WebsiteCalendarManualOccurrence } from "./website-calendar-manual.js";
 import { readWebsiteCalendarImageMetadata, type WebsiteCalendarImageMetadata } from "./website-calendar-image.js";
 import { normalizeWebsiteCalendarTopicKey, readWebsiteCalendarOccurrenceTopicKeys, readWebsiteCalendarTopicChoices,
   type WebsiteCalendarTopicChoice } from "./website-calendar-topics.js";
@@ -18,13 +19,13 @@ const cacheBatchSize = 100;
 const contentPolicy = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const copy = {
   en: { title: "Website calendar", unavailable: "This calendar page is unavailable.", filters: "Filter events by calendar", topics: "Filter events by topic", allTopics: "All topics",
-    all: "All calendars", allDay: "All day", details: "Event website", groupRegistration: "Sign up for the group", eventRegistration: "Register for the event", aiImage: "AI-generated image", empty: "No events match this selection." },
+    all: "All calendars", standalone: "Website appointment", allDay: "All day", details: "Event website", groupRegistration: "Sign up for the group", eventRegistration: "Register for the event", aiImage: "AI-generated image", empty: "No events match this selection." },
   de: { title: "Website-Kalender", unavailable: "Diese Kalenderseite ist nicht verfügbar.", filters: "Veranstaltungen nach Kalender filtern", topics: "Veranstaltungen nach Thema filtern", allTopics: "Alle Themen",
-    all: "Alle Kalender", allDay: "Ganztägig", details: "Website zur Veranstaltung", groupRegistration: "Für die Gruppe anmelden", eventRegistration: "Für die Veranstaltung anmelden", aiImage: "KI-generiertes Bild", empty: "Für diese Auswahl sind keine Veranstaltungen vorhanden." },
+    all: "Alle Kalender", standalone: "Website-Termin", allDay: "Ganztägig", details: "Website zur Veranstaltung", groupRegistration: "Für die Gruppe anmelden", eventRegistration: "Für die Veranstaltung anmelden", aiImage: "KI-generiertes Bild", empty: "Für diese Auswahl sind keine Veranstaltungen vorhanden." },
   fr: { title: "Calendrier du site", unavailable: "Cette page de calendrier est indisponible.", filters: "Filtrer les événements par calendrier", topics: "Filtrer les événements par sujet", allTopics: "Tous les sujets",
-    all: "Tous les calendriers", allDay: "Toute la journée", details: "Site de l’événement", groupRegistration: "S’inscrire au groupe", eventRegistration: "S’inscrire à l’événement", aiImage: "Image générée par IA", empty: "Aucun événement ne correspond à cette sélection." },
+    all: "Tous les calendriers", standalone: "Rendez-vous du site", allDay: "Toute la journée", details: "Site de l’événement", groupRegistration: "S’inscrire au groupe", eventRegistration: "S’inscrire à l’événement", aiImage: "Image générée par IA", empty: "Aucun événement ne correspond à cette sélection." },
   it: { title: "Calendario del sito", unavailable: "Questa pagina del calendario non è disponibile.", filters: "Filtra gli eventi per calendario", topics: "Filtra gli eventi per argomento", allTopics: "Tutti gli argomenti",
-    all: "Tutti i calendari", allDay: "Tutto il giorno", details: "Sito dell’evento", groupRegistration: "Iscriviti al gruppo", eventRegistration: "Iscriviti all’evento", aiImage: "Immagine generata con IA", empty: "Nessun evento corrisponde a questa selezione." },
+    all: "Tutti i calendari", standalone: "Appuntamento del sito", allDay: "Tutto il giorno", details: "Sito dell’evento", groupRegistration: "Iscriviti al gruppo", eventRegistration: "Iscriviti all’evento", aiImage: "Immagine generata con IA", empty: "Nessun evento corrisponde a questa selezione." },
 };
 type Language = keyof typeof copy;
 const locales = Object.fromEntries(Object.keys(copy).map(language => [language, {
@@ -42,9 +43,14 @@ type CachedReference = WebsiteCalendarReference & {
   calendarId: string; startsAt: string; cursorStart: string; cursorOriginal: string;
   previewTitle: string | null; previewText: string | null;
 };
+type AgendaEntry =
+  | { kind: "imported"; occurrence: WebsiteCalendarOccurrence }
+  | { kind: "standalone"; occurrence: WebsiteCalendarManualOccurrence };
+type AgendaTime = Pick<WebsiteCalendarOccurrence, "allDay" | "startsAt" | "endsAt" | "startsAtUtc" | "endsAtUtc" | "startDate" | "endDateExclusive">;
 type CalendarPage = {
-  title: string; calendars: Choice[]; topics: WebsiteCalendarTopicChoice[]; occurrences: WebsiteCalendarOccurrence[];
-  registrationLinks: Map<string, RegistrationLinks>; images: Map<string, WebsiteCalendarImageMetadata>;
+  title: string; calendars: Choice[]; topics: WebsiteCalendarTopicChoice[]; occurrences: AgendaEntry[];
+  registrationLinks: Map<string, RegistrationLinks>; standaloneRegistrationLinks: Map<string, RegistrationLinks>;
+  images: Map<string, WebsiteCalendarImageMetadata>;
 };
 
 function visitorLanguage(header: string | undefined): Language {
@@ -87,7 +93,7 @@ function html(language: Language, title: string, content: string) {
 </style></head><body><main><header><h1>${escapeHtml(title)}</h1></header>${content}</main></body></html>`;
 }
 
-function renderTime(language: Language, occurrence: WebsiteCalendarOccurrence) {
+function renderTime(language: Language, occurrence: AgendaTime) {
   const { date, time } = locales[language];
   const makeTime = (clock: string, display: string) => `<time datetime="${escapeHtml(clock)}">${escapeHtml(display)}</time>`;
   if (occurrence.allDay) {
@@ -114,8 +120,11 @@ function renderPhoto(language: Language, pageId: string, occurrence: WebsiteCale
     style="object-position:${image.focalX}% ${image.focalY}%">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>`;
 }
 
-function renderOccurrence(language: Language, occurrence: WebsiteCalendarOccurrence, registration: RegistrationLinks | undefined, photo: string) {
+function renderOccurrence(language: Language, entry: AgendaEntry, registration: RegistrationLinks | undefined, photo: string) {
   const languageCopy = copy[language];
+  const occurrence = entry.occurrence;
+  const calendarName = entry.kind === "imported" ? entry.occurrence.calendarName : languageCopy.standalone;
+  const subtitle = entry.kind === "imported" ? entry.occurrence.subtitle : "";
   const links = [
     { href: occurrence.url, label: languageCopy.details },
     { href: registration?.groupHref, label: languageCopy.groupRegistration },
@@ -123,10 +132,10 @@ function renderOccurrence(language: Language, occurrence: WebsiteCalendarOccurre
   ].flatMap(({ href, label }) => href
     ? [`<a href="${escapeHtml(href)}" rel="noreferrer noopener">${escapeHtml(label)}</a>`] : []).join("");
   return `<article><div><p class="schedule">${renderTime(language, occurrence)}</p>
-    <p class="calendar">${escapeHtml(occurrence.calendarName)}</p></div>
+    <p class="calendar">${escapeHtml(calendarName)}</p></div>
     <div><h3>${escapeHtml(occurrence.title)}</h3>
     ${photo}
-    ${occurrence.subtitle ? `<p class="subtitle">${escapeHtml(occurrence.subtitle)}</p>` : ""}
+    ${subtitle ? `<p class="subtitle">${escapeHtml(subtitle)}</p>` : ""}
     ${occurrence.place ? `<p class="place">${escapeHtml(occurrence.place)}</p>` : ""}
     ${occurrence.description ? `<p class="description">${escapeHtml(occurrence.description)}</p>` : ""}
     ${links ? `<p class="event-links">${links}</p>` : ""}</div></article>`;
@@ -151,17 +160,21 @@ function renderPage(language: Language, pageId: string, filters: CalendarFilters
   ).join("");
   const topicNavigation = topics || filters.topic
     ? `<nav aria-label="${escapeHtml(languageCopy.topics)}"><a href="${filterUrl(pageId, { calendar: filters.calendar })}"${filters.topic ? "" : ' aria-current="page"'}>${escapeHtml(languageCopy.allTopics)}</a>${topics}</nav>` : "";
-  const byDay = new Map<string, WebsiteCalendarOccurrence[]>();
-  for (const occurrence of page.occurrences) {
-    const day = occurrence.startsAt.slice(0, 10);
+  const byDay = new Map<string, AgendaEntry[]>();
+  for (const entry of page.occurrences) {
+    const day = entry.occurrence.startsAt.slice(0, 10);
     const sameDay = byDay.get(day);
-    if (sameDay) sameDay.push(occurrence);
-    else byDay.set(day, [occurrence]);
+    if (sameDay) sameDay.push(entry);
+    else byDay.set(day, [entry]);
   }
-  const sections = [...byDay].map(([day, occurrences]) => `<section aria-labelledby="day-${day}">
+  const sections = [...byDay].map(([day, entries]) => `<section aria-labelledby="day-${day}">
     <h2 id="day-${day}"><time datetime="${day}">${escapeHtml(locales[language].date.format(startOfDay(day)))}</time></h2>
-    ${occurrences.map(occurrence => renderOccurrence(language, occurrence,
-      page.registrationLinks.get(occurrenceKey(occurrence)), renderPhoto(language, pageId, occurrence, page.images.get(occurrence.appointmentId)))).join("")}</section>`).join("");
+    ${entries.map(entry => {
+      if (entry.kind === "standalone") return renderOccurrence(language, entry, page.standaloneRegistrationLinks.get(entry.occurrence.id), "");
+      const occurrence = entry.occurrence;
+      return renderOccurrence(language, entry, page.registrationLinks.get(occurrenceKey(occurrence)),
+        renderPhoto(language, pageId, occurrence, page.images.get(occurrence.appointmentId)));
+    }).join("")}</section>`).join("");
   return html(language, page.title, navigation + topicNavigation + (sections || `<p class="empty">${escapeHtml(languageCopy.empty)}</p>`));
 }
 
@@ -232,18 +245,35 @@ async function readPage(pool: Pool, pageId: string, filters: CalendarFilters): P
     const allowed = new Set(settings.calendarIds);
     const calendars = (await listWebsitePublicCalendars(client, settings.departmentId)).filter(calendar => allowed.has(calendar.id));
     const selected = calendars.filter(calendar => !filters.calendar || calendar.id === filters.calendar).map(calendar => calendar.id);
-    const topics = calendars.length ? await readWebsiteCalendarTopicChoices(client, settings.departmentId, settings.topicKeys) : [];
+    const topics = await readWebsiteCalendarTopicChoices(client, settings.departmentId, settings.topicKeys);
     const window = websiteCalendarWindow(settings.horizonDays, settings.timeZone, settings.clock);
-    const occurrences = !filters.topic || topics.some(topic => topic.key === filters.topic)
-      ? await readCachedLiveOccurrences(client, settings, selected, window, filters.topic) : [];
+    const topicAllowed = !filters.topic || topics.some(topic => topic.key === filters.topic);
+    const imported = topicAllowed ? await readCachedLiveOccurrences(client, settings, selected, window, filters.topic) : [];
+    const standalone = topicAllowed && !filters.calendar
+      ? await readPublishedWebsiteCalendarManualAppointments(client, settings.departmentId, window,
+          { topicKey: filters.topic, limit: settings.displayLimit }) : [];
+    const occurrences: AgendaEntry[] = [
+      ...imported.map(occurrence => ({ kind: "imported" as const, occurrence })),
+      ...standalone.map(occurrence => ({ kind: "standalone" as const, occurrence })),
+    ];
+    const entryKey = (entry: AgendaEntry) => entry.kind === "imported" ? occurrenceKey(entry.occurrence) : entry.occurrence.id;
+    occurrences.sort((left, right) => left.occurrence.startsAt.localeCompare(right.occurrence.startsAt)
+      || entryKey(left).localeCompare(entryKey(right)) || left.kind.localeCompare(right.kind));
+    const visible = occurrences.slice(0, settings.displayLimit);
+    const currentImported = visible.flatMap(entry => entry.kind === "imported" ? [entry.occurrence] : []);
+    const currentStandalone = visible.flatMap(entry => entry.kind === "standalone" ? [entry.occurrence] : []);
     const registrationLinks = settings.showRegistrationLinks
-      ? await readWebsiteCalendarRegistrationLinks(client, settings.departmentId, occurrences, settings.clock)
+      ? await readWebsiteCalendarRegistrationLinks(client, settings.departmentId, currentImported, settings.clock)
+      : new Map<string, RegistrationLinks>();
+    const standaloneRegistrationLinks = settings.showRegistrationLinks
+      ? await readWebsiteCalendarDirectRegistrationLinks(client, settings.departmentId,
+          currentStandalone.map(row => ({ key: row.id, groupId: row.groupId, eventId: row.eventId })), settings.clock)
       : new Map<string, RegistrationLinks>();
     const images = settings.showAppointmentImages
-      ? await readWebsiteCalendarImageMetadata(client, settings.departmentId, occurrences.map(occurrence => occurrence.appointmentId))
+      ? await readWebsiteCalendarImageMetadata(client, settings.departmentId, currentImported.map(occurrence => occurrence.appointmentId))
       : new Map<string, WebsiteCalendarImageMetadata>();
     await client.query("COMMIT");
-    return { title: settings.title, calendars, topics, occurrences, registrationLinks, images };
+    return { title: settings.title, calendars, topics, occurrences: visible, registrationLinks, standaloneRegistrationLinks, images };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;

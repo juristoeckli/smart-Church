@@ -174,7 +174,7 @@ function credentialParameter(name: string) {
   return credentialParameters.has(normalized) || /(?:token|secret|password|signature)$/.test(normalized);
 }
 
-function publicHttpsUrl(value: string) {
+export function publicHttpsUrl(value: string) {
   const safe = safeEventDescriptionLink(value);
   if (!safe?.startsWith("https://")) return null;
   const url = new URL(safe);

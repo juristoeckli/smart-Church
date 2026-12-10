@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { translateModuleText, type ModuleSettingsContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsiteCalendarEditor } from "./WebsiteCalendarEditor";
+import { WebsiteCalendarManual } from "./WebsiteCalendarManual";
 import "./website-calendar-settings.css";
 
 type SettingsProps = ModuleSettingsContext & { onImportedContentChange?: () => void };
@@ -405,5 +406,6 @@ export function WebsiteCalendarModuleSettings(props: ModuleSettingsContext) {
   return <>
     <WebsiteCalendarSettings {...props} onImportedContentChange={() => setImportGeneration(current => current + 1)} />
     <WebsiteCalendarEditor {...props} importGeneration={importGeneration} />
+    <WebsiteCalendarManual {...props} />
   </>;
 }
