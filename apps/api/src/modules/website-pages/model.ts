@@ -1,0 +1,147 @@
+import { safeEventDescriptionLink } from "@smart-church/contracts";
+
+export const websitePagesModuleId = "website-pages";
+export const maxWebsitePageDepth = 16;
+export const maxRevision = 2_147_483_647;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const singleLineControls = /\p{Cc}/u;
+const multilineControls = /[^\P{Cc}\t\n]/u;
+const credentialQuery = /^(?:auth|authorization|authcode|authorizationcode|code|credential|credentials|key|apikey|accesskey|privatekey|clientsecret|password|passwd|pwd|secret|session|sessionid|sig|signature|token|jwt|bearer|samlresponse)$|(?:token|secret|password|signature)$/;
+
+export type WebsitePageBlock =
+  | { type: "text"; text: string }
+  | { type: "link"; label: string; href: string }
+  | { type: "page"; label: string; pageId: string };
+
+export type WebsitePageContent = {
+  title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
+  showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: WebsitePageBlock[];
+};
+
+export type WebsitePageMetadata = Omit<WebsitePageContent, "blocks">;
+export type WebsitePageGraphNode = { id: string; slug: string; draft: WebsitePageMetadata; published: WebsitePageMetadata | null };
+export type WebsitePageNav = { id: string; parentId: string | null; label: string; path: string };
+
+export function normalizeWebsitePageId(value: unknown): string | null {
+  return typeof value === "string" && uuid.test(value) ? value.toLowerCase() : null;
+}
+
+export function isWebsitePageSlug(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 80 && slug.test(value);
+}
+
+export function websitePageLine(value: unknown, maxLength: number, required = false): string | null {
+  if (typeof value !== "string") return null;
+  const clean = value.trim();
+  return (!required || clean.length > 0) && clean.length <= maxLength && !singleLineControls.test(clean) ? clean : null;
+}
+
+function plainText(value: unknown) {
+  if (typeof value !== "string") return null;
+  const clean = value.replace(/\r\n?/g, "\n").trim();
+  return clean.length > 0 && clean.length <= 4000 && !multilineControls.test(clean) ? clean : null;
+}
+
+function containsCredential(value: string) {
+  return credentialQuery.test(value.toLowerCase().replace(/[^a-z0-9]/g, ""));
+}
+
+function publicLink(value: unknown) {
+  if (typeof value !== "string" || value.length > 2000) return null;
+  const safe = safeEventDescriptionLink(value.trim());
+  if (!safe?.startsWith("https://") || safe.length > 2000) return null;
+  const url = new URL(safe);
+  if ([...url.searchParams.keys()].some(containsCredential)) return null;
+  try {
+    if (decodeURIComponent(url.hash.slice(1)).split(/[?&;/]/)
+      .some(part => part.includes("=") && containsCredential(part.split("=", 1)[0]!))) return null;
+  } catch {
+    return null;
+  }
+  return safe;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function block(value: unknown): WebsitePageBlock | null {
+  if (!record(value)) return null;
+  if (value.type === "text" && Object.keys(value).length === 2) {
+    const text = plainText(value.text);
+    return text ? { type: "text", text } : null;
+  }
+  if (Object.keys(value).length !== 3) return null;
+  const label = websitePageLine(value.label, 120, true);
+  if (!label) return null;
+  if (value.type === "link") {
+    const href = publicLink(value.href);
+    return href ? { type: "link", label, href } : null;
+  }
+  if (value.type === "page") {
+    const pageId = normalizeWebsitePageId(value.pageId);
+    return pageId ? { type: "page", label, pageId } : null;
+  }
+  return null;
+}
+
+export function normalizeWebsitePageContent(value: unknown): WebsitePageContent | null {
+  if (!record(value) || !Array.isArray(value.blocks) || value.blocks.length > 60
+    || (value.layout !== "standard" && value.layout !== "portal") || typeof value.showInNavigation !== "boolean"
+    || typeof value.sortOrder !== "number" || !Number.isInteger(value.sortOrder) || value.sortOrder < 0 || value.sortOrder > 10_000) return null;
+  const title = websitePageLine(value.title, 160, true);
+  const subtitle = websitePageLine(value.subtitle, 200);
+  const parentId = normalizeWebsitePageId(value.parentId);
+  const navigationLabel = websitePageLine(value.navigationLabel, 100);
+  if (!title || subtitle === null || (value.parentId !== null && !parentId) || navigationLabel === null) return null;
+  const blocks: WebsitePageBlock[] = [];
+  for (const entry of value.blocks) {
+    const cleaned = block(entry);
+    if (!cleaned) return null;
+    blocks.push(cleaned);
+  }
+  return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
+    navigationLabel, sortOrder: value.sortOrder, blocks };
+}
+
+export function websitePageRevision(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= maxRevision;
+}
+
+export function pageMetadata({ blocks: _blocks, ...metadata }: WebsitePageContent): WebsitePageMetadata {
+  return metadata;
+}
+
+/** Drafts and the visible copy have separate parent graphs. Validate the affected branch of each. */
+export function isValidWebsitePageParent(
+  graph: ReadonlyMap<string, WebsitePageGraphNode>, id: string, desiredParentId: string | null, variant: "draft" | "published",
+) {
+  let depth = 1;
+  let parentId = desiredParentId;
+  const visited = new Set([id]);
+  while (parentId) {
+    if (visited.has(parentId) || depth >= maxWebsitePageDepth) return false;
+    visited.add(parentId);
+    const parent = graph.get(parentId)?.[variant];
+    if (!parent) return false;
+    parentId = parent.parentId;
+    depth += 1;
+  }
+
+  const children = new Map<string, string[]>();
+  for (const node of graph.values()) {
+    const parent = node[variant]?.parentId;
+    if (!parent || node.id === id) continue;
+    const siblings = children.get(parent) ?? [];
+    siblings.push(node.id);
+    children.set(parent, siblings);
+  }
+  const pending = [{ id, depth }];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node.depth > maxWebsitePageDepth) return false;
+    for (const child of children.get(node.id) ?? []) pending.push({ id: child, depth: node.depth + 1 });
+  }
+  return true;
+}

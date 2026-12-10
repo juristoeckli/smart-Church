@@ -524,6 +524,7 @@ const publicCalendarEmbedPath = /^\/api\/public\/church-calendar\/(?:embed|agend
 const publicWebsiteFeedEmbedPath = /^\/api\/public\/community-feed\/embed\/[^/]+$/;
 const publicWebsiteNewsPath = /^\/api\/public\/community-feed\/website-news\/[^/]+$/;
 const publicWebsiteCalendarPath = /^\/api\/public\/church-calendar\/website-calendar\/[^/]+(?:\/images\/[^/]+)?$/;
+const publicWebsitePagesPath = /^\/api\/public\/website-pages\/[^/]+(?:\/[a-z0-9-]+){0,16}\/?$/;
 const publicWebsitePeoplePath = /^\/api\/public\/people-records\/website-people\/(?:sections\/)?[^/]+(?:\/portraits\/[^/]+)?$/;
 const publicWebsiteGroupsPath = /^\/api\/public\/community\/website-groups\/[^/]+(?:\/groups\/[^/]+)?$/;
 const publicExternalFeedPath = /^\/api\/public\/community-feed\/external\/groups(?:\/[^/]+\/posts)?$/;
@@ -583,6 +584,7 @@ app.addHook("preHandler", async (request, reply) => {
       || publicWebsiteFeedEmbedPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteNewsPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteCalendarPath.test(new URL(request.url, "http://localhost").pathname)
+      || publicWebsitePagesPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsitePeoplePath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteGroupsPath.test(new URL(request.url, "http://localhost").pathname)
       || publicExternalFeedPath.test(new URL(request.url, "http://localhost").pathname)

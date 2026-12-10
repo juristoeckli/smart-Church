@@ -1,0 +1,96 @@
+import type { PoolClient } from "pg";
+import {
+  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePagesModuleId,
+  type WebsitePageBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav,
+} from "./model.js";
+
+type Db = Pick<PoolClient, "query">;
+type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
+type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
+type PublicBlock = Exclude<WebsitePageBlock,{ type: "page" }>;
+export type PublicWebsitePage = {
+  siteId: string; siteTitle: string; homePath: string | null;
+  page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[] };
+  navigation: WebsitePageNav[];
+};
+
+export async function readWebsitePageGraph(client: Db, departmentId: string) {
+  const { rows } = await client.query<WebsitePageGraphNode>(`
+    SELECT id,slug,draft-'blocks' AS draft,
+           CASE WHEN published_at<=statement_timestamp() THEN published-'blocks' END AS published
+      FROM website_pages WHERE department_id=$1`, [departmentId]);
+  return new Map(rows.map(row => [row.id, row]));
+}
+
+export function projectPublishedWebsitePageGraph(nodes: Iterable<PublishedNode>) {
+  const children = new Map<string | null, PublishedNode[]>();
+  for (const node of nodes) {
+    if (!node.published || !isWebsitePageSlug(node.slug)) continue;
+    const parent = node.published.parentId;
+    const siblings = children.get(parent) ?? [];
+    siblings.push(node);
+    children.set(parent, siblings);
+  }
+  const compare = (left: PublishedNode, right: PublishedNode) =>
+    left.published!.sortOrder - right.published!.sortOrder || left.slug.localeCompare(right.slug) || left.id.localeCompare(right.id);
+  for (const siblings of children.values()) siblings.sort(compare);
+
+  const paths = new Map<string, { path: string }>();
+  const pageIds = new Map<string, string>();
+  const navigation: WebsitePageNav[] = [];
+  const roots = children.get(null) ?? [];
+  function visit(node: PublishedNode, path: string, depth: number, navParent: string | null) {
+    const content = node.published;
+    if (depth > maxWebsitePageDepth || paths.has(node.id) || !content) return;
+    const current = path + "/" + node.slug;
+    paths.set(node.id, { path: current });
+    pageIds.set(current, node.id);
+    const nav = content.showInNavigation;
+    if (nav) {
+      navigation.push({ id: node.id, parentId: navParent, label: content.navigationLabel || content.title, path: current });
+    }
+    for (const child of children.get(node.id) ?? []) visit(child, current, depth + 1, nav ? node.id : navParent);
+  }
+  for (const node of roots) visit(node, "", 1, null);
+  return { paths, pageIds, navigation,
+    defaultHomePageId: roots.find(node => node.published!.showInNavigation)?.id ?? roots[0]?.id ?? null };
+}
+
+/** The caller owns a single repeatable read transaction across this projection and response. */
+export async function readPublishedWebsitePage(
+  client: Db, requestedSiteId: string, segments: readonly string[],
+): Promise<PublicWebsitePage | null> {
+  const siteId = normalizeWebsitePageId(requestedSiteId);
+  if (!siteId || segments.length > maxWebsitePageDepth || !segments.every(isWebsitePageSlug)) return null;
+  const { rows: [site] } = await client.query<PublicSettings>(`
+    SELECT settings.department_id AS "departmentId",settings.site_id AS "siteId",settings.title,settings.home_page_id AS "homePageId"
+      FROM website_page_settings settings JOIN departments site ON site.id=settings.department_id
+     WHERE settings.site_id=$1 AND settings.enabled AND $2=ANY(site.enabled_modules)`, [siteId, websitePagesModuleId]);
+  if (!site) return null;
+
+  const { rows } = await client.query<PublishedNode>(`
+    SELECT id,slug,published-'blocks' AS published FROM website_pages
+     WHERE department_id=$1 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [site.departmentId]);
+  const graph = projectPublishedWebsitePageGraph(rows);
+  const home = site.homePageId && graph.paths.has(site.homePageId) ? site.homePageId : graph.defaultHomePageId;
+  const id = segments.length ? graph.pageIds.get("/" + segments.join("/")) : home;
+  const path = id ? graph.paths.get(id)?.path : null;
+  if (!id || !path) return null;
+
+  const { rows: [page] } = await client.query<{ published: unknown }>(`
+    SELECT published FROM website_pages
+     WHERE department_id=$1 AND id=$2 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [site.departmentId, id]);
+  const content = normalizeWebsitePageContent(page?.published);
+  if (!content) return null;
+  const blocks: PublicBlock[] = [];
+  for (const item of content.blocks) {
+    if (item.type !== "page") blocks.push(item);
+    else {
+      const href = graph.paths.get(item.pageId)?.path;
+      if (href) blocks.push({ type: "link", label: item.label, href });
+    }
+  }
+  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null,
+    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks },
+    navigation: graph.navigation };
+}

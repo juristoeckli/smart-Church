@@ -1,0 +1,298 @@
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { PoolClient } from "pg";
+import type { ModuleServerContext } from "../module-sdk.js";
+import {
+  isValidWebsitePageParent, isWebsitePageSlug, maxRevision, normalizeWebsitePageContent, normalizeWebsitePageId,
+  websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageContent, type WebsitePageGraphNode,
+  type WebsitePageMetadata,
+} from "./model.js";
+import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./publication-source.js";
+import { registerPublicWebsitePages } from "./public-page.js";
+import { registerWebsitePagesReplication } from "./replication.js";
+
+const base = "/api/modules/website-pages";
+const pageLimit = 50;
+const defaultTitle = "Church Website";
+const config = { realtimeBroadcast: false } as const;
+const unavailable = { error: "Website Pages is temporarily unavailable." };
+const denied = { error: "Site administrator access is required to manage Website Pages." };
+const disabled = { error: "Website Pages is disabled for this location." };
+const missing = { error: "Website page not found." };
+const invalid = { error: "Enter valid website page details." };
+const invalidSettings = { error: "Enter valid website settings." };
+const invalidParent = { error: "Choose a parent on this website without creating a loop or exceeding 16 levels." };
+const parentNotPublished = { error: "Publish the parent page before publishing this page." };
+const invalidLink = { error: "Choose links to pages from this website." };
+const invalidHome = { error: "Choose a published page from this website as its homepage." };
+const stale = { error: "Website content changed. Reload before saving." };
+const duplicateSlug = { error: "That link suffix is already used on this website." };
+const inUse = { error: "Move the child pages and clear the homepage selection before deleting this page." };
+
+type SiteSettings = { siteId: string | null; revision: number; title: string; enabled: boolean; homePageId: string | null };
+type PageRow<T = WebsitePageContent> = {
+  id: string; slug: string; revision: number; draft: T; published: T | null; publishedAt: Date | null;
+};
+type Target = { Params: { id: string } };
+type Result = { status: number; body?: unknown };
+type Operation = (client: PoolClient, departmentId: string) => Promise<Result>;
+type Graph = Map<string, WebsitePageGraphNode>;
+type PageOperation = (client: PoolClient, departmentId: string, previous: PageRow, graph: Graph) => Promise<Result>;
+type Action = "publish" | "withdraw" | "delete";
+
+const initialSettings: SiteSettings = { siteId: null, revision: 0, title: defaultTitle, enabled: false, homePageId: null };
+const siteColumns = 'site_id AS "siteId",revision,title,enabled,home_page_id AS "homePageId"';
+const pageColumns = 'id,slug,revision,draft,published,published_at AS "publishedAt"';
+const contentFields = ["title","subtitle","layout","parentId","showInNavigation","navigationLabel","sortOrder","blocks"];
+
+function result(body?: unknown, status = 200): Result {
+  return { status, body };
+}
+
+function hasFields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+async function readSiteSettings(client: PoolClient, departmentId: string) {
+  const { rows: [settings] } = await client.query<SiteSettings>(
+    `SELECT ${siteColumns} FROM website_page_settings WHERE department_id=$1`, [departmentId],
+  );
+  return settings ?? initialSettings;
+}
+
+async function siteAuthority(client: PoolClient, departmentId: string, actorId: string, write: boolean) {
+  const { rows: [authority] } = await client.query<{ enabled: boolean }>(`
+    SELECT $3=ANY(site.enabled_modules) AS enabled FROM departments site
+    JOIN department_memberships member ON member.department_id=site.id AND member.user_id=$2
+    JOIN app_users account ON account.id=member.user_id
+    WHERE site.id=$1 AND member.role='site_admin' AND account.is_enabled AND NOT account.is_service_user
+      AND NOT (account.must_change_password AND account.can_change_password)
+    ${write ? "FOR SHARE OF site,member,account" : ""}`, [departmentId, actorId, websitePagesModuleId]);
+  return authority;
+}
+
+async function saveSettings(client: PoolClient, departmentId: string, body: unknown) {
+  if (!hasFields(body, ["title","enabled","homePageId","expectedRevision"])) return result(invalidSettings, 400);
+  const title = websitePageLine(body.title, 120, true);
+  const homePageId = normalizeWebsitePageId(body.homePageId);
+  const { enabled, expectedRevision } = body;
+  if (!title || typeof enabled !== "boolean" || (body.homePageId !== null && !homePageId)
+    || (expectedRevision !== 0 && !websitePageRevision(expectedRevision))) return result(invalidSettings, 400);
+  const current = await readSiteSettings(client, departmentId);
+  if (current.revision !== expectedRevision) return result(stale, 409);
+  if (homePageId && homePageId !== current.homePageId) {
+    const graph = await readWebsitePageGraph(client, departmentId);
+    if (!projectPublishedWebsitePageGraph(graph.values()).paths.has(homePageId)) return result(invalidHome, 400);
+  }
+
+  if (current.siteId && title === current.title && enabled === current.enabled && homePageId === current.homePageId) return result(current);
+  if (current.revision >= maxRevision) return result(stale, 409);
+  const { rows: [settings] } = current.siteId
+    ? await client.query<SiteSettings>(`
+      UPDATE website_page_settings SET title=$3,enabled=$4,home_page_id=$5,revision=revision+1
+      WHERE department_id=$1 AND revision=$2 RETURNING ${siteColumns}`,
+    [departmentId, expectedRevision, title, enabled, homePageId])
+    : await client.query<SiteSettings>(`
+      INSERT INTO website_page_settings(department_id,site_id,revision,title,enabled,home_page_id)
+      VALUES($1,$2,1,$3,$4,$5) ON CONFLICT (department_id) DO NOTHING RETURNING ${siteColumns}`,
+    [departmentId, randomUUID(), title, enabled, homePageId]);
+  return settings ? result(settings) : result(stale, 409);
+}
+
+async function readPage(client: PoolClient, departmentId: string, id: string) {
+  const { rows: [entry] } = await client.query<PageRow>(
+    `SELECT ${pageColumns} FROM website_pages WHERE department_id=$1 AND id=$2`, [departmentId, id],
+  );
+  return entry;
+}
+
+function withPublishedPath<T>(entry: PageRow<T>, paths: ReturnType<typeof projectPublishedWebsitePageGraph>["paths"]) {
+  return { ...entry, publishedPath: paths.get(entry.id)?.path ?? null };
+}
+
+async function presented(client: PoolClient, departmentId: string, entry: PageRow) {
+  const graph = await readWebsitePageGraph(client, departmentId);
+  return withPublishedPath(entry, projectPublishedWebsitePageGraph(graph.values()).paths);
+}
+
+async function pageLinksAreScoped(
+  client: PoolClient, departmentId: string, graph: Graph, content: WebsitePageContent, previous?: WebsitePageContent,
+) {
+  const retained = new Set(previous?.blocks.flatMap(item => item.type === "page" ? [item.pageId] : []));
+  const missingLinks = [...new Set(content.blocks.flatMap(item => item.type === "page" && !graph.has(item.pageId) ? [item.pageId] : []))];
+  if (missingLinks.some(id => !retained.has(id))) return false;
+  if (!missingLinks.length) return true;
+  const { rowCount } = await client.query(
+    "SELECT 1 FROM website_pages WHERE department_id<>$1 AND id=ANY($2::uuid[]) LIMIT 1", [departmentId, missingLinks],
+  );
+  return !rowCount;
+}
+
+async function createPage(client: PoolClient, departmentId: string, slug: string, draft: WebsitePageContent, id: string) {
+  await client.query(`INSERT INTO website_page_settings(department_id,site_id,revision,title)
+    VALUES ($1,$2,1,$3) ON CONFLICT (department_id) DO NOTHING`, [departmentId, randomUUID(), defaultTitle]);
+  const { rows: [entry] } = await client.query<PageRow>(`
+    INSERT INTO website_pages(department_id,id,slug,revision,draft)
+    VALUES ($1,$2,$3,1,$4::jsonb) ON CONFLICT (department_id,slug) DO NOTHING RETURNING ${pageColumns}`,
+  [departmentId, id, slug, JSON.stringify(draft)]);
+  return entry ? result({ ...entry, publishedPath: null }, 201) : result(duplicateSlug, 409);
+}
+
+async function writePage(client: PoolClient, departmentId: string, body: unknown, previous?: PageRow, loadedGraph?: Graph) {
+  const field = previous ? "expectedRevision" : "slug";
+  if (!hasFields(body, [...contentFields, field])) return result(invalid, 400);
+  const draft = normalizeWebsitePageContent(body);
+  if (!draft || (!previous && !isWebsitePageSlug(body.slug))) return result(invalid, 400);
+  const id = previous?.id ?? randomUUID();
+  const graph = loadedGraph ?? await readWebsitePageGraph(client, departmentId);
+  if (!isValidWebsitePageParent(graph, id, draft.parentId, "draft")) return result(invalidParent, 400);
+  if (!await pageLinksAreScoped(client, departmentId, graph, draft, previous?.draft)) return result(invalidLink, 400);
+  if (!previous) return createPage(client, departmentId, body.slug as string, draft, id);
+  const changed = JSON.stringify(normalizeWebsitePageContent(previous.draft)) !== JSON.stringify(draft);
+  if (!changed) return result(withPublishedPath(previous, projectPublishedWebsitePageGraph(graph.values()).paths));
+  if (previous.revision >= maxRevision) return result(stale, 409);
+  const { rows: [entry] } = await client.query<PageRow>(`
+    UPDATE website_pages SET draft=$4::jsonb,revision=revision+1 WHERE department_id=$1 AND id=$2 AND revision=$3
+    RETURNING ${pageColumns}`, [departmentId, id, previous.revision, JSON.stringify(draft)]);
+  return entry ? result(withPublishedPath(entry, projectPublishedWebsitePageGraph(graph.values()).paths)) : result(stale, 409);
+}
+
+async function changePublication(client: PoolClient, departmentId: string, previous: PageRow, graph: Graph, action: Action) {
+  const { id, revision, draft, published, publishedAt } = previous;
+  const args = [departmentId, id, revision];
+  if (action === "delete") {
+    const settings = await readSiteSettings(client, departmentId);
+    if (settings.homePageId === id || [...graph.values()].some(node => node.id !== id
+      && (node.draft.parentId === id || node.published?.parentId === id))) return result(inUse, 409);
+    const deleted = await client.query("DELETE FROM website_pages WHERE department_id=$1 AND id=$2 AND revision=$3", args);
+    return deleted.rowCount ? result(undefined, 204) : result(stale, 409);
+  }
+
+  if (action === "publish") {
+    if (draft.parentId && !projectPublishedWebsitePageGraph(graph.values()).paths.has(draft.parentId)) {
+      return result(parentNotPublished, 409);
+    }
+    if (!isValidWebsitePageParent(graph, id, draft.parentId, "published")) return result(invalidParent, 409);
+    if (!normalizeWebsitePageContent(draft) || !await pageLinksAreScoped(client, departmentId, graph, draft, draft)) return result(invalidLink, 400);
+  }
+
+  const publishing = action === "publish";
+  const same = publishing ? published && publishedAt && JSON.stringify(published) === JSON.stringify(draft) : !published;
+  if (same) return result(withPublishedPath(previous, projectPublishedWebsitePageGraph(graph.values()).paths));
+  if (revision >= maxRevision) return result(stale, 409);
+  const { rows: [entry] } = await client.query<PageRow>(`
+    UPDATE website_pages SET revision=revision+1,
+      published=CASE WHEN $4 THEN draft ELSE NULL END,published_at=CASE WHEN $4 THEN statement_timestamp() ELSE NULL END
+    WHERE department_id=$1 AND id=$2 AND revision=$3 RETURNING ${pageColumns}`, [...args, publishing]);
+  return entry ? result(await presented(client, departmentId, entry)) : result(stale, 409);
+}
+
+async function scoped(client: PoolClient, departmentId: string, id: string, expectedRevision: unknown, run: PageOperation) {
+  const entry = await readPage(client, departmentId, id);
+  if (!entry) return result(missing, 404);
+  if (!websitePageRevision(expectedRevision)) return result(invalid, 400);
+  if (entry.revision !== expectedRevision) return result(stale, 409);
+  return run(client, departmentId, entry, await readWebsitePageGraph(client, departmentId));
+}
+
+export function registerModuleRoutes(app: FastifyInstance, context: ModuleServerContext) {
+  registerPublicWebsitePages(app, context);
+  registerWebsitePagesReplication(context);
+  async function operate(request: FastifyRequest, reply: FastifyReply, write: boolean, run: Operation) {
+    reply.header("Cache-Control", "private, no-store");
+    const { pool, activation, isDatabaseReady, resolveDepartmentId, validateMutation } = context;
+    if (!pool || !activation.isEnabled() || !isDatabaseReady()) return reply.code(503).send(unavailable);
+    const departmentId = await resolveDepartmentId(request, reply);
+    if (!departmentId) return reply;
+    const user = request.authenticatedUser;
+    if (!user || user.isServiceUser || request.activeDepartmentRole !== "site_admin") return reply.code(403).send(denied);
+    if (write && !validateMutation(request, reply)) return reply;
+
+    const client = await pool.connect();
+    try {
+      await client.query(write ? "BEGIN" : "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      let answer: Result;
+      if (write && !await context.lockDepartmentForWrite(client, departmentId)) {
+        answer = result({ error: "This location is read-only." }, 423);
+      } else {
+        if (write) await client.query("SELECT pg_advisory_xact_lock(hashtextextended('website-pages:' || $1::text,0))", [departmentId]);
+        const authority = await siteAuthority(client, departmentId, user.id, write);
+        if (!authority) answer = result(denied, 403);
+        else if (!authority.enabled) answer = result(disabled, 404);
+        else answer = await run(client, departmentId);
+      }
+      await client.query(answer.status >= 400 ? "ROLLBACK" : "COMMIT");
+      return reply.code(answer.status).send(answer.body);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  function target(request: FastifyRequest<Target>, reply: FastifyReply, write: boolean, run: (id: string) => Operation) {
+    const id = normalizeWebsitePageId(request.params.id);
+    return id ? operate(request, reply, write, run(id)) : reply.code(404).send(missing);
+  }
+
+  app.get(base + "/settings", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
+    result(await readSiteSettings(client, departmentId))));
+  app.put(base + "/settings", { config }, (request, reply) =>
+    operate(request, reply, true, (client, departmentId) => saveSettings(client, departmentId, request.body)));
+
+  app.get<{ Querystring: { q?: string; offset?: number } }>(base + "/pages", {
+    schema: { querystring: { type: "object", properties: { q: { type: "string", maxLength: 120 },
+      offset: { type: "integer", minimum: 0, maximum: 2_147_483_647 } } } },
+  }, (request, reply) => operate(request, reply, false, async (client, departmentId) => {
+    const offset = request.query.offset ?? 0, q = request.query.q?.trim() ?? "";
+    const { rows } = await client.query<PageRow<WebsitePageMetadata>>(`
+      SELECT id,slug,revision,draft-'blocks' AS draft,published-'blocks' AS published,published_at AS "publishedAt"
+      FROM website_pages WHERE department_id=$1 AND (strpos(lower(draft->>'title'),lower($2))>0 OR strpos(slug,lower($2))>0)
+      ORDER BY (draft->>'sortOrder')::int,slug,id LIMIT $3 OFFSET $4`, [departmentId, q, pageLimit + 1, offset]);
+    const graph = await readWebsitePageGraph(client, departmentId);
+    const paths = projectPublishedWebsitePageGraph(graph.values()).paths;
+    return result({ pages: rows.slice(0, pageLimit).map(entry => withPublishedPath(entry, paths)),
+      nextOffset: rows.length > pageLimit ? offset + pageLimit : null });
+  }));
+
+  app.post(base + "/pages", { config }, (request, reply) =>
+    operate(request, reply, true, (client, departmentId) => writePage(client, departmentId, request.body)));
+  app.get<Target>(base + "/pages/:id", (request, reply) => target(request, reply, false, id => async (client, departmentId) => {
+    const entry = await readPage(client, departmentId, id);
+    return entry ? result(await presented(client, departmentId, entry)) : result(missing, 404);
+  }));
+  app.put<Target>(base + "/pages/:id", { config }, (request, reply) =>
+    target(request, reply, true, id => async (client, departmentId) => {
+      const body = request.body;
+      if (!hasFields(body, [...contentFields, "expectedRevision"])) return result(invalid, 400);
+      return scoped(client, departmentId, id, body.expectedRevision, (db, site, entry, graph) => writePage(db, site, body, entry, graph));
+    }));
+  app.delete<Target>(base + "/pages/:id", { config }, (request, reply) => target(request, reply, true,
+    id => async (client, departmentId) => {
+      const body = request.body;
+      if (!hasFields(body, ["expectedRevision"])) return result(invalid, 400);
+      return scoped(client, departmentId, id, body.expectedRevision, (db, site, entry, graph) => changePublication(db, site, entry, graph, "delete"));
+    }));
+  for (const action of ["publish", "withdraw"] as const) {
+    app.post<Target>(base + "/pages/:id/" + action, { config }, (request, reply) => target(request, reply, true,
+      id => async (client, departmentId) => {
+        const body = request.body;
+        if (!hasFields(body, ["expectedRevision"])) return result(invalid, 400);
+        return scoped(client, departmentId, id, body.expectedRevision, (db, site, entry, graph) => changePublication(db, site, entry, graph, action));
+      }));
+  }
+  app.post<Target>(base + "/pages/:id/duplicate", { config }, (request, reply) => target(request, reply, true,
+    id => async (client, departmentId) => {
+      const body = request.body;
+      if (!hasFields(body, ["expectedRevision","slug"]) || !isWebsitePageSlug(body.slug)) return result(invalid, 400);
+      const slug = body.slug;
+      return scoped(client, departmentId, id, body.expectedRevision, async (db, site, entry, graph) => {
+        const newId = randomUUID();
+        if (!isValidWebsitePageParent(graph, newId, entry.draft.parentId, "draft")) return result(invalidParent, 400);
+        if (!await pageLinksAreScoped(db, site, graph, entry.draft, entry.draft)) return result(invalidLink, 400);
+        return createPage(db, site, slug, entry.draft, newId);
+      });
+    }));
+}

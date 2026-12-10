@@ -1,0 +1,234 @@
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { PoolClient } from "pg";
+import type { ModuleServerContext } from "../module-sdk.js";
+import {
+  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId,
+  websitePageLine, websitePageRevision, type WebsitePageContent,
+} from "./model.js";
+
+type Db = Pick<PoolClient, "query">;
+type Settings = {
+  site_id: string; revision: number; title: string; enabled: boolean; home_page_id: string | null;
+};
+type Page = {
+  id: string; slug: string; revision: number; draft: WebsitePageContent;
+  published: WebsitePageContent | null; published_at: string | null;
+};
+type Snapshot = { version: 1; sourceDepartmentId: string; settings: Settings | null; pages: Page[] };
+
+const invalid = "The Website Pages snapshot is invalid.";
+const foreign = "The Website Pages snapshot references a website page at another location.";
+const missing = "The incoming standby snapshot omits existing Website Pages data.";
+const overLimit = "Website Pages data exceeds the supported standby snapshot limit.";
+const protectedSnapshot = "The Website Pages snapshot must be protected for this standby.";
+const maxPages = 100_000;
+const maxSnapshotBytes = 50 * 1024 * 1024;
+const envelopeContext = Buffer.from("smart-church/website-pages/standby/v1", "utf8");
+const canonicalTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasFields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return record(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+function isPageId(value: unknown): value is string {
+  return typeof value === "string" && normalizeWebsitePageId(value) === value;
+}
+
+function isPublishedTime(value: unknown): value is string {
+  if (typeof value !== "string" || !canonicalTime.test(value) || value.startsWith("0000-")) return false;
+  const milliseconds = value.slice(0, 23) + "Z";
+  const date = new Date(milliseconds);
+  return Number.isFinite(date.getTime()) && date.toISOString() === milliseconds;
+}
+
+function isNormalizedContent(input: unknown): input is WebsitePageContent {
+  const normalized = normalizeWebsitePageContent(input);
+  return normalized !== null && isDeepStrictEqual(input, normalized);
+}
+
+function isSettings(value: unknown): value is Settings {
+  return hasFields(value, ["site_id", "revision", "title", "enabled", "home_page_id"])
+    && isPageId(value.site_id) && websitePageRevision(value.revision)
+    && typeof value.title === "string" && websitePageLine(value.title, 120, true) === value.title
+    && typeof value.enabled === "boolean" && (value.home_page_id === null || isPageId(value.home_page_id));
+}
+
+function isPage(value: unknown): value is Page {
+  return hasFields(value, ["id", "slug", "revision", "draft", "published", "published_at"])
+    && isPageId(value.id) && isWebsitePageSlug(value.slug) && websitePageRevision(value.revision)
+    && isNormalizedContent(value.draft) && (value.published === null
+      ? value.published_at === null : isNormalizedContent(value.published) && isPublishedTime(value.published_at));
+}
+
+function validateParentGraphs(pages: Map<string, Page>) {
+  for (const page of pages.values()) {
+    for (const variant of ["draft", "published"] as const) {
+      let parentId = page[variant]?.parentId;
+      const seen = new Set([page.id]);
+      while (parentId) {
+        const parent = pages.get(parentId);
+        if (!parent || seen.has(parentId) || seen.size >= maxWebsitePageDepth) throw new Error(invalid);
+        seen.add(parentId);
+        // A withdrawn parent can still own a published child. This branch remains hidden until the parent is republished.
+        parentId = parent[variant]?.parentId;
+      }
+    }
+  }
+}
+
+function readSnapshot(input: unknown): Snapshot {
+  if (!hasFields(input, ["version", "sourceDepartmentId", "settings", "pages"])
+      || input.version !== 1 || !isPageId(input.sourceDepartmentId)
+      || (input.settings !== null && !isSettings(input.settings))
+      || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
+  const { settings, sourceDepartmentId, pages } = input;
+  const graph = new Map(pages.map(page => [page.id, page]));
+  if ((!settings && pages.length > 0) || graph.size !== pages.length
+      || new Set(pages.map(page => page.slug)).size !== pages.length
+      || (settings?.home_page_id && !graph.has(settings.home_page_id))) throw new Error(invalid);
+  validateParentGraphs(graph);
+  return { version: 1, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)) };
+}
+
+function snapshotBytes(snapshot: Snapshot) {
+  const bytes = Buffer.from(JSON.stringify(snapshot), "utf8");
+  if (bytes.length > maxSnapshotBytes) throw new Error(overLimit);
+  return bytes;
+}
+
+function missingBlockTargets(pages: Page[]) {
+  const ids = new Set(pages.map(page => page.id));
+  const missingTargets = new Set<string>();
+  // Deleting a linked page leaves the internal link dormant in both drafts and published copies.
+  for (const { draft, published } of pages) {
+    for (const content of [draft, published]) {
+      for (const block of content?.blocks ?? []) {
+        if (block.type === "page" && !ids.has(block.pageId)) missingTargets.add(block.pageId);
+      }
+    }
+  }
+  return [...missingTargets];
+}
+
+async function checkReferenceScope(db: Db, departmentId: string, snapshot: Snapshot) {
+  if (!snapshot.settings) return;
+  const { rows: [scope] } = await db.query<{ site_collision: boolean; foreign_page: boolean }>(`
+    SELECT EXISTS (SELECT 1 FROM website_page_settings WHERE department_id<>$1 AND site_id=$2) AS site_collision,
+           EXISTS (SELECT 1 FROM website_pages WHERE department_id<>$1 AND id=ANY($3::uuid[])) AS foreign_page`,
+  [departmentId, snapshot.settings.site_id, missingBlockTargets(snapshot.pages)]);
+  if (scope?.site_collision) throw new Error("The public Website Pages site ID belongs to another location.");
+  if (scope?.foreign_page) throw new Error(foreign);
+}
+
+async function collect(db: Db, departmentId: string) {
+  const settings = await db.query<Settings>(
+    "SELECT site_id,revision,title,enabled,home_page_id FROM website_page_settings WHERE department_id=$1", [departmentId]);
+  const pages = await db.query<Page>(`
+    SELECT id,slug,revision,draft,published,to_char(published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at
+      FROM website_pages WHERE department_id=$1 ORDER BY id`, [departmentId]);
+  const snapshot = readSnapshot({ version: 1, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows });
+  await checkReferenceScope(db, departmentId, snapshot);
+  return snapshot;
+}
+
+async function hasSite(db: Db, departmentId: string) {
+  const result = await db.query("SELECT 1 FROM website_page_settings WHERE department_id=$1", [departmentId]);
+  return result.rowCount === 1;
+}
+
+function openEnvelope(input: unknown, open: (value: string) => string) {
+  if (!hasFields(input, ["version", "sealedKey", "iv", "tag", "ciphertext"]) || input.version !== 1
+      || typeof input.sealedKey !== "string" || input.sealedKey.length > 65_536
+      || typeof input.iv !== "string" || input.iv.length !== 16 || typeof input.tag !== "string" || input.tag.length !== 24
+      || typeof input.ciphertext !== "string" || input.ciphertext.length > Math.ceil(maxSnapshotBytes / 3) * 4) throw new Error(protectedSnapshot);
+  const key = Buffer.from(open(input.sealedKey), "base64");
+  const iv = Buffer.from(input.iv, "base64");
+  const tag = Buffer.from(input.tag, "base64");
+  if (key.length !== 32 || iv.length !== 12 || tag.length !== 16) throw new Error(protectedSnapshot);
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAAD(envelopeContext);
+  decipher.setAuthTag(tag);
+  const plain = Buffer.concat([decipher.update(Buffer.from(input.ciphertext, "base64")), decipher.final()]);
+  if (plain.length > maxSnapshotBytes) throw new Error(overLimit);
+  return readSnapshot(JSON.parse(plain.toString("utf8")));
+}
+
+export function registerWebsitePagesReplication(context: ModuleServerContext) {
+  const { pool, isDatabaseReady } = context;
+  context.replication.register({
+    schemaVersion: "1",
+    requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady() && await hasSite(pool, departmentId)),
+    async inspect(departmentId) {
+      if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["The Website Pages database is unavailable."], recordCount: 0 };
+      const { rows: [counts] } = await pool.query<{ pages: number; settings: number; bytes: string }>(`
+        SELECT count(*)::int AS pages,
+          (SELECT count(*)::int FROM website_page_settings WHERE department_id=$1) AS settings,
+          COALESCE(sum(octet_length(to_jsonb(page)::text)),0)::text AS bytes
+          FROM website_pages page WHERE department_id=$1`, [departmentId]);
+      const recordCount = counts!.pages + counts!.settings;
+      const blockers = counts!.pages > maxPages || Number(counts!.bytes) > maxSnapshotBytes ? [overLimit] : [];
+      return { ready: blockers.length === 0, blockers, recordCount };
+    },
+    async exportSnapshot(client, departmentId) {
+      const snapshot = await collect(client, departmentId);
+      snapshotBytes(snapshot);
+      return snapshot;
+    },
+    async prepareSnapshotForPeer(input, seal) {
+      const plain = snapshotBytes(readSnapshot(input));
+      const key = randomBytes(32), iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      cipher.setAAD(envelopeContext);
+      const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
+      return { version: 1, sealedKey: seal(key.toString("base64")), iv: iv.toString("base64"),
+        tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64") };
+    },
+    async restoreSnapshotFromPeer(input, open) {
+      return openEnvelope(input, open);
+    },
+    restoreDependencies: {
+      moduleIds: ["core-site"],
+      validate(input, dependencies) {
+        const snapshot = readSnapshot(input);
+        const core = dependencies.get("core-site");
+        if (!record(core) || core.sourceDepartmentId !== snapshot.sourceDepartmentId) {
+          throw new Error("The Website Pages snapshot belongs to a different source location than the Core snapshot.");
+        }
+      },
+    },
+    async validateRestoreTarget(client, departmentId, input) {
+      if (input === undefined) {
+        if (await hasSite(client, departmentId)) throw new Error(missing);
+        return;
+      }
+      await checkReferenceScope(client, departmentId, readSnapshot(input));
+    },
+    async restoreSnapshot(client, departmentId, input) {
+      const snapshot = readSnapshot(input);
+      await checkReferenceScope(client, departmentId, snapshot);
+      await client.query("DELETE FROM website_page_settings WHERE department_id=$1", [departmentId]);
+      if (!snapshot.settings) return { recordCount: 0 };
+      const settings = snapshot.settings;
+      await client.query(`
+        INSERT INTO website_page_settings(department_id,site_id,revision,title,enabled,home_page_id) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [departmentId, settings.site_id, settings.revision, settings.title, settings.enabled, settings.home_page_id]);
+      if (snapshot.pages.length) await client.query(`
+        INSERT INTO website_pages(department_id,id,slug,revision,draft,published,published_at)
+        SELECT $1,id,slug,revision,draft,published,published_at FROM jsonb_to_recordset($2::jsonb)
+          AS page(id uuid,slug text,revision integer,draft jsonb,published jsonb,published_at timestamptz)`,
+      [departmentId, JSON.stringify(snapshot.pages)]);
+      return { recordCount: snapshot.pages.length + 1 };
+    },
+    async verifySnapshot(client, departmentId, input) {
+      const expected = readSnapshot(input);
+      const actual = await collect(client, departmentId);
+      const match = isDeepStrictEqual({ ...expected, sourceDepartmentId: departmentId }, actual);
+      return match ? { ready: true, blockers: [] } : { ready: false, blockers: ["Website Pages differ from the signed snapshot."] };
+    },
+  });
+}
