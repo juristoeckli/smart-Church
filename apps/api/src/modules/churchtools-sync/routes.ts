@@ -51,6 +51,7 @@ import { isVisibleChurchToolsHistoryPerson, membershipHistoryCursor, membershipH
 import { fetchGuestWiki, guestWikiCategories, guestWikiIdentity, guestWikiPages, guestWikiRevision, wikiGuid } from "./wiki-copy.js";
 import { formatGuestWikiMarkdown } from "./wiki-copy-format.js";
 import { confirmsPublicStructureEdge, groupSourceGuid, groupSourceId, readStructureDefinition, readStructureGroup, singleVisibleParent } from "./group-structure.js";
+import { importChurchToolsGroupVisibility, normalizeChurchToolsInstanceUrl as normalizeUrl, readChurchToolsGroupPublicProjection, readChurchToolsGroupStatuses, readChurchToolsGroupVisibility } from "./group-visibility-import.js";
 import { isSafeGroupParent, lockGroupHierarchy } from "../../group-hierarchy-parent.js";
 import { churchToolsPersonStatus, churchToolsPersonTags } from "./person-classification.js";
 
@@ -825,15 +826,6 @@ async function checkElvantoArea(apiKey: string, area: ElvantoArea): Promise<{ ar
   const total = Number(container?.total ?? container?.on_this_page ?? elvantoCollection(payload, collection, singular).length);
   return { area, accessible: true, recordCount: Number.isFinite(total) ? total : 0 };
 }
-function normalizeUrl(value: string) {
-  let url: URL;
-  try { url = new URL(value.trim()); } catch { throw new Error("Enter a valid ChurchTools URL."); }
-  if (url.protocol !== "https:" || (url.hostname !== "church.tools" && !url.hostname.endsWith(".church.tools"))) {
-    throw new Error("Use a secure ChurchTools cloud URL, such as https://my-church.church.tools.");
-  }
-  url.pathname = url.pathname.replace(/\/+$/, ""); url.search = ""; url.hash = "";
-  return url.toString().replace(/\/$/, "");
-}
 class ChurchToolsReadError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -855,6 +847,34 @@ async function get(base: string, token: string, path: string, signal = AbortSign
   }
   return await response.json() as JsonObject;
 }
+async function groupVisibilityStatuses(instanceUrl: string, token: string) {
+  const payload = await get(instanceUrl, token, "person/masterdata").catch(() => null);
+  return readChurchToolsGroupStatuses(payload);
+}
+
+function uniqueGroupVisibilityRows(groups: readonly JsonObject[], statuses: Awaited<ReturnType<typeof groupVisibilityStatuses>>) {
+  const observations = groups.map(group => readChurchToolsGroupVisibility(group, statuses));
+  const sourceIds = new Set<string>();
+  const guids = new Set<string>();
+  const duplicateIds = new Set<string>();
+  const duplicateGuids = new Set<string>();
+  for (const observation of observations) {
+    if (!observation) continue;
+    if (sourceIds.has(observation.sourceId)) duplicateIds.add(observation.sourceId);
+    if (guids.has(observation.guid)) duplicateGuids.add(observation.guid);
+    sourceIds.add(observation.sourceId);
+    guids.add(observation.guid);
+  }
+  return observations.map(observation => observation && !duplicateIds.has(observation.sourceId) && !duplicateGuids.has(observation.guid) ? observation : null);
+}
+
+async function groupVisibilityObservation(instanceUrl: string, observation: ReturnType<typeof readChurchToolsGroupVisibility>, statuses: Awaited<ReturnType<typeof groupVisibilityStatuses>>) {
+  if (observation?.visibility === "public" && observation.lifecycle === "active") {
+    observation.publicProjection = await readChurchToolsGroupPublicProjection(instanceUrl, observation.sourceId, statuses);
+  }
+  return observation;
+}
+
 async function listChurchToolsFinancePeriods(base: string, token: string) {
   const [periods, clients] = await Promise.all([get(base, token, "finance/accountingperiods"), get(base, token, "finance/clients")]);
   return readChurchToolsFinancePeriods(periods, clients);
@@ -1568,6 +1588,20 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           get(config.instance_url, token, "events?from=" + from + "&to=" + to + "&include=eventServices").then(rows),
           list(config.instance_url, token, "resources"),
         ]);
+        const visibilityStatuses = groups.some(group => groupSourceId(group.id) && groupSourceGuid(group.guid))
+          ? await groupVisibilityStatuses(config.instance_url, token) : new Map();
+        const visibilityObservations = await mapConcurrent(uniqueGroupVisibilityRows(groups, visibilityStatuses), 6, observation =>
+          groupVisibilityObservation(config.instance_url, observation, visibilityStatuses));
+        const listedGroupIds = groups.map(idOf).filter(Boolean);
+        const { rows: omittedPublicGroups } = await pool.query<{ group_id: string; source_group_id: string; source_group_guid: string }>(`
+          SELECT group_id,source_group_id,source_group_guid::text FROM churchtools_migration_group_visibility
+           WHERE department_id=$1 AND instance_url=$2 AND source_visibility='public' AND source_lifecycle='active'
+             AND public_name IS NOT NULL AND source_group_id<>ALL($3::text[])`, [departmentId, config.instance_url, listedGroupIds]);
+        // An anonymous denial can revoke an earlier proof without a new authenticated group record.
+        const deniedPublicGroups = await mapConcurrent(omittedPublicGroups, 6, async group => {
+          const projection = await readChurchToolsGroupPublicProjection(config.instance_url, group.source_group_id);
+          return projection === null ? group : null;
+        });
         const groupMembers = await mapConcurrent(groups, 8, async (group) => {
           const sourceId = idOf(group);
           if (!sourceId) return null;
@@ -1586,6 +1620,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool, config, token, staffedEvents, false);
         const assignmentsByEvent = new Map(staffedEvents.map(event => [idOf(event), churchToolsAssignments(event)]));
         let skippedAmbiguousRoster = 0;
+        let groupVisibilityChanged = false;
         const db = await pool.connect();
         try {
           await db.query("BEGIN");
@@ -1618,25 +1653,61 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             "SELECT DISTINCT group_id FROM churchtools_migration_membership_details WHERE department_id=$1", [departmentId],
           );
           const groupsWithDetailedMemberships = new Set(archivedGroups.rows.map((row) => row.group_id));
+          const { rows: nativeGroups } = await db.query<{ id: string; source_group_id: string; source_group_guid: string }>(`
+            SELECT local.id,structure.source_group_id,structure.source_group_guid::text
+              FROM churchtools_migration_group_structure structure
+              JOIN church_groups local ON local.department_id=structure.department_id AND local.id=structure.group_id
+              JOIN churchtools_migration_links link ON link.department_id=local.department_id AND link.local_record_id=local.id
+                AND link.area='group' AND link.source_id=structure.source_group_id
+             WHERE structure.department_id=$1 AND structure.instance_url=$2 AND local.source_system IS NULL
+             ORDER BY local.id FOR UPDATE OF local`, [departmentId, config.instance_url]);
+          const nativeGroupsBySource = new Map(nativeGroups.map(group => [group.source_group_id, group]));
           for (const [groupIndex, group] of groups.entries()) {
             const sourceId = idOf(group); const name = firstText(group.name, group.title);
             if (!sourceId || !name) continue;
+            const observation = visibilityObservations[groupIndex];
+            const nativeGroup = nativeGroupsBySource.get(sourceId);
+            if (nativeGroup) {
+              if (observation?.guid === nativeGroup.source_group_guid) {
+                const changed = await importChurchToolsGroupVisibility(db, departmentId, nativeGroup.id, config.instance_url, observation);
+                if (changed) groupVisibilityChanged = true;
+              }
+              continue;
+            }
             const description = firstText(group.description, group.information, group.note).slice(0, 1000);
             const groupType = churchToolsGroupType(group);
-            const found = await db.query<{ id: string }>("SELECT id FROM church_groups WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE", [departmentId, sourceId]);
+            const found = await db.query<{ id: string; instance_url: string | null; source_group_guid: string | null }>(`
+              SELECT grp.id,policy.instance_url,policy.source_group_guid::text
+                FROM church_groups grp LEFT JOIN churchtools_migration_group_visibility policy
+                  ON policy.department_id=grp.department_id AND policy.group_id=grp.id
+               WHERE grp.department_id=$1 AND grp.source_system='churchtools' AND grp.source_id=$2 FOR UPDATE OF grp`,
+            [departmentId, sourceId]);
             let groupId: string;
+            let adopted = false;
             if (found.rowCount) {
-              groupId = found.rows[0].id;
-              await db.query("UPDATE church_groups SET name=$3,description=$4,group_type=CASE WHEN $5<>'' THEN $5 ELSE group_type END,updated_at=now() WHERE id=$1 AND department_id=$2", [groupId, departmentId, name.slice(0, 120), description, groupType]);
+              const existing = found.rows[0];
+              if (existing.instance_url && (existing.instance_url !== config.instance_url || observation?.guid !== existing.source_group_guid)) continue;
+              groupId = existing.id;
+              await db.query(`UPDATE church_groups SET
+                name=CASE WHEN visibility='public' AND visibility_local_override THEN name ELSE $3 END,
+                description=CASE WHEN visibility='public' AND visibility_local_override THEN description ELSE $4 END,
+                group_type=CASE WHEN $5<>'' THEN $5 ELSE group_type END,updated_at=now()
+                WHERE id=$1 AND department_id=$2`, [groupId, departmentId, name.slice(0, 120), description, groupType]);
             } else {
-              const matching = await db.query<{ id: string }>("SELECT id FROM church_groups WHERE department_id=$1 AND source_system IS NULL AND lower(name)=lower($2) ORDER BY created_at LIMIT 1 FOR UPDATE", [departmentId, name]);
+              const matching = await db.query<{ id: string; visibility: string | null }>("SELECT id,visibility FROM church_groups WHERE department_id=$1 AND source_system IS NULL AND lower(name)=lower($2) ORDER BY created_at LIMIT 1 FOR UPDATE", [departmentId, name]);
               if (matching.rowCount) {
+                if (matching.rows[0].visibility === "public") continue;
                 groupId = matching.rows[0].id;
-                await db.query("UPDATE church_groups SET name=$3,description=$4,group_type=CASE WHEN $6<>'' THEN $6 ELSE group_type END,source_system='churchtools',source_id=$5,updated_at=now() WHERE id=$1 AND department_id=$2", [groupId, departmentId, name.slice(0, 120), description, sourceId, groupType]);
+                adopted = true;
+                await db.query("UPDATE church_groups SET name=$3,description=$4,group_type=CASE WHEN $6<>'' THEN $6 ELSE group_type END,source_system='churchtools',source_id=$5,visibility_local_override=TRUE,updated_at=now() WHERE id=$1 AND department_id=$2", [groupId, departmentId, name.slice(0, 120), description, sourceId, groupType]);
               } else {
                 const inserted = await db.query<{ id: string }>("INSERT INTO church_groups (id,department_id,name,description,group_type,source_system,source_id) VALUES (gen_random_uuid(),$1,$2,$3,$4,'churchtools',$5) RETURNING id", [departmentId, name.slice(0, 120), description, groupType, sourceId]);
                 groupId = inserted.rows[0].id;
               }
+            }
+            if (observation && !adopted) {
+              const changed = await importChurchToolsGroupVisibility(db, departmentId, groupId, config.instance_url, observation);
+              if (changed) groupVisibilityChanged = true;
             }
             const importedMembers = groupMembers[groupIndex];
             if (importedMembers !== null && !groupsWithDetailedMemberships.has(groupId)) {
@@ -1649,8 +1720,27 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               }
             }
           }
-          if (groups.length) await db.query(`DELETE FROM church_groups church_group WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])
-            AND NOT EXISTS (SELECT 1 FROM churchtools_migration_membership_details membership WHERE membership.department_id=$1 AND membership.group_id=church_group.id)`, [departmentId, groups.map(idOf).filter(Boolean)]);
+          for (const group of deniedPublicGroups) {
+            if (!group) continue;
+            const match = await db.query(`SELECT 1 FROM church_groups grp
+              JOIN churchtools_migration_group_visibility policy ON policy.department_id=grp.department_id AND policy.group_id=grp.id
+              WHERE grp.department_id=$1 AND grp.id=$2 AND policy.instance_url=$3 AND policy.source_group_id=$4
+                AND policy.source_group_guid=$5 AND policy.source_visibility='public' AND policy.public_name IS NOT NULL
+              FOR UPDATE OF grp`, [departmentId, group.group_id, config.instance_url, group.source_group_id, group.source_group_guid]);
+            if (match.rowCount) {
+              const changed = await importChurchToolsGroupVisibility(db, departmentId, group.group_id, config.instance_url, {
+                sourceId: group.source_group_id, guid: group.source_group_guid, visibility: null, lifecycle: null, publicProjection: null,
+              });
+              if (changed) groupVisibilityChanged = true;
+            }
+          }
+          if (listedGroupIds.length) await db.query(`DELETE FROM church_groups church_group WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])
+            AND NOT (visibility IS NOT DISTINCT FROM 'public' AND visibility_local_override)
+            AND NOT EXISTS (SELECT 1 FROM churchtools_migration_group_visibility policy
+                            WHERE policy.department_id=$1 AND policy.group_id=church_group.id
+                              AND (policy.instance_url<>$3 OR policy.source_visibility='public'))
+            AND NOT EXISTS (SELECT 1 FROM churchtools_migration_membership_details membership WHERE membership.department_id=$1 AND membership.group_id=church_group.id)`,
+          [departmentId, listedGroupIds, config.instance_url]);
           for (const resource of resources) {
             const sourceId = idOf(resource);
             const name = firstText(resource.name, resource.title, resource.resourceName);
@@ -1777,6 +1867,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           await db.query("COMMIT");
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
+        if (groupVisibilityChanged) deps.realtime.publish("core:groups:changed", departmentId, { action: "group-visibility-changed" });
         await pool.query("UPDATE churchtools_sync_settings SET last_sync_at=now(),last_sync_error=NULL,people_count=$2,group_count=$3,service_count=$4,updated_at=now() WHERE department_id=$1", [departmentId, people.length, groups.length, services.length]);
         const activeServices = services.filter(event => event.cancelled !== true);
         return {
@@ -1818,6 +1909,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           request.body.includeMembershipDetails ? get(config.instance_url, token, "group/roles").then(readChurchToolsGroupRoles) : null,
         ]);
         if (![peopleResult, groupsResult, resourcesResult, eventsResult].every((result) => result.complete)) return reply.code(413).send({ error: "At least one ChurchTools list exceeds the complete preview limit of 20,000 records. Narrow the migration date range and preview again." });
+        const visibilityStatuses = groupsResult.items.some(group => groupSourceId(group.id) && groupSourceGuid(group.guid))
+          ? await groupVisibilityStatuses(config.instance_url, token) : new Map();
+        const visibilityObservations = uniqueGroupVisibilityRows(groupsResult.items, visibilityStatuses);
         const bookingHistory = request.body.includeBookingHistory
           ? await listChurchToolsBookingHistory(config, token, resourcesResult.items, request.body.startDate, request.body.endDate)
           : null;
@@ -1931,11 +2025,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             return { area: "person", sourceId, ...(typeof person.id === "number" && Number.isSafeInteger(person.id) && person.id > 0
               ? { personInstanceUrl: config.instance_url } : {}), firstName: firstText(person.firstName, person.first_name, person.firstname, person.givenName), lastName: firstText(person.lastName, person.last_name, person.lastname, person.familyName), email: firstText(person.email, person.emailAddress) || null, phone: firstText(person.mobile, person.phonePrivate, person.phoneWork, person.phone) || null, sourceProfile: { ...sourceProfile, relationships }, relationshipsCount: relationships.length, unmappedFields: Object.keys(person).filter((key) => !["id", "firstName", "first_name", "firstname", "givenName", "lastName", "last_name", "lastname", "familyName", "email", "emailAddress", "mobile", "phonePrivate", "phoneWork", "phone"].includes(key)) };
           }),
-          ...groupsResult.items.map((group) => {
+          ...groupsResult.items.map((group, groupIndex) => {
+            const visibility = visibilityObservations[groupIndex];
             const memberships = membersByGroup.get(idOf(group));
             const memberDetails = (memberships?.members ?? []).map(groupMembershipSnapshot).filter((item): item is JsonObject => item !== null);
             return { area: "group", sourceId: idOf(group), name: firstText(group.name, group.title).slice(0, 120), description: firstText(group.description, group.information, group.note).slice(0, 1000), groupType: churchToolsGroupType(group), memberSourceIds: memberDetails.map((member) => member.sourcePersonId), memberDetails,
-              groupInstanceUrl: config.instance_url, groupSourceGuid: groupSourceId(group.id) ? groupSourceGuid(group.guid) : null,
+              groupInstanceUrl: config.instance_url, groupSourceGuid: visibility?.guid ?? null,
+              ...(visibility ? { groupVisibilityReview: true, sourceVisibility: visibility.visibility, sourceLifecycle: visibility.lifecycle } : {}),
               ...(memberships?.detailed ? {
                 detailedMemberships: memberships.detailed, membershipInstanceUrl: config.instance_url,
                 includeMembershipCustomFields: request.body.includeMembershipCustomFields === true,
@@ -2043,7 +2139,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           }
           return summary;
         }, { members: 0, concealed: 0, unknownRoles: 0, withRestrictedDetails: 0, customFields: 0, eligibleCustomFields: 0, excludedCustomFields: 0 });
-        return { complete: true, total: records.length, create, update, review, invalid, unmappedFields, startDate: request.body.startDate, endDate: request.body.endDate, eventAgendas, agendaGroupNotes, groupMemberships, songCatalog: songCatalog && { songs: songCatalog.length, arrangements: songCatalog.reduce((total, song) => total + song.arrangements.length, 0), conflicts: records.filter((record) => record.action === "review_song_conflict").length }, bookingHistory: bookingHistory && { series: bookingHistory.length, occurrences: bookingHistory.reduce((total, booking) => total + booking.occurrences.length, 0), anonymized: bookingHistory.filter((booking) => booking.anonymized).length }, sample: records.slice(0, 40).map((record) => ({ area: record.area, name: record.area === "person" ? `${record.firstName} ${record.lastName}`.trim() : record.name ?? record.title, email: record.email, date: record.date, action: record.action, ...(record.area === "person" && Number(record.relationshipsCount) > 0 ? { relationshipsCount: Number(record.relationshipsCount) } : {}), ...(Array.isArray(record.unmappedFields) && record.unmappedFields.length ? { unmappedFields: record.unmappedFields.slice(0, 8) } : {}) })) };
+        return { complete: true, total: records.length, create, update, review, invalid, unmappedFields, startDate: request.body.startDate, endDate: request.body.endDate, eventAgendas, agendaGroupNotes, groupMemberships, songCatalog: songCatalog && { songs: songCatalog.length, arrangements: songCatalog.reduce((total, song) => total + song.arrangements.length, 0), conflicts: records.filter((record) => record.action === "review_song_conflict").length }, bookingHistory: bookingHistory && { series: bookingHistory.length, occurrences: bookingHistory.reduce((total, booking) => total + booking.occurrences.length, 0), anonymized: bookingHistory.filter((booking) => booking.anonymized).length }, sample: records.slice(0, 40).map((record) => ({ area: record.area, name: record.area === "person" ? `${record.firstName} ${record.lastName}`.trim() : record.name ?? record.title, email: record.email, date: record.date, action: record.action, ...(record.area === "group" && record.groupVisibilityReview === true ? { sourceVisibility: record.sourceVisibility, sourceLifecycle: record.sourceLifecycle } : {}), ...(record.area === "person" && Number(record.relationshipsCount) > 0 ? { relationshipsCount: Number(record.relationshipsCount) } : {}), ...(Array.isArray(record.unmappedFields) && record.unmappedFields.length ? { unmappedFields: record.unmappedFields.slice(0, 8) } : {}) })) };
       } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not prepare the ChurchTools migration preview." }); }
       finally { running.delete(dept); }
     });
@@ -2067,13 +2163,41 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         let page = pageBefore; let created = request.body?.restart ? 0 : saved.created_count; let updated = request.body?.restart ? 0 : saved.updated_count; let skipped = request.body?.restart ? 0 : saved.skipped_count; let failed = request.body?.restart ? 0 : saved.failed_count; const failures = request.body?.restart ? [] : saved.failed_records;
         if (request.body?.restart) await pool!.query("UPDATE churchtools_migration_snapshots SET page=0,created_count=0,updated_count=0,skipped_count=0,failed_count=0,failed_records='[]'::jsonb,complete=FALSE,updated_at=now() WHERE department_id=$1", [dept]);
         const batch = snapshot.slice(page, page + 50); let batchCreated = 0; let batchUpdated = 0; let batchSkipped = 0; let batchFailed = 0; const batchFailures: Array<{ area: string; sourceId: string }> = [];
+        let groupVisibilityChanged = false;
+        const groupVisibilityConfig = batch.some(record => record.area === "group" && record.groupVisibilityReview === true)
+          ? await settings(dept) : null;
+        const freshGroupVisibility = new Map<string, NonNullable<Awaited<ReturnType<typeof groupVisibilityObservation>>>>();
+        if (groupVisibilityConfig) {
+          const instanceUrl = groupVisibilityConfig.instance_url;
+          const token = decrypt(groupVisibilityConfig.encrypted_login_token);
+          const candidates = batch.filter(record => record.area === "group" && record.groupVisibilityReview === true
+            && record.groupInstanceUrl === instanceUrl && groupSourceGuid(record.groupSourceGuid)
+            && typeof record.sourceId === "string" && /^[1-9][0-9]{0,15}$/.test(record.sourceId)
+            && !String(record.action).startsWith("review_") && record.action !== "invalid");
+          if (candidates.length) {
+            const statuses = await groupVisibilityStatuses(instanceUrl, token);
+            await mapConcurrent(candidates, 6, async record => {
+              const payload = await get(instanceUrl, token, `groups/${record.sourceId}`).catch(() => null);
+              const identity = readChurchToolsGroupVisibility(payload?.data, statuses);
+              if (identity?.sourceId !== record.sourceId || identity?.guid !== record.groupSourceGuid) return;
+              const observation = await groupVisibilityObservation(instanceUrl, identity, statuses);
+              if (observation) freshGroupVisibility.set(observation.sourceId, observation);
+            });
+          }
+        }
         const migrationArchiveKey = batch.some((record) => record.area === "booking" || Array.isArray(record.detailedMemberships)) ? cryptoKey() : undefined;
         const db = await pool!.connect();
         try {
           await db.query("BEGIN");
+          if (!await deps.lockDepartmentForWrite(db, dept)) throw new Error("This location is read-only.");
+          const visibilityConnection = groupVisibilityConfig && freshGroupVisibility.size ? await db.query(
+            "SELECT 1 FROM churchtools_sync_settings WHERE department_id=$1 AND instance_url=$2 AND encrypted_login_token=$3 FOR SHARE",
+            [dept, groupVisibilityConfig.instance_url, groupVisibilityConfig.encrypted_login_token],
+          ) : null;
           for (const record of batch) {
             const sourceId = String(record.sourceId ?? ""); const action = String(record.action ?? "invalid");
-            const countersBefore = { created: batchCreated, updated: batchUpdated, skipped: batchSkipped };
+            const countersBefore: { created: number; updated: number; skipped: number; groupVisibilityChanged: boolean } =
+              { created: batchCreated, updated: batchUpdated, skipped: batchSkipped, groupVisibilityChanged };
             await db.query("SAVEPOINT migration_record");
             try {
             if (!sourceId || action.startsWith("review_") || action === "invalid") { batchSkipped += 1; page += 1; continue; }
@@ -2119,7 +2243,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 } else batchSkipped += 1;
               }
             } else if (record.area === "group") {
-              let linked = await db.query<{ id: string }>("SELECT link.local_record_id::text AS id FROM churchtools_migration_links link JOIN church_groups local ON local.id=link.local_record_id AND local.department_id=link.department_id WHERE link.department_id=$1 AND link.area='group' AND link.source_id=$2", [dept, sourceId]);
+              const observation = freshGroupVisibility.get(sourceId);
+              let linked = await db.query<{ id: string }>("SELECT link.local_record_id::text AS id FROM churchtools_migration_links link JOIN church_groups local ON local.id=link.local_record_id AND local.department_id=link.department_id WHERE link.department_id=$1 AND link.area='group' AND link.source_id=$2 FOR UPDATE OF local", [dept, sourceId]);
               if (!linked.rowCount) linked = await db.query<{ id: string }>("SELECT id FROM church_groups WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE", [dept, sourceId]);
               if (!linked.rowCount) {
                 const collision = await db.query("SELECT 1 FROM church_groups WHERE department_id=$1 AND lower(name)=lower($2) LIMIT 1", [dept, record.name]);
@@ -2136,8 +2261,38 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                   FROM churchtools_migration_group_structure WHERE department_id=$1 AND group_id=$2`, [dept, linked.rows[0].id]);
                 if (binding.rowCount && (record.groupInstanceUrl !== binding.rows[0].instance_url
                   || record.groupSourceGuid !== binding.rows[0].source_group_guid)) { batchSkipped += 1; page += 1; continue; }
-                await db.query("UPDATE church_groups SET name=$3,description=$4,group_type=CASE WHEN group_type='' AND $5<>'' THEN $5 ELSE group_type END,updated_at=now() WHERE id=$1 AND department_id=$2", [linked.rows[0].id, dept, record.name, record.description ?? "", record.groupType ?? ""]);
+                const { rows: [policy] } = await db.query<{ instance_url: string; source_group_id: string; source_group_guid: string }>(`
+                  SELECT instance_url,source_group_id,source_group_guid::text FROM churchtools_migration_group_visibility
+                   WHERE department_id=$1 AND group_id=$2`, [dept, linked.rows[0].id]);
+                if (policy && (!visibilityConnection?.rowCount || policy.instance_url !== groupVisibilityConfig?.instance_url
+                  || policy.source_group_id !== observation?.sourceId || policy.source_group_guid !== observation?.guid)) {
+                  batchSkipped += 1; page += 1; continue;
+                }
+                await db.query(`UPDATE church_groups SET
+                  name=CASE WHEN visibility='public' AND visibility_local_override THEN name ELSE $3 END,
+                  description=CASE WHEN visibility='public' AND visibility_local_override THEN description ELSE $4 END,
+                  group_type=CASE WHEN group_type='' AND $5<>'' THEN $5 ELSE group_type END,updated_at=now()
+                  WHERE id=$1 AND department_id=$2`, [linked.rows[0].id, dept, record.name, record.description ?? "", record.groupType ?? ""]);
                 await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'group',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, linked.rows[0].id]); batchUpdated += 1;
+              }
+              if (observation && groupVisibilityConfig && visibilityConnection?.rowCount) {
+                const groupId = linked.rows[0].id;
+                const instanceUrl = groupVisibilityConfig.instance_url;
+                await db.query(`INSERT INTO churchtools_migration_group_structure (department_id,instance_url,source_group_id,source_group_guid,group_id)
+                  SELECT $1,$2,$3,$4,grp.id FROM church_groups grp
+                    WHERE grp.department_id=$1 AND grp.id=$5 AND grp.source_system IS NULL ON CONFLICT DO NOTHING`,
+                [dept, instanceUrl, sourceId, observation.guid, groupId]);
+                const binding = await db.query(`SELECT 1 FROM church_groups grp
+                  WHERE grp.department_id=$1 AND grp.id=$2 AND ((grp.source_system='churchtools' AND grp.source_id=$3)
+                    OR (grp.source_system IS NULL AND EXISTS (
+                      SELECT 1 FROM churchtools_migration_group_structure structure
+                      WHERE structure.department_id=grp.department_id AND structure.group_id=grp.id
+                        AND structure.source_group_id=$3 AND structure.instance_url=$4 AND structure.source_group_guid=$5)))`,
+                [dept, groupId, sourceId, instanceUrl, observation.guid]);
+                if (binding.rowCount) {
+                  const changed = await importChurchToolsGroupVisibility(db, dept, groupId, instanceUrl, observation);
+                  if (changed) groupVisibilityChanged = true;
+                }
               }
               const memberDetails = Array.isArray(record.memberDetails) ? record.memberDetails.filter((item: unknown): item is JsonObject => Boolean(item) && typeof item === "object" && !Array.isArray(item)) : [];
               if (Array.isArray(record.detailedMemberships)) {
@@ -2318,6 +2473,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             } catch {
               await db.query("ROLLBACK TO SAVEPOINT migration_record");
               batchCreated = countersBefore.created; batchUpdated = countersBefore.updated; batchSkipped = countersBefore.skipped;
+              groupVisibilityChanged = countersBefore.groupVisibilityChanged;
               batchFailed += 1; page += 1;
               batchFailures.push({ area: String(record.area ?? "unknown"), sourceId: sourceId.slice(0, 120) });
             } finally { await db.query("RELEASE SAVEPOINT migration_record"); }
@@ -2327,6 +2483,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           const combinedFailures = [...failures, ...batchFailures].slice(-200);
           await db.query("UPDATE churchtools_migration_snapshots SET page=$2,created_count=$3,updated_count=$4,skipped_count=$5,failed_count=$6,failed_records=$7::jsonb,complete=$8,updated_at=now() WHERE department_id=$1", [dept, page, created, updated, skipped, failed, JSON.stringify(combinedFailures), complete]);
           await db.query("COMMIT");
+          if (groupVisibilityChanged) deps.realtime.publish("core:groups:changed", dept, { action: "group-visibility-changed" });
           return { migration: { page, total: snapshot.length, created, updated, skipped, failed, failedRecords: combinedFailures, complete, processedThisBatch: batch.length } };
         } catch (error) { await db.query("ROLLBACK"); throw error; } finally { db.release(); }
       } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "The ChurchTools migration batch failed." }); }

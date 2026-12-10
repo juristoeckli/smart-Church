@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { readChurchToolsPublicGroup } from "../churchtools-sync/group-visibility-import.js";
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const unavailable = { error: "This group link is unavailable." };
@@ -22,12 +23,16 @@ export function registerPublicGroup(routes: FastifyInstance, context: Pick<Modul
       return reply.code(404).send(unavailable);
     }
 
-    const { rows: [group] } = await pool.query<PublicGroup>(`
-      SELECT grp.name,grp.description,location.name AS "locationName"
+    const { rows: [group] } = await pool.query<PublicGroup & { departmentId: string; localOverride: boolean }>(`
+      SELECT grp.name,grp.description,location.name AS "locationName",grp.department_id AS "departmentId",
+             grp.visibility_local_override AS "localOverride"
         FROM church_groups grp JOIN departments location ON location.id=grp.department_id
        WHERE grp.id=$1 AND grp.status='active' AND grp.visibility='public'
          AND smart_church_group_visible(grp.id,grp.department_id,NULL)
     `, [request.params.id]);
-    return group ?? reply.code(404).send(unavailable);
+    if (!group) return reply.code(404).send(unavailable);
+    const details = group.localOverride ? group : await readChurchToolsPublicGroup(pool, group.departmentId, request.params.id);
+    if (!details) return reply.code(404).send(unavailable);
+    return { name: details.name, description: details.description, locationName: group.locationName };
   });
 }

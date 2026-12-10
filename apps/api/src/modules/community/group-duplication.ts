@@ -30,8 +30,8 @@ export function registerGroupDuplication(routes: FastifyInstance, context: Modul
         return reply.code(423).send({ error: "This location is read-only." });
       }
       await lockGroupDirectoryCatalog(client, departmentId);
-      const source = await client.query<{ description: string; group_type: string | null; source_system: string | null; visibility: string | null }>(
-        "SELECT description,group_type,source_system,visibility FROM church_groups WHERE department_id=$1 AND id=$2 FOR SHARE",
+      const source = await client.query<{ description: string; group_type: string | null; source_system: string | null; visibility: string | null; visibility_local_override: boolean }>(
+        "SELECT description,group_type,source_system,visibility,visibility_local_override FROM church_groups WHERE department_id=$1 AND id=$2 FOR SHARE",
         [departmentId, request.params.id],
       );
       if (!source.rows[0]) {
@@ -55,11 +55,12 @@ export function registerGroupDuplication(routes: FastifyInstance, context: Modul
         }
       }
       await client.query("SELECT set_config('smart_church.actor_id',$1,true),set_config('smart_church.department_id',$2,true)", [actorId, departmentId]);
-      const { description, group_type: groupType, visibility } = source.rows[0];
+      const { description, group_type: groupType, visibility, visibility_local_override: localOverride } = source.rows[0];
+      const duplicateVisibility = visibility === "public" && !localOverride ? "internal" : visibility;
       await client.query(
-        `INSERT INTO church_groups(id,department_id,name,description,group_type,status,visibility,public_signup_enabled,public_signup_token)
-         VALUES($1,$2,$3,$4,$5,'draft',$6,false,NULL)`,
-        [id, departmentId, name, description, groupType ?? "", visibility],
+        `INSERT INTO church_groups(id,department_id,name,description,group_type,status,visibility,visibility_local_override,public_signup_enabled,public_signup_token)
+         VALUES($1,$2,$3,$4,$5,'draft',$6,$7,false,NULL)`,
+        [id, departmentId, name, description, groupType ?? "", duplicateVisibility, localOverride],
       );
       await client.query(
         `INSERT INTO group_category_assignments (department_id,group_id,category_id)

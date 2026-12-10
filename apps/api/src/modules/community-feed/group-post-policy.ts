@@ -3,16 +3,16 @@ import type { PoolClient } from "pg";
 import { lockGroupDirectoryCatalog } from "../community/group-directory-catalog.js";
 import { hasGroupTypeRoleStorage } from "../community/group-type-roles.js";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { postAudiences, type PostAudience, type PostAudienceLimit } from "./post-audience.js";
 
 type Query = Pick<PoolClient, "query">;
 type Authoring = "members" | "leaders" | "roles";
-type Visibility = "location" | "members";
 type Policy = {
   enabled: boolean;
   authoring: Authoring;
   roleIds: string[];
-  defaultVisibility: Visibility;
-  maxVisibility: Visibility;
+  defaultVisibility: PostAudience;
+  maxVisibility: PostAudienceLimit;
   defaultCommentsEnabled: boolean;
 };
 type TypePolicy = Policy & { revision: number; defaultEnabled: boolean };
@@ -46,7 +46,7 @@ const fields = {
   enabled: { type: "boolean" },
   authoring: { type: "string", enum: ["members", "leaders", "roles"] },
   roleIds: { type: "array", uniqueItems: true, maxItems: 100, items: uuid },
-  defaultVisibility: { type: "string", enum: ["location", "members"] },
+  defaultVisibility: { type: "string", enum: postAudiences },
   maxVisibility: { type: "string", enum: ["location", "members"] },
   defaultCommentsEnabled: { type: "boolean" },
 } as const;
@@ -204,7 +204,7 @@ function validPolicyRoles(policy: TypePolicy | GroupPolicy, roles: RoleOption[],
 
 function policyProblem(policy: TypePolicy | GroupPolicy, roles: RoleOption[], preservedRoleIds?: string[]) {
   if (!validPolicyRoles(policy, roles, preservedRoleIds)) return "Choose available roles from this group type.";
-  if (policy.maxVisibility === "members" && policy.defaultVisibility === "location") {
+  if (policy.maxVisibility === "members" && policy.defaultVisibility !== null && policy.defaultVisibility !== "members") {
     return "The default audience cannot be wider than the allowed audience.";
   }
   return null;

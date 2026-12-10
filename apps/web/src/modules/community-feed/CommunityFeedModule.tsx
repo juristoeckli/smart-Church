@@ -3,11 +3,12 @@ import { Bell, Link2, MessageCircle, Newspaper, Send, Trash2 } from "lucide-reac
 import type { ModuleContext } from "../../module-registry";
 import { translateModuleText } from "../../module-registry";
 import { formatUserDate } from "../../date-format";
+import { isGroupAccessChange } from "../../group-access-realtime";
 import { translationsForModule } from "../translations";
 import { PostBody, PostBodyEditor, type PostBodyFormat } from "./PostBody";
 import { DigestPreferences } from "./DigestPreferences";
 import { EmailHistory } from "./EmailHistory";
-import { GroupSubscriptions, type FeedGroup, type PostVisibility } from "./GroupSubscriptions";
+import { GroupSubscriptions, type FeedGroup, type PostAudienceLimit, type PostVisibility } from "./GroupSubscriptions";
 import { FeedPostAudience } from "./FeedPostAudience";
 import "./community-feed.css";
 import "./community-feed-details.css";
@@ -34,7 +35,8 @@ type FeedPost = {
   commentsEnabled: boolean;
   groupId: string | null;
   groupName: string | null;
-  visibility: "location" | "members";
+  visibility: PostVisibility;
+  publicAudience?: boolean;
   myReaction: "like" | "love" | "pray" | "celebrate" | null;
   reactions: Partial<Record<"like" | "love" | "pray" | "celebrate", number>>;
   likeCount: number;
@@ -44,7 +46,7 @@ type FeedPost = {
   canPublish?: boolean;
   canChangeVisibility?: boolean;
   editableUntil?: string | null;
-  maximumVisibility?: PostVisibility;
+  maximumVisibility?: PostAudienceLimit;
   editedAt?: string | null;
   comments: FeedComment[];
   attachments: FeedAttachment[];
@@ -135,6 +137,7 @@ export function CommunityFeedModule({
   const [editClock, setEditClock] = useState(Date.now);
   const now = Math.max(editClock, Date.now());
   const openedSharedPost = useRef("");
+  const accessRevision = useRef(0);
   const [editingDetails, setEditingDetails] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
@@ -194,6 +197,7 @@ export function CommunityFeedModule({
   }, [posts, currentDetails, editClock]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    const revision = accessRevision.current;
     setError("");
     try {
       const parameters = new URLSearchParams({ scope: feedScope });
@@ -206,7 +210,7 @@ export function CommunityFeedModule({
       const response = await fetch(`/api/modules/community-feed/posts?${parameters}`, { headers: { "x-department-id": departmentId }, signal });
       const result = await response.json() as FeedPost[] | { error?: string };
       if (!response.ok || !Array.isArray(result)) throw new Error(!Array.isArray(result) ? result.error ?? t("Could not load community posts.") : t("Could not load community posts."));
-      if (signal?.aborted) return;
+      if (signal?.aborted || accessRevision.current !== revision) return;
       setPosts(result);
       if (!sharedPostKey || openedSharedPost.current === sharedPostKey
         || new URLSearchParams(window.location.search).get("communityPost")?.toLowerCase() !== sharedPostId) return;
@@ -216,8 +220,8 @@ export function CommunityFeedModule({
         setDetailsPost(sharedPost);
       }
     } catch (reason) {
-      if (!signal?.aborted) setError(reason instanceof Error ? t(reason.message) : t("Could not load the community feed."));
-    } finally { if (!signal?.aborted) setLoading(false); }
+      if (!signal?.aborted && accessRevision.current === revision) setError(reason instanceof Error ? t(reason.message) : t("Could not load the community feed."));
+    } finally { if (!signal?.aborted && accessRevision.current === revision) setLoading(false); }
   }, [departmentId, feedScope, groupFilter, submittedPostSearch, language]);
 
   useEffect(() => {
@@ -255,7 +259,11 @@ export function CommunityFeedModule({
     }
     loadGroups();
     const subscriptions = [
-      realtime?.subscribe("core:groups:changed", event => { if (event.departmentId === departmentId) loadGroups(); }),
+      realtime?.subscribe("core:groups:changed", event => {
+        if (event.departmentId !== departmentId) return;
+        if (isGroupAccessChange(event.payload)) setGroups([]);
+        loadGroups();
+      }),
       realtime?.subscribe("module:community-feed:changed", event => {
         const payload = event.payload as { action?: string } | undefined;
         if (event.departmentId === departmentId && payload?.action === "group-post-policy") loadGroups();
@@ -268,14 +276,30 @@ export function CommunityFeedModule({
   }, [departmentId, language, realtime]);
 
   const loadNotifications = useCallback(async () => {
+    const revision = accessRevision.current;
     try {
       const response = await fetch("/api/modules/community-feed/notifications", { headers: { "x-department-id": departmentId } });
       const result = await response.json() as { items?: FeedNotification[] };
-      if (response.ok && Array.isArray(result.items)) setNotifications(result.items);
+      if (accessRevision.current === revision && response.ok && Array.isArray(result.items)) setNotifications(result.items);
     } catch { /* Keep the feed available if the inbox request fails. */ }
   }, [departmentId]);
 
   useEffect(() => { void loadNotifications(); }, [loadNotifications]);
+
+  useEffect(() => realtime?.subscribe("core:groups:changed", event => {
+    if (event.departmentId !== departmentId || !isGroupAccessChange(event.payload)) return;
+    accessRevision.current++;
+    setPosts(current => current.filter(post => !post.groupId));
+    setDetailsPost(current => current?.groupId ? null : current);
+    setEditingDetails(false);
+    setReportTarget(current => current?.groupId ? null : current);
+    setShowReports(false);
+    setReports([]);
+    setNotifications([]);
+    setLoading(true);
+    void load();
+    void loadNotifications();
+  }), [departmentId, load, loadNotifications, realtime]);
 
   const loadNotificationPreferences = useCallback(async () => {
     try {
@@ -414,11 +438,13 @@ export function CommunityFeedModule({
   }
 
   async function openNotification(notification: FeedNotification) {
+    const revision = accessRevision.current;
     try {
       await sendMutation(`/api/modules/community-feed/notifications/${notification.id}/read`, "POST");
       setNotifications((current) => current.map((item) => item.id === notification.id ? { ...item, readAt: new Date().toISOString() } : item));
       const response = await fetch(`/api/modules/community-feed/posts?${new URLSearchParams({ scope: "all" })}`, { headers: { "x-department-id": departmentId } });
       const result = await response.json() as FeedPost[];
+      if (accessRevision.current !== revision) return;
       const post = Array.isArray(result) ? result.find((item) => item.id === notification.postId) : null;
       if (post) setDetailsPost(post);
       else setFeedback(t("This post is no longer available to you."));
@@ -442,12 +468,20 @@ export function CommunityFeedModule({
     finally { setSavingNotificationPreferences(false); }
   }
 
-  async function sharePost(post: FeedPost) {
-    const url = new URL(window.location.href);
-    url.searchParams.set("communityPost", post.id);
+  async function sharePost(post: FeedPost, publicLink = false) {
+    const url = publicLink ? new URL("/community-post/" + post.id, window.location.origin) : new URL(window.location.href);
+    if (publicLink) {
+      const response = await fetch("/api/public/community-posts/" + post.id, { credentials: "omit", cache: "no-store" }).catch(() => null);
+      if (!response?.ok) {
+        setError(t("This post is no longer publicly available."));
+        return;
+      }
+    } else {
+      url.searchParams.set("communityPost", post.id);
+    }
     try {
       await navigator.clipboard.writeText(url.toString());
-      setFeedback(t("Post link copied."));
+      setFeedback(t(publicLink ? "Public post link copied." : "Post link copied."));
     } catch {
       window.prompt(t("Copy this post link"), url.toString());
     }
@@ -528,11 +562,12 @@ export function CommunityFeedModule({
   }
 
   async function loadReports(status = reportStatus) {
+    const revision = accessRevision.current;
     try {
       const response = await fetch(`/api/modules/community-feed/reports?status=${status}`, { headers: { "x-department-id": departmentId } });
       const result = await response.json() as FeedReport[] | { error?: string };
       if (!response.ok || !Array.isArray(result)) throw new Error(!Array.isArray(result) ? result.error ?? t("Could not load post reports.") : t("Could not load post reports."));
-      setReports(result);
+      if (accessRevision.current === revision) setReports(result);
     } catch (reason) { setError(reason instanceof Error ? reason.message : t("Could not load post reports.")); }
   }
 
@@ -547,7 +582,11 @@ export function CommunityFeedModule({
   return <main className="community-feed-page">
     <header className="page-heading"><div><div className="eyebrow">{t("CHURCH LIFE")}</div><h1>{t("Community")}</h1><p className="page-subtitle">{t("Share news, encouragement, and updates with your church.")}</p></div></header>
     <form className="community-post-composer" onSubmit={(event) => void publish(event)}>
-      <div className="community-feed-card-heading"><span className="community-feed-icon"><Newspaper size={18} /></span><div><strong>{t("Share an update")}</strong><small>{visibility === "members" ? t("Only members of the selected group can see this post.") : t("Your post will be visible to signed-in members of this location.")}</small></div></div>
+      <div className="community-feed-card-heading"><span className="community-feed-icon"><Newspaper size={18} /></span><div><strong>{t("Share an update")}</strong><small>{visibility === "members" ? t("Only members of the selected group can see this post.")
+        : visibility === "group" ? t(selectedGroup?.publicAudience
+          ? "Anyone with the link can read this post while the group is public."
+          : "This post follows who can view the selected group.")
+          : t("Your post will be visible to signed-in members of this location.")}</small></div></div>
       <input aria-label={t("Post title")} maxLength={120} placeholder={t("Title (optional)")} value={title} onChange={(event) => setTitle(event.target.value)} />
       <PostBodyEditor label={t("Post text")} placeholder={t("What would you like the church to know?")} value={body} onChange={setBody} format={bodyFormat} onFormatChange={setBodyFormat} t={t} />
       <label>{t("Photos and files (up to five, 1 MiB each)")}<input type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain" onChange={(event) => { const chosen = Array.from(event.target.files ?? []).slice(0, 5); const invalid = chosen.find((file) => file.size > 1_048_576); if (invalid) { setError(t("Each attachment must be 1 MiB or smaller.")); setFiles([]); } else { setError(""); setFiles(chosen); } }} /></label>{files.length > 0 && <small>{files.map((file) => file.name).join(" · ")}</small>}
@@ -561,6 +600,7 @@ export function CommunityFeedModule({
         {groupId && !groupDestinationUnavailable && <label>{t("Who can see this post?")}
           <select value={visibility} onChange={event => setVisibilityOverride(event.target.value as PostVisibility)}>
             <option value="location" disabled={audienceLimited}>{t("Everyone in this location")}</option>
+            <option value="group" disabled={audienceLimited}>{t("Follow group visibility")}</option>
             <option value="members">{t("Group members only")}</option>
           </select>
         </label>}
@@ -594,13 +634,13 @@ export function CommunityFeedModule({
     <section className="community-post-list" aria-label={t("Community posts")}>
       {loading ? <p className="community-feed-empty">{t("Loading posts…")}</p> : posts.length ? posts.map((post) => <article className="community-post-card" key={post.id}>
         <header className="community-post-header"><span className="community-post-avatar">{post.authorName.split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</span><div className="community-post-author"><strong>{post.authorName}</strong><PublicationTime post={post} t={t} />{post.editedAt && <EditedTime editedAt={post.editedAt} t={t} />}</div>{post.canDelete && <div className="community-post-owner-actions">{(post.canPublish ?? post.canDelete) && isScheduled(post) && <button type="button" className="community-post-details" onClick={() => void publishNow(post)}>{t("Publish now")}</button>}<button className="community-post-delete" type="button" aria-label={t("Delete post")} title={t("Delete post")} onClick={() => void deletePost(post)}><Trash2 size={16} /></button></div>}</header>
-        {post.groupName && <span className="community-post-group">{post.groupName}{post.visibility === "members" ? ` · ${t("Group members")}` : ""}</span>}{post.title && <h2>{post.title}</h2>}<PostBody value={post.body} format={post.bodyFormat} />{post.links?.length > 0 && <div className="community-post-link-chips">{post.links.map((link) => {
+        {post.groupName && <span className="community-post-group">{post.groupName}{post.visibility === "members" ? ` · ${t("Group members")}` : post.visibility === "group" ? ` · ${t("Follows group visibility")}` : ""}</span>}{post.title && <h2>{post.title}</h2>}<PostBody value={post.body} format={post.bodyFormat} />{post.links?.length > 0 && <div className="community-post-link-chips">{post.links.map((link) => {
           const navigable = link.type === "person" || link.type === "group" || link.type === "wiki" || link.type === "song";
           return navigable && onNavigateEntity
             ? <button type="button" className="community-post-link-chip community-post-link-chip-button" key={`${link.type}:${link.id}`} aria-label={t("Open linked record")} onClick={() => onNavigateEntity(link.type, link.id)}>{link.type}: {link.label}</button>
             : <span className="community-post-link-chip" key={`${link.type}:${link.id}`}>{link.type}: {link.label}</span>;
         })}</div>}{post.attachments?.length > 0 && <div className="community-post-attachments">{post.attachments.map((file) => file.contentType.startsWith("image/") ? <a key={file.id} href={file.url} target="_blank" rel="noreferrer"><img src={file.url} alt={file.filename} loading="lazy" /></a> : <a key={file.id} href={file.url} target="_blank" rel="noreferrer">{file.filename}</a>)}</div>}
-        <div className="community-post-actions">{(["like", "love", "pray", "celebrate"] as const).map((reaction) => { const labels = { like: "Like", love: "Love", pray: "Pray", celebrate: "Celebrate" }; const icons = { like: "👍", love: "❤️", pray: "🙏", celebrate: "🎉" }; return <button key={reaction} type="button" className={post.myReaction === reaction ? "community-post-like is-liked" : "community-post-like"} onClick={() => void setReaction(post, reaction)} aria-pressed={post.myReaction === reaction} aria-label={t(labels[reaction])} title={t(labels[reaction])}>{icons[reaction]} {post.reactions?.[reaction] ?? 0}</button>; })}<span><MessageCircle size={16} />{post.comments.length} {t(post.comments.length === 1 ? "comment" : "comments")}</span><button type="button" className="community-post-details" onClick={() => { setDetailsPost(post); setEditingDetails(false); }}>{t("View details")}</button><button type="button" className="community-post-details" onClick={() => void sharePost(post)}><Link2 size={14} /> {t("Share")}</button><button type="button" className="community-post-details" onClick={() => void toggleHidden(post)}>{feedScope === "hidden" ? t("Show again") : t("Hide post")}</button>{!post.canDelete && feedScope !== "hidden" && <button type="button" className="community-post-details" onClick={() => { setReportTarget(post); setReportReason("inappropriate"); setReportDetails(""); }}>{t("Report post")}</button>}{canEditPost(post, now) && <><button type="button" className="community-post-details" onClick={() => void toggleComments(post)}>{post.commentsEnabled ? t("Turn comments off") : t("Turn comments on")}</button><button type="button" className="community-post-details" onClick={() => beginEdit(post)}>{t("Edit")}</button></>}<EditWindowStatus post={post} now={now} t={t} /></div>
+        <div className="community-post-actions">{(["like", "love", "pray", "celebrate"] as const).map((reaction) => { const labels = { like: "Like", love: "Love", pray: "Pray", celebrate: "Celebrate" }; const icons = { like: "👍", love: "❤️", pray: "🙏", celebrate: "🎉" }; return <button key={reaction} type="button" className={post.myReaction === reaction ? "community-post-like is-liked" : "community-post-like"} onClick={() => void setReaction(post, reaction)} aria-pressed={post.myReaction === reaction} aria-label={t(labels[reaction])} title={t(labels[reaction])}>{icons[reaction]} {post.reactions?.[reaction] ?? 0}</button>; })}<span><MessageCircle size={16} />{post.comments.length} {t(post.comments.length === 1 ? "comment" : "comments")}</span><button type="button" className="community-post-details" onClick={() => { setDetailsPost(post); setEditingDetails(false); }}>{t("View details")}</button><button type="button" className="community-post-details" onClick={() => void sharePost(post)}><Link2 size={14} /> {t("Share")}</button>{post.publicAudience && <button type="button" className="community-post-details" onClick={() => void sharePost(post, true)}>{t("Copy public link")}</button>}<button type="button" className="community-post-details" onClick={() => void toggleHidden(post)}>{feedScope === "hidden" ? t("Show again") : t("Hide post")}</button>{!post.canDelete && feedScope !== "hidden" && <button type="button" className="community-post-details" onClick={() => { setReportTarget(post); setReportReason("inappropriate"); setReportDetails(""); }}>{t("Report post")}</button>}{canEditPost(post, now) && <><button type="button" className="community-post-details" onClick={() => void toggleComments(post)}>{post.commentsEnabled ? t("Turn comments off") : t("Turn comments on")}</button><button type="button" className="community-post-details" onClick={() => beginEdit(post)}>{t("Edit")}</button></>}<EditWindowStatus post={post} now={now} t={t} /></div>
         {post.comments.length > 0 && <div className="community-post-comments">{post.comments.map((item) => <div className="community-post-comment" key={item.id}><strong>{item.authorName}</strong><p>{item.body}</p><time dateTime={item.createdAt}>{formatPostDate(item.createdAt)}</time></div>)}</div>}
         {post.commentsEnabled && !isScheduled(post) && <><form className="community-comment-form" onSubmit={(event) => void comment(post, event)}><input aria-label={t("Write a comment…")} maxLength={1000} placeholder={t("Write a comment…")} value={commentDrafts[post.id] ?? ""} onChange={(event) => setCommentDrafts((current) => ({ ...current, [post.id]: event.target.value }))} /><button type="submit" className="community-comment-submit" disabled={!(commentDrafts[post.id] ?? "").trim()} aria-label={t("Post comment")}><Send size={16} /></button></form>{canMentionPeople && <div className="community-comment-mention-editor"><button type="button" className="community-post-details" aria-expanded={Boolean(commentMentionOpen[post.id])} onClick={() => setCommentMentionOpen((current) => ({ ...current, [post.id]: !current[post.id] }))}>{t("Mention a person")}</button>{commentMentionOpen[post.id] && <><input aria-label={t("Search this location")} placeholder={t("Search this location")} value={commentMentionQueries[post.id] ?? ""} onChange={(event) => setCommentMentionQueries((current) => ({ ...current, [post.id]: event.target.value }))} />{(commentMentionOptions[post.id] ?? []).length > 0 && <div role="listbox" className="community-entity-options">{commentMentionOptions[post.id]!.map((person) => <button type="button" key={person.id} onClick={() => { setCommentMentionPeople((current) => ({ ...current, [post.id]: [...(current[post.id] ?? []).filter((item) => item.id !== person.id), person] })); setCommentDrafts((current) => ({ ...current, [post.id]: `${current[post.id] ?? ""}${current[post.id]?.trim() ? " " : ""}@${person.label}`.slice(0, 1000) })); setCommentMentionQueries((current) => ({ ...current, [post.id]: "" })); setCommentMentionOptions((current) => ({ ...current, [post.id]: [] })); }}>{person.label}</button>)}</div>}{(commentMentionPeople[post.id] ?? []).length > 0 && <div className="community-post-link-chips">{commentMentionPeople[post.id]!.map((person) => <button type="button" key={person.id} onClick={() => { setCommentMentionPeople((current) => ({ ...current, [post.id]: current[post.id]?.filter((item) => item.id !== person.id) ?? [] })); setCommentDrafts((current) => ({ ...current, [post.id]: (current[post.id] ?? "").replace(`@${person.label}`, "").replace(/\s{2,}/g, " ") })); }}>@{person.label} ×</button>)}</div>}</>}</div>}</>}
       </article>) : <p className="community-feed-empty">{t("There are no posts yet. Share the first update with your church.")}</p>}
@@ -633,6 +673,7 @@ export function CommunityFeedModule({
           <PostBody value={currentDetails.body} format={currentDetails.bodyFormat} className="community-post-details-body" />
           {currentDetails.groupId && <FeedPostAudience key={`${currentDetails.id}:${currentDetails.visibility}`}
             visibility={currentDetails.visibility} maximum={currentDetails.maximumVisibility ?? "members"}
+            publicGroup={currentGroups.find(group => group.id === currentDetails.groupId)?.publicAudience ?? currentDetails.publicAudience ?? false}
             canChange={Boolean(currentDetails.canChangeVisibility) && canEditPost(currentDetails, now)}
             save={visibility => updatePostAudience(currentDetails, visibility)} t={t} />}
           <section className="community-post-details-comments">

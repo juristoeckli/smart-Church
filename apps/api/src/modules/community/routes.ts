@@ -315,6 +315,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           .map(member => ({ ...member, ...assignments.get(member.contactId) }));
         await client.query("COMMIT");
         committed = true;
+        if (status !== existing.rows[0].status) realtime.publish("core:groups:changed", departmentId, { action: "lifecycle-updated" });
         return mapGroup({ ...result.rows[0], ...type, member_details: memberDetails });
       } catch (error) {
         if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: requiredGroupLeaderMessage });
@@ -624,6 +625,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       if (existing.rows[0].source_system === "churchtools" || existing.rows[0].source_system === "elvanto") return reply.code(403).send({ error: "This group is managed by an external sync. Remove it in the source system and sync again." });
       const result = await pool!.query("DELETE FROM church_groups WHERE id = $1 AND department_id = $2 RETURNING id", [request.params.id, departmentId]);
       if (!result.rowCount) return reply.code(404).send({ error: "Group not found." });
+      realtime.publish("core:groups:changed", departmentId, { action: "group-deleted" });
       return { deleted: true };
     });
 

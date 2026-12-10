@@ -45,6 +45,7 @@ import { groupDirectoryLinkFromHash, type GroupDirectoryFacet } from "./group-di
 import { mergeModuleTranslationOverrides, translateKnownModuleUiOverrideMessage } from "./modules/ui-translation-overrides";
 import { PublicEventRegistration } from "./PublicEventRegistration";
 import { PublicGroup } from "./PublicGroup";
+import { PublicCommunityPost } from "./PublicCommunityPost";
 import { PublicGroupSignup } from "./PublicGroupSignup";
 import { Overview } from "./Overview";
 import { smartChurchBuildInfo } from "./build-info";
@@ -2231,6 +2232,8 @@ function App() {
   const registrationRoute = window.location.pathname.match(/^\/register\/([0-9a-f-]{36})\/?$/i);
   const groupSignupRoute = window.location.pathname.match(/^\/join-group\/([0-9a-f-]{36})\/?$/i);
   const publicGroupRoute = window.location.pathname.match(/^\/group\/([0-9a-f-]{36})\/?$/i);
+  const publicCommunityPostRoute = window.location.pathname.match(/^\/community-post\/([0-9a-f-]{36})\/?$/i);
+  if (publicCommunityPostRoute) return <PublicCommunityPost postId={publicCommunityPostRoute[1]} />;
   if (publicGroupRoute) return <PublicGroup groupId={publicGroupRoute[1]} />;
   if (registrationRoute) return <PublicEventRegistration token={registrationRoute[1]} />;
   return groupSignupRoute ? <PublicGroupSignup token={groupSignupRoute[1]} /> : <WorkspaceApp />;

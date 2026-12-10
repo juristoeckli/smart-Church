@@ -9,10 +9,14 @@ type Column = { table_name: string; column_name: string; data_type: string; ordi
 type Table = { name: string; columns: Column[]; binaryColumns: string[] };
 type SnapshotTable = { name: string; columns: string[]; binaryColumns: string[]; rows: Array<Record<string, unknown>> };
 const staffingSnapshotVersion = 5 as const;
-type SnapshotVersion = ArrangementAttachmentSnapshotVersion | typeof staffingSnapshotVersion;
+const groupVisibilitySnapshotVersion = 6 as const;
+const groupVisibilityTable = "churchtools_migration_group_visibility";
+const groupCrosswalkTable = "churchtools_migration_links";
+const groupStructureTable = "churchtools_migration_group_structure";
+type SnapshotVersion = ArrangementAttachmentSnapshotVersion | typeof staffingSnapshotVersion | typeof groupVisibilitySnapshotVersion;
 type Snapshot = { version: SnapshotVersion; tables: SnapshotTable[] };
 const projections = Object.values(arrangementProjectionFormats);
-const supportedVersions: readonly SnapshotVersion[] = [1, ...projections.map(projection => projection.snapshotVersion), staffingSnapshotVersion];
+const supportedVersions: readonly SnapshotVersion[] = [1, ...projections.map(projection => projection.snapshotVersion), staffingSnapshotVersion, groupVisibilitySnapshotVersion];
 
 function attachmentSnapshotVersion(columns: readonly string[] = []): ArrangementAttachmentSnapshotVersion {
   let version: ArrangementAttachmentSnapshotVersion = 1;
@@ -131,18 +135,35 @@ function withDefaultProjectionSelections(snapshot: Snapshot, localVersion: Snaps
 }
 
 function integrationSnapshotVersion(tables: readonly Table[]): SnapshotVersion {
+  if (tables.some(table => table.name === groupVisibilityTable)) return groupVisibilitySnapshotVersion;
   return tables.some(table => table.name === churchToolsEventStaffingMappingsTable) ? staffingSnapshotVersion
     : attachmentSnapshotVersion(tables.find(table => table.name === arrangementAttachmentTable)?.columns.map(column => column.column_name));
 }
 
 function projectionVersion(version: SnapshotVersion): ArrangementAttachmentSnapshotVersion {
-  return version === staffingSnapshotVersion ? arrangementProjectionFormats.propresenter6.snapshotVersion : version;
+  return version === staffingSnapshotVersion || version === groupVisibilitySnapshotVersion
+    ? arrangementProjectionFormats.propresenter6.snapshotVersion : version;
 }
 
-function withDefaultStaffingMappings(snapshot: Snapshot, local: Table | undefined): Snapshot {
-  if (snapshot.version === staffingSnapshotVersion || !local) return snapshot;
+function withDefaultOptionalTable(snapshot: Snapshot, local: Table | undefined, introducedIn: SnapshotVersion): Snapshot {
+  if (snapshot.version >= introducedIn || !local) return snapshot;
   return { ...snapshot, tables: [...snapshot.tables, { name: local.name, columns: local.columns.map(column => column.column_name),
     binaryColumns: local.binaryColumns, rows: [] }] };
+}
+
+function completeOlderSnapshot(snapshot: Snapshot, localVersion: SnapshotVersion, localByName: ReadonlyMap<string, Table>) {
+  const withProjections = withDefaultProjectionSelections(snapshot, localVersion);
+  const withStaffing = withDefaultOptionalTable(withProjections, localByName.get(churchToolsEventStaffingMappingsTable), staffingSnapshotVersion);
+  return withDefaultOptionalTable(withStaffing, localByName.get(groupVisibilityTable), groupVisibilitySnapshotVersion);
+}
+
+function validChurchToolsInstance(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 255) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && (url.hostname === "church.tools" || url.hostname.endsWith(".church.tools"))
+      && !url.username && !url.password && !url.search && !url.hash && value === url.toString().replace(/\/+$/, "");
+  } catch { return false; }
 }
 
 function validateStaffingMappings(rows: unknown, sourceLocation?: string, sourceRoleIds?: ReadonlySet<unknown>) {
@@ -151,13 +172,7 @@ function validateStaffingMappings(rows: unknown, sourceLocation?: string, source
   const keys = new Set<string>();
   for (const row of rows) {
     const { department_id, instance_url, source_service_id, source_service_ref, staffing_role_id, updated_at } = row ?? {};
-    let validInstance = false;
-    if (typeof instance_url === "string" && instance_url.length <= 255) try {
-      const url = new URL(instance_url);
-      validInstance = url.protocol === "https:" && (url.hostname === "church.tools" || url.hostname.endsWith(".church.tools"))
-        && !url.username && !url.password && !url.search && !url.hash && instance_url === url.toString().replace(/\/+$/, "");
-    } catch { /* Invalid provider URL. */ }
-    const expectedRef = typeof source_service_id === "string" && validInstance ? churchToolsStaffingServiceRef(instance_url, source_service_id) : null;
+    const expectedRef = typeof source_service_id === "string" && validChurchToolsInstance(instance_url) ? churchToolsStaffingServiceRef(instance_url, source_service_id) : null;
     const key = JSON.stringify([instance_url, source_service_id]);
     if (!row || typeof row !== "object" || Object.keys(row).length !== 6 || keys.has(key) || !expectedRef || expectedRef !== source_service_ref
       || typeof department_id !== "string" || !uuid.test(department_id) || (sourceLocation && department_id !== sourceLocation)
@@ -169,14 +184,18 @@ function validateStaffingMappings(rows: unknown, sourceLocation?: string, source
   }
 }
 
-async function staffingMappingsPresent(db: Pick<PoolClient, "query">) {
-  return Boolean((await db.query<{ present: boolean }>("SELECT to_regclass($1) IS NOT NULL AS present", ["public." + churchToolsEventStaffingMappingsTable])).rows[0]?.present);
+async function tablePresent(db: Pick<PoolClient, "query">, name: string) {
+  return Boolean((await db.query<{ present: boolean }>("SELECT to_regclass($1) IS NOT NULL AS present", ["public." + name])).rows[0]?.present);
+}
+
+async function tableHasLocationRows(db: Pick<PoolClient, "query">, name: string, departmentId: string) {
+  return Boolean((await db.query(`SELECT 1 FROM ${q(name)} WHERE department_id=$1 LIMIT 1`, [departmentId])).rowCount);
 }
 
 async function protectExistingStaffingMappings(client: PoolClient, departmentId: string, snapshot: Snapshot | undefined, present: boolean) {
   if (present) await lockChurchToolsEventStaffingMappings(client, departmentId);
   const table = Array.isArray(snapshot?.tables) ? snapshot.tables.find(entry => entry?.name === churchToolsEventStaffingMappingsTable) : undefined;
-  if (snapshot?.version === staffingSnapshotVersion) {
+  if (snapshot && snapshot.version >= staffingSnapshotVersion) {
     if (!table || !present) throw new Error("The ChurchTools snapshot staffing mappings table is missing or unsupported.");
     validateStaffingMappings(table.rows);
     return;
@@ -185,6 +204,91 @@ async function protectExistingStaffingMappings(client: PoolClient, departmentId:
   if (present && (await client.query(`SELECT 1 FROM ${churchToolsEventStaffingMappingsTable} WHERE department_id=$1 LIMIT 1`, [departmentId])).rowCount) {
     throw new Error("The snapshot omits the configured ChurchTools staffing mappings for this location.");
   }
+}
+
+type GroupVisibilityObservation = {
+  department_id: string;
+  group_id: string;
+  instance_url: string;
+  source_group_id: string;
+  source_group_guid: string;
+};
+
+function validateGroupVisibilityRows(rows: unknown, sourceDepartmentId?: string): GroupVisibilityObservation[] {
+  if (!Array.isArray(rows) || rows.length > 100_000) throw new Error("The ChurchTools group visibility snapshot is invalid.");
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  const localGroups = new Set<string>();
+  const sourceIds = new Set<string>();
+  const sourceGuids = new Set<string>();
+  const observations: GroupVisibilityObservation[] = [];
+  for (const row of rows) {
+    const { department_id, group_id, instance_url, source_group_id, source_group_guid, source_visibility,
+      source_lifecycle, public_name, public_description } = row ?? {};
+    const sourceKey = JSON.stringify([instance_url, source_group_id]);
+    const guidKey = JSON.stringify([instance_url, source_group_guid]);
+    const hasProjection = public_name !== null || public_description !== null;
+    if (!row || typeof row !== "object" || Object.keys(row).length !== 9
+      || typeof department_id !== "string" || !uuid.test(department_id) || (sourceDepartmentId && sourceDepartmentId !== department_id)
+      || typeof group_id !== "string" || !uuid.test(group_id) || localGroups.has(group_id)
+      || !validChurchToolsInstance(instance_url)
+      || typeof source_group_id !== "string" || !/^[1-9][0-9]{0,15}$/.test(source_group_id) || !Number.isSafeInteger(Number(source_group_id))
+      || typeof source_group_guid !== "string" || !uuid.test(source_group_guid) || sourceIds.has(sourceKey) || sourceGuids.has(guidKey)
+      || ![null, "public", "internal", "restricted", "hidden"].includes(source_visibility)
+      || ![null, "active", "draft", "ended", "archived"].includes(source_lifecycle)
+      || (hasProjection && (source_visibility !== "public" || source_lifecycle !== "active"
+        || typeof public_name !== "string" || !public_name.trim() || Array.from(public_name).length > 120
+        || typeof public_description !== "string" || Array.from(public_description).length > 1000))) {
+      throw new Error("The ChurchTools group visibility snapshot contains invalid or duplicate source observations.");
+    }
+    sourceDepartmentId ??= department_id;
+    localGroups.add(group_id);
+    sourceIds.add(sourceKey);
+    sourceGuids.add(guidKey);
+    observations.push({ department_id, group_id, instance_url, source_group_id, source_group_guid });
+  }
+  return observations;
+}
+
+function validateGroupVisibilityBindings(snapshot: Snapshot, observations: readonly GroupVisibilityObservation[],
+  groups: readonly Record<string, unknown>[], groupDepartmentId: string) {
+  const groupById = new Map(groups.filter(group => group?.department_id === groupDepartmentId).map(group => [group.id, group]));
+  const links = snapshot.tables.find(table => table?.name === groupCrosswalkTable)?.rows ?? [];
+  const structure = snapshot.tables.find(table => table?.name === groupStructureTable)?.rows ?? [];
+  if (!Array.isArray(links) || !Array.isArray(structure)) throw new Error("The ChurchTools group source crosswalk is invalid.");
+  const linkBySource = new Map(links.filter(link => link?.area === "group").map(link => [link.source_id, link]));
+  const structureRows = structure.filter(row => row && typeof row === "object");
+  const structureByGroup = new Map(structureRows.map(row => [row.group_id, row]));
+  const structureBySource = new Map(structureRows.map(row => [JSON.stringify([row.instance_url, row.source_group_id]), row]));
+  const structureByGuid = new Map(structureRows.map(row => [JSON.stringify([row.instance_url, row.source_group_guid]), row]));
+  for (const observation of observations) {
+    const { department_id, group_id, instance_url, source_group_id, source_group_guid } = observation;
+    const group = groupById.get(group_id);
+    const link = linkBySource.get(source_group_id);
+    const structureRow = structureByGroup.get(group_id);
+    const boundStructure = [structureRow, structureBySource.get(JSON.stringify([instance_url, source_group_id])),
+      structureByGuid.get(JSON.stringify([instance_url, source_group_guid]))];
+    const matchesStructure = boundStructure.every(row => !row || (row.department_id === department_id && row.group_id === group_id
+      && row.instance_url === instance_url && row.source_group_id === source_group_id && row.source_group_guid === source_group_guid));
+    const managed = group?.source_system === "churchtools" && group.source_id === source_group_id;
+    const migrated = group?.source_system === null && Boolean(structureRow) && link?.department_id === department_id
+      && link.local_record_id === group_id;
+    if (!matchesStructure || (!managed && !migrated)) {
+      throw new Error("The ChurchTools group visibility snapshot contains a group without a matching source identity.");
+    }
+  }
+}
+
+async function protectExistingGroupVisibility(client: PoolClient, departmentId: string, snapshot: Snapshot | undefined, present: boolean) {
+  const table = Array.isArray(snapshot?.tables) ? snapshot.tables.find(entry => entry?.name === groupVisibilityTable) : undefined;
+  if (snapshot && snapshot.version >= groupVisibilitySnapshotVersion) {
+    if (!table || !present) throw new Error("The ChurchTools snapshot group visibility table is missing or unsupported.");
+    return validateGroupVisibilityRows(table.rows);
+  }
+  if (table) throw new Error("An older ChurchTools snapshot contains unexpected group visibility observations.");
+  if (present && await tableHasLocationRows(client, groupVisibilityTable, departmentId)) {
+    throw new Error("The snapshot omits the saved ChurchTools group visibility observations for this location.");
+  }
+  return [];
 }
 
 async function inspect(client: PoolClient, departmentId: string) {
@@ -255,14 +359,16 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
       const tables = await discoverTables(pool);
       // Additive selections are carried by the payload version. Keep the
       // negotiation hash so an upgraded standby can receive older payloads.
-      const shape = tables.filter(table => table.name !== churchToolsEventStaffingMappingsTable).map(table => [table.name, table.columns
+      const shape = tables.filter(table => table.name !== churchToolsEventStaffingMappingsTable && table.name !== groupVisibilityTable).map(table => [table.name, table.columns
         .filter(column => table.name !== arrangementAttachmentTable || !projections.some(projection => projection.column === column.column_name))
         .map(column => [column.column_name, column.data_type])]);
       return `2:${createHash("sha256").update(JSON.stringify(shape)).digest("hex")}`;
     },
     requiresSnapshot: async departmentId => {
       if (!pool || !isDatabaseReady()) return false;
-      if (await staffingMappingsPresent(pool) && (await pool.query(`SELECT 1 FROM ${churchToolsEventStaffingMappingsTable} WHERE department_id=$1 LIMIT 1`, [departmentId])).rowCount) return true;
+      for (const table of [churchToolsEventStaffingMappingsTable, groupVisibilityTable]) {
+        if (await tablePresent(pool, table) && await tableHasLocationRows(pool, table, departmentId)) return true;
+      }
       const present = await pool.query<{ present: boolean }>("SELECT to_regclass($1) IS NOT NULL AS present", ["public." + arrangementAttachmentTable]);
       return Boolean(present.rows[0]?.present && (await pool.query(
         `SELECT 1 FROM ${arrangementAttachmentTable} WHERE department_id=$1 AND file_data IS NOT NULL LIMIT 1`, [departmentId],
@@ -272,18 +378,26 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
       moduleIds: ["core-site"],
       async validate(input, dependencies) {
         const snapshot = input as Snapshot;
-        if (snapshot?.version !== staffingSnapshotVersion || !Array.isArray(snapshot.tables)) return;
+        if (!snapshot || snapshot.version < staffingSnapshotVersion || !Array.isArray(snapshot.tables)) return;
         const mapped = snapshot.tables.find(table => table?.name === churchToolsEventStaffingMappingsTable);
-        const core = dependencies.get("core-site") as { sourceDepartmentId?: string; tables?: { service_staffing_roles?: Array<Record<string, unknown>> } } | undefined;
+        const core = dependencies.get("core-site") as {
+          sourceDepartmentId?: string;
+          tables?: { service_staffing_roles?: Array<Record<string, unknown>>; church_groups?: Array<Record<string, unknown>> };
+        } | undefined;
         if (!mapped || !core?.sourceDepartmentId) throw new Error("The ChurchTools staffing mapping snapshot requires its source location data.");
         const roleIds = new Set((core.tables?.service_staffing_roles ?? [])
           .filter(role => role?.department_id === core.sourceDepartmentId).map(role => role.id));
         validateStaffingMappings(mapped.rows, core.sourceDepartmentId, roleIds);
+        if (snapshot.version >= groupVisibilitySnapshotVersion) {
+          const observations = validateGroupVisibilityRows(snapshot.tables.find(table => table?.name === groupVisibilityTable)?.rows, core.sourceDepartmentId);
+          validateGroupVisibilityBindings(snapshot, observations, core.tables?.church_groups ?? [], core.sourceDepartmentId);
+        }
       },
     },
     validateRestoreTarget: async (client, departmentId, input) => {
       const snapshot = input as Snapshot | undefined;
-      await protectExistingStaffingMappings(client, departmentId, snapshot, await staffingMappingsPresent(client));
+      await protectExistingStaffingMappings(client, departmentId, snapshot, await tablePresent(client, churchToolsEventStaffingMappingsTable));
+      await protectExistingGroupVisibility(client, departmentId, snapshot, await tablePresent(client, groupVisibilityTable));
       const version = snapshot?.version;
       if (version && version >= arrangementProjectionFormats.propresenter6.snapshotVersion) return;
       const tableName = "public." + arrangementAttachmentTable;
@@ -345,13 +459,20 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
       const localByName = new Map(localTables.map((table) => [table.name, table]));
       const localVersion = integrationSnapshotVersion(localTables);
       if (incomingSnapshot.version > localVersion) throw new Error("The integration snapshot requires newer ChurchTools storage.");
-      const localMappings = localByName.get(churchToolsEventStaffingMappingsTable);
-      await protectExistingStaffingMappings(client, departmentId, incomingSnapshot, Boolean(localMappings));
-      const snapshot = withDefaultStaffingMappings(withDefaultProjectionSelections(incomingSnapshot, localVersion), localMappings);
+      await protectExistingStaffingMappings(client, departmentId, incomingSnapshot, localByName.has(churchToolsEventStaffingMappingsTable));
+      const observations = await protectExistingGroupVisibility(client, departmentId, incomingSnapshot, localByName.has(groupVisibilityTable));
+      const snapshot = completeOlderSnapshot(incomingSnapshot, localVersion, localByName);
       if (new Set(snapshot.tables.map((table) => table.name)).size !== snapshot.tables.length || snapshot.tables.length !== localTables.length) throw new Error("ChurchTools or Elvanto table inventory differs between servers.");
       for (const incoming of snapshot.tables) {
         const local = localByName.get(incoming.name);
         if (!local || JSON.stringify(incoming.columns) !== JSON.stringify(local.columns.map((column) => column.column_name)) || JSON.stringify(incoming.binaryColumns) !== JSON.stringify(local.binaryColumns)) throw new Error(`The integration schema differs for ${incoming.name}.`);
+      }
+      if (observations.length) {
+        const { rows: groups } = await client.query(
+          "SELECT id,department_id,source_system,source_id FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[])",
+          [departmentId, observations.map(observation => observation.group_id)],
+        );
+        validateGroupVisibilityBindings(snapshot, observations, groups, departmentId);
       }
       const arrangementFiles = snapshot.tables.find(table => table.name === arrangementAttachmentTable);
       if (arrangementFiles) validateArrangementAttachmentSnapshot(arrangementFiles.rows, projectionVersion(localVersion), projectionVersion(incomingSnapshot.version));
@@ -381,8 +502,8 @@ export function registerChurchToolsSyncReplication(context: ModuleServerContext)
       const original = input as Snapshot;
       if (!original || !supportedVersions.includes(original.version) || !Array.isArray(original.tables)) return { ready: false, blockers: ["No supported sync integration snapshot is available."] };
       const actual = await collect(client, departmentId);
-      const localMappings = (await discoverTables(client)).find(table => table.name === churchToolsEventStaffingMappingsTable);
-      const expected = withDefaultStaffingMappings(withDefaultProjectionSelections(original, actual.version), localMappings);
+      const localByName = new Map((await discoverTables(client)).map(table => [table.name, table]));
+      const expected = completeOlderSnapshot(original, actual.version, localByName);
       if (actual.tables.length !== expected.tables.length) return { ready: false, blockers: ["ChurchTools or Elvanto table inventory changed during restore."] };
       for (let index = 0; index < actual.tables.length; index += 1) {
         const actualTable = actual.tables[index];

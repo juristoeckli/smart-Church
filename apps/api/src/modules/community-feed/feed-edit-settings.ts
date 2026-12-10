@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import type { PostAudience } from "./post-audience.js";
 
 type AuthorEditSettings = { authorEditWindowMinutes: 10 | null };
 type Query = Pick<PoolClient, "query">;
@@ -25,7 +26,7 @@ type EditablePost = {
   id: string;
   authorId: string;
   groupId: string | null;
-  visibility: "location" | "members";
+  visibility: PostAudience;
   editedAt: Date | null;
   publishAt: Date | null;
   expiresAt: Date | null;

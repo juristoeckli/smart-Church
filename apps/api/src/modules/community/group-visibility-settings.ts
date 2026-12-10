@@ -2,16 +2,19 @@ import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import type { ResolveGroupManager } from "./group-meeting-pins.js";
+import { readChurchToolsFollowSourceVisibility } from "../churchtools-sync/group-visibility-import.js";
 
 type GroupVisibility = "public" | "internal" | "restricted" | "hidden" | null;
 type Viewer = { userId: string; name: string };
-type Settings = { visibility: GroupVisibility; viewers: Viewer[] };
+type Settings = { visibility: GroupVisibility; viewers: Viewer[]; localOverride: boolean; sourceVisibility: GroupVisibility };
 type GroupParams = { id: string };
 type SettingsUpdate = {
   visibility: GroupVisibility;
   viewerIds: string[];
   expectedVisibility: GroupVisibility;
   expectedViewerIds: string[];
+  overrideSource?: boolean;
+  expectedLocalOverride?: boolean;
 };
 type Queryable = Pick<PoolClient, "query">;
 
@@ -35,8 +38,8 @@ function sameIds(a: string[], b: string[]) {
 }
 
 async function readSettings(db: Queryable, departmentId: string, groupId: string) {
-  const { rows: [settings] } = await db.query<Settings>(
-    `SELECT grp.visibility, COALESCE((
+  const { rows: [settings] } = await db.query<Omit<Settings, "sourceVisibility">>(
+    `SELECT grp.visibility, grp.visibility_local_override AS "localOverride", COALESCE((
        SELECT jsonb_agg(jsonb_build_object('userId',account.id,'name',${viewerName}) ORDER BY lower(${viewerName}),account.id)
          FROM group_visibility_grants grant_row
          JOIN app_users account ON account.id=grant_row.user_id
@@ -45,7 +48,8 @@ async function readSettings(db: Queryable, departmentId: string, groupId: string
        FROM church_groups grp WHERE grp.department_id=$1 AND grp.id=$2`,
     [departmentId, groupId],
   );
-  return settings;
+  if (!settings) return null;
+  return { ...settings, sourceVisibility: await readChurchToolsFollowSourceVisibility(db, departmentId, groupId) };
 }
 
 export function registerGroupVisibilitySettings(
@@ -88,7 +92,10 @@ export function registerGroupVisibilitySettings(
       params,
       body: {
         type: "object", additionalProperties: false, required: ["visibility", "viewerIds", "expectedVisibility", "expectedViewerIds"],
-        properties: { visibility, viewerIds: viewers, expectedVisibility: visibility, expectedViewerIds: viewers },
+        properties: {
+          visibility, viewerIds: viewers, expectedVisibility: visibility, expectedViewerIds: viewers,
+          overrideSource: { type: "boolean" }, expectedLocalOverride: { type: "boolean" },
+        },
       },
     },
   }, async (request, reply) => {
@@ -96,7 +103,7 @@ export function registerGroupVisibilitySettings(
     if (!departmentId || !context.validateMutation(request, reply)) return reply;
     reply.header("Cache-Control", "private, no-store");
     const groupId = request.params.id;
-    const { visibility: nextVisibility, expectedVisibility } = request.body;
+    const { visibility: requestedVisibility, expectedVisibility, overrideSource, expectedLocalOverride } = request.body;
     const nextIds = normalizedIds(request.body.viewerIds);
     const expectedIds = normalizedIds(request.body.expectedViewerIds);
     const client = await pool!.connect();
@@ -127,11 +134,18 @@ export function registerGroupVisibilitySettings(
 
       const current = (await readSettings(client, departmentId, groupId))!;
       const currentIds = normalizedIds(current.viewers.map(viewer => viewer.userId));
-      if (current.visibility !== expectedVisibility || !sameIds(currentIds, expectedIds)) {
+      if (current.visibility !== expectedVisibility || !sameIds(currentIds, expectedIds)
+        || (expectedLocalOverride !== undefined && expectedLocalOverride !== current.localOverride)) {
         await client.query("ROLLBACK");
         return reply.code(409).send(changed);
       }
-      if (current.visibility === nextVisibility && sameIds(currentIds, nextIds)) {
+      if (overrideSource === false && current.sourceVisibility === null) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "ChurchTools visibility is unavailable. Reload the settings before saving." });
+      }
+      const localOverride = overrideSource ?? (current.localOverride || current.visibility !== requestedVisibility);
+      const nextVisibility = overrideSource === false ? current.sourceVisibility : requestedVisibility;
+      if (current.visibility === nextVisibility && current.localOverride === localOverride && sameIds(currentIds, nextIds)) {
         await client.query("COMMIT");
         return current;
       }
@@ -161,9 +175,10 @@ export function registerGroupVisibilitySettings(
           [departmentId, groupId, nextIds],
         );
       }
-      if (current.visibility !== nextVisibility) {
+      if (current.visibility !== nextVisibility || current.localOverride !== localOverride) {
         await client.query(
-          "UPDATE church_groups SET visibility=$3 WHERE department_id=$1 AND id=$2", [departmentId, groupId, nextVisibility],
+          "UPDATE church_groups SET visibility=$3,visibility_local_override=$4 WHERE department_id=$1 AND id=$2",
+          [departmentId, groupId, nextVisibility, localOverride],
         );
       }
       const result = (await readSettings(client, departmentId, groupId))!;

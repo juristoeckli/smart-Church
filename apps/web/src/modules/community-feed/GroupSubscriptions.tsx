@@ -1,16 +1,18 @@
 import { useState } from "react";
 
-export type PostVisibility = "location" | "members";
+export type PostVisibility = "location" | "members" | "group";
+export type PostAudienceLimit = Exclude<PostVisibility, "group">;
 export type FeedGroup = {
   id: string;
   name: string;
   isSubscribed: boolean;
   canPost: boolean;
   canManagePostPolicy: boolean;
+  publicAudience: boolean;
   postPolicy: {
     enabled: boolean;
     defaultVisibility: PostVisibility;
-    maxVisibility: PostVisibility;
+    maxVisibility: PostAudienceLimit;
     defaultCommentsEnabled: boolean;
   };
 };

@@ -20,7 +20,9 @@ The group view opens the feed filtered to that group. Available composer destina
 
 Site admins can set the author editing window for the location to unlimited or ten minutes after publication. Authors can prepare a scheduled post up until it publishes. Administrators can manage posts after the author window ends. The window applies to edits to the post, including audience, comment availability, expiry, attachments and links. Authors retain the existing delete action.
 
-An editable group post can change audience between group members and the location, subject to the group's current audience limit. Reading the post and downloading its attachments use the current audience. The feed records when a published post was edited.
+An editable group post can use group members, the location, or Follow group visibility, subject to its current audience limit. Reading posts and downloading attachments use the current audience. When group visibility expands, existing Follow group posts switch to members-only in the same transaction. The feed records when a published post was edited.
+
+An active public group can share a published Follow group post by its exact public link. The page includes the post title, body, publication time and public group name. Links stop serving the post when its audience or group visibility changes, or when the post expires. Files, comments and linked records use their signed-in access checks.
 
 ## Post reports
 
@@ -33,11 +35,11 @@ Location site admins can grant the Community Feed `Review post reports` module p
 - Authors and site admins can attach up to five files per post. Each file is limited to 1 MiB. Accepted types are JPEG, PNG, GIF, WebP, PDF, and plain text. Uploads are stored in the module database with the location and post IDs; downloads require the current location and the same post visibility checks as the feed.
 - Authors and site admins can link a post to an active location Person, Group, Wiki page, or Worship song. Search is allow-listed by entity type and location; link creation revalidates that the target exists in that location. The UI renders these as typed references, rather than accepting arbitrary external URLs. Person, Group, Wiki, and Worship song references navigate to their location-scoped destination. Wiki navigation opens the page through the Wiki module's permission-checked page API; unavailable or newly restricted targets show the module's safe error state.
 - Wiki link search, creation and feed display respect the linked page's audience; inaccessible or archived Wiki pages are not suggested or shown.
-- Feed snapshots are version 15 and include posting policies, edit-window settings, publication and edit timestamps, posts and comments, post attachments and links, notifications, reports, and per-user preferences. Older snapshots restore with compatible defaults when they would not discard newer settings or timestamps.
+- Feed snapshots are version 16 and include posting policies, edit-window settings, publication and edit timestamps, posts and comments, post attachments and links, notifications, reports, and per-user preferences. Older snapshots restore with compatible defaults when they would not discard newer settings or timestamps.
 
 ## Known gaps
 
-- Post audiences cover the current location or active group membership. Following the group's broader visibility, public publishing, and cross-installation subscriptions are still pending.
+- Cross-installation subscriptions and website distribution are still pending.
 - Attachments are limited to five 1 MiB files per post and the accepted MIME list above; there is no image resizing, video, audio, or virus scanning.
 - Moderators can resolve reports only for posts visible to them; there is no automatic post removal. Push notifications are not implemented.
 - Song search is available when the Worship Planning table exists; Wiki search is available when the Wiki tables exist. The current module-only implementation catches missing optional Wiki/Song tables and returns no matches.

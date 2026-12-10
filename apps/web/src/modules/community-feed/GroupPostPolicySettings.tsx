@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-type Visibility = "location" | "members";
+import type { PostAudienceLimit, PostVisibility } from "./GroupSubscriptions";
 type Authoring = "members" | "leaders" | "roles";
 type Policy = {
   revision: number;
@@ -8,8 +8,8 @@ type Policy = {
   defaultEnabled?: boolean;
   authoring: Authoring | null;
   roleIds: string[] | null;
-  defaultVisibility: Visibility | null;
-  maxVisibility: Visibility | null;
+  defaultVisibility: PostVisibility | null;
+  maxVisibility: PostAudienceLimit | null;
   defaultCommentsEnabled: boolean | null;
 };
 
@@ -18,7 +18,7 @@ type PolicyData = {
   effective: Pick<Required<Policy>, "enabled" | "authoring" | "defaultVisibility" | "maxVisibility" | "defaultCommentsEnabled">;
   roles: { id: string; name: string; kind: "leadership" | "participation" }[];
   canEdit: boolean;
-  typePolicy?: { enabled: boolean; defaultEnabled: boolean; maxVisibility: Visibility } | null;
+  typePolicy?: { enabled: boolean; defaultEnabled: boolean; maxVisibility: PostAudienceLimit } | null;
 };
 
 function booleanValue(value: string) {
@@ -83,21 +83,22 @@ function PolicyFields({ draft, data, canInherit, onChange }: {
     </fieldset>}
     <label>Largest allowed audience
       <select value={draft.maxVisibility ?? ""} onChange={event => {
-        const maxVisibility = event.target.value as Visibility | "";
+        const maxVisibility = event.target.value as PostAudienceLimit | "";
         onChange({ ...draft, maxVisibility: maxVisibility || null,
-          defaultVisibility: maxVisibility === "members" && draft.defaultVisibility === "location" ? "members" : draft.defaultVisibility });
+          defaultVisibility: maxVisibility === "members" && draft.defaultVisibility !== null ? "members" : draft.defaultVisibility });
       }}>
         {canInherit && <option value="">Use group type limit</option>}
-        <option value="location" disabled={typeAudienceLimited}>Everyone in this location</option>
+        <option value="location" disabled={typeAudienceLimited}>Allow broader audiences</option>
         <option value="members">Group members only</option>
       </select>
     </label>
     <label>Default audience
       <select value={draft.defaultVisibility ?? ""} onChange={event => onChange({
-        ...draft, defaultVisibility: (event.target.value as Visibility | "") || null,
+        ...draft, defaultVisibility: (event.target.value as PostVisibility | "") || null,
       })}>
         {canInherit && <option value="">Use group type default</option>}
         <option value="location" disabled={draft.maxVisibility === "members" || typeAudienceLimited}>Everyone in this location</option>
+        <option value="group" disabled={draft.maxVisibility === "members" || typeAudienceLimited}>Follow group visibility</option>
         <option value="members">Group members only</option>
       </select>
     </label>
@@ -203,7 +204,7 @@ export function GroupPostPolicySettings({ departmentId, csrfToken, scope, target
     {!data && !error && <p role="status">Loading posting settings…</p>}
     {data && draft && <form className="community-group-form" onSubmit={event => void save(event)}>
       {isGroup && <p>{data.typePolicy?.enabled === false ? "The group type disables posting." : data.effective.enabled ? "Posting is enabled." : "Posting is disabled."}{" "}
-        {data.effective.maxVisibility === "members" ? "Post audience is limited to group members." : "Posts can be shared with the location."}</p>}
+        {data.effective.maxVisibility === "members" ? "Post audience is limited to group members." : "Posts can use the location audience or follow group visibility."}</p>}
       {!data.canEdit && <p>Posting settings are read-only for this group or type.</p>}
       <fieldset className="group-type-behavior-settings" disabled={busy || stale || !data.canEdit}>
         <legend>{isGroup ? "Group overrides" : "Group type defaults"}</legend>

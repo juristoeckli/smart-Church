@@ -9,7 +9,7 @@ const modes = [
 ] as const;
 type Visibility = Exclude<(typeof modes)[number][0], ""> | null;
 type Viewer = { userId: string; name: string };
-type Settings = { visibility: Visibility; viewers: Viewer[] };
+type Settings = { visibility: Visibility; viewers: Viewer[]; localOverride: boolean; sourceVisibility: Visibility };
 
 export function GroupVisibilitySettings({ groupId, departmentId, csrfToken, status }: {
   groupId: string; departmentId: string; csrfToken: string; status: string;
@@ -26,6 +26,7 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
   const endpoint = "/api/groups/" + groupId + "/visibility";
   const [snapshot, setSnapshot] = useState<Settings | null>(null);
   const [visibility, setVisibility] = useState<Visibility>(null);
+  const [localOverride, setLocalOverride] = useState(false);
   const [viewers, setViewers] = useState<Viewer[]>([]);
   const [search, setSearch] = useState("");
   const [candidates, setCandidates] = useState<Viewer[]>([]);
@@ -40,6 +41,7 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
   function apply(settings: Settings) {
     setSnapshot(settings);
     setVisibility(settings.visibility);
+    setLocalOverride(settings.localOverride);
     setViewers(settings.viewers);
   }
 
@@ -64,8 +66,11 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
     return () => controller.abort();
   }, [endpoint, departmentId, revision]);
 
-  const usesViewers = visibility === "restricted" || visibility === "hidden"
-    || (status === "draft" && (visibility === "public" || visibility === "internal"));
+  const hasSource = snapshot?.sourceVisibility != null;
+  const followingSource = hasSource && !localOverride;
+  const displayedVisibility = followingSource ? snapshot.sourceVisibility : visibility;
+  const usesViewers = displayedVisibility === "restricted" || displayedVisibility === "hidden"
+    || (status === "draft" && (displayedVisibility === "public" || displayedVisibility === "internal"));
   useEffect(() => {
     if (!usesViewers) return;
     const controller = new AbortController();
@@ -94,7 +99,8 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
   }, [endpoint, departmentId, search, usesViewers]);
 
   const selection = new Set(viewers.map(viewer => viewer.userId));
-  const changed = snapshot && (visibility !== snapshot.visibility || selection.size !== snapshot.viewers.length
+  const changed = snapshot && (displayedVisibility !== snapshot.visibility || localOverride !== snapshot.localOverride
+    || selection.size !== snapshot.viewers.length
     || snapshot.viewers.some(viewer => !selection.has(viewer.userId)));
   const options = candidates.filter(candidate => !selection.has(candidate.userId));
 
@@ -109,8 +115,10 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
         method: "PUT",
         headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
         body: JSON.stringify({
-          visibility, viewerIds: [...selection],
+          visibility: displayedVisibility, viewerIds: [...selection],
           expectedVisibility: snapshot.visibility, expectedViewerIds: snapshot.viewers.map(viewer => viewer.userId),
+          expectedLocalOverride: snapshot.localOverride,
+          ...(hasSource || localOverride ? { overrideSource: localOverride } : {}),
         }),
       });
       const result = await response.json() as Settings & { error?: string };
@@ -134,15 +142,24 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
     {(!snapshot || conflict) && !busy && <button type="button" onClick={() => setRevision(current => current + 1)}>Reload visibility settings</button>}
     {!snapshot && busy && <p role="status">Loading group visibility…</p>}
     {snapshot && <>
+      {hasSource && <label>Manage visibility
+        <select value={localOverride ? "local" : "source"} onChange={event => setLocalOverride(event.target.value === "local")} disabled={busy}>
+          <option value="source">Follow ChurchTools visibility</option>
+          <option value="local">Set visibility in Smart-Church</option>
+        </select>
+      </label>}
       <label>Who can view this group?
-        <select value={visibility ?? ""} onChange={event => setVisibility((event.target.value || null) as Visibility)} disabled={busy}>
+        <select value={displayedVisibility ?? ""} onChange={event => {
+          setVisibility((event.target.value || null) as Visibility);
+          setLocalOverride(true);
+        }} disabled={busy || followingSource}>
           {modes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>
-      {visibility === "public" && <p>Anyone with the link can view the name and description while the group is active.</p>}
-      {visibility === "internal" && <p>Signed-in location members can view the group. Drafts are restricted.</p>}
-      {visibility === "restricted" && <p>Active group members, Groups managers, and people granted access can view this group.</p>}
-      {visibility === "hidden" && <p>Groups managers and people granted access can view this group.</p>}
+      {displayedVisibility === "public" && <p>Anyone with the link can view the name and description while the group is active.</p>}
+      {displayedVisibility === "internal" && <p>Signed-in location members can view the group. Drafts are restricted.</p>}
+      {displayedVisibility === "restricted" && <p>Active group members, Groups managers, and people granted access can view this group.</p>}
+      {displayedVisibility === "hidden" && <p>Groups managers and people granted access can view this group.</p>}
       {usesViewers && <fieldset disabled={busy}>
         <legend>Viewer access</legend>
         {viewers.length > 0 && <ul>{viewers.map(viewer => <li key={viewer.userId}>

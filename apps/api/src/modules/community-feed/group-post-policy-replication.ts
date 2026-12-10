@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { feedGroupAudienceVersion, validPostAudience, type PostAudience, type PostAudienceLimit } from "./post-audience.js";
 
 export const feedPostingPolicyVersion = 14;
 const maxPolicyRows = 100_000;
@@ -11,7 +12,6 @@ const missingCommunityData = "Community Feed posting policies require the corres
 const invalidPolicies = "The Community Feed posting policy snapshot is invalid or exceeds the supported limits.";
 
 type Db = Pick<PoolClient, "query">;
-type Visibility = "location" | "members";
 type Authoring = "members" | "leaders" | "roles";
 
 type PolicyFields = {
@@ -19,8 +19,8 @@ type PolicyFields = {
   enabled: boolean | null;
   authoring: Authoring | null;
   role_ids: string[] | null;
-  default_visibility: Visibility | null;
-  max_visibility: Visibility | null;
+  default_visibility: PostAudience | null;
+  max_visibility: PostAudienceLimit | null;
   default_comments_enabled: boolean | null;
 };
 
@@ -30,8 +30,8 @@ type TypePolicy = PolicyFields & {
   default_enabled: boolean;
   authoring: Authoring;
   role_ids: string[];
-  default_visibility: Visibility;
-  max_visibility: Visibility;
+  default_visibility: PostAudience;
+  max_visibility: PostAudienceLimit;
   default_comments_enabled: boolean;
 };
 
@@ -48,7 +48,7 @@ function validRoleIds(value: unknown): value is string[] {
     && new Set(value).size === value.length;
 }
 
-function validVisibility(value: unknown): value is Visibility {
+function validAudienceLimit(value: unknown): value is PostAudienceLimit {
   return value === "location" || value === "members";
 }
 
@@ -64,9 +64,9 @@ function validPolicy(value: unknown): value is PolicyFields {
     && (row.authoring === null || validAuthoring(row.authoring))
     && (row.role_ids === null || validRoleIds(row.role_ids))
     && (row.authoring === "roles" ? Boolean(row.role_ids?.length) : !row.role_ids?.length)
-    && (row.default_visibility === null || validVisibility(row.default_visibility))
-    && (row.max_visibility === null || validVisibility(row.max_visibility))
-    && (row.max_visibility !== "members" || row.default_visibility !== "location")
+    && (row.default_visibility === null || validPostAudience(row.default_visibility))
+    && (row.max_visibility === null || validAudienceLimit(row.max_visibility))
+    && (row.max_visibility !== "members" || row.default_visibility === null || row.default_visibility === "members")
     && (row.default_comments_enabled === null || typeof row.default_comments_enabled === "boolean");
 }
 
@@ -75,7 +75,7 @@ function validTypePolicy(value: unknown): value is TypePolicy {
   const row = value as Partial<TypePolicy>;
   return uuid(row.group_type_id) && typeof row.enabled === "boolean" && typeof row.default_enabled === "boolean"
     && validAuthoring(row.authoring) && validRoleIds(row.role_ids)
-    && validVisibility(row.default_visibility) && validVisibility(row.max_visibility)
+    && validPostAudience(row.default_visibility) && validAudienceLimit(row.max_visibility)
     && typeof row.default_comments_enabled === "boolean";
 }
 
@@ -103,6 +103,9 @@ export function feedPostingPoliciesFromSnapshot(input: unknown): PostingPolicies
     || !Array.isArray(groupPolicies) || groupPolicies.length > maxPolicyRows || !groupPolicies.every(validGroupPolicy)
     || !uniqueKeys(groupPolicies, row => row.group_id)) {
     throw new Error(invalidPolicies);
+  }
+  if (Number(snapshot.version) < feedGroupAudienceVersion && [...typePolicies, ...groupPolicies].some(policy => policy.default_visibility === "group")) {
+    throw new Error("The older Community Feed snapshot contains unsupported inherited group audiences.");
   }
   return { groupTypePostPolicies: typePolicies, groupPostPolicies: groupPolicies };
 }

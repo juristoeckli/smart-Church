@@ -557,6 +557,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     if (row.check_in_codes_enabled === undefined) row.check_in_codes_enabled = false;
     if (row.check_in_code_roles === undefined) row.check_in_code_roles = [];
     row.visibility ??= null;
+    row.visibility_local_override ??= row.visibility !== null;
     return row;
   });
   tables.resource_bookings = (tables.resource_bookings ?? []).map((row) => ({
@@ -835,7 +836,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "86",
+    schemaVersion: "87",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
