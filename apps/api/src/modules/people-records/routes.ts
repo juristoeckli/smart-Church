@@ -4,6 +4,7 @@ import { applyChoiceRename, choiceRemovalBlocker, inspectChoiceRename, lockChoic
 import { registerPersonalFollowups } from "./personal-followups.js";
 import { registerGrowthTrajectory } from "./growth-trajectory.js";
 import { readManagedGroupTypeLabels } from "../community/group-type-labels.js";
+import { isRequiredGroupLeaderError, requiredGroupLeaderMessage } from "../community/group-type-leadership.js";
 import { hasGroupTypeRoleStorage, readAssignableGroupTypeRole, replaceGroupMemberTypeRoles } from "../community/group-type-roles.js";
 import { personTagMatch } from "./tag-search.js";
 import { registerGroupMembershipImport } from "./group-membership-import.js";
@@ -860,6 +861,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK");
+        if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: requiredGroupLeaderMessage });
         throw error;
       } finally {
         client.release();
@@ -935,6 +937,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         return { kind: "updated", count: updated.rows.length } as const;
       } catch (error) {
         await client.query("ROLLBACK");
+        if (isRequiredGroupLeaderError(error)) return { kind: "requiredLeader" } as const;
         throw error;
       } finally {
         client.release();
@@ -954,6 +957,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const result = await updateArchiveState(departmentId, [contactId], archived, request.authenticatedUser?.id ?? null);
       if (result.kind === "readonly") return reply.code(409).send({ error: "This location is read-only." });
       if (result.kind === "missing") return reply.code(404).send({ error: "Person not found at this location." });
+      if (result.kind === "requiredLeader") return reply.code(409).send({ error: "Assign another active leader before archiving this person." });
       if (result.count) {
         changed(departmentId, contactId);
         realtime.publish("core:contacts:changed", departmentId, { contactId });
@@ -978,6 +982,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const result = await updateArchiveState(departmentId, contactIds, archived, request.authenticatedUser?.id ?? null);
       if (result.kind === "readonly") return reply.code(409).send({ error: "This location is read-only." });
       if (result.kind === "missing") return reply.code(404).send({ error: "One or more selected people were not found at this location." });
+      if (result.kind === "requiredLeader") return reply.code(409).send({ error: "Assign an active leader outside the selection before archiving these people." });
       if (result.count) {
         changed(departmentId);
         realtime.publish("core:contacts:changed", departmentId, {});
@@ -1427,13 +1432,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
       const accessibleGroups = accessiblePeopleGroups(3, 4);
       const params = [departmentId, request.params.contactId, canManageMembershipHistory(request), request.authenticatedUser!.id];
+      const managedRoles = await hasGroupTypeRoleStorage(pool!);
+      const showHiddenRole = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
       const current = await pool!.query(
         `WITH accessible_groups AS (${accessibleGroups})
          SELECT g.id AS "groupId",g.name AS "groupName",g.status AS "groupStatus",
                 member.role,member.status,member.joined_on::text AS "joinedOn"
+                ${managedRoles ? ',role.name AS "groupTypeRoleName"' : ""}
            FROM accessible_groups g JOIN group_members member ON member.group_id=g.id
+           ${managedRoles ? `LEFT JOIN group_member_type_roles assignment ON assignment.department_id=$1
+               AND assignment.group_id=member.group_id AND assignment.contact_id=member.contact_id
+             LEFT JOIN group_type_role_definitions role ON role.department_id=assignment.department_id
+               AND role.id=assignment.group_type_role_id AND ($5::boolean OR NOT role.hidden)` : ""}
           WHERE member.contact_id=$2 ORDER BY lower(g.name),g.id`,
-        params,
+        managedRoles ? [...params, showHiddenRole] : params,
       );
       const table = await pool!.query<{ present: boolean }>("SELECT to_regclass('group_hierarchy_history') IS NOT NULL AS present");
       if (!table.rows[0]?.present) return { current: current.rows, history: [], historyAvailable: false };
@@ -1578,7 +1590,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const auditId=randomUUID();await client.query("INSERT INTO people_record_merges(id,department_id,keeper_contact_id,merged_contact_id,actor_user_id,source_snapshot,profile_conflicts_confirmed) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7)",[auditId,d,keeperId,sourceId,request.authenticatedUser?.id??null,JSON.stringify(source),confirmProfileConflicts]);
         await client.query("INSERT INTO people_record_history(id,department_id,contact_id,actor_user_id,action,subject,before_value,after_value) VALUES($1,$2,$3,$4,'person_merged',$5,$6::jsonb,$7::jsonb)",[randomUUID(),d,keeperId,request.authenticatedUser?.id??null,`${source.first_name} ${source.last_name}`,JSON.stringify({mergedContactId:sourceId,source}),JSON.stringify({keeperContactId:keeperId,profileConflictsConfirmed:confirmProfileConflicts})]);
         await client.query("COMMIT");committed=true;
-      }catch(error){await client.query("ROLLBACK");if((error as {code?:string}).code?.startsWith("23"))return reply.code(409).send({error:"A linked record conflicts with the keeper and prevented the merge. No records were changed; resolve duplicate memberships or linked records and retry."});throw error;}finally{client.release();}
+      } catch (error) {
+        await client.query("ROLLBACK");
+        if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: requiredGroupLeaderMessage });
+        if ((error as { code?: string }).code?.startsWith("23")) return reply.code(409).send({ error: "A linked record conflicts with the keeper and prevented the merge. No records were changed; resolve duplicate memberships or linked records and retry." });
+        throw error;
+      } finally { client.release(); }
       if(committed){changed(d,keeperId);changed(d,sourceId);}return{ok:true,keeperId,mergedContactId:sourceId,message:"Source person merged into the selected keeper."};
     });
   });

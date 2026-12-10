@@ -24,6 +24,7 @@ import { ageGroupIdsSchema, registerGroupAudiences, targetGroupIdSchema } from "
 import { registerGroupCategories } from "./group-categories.js";
 import { registerGroupFavorites } from "./group-favorites.js";
 import { registerGroupTypes, readActiveGroupType } from "./group-types.js";
+import { isRequiredGroupLeaderError, requiredGroupLeaderMessage } from "./group-type-leadership.js";
 import { readAssignableGroupTypeRole, readAssignableGroupTypeRoles, readGroupMemberTypeRoles, registerGroupTypeRoles, replaceGroupMemberTypeRoles } from "./group-type-roles.js";
 import { lockGroupDirectoryCatalog } from "./group-directory-catalog.js";
 import { registerGroupInfoFields } from "./group-info.js";
@@ -157,15 +158,15 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     registerGroupDirectoryViews(routes, dependencies, department);
     registerGroupDuplication(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
 
-    routes.post<{ Body: { name: string; description?: string; groupType?: string; groupTypeId?: string | null; categoryId?: string | null; targetGroupId?: string | null; ageGroupIds?: string[]; status?: GroupLifecycleStatus; startsOn?: string | null; endsOn?: string | null } }>("/api/groups", { schema: {
-      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, groupType: { type: "string", maxLength: 80 }, groupTypeId: { type: ["string", "null"], format: "uuid" }, categoryId: { type: ["string", "null"], format: "uuid" }, targetGroupId: targetGroupIdSchema, ageGroupIds: ageGroupIdsSchema, status: { type: "string", enum: ["active", "draft", "ended", "archived"] }, startsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] }, endsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } },
+    routes.post<{ Body: { name: string; description?: string; groupType?: string; groupTypeId?: string | null; categoryId?: string | null; targetGroupId?: string | null; ageGroupIds?: string[]; status?: GroupLifecycleStatus; startsOn?: string | null; endsOn?: string | null; initialLeaderContactId?: string } }>("/api/groups", { schema: {
+      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, groupType: { type: "string", maxLength: 80 }, groupTypeId: { type: ["string", "null"], format: "uuid" }, categoryId: { type: ["string", "null"], format: "uuid" }, targetGroupId: targetGroupIdSchema, ageGroupIds: ageGroupIdsSchema, initialLeaderContactId: { type: "string", format: "uuid" }, status: { type: "string", enum: ["active", "draft", "ended", "archived"] }, startsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] }, endsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } },
     } }, async (request, reply) => {
       const departmentId = await department(request, reply, "groups_manage");
       if (!departmentId) return reply;
-      const { categoryId = null, targetGroupId = null } = request.body;
+      const { categoryId = null, targetGroupId = null, initialLeaderContactId } = request.body;
       const ageGroupIds = normalizeGroupTagIds(request.body.ageGroupIds ?? []);
       if (!ageGroupIds) return reply.code(400).send({ error: "Choose distinct age groups." });
-      if ((categoryId || targetGroupId || ageGroupIds.length || request.body.groupTypeId !== undefined) && !validateMutation(request, reply)) return reply;
+      if ((categoryId || targetGroupId || ageGroupIds.length || initialLeaderContactId || request.body.groupTypeId !== undefined) && !validateMutation(request, reply)) return reply;
       const name = request.body.name.trim();
       const description = request.body.description?.trim() ?? "";
       const groupType = request.body.groupTypeId === null ? "" : request.body.groupType?.trim() ?? "";
@@ -224,14 +225,36 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           await client.query("ROLLBACK");
           return reply.code(400).send({ error: "Choose a category, target group and age groups from this location." });
         }
+        let memberDetails: NonNullable<ChurchGroup["memberDetails"]> = [];
+        if (initialLeaderContactId) {
+          const { rows: [person] } = await client.query<{ id: string }>(
+            "SELECT id FROM contacts WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR SHARE",
+            [initialLeaderContactId, departmentId],
+          );
+          if (!person) {
+            await client.query("ROLLBACK");
+            return reply.code(400).send({ error: "Choose an active leader from this location." });
+          }
+          const { rows } = await client.query<NonNullable<ChurchGroup["memberDetails"]>[number]>(
+            `INSERT INTO group_members(group_id,contact_id,role,status,joined_on)
+             VALUES($1,$2,'Leader','active',CURRENT_DATE)
+             RETURNING contact_id AS "contactId",role,status,joined_on::text AS "joinedOn"`,
+            [result.rows[0].id, person.id],
+          );
+          memberDetails = rows;
+        }
         const { rows: [type] } = await client.query(
           "SELECT id AS group_type_id,name AS group_type_name FROM group_type_definitions WHERE department_id=$1 AND legacy_label=$2",
           [departmentId, result.rows[0].group_type],
         );
         await client.query("COMMIT");
-        return reply.code(201).send(mapGroup({ ...result.rows[0], ...type, member_count: 0, member_ids: [] }));
+        return reply.code(201).send(mapGroup({
+          ...result.rows[0], ...type, member_count: memberDetails.length,
+          member_ids: memberDetails.map(member => member.contactId), member_details: memberDetails,
+        }));
       } catch (error) {
         await client.query("ROLLBACK");
+        if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: requiredGroupLeaderMessage });
         if (error && typeof error === "object" && "code" in error && error.code === "23505") return reply.code(409).send({ error: "A group with that name already exists." });
         throw error;
       } finally { client.release(); }
@@ -289,6 +312,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         committed = true;
         return mapGroup({ ...result.rows[0], ...type, member_details: memberDetails });
       } catch (error) {
+        if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: requiredGroupLeaderMessage });
         if (error && typeof error === "object" && "code" in error && error.code === "23505") return reply.code(409).send({ error: "A group with that name already exists." });
         throw error;
       } finally {
@@ -368,6 +392,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK");
+        if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: requiredGroupLeaderMessage });
         throw error;
       } finally {
         client.release();
@@ -464,6 +489,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         return { memberIds: contactIds, memberDetails: members.map(({ groupTypeRoleId: _id, ...member }) => ({ ...member, ...assignments.get(member.contactId) })) };
       } catch (error) {
         await client.query("ROLLBACK");
+        if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: requiredGroupLeaderMessage });
         throw error;
       } finally { client.release(); }
     });

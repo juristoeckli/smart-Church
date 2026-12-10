@@ -51,6 +51,19 @@ function groupTypeLabel(group: ChurchGroup) {
   return group.groupTypeName || group.groupType;
 }
 
+function isActiveGroupLeader(membership?: { role: string; status: string }) {
+  return membership?.status === "active" && membership.role.trim().toLowerCase() === "leader";
+}
+
+function GroupLifecyclePicker({ value, onChange }: { value: GroupLifecycleStatus; onChange: (status: GroupLifecycleStatus) => void }) {
+  return <label>Lifecycle status<select value={value} onChange={event => onChange(event.target.value as GroupLifecycleStatus)}>
+    <option value="active">Active</option>
+    <option value="draft">Draft</option>
+    <option value="ended">Ended</option>
+    <option value="archived">Archived</option>
+  </select></label>;
+}
+
 function publicSignupState(group: ChurchGroup): GroupPublicSignupState {
   return group.status === "active" && !group.importedFrom && group.publicSignupEnabled
     ? group.publicSignupState ?? "disabled" : "disabled";
@@ -216,6 +229,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   const [groupType, setGroupType] = useState("");
   const [editTypeChoice, setEditTypeChoice] = useState("");
   const [newTypeChoice, setNewTypeChoice] = useState("");
+  const [initialLeaderId, setInitialLeaderId] = useState("");
   const [groupStatus, setGroupStatus] = useState<GroupLifecycleStatus>("active");
   const [startsOn, setStartsOn] = useState("");
   const [endsOn, setEndsOn] = useState("");
@@ -310,6 +324,12 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   const selected = visibleGroups.find((group) => group.id === selectedId) ?? null;
   const memberGroupType = managedTypes.types.find(type => type.id === selected?.groupTypeId);
   const roleOptions = memberGroupType && !memberGroupType.archivedAt ? memberGroupType.roles ?? [] : [];
+  const chosenType = managedTypes.types.find(type => type.id === (editing ? editTypeChoice : newTypeChoice) && !type.archivedAt);
+  const typeNeedsLeader = groupStatus === "active" && Boolean(chosenType?.requiresLeader) && !selected?.importedFrom;
+  const initialLeader = !editing && typeNeedsLeader ? contacts.find(contact => contact.id === initialLeaderId && !contact.archivedAt) : undefined;
+  const groupSaveNeedsLeader = typeNeedsLeader && (editing ? !selected?.memberDetails?.some(isActiveGroupLeader) : !initialLeader);
+  const rosterNeedsLeader = selected?.status === "active" && !selected.importedFrom && memberGroupType?.requiresLeader && !memberGroupType.archivedAt
+    && !memberDraft.some(id => isActiveGroupLeader(memberDetailsDraft[id]));
   const rosterRevision = JSON.stringify(selected?.memberDetails ?? []);
   const roleOptionsPending = managedTypes.busy || Boolean(selected?.groupTypeId && !managedTypes.settled);
   const currentDetailGroup = groups.find(group => group.id === detailsGroup?.id);
@@ -443,6 +463,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   function startNewGroup(typeId = "") {
     closeGroupDetails();
     setNewTypeChoice(typeId);
+    setInitialLeaderId("");
     setSelectedId("");
     setName("");
     setDescription("");
@@ -501,7 +522,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     setTargetGroupFilter("");
     setAgeGroupFilter([]);
     setSignupFilter("all");
-    setDirectorySearch(""); setStatusFilter("all"); setGroupTypeFilter(""); setGroupTypeIdFilter(""); setNewTypeChoice(""); setSortOrder("name_asc"); setDisplayMode("list"); setVisibleColumns(defaultGroupColumns); setSavedViews([]); setSelectedSavedViewId(""); setSavedViewName("");
+    setDirectorySearch(""); setStatusFilter("all"); setGroupTypeFilter(""); setGroupTypeIdFilter(""); setNewTypeChoice(""); setInitialLeaderId(""); setSortOrder("name_asc"); setDisplayMode("list"); setVisibleColumns(defaultGroupColumns); setSavedViews([]); setSelectedSavedViewId(""); setSavedViewName("");
     void loadSavedViews(controller.signal);
     return () => controller.abort();
   }, [departmentId]);
@@ -753,7 +774,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
 
   async function saveGroup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (groupClassificationsBusy || loadedDepartmentId !== departmentId) return;
+    if (groupClassificationsBusy || loadedDepartmentId !== departmentId || groupSaveNeedsLeader) return;
     const typeChoice = editing ? editTypeChoice : newTypeChoice;
     const currentTypeId = editing ? selected?.groupTypeId : undefined;
     const sameAssignment = Boolean(editing && (typeChoice === currentTypeId || typeChoice === retainLegacyGroupType));
@@ -771,6 +792,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
         method: editing ? "PUT" : "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
         body: JSON.stringify({ name, description, ...typeFields, status: groupStatus, startsOn: startsOn || null, endsOn: endsOn || null,
+          ...(initialLeader ? { initialLeaderContactId: initialLeader.id } : {}),
           ...(!editing && groupCategories.ready ? { categoryId: categoryNames.has(newGroupCategoryId) ? newGroupCategoryId : null } : {}),
           ...(!editing && groupAudiences.ready ? {
             targetGroupId: audienceKinds.get(newGroupAudience.targetGroupId ?? "") === "target" ? newGroupAudience.targetGroupId : null,
@@ -785,6 +807,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       else { setGroups((current) => [...current, result].sort((a, b) => a.name.localeCompare(b.name))); setSelectedId(result.id); }
       setEditing(false);
       setNewTypeChoice("");
+      setInitialLeaderId("");
       setNewGroupCategoryId("");
       setNewGroupAudience(emptyAudienceValues);
     } catch (reason) {
@@ -834,7 +857,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   }
 
   async function saveMembers() {
-    if (!selected || waitlistPending || roleOptionsPending) return;
+    if (!selected || waitlistPending || roleOptionsPending || rosterNeedsLeader) return;
     setSaving(true);
     setError("");
     try {
@@ -1161,7 +1184,22 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
             }}/>}
           {onOpenGroupPeople && loadedDepartmentId === departmentId && selected.status === "active" && <button className="button button-secondary"
             type="button" onClick={() => onOpenGroupPeople(selected.id)}>Open active members in People</button>}
-          {canManage && editing && <form className="community-group-form" onSubmit={saveGroup}><label>{translate("groups.name")}<input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} /></label><label>{translate("groups.description")}<textarea rows={2} maxLength={1000} value={description} onChange={(event) => setDescription(event.target.value)} /></label>{managedTypes.ready ? <GroupTypePicker types={managedTypes.types} value={editTypeChoice} onChange={setEditTypeChoice} legacyLabel={!selected.groupTypeId ? selected.groupType : undefined} disabled={classificationControlsDisabled} /> : <label>Group type <span className="optional-label">optional</span><input maxLength={80} value={groupType} onChange={(event) => setGroupType(event.target.value)} placeholder="Youth, small group, ministry" /></label>}<label>Lifecycle status<select value={groupStatus} onChange={(event) => setGroupStatus(event.target.value as GroupLifecycleStatus)}><option value="active">Active</option><option value="draft">Draft</option><option value="ended">Ended</option><option value="archived">Archived</option></select></label><label>Start date <span className="optional-label">optional</span><input type="date" value={startsOn} onChange={(event) => setStartsOn(event.target.value)} /></label><label>End date <span className="optional-label">optional</span><input type="date" value={endsOn} onChange={(event) => setEndsOn(event.target.value)} min={startsOn || undefined} /></label><button className="button button-primary" type="submit" disabled={saving}><Check size={15} />{translate("groups.save")}</button></form>}
+          {canManage && editing && <form className="community-group-form" onSubmit={saveGroup}>
+            <label>{translate("groups.name")}<input required maxLength={120} value={name} onChange={event => setName(event.target.value)} /></label>
+            <label>{translate("groups.description")}<textarea rows={2} maxLength={1000} value={description} onChange={event => setDescription(event.target.value)} /></label>
+            {managedTypes.ready ? <GroupTypePicker types={managedTypes.types} value={editTypeChoice} onChange={setEditTypeChoice}
+              legacyLabel={!selected.groupTypeId ? selected.groupType : undefined} disabled={classificationControlsDisabled} />
+              : <label>Group type <span className="optional-label">optional</span>
+                <input maxLength={80} value={groupType} onChange={event => setGroupType(event.target.value)} placeholder="Youth, small group, ministry" />
+              </label>}
+            <GroupLifecyclePicker value={groupStatus} onChange={setGroupStatus} />
+            <label>Start date <span className="optional-label">optional</span><input type="date" value={startsOn} onChange={event => setStartsOn(event.target.value)} /></label>
+            <label>End date <span className="optional-label">optional</span><input type="date" value={endsOn} onChange={event => setEndsOn(event.target.value)} min={startsOn || undefined} /></label>
+            {groupSaveNeedsLeader && <p className="community-group-form-note" role="status">
+              Save an active leader in the group roster before activating this group or assigning this type to an active group.
+            </p>}
+            <button className="button button-primary" type="submit" disabled={saving || groupSaveNeedsLeader}><Check size={15} />{translate("groups.save")}</button>
+          </form>}
           {canManage && !selected.importedFrom && <section className="group-public-signup"><div className="community-members-heading"><div><h3>{translate("groups.publicSignup")}</h3><p>{translate("groups.publicSignupHelp")}</p></div><label className="group-public-signup-toggle"><input type="checkbox" checked={Boolean(selected.publicSignupEnabled)} disabled={signupSaving || selected.status !== "active"} onChange={(event) => void setPublicSignupEnabled(event.target.checked)} /><span>{selected.publicSignupEnabled ? translate("groups.enabled") : translate("groups.off")}</span></label></div>{selected.status !== "active" && <p className="community-empty">Public signup is available for active groups only.</p>}{selected.publicSignupEnabled && selected.publicSignupToken && <div className="group-public-signup-link"><code>{window.location.origin}/join-group/{selected.publicSignupToken}</code><button className="button button-secondary" type="button" onClick={() => void copyGroupSignupLink(selected)}><Link2 size={14} />{translate("groups.copyLink")}</button></div>}
           {selected.status === "active" && selected.publicSignupEnabled && selected.publicSignupToken && !selected.importedFrom &&
             <GroupSignupQr key={selected.id + ":" + selected.publicSignupToken} departmentId={departmentId} groupId={selected.id} />}</section>}
@@ -1177,7 +1215,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
               disabled={saving || waitlistPending || memberListChanged || (matches.length > 1 && !requestContactIds[joinRequest.id])}
               onClick={() => void reviewJoinRequest(joinRequest, "waitlisted")}>Add to waitlist</button><button className="button button-primary" type="button" disabled={saving || waitlistPending || memberListChanged || (matches.length > 1 && !requestContactIds[joinRequest.id])} onClick={() => void reviewJoinRequest(joinRequest, "approved")}><Check size={14} />{translate("groups.approve")}</button></div></article>;
           })}</div> : <p className="community-empty">{translate("groups.noJoinRequests")}</p>}</section>}
-          <div className="community-members-heading"><div><h3>{translate("groups.members")}</h3><p>{translate("groups.personCount").replace("{count}", String(selected.memberCount))}{selected.importedFrom ? translate("groups.managedInChurchTools") : ""}</p></div>{canManage && !selected.importedFrom && <button className="button button-primary" type="button" disabled={saving || waitlistPending || roleOptionsPending || !memberListChanged} onClick={() => void saveMembers()}><Check size={15} />{translate("groups.saveMembers")}</button>}</div>
+          <div className="community-members-heading"><div><h3>{translate("groups.members")}</h3><p>{translate("groups.personCount").replace("{count}", String(selected.memberCount))}{selected.importedFrom ? translate("groups.managedInChurchTools") : ""}</p></div>{canManage && !selected.importedFrom && <button className="button button-primary" type="button" disabled={saving || waitlistPending || roleOptionsPending || !memberListChanged || rosterNeedsLeader} onClick={() => void saveMembers()}><Check size={15} />{translate("groups.saveMembers")}</button>}</div>
+          {canManage && rosterNeedsLeader && <p role="status">Keep at least one active leader in this group.</p>}
           {canManage && !selected.importedFrom && <label className="search-field community-member-search"><Search size={15} /><input aria-label={translate("groups.searchPeople")} placeholder={translate("groups.searchPeople")} value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
           {selected.importedFrom ? <p className="community-empty">{translate("groups.importedMemberships")}</p> : contacts.length ? <div className="community-member-list">{visibleContacts.map((person) => {
             const isMember = memberDraft.includes(person.id);
@@ -1231,16 +1270,41 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
             {canManage && <GroupAttendanceReport key={departmentId + ":" + selected.id} departmentId={departmentId} groupId={selected.id} />}
             {!meetings.length && !canManage && <p className="community-empty">{translate("groups.noMeetings")}</p>}
           </section>}
-        </> : canManage ? <form className="community-new-group" onSubmit={saveGroup}><span className="community-group-icon"><ContactRound size={20} /></span><h2>{translate("groups.createStart")}</h2><p>{translate("groups.createStartHelp")}</p><label>{translate("groups.name")}<input autoFocus required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder={translate("groups.groupNameExample")} /></label><label>{translate("groups.description")} <span className="optional-label">{translate("groups.optional")}</span><textarea rows={3} maxLength={1000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder={translate("groups.whoBelongs")} /></label>{managedTypes.ready ? <GroupTypePicker types={managedTypes.types} value={newTypeChoice} onChange={setNewTypeChoice} disabled={classificationControlsDisabled} /> : <label>Group type <span className="optional-label">optional</span><input maxLength={80} value={groupType} onChange={(event) => setGroupType(event.target.value)} placeholder="Youth, small group, ministry" /></label>}{groupCategories.ready && <label>New group category<select value={categoryNames.has(newGroupCategoryId) ? newGroupCategoryId : ""}
-          onChange={event => setNewGroupCategoryId(event.target.value)} disabled={classificationControlsDisabled}>
-          <option value="">Uncategorized</option>
-          {groupCategories.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
-        </select></label>}{groupAudiences.ready && <GroupAudienceInputs audiences={groupAudiences.audiences} value={newGroupAudience}
-          onChange={setNewGroupAudience} busy={classificationControlsDisabled} />}<label>Lifecycle status<select value={groupStatus} onChange={(event) => setGroupStatus(event.target.value as GroupLifecycleStatus)}><option value="active">Active</option><option value="draft">Draft</option><option value="ended">Ended</option><option value="archived">Archived</option></select></label><label>Start date <span className="optional-label">optional</span><input type="date" value={startsOn} onChange={(event) => setStartsOn(event.target.value)} /></label><label>End date <span className="optional-label">optional</span><input type="date" value={endsOn} onChange={(event) => setEndsOn(event.target.value)} min={startsOn || undefined} /></label><div className="community-inline-actions">
-          <button className="button button-primary" type="submit" disabled={classificationControlsDisabled || loadedDepartmentId !== departmentId || !name.trim()}><Plus size={16} />{translate("groups.create")}</button>
-          {visibleGroups.length > 0 && <button className="button button-secondary" type="button" disabled={saving}
-            onClick={() => { setNewGroupCategoryId(""); setNewGroupAudience(emptyAudienceValues); setSelectedId(visibleGroups[0].id); }}>{translate("events.cancel")}</button>}
-        </div></form> : <p className="community-empty">{translate("groups.selectHint")}</p>}
+        </> : canManage ? <form className="community-new-group" onSubmit={saveGroup}>
+          <span className="community-group-icon"><ContactRound size={20} /></span>
+          <h2>{translate("groups.createStart")}</h2><p>{translate("groups.createStartHelp")}</p>
+          <label>{translate("groups.name")}<input autoFocus required maxLength={120} value={name} onChange={event => setName(event.target.value)} placeholder={translate("groups.groupNameExample")} /></label>
+          <label>{translate("groups.description")} <span className="optional-label">{translate("groups.optional")}</span>
+            <textarea rows={3} maxLength={1000} value={description} onChange={event => setDescription(event.target.value)} placeholder={translate("groups.whoBelongs")} />
+          </label>
+          {managedTypes.ready ? <GroupTypePicker types={managedTypes.types} value={newTypeChoice} onChange={setNewTypeChoice} disabled={classificationControlsDisabled} />
+            : <label>Group type <span className="optional-label">optional</span>
+              <input maxLength={80} value={groupType} onChange={event => setGroupType(event.target.value)} placeholder="Youth, small group, ministry" />
+            </label>}
+          {groupCategories.ready && <label>New group category<select value={categoryNames.has(newGroupCategoryId) ? newGroupCategoryId : ""}
+            onChange={event => setNewGroupCategoryId(event.target.value)} disabled={classificationControlsDisabled}>
+            <option value="">Uncategorized</option>
+            {groupCategories.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select></label>}
+          {groupAudiences.ready && <GroupAudienceInputs audiences={groupAudiences.audiences} value={newGroupAudience}
+            onChange={setNewGroupAudience} busy={classificationControlsDisabled} />}
+          <GroupLifecyclePicker value={groupStatus} onChange={setGroupStatus} />
+          {typeNeedsLeader && <>
+            <label>Initial leader<select required value={initialLeader?.id ?? ""} disabled={saving} onChange={event => setInitialLeaderId(event.target.value)}>
+              <option value="">Choose a person</option>
+              {contacts.filter(contact => !contact.archivedAt).map(contact =>
+                <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}
+            </select></label>
+            <p>Choose a leader to create an active group. Select Draft to assign a leader later.</p>
+          </>}
+          <label>Start date <span className="optional-label">optional</span><input type="date" value={startsOn} onChange={event => setStartsOn(event.target.value)} /></label>
+          <label>End date <span className="optional-label">optional</span><input type="date" value={endsOn} onChange={event => setEndsOn(event.target.value)} min={startsOn || undefined} /></label>
+          <div className="community-inline-actions">
+            <button className="button button-primary" type="submit" disabled={classificationControlsDisabled || loadedDepartmentId !== departmentId || !name.trim() || groupSaveNeedsLeader}><Plus size={16} />{translate("groups.create")}</button>
+            {visibleGroups.length > 0 && <button className="button button-secondary" type="button" disabled={saving}
+              onClick={() => { setNewGroupCategoryId(""); setNewGroupAudience(emptyAudienceValues); setSelectedId(visibleGroups[0].id); }}>{translate("events.cancel")}</button>}
+          </div>
+        </form> : <p className="community-empty">{translate("groups.selectHint")}</p>}
       </section>
     </section>}
     {!pendingDirectoryLink && !unavailableDirectoryLink && !loadingDirectNote && unavailableNoteDepartment === departmentId && <div className="community-empty">

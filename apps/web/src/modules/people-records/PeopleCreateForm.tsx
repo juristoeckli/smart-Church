@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postalAddressFields, type PostalAddress } from "./postal-address";
+import { CreationGroupPicker, type CreationGroupRequest } from "./CreationGroupPicker";
 
 export type CreationField = { id: string; label: string; type: "text" | "date" | "boolean" | "select" | "number" | "multiline" | "datetime" | "multiselect"; required: boolean; options: string[]; textMaxLength?: number | null };
 export type CreatePersonInput = {
   firstName: string; lastName: string; email?: string; phone?: string; status: "member" | "visitor";
   postalAddress: PostalAddress; fields: Record<string, string | boolean | number | string[]>;
+  initialGroupIds?: string[];
 };
 
-export function PeopleCreateForm({ fields, timeZone, onCreate, onClose }: {
+export function PeopleCreateForm({ fields, timeZone, groupRequest, onCreate, onClose }: {
   fields: CreationField[];
   timeZone: string;
+  groupRequest?: CreationGroupRequest;
   onCreate: (person: CreatePersonInput, signal: AbortSignal) => Promise<void>;
   onClose: () => void;
 }) {
@@ -40,6 +43,7 @@ export function PeopleCreateForm({ fields, timeZone, onCreate, onClose }: {
       const value = string("address:" + key).trim();
       return value ? [[key, value]] : [];
     }));
+    const initialGroupIds = data.getAll("initialGroupId").map(String);
     const controller = new AbortController();
     pending.current = controller;
     setError("");
@@ -49,6 +53,7 @@ export function PeopleCreateForm({ fields, timeZone, onCreate, onClose }: {
         firstName: string("firstName").trim(), lastName: string("lastName").trim(),
         email: string("email").trim() || undefined, phone: string("phone").trim() || undefined,
         status: string("status") === "visitor" ? "visitor" : "member", postalAddress, fields: values,
+        ...(initialGroupIds.length ? { initialGroupIds } : {}),
       }, controller.signal);
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not create the person.");
@@ -74,6 +79,7 @@ export function PeopleCreateForm({ fields, timeZone, onCreate, onClose }: {
           ))}
         </details>
       </fieldset>
+      {groupRequest && <CreationGroupPicker request={groupRequest} disabled={saving} />}
       {fields.length > 0 && <fieldset disabled={saving}>
         <legend>Custom fields</legend>
         {fields.map((field) => <label key={field.id}>{field.label}{field.type === "datetime" && ` (${timeZone})`}

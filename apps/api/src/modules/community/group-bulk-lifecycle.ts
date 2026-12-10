@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { GroupLifecycleStatus } from "@smart-church/contracts";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { isRequiredGroupLeaderError, requiredGroupLeaderMessage } from "./group-type-leadership.js";
 
 const uuid = { type: "string", format: "uuid" } as const;
 const lifecycle = { type: "string", enum: ["active", "draft", "ended", "archived"] } as const;
@@ -58,6 +59,7 @@ export function registerBulkGroupLifecycle(routes: FastifyInstance, context: Mod
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
+      if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: requiredGroupLeaderMessage });
       throw error;
     } finally { client.release(); }
 

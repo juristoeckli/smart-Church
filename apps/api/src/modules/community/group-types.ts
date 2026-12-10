@@ -9,9 +9,10 @@ import { canManagePeopleFields } from "../people-records/field-privacy.js";
 
 type Query = Pick<PoolClient, "query">;
 type TypeFields = { name: string; pluralName: string; code: string; color: string; description: string };
-type GroupType = TypeFields & { id: string; legacyLabel: string; position: number; archivedAt: Date | null; revision: number };
-type NewType = TypeFields & { legacyLabel?: string; expectedLegacyRevision?: string };
-type TypeChanges = Partial<TypeFields> & { expectedRevision: number; position?: number; archived?: boolean };
+type TypeSettings = { requiresLeader: boolean; showInPersonCreation: boolean };
+type GroupType = TypeFields & TypeSettings & { id: string; legacyLabel: string; position: number; archivedAt: Date | null; revision: number };
+type NewType = TypeFields & Partial<TypeSettings> & { legacyLabel?: string; expectedLegacyRevision?: string };
+type TypeChanges = Partial<TypeFields & TypeSettings> & { expectedRevision: number; position?: number; archived?: boolean };
 type Candidate = { label: string; groupCount: number; revision: string };
 const path = "/api/groups/types";
 const uuid = { type: "string", format: "uuid" } as const;
@@ -24,9 +25,11 @@ const fields = {
   code: { type: "string", pattern: codePattern },
   color: { type: "string", pattern: colorPattern },
   description: { type: "string", maxLength: 1000 },
+  requiresLeader: { type: "boolean" },
+  showInPersonCreation: { type: "boolean" },
 } as const;
 const params = { type: "object", additionalProperties: false, required: ["id"], properties: { id: uuid } } as const;
-const typeColumns = 'id,legacy_label AS "legacyLabel",name,plural_name AS "pluralName",code,color,description,position,archived_at AS "archivedAt",revision';
+const typeColumns = 'id,legacy_label AS "legacyLabel",name,plural_name AS "pluralName",code,color,description,position,archived_at AS "archivedAt",revision,requires_leader AS "requiresLeader",show_in_person_creation AS "showInPersonCreation"';
 const maxPosition = 10_000;
 const maxRevision = 2_147_483_647;
 
@@ -146,11 +149,12 @@ export function registerGroupTypes(routes: FastifyInstance, context: ModuleServe
     }
 
     const { rows: [type] } = await db.query<GroupType>(
-      `INSERT INTO group_type_definitions(id,department_id,legacy_label,name,plural_name,code,color,description,position)
+      `INSERT INTO group_type_definitions(id,department_id,legacy_label,name,plural_name,code,color,description,position,requires_leader,show_in_person_creation)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,
-         (SELECT LEAST(COALESCE(MAX(position)+1,0),$9) FROM group_type_definitions WHERE department_id=$2))
+         (SELECT LEAST(COALESCE(MAX(position)+1,0),$9) FROM group_type_definitions WHERE department_id=$2),$10,$11)
        RETURNING ${typeColumns}`,
-      [randomUUID(), departmentId, legacyLabel, values.name, values.pluralName, values.code, values.color, values.description, maxPosition],
+      [randomUUID(), departmentId, legacyLabel, values.name, values.pluralName, values.code, values.color, values.description,
+        maxPosition, input.requiresLeader ?? false, input.showInPersonCreation ?? false],
     );
     reply.code(201);
     return { type };
@@ -191,18 +195,23 @@ export function registerGroupTypes(routes: FastifyInstance, context: ModuleServe
     if (!values) { reply.code(400); return { error: "Enter valid group type details." }; }
     const position = input.position ?? previous.position;
     const archived = input.archived ?? Boolean(previous.archivedAt);
+    const requiresLeader = input.requiresLeader ?? previous.requiresLeader;
+    const showInPersonCreation = input.showInPersonCreation ?? previous.showInPersonCreation;
     if (values.name === previous.name && values.pluralName === previous.pluralName && values.code === previous.code
       && values.color === previous.color && values.description === previous.description && position === previous.position
-      && archived === Boolean(previous.archivedAt)) return { type: previous };
+      && archived === Boolean(previous.archivedAt) && requiresLeader === previous.requiresLeader
+      && showInPersonCreation === previous.showInPersonCreation) return { type: previous };
     if (previous.revision === maxRevision) {
       reply.code(409);
       return { error: "This group type cannot be revised further." };
     }
     const { rows: [type] } = await db.query<GroupType>(
       `UPDATE group_type_definitions SET name=$3,plural_name=$4,code=$5,color=$6,description=$7,position=$8,
-         archived_at=CASE WHEN $9 THEN COALESCE(archived_at,clock_timestamp()) ELSE NULL END,revision=revision+1
+         archived_at=CASE WHEN $9 THEN COALESCE(archived_at,clock_timestamp()) ELSE NULL END,revision=revision+1,
+         requires_leader=$10,show_in_person_creation=$11
        WHERE department_id=$1 AND id=$2 RETURNING ${typeColumns}`,
-      [departmentId, id, values.name, values.pluralName, values.code, values.color, values.description, position, archived],
+      [departmentId, id, values.name, values.pluralName, values.code, values.color, values.description, position,
+        archived, requiresLeader, showInPersonCreation],
     );
     return { type };
   }));

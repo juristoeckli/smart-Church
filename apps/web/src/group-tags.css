@@ -76,13 +76,32 @@
   min-width: 0;
 }
 
+.group-type-behavior-settings {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 0;
+  padding: .5rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.community-group-form-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.group-type-behavior-settings legend {
+  padding-inline: .3rem;
+}
+
+.group-type-behavior-settings .group-type-role-check,
 .group-type-role-settings .group-type-role-check {
   align-items: center;
   flex-direction: row;
   min-height: 35px;
 }
 
-.group-type-role-check input[type="checkbox"] {
+.community-group-form .group-type-role-check input[type="checkbox"] {
   width: auto;
   min-height: 0;
   padding: 0;

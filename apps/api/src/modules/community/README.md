@@ -30,6 +30,8 @@ Readers can open a type from the directory, share a link to that type, or includ
 
 Each managed type can define reusable leadership and participation roles with a name, abbreviation, visibility and display order. Roster and People bulk edits use a stable role ID. Existing members retain the role label after a rename, archive or change of group type. An active, visible participation role can be the default for eligible public admissions. A role can link to a location's Growth Trajectory step. People and Groups management access is required to configure that link. Community standby carries both the definitions and the assignment IDs.
 
+Managers can require an active leader for active native groups of a type. They can choose a leader when creating an active group, or use a draft while preparing the roster. Active groups retain at least one active leader across roster changes, contact archiving and standby restore. Managers can also let People managers with Groups permissions choose active native groups of that type during person creation. A new person and their initial memberships are saved in one transaction, subject to the groups' capacity and participation defaults. Both settings default to disabled for existing types.
+
 ## Group categories
 
 Groups managers can maintain a category catalog for each location and assign a category to one or several groups. They can select a category when creating a group or classify an imported group locally. Duplicate drafts carry the source group's category and tags. A bulk change checks every selected group's current category before applying any updates. Deleting a category clears its assignments and saved-view filters.

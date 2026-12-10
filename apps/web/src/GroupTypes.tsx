@@ -6,6 +6,7 @@ import { GroupTypeRoleCatalog, type GroupTypeRole, type GroupTypeRoleEdit } from
 export type ManagedGroupType = {
   id: string; legacyLabel: string; name: string; pluralName: string; code: string; color: string;
   description: string; position: number; archivedAt: string | null; revision: number;
+  requiresLeader: boolean; showInPersonCreation: boolean;
   roles?: GroupTypeRole[];
 };
 
@@ -13,7 +14,7 @@ type LegacyGroupType = { label: string; groupCount: number; revision: string };
 type Catalog = { types: ManagedGroupType[]; legacyLabels: LegacyGroupType[] };
 type CatalogState = { key: string; data: Catalog | null; settled: boolean; busy: boolean; error: string; notice: string };
 type Scope = { key: string; controller: AbortController; busy: boolean; read: number };
-type TypeFields = Pick<ManagedGroupType, "name" | "pluralName" | "code" | "color" | "description">;
+type TypeFields = Pick<ManagedGroupType, "name" | "pluralName" | "code" | "color" | "description" | "requiresLeader" | "showInPersonCreation">;
 type CatalogEdit =
   | { kind: "create"; fields: TypeFields; legacy?: LegacyGroupType }
   | { kind: "edit"; type: ManagedGroupType; fields: Partial<TypeFields & { position: number; archived: boolean }> }
@@ -109,7 +110,10 @@ export function useGroupTypes(departmentId: string, accountId: string | undefine
 
 type Controls = Pick<ReturnType<typeof useGroupTypes>, "types" | "legacyLabels" | "busy" | "error" | "notice" | "change">;
 type Draft = TypeFields & { position: number; type?: ManagedGroupType; legacy?: LegacyGroupType };
-const emptyDraft: Draft = { name: "", pluralName: "", code: "", color: "#3560a8", description: "", position: 0 };
+const emptyDraft: Draft = {
+  name: "", pluralName: "", code: "", color: "#3560a8", description: "", position: 0,
+  requiresLeader: false, showInPersonCreation: false,
+};
 
 function TypeColor({ color }: { color: string }) {
   return <span aria-hidden="true" style={{ display: "inline-block", backgroundColor: color, width: ".7em", height: ".7em", borderRadius: "50%", marginInlineEnd: ".4em" }} />;
@@ -128,7 +132,11 @@ export function GroupTypeCatalog({ types, legacyLabels, busy, error, notice, cha
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft || stale || busy) return;
-    const fields = { name: draft.name.trim(), pluralName: draft.pluralName.trim(), code: draft.code.trim(), color: draft.color, description: draft.description.trim() };
+    const fields: TypeFields = {
+      name: draft.name.trim(), pluralName: draft.pluralName.trim(), code: draft.code.trim(),
+      color: draft.color, description: draft.description.trim(),
+      requiresLeader: draft.requiresLeader, showInPersonCreation: draft.showInPersonCreation,
+    };
     if (await change(draft.type
       ? { kind: "edit", type: draft.type, fields: { ...fields, position: draft.position } }
       : { kind: "create", fields, legacy: draft.legacy })) setDraft(null);
@@ -146,6 +154,13 @@ export function GroupTypeCatalog({ types, legacyLabels, busy, error, notice, cha
       <label>Description<textarea rows={3} maxLength={1000} value={draft.description} disabled={busy} onChange={event => setDraft({ ...draft, description: event.target.value })} /></label>
       {draft.type && <label>Display order<input required type="number" min={0} max={10000} value={Number.isFinite(draft.position) ? draft.position : ""}
         disabled={busy} onChange={event => setDraft({ ...draft, position: event.target.valueAsNumber })} /></label>}
+      <fieldset className="group-type-behavior-settings" disabled={busy}>
+        <legend>Group behavior</legend>
+        <label className="group-type-role-check"><input type="checkbox" checked={draft.requiresLeader}
+          onChange={event => setDraft({ ...draft, requiresLeader: event.target.checked })} /> Require an active leader</label>
+        <label className="group-type-role-check"><input type="checkbox" checked={draft.showInPersonCreation}
+          onChange={event => setDraft({ ...draft, showInPersonCreation: event.target.checked })} /> Show groups when creating a person</label>
+      </fieldset>
       {draft.legacy && <p>Link {draft.legacy.groupCount} local groups using <strong data-no-translate>{draft.legacy.label}</strong>.</p>}
       {stale && <p role="alert">This type or its assignments changed. Reopen the editor to review the latest values.</p>}
       <div className="community-inline-actions">
@@ -168,7 +183,7 @@ export function GroupTypeCatalog({ types, legacyLabels, busy, error, notice, cha
         {types.map(type => <li key={type.id}>
           <span><TypeColor color={type.color} /><strong data-no-translate>{type.name}</strong>{type.archivedAt ? " · Archived" : ""}</span>
           <div className="community-inline-actions">
-            <button className="button button-secondary" type="button" disabled={busy} onClick={() => setDraft({ ...type, type })} aria-label={"Edit group type " + type.name}>Edit</button>
+            <button className="button button-secondary" type="button" disabled={busy} onClick={() => setDraft({ ...emptyDraft, ...type, type })} aria-label={"Edit group type " + type.name}>Edit</button>
             {Array.isArray(type.roles) && <button className="button button-secondary" type="button" disabled={busy}
               aria-label={"Manage roles for " + type.name} aria-expanded={rolesTypeId === type.id}
               onClick={() => setRolesTypeId(rolesTypeId === type.id ? "" : type.id)}>Roles</button>}

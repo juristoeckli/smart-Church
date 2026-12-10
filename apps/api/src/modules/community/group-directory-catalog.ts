@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { LocationPermission } from "@smart-church/contracts";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { isRequiredGroupLeaderError, requiredGroupLeaderMessage } from "./group-type-leadership.js";
 
 const filterId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -35,6 +36,7 @@ export function groupCatalogWriter(context: ModuleServerContext, department: Gro
       return reply.header("Cache-Control", "private, no-store").send(result);
     } catch (error) {
       await client.query("ROLLBACK");
+      if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: requiredGroupLeaderMessage });
       if ((error as { code?: string } | null)?.code === "23505") return reply.code(409).send({ error: duplicateMessage });
       throw error;
     } finally { client.release(); }

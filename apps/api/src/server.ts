@@ -1,5 +1,6 @@
 import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
+import { isRequiredGroupLeaderError } from "./modules/community/group-type-leadership.js";
 import { normalizeEventDescription } from "./service-event-description.js";
 import { prepareSignupQuestions, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
 import { isResourceBookingManager } from "./resource-booking-policy.js";
@@ -3375,9 +3376,14 @@ app.delete<{ Params: { id: string } }>("/api/contacts/:id", {
   const existing = await pool.query("SELECT source_system FROM contacts WHERE id=$1 AND department_id=$2", [request.params.id, selectedDepartmentId]);
   if (!existing.rowCount) return reply.code(404).send({ error: "Person not found." });
   if (existing.rows[0].source_system === "churchtools" || existing.rows[0].source_system === "elvanto") return reply.code(403).send({ error: `This person is managed by ${existing.rows[0].source_system === "churchtools" ? "ChurchTools" : "Elvanto"}. Remove them there and sync again.` });
-  const result = await pool.query("DELETE FROM contacts WHERE id = $1 AND department_id = $2 RETURNING id", [request.params.id, selectedDepartmentId]);
-  if (!result.rowCount) return reply.code(404).send({ error: "This person could not be found." });
-  return { deleted: true };
+  try {
+    const result = await pool.query("DELETE FROM contacts WHERE id = $1 AND department_id = $2 RETURNING id", [request.params.id, selectedDepartmentId]);
+    if (!result.rowCount) return reply.code(404).send({ error: "This person could not be found." });
+    return { deleted: true };
+  } catch (error) {
+    if (isRequiredGroupLeaderError(error)) return reply.code(409).send({ error: "Assign another active leader before deleting this person." });
+    throw error;
+  }
 });
 
 app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error: string }> => {

@@ -4,8 +4,8 @@ import { groupFavoritesFromSnapshot, loadGroupFavorites, mappedGroupFavorites,
   protectExistingGroupFavorites, restoreGroupFavorites, type GroupFavorite } from "./group-favorites-replication.js";
 import { groupInfoFromSnapshot, loadGroupInfo, protectExistingEitherOrFields, protectExistingGroupInfo,
   restoreGroupInfo, type GroupInfo } from "./group-info-replication.js";
-import { groupTypesFromSnapshot, hasGroupTypes, loadGroupTypes, protectExistingGroupTypes,
-  restoreGroupTypes, type GroupTypeDefinition } from "./group-types-replication.js";
+import { communityGroupTypeSettingsVersion, groupTypesFromSnapshot, hasGroupTypes, loadGroupTypes,
+  protectExistingGroupTypes, protectExistingGroupTypeSettings, restoreGroupTypes, type GroupTypeDefinition } from "./group-types-replication.js";
 import { assertGroupTypeRoleGrowthSnapshot, clearGroupTypeRoles, communityGroupTypeRolesVersion,
   groupTypeRoleGrowthStepsAvailable, groupTypeRolesFromSnapshot, loadGroupTypeRoles, missingGroupTypeRoleGrowthSteps,
   protectExistingGroupTypeRoles, restoreGroupTypeRoles, type GroupTypeRoles } from "./group-type-roles-replication.js";
@@ -24,7 +24,7 @@ type GroupAudienceKind = "target" | "age";
 type GroupAudienceDefinition = { id: string; kind: GroupAudienceKind; name: string; sort_order: number };
 type GroupAudienceAssignment = { group_id: string; definition_id: string; kind: GroupAudienceKind };
 type GroupAudiences = { audienceDefinitions: GroupAudienceDefinition[]; audienceAssignments: GroupAudienceAssignment[] };
-type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | typeof communityGroupTypeRolesVersion; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>>; groupFavorites?: GroupFavorite[]; groupTypeDefinitions?: GroupTypeDefinition[] } & Partial<GroupTags & GroupCategories & GroupAudiences & GroupInfo & GroupTypeRoles>;
+type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | typeof communityGroupTypeRolesVersion | typeof communityGroupTypeSettingsVersion; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>>; groupFavorites?: GroupFavorite[]; groupTypeDefinitions?: GroupTypeDefinition[] } & Partial<GroupTags & GroupCategories & GroupAudiences & GroupInfo & GroupTypeRoles>;
 const requestColumns = "id,department_id,group_id,first_name,last_name,email,status,contact_id,created_at,reviewed_at,reviewed_by,answer_snapshot,withdrawal_hash,withdrawn_at";
 async function loadForms(client: PoolClient, departmentId: string) {
   return (await client.query<FormRow>(
@@ -33,6 +33,10 @@ async function loadForms(client: PoolClient, departmentId: string) {
 }
 const maxSnapshotBytes = 50 * 1024 * 1024;
 const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function supportedCommunitySnapshotVersion(version: unknown) {
+  return typeof version === "number" && Number.isInteger(version) && version >= 2 && version <= communityGroupTypeSettingsVersion;
+}
 
 function canonical(value: unknown): string {
   if (value instanceof Date) return JSON.stringify(value.toISOString());
@@ -289,7 +293,7 @@ async function restoreGroupAudiences(client: PoolClient, departmentId: string, a
 export function registerCommunityReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: String(communityGroupTypeRolesVersion),
+    schemaVersion: String(communityGroupTypeSettingsVersion),
     requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady() && await hasGroupTypes(pool, departmentId)),
     inspect: async (departmentId, replication) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Community database is unavailable."], recordCount: 0 };
@@ -326,7 +330,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
     exportSnapshot: async (client: PoolClient, departmentId, replication) => {
       const result = await client.query(`SELECT ${requestColumns}
         FROM group_join_requests WHERE department_id=$1 ORDER BY created_at,id`, [departmentId]);
-      const snapshot: Snapshot = { version: communityGroupTypeRolesVersion, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
+      const snapshot: Snapshot = { version: communityGroupTypeSettingsVersion, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
         meetingPins: await loadGroupMeetingPins(client, departmentId), meetingPlaces: await loadGroupMeetingPlaces(client, departmentId),
         ...await loadGroupTags(client, departmentId), ...await loadGroupCategories(client, departmentId),
         ...await loadGroupAudiences(client, departmentId), groupFavorites: await loadGroupFavorites(client, departmentId),
@@ -359,11 +363,12 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       else if (version === 16) await protectExistingEitherOrFields(client, departmentId);
       if (version < 18) await protectExistingGroupTypes(client, departmentId);
       if (version < communityGroupTypeRolesVersion) await protectExistingGroupTypeRoles(client, departmentId);
+      if (version >= 18 && version < communityGroupTypeSettingsVersion) await protectExistingGroupTypeSettings(client, departmentId);
       if (input) groupTypeRolesFromSnapshot(input as Snapshot, groupTypesFromSnapshot(input as Snapshot));
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as Snapshot;
-      if (!snapshot || (snapshot.version !== 2 && snapshot.version !== 3 && snapshot.version !== 4 && snapshot.version !== 5 && snapshot.version !== 6 && snapshot.version !== 7 && snapshot.version !== 8 && snapshot.version !== 9 && snapshot.version !== 10 && snapshot.version !== 11 && snapshot.version !== 12 && snapshot.version !== 13 && snapshot.version !== 14 && snapshot.version !== 15 && snapshot.version !== 16 && snapshot.version !== 17 && snapshot.version !== 18 && snapshot.version !== communityGroupTypeRolesVersion) || !Array.isArray(snapshot.groupJoinRequests) || snapshot.groupJoinRequests.length > 100_000 || Buffer.byteLength(JSON.stringify(snapshot)) > maxSnapshotBytes) throw new Error("The Community group-join request snapshot is invalid or exceeds the supported limits.");
+      if (!snapshot || !supportedCommunitySnapshotVersion(snapshot.version) || !Array.isArray(snapshot.groupJoinRequests) || snapshot.groupJoinRequests.length > 100_000 || Buffer.byteLength(JSON.stringify(snapshot)) > maxSnapshotBytes) throw new Error("The Community group-join request snapshot is invalid or exceeds the supported limits.");
       if (snapshot.version >= 4 && (!Array.isArray(snapshot.signupForms) || snapshot.signupForms.length > 100_000)) throw new Error("The Community signup-form snapshot is invalid.");
       if (snapshot.version >= 9 && (!Array.isArray(snapshot.meetingPins) || snapshot.meetingPins.length > 100_000)) {
         throw new Error("The Community meeting-pin snapshot is invalid.");
@@ -386,6 +391,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       else if (snapshot.version === 16) await protectExistingEitherOrFields(client, departmentId);
       if (snapshot.version < 18) await protectExistingGroupTypes(client, departmentId);
       if (snapshot.version < communityGroupTypeRolesVersion) await protectExistingGroupTypeRoles(client, departmentId);
+      if (snapshot.version >= 18 && snapshot.version < communityGroupTypeSettingsVersion) await protectExistingGroupTypeSettings(client, departmentId);
       if (snapshot.version >= 12) await restoreGroupTags(client, departmentId, tags);
       if (snapshot.version >= 13) await restoreGroupCategories(client, departmentId, categories);
       if (snapshot.version >= 14) await restoreGroupAudiences(client, departmentId, audiences);
@@ -422,7 +428,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as Snapshot;
-      if (!snapshot || (snapshot.version !== 2 && snapshot.version !== 3 && snapshot.version !== 4 && snapshot.version !== 5 && snapshot.version !== 6 && snapshot.version !== 7 && snapshot.version !== 8 && snapshot.version !== 9 && snapshot.version !== 10 && snapshot.version !== 11 && snapshot.version !== 12 && snapshot.version !== 13 && snapshot.version !== 14 && snapshot.version !== 15 && snapshot.version !== 16 && snapshot.version !== 17 && snapshot.version !== 18 && snapshot.version !== communityGroupTypeRolesVersion) || !Array.isArray(snapshot.groupJoinRequests)) return { ready: false, blockers: ["No supported Community group-join request snapshot is available."] };
+      if (!snapshot || !supportedCommunitySnapshotVersion(snapshot.version) || !Array.isArray(snapshot.groupJoinRequests)) return { ready: false, blockers: ["No supported Community group-join request snapshot is available."] };
       const actual = (await client.query(`SELECT ${requestColumns}
         FROM group_join_requests WHERE department_id=$1 ORDER BY created_at,id`, [departmentId])).rows as GroupJoinRequest[];
       const expectedRows = snapshot.groupJoinRequests.map((row) => canonical(remapReviewer(row, restoreContext?.userIdMap ?? new Map(), departmentId))).sort();

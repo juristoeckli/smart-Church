@@ -140,7 +140,7 @@ const defaultDirectoryColumns=["firstName","lastName","email","phone","status"];
 const relativeDateOperators=["last_7_days","last_30_days","last_90_days","next_7_days","next_30_days","next_90_days"];
 const isRelativeDateFilter=(item:DirectoryFieldFilter)=>relativeDateOperators.includes(item.operator??"");
 
-type MembershipValues = { role: string | null; status: string | null; joinedOn: string | null };
+type MembershipValues = { role: string | null; status: string | null; joinedOn: string | null; groupTypeRoleName?: string | null };
 type MembershipGroup = { groupId: string; groupName: string };
 type PersonMemberships = {
   current: Array<MembershipGroup & MembershipValues & { groupStatus: string }>;
@@ -155,8 +155,8 @@ type PersonMemberships = {
   historyTruncated?: boolean;
 };
 
-function membershipSummary({ role, status, joinedOn }: MembershipValues) {
-  return [role, status, joinedOn ? `Joined ${joinedOn.slice(0, 10)}` : null].filter(Boolean).join(" · ") || "No membership details";
+function membershipSummary({ role, status, joinedOn, groupTypeRoleName }: MembershipValues) {
+  return [groupTypeRoleName ?? role, status, joinedOn ? `Joined ${joinedOn.slice(0, 10)}` : null].filter(Boolean).join(" · ") || "No membership details";
 }
 
 function PersonGroupMemberships({ contactId, request, onNavigateEntity }: {
@@ -654,6 +654,7 @@ export function PeopleRecordsModule({departmentId,csrfToken,department,canManage
       {canManagePeopleRecords && loadedFields?.scope === fieldScope && (
         createScope === fieldScope ?
           <PeopleCreateForm key={fieldScope} timeZone={department.timeZone} fields={fields.filter((field) => field.active && field.showOnCreate)}
+            groupRequest={canAssignGroups ? request : undefined}
             onClose={() => setCreateScope(null)}
             onCreate={async (input, signal) => {
               const person = await request<Person>("/api/people-records/people", { method: "POST", body: JSON.stringify(input), signal });
