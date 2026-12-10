@@ -29,6 +29,12 @@ const sourceCopy = {
     groupSignup: "Iscriviti al gruppo", eventSignup: "Iscriviti all’evento", allDay: "Tutto il giorno", aiImage: "Immagine generata con IA",
     noEvents: "Nessun evento corrisponde a questa selezione.", noGroups: "Nessun gruppo corrisponde a questa selezione." },
 };
+const newsCopy = {
+  en: { open: "Open News", article: "News item", empty: "No published news matches this selection." },
+  de: { open: "Nachrichten öffnen", article: "Nachricht", empty: "Für diese Auswahl sind keine veröffentlichten Nachrichten vorhanden." },
+  fr: { open: "Ouvrir les actualités", article: "Actualité", empty: "Aucune actualité publiée ne correspond à cette sélection." },
+  it: { open: "Apri le notizie", article: "Notizia", empty: "Nessuna notizia pubblicata corrisponde a questa selezione." },
+};
 type PageBlock = PublicWebsitePage["page"]["blocks"][number];
 type SourceBlock = Extract<PageBlock, { type: "calendar" | "groups" }>;
 type Params = { siteId: string; "*"?: string };
@@ -134,6 +140,22 @@ function renderSource(language: Language, block: SourceBlock) {
     <p>${calendar ? sourceLink(block.agendaHref, copy.calendar) : sourceLink(block.directoryHref, copy.groups)}</p></section>`;
 }
 
+function renderNews(language: Language, block: Extract<PageBlock, { type: "news" }>) {
+  const copy = newsCopy[language];
+  const format = new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" });
+  const items = block.articles.map(article => {
+    const title = article.title || copy.article;
+    const date = format.format(new Date(article.publishedAt));
+    return `<li><article><h3>${article.href ? sourceLink(article.href, title) : escapeHtml(title)}</h3>
+      <p>${article.groupName ? escapeHtml(article.groupName) + " · " : ""}
+      <time datetime="${escapeHtml(article.publishedAt)}">${escapeHtml(date)}</time></p>
+      ${article.summary ? `<p>${escapeHtml(article.summary)}</p>` : ""}</article></li>`;
+  });
+  return `<section class="source-block"><h2>${escapeHtml(block.title)}</h2>
+    ${items.length ? `<ul class="source-items">${items.join("")}</ul>` : `<p>${copy.empty}</p>`}
+    <p>${sourceLink(block.newsHref, copy.open)}</p></section>`;
+}
+
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
@@ -147,6 +169,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
       <h3>${escapeHtml(card.firstName)} ${escapeHtml(card.lastName)}</h3>
       ${[card.roleTitle, card.description, card.email, card.phone].filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("")}</article></li>`).join("")}</ul></section>`;
     if (block.type === "calendar" || block.type === "groups") return renderSource(language, block);
+    if (block.type === "news") return renderNews(language, block);
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");

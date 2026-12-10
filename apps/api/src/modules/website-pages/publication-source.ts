@@ -7,14 +7,17 @@ import {
 import { readWebsitePagePeopleContent, type WebsitePagePeopleContent } from "./people-content.js";
 import { readWebsitePageCalendarContent, type WebsitePageCalendarContent } from "./calendar-content.js";
 import { readWebsitePageGroupsContent, type WebsitePageGroupsContent } from "./groups-content.js";
+import { readWebsitePageNewsContent } from "./news-content.js";
+type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
 type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
-type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" }>
+type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" }>
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
-  | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] };
+  | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] }
+  | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] };
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[] };
@@ -93,6 +96,7 @@ export async function readPublishedWebsitePage(
   const peopleSections = new Map<string, WebsitePagePeopleContent | null>();
   const calendarSources = new Map<string, WebsitePageCalendarContent | null>();
   const groupSources = new Map<string, WebsitePageGroupsContent | null>();
+  const newsSources = new Map<string, NewsContent | null>();
   for (const item of content.blocks) {
     if (item.type === "people") {
       if (!peopleSections.has(item.sectionId)) {
@@ -116,6 +120,14 @@ export async function readPublishedWebsitePage(
       }
       const source = groupSources.get(key);
       if (source) blocks.push({ type: "groups", title: label || source.title, directoryHref: source.directoryHref, groups: source.groups });
+    } else if (item.type === "news") {
+      const { label, newsPageId, ...options } = item;
+      const key = JSON.stringify([newsPageId, options.groupId, options.topicId, options.limit]);
+      if (!newsSources.has(key)) {
+        newsSources.set(key, await readWebsitePageNewsContent(client, site.departmentId, newsPageId, options));
+      }
+      const source = newsSources.get(key);
+      if (source) blocks.push({ type: "news", title: label || source.title, newsHref: source.newsHref, articles: source.articles });
     } else if (item.type !== "page") blocks.push(item);
     else {
       const href = graph.paths.get(item.pageId)?.path;

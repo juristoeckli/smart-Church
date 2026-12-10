@@ -15,13 +15,15 @@ type Page = {
   id: string; slug: string; revision: number; draft: WebsitePageContent;
   published: WebsitePageContent | null; published_at: string | null;
 };
-type Snapshot = { version: 1 | 2 | 3; sourceDepartmentId: string; settings: Settings | null; pages: Page[] };
+type Snapshot = { version: 1 | 2 | 3 | 4; sourceDepartmentId: string; settings: Settings | null; pages: Page[] };
 
 const invalid = "The Website Pages snapshot is invalid.";
 const foreign = "The Website Pages snapshot references a website page at another location.";
 const foreignPeople = "The Website Pages snapshot references a People section at another location.";
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
+const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderNewsOmission = "The incoming standby snapshot omits existing Website Pages News blocks.";
 const olderPeopleOmission = "The incoming standby snapshot omits existing Website Pages People blocks.";
 const olderNativeOmission = "The incoming standby snapshot omits existing Website Pages Calendar or Groups blocks.";
 const missing = "The incoming standby snapshot omits existing Website Pages data.";
@@ -88,16 +90,18 @@ function validateParentGraphs(pages: Map<string, Page>) {
 
 function readSnapshot(input: unknown): Snapshot {
   if (!hasFields(input, ["version", "sourceDepartmentId", "settings", "pages"])
-      || (input.version !== 1 && input.version !== 2 && input.version !== 3) || !isPageId(input.sourceDepartmentId)
+      || (input.version !== 1 && input.version !== 2 && input.version !== 3 && input.version !== 4) || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
       || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
   const { version, settings, sourceDepartmentId, pages } = input;
   const graph = new Map(pages.map(page => [page.id, page]));
-  const previous = version === 3 ? null : blockTargets(pages);
+  const previous = version < 4 ? blockTargets(pages) : null;
   if ((!settings && pages.length > 0) || graph.size !== pages.length
       || new Set(pages.map(page => page.slug)).size !== pages.length
       || (settings?.home_page_id && !graph.has(settings.home_page_id))
-      || (version === 1 && previous?.people.size) || previous?.calendarPages.size || previous?.directories.size) throw new Error(invalid);
+      || (version === 1 && previous?.people.size)
+      || (version < 3 && (previous?.calendarPages.size || previous?.directories.size))
+      || previous?.newsPages.size) throw new Error(invalid);
   validateParentGraphs(graph);
   return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)) };
 }
@@ -113,6 +117,7 @@ function blockTargets(pages: Page[]) {
   const missingPages = new Set<string>(), people = new Set<string>();
   const calendarPages = new Set<string>(), calendars = new Set<string>();
   const directories = new Set<string>(), categories = new Set<string>(), audiences = new Set<string>();
+  const newsPages = new Set<string>(), newsGroups = new Set<string>(), newsTopics = new Set<string>();
   // Deleted targets remain dormant in both draft and published copies.
   for (const { draft, published } of pages) {
     for (const content of [draft, published]) {
@@ -129,23 +134,31 @@ function blockTargets(pages: Page[]) {
           if (block.targetGroupId) audiences.add(block.targetGroupId);
           if (block.ageGroupId) audiences.add(block.ageGroupId);
         }
+        if (block.type === "news") {
+          newsPages.add(block.newsPageId);
+          if (block.groupId) newsGroups.add(block.groupId);
+          if (block.topicId) newsTopics.add(block.topicId);
+        }
       }
     }
   }
-  return { missingPages, people, calendarPages, calendars, directories, categories, audiences };
+  return { missingPages, people, calendarPages, calendars, directories, categories, audiences, newsPages, newsGroups, newsTopics };
 }
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
-  if (snapshot.version === 3) return;
-  const { rows: [found] } = await db.query<{ people: boolean; native_sources: boolean }>(`
+  if (snapshot.version === 4) return;
+  const { rows: [found] } = await db.query<{ people: boolean; native_sources: boolean; news: boolean }>(`
     SELECT $2 AND EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND
       (draft @? '$.blocks[*] ? (@.type == "people")' OR published @? '$.blocks[*] ? (@.type == "people")')) AS people,
-      EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND
+      $3 AND EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND
       (draft @? '$.blocks[*] ? (@.type == "calendar" || @.type == "groups")'
-        OR published @? '$.blocks[*] ? (@.type == "calendar" || @.type == "groups")')) AS native_sources`,
-  [departmentId, snapshot.version === 1]);
+        OR published @? '$.blocks[*] ? (@.type == "calendar" || @.type == "groups")')) AS native_sources,
+      EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND
+      (draft @? '$.blocks[*] ? (@.type == "news")' OR published @? '$.blocks[*] ? (@.type == "news")')) AS news`,
+  [departmentId, snapshot.version === 1, snapshot.version < 3]);
   if (found?.people) throw new Error(olderPeopleOmission);
   if (found?.native_sources) throw new Error(olderNativeOmission);
+  if (found?.news) throw new Error(olderNewsOmission);
 }
 
 async function assertOptionalReferenceScope(
@@ -158,6 +171,9 @@ async function assertOptionalReferenceScope(
     { ids: targets.directories, table: "community_website_groups_settings", key: "page_id", error: foreignGroups },
     { ids: targets.categories, table: "group_category_definitions", key: "id", error: foreignGroups },
     { ids: targets.audiences, table: "group_audience_definitions", key: "id", error: foreignGroups },
+    { ids: targets.newsPages, table: "community_website_news_settings", key: "page_id", error: foreignNews },
+    { ids: targets.newsGroups, table: "church_groups", key: "id", error: foreignNews },
+    { ids: targets.newsTopics, table: "community_website_news_tags", key: "id", error: foreignNews },
   ].filter(check => check.ids.size);
   if (!checked.length) return;
   const { rows } = await db.query<{ name: string }>(`
@@ -208,7 +224,7 @@ async function collect(db: Db, departmentId: string) {
   const pages = await db.query<Page>(`
     SELECT id,slug,revision,draft,published,to_char(published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at
       FROM website_pages WHERE department_id=$1 ORDER BY id`, [departmentId]);
-  const snapshot = readSnapshot({ version: 3, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows });
+  const snapshot = readSnapshot({ version: 4, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows });
   await checkReferenceScope(db, departmentId, snapshot);
   return snapshot;
 }
@@ -238,7 +254,7 @@ function openEnvelope(input: unknown, open: (value: string) => string) {
 export function registerWebsitePagesReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: "3",
+    schemaVersion: "4",
     requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady() && await hasSite(pool, departmentId)),
     async inspect(departmentId) {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["The Website Pages database is unavailable."], recordCount: 0 };
@@ -269,7 +285,7 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       return openEnvelope(input, open);
     },
     restoreDependencies: {
-      moduleIds: ["core-site", "people-records", "church-calendar", "community"],
+      moduleIds: ["core-site", "people-records", "church-calendar", "community", "community-feed"],
       validate(input, dependencies) {
         const snapshot = readSnapshot(input);
         const core = dependencies.get("core-site");
@@ -289,6 +305,15 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
           { field: "websiteSettings", key: "page_id", ids: targets.calendarPages },
           { field: "calendars", key: "id", ids: targets.calendars },
         ], foreignCalendar);
+        const feed = dependencies.get("community-feed");
+        if (targets.newsPages.size && record(feed)) {
+          const settings = record(feed.websiteNews) ? feed.websiteNews.settings : null;
+          const tags = record(feed.websiteNewsTags) ? feed.websiteNewsTags.tags : null;
+          assertNativeDependencyScope({ sourceDepartmentId: feed.sourceDepartmentId, settings, tags }, snapshot.sourceDepartmentId, [
+            { field: "settings", key: "page_id", ids: targets.newsPages },
+            { field: "tags", key: "id", ids: targets.newsTopics },
+          ], foreignNews);
+        }
         assertNativeDependencyScope(dependencies.get("community"), snapshot.sourceDepartmentId, [
           { field: "websiteGroups", key: "page_id", ids: targets.directories },
           { field: "categoryDefinitions", key: "id", ids: targets.categories },

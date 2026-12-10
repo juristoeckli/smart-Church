@@ -13,6 +13,7 @@ import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, re
 import { registerWebsitePagesReplication } from "./replication.js";
 import { isWebsitePageCalendarSelectable, listWebsitePageCalendars, readWebsitePageCalendarContent } from "./calendar-content.js";
 import { isWebsitePageGroupsDirectorySelectable, listWebsitePageGroupsDirectories, readWebsitePageGroupsContent } from "./groups-content.js";
+import { isWebsitePageNewsSelectable, listWebsitePageNews, readWebsitePageNewsContent } from "./news-content.js";
 
 const base = "/api/modules/website-pages";
 const pageLimit = 50;
@@ -41,6 +42,7 @@ type PageRow<T = WebsitePageContent> = {
 type Target = { Params: { id: string } };
 type CalendarQuery = { limit?: number; calendarId?: string; topicKey?: string };
 type GroupsQuery = { limit?: number; categoryId?: string; targetGroupId?: string; ageGroupId?: string };
+type NewsQuery = { limit?: number; groupId?: string; topicId?: string };
 type Result = { status: number; body?: unknown };
 type Operation = (client: PoolClient, departmentId: string) => Promise<Result>;
 type Graph = Map<string, WebsitePageGraphNode>;
@@ -123,7 +125,7 @@ async function presented(client: PoolClient, departmentId: string, entry: PageRo
   return withPublishedPath(entry, projectPublishedWebsitePageGraph(graph.values()).paths);
 }
 
-type LiveBlock = Extract<WebsitePageBlock, { type: "calendar" | "groups" }>;
+type LiveBlock = Extract<WebsitePageBlock, { type: "calendar" | "groups" | "news" }>;
 
 function sameLiveSource(left: LiveBlock, right: WebsitePageBlock) {
   if (left.type === "calendar" && right.type === "calendar") {
@@ -133,17 +135,22 @@ function sameLiveSource(left: LiveBlock, right: WebsitePageBlock) {
     return left.directoryId === right.directoryId && left.categoryId === right.categoryId
       && left.targetGroupId === right.targetGroupId && left.ageGroupId === right.ageGroupId;
   }
+  if (left.type === "news" && right.type === "news") {
+    return left.newsPageId === right.newsPageId && left.groupId === right.groupId && left.topicId === right.topicId;
+  }
   return false;
 }
 
 async function liveSourcesAreScoped(client: PoolClient, departmentId: string, blocks: WebsitePageBlock[], previous: WebsitePageBlock[]) {
   const checked: LiveBlock[] = [];
   for (const block of blocks) {
-    if ((block.type !== "calendar" && block.type !== "groups") || checked.some(item => sameLiveSource(block, item))) continue;
-    const calendar = block.type === "calendar";
-    const id = calendar ? block.calendarPageId : block.directoryId;
+    if ((block.type !== "calendar" && block.type !== "groups" && block.type !== "news")
+      || checked.some(item => sameLiveSource(block, item))) continue;
+    const id = block.type === "calendar" ? block.calendarPageId : block.type === "groups" ? block.directoryId : block.newsPageId;
     if (previous.some(item => sameLiveSource(block, item))) {
-      const relation = calendar ? "church_calendar_website_settings" : "community_website_groups_settings";
+      const tables = { calendar: "church_calendar_website_settings", groups: "community_website_groups_settings",
+        news: "community_website_news_settings" };
+      const relation = tables[block.type];
       const { rows: [schema] } = await client.query<{ installed: boolean }>(
         "SELECT to_regclass($1) IS NOT NULL AS installed", ["public." + relation],
       );
@@ -151,8 +158,9 @@ async function liveSourcesAreScoped(client: PoolClient, departmentId: string, bl
         `SELECT 1 FROM ${relation} WHERE department_id<>$1 AND page_id=$2 LIMIT 1`, [departmentId, id],
       )).rowCount) return false;
     } else {
-      const allowed = calendar ? await isWebsitePageCalendarSelectable(client, departmentId, id, block)
-        : await isWebsitePageGroupsDirectorySelectable(client, departmentId, id, block);
+      const allowed = block.type === "calendar" ? await isWebsitePageCalendarSelectable(client, departmentId, id, block)
+        : block.type === "groups" ? await isWebsitePageGroupsDirectorySelectable(client, departmentId, id, block)
+          : await isWebsitePageNewsSelectable(client, departmentId, id, block);
       if (!allowed) return false;
     }
     checked.push(block);
@@ -309,7 +317,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   app.get(base + "/content-sources", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result({ calendars: await listWebsitePageCalendars(client, departmentId),
-      groups: await listWebsitePageGroupsDirectories(client, departmentId) })));
+      groups: await listWebsitePageGroupsDirectories(client, departmentId), news: await listWebsitePageNews(client, departmentId) })));
 
   app.get<Target & { Querystring: CalendarQuery }>(base + "/calendar-content/:id", {
     schema: { querystring: { type: "object", additionalProperties: false, properties: {
@@ -324,6 +332,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } } },
   }, (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
     result(await readWebsitePageGroupsContent(client, departmentId, id, request.query))));
+
+  app.get<Target & { Querystring: NewsQuery }>(base + "/news-content/:id", {
+    schema: { querystring: { type: "object", additionalProperties: false, properties: {
+      limit: previewLimit, groupId: filterId, topicId: filterId,
+    } } },
+  }, (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
+    result(await readWebsitePageNewsContent(client, departmentId, id, request.query))));
 
   app.get(base + "/settings", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readSiteSettings(client, departmentId))));

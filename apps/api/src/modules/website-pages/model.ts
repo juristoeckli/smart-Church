@@ -17,7 +17,8 @@ export type WebsitePageBlock =
   | { type: "people"; label: string; sectionId: string }
   | { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null }
   | { type: "groups"; label: string; directoryId: string; limit: number; categoryId: string | null;
-      targetGroupId: string | null; ageGroupId: string | null };
+      targetGroupId: string | null; ageGroupId: string | null }
+  | { type: "news"; label: string; newsPageId: string; limit: number; groupId: string | null; topicId: string | null };
 
 export type WebsitePageContent = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
@@ -95,6 +96,13 @@ function liveBlock(value: Record<string, unknown>): WebsitePageBlock | null {
       || (value.ageGroupId !== null && !ageGroupId)) return null;
     return { type: "groups", label, directoryId, limit, categoryId, targetGroupId, ageGroupId };
   }
+  if (value.type === "news" && Object.keys(value).length === 6) {
+    const newsPageId = normalizeWebsitePageId(value.newsPageId);
+    const groupId = normalizeWebsitePageId(value.groupId);
+    const topicId = normalizeWebsitePageId(value.topicId);
+    if (!newsPageId || (value.groupId !== null && !groupId) || (value.topicId !== null && !topicId)) return null;
+    return { type: "news", label, newsPageId, limit, groupId, topicId };
+  }
   return null;
 }
 
@@ -104,7 +112,7 @@ function block(value: unknown): WebsitePageBlock | null {
     const text = plainText(value.text);
     return text ? { type: "text", text } : null;
   }
-  if (value.type === "calendar" || value.type === "groups") return liveBlock(value);
+  if (value.type === "calendar" || value.type === "groups" || value.type === "news") return liveBlock(value);
   if (Object.keys(value).length !== 3) return null;
   const label = websitePageLine(value.label, 120, value.type !== "people");
   if (value.type === "people") {
