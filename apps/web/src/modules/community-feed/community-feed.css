@@ -9,6 +9,8 @@
 .community-feed-card-heading > div { display: grid; gap: 0.2rem; }
 .community-feed-card-heading small { color: var(--muted-foreground); }
 .community-post-invitation { margin: 0; padding: 0.65rem 0.8rem; border-radius: 8px; background: var(--surface-muted); color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.group-post-alert-setting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.group-post-alert-setting small { display: block; color: var(--muted-foreground); }
 .community-feed-icon { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 12px; color: var(--accent); background: var(--accent-soft, #edf6ef); }
 .community-post-composer input, .community-post-composer textarea, .community-post-composer select { width: 100%; }
 .community-post-composer textarea, .community-post-body { resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }

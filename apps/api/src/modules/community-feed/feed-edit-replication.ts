@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { feedPostAlertVersion } from "./post-alert-settings.js";
 
 type Db = Pick<PoolClient, "query">;
 type AuthorEditWindow = 10 | null;
@@ -8,7 +9,8 @@ export const feedEditMetadataVersion = 15;
 export const feedPostsSnapshotSql = `
   SELECT post.*,
          to_char(post.published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at,
-         to_char(post.edited_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS edited_at
+         to_char(post.edited_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS edited_at,
+         to_char(post.post_alerts_processed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS post_alerts_processed_at
     FROM community_posts post WHERE post.department_id=$1 ORDER BY post.id`;
 
 export function feedAuthorEditWindowFromSnapshot(input: unknown): AuthorEditWindow {
@@ -43,6 +45,27 @@ export function feedPostsWithEditMetadata(posts: Array<Record<string, unknown>>,
     }
     if (!timestamp(post.published_at) || !timestamp(post.edited_at)) {
       throw new Error("The Community Feed post publication or edit time is invalid.");
+    }
+    return post;
+  });
+}
+
+function legacyPostAlertTime(post: Record<string, unknown>) {
+  if (!post.group_id) return null;
+  const published = post.published_at ?? post.mentions_notified_at ?? (post.publish_at == null ? post.created_at : null);
+  if (timestamp(published)) return published;
+  const date = published instanceof Date ? published : typeof published === "string" ? new Date(published) : null;
+  return date && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, -1) + "000Z" : null;
+}
+
+export function feedPostsWithAlertMetadata(posts: Array<Record<string, unknown>>, version: number) {
+  return posts.map(post => {
+    if (version < feedPostAlertVersion) {
+      if (post.post_alerts_processed_at != null) throw new Error("The older Community Feed snapshot contains unsupported post alert times.");
+      return { ...post, post_alerts_processed_at: legacyPostAlertTime(post) };
+    }
+    if (!timestamp(post.post_alerts_processed_at) || (!post.group_id && post.post_alerts_processed_at !== null)) {
+      throw new Error("The Community Feed post alert time is invalid.");
     }
     return post;
   });

@@ -1,6 +1,7 @@
 import { canDeliverCalendarEmail, queueCalendarEmailUpdates } from "../church-calendar/email-subscriptions.js";
 import { loadCalendarMeetingRequestEmail } from "../church-calendar/meeting-requests.js";
 import { loadCalendarChangeEmail } from "../church-calendar/change-notice-email.js";
+import { canDeliverPostAlertEmail, postAlertTitle } from "../community-feed/post-alerts.js";
 import { activeResourceBookingRequestNotice } from "../../resource-booking-notices.js";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
@@ -82,7 +83,7 @@ const calendarCreatedForYouText: Record<UserLanguage, { title: string; body: str
   it: { title: "Appuntamento creato per te", body: "È stato creato un appuntamento a tuo nome. Apri il calendario per visualizzarlo." },
 };
 
-type PendingEmail = { calendar_created_for_you: boolean; duty_request_event_id: string | null; confirmed_duty_event_id: string | null; staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; calendar_meeting_request: boolean; calendar_change_context: unknown; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
+type PendingEmail = { feed_post_alert: boolean; calendar_created_for_you: boolean; duty_request_event_id: string | null; confirmed_duty_event_id: string | null; staff_email_context: unknown; related_contact_id: string | null; calendar_email_update: boolean; calendar_meeting_request: boolean; calendar_change_context: unknown; notification_id: string; department_id: string; recipient_user_id: string; recipient_email: string; current_email: string | null; recipient_language: UserLanguage; email_enabled: boolean; notification_email_enabled: boolean; email_suppressed: boolean; personal_announcement: boolean; personal_recipient_current: boolean; title: string; body: string; template_subject: string | null; template_body: string | null; attempt_count: number };
 type ResendWebhookPayload = { type?: string; data?: { email_id?: string; to?: string[]; [key: string]: unknown } };
 type StoredResendEvent = { provider_event_id: string; event_type: string; provider_email_id: string };
 type StoredWebhookEvent = { provider_event_id: string; event_type: string; provider_email_id: string; received_at: Date | string; processed_at: Date | string | null };
@@ -556,6 +557,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                   notification.kind='calendar_meeting_request' AS calendar_meeting_request,
                   notification.kind='calendar_appointment_created_for_you' AS calendar_created_for_you,
                   notification.calendar_change_context,
+                  (notification.kind='community_feed' AND notification.title=$2) AS feed_post_alert,
                   (suppressed.email IS NOT NULL) AS email_suppressed,
                   COALESCE(batch.audience='people',false) AS personal_announcement,
                   (account.is_enabled AND NOT account.is_service_user AND trim(account.email)=trim(delivery.recipient_email) AND EXISTS (
@@ -573,18 +575,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               LEFT JOIN module_notification_email_templates template ON template.department_id=notification.department_id AND template.kind=notification.kind
             WHERE notification.department_id = ANY($1::uuid[]) AND delivery.status IN ('pending','failed') AND delivery.attempt_count < 8 AND delivery.next_attempt_at <= now()
             ORDER BY delivery.created_at
-            LIMIT 1 FOR UPDATE OF delivery SKIP LOCKED`, [configuredIds],
+            LIMIT 1 FOR UPDATE OF delivery SKIP LOCKED`, [configuredIds, postAlertTitle],
         );
         if (!result.rowCount) { await client.query("COMMIT"); break; }
         const delivery = result.rows[0];
         const includesCalendarChange = delivery.calendar_created_for_you || delivery.calendar_change_context != null;
-        if ((delivery.personal_announcement || delivery.calendar_email_update || delivery.calendar_meeting_request || includesCalendarChange || delivery.duty_request_event_id || delivery.confirmed_duty_event_id)
+        if ((delivery.personal_announcement || delivery.calendar_email_update || delivery.calendar_meeting_request || includesCalendarChange || delivery.duty_request_event_id || delivery.confirmed_duty_event_id || delivery.feed_post_alert)
           && !await context.lockDepartmentForWrite(client, delivery.department_id)) {
           await client.query("ROLLBACK");
           break;
         }
         if (!delivery.email_enabled || !delivery.notification_email_enabled || !delivery.current_email || delivery.email_suppressed
             || (delivery.personal_announcement && !delivery.personal_recipient_current)
+            || (delivery.feed_post_alert && (!isServerModuleEnabled("community-feed")
+              || !await canDeliverPostAlertEmail(client, delivery.notification_id, delivery.department_id, delivery.recipient_user_id)))
             || (delivery.calendar_email_update && !await canDeliverCalendarEmail(client, delivery.notification_id,
               delivery.department_id, delivery.recipient_user_id, delivery.recipient_email))) {
           if (delivery.confirmed_duty_event_id) await client.query("DELETE FROM module_notifications WHERE id=$1", [delivery.notification_id]);

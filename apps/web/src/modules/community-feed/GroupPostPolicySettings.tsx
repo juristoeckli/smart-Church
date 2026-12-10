@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { PostAudienceLimit, PostVisibility } from "./GroupSubscriptions";
+import type { PostAlertDefault } from "./GroupPostAlertPreferences";
 type Authoring = "members" | "leaders" | "roles";
 type Policy = {
   revision: number;
@@ -12,6 +13,7 @@ type Policy = {
   maxVisibility: PostAudienceLimit | null;
   defaultCommentsEnabled: boolean | null;
   postingInvitation?: string | null;
+  postAlertDefault?: PostAlertDefault | null;
 };
 
 type PolicyData = {
@@ -210,6 +212,16 @@ export function GroupPostPolicySettings({ departmentId, csrfToken, scope, target
       <fieldset className="group-type-behavior-settings" disabled={busy || stale || !data.canEdit}>
         <legend>{isGroup ? "Group overrides" : "Group type defaults"}</legend>
         <PolicyFields draft={draft} data={data} canInherit={isGroup} onChange={setDraft} />
+        {isGroup && <label>Default new post alerts
+          <select value={draft.postAlertDefault ?? ""} onChange={event => setDraft({ ...draft,
+            postAlertDefault: (event.target.value || null) as PostAlertDefault | null,
+          })}>
+            <option value="">Use existing Feed defaults</option>
+            <option value="none">No automatic alerts</option>
+            <option value="members">Alert active group members</option>
+            <option value="audience">Alert everyone who can read the post</option>
+          </select>
+        </label>}
         {isGroup && <label>Invitation to post
           <textarea rows={3} maxLength={240} value={draft.postingInvitation ?? ""}
             onChange={event => setDraft({ ...draft, postingInvitation: event.target.value || null })} />
