@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { websiteCalendarWindow } from "./website-calendar.js";
+import { readWebsiteCalendarRegistrationLinks, type RegistrationLinks } from "./website-calendar-registration-links.js";
 import {
   listWebsitePublicCalendars, readWebsiteCalendarOccurrencesForReferences,
   type WebsiteCalendarOccurrence, type WebsiteCalendarReference, type WebsiteCalendarWindow,
@@ -14,13 +15,13 @@ const cacheBatchSize = 100;
 const contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const copy = {
   en: { title: "Website calendar", unavailable: "This calendar page is unavailable.", filters: "Filter events by calendar",
-    all: "All calendars", allDay: "All day", details: "Event website", empty: "No events match this selection." },
+    all: "All calendars", allDay: "All day", details: "Event website", groupRegistration: "Sign up for the group", eventRegistration: "Register for the event", empty: "No events match this selection." },
   de: { title: "Website-Kalender", unavailable: "Diese Kalenderseite ist nicht verfügbar.", filters: "Veranstaltungen nach Kalender filtern",
-    all: "Alle Kalender", allDay: "Ganztägig", details: "Website zur Veranstaltung", empty: "Für diese Auswahl sind keine Veranstaltungen vorhanden." },
+    all: "Alle Kalender", allDay: "Ganztägig", details: "Website zur Veranstaltung", groupRegistration: "Für die Gruppe anmelden", eventRegistration: "Für die Veranstaltung anmelden", empty: "Für diese Auswahl sind keine Veranstaltungen vorhanden." },
   fr: { title: "Calendrier du site", unavailable: "Cette page de calendrier est indisponible.", filters: "Filtrer les événements par calendrier",
-    all: "Tous les calendriers", allDay: "Toute la journée", details: "Site de l’événement", empty: "Aucun événement ne correspond à cette sélection." },
+    all: "Tous les calendriers", allDay: "Toute la journée", details: "Site de l’événement", groupRegistration: "S’inscrire au groupe", eventRegistration: "S’inscrire à l’événement", empty: "Aucun événement ne correspond à cette sélection." },
   it: { title: "Calendario del sito", unavailable: "Questa pagina del calendario non è disponibile.", filters: "Filtra gli eventi per calendario",
-    all: "Tutti i calendari", allDay: "Tutto il giorno", details: "Sito dell’evento", empty: "Nessun evento corrisponde a questa selezione." },
+    all: "Tutti i calendari", allDay: "Tutto il giorno", details: "Sito dell’evento", groupRegistration: "Iscriviti al gruppo", eventRegistration: "Iscriviti all’evento", empty: "Nessun evento corrisponde a questa selezione." },
 };
 type Language = keyof typeof copy;
 const locales = Object.fromEntries(Object.keys(copy).map(language => [language, {
@@ -30,14 +31,14 @@ const locales = Object.fromEntries(Object.keys(copy).map(language => [language, 
 
 type Settings = {
   departmentId: string; title: string; calendarIds: string[];
-  horizonDays: number; displayLimit: number; timeZone: string | null; clock: Date;
+  horizonDays: number; displayLimit: number; timeZone: string | null; clock: Date; showRegistrationLinks: boolean;
 };
 type Choice = { id: string; name: string };
 type CachedReference = WebsiteCalendarReference & {
   calendarId: string; startsAt: string; cursorStart: string; cursorOriginal: string;
   previewTitle: string | null; previewText: string | null;
 };
-type CalendarPage = { title: string; calendars: Choice[]; occurrences: WebsiteCalendarOccurrence[] };
+type CalendarPage = { title: string; calendars: Choice[]; occurrences: WebsiteCalendarOccurrence[]; registrationLinks: Map<string, RegistrationLinks> };
 
 function visitorLanguage(header: string | undefined): Language {
   const preferences = header?.split(",").flatMap(preference => {
@@ -72,7 +73,7 @@ function html(language: Language, title: string, content: string) {
   section{margin:1.8rem 0}section h2{font-size:clamp(1rem,4vw,1.25rem);margin:0 0 .4rem;color:var(--subtle);font-weight:700}
   article{display:grid;grid-template-columns:minmax(0,12.25rem) minmax(0,1fr);gap:1rem;background:var(--sheet);padding:clamp(.85rem,3vw,1.55rem);border:1px solid var(--line);margin:.35rem 0 .8rem}
   h3{font-size:clamp(1.2rem,4.5vw,1.65rem);line-height:1.2;margin:0 0 .22rem}.schedule{font-weight:700;color:var(--blue);margin:0}
-  .calendar,.place,.subtitle,.empty{color:var(--subtle);margin:.25rem 0}.description{white-space:pre-wrap;margin:.65rem 0}.external{margin:.65rem 0 0}
+  .calendar,.place,.subtitle,.empty{color:var(--subtle);margin:.25rem 0}.description{white-space:pre-wrap;margin:.65rem 0}.event-links{display:flex;gap:.5rem 1rem;flex-wrap:wrap;margin:.65rem 0 0}
   @media(max-width:34rem){article{grid-template-columns:minmax(0,1fr);gap:.35rem}}
 </style></head><body><main><header><h1>${escapeHtml(title)}</h1></header>${content}</main></body></html>`;
 }
@@ -96,14 +97,21 @@ function renderTime(language: Language, occurrence: WebsiteCalendarOccurrence) {
   return start + " – " + makeTime(occurrence.endsAtUtc ?? occurrence.endsAt, endLabel);
 }
 
-function renderOccurrence(language: Language, occurrence: WebsiteCalendarOccurrence) {
+function renderOccurrence(language: Language, occurrence: WebsiteCalendarOccurrence, registration: RegistrationLinks | undefined) {
+  const languageCopy = copy[language];
+  const links = [
+    { href: occurrence.url, label: languageCopy.details },
+    { href: registration?.groupHref, label: languageCopy.groupRegistration },
+    { href: registration?.eventHref, label: languageCopy.eventRegistration },
+  ].flatMap(({ href, label }) => href
+    ? [`<a href="${escapeHtml(href)}" rel="noreferrer noopener">${escapeHtml(label)}</a>`] : []).join("");
   return `<article><div><p class="schedule">${renderTime(language, occurrence)}</p>
     <p class="calendar">${escapeHtml(occurrence.calendarName)}</p></div>
     <div><h3>${escapeHtml(occurrence.title)}</h3>
     ${occurrence.subtitle ? `<p class="subtitle">${escapeHtml(occurrence.subtitle)}</p>` : ""}
     ${occurrence.place ? `<p class="place">${escapeHtml(occurrence.place)}</p>` : ""}
     ${occurrence.description ? `<p class="description">${escapeHtml(occurrence.description)}</p>` : ""}
-    ${occurrence.url ? `<p class="external"><a href="${escapeHtml(occurrence.url)}" rel="noreferrer noopener">${escapeHtml(copy[language].details)}</a></p>` : ""}</div></article>`;
+    ${links ? `<p class="event-links">${links}</p>` : ""}</div></article>`;
 }
 
 function renderPage(language: Language, pageId: string, activeCalendar: string | undefined, page: CalendarPage) {
@@ -123,7 +131,7 @@ function renderPage(language: Language, pageId: string, activeCalendar: string |
   }
   const sections = [...byDay].map(([day, occurrences]) => `<section aria-labelledby="day-${day}">
     <h2 id="day-${day}"><time datetime="${day}">${escapeHtml(locales[language].date.format(startOfDay(day)))}</time></h2>
-    ${occurrences.map(occurrence => renderOccurrence(language, occurrence)).join("")}</section>`).join("");
+    ${occurrences.map(occurrence => renderOccurrence(language, occurrence, page.registrationLinks.get(occurrenceKey(occurrence)))).join("")}</section>`).join("");
   return html(language, page.title, navigation + (sections || `<p class="empty">${escapeHtml(languageCopy.empty)}</p>`));
 }
 
@@ -179,7 +187,8 @@ async function readPage(pool: Pool, pageId: string, activeCalendar: string | und
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const { rows: [settings] } = await client.query<Settings>(
       `SELECT page.department_id AS "departmentId",page.title,page.calendar_ids AS "calendarIds",
-              page.horizon_days AS "horizonDays",page.display_limit AS "displayLimit",site.time_zone AS "timeZone",now() AS clock
+              page.horizon_days AS "horizonDays",page.display_limit AS "displayLimit",site.time_zone AS "timeZone",now() AS clock,
+              page.show_registration_links AS "showRegistrationLinks"
          FROM church_calendar_website_settings page JOIN departments site ON site.id=page.department_id
         WHERE page.page_id=$1 AND page.enabled AND 'church-calendar'=ANY(site.enabled_modules)`,
       [pageId],
@@ -193,8 +202,11 @@ async function readPage(pool: Pool, pageId: string, activeCalendar: string | und
     const selected = calendars.filter(calendar => !activeCalendar || calendar.id === activeCalendar).map(calendar => calendar.id);
     const window = websiteCalendarWindow(settings.horizonDays, settings.timeZone, settings.clock);
     const occurrences = await readCachedLiveOccurrences(client, settings, selected, window);
+    const registrationLinks = settings.showRegistrationLinks
+      ? await readWebsiteCalendarRegistrationLinks(client, settings.departmentId, occurrences, settings.clock)
+      : new Map<string, RegistrationLinks>();
     await client.query("COMMIT");
-    return { title: settings.title, calendars, occurrences };
+    return { title: settings.title, calendars, occurrences, registrationLinks };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;

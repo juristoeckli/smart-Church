@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { translateModuleText, type ModuleSettingsContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsiteCalendarEditor } from "./WebsiteCalendarEditor";
@@ -6,7 +6,9 @@ import "./website-calendar-settings.css";
 
 type SettingsProps = ModuleSettingsContext & { onImportedContentChange?: () => void };
 type CalendarChoice = { id: string; name: string };
-type Page = { title: string; calendarIds: string[]; horizonDays: number; displayLimit: number; enabled: boolean };
+type Page = {
+  title: string; calendarIds: string[]; horizonDays: number; displayLimit: number; enabled: boolean; showRegistrationLinks: boolean;
+};
 type Settings = Page & {
   pageId: string | null;
   revision: number;
@@ -27,7 +29,7 @@ const calendarLimit = 100;
 const maxHorizon = 366;
 const maxDisplay = 100;
 const refreshInterval = 60_000;
-const noDraft: Draft = { title: "", calendarIds: [], horizonDays: "", displayLimit: "", enabled: false };
+const noDraft: Draft = { title: "", calendarIds: [], horizonDays: "", displayLimit: "", enabled: false, showRegistrationLinks: false };
 const loadFallback = "Could not load Website Calendar settings.";
 const staleSettings = "Website Calendar settings changed. Reload before saving.";
 const settingsErrors = new Set([
@@ -42,8 +44,8 @@ const settingsErrors = new Set([
   "Enable Website Calendar before importing appointments.",
 ]);
 
-function draftFor({ title, calendarIds, horizonDays, displayLimit, enabled }: Settings): Draft {
-  return { title, calendarIds, horizonDays: String(horizonDays), displayLimit: String(displayLimit), enabled };
+function draftFor({ title, calendarIds, horizonDays, displayLimit, enabled, showRegistrationLinks }: Settings): Draft {
+  return { title, calendarIds, horizonDays: String(horizonDays), displayLimit: String(displayLimit), enabled, showRegistrationLinks };
 }
 
 function importTime(value: string | null, language: ModuleSettingsContext["language"], fallback: string) {
@@ -57,16 +59,22 @@ async function errorMessage(response: Response, fallback: string) {
   return typeof result?.error === "string" && settingsErrors.has(result.error) ? result.error : fallback;
 }
 
+async function readSettings(response: Response): Promise<Settings> {
+  const result = await response.json() as Omit<Settings, "showRegistrationLinks"> & { showRegistrationLinks?: boolean };
+  return { ...result, showRegistrationLinks: result.showRegistrationLinks === true };
+}
+
 async function fetchSettings(departmentId: string, signal: AbortSignal): Promise<Settings> {
   const response = await fetch(`${route}/settings`, {
     headers: { "x-department-id": departmentId }, signal, cache: "no-store",
   });
   if (!response.ok) throw new Error(await errorMessage(response, loadFallback));
-  return await response.json() as Settings;
+  return readSettings(response);
 }
 
 function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, onImportedContentChange }: SettingsProps) {
   const t = (message: string) => translateModuleText(message, translations, language);
+  const registrationDescription = useId();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<Draft>(noDraft);
   const [calendarChoice, setCalendarChoice] = useState("");
@@ -164,7 +172,8 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
     && Number.isInteger(displayLimit) && displayLimit >= 1 && displayLimit <= maxDisplay;
   const dirty = Boolean(settings && (
     settings.title !== title || settings.horizonDays !== horizonDays || settings.displayLimit !== displayLimit
-    || settings.enabled !== draft.enabled || settings.calendarIds.length !== draft.calendarIds.length
+    || settings.enabled !== draft.enabled || settings.showRegistrationLinks !== draft.showRegistrationLinks
+    || settings.calendarIds.length !== draft.calendarIds.length
     || draft.calendarIds.some(id => !settings.calendarIds.includes(id))
   ));
   const busy = loading || operation !== null;
@@ -184,7 +193,10 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
     setNotice("");
     const fallback = action === "save" ? "Could not save Website Calendar settings." : "Could not import Website Calendar appointments.";
     const body = action === "save"
-      ? { expectedRevision: settings.revision, title, calendarIds: draft.calendarIds, horizonDays, displayLimit, enabled: draft.enabled }
+      ? {
+        expectedRevision: settings.revision, title, calendarIds: draft.calendarIds, horizonDays, displayLimit,
+        enabled: draft.enabled, showRegistrationLinks: draft.showRegistrationLinks,
+      }
       : { expectedRevision: settings.revision };
     try {
       const response = await fetch(`${route}/${action === "save" ? "settings" : "import"}`, {
@@ -200,7 +212,7 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
         setError(message);
         return;
       }
-      const updated = await response.json() as Settings;
+      const updated = await readSettings(response);
       if (controller.signal.aborted) return;
       setSettings(updated);
       setDraft(draftFor(updated));
@@ -252,6 +264,12 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
             <input type="checkbox" checked={draft.enabled} onChange={event => edit({ enabled: event.target.checked })} />
             <span>{t("Publish the Calendar page")}</span>
           </label>
+          <label className="website-calendar-publish">
+            <input type="checkbox" checked={draft.showRegistrationLinks} aria-describedby={registrationDescription}
+              onChange={event => edit({ showRegistrationLinks: event.target.checked })} />
+            <span>{t("Show public registration links")}</span>
+          </label>
+          <p id={registrationDescription}>{t("The website links to existing public registration forms while registration is open.")}</p>
         </fieldset>
         <fieldset disabled={busy || conflict}>
           <legend>{t("Approved calendars")}</legend>

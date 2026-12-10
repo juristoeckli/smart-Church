@@ -41,9 +41,11 @@ Visitors can filter by approved calendar. The public page checks each imported e
 
 The Website Calendar editor searches imported occurrences and can open or copy the signed-in link to the original. Editors can set a website preview title and text, or hide an occurrence from the published page. Preview edits stay tied to the original occurrence through a reschedule and refresh. Each published entry still needs current public source access. Resetting a preview restores the source text after saving. Calendar standby snapshots include preview edits and their revisions from v17.
 
+Site administrators can enable **Show public registration links** in Website Calendar settings. The page resolves the linked group or service-event form for each visible occurrence and shows a link while registration is open. Occurrence-specific replacements and removals apply. The existing forms handle capacity, waitlists, and submissions. The page setting is included in Calendar standby snapshots from v18.
+
 ## Follow-up parity work
 
-The feed currently expands one year ahead and does not emit resource bookings, participant registration groups, or event staffing.
+The iCalendar feed expands appointments one year ahead. Resource bookings and event staffing remain available through the signed-in Calendar.
 
 Generated service events leave public registration disabled by default. Managers can opt in for community appointments without internal occurrences and set an optional capacity per event. Each generated event gets its own link and uses the existing Services & events registration and waitlist. Existing linked events remain unchanged.
 

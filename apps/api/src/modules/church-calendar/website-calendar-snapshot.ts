@@ -68,6 +68,7 @@ export function validateWebsiteCalendarSnapshot(settings: Row[], occurrences: Ro
     || !Array.isArray(current.calendar_ids) || current.calendar_ids.length > 100 || !current.calendar_ids.every(isUuid)
     || new Set(current.calendar_ids).size !== current.calendar_ids.length
     || !boundedInteger(current.horizon_days, 1, 366) || !boundedInteger(current.display_limit, 1, 100)
+    || typeof current.show_registration_links !== "boolean"
     || typeof current.enabled !== "boolean" || current.enabled !== (current.next_import_at !== null)
     || (current.last_import_at !== null && !isUtc(current.last_import_at))
     || (current.next_import_at !== null && !isUtc(current.next_import_at))
