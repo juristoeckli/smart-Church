@@ -30,6 +30,8 @@ Site admins can create website feeds in Community settings, include all public g
 
 Group leaders and managers can allow other Smart-Church installations to follow an eligible public group. A subscriber enters the source installation’s web address, searches its opted-in public groups and follows individual groups. Followed posts appear in All posts and Following with the source location and a link to the original. The browser fetches these public posts without local sign-in credentials, and refreshing clears content that the source has withdrawn. Following an external group is a per-account, per-location preference.
 
+Site admins can order recommended local groups and external websites in Community settings. Visible local recommendations open a group’s posts and prioritize eligible destinations in the composer. Members can search all recommended external websites with one search or enter a website address directly. Each external site still decides which public groups other installations may follow.
+
 ## Post reports
 
 Members can report another author's visible post with a reason (spam, inappropriate, harmful, or other) and optional details up to 500 characters. The API checks the post's current audience and location. Each member can submit one report per post. Site admins and assigned Community Feed moderators can review open, dismissed, and actioned reports, and update reports with a dismissal or actioned state. Report actions do not automatically remove or hide the post.
@@ -41,11 +43,11 @@ Location site admins can grant the Community Feed `Review post reports` module p
 - Authors and site admins can attach up to five files per post. Each file is limited to 1 MiB. Accepted types are JPEG, PNG, GIF, WebP, PDF, and plain text. Uploads are stored in the module database with the location and post IDs; downloads require the current location and the same post visibility checks as the feed.
 - Authors and site admins can link a post to an active location Person, Group, Wiki page, or Worship song. Search is allow-listed by entity type and location; link creation revalidates that the target exists in that location. The UI renders these as typed references, rather than accepting arbitrary external URLs. Person, Group, Wiki, and Worship song references navigate to their location-scoped destination. Wiki navigation opens the page through the Wiki module's permission-checked page API; unavailable or newly restricted targets show the module's safe error state.
 - Wiki link search, creation and feed display respect the linked page's audience; inaccessible or archived Wiki pages are not suggested or shown.
-- Feed snapshots are version 20 and include posting policies, invitations, group alert preferences, follows and publication markers, edit-window settings, publication and edit timestamps, posts and comments, post attachments and links, notifications, reports, and per-user preferences. Older snapshots restore with compatible defaults when they would not discard newer settings or timestamps.
+- Feed snapshots are version 21 and include posting policies, invitations, group alert preferences, follows, discovery recommendations and publication markers, edit-window settings, publication and edit timestamps, posts and comments, post attachments and links, notifications, reports, and per-user preferences. Older snapshots restore with compatible defaults when they would not discard newer settings or timestamps.
 
 ## Known gaps
 
-- A shared discovery directory and managed website imports are still pending.
+- An installation-independent discovery directory and managed website imports are still pending.
 - Attachments are limited to five 1 MiB files per post and the accepted MIME list above; there is no image resizing, video, audio, or virus scanning.
 - Moderators can resolve reports only for posts visible to them; there is no automatic post removal. Push notifications are not implemented.
 - Song search is available when the Worship Planning table exists; Wiki search is available when the Wiki tables exist. The current module-only implementation catches missing optional Wiki/Song tables and returns no matches.

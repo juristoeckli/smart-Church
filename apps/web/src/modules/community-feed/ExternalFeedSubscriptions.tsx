@@ -11,14 +11,25 @@ export type ExternalFeedPost = ExternalFeedSubscription & {
 };
 
 type PublicGroup = { id: string; name: string; locationName: string };
-type ExternalLookup<T> = { subscription: ExternalFeedSubscription; value: T | null };
-type Search = { origin: string; query: string };
+export type RecommendedExternalFeedSite = { origin: string; label: string };
+type ExternalLookup<Target, Value> = { target: Target; value: Value | null };
+type SearchTarget = { origin: string; query: string };
+type SearchMode = "recommended" | "manual";
+type Search = { mode: SearchMode; targets: SearchTarget[] };
 type Translate = (text: string) => string;
-type Props = { departmentId: string; csrfToken: string; t: Translate; onSubscriptionsChange: (subscriptions: ExternalFeedSubscription[]) => void };
+type Props = {
+  departmentId: string;
+  csrfToken: string;
+  t: Translate;
+  recommendedSites?: readonly RecommendedExternalFeedSite[];
+  onSubscriptionsChange: (subscriptions: ExternalFeedSubscription[]) => void;
+};
 
 const subscriptionPath = "/api/modules/community-feed/external-subscriptions";
 const externalGroupsPath = "/api/public/community-feed/external/groups";
 const maxSubscriptions = 30;
+const maxRecommendedSites = 12;
+const noRecommendedSites: readonly RecommendedExternalFeedSite[] = [];
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -141,48 +152,50 @@ function useRemoteRefresh(active: boolean) {
   return { online: typeof navigator === "undefined" || navigator.onLine, refresh, revision };
 }
 
-function useExternalResults<T>(
-  departmentId: string, subscriptions: readonly ExternalFeedSubscription[],
-  load: (subscription: ExternalFeedSubscription, signal: AbortSignal) => Promise<T | null>,
+function useExternalResults<Target, Value>(
+  scope: string, targets: readonly Target[], identify: (target: Target) => string,
+  load: (target: Target, signal: AbortSignal) => Promise<Value | null>,
 ) {
-  const serialized = JSON.stringify(subscriptions.slice(0, maxSubscriptions));
-  const { online, refresh, revision } = useRemoteRefresh(subscriptions.length > 0);
-  const key = JSON.stringify([departmentId, serialized, revision]);
-  const [result, setResult] = useState<{ key: string; values: ExternalLookup<T>[] } | null>(null);
+  const serialized = JSON.stringify(targets);
+  const { online, refresh, revision } = useRemoteRefresh(targets.length > 0);
+  const key = JSON.stringify([scope, serialized, revision]);
+  const [result, setResult] = useState<{ key: string; values: ExternalLookup<Target, Value>[] } | null>(null);
 
   useEffect(() => {
     if (!online || serialized === "[]") return;
     const controller = new AbortController();
-    const targets = JSON.parse(serialized) as ExternalFeedSubscription[];
+    const requests = JSON.parse(serialized) as Target[];
     let index = 0;
     async function lookup() {
-      while (!controller.signal.aborted && index < targets.length) {
-        const subscription = targets[index++];
-        let value: T | null;
-        try { value = await load(subscription, controller.signal); }
+      while (!controller.signal.aborted && index < requests.length) {
+        const target = requests[index++];
+        let value: Value | null;
+        try { value = await load(target, controller.signal); }
         catch { value = null; }
         if (!controller.signal.aborted) {
           setResult(previous => {
             const retained = previous?.key === key
-              ? previous.values.filter(item => subscriptionKey(item.subscription) !== subscriptionKey(subscription)) : [];
-            return { key, values: [...retained, { subscription, value }] };
+              ? previous.values.filter(item => identify(item.target) !== identify(target)) : [];
+            return { key, values: [...retained, { target, value }] };
           });
         }
       }
     }
-    void Promise.all(Array.from({ length: Math.min(6, targets.length) }, lookup));
+    void Promise.all(Array.from({ length: Math.min(6, requests.length) }, lookup));
     return () => controller.abort();
-  }, [serialized, key, online, load]);
+  }, [serialized, key, online, identify, load]);
 
   const values = online && result?.key === key ? result.values : [];
   return {
-    values, online, refresh, loading: online && values.length < Math.min(maxSubscriptions, subscriptions.length),
-    unavailableCount: online ? values.filter(item => item.value === null).length : subscriptions.length,
+    values, online, refresh, loading: online && values.length < targets.length,
+    unavailableCount: online ? values.filter(item => item.value === null).length : targets.length,
   };
 }
 
 export function useExternalFeedPosts(departmentId: string, subscriptions: readonly ExternalFeedSubscription[]) {
-  const { values, loading, unavailableCount, refresh } = useExternalResults(departmentId, subscriptions, readExternalPosts);
+  const { values, loading, unavailableCount, refresh } = useExternalResults(
+    departmentId, subscriptions.slice(0, maxSubscriptions), subscriptionKey, readExternalPosts,
+  );
   return {
     posts: values.flatMap(item => item.value ?? []).sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt)),
     loading, unavailableCount, refresh,
@@ -205,76 +218,168 @@ async function readSubscriptions(response: Response) {
   return [...subscriptions.values()];
 }
 
-function ExternalGroupSearch({ subscriptions, busy, t, follow }: {
+function recommendedSiteMap(sites: readonly RecommendedExternalFeedSite[]) {
+  const visible = new Map<string, RecommendedExternalFeedSite>();
+  for (const site of sites.slice(0, maxRecommendedSites)) {
+    if (typeof site?.origin !== "string" || typeof site.label !== "string") continue;
+    const origin = normalizeExternalFeedOrigin(site.origin);
+    const label = site.label.trim();
+    if (origin && label && label.length <= 80 && !visible.has(origin)) visible.set(origin, { origin, label });
+  }
+  return visible;
+}
+
+function searchOrigin(target: SearchTarget) {
+  return target.origin;
+}
+
+function readSearchTarget(target: SearchTarget, signal: AbortSignal) {
+  return findExternalGroups(target.origin, { q: target.query }, signal);
+}
+
+function ExternalGroupSearch({ recommendedSites, subscriptions, busy, t, follow }: {
+  recommendedSites: readonly RecommendedExternalFeedSite[];
   subscriptions: readonly ExternalFeedSubscription[];
   busy: boolean;
   t: Translate;
-  follow: (subscription: ExternalFeedSubscription) => void;
+  follow: (subscription: ExternalFeedSubscription) => Promise<void>;
 }) {
+  const [chosenMode, setChosenMode] = useState<SearchMode | null>(null);
   const [origin, setOrigin] = useState("");
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<Search | null>(null);
   const [error, setError] = useState("");
-  const { online, revision, refresh } = useRemoteRefresh(search !== null);
-  const [result, setResult] = useState<{ search: Search; revision: number; groups: PublicGroup[] | null } | null>(null);
+  const [checking, setChecking] = useState<string | null>(null);
+  const followRequest = useRef<AbortController | null>(null);
+  const recommendations = recommendedSiteMap(recommendedSites);
+  const mode = recommendations.size ? chosenMode ?? "recommended" : "manual";
+  const activeSearch = search?.mode === mode ? search : null;
+  const targets = mode === "recommended" ? activeSearch?.targets.filter(target => recommendations.has(target.origin)) ?? []
+    : activeSearch?.targets ?? [];
+  const { values, online, refresh } = useExternalResults("discovery", targets, searchOrigin, readSearchTarget);
+  const byOrigin = new Map(values.map(item => [item.target.origin, item.value]));
+  const selected = new Set(subscriptions.map(subscriptionKey));
 
-  useEffect(() => {
-    if (!search || !online) return;
-    const controller = new AbortController();
-    void findExternalGroups(search.origin, { q: search.query }, controller.signal).then(groups => {
-      if (!controller.signal.aborted) setResult({ search, revision, groups });
-    }).catch(() => {
-      if (!controller.signal.aborted) setResult({ search, revision, groups: null });
-    });
-    return () => controller.abort();
-  }, [search, revision, online]);
+  useEffect(() => () => followRequest.current?.abort(), []);
+
+  function changeMode(next: SearchMode) {
+    setChosenMode(next);
+    setSearch(null);
+    setError("");
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (mode === "recommended") {
+      setError("");
+      setSearch({ mode, targets: [...recommendations.keys()].map(site => ({ origin: site, query: query.trim() })) });
+      refresh();
+      return;
+    }
     const candidate = normalizeExternalFeedOrigin(origin);
     setError(candidate ? "" : "Enter a Smart Church website address using HTTPS.");
-    setSearch(candidate ? { origin: candidate, query: query.trim() } : null);
+    setSearch(candidate ? { mode, targets: [{ origin: candidate, query: query.trim() }] } : null);
     if (candidate) refresh();
   }
 
-  const current = online && result && result.search === search && result.revision === revision ? result : null;
-  const selected = new Set(subscriptions.map(subscriptionKey));
+  async function confirmFollow(subscription: ExternalFeedSubscription) {
+    if (busy || followRequest.current || !online) return;
+    const controller = new AbortController();
+    followRequest.current = controller;
+    setChecking(subscriptionKey(subscription));
+    setError("");
+    try {
+      const group = await readSubscribedGroup(subscription, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!group) throw new Error("External group unavailable.");
+      await follow(subscription);
+    } catch {
+      if (!controller.signal.aborted) {
+        setError("Could not confirm that this group is available to follow.");
+        refresh();
+      }
+    } finally {
+      followRequest.current = null;
+      if (!controller.signal.aborted) setChecking(null);
+    }
+  }
+
+  function showGroups(groups: PublicGroup[], source: string) {
+    if (groups.length === 0) return <p>{t("No matching public groups.")}</p>;
+    return <ul className="community-upcoming-list">
+      {groups.map(group => {
+        const subscription = { origin: source, groupId: group.id };
+        const key = subscriptionKey(subscription);
+        const followed = selected.has(key);
+        return <li key={group.id} className="community-upcoming-item">
+          <div><strong data-no-translate>{group.name}</strong><p data-no-translate>{group.locationName}</p></div>
+          <button className="button button-secondary" type="button"
+            disabled={busy || checking !== null || followed || subscriptions.length >= maxSubscriptions}
+            aria-label={`${t(followed ? "Following external group" : "Follow external group")}: ${group.name}`}
+            onClick={() => void confirmFollow(subscription)}>
+            {t(followed ? "Following" : checking === key ? "Checking group…" : "Follow group")}
+          </button>
+        </li>;
+      })}
+    </ul>;
+  }
+
   return <>
     <form className="community-post-edit-form" onSubmit={submit}>
-      <label>{t("Smart Church website address")}
+      {recommendations.size > 0 && <fieldset>
+        <legend>{t("Search external sites")}</legend>
+        <label><span>
+          <input type="radio" name="external-group-search-mode" checked={mode === "recommended"}
+            onChange={() => changeMode("recommended")} />{" "}
+          {t("Recommended sites")}
+        </span></label>
+        <label><span>
+          <input type="radio" name="external-group-search-mode" checked={mode === "manual"}
+            onChange={() => changeMode("manual")} />{" "}
+          {t("Enter a website address")}
+        </span></label>
+      </fieldset>}
+      {mode === "manual" && <label>{t("Smart Church website address")}
         <input type="url" required maxLength={255} value={origin} placeholder="https://church.example.org"
-          onChange={event => { setOrigin(event.target.value); setSearch(null); }} />
-      </label>
+          onChange={event => { setOrigin(event.target.value); setSearch(null); setError(""); }} />
+      </label>}
       <label>{t("Group name")}
         <input type="search" maxLength={100} value={query} onChange={event => { setQuery(event.target.value); setSearch(null); }} />
       </label>
       <div className="form-actions">
-        <button className="button button-secondary" type="submit">{t("Find public groups")}</button>
+        <button className="button button-secondary" type="submit">
+          {t(mode === "recommended" ? "Search recommended sites" : "Find public groups")}
+        </button>
       </div>
     </form>
     {error && <p role="alert">{t(error)}</p>}
-    {search && !online && <p role="status">{t("External groups are unavailable while offline.")}</p>}
-    {search && online && !current && <p role="status">{t("Finding public groups…")}</p>}
-    {current?.groups === null && <p role="alert">{t("Could not load public groups from this website.")}</p>}
-    {current?.groups?.length === 0 && <p>{t("No matching public groups.")}</p>}
-    {current?.groups && current.groups.length > 0 && <ul className="community-upcoming-list">
-      {current.groups.map(group => {
-        const subscription = { origin: current.search.origin, groupId: group.id };
-        const followed = selected.has(subscriptionKey(subscription));
-        return <li key={group.id} className="community-upcoming-item">
-          <div><strong data-no-translate>{group.name}</strong><p data-no-translate>{group.locationName}</p></div>
-          <button className="button button-secondary" type="button"
-            disabled={busy || followed || subscriptions.length >= maxSubscriptions}
-            aria-label={`${t(followed ? "Following external group" : "Follow external group")}: ${group.name}`}
-            onClick={() => follow(subscription)}>{t(followed ? "Following" : "Follow group")}</button>
-        </li>;
-      })}
-    </ul>}
+    {mode === "recommended" && [...recommendations.values()].map(site => {
+      const requested = targets.some(target => target.origin === site.origin);
+      const groups = byOrigin.get(site.origin);
+      return <section key={site.origin} aria-label={site.label} className="community-notification-preference-group">
+        <h4 data-no-translate>{site.label}</h4>
+        <p data-no-translate>{site.origin}</p>
+        {requested && (!online ? <p role="status">{t("This site is unavailable while offline.")}</p>
+          : groups === undefined ? <p role="status">{t("Finding public groups…")}</p>
+          : groups === null ? <p role="status">{t("Could not load public groups from this site.")}</p>
+          : showGroups(groups, site.origin))}
+      </section>;
+    })}
+    {mode === "manual" && targets.map(target => {
+      const groups = byOrigin.get(target.origin);
+      return <div key={target.origin}>
+        {!online ? <p role="status">{t("External groups are unavailable while offline.")}</p>
+          : groups === undefined ? <p role="status">{t("Finding public groups…")}</p>
+          : groups === null ? <p role="alert">{t("Could not load public groups from this website.")}</p>
+          : showGroups(groups, target.origin)}
+      </div>;
+    })}
     {subscriptions.length >= maxSubscriptions && <p>{t("You can follow up to 30 external groups.")}</p>}
   </>;
 }
-
-function LocationExternalFeedSubscriptions({ departmentId, csrfToken, t, onSubscriptionsChange }: Props) {
+function LocationExternalFeedSubscriptions({
+  departmentId, csrfToken, t, onSubscriptionsChange, recommendedSites = noRecommendedSites,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [subscriptions, setSubscriptions] = useState<ExternalFeedSubscription[]>([]);
   const [loading, setLoading] = useState(true);
@@ -282,8 +387,8 @@ function LocationExternalFeedSubscriptions({ departmentId, csrfToken, t, onSubsc
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const scope = useRef<AbortController | null>(null);
-  const names = useExternalResults(departmentId, open ? subscriptions : [], readSubscribedGroup);
-  const byKey = new Map(names.values.map(item => [subscriptionKey(item.subscription), item.value]));
+  const names = useExternalResults(departmentId, open ? subscriptions : [], subscriptionKey, readSubscribedGroup);
+  const byKey = new Map(names.values.map(item => [subscriptionKey(item.target), item.value]));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -348,7 +453,8 @@ function LocationExternalFeedSubscriptions({ departmentId, csrfToken, t, onSubsc
           </li>;
         })}
       </ul>}
-      <ExternalGroupSearch subscriptions={subscriptions} busy={loading || busy} t={t} follow={subscription => void change(subscription, "PUT")} />
+      <ExternalGroupSearch recommendedSites={recommendedSites} subscriptions={subscriptions} busy={loading || busy} t={t}
+        follow={subscription => change(subscription, "PUT")} />
     </section>}
   </details>;
 }

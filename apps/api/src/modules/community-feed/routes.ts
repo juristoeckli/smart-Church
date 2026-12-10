@@ -6,6 +6,11 @@ import { DIGEST_TITLE, queueDueCommunityDigests } from "./digests.js";
 import { registerPublicCommunityPost } from "./public-post.js";
 import { registerPublicWebsiteFeed } from "./website-feed.js";
 import { registerExternalFeedSource } from "./external-feed-source.js";
+import { feedDiscoveryVersion, registerFeedDiscovery } from "./feed-discovery.js";
+import {
+  assertDiscoverySnapshotDependencies, discoverySettingsFromSnapshot, feedDiscoveryRequiresSource, hasDiscoverySettings,
+  loadDiscoverySettings, protectDiscoverySettings, restoreDiscoverySettings,
+} from "./feed-discovery-replication.js";
 import { feedExternalSubscriptionVersion, registerExternalFeedSubscriptions } from "./external-feed-subscriptions.js";
 import {
   assertExternalFeedSnapshotDependencies, externalFeedRequiresCore, externalFeedSettingsFromSnapshot,
@@ -56,6 +61,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerWebsiteFeedSettings(app, context);
   registerExternalFeedSource(app, context);
   registerExternalFeedSubscriptions(app, context);
+  registerFeedDiscovery(app, context);
   const { pool, isDatabaseReady, resolveDepartmentId, validateMutation, realtime } = context;
   let scheduledMentionTimer: ReturnType<typeof setInterval> | undefined;
   let scheduledMentionJobRunning = false;
@@ -63,13 +69,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   let scheduledExpiryJobRunning = false;
   let scheduledDigestJobRunning = false;
   context.replication.register({
-    schemaVersion: String(feedExternalSubscriptionVersion),
+    schemaVersion: String(feedDiscoveryVersion),
     requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady()
       && (await hasFeedPostingPolicies(pool, departmentId) || await hasFeedEditMetadata(pool, departmentId) || await hasInheritedFeedAudiences(pool, departmentId)
-        || await hasPostAlertPreferences(pool, departmentId) || await hasWebsiteFeeds(pool, departmentId) || await hasExternalFeedSettings(pool, departmentId))),
+        || await hasPostAlertPreferences(pool, departmentId) || await hasWebsiteFeeds(pool, departmentId) || await hasExternalFeedSettings(pool, departmentId) || await hasDiscoverySettings(pool, departmentId))),
     inspect: async (departmentId, replication) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["The Community Feed database is unavailable."], recordCount: 0 };
-      const result = await pool.query<{ posts: string; likes: string; comments: string; commentMentions: string; lifecycleAudit: string; attachments: string; links: string; notifications: string; reports: string; preferences: string; postAlertPreferences: string; websiteFeeds: string; externalFeedSources: string; externalFeedSubscriptions: string }>(
+      const result = await pool.query<{ posts: string; likes: string; comments: string; commentMentions: string; lifecycleAudit: string; attachments: string; links: string; notifications: string; reports: string; preferences: string; postAlertPreferences: string; websiteFeeds: string; externalFeedSources: string; externalFeedSubscriptions: string; discoverySettings: string }>(
         `SELECT (SELECT count(*) FROM community_posts WHERE department_id=$1)::text AS posts,
                 (SELECT count(*) FROM community_post_likes WHERE post_id IN (SELECT id FROM community_posts WHERE department_id=$1))::text AS likes,
                 (SELECT count(*) FROM community_post_comments WHERE post_id IN (SELECT id FROM community_posts WHERE department_id=$1))::text AS comments,
@@ -83,7 +89,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 (SELECT count(*) FROM community_group_post_alert_preferences WHERE department_id=$1)::text AS "postAlertPreferences",
                 (SELECT count(*) FROM community_website_feeds WHERE department_id=$1)::text AS "websiteFeeds",
                 (SELECT count(*) FROM community_feed_external_sources WHERE department_id=$1)::text AS "externalFeedSources",
-                (SELECT count(*) FROM community_feed_external_subscriptions WHERE department_id=$1)::text AS "externalFeedSubscriptions"`, [departmentId],
+                (SELECT count(*) FROM community_feed_external_subscriptions WHERE department_id=$1)::text AS "externalFeedSubscriptions",
+                (SELECT count(*) FROM community_feed_discovery_settings WHERE department_id=$1)::text AS "discoverySettings"`, [departmentId],
       );
       const policies = await loadFeedPostingPolicies(pool, departmentId);
       const editWindowCount = await loadFeedAuthorEditWindow(pool, departmentId) === null ? 0 : 1;
@@ -93,8 +100,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ...await inheritedFeedSnapshotBlockers(pool, departmentId, replication?.moduleIds),
         ...(Number(result.rows[0].websiteFeeds) && replication?.moduleIds && !replication.moduleIds.has("core-site") ? [websiteFeedRequiresSource] : []),
         ...(externalRecords && replication?.moduleIds && !replication.moduleIds.has("core-site") ? [externalFeedRequiresCore] : []),
+        ...(Number(result.rows[0].discoverySettings) && replication?.moduleIds && !replication.moduleIds.has("core-site") ? [feedDiscoveryRequiresSource] : []),
       ];
-      return { ready: blockers.length === 0, blockers, recordCount: Number(result.rows[0].posts) + Number(result.rows[0].likes) + Number(result.rows[0].comments) + Number(result.rows[0].commentMentions) + Number(result.rows[0].lifecycleAudit) + Number(result.rows[0].attachments) + Number(result.rows[0].links) + Number(result.rows[0].notifications) + Number(result.rows[0].reports)+ Number(result.rows[0].preferences) + Number(result.rows[0].postAlertPreferences) + Number(result.rows[0].websiteFeeds) + externalRecords + countFeedPostingPolicies(policies) + editWindowCount };
+      return { ready: blockers.length === 0, blockers, recordCount: Number(result.rows[0].posts) + Number(result.rows[0].likes) + Number(result.rows[0].comments) + Number(result.rows[0].commentMentions) + Number(result.rows[0].lifecycleAudit) + Number(result.rows[0].attachments) + Number(result.rows[0].links) + Number(result.rows[0].notifications) + Number(result.rows[0].reports)+ Number(result.rows[0].preferences) + Number(result.rows[0].postAlertPreferences) + Number(result.rows[0].websiteFeeds) + externalRecords + Number(result.rows[0].discoverySettings) + countFeedPostingPolicies(policies) + editWindowCount };
     },
     exportSnapshot: async (client: PoolClient, departmentId, replication) => {
       const posts = feedPostsWithAlertMetadata(
@@ -112,17 +120,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const postAlertPreferences = await loadPostAlertPreferences(client, departmentId);
       const websiteFeeds = await loadWebsiteFeeds(client, departmentId);
       const externalFeed = await loadExternalFeedSettings(client, departmentId);
-      const policies = feedPostingPoliciesFromSnapshot({ version: feedExternalSubscriptionVersion, ...await loadFeedPostingPolicies(client, departmentId) });
+      const discoverySettings = await loadDiscoverySettings(client, departmentId);
+      const policies = feedPostingPoliciesFromSnapshot({ version: feedDiscoveryVersion, ...await loadFeedPostingPolicies(client, departmentId) });
       const blockers = [
         ...await feedPostingPolicyDependencyBlockers(client, departmentId, policies, replication?.moduleIds),
         ...await inheritedFeedSnapshotBlockers(client, departmentId, replication?.moduleIds),
         ...(websiteFeeds.length && replication?.moduleIds && !replication.moduleIds.has("core-site") ? [websiteFeedRequiresSource] : []),
         ...(externalFeed.externalFeedSources.length + externalFeed.externalFeedSubscriptions.length
           && replication?.moduleIds && !replication.moduleIds.has("core-site") ? [externalFeedRequiresCore] : []),
+        ...(discoverySettings && replication?.moduleIds && !replication.moduleIds.has("core-site") ? [feedDiscoveryRequiresSource] : []),
       ];
       if (blockers.length) throw new Error(blockers.join(" "));
       const authorEditWindowMinutes = await loadFeedAuthorEditWindow(client, departmentId);
-      return { version: feedExternalSubscriptionVersion, sourceDepartmentId: departmentId, authorEditWindowMinutes, postAlertPreferences, websiteFeeds, ...externalFeed, posts, likes: likes.rows, comments: comments.rows, commentMentions: commentMentions.rows, lifecycleAudit: lifecycleAudit.rows, attachments: attachments.rows, links: links.rows, notifications: notifications.rows, reports: reports.rows, preferences: preferences.rows, ...policies };
+      return { version: feedDiscoveryVersion, sourceDepartmentId: departmentId, authorEditWindowMinutes, postAlertPreferences, websiteFeeds, ...externalFeed, discoverySettings, posts, likes: likes.rows, comments: comments.rows, commentMentions: commentMentions.rows, lifecycleAudit: lifecycleAudit.rows, attachments: attachments.rows, links: links.rows, notifications: notifications.rows, reports: reports.rows, preferences: preferences.rows, ...policies };
     },
     restoreDependencies: {
       moduleIds: ["core-site", "community"],
@@ -132,6 +142,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         assertPostAlertSnapshotDependencies(input, dependencies);
         assertWebsiteFeedSnapshotDependencies(input, dependencies);
         assertExternalFeedSnapshotDependencies(input, dependencies);
+        assertDiscoverySnapshotDependencies(input, dependencies);
       },
     },
     validateRestoreTarget: async (client, departmentId, input) => {
@@ -141,6 +152,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await protectPostAlertPreferences(client, departmentId, input);
       await protectWebsiteFeeds(client, departmentId, input);
       await protectExternalFeedSettings(client, departmentId, input);
+      await protectDiscoverySettings(client, departmentId, input);
       validateInheritedFeedSnapshot(input);
       if (input) {
         feedPostingPoliciesFromSnapshot(input);
@@ -148,7 +160,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion, feedGroupAudienceVersion, feedPostingInvitationVersion, feedPostAlertVersion, feedWebsiteEmbedVersion, feedExternalSubscriptionVersion].includes(Number((input as { version?: unknown }).version)) || !Array.isArray((input as { posts?: unknown }).posts) || !Array.isArray((input as { likes?: unknown }).likes) || !Array.isArray((input as { comments?: unknown }).comments)) throw new Error("The Community Feed snapshot is invalid.");
+      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion, feedGroupAudienceVersion, feedPostingInvitationVersion, feedPostAlertVersion, feedWebsiteEmbedVersion, feedExternalSubscriptionVersion, feedDiscoveryVersion].includes(Number((input as { version?: unknown }).version)) || !Array.isArray((input as { posts?: unknown }).posts) || !Array.isArray((input as { likes?: unknown }).likes) || !Array.isArray((input as { comments?: unknown }).comments)) throw new Error("The Community Feed snapshot is invalid.");
       const snapshot = input as { posts: Array<Record<string, unknown>>; likes: Array<Record<string, unknown>>; comments: Array<Record<string, unknown>>; commentMentions?: Array<Record<string, unknown>>; lifecycleAudit?: Array<Record<string, unknown>>; attachments?: Array<Record<string, unknown>>; links?: Array<Record<string, unknown>>; notifications?: Array<Record<string, unknown>>; reports?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>> };
       const policies = feedPostingPoliciesFromSnapshot(input);
       const authorEditWindowMinutes = feedAuthorEditWindowFromSnapshot(input);
@@ -157,18 +169,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const postAlertPreferences = postAlertPreferencesFromSnapshot(input);
       const websiteFeeds = websiteFeedsFromSnapshot(input);
       const externalFeed = externalFeedSettingsFromSnapshot(input);
+      const discoverySettings = discoverySettingsFromSnapshot(input);
       await protectFeedPostingPolicies(client, departmentId, input);
       await protectFeedEditMetadata(client, departmentId, input);
       await protectInheritedFeedSnapshot(client, departmentId, input);
       await protectPostAlertPreferences(client, departmentId, input);
       await protectWebsiteFeeds(client, departmentId, input);
       await protectExternalFeedSettings(client, departmentId, input);
+      await protectDiscoverySettings(client, departmentId, input);
       validateInheritedFeedSnapshot(input);
       await restoreFeedPostingPolicies(client, departmentId, policies);
       await restoreFeedAuthorEditWindow(client, departmentId, authorEditWindowMinutes);
       await restorePostAlertPreferences(client, departmentId, postAlertPreferences, restoreContext.userIdMap);
       await restoreWebsiteFeeds(client, departmentId, websiteFeeds);
       await restoreExternalFeedSettings(client, departmentId, externalFeed, restoreContext.userIdMap);
+      await restoreDiscoverySettings(client, departmentId, discoverySettings);
       await client.query("DELETE FROM community_post_reports WHERE department_id=$1", [departmentId]);
       await client.query("DELETE FROM community_post_notification_preferences WHERE department_id=$1", [departmentId]);
       await client.query("DELETE FROM community_post_notifications WHERE department_id=$1", [departmentId]);
@@ -202,21 +217,23 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const preferences = snapshot.preferences ?? [];
       for (const preference of preferences) await client.query("INSERT INTO community_post_notification_preferences(department_id,user_id,notify_posts,notify_reactions,notify_comments,notify_email_posts,notify_email_reactions,notify_email_comments,updated_at,digest_weekday,digest_next_at,digest_window_start) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)", [departmentId, restoreContext.userIdMap.get(String(preference.user_id)) ?? preference.user_id, preference.notify_posts ?? true, preference.notify_reactions ?? true, preference.notify_comments ?? true, preference.notify_email_posts ?? true, preference.notify_email_reactions ?? true, preference.notify_email_comments ?? true, preference.updated_at ?? new Date(), preference.digest_weekday ?? null, preference.digest_next_at ?? null, preference.digest_window_start ?? null]);
       const lifecycleAudit = snapshot.lifecycleAudit ?? [];
-      return { recordCount: snapshot.posts.length + snapshot.likes.length + snapshot.comments.length + commentMentions.length + lifecycleAudit.length + attachments.length + links.length + notifications.length + reports.length + preferences.length + postAlertPreferences.length + websiteFeeds.length + externalFeed.externalFeedSources.length + externalFeed.externalFeedSubscriptions.length + countFeedPostingPolicies(policies) + (authorEditWindowMinutes === null ? 0 : 1) };
+      return { recordCount: snapshot.posts.length + snapshot.likes.length + snapshot.comments.length + commentMentions.length + lifecycleAudit.length + attachments.length + links.length + notifications.length + reports.length + preferences.length + postAlertPreferences.length + websiteFeeds.length + externalFeed.externalFeedSources.length + externalFeed.externalFeedSubscriptions.length + Number(Boolean(discoverySettings)) + countFeedPostingPolicies(policies) + (authorEditWindowMinutes === null ? 0 : 1) };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion, feedGroupAudienceVersion, feedPostingInvitationVersion, feedPostAlertVersion, feedWebsiteEmbedVersion, feedExternalSubscriptionVersion].includes(Number((input as { version?: unknown }).version))) return { ready: false, blockers: ["No verified Community Feed snapshot is available."] };
+      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion, feedGroupAudienceVersion, feedPostingInvitationVersion, feedPostAlertVersion, feedWebsiteEmbedVersion, feedExternalSubscriptionVersion, feedDiscoveryVersion].includes(Number((input as { version?: unknown }).version))) return { ready: false, blockers: ["No verified Community Feed snapshot is available."] };
       const snapshot = input as { posts?: Array<Record<string, unknown>>; likes?: Array<Record<string, unknown>>; comments?: Array<Record<string, unknown>>; commentMentions?: Array<Record<string, unknown>>; lifecycleAudit?: Array<Record<string, unknown>>; attachments?: Array<Record<string, unknown>>; links?: Array<Record<string, unknown>>; notifications?: Array<Record<string, unknown>>; reports?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>> };
       let expectedPolicies;
       let expectedAlerts;
       let expectedWebsiteFeeds;
       let expectedExternalFeed;
+      let expectedDiscoverySettings;
       try {
         expectedPolicies = feedPostingPoliciesFromSnapshot(input);
         validateInheritedFeedSnapshot(input);
         expectedAlerts = postAlertPreferencesFromSnapshot(input);
         expectedWebsiteFeeds = websiteFeedsFromSnapshot(input);
         expectedExternalFeed = externalFeedSettingsFromSnapshot(input);
+        expectedDiscoverySettings = discoverySettingsFromSnapshot(input);
       } catch {
         return { ready: false, blockers: ["The Community Feed posting policy snapshot is invalid."] };
       }
@@ -224,6 +241,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const actualAlerts = await loadPostAlertPreferences(client, departmentId);
       const actualWebsiteFeeds = await loadWebsiteFeeds(client, departmentId);
       const actualExternalFeed = await loadExternalFeedSettings(client, departmentId);
+      const actualDiscoverySettings = await loadDiscoverySettings(client, departmentId);
       const policyBlockers = [
         ...await feedPostingPolicyDependencyBlockers(client, departmentId, actualPolicies),
         ...await inheritedFeedSnapshotBlockers(client, departmentId),
@@ -295,6 +313,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         compare("Website feeds", expectedWebsiteFeeds, actualWebsiteFeeds, []),
         compare("External Feed sources", expectedExternalFeed.externalFeedSources, actualExternalFeed.externalFeedSources, []),
         compare("External Feed subscriptions", expectedExternalFeed.externalFeedSubscriptions, actualExternalFeed.externalFeedSubscriptions, ["user_id"]),
+        compare("Feed discovery settings", expectedDiscoverySettings ? [expectedDiscoverySettings] : [], actualDiscoverySettings ? [actualDiscoverySettings] : [], []),
         compare("Posts", expectedPosts, actualPosts, ["author_user_id"]),
         compare("Likes", snapshot.likes ?? [], actualLikes, ["user_id"]),
         compare("Comments", snapshot.comments ?? [], actualComments, ["author_user_id"]),

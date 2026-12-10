@@ -105,6 +105,8 @@ function EditWindowStatus({ post, now, t }: { post: FeedPost; now: number; t: (m
 }
 
 const noExternalSubscriptions: ExternalFeedSubscription[] = [];
+type FeedDiscovery = { groups: { id: string; name: string }[]; sites: { origin: string; label: string }[] };
+const emptyDiscovery: FeedDiscovery = { groups: [], sites: [] };
 type ExternalPost = ReturnType<typeof useExternalFeedPosts>["posts"][number];
 
 function ExternalPostCard({ post, t }: { post: ExternalPost; t: (message: string) => string }) {
@@ -135,6 +137,7 @@ export function CommunityFeedModule({
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [groups, setGroups] = useState<FeedGroup[]>([]);
   const [groupsLocationId, setGroupsLocationId] = useState("");
+  const [discovery, setDiscovery] = useState<{ departmentId: string; data: FeedDiscovery } | null>(null);
   const [subscriptionBusy, setSubscriptionBusy] = useState(false);
   const subscriptionRequest = useRef(false);
   const [groupId, setGroupId] = useState(() => groupFromFeedNavigation(state));
@@ -160,6 +163,11 @@ export function CommunityFeedModule({
   const [expiresAt, setExpiresAt] = useState("");
   const [commentsOverride, setCommentsOverride] = useState<boolean | null>(null);
   const currentGroups = groupsLocationId === departmentId ? groups : [];
+  const recommendations = discovery?.departmentId === departmentId ? discovery.data : emptyDiscovery;
+  const recommendedIds = new Map(recommendations.groups.map((group, index) => [group.id, index]));
+  const postableGroups = currentGroups.filter(group => group.canPost).sort((left, right) =>
+    (recommendedIds.get(left.id) ?? recommendedIds.size) - (recommendedIds.get(right.id) ?? recommendedIds.size));
+  const groupFilterOptions = [...recommendations.groups, ...currentGroups.filter(group => !recommendedIds.has(group.id))];
   const selectedGroup = currentGroups.find(group => group.id === groupId);
   const invitationGroup = groupId ? selectedGroup : feedScope === "groups" ? currentGroups.find(group => group.id === groupFilter) : undefined;
   const postingInvitation = invitationGroup?.postPolicy?.postingInvitation;
@@ -320,6 +328,40 @@ export function CommunityFeedModule({
       subscriptions.forEach(unsubscribe => unsubscribe?.());
     };
   }, [departmentId, language, realtime]);
+
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    function loadDiscovery(clear: boolean) {
+      pending?.abort();
+      if (clear) setDiscovery(null);
+      const controller = new AbortController();
+      pending = controller;
+      void fetch("/api/modules/community-feed/discovery", {
+        signal: controller.signal, cache: "no-store", headers: { "x-department-id": departmentId },
+      }).then(async response => {
+        if (!response.ok) return;
+        const data = await response.json() as FeedDiscovery;
+        if (!controller.signal.aborted && Array.isArray(data.groups) && Array.isArray(data.sites)) {
+          setDiscovery({ departmentId, data });
+        }
+      }).catch(() => { /* Keep the Feed usable when recommendations are unavailable. */ });
+    }
+    loadDiscovery(true);
+    const groupChanged = realtime?.subscribe("core:groups:changed", event => {
+      if (event.departmentId !== departmentId) return;
+      const accessChanged = isGroupAccessChange(event.payload);
+      if (accessChanged || changesPostingGroups(event.payload)) loadDiscovery(accessChanged);
+    });
+    const settingsChanged = realtime?.subscribe("module:community-feed:changed", event => {
+      const payload = event.payload as { action?: string } | undefined;
+      if (event.departmentId === departmentId && payload?.action === "feed-discovery-changed") loadDiscovery(true);
+    });
+    return () => {
+      pending?.abort();
+      groupChanged?.();
+      settingsChanged?.();
+    };
+  }, [departmentId, realtime]);
 
   const loadNotifications = useCallback(async () => {
     const revision = accessRevision.current;
@@ -665,7 +707,7 @@ export function CommunityFeedModule({
         <label>{t("Post to group (optional)")}<select value={groupId} onChange={event => changePostDestination(event.target.value)}>
           <option value="">{t("Everyone in this location")}</option>
           {groupDestinationUnavailable && <option value={groupId} disabled>{selectedGroup?.name ?? t("Selected group")}</option>}
-          {currentGroups.filter(group => group.canPost).map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+          {postableGroups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
         </select></label>
         {groupId && !groupDestinationUnavailable && <label>{t("Who can see this post?")}
           <select value={visibility} onChange={event => setVisibilityOverride(event.target.value as PostVisibility)}>
@@ -698,11 +740,22 @@ export function CommunityFeedModule({
         }} /></label>
         <button type="submit" className="community-post-details">{t("Search")}</button>
       </form>
-      <label>{t("Show")}<select value={feedScope} onChange={(event) => setFeedScope(event.target.value as "all" | "mine" | "groups" | "following" | "hidden" | "expired")}><option value="all">{t("All posts")}</option><option value="groups">{t("Group posts")}</option><option value="following">{t("Following")}</option><option value="mine">{t("My posts")}</option><option value="hidden">{t("Hidden posts")}</option>{canReviewReports && <option value="expired">{t("Expired posts")}</option>}</select></label>{feedScope === "groups" && <label>{t("Group")}<select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}><option value="">{t("All my groups")}</option>{groupFilter && !currentGroups.some(group => group.id === groupFilter) && <option value={groupFilter}>{t("Selected group")}</option>}{currentGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}{canReviewReports && <button type="button" className="community-post-details" onClick={() => { const next = !showReports; setShowReports(next); if (next) void loadReports(); }}>{showReports ? t("Hide reports") : t("Review reports")}</button>}</div>
+      <label>{t("Show")}<select value={feedScope} onChange={(event) => setFeedScope(event.target.value as "all" | "mine" | "groups" | "following" | "hidden" | "expired")}><option value="all">{t("All posts")}</option><option value="groups">{t("Group posts")}</option><option value="following">{t("Following")}</option><option value="mine">{t("My posts")}</option><option value="hidden">{t("Hidden posts")}</option>{canReviewReports && <option value="expired">{t("Expired posts")}</option>}</select></label>{feedScope === "groups" && <label>{t("Group")}<select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}><option value="">{t("All my groups")}</option>{groupFilter && !groupFilterOptions.some(group => group.id === groupFilter) && <option value={groupFilter}>{t("Selected group")}</option>}{groupFilterOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}{canReviewReports && <button type="button" className="community-post-details" onClick={() => { const next = !showReports; setShowReports(next); if (next) void loadReports(); }}>{showReports ? t("Hide reports") : t("Review reports")}</button>}</div>
+    {recommendations.groups.length > 0 && <nav className="community-inline-actions" aria-label={t("Recommended groups")}>
+      <strong>{t("Recommended groups")}</strong>
+      {recommendations.groups.map(group => <button key={group.id} type="button" className="button button-secondary"
+        aria-pressed={feedScope === "groups" && groupFilter === group.id} onClick={() => {
+          setFeedScope("groups");
+          setGroupFilter(group.id);
+          setPostSearch("");
+          setSubmittedPostSearch("");
+          changePostDestination(postableGroups.some(item => item.id === group.id) ? group.id : "");
+        }}><span data-no-translate>{group.name}</span></button>)}
+    </nav>}
     {groupsLocationId === departmentId && <GroupSubscriptions key={departmentId} groups={groups} busy={subscriptionBusy}
       language={language} t={t} onToggle={(group) => void toggleSubscription(group)} />}
     <ExternalFeedSubscriptions key={departmentId} departmentId={departmentId} csrfToken={csrfToken} t={t}
-      onSubscriptionsChange={setExternalSubscriptions} />
+      recommendedSites={recommendations.sites} onSubscriptionsChange={setExternalSubscriptions} />
     {showExternal && externalSubscriptions.length > 0 && <div className="community-inline-actions">
       <button type="button" className="community-post-details" disabled={externalFeed.loading} onClick={externalFeed.refresh}>
         {t(externalFeed.loading ? "Refreshing external posts…" : "Refresh external posts")}

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { ModuleSettingsContext } from "../../module-registry";
 import { WebsiteFeedSettings } from "./WebsiteFeedSettings";
+import { FeedDiscoverySettings } from "./FeedDiscoverySettings";
 import "./community-feed-details.css";
 
 type EditSettings = { authorEditWindowMinutes: 10 | null };
@@ -86,7 +87,8 @@ function LocationFeedAuthorEditSettings({ departmentId, csrfToken }: Pick<Module
 
 export function FeedAuthorEditSettings({ departmentId, csrfToken }: ModuleSettingsContext) {
   return <>
-    <LocationFeedAuthorEditSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken} />
-    <WebsiteFeedSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken} />
+    <LocationFeedAuthorEditSettings key={"editing:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} />
+    <FeedDiscoverySettings key={"discovery:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} />
+    <WebsiteFeedSettings key={"website:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} />
   </>;
 }
