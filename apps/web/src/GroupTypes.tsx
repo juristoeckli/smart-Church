@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ChurchGroup } from "@smart-church/contracts";
 import { groupDirectoryLinkPath } from "./group-directory-link";
 import { GroupTypeRoleCatalog, type GroupTypeRole, type GroupTypeRoleEdit } from "./GroupTypeRoles";
+import { GroupPostPolicySettings } from "./modules/community-feed/GroupPostPolicySettings";
 
 export type ManagedGroupType = {
   id: string; legacyLabel: string; name: string; pluralName: string; code: string; color: string;
@@ -119,10 +120,13 @@ function TypeColor({ color }: { color: string }) {
   return <span aria-hidden="true" style={{ display: "inline-block", backgroundColor: color, width: ".7em", height: ".7em", borderRadius: "50%", marginInlineEnd: ".4em" }} />;
 }
 
-export function GroupTypeCatalog({ types, legacyLabels, busy, error, notice, change, departmentId }: Controls & { departmentId: string }) {
+export function GroupTypeCatalog({
+  types, legacyLabels, busy, error, notice, change, departmentId, postPolicyCsrfToken,
+}: Controls & { departmentId: string; postPolicyCsrfToken?: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [adopt, setAdopt] = useState("");
   const [rolesTypeId, setRolesTypeId] = useState("");
+  const [postPolicyTypeId, setPostPolicyTypeId] = useState("");
   const current = types.find(type => type.id === draft?.type?.id);
   const selectedLegacy = legacyLabels.find(item => item.label === adopt);
   const currentLegacy = legacyLabels.find(item => item.label === draft?.legacy?.label);
@@ -187,12 +191,17 @@ export function GroupTypeCatalog({ types, legacyLabels, busy, error, notice, cha
             {Array.isArray(type.roles) && <button className="button button-secondary" type="button" disabled={busy}
               aria-label={"Manage roles for " + type.name} aria-expanded={rolesTypeId === type.id}
               onClick={() => setRolesTypeId(rolesTypeId === type.id ? "" : type.id)}>Roles</button>}
+            {postPolicyCsrfToken && <button className="button button-secondary" type="button" disabled={busy}
+              aria-label={"Posting settings for " + type.name} aria-expanded={postPolicyTypeId === type.id}
+              onClick={() => setPostPolicyTypeId(postPolicyTypeId === type.id ? "" : type.id)}>Posting settings</button>}
             <button className="button button-secondary" type="button" disabled={busy}
               onClick={() => void change({ kind: "edit", type, fields: { archived: !type.archivedAt } })}
               aria-label={(type.archivedAt ? "Restore" : "Archive") + " group type " + type.name}>{type.archivedAt ? "Restore" : "Archive"}</button>
           </div>
           {rolesTypeId === type.id && type.roles && <GroupTypeRoleCatalog typeId={type.id} typeName={type.name}
             departmentId={departmentId} roles={type.roles} busy={busy} typeArchived={Boolean(type.archivedAt)} onChange={change} />}
+          {postPolicyCsrfToken && postPolicyTypeId === type.id &&
+            <GroupPostPolicySettings departmentId={departmentId} csrfToken={postPolicyCsrfToken} scope="type" targetId={type.id} />}
         </li>)}
       </ul>}
     </>}

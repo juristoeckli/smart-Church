@@ -7,7 +7,7 @@ import { translationsForModule } from "../translations";
 import { PostBody, PostBodyEditor, type PostBodyFormat } from "./PostBody";
 import { DigestPreferences } from "./DigestPreferences";
 import { EmailHistory } from "./EmailHistory";
-import { GroupSubscriptions, type FeedGroup } from "./GroupSubscriptions";
+import { GroupSubscriptions, type FeedGroup, type PostVisibility } from "./GroupSubscriptions";
 import "./community-feed.css";
 import "./community-feed-details.css";
 
@@ -51,7 +51,13 @@ function isScheduled(post: FeedPost) {
   return Boolean(post.publishAt && new Date(post.publishAt).getTime() > Date.now());
 }
 
-export function CommunityFeedModule({ department, departmentId, csrfToken, language, canManageSite, onNavigateEntity }: ModuleContext) {
+function groupFromFeedNavigation(state: string) {
+  return /^group-posts:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(state)?.[1].toLowerCase() ?? "";
+}
+
+export function CommunityFeedModule({
+  department, departmentId, csrfToken, language, canManageSite, onNavigateEntity, state, onStateChange, realtime,
+}: ModuleContext) {
   const t = (message: string) => translateModuleText(message, translationsForModule("community-feed"), language);
   const canReviewReports = canManageSite || (department.modulePermissions?.["community-feed"] ?? []).includes("moderate");
   const [posts, setPosts] = useState<FeedPost[]>([]);
@@ -59,19 +65,27 @@ export function CommunityFeedModule({ department, departmentId, csrfToken, langu
   const [groupsLocationId, setGroupsLocationId] = useState("");
   const [subscriptionBusy, setSubscriptionBusy] = useState(false);
   const subscriptionRequest = useRef(false);
-  const [groupId, setGroupId] = useState("");
-  const [groupFilter, setGroupFilter] = useState("");
+  const [groupId, setGroupId] = useState(() => groupFromFeedNavigation(state));
+  const [groupFilter, setGroupFilter] = useState(() => groupFromFeedNavigation(state));
   const [postSearch, setPostSearch] = useState("");
   const [submittedPostSearch, setSubmittedPostSearch] = useState("");
-  const [feedScope, setFeedScope] = useState<"all" | "mine" | "groups" | "following" | "hidden" | "expired">("all");
-  const [visibility, setVisibility] = useState<"location" | "members">("location");
+  const [feedScope, setFeedScope] = useState<"all" | "mine" | "groups" | "following" | "hidden" | "expired">(
+    () => groupFromFeedNavigation(state) ? "groups" : "all",
+  );
+  const [visibilityOverride, setVisibilityOverride] = useState<PostVisibility | null>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [bodyFormat, setBodyFormat] = useState<PostBodyFormat>("plain");
   const [mentionedPeople, setMentionedPeople] = useState<EntityOption[]>([]);
   const [publishAt, setPublishAt] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
-  const [commentsEnabled, setCommentsEnabled] = useState(true);
+  const [commentsOverride, setCommentsOverride] = useState<boolean | null>(null);
+  const currentGroups = groupsLocationId === departmentId ? groups : [];
+  const selectedGroup = currentGroups.find(group => group.id === groupId);
+  const audienceLimited = selectedGroup?.postPolicy?.maxVisibility === "members";
+  const visibility = audienceLimited ? "members" : visibilityOverride ?? selectedGroup?.postPolicy?.defaultVisibility ?? "location";
+  const commentsEnabled = commentsOverride ?? selectedGroup?.postPolicy?.defaultCommentsEnabled ?? true;
+  const groupDestinationUnavailable = Boolean(groupId && !selectedGroup?.canPost);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [commentMentionOpen, setCommentMentionOpen] = useState<Record<string, boolean>>({});
   const [commentMentionQueries, setCommentMentionQueries] = useState<Record<string, string>>({});
@@ -105,6 +119,19 @@ export function CommunityFeedModule({ department, departmentId, csrfToken, langu
   const [reportStatus, setReportStatus] = useState<FeedReport["status"]>("open");
 
   useEffect(() => { if (!canMentionPeople && linkType === "person") setLinkType("group"); }, [canMentionPeople, linkType]);
+
+  useEffect(() => {
+    const destination = groupFromFeedNavigation(state);
+    if (!destination) return;
+    setFeedScope("groups");
+    setGroupFilter(destination);
+    setGroupId(destination);
+    setVisibilityOverride(null);
+    setCommentsOverride(null);
+    setPostSearch("");
+    setSubmittedPostSearch("");
+    onStateChange("");
+  }, [state, onStateChange]);
 
   useEffect(() => {
     if (!detailsPost) return;
@@ -147,9 +174,14 @@ export function CommunityFeedModule({ department, departmentId, csrfToken, langu
   }, [load]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void fetch("/api/modules/community-feed/groups", { headers: { "x-department-id": departmentId }, signal: controller.signal })
-      .then(async (response) => {
+    let pending: AbortController | undefined;
+    function loadGroups() {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      void fetch("/api/modules/community-feed/groups", {
+        headers: { "x-department-id": departmentId }, signal: controller.signal, cache: "no-store",
+      }).then(async response => {
         const result = await response.json() as FeedGroup[] | { error?: string };
         if (!response.ok || !Array.isArray(result)) throw new Error("Could not load groups for posting.");
         if (controller.signal.aborted) return;
@@ -158,8 +190,20 @@ export function CommunityFeedModule({ department, departmentId, csrfToken, langu
       }).catch((reason: unknown) => {
         if (!controller.signal.aborted) setError(reason instanceof Error ? t(reason.message) : t("Could not load groups for posting."));
       });
-    return () => controller.abort();
-  }, [departmentId, language]);
+    }
+    loadGroups();
+    const subscriptions = [
+      realtime?.subscribe("core:groups:changed", event => { if (event.departmentId === departmentId) loadGroups(); }),
+      realtime?.subscribe("module:community-feed:changed", event => {
+        const payload = event.payload as { action?: string } | undefined;
+        if (event.departmentId === departmentId && payload?.action === "group-post-policy") loadGroups();
+      }),
+    ];
+    return () => {
+      pending?.abort();
+      subscriptions.forEach(unsubscribe => unsubscribe?.());
+    };
+  }, [departmentId, language, realtime]);
 
   const loadNotifications = useCallback(async () => {
     try {
@@ -233,8 +277,15 @@ export function CommunityFeedModule({ department, departmentId, csrfToken, langu
     await sendMutation(`/api/modules/community-feed/posts/${postId}/attachments`, "POST", { filename: file.name, contentType: file.type, data });
   }
 
+  function changePostDestination(nextGroupId: string) {
+    setGroupId(nextGroupId);
+    setVisibilityOverride(null);
+    setCommentsOverride(null);
+  }
+
   async function publish(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
+    if (saving || groupDestinationUnavailable || !body.trim()) return;
     setSaving(true); setError(""); setFeedback("");
     try {
       const validMentions = mentionedPeople.filter((person) => body.includes(`@${person.label}`));
@@ -243,7 +294,8 @@ export function CommunityFeedModule({ department, departmentId, csrfToken, langu
       if (!postId || postId === "undefined") throw new Error("The post was created, but its attachments could not be saved. Refresh the feed and edit the post.");
       for (const file of files) await uploadAttachment(postId, file);
       for (const link of postLinks) await sendMutation(`/api/modules/community-feed/posts/${postId}/links`, "POST", { type: link.type, entityId: link.id });
-      setTitle(""); setBody(""); setBodyFormat("plain"); setFiles([]); setPostLinks([]); setMentionedPeople([]); setPublishAt(""); setExpiresAt(""); setCommentsEnabled(true); setGroupId(""); setVisibility("location");
+      setTitle(""); setBody(""); setBodyFormat("plain"); setFiles([]); setPostLinks([]); setMentionedPeople([]); setPublishAt(""); setExpiresAt("");
+      changePostDestination(feedScope === "groups" && groupFilter === groupId ? groupId : "");
       setFeedback(publishAt ? t("Your post was scheduled.") : t("Your post was published."));
       await load();
     } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not publish the post.")); }
@@ -408,14 +460,29 @@ export function CommunityFeedModule({ department, departmentId, csrfToken, langu
   return <main className="community-feed-page">
     <header className="page-heading"><div><div className="eyebrow">{t("CHURCH LIFE")}</div><h1>{t("Community")}</h1><p className="page-subtitle">{t("Share news, encouragement, and updates with your church.")}</p></div></header>
     <form className="community-post-composer" onSubmit={(event) => void publish(event)}>
-      <div className="community-feed-card-heading"><span className="community-feed-icon"><Newspaper size={18} /></span><div><strong>{t("Share an update")}</strong><small>{t("Your post will be visible to signed-in members of this location.")}</small></div></div>
+      <div className="community-feed-card-heading"><span className="community-feed-icon"><Newspaper size={18} /></span><div><strong>{t("Share an update")}</strong><small>{visibility === "members" ? t("Only members of the selected group can see this post.") : t("Your post will be visible to signed-in members of this location.")}</small></div></div>
       <input aria-label={t("Post title")} maxLength={120} placeholder={t("Title (optional)")} value={title} onChange={(event) => setTitle(event.target.value)} />
       <PostBodyEditor label={t("Post text")} placeholder={t("What would you like the church to know?")} value={body} onChange={setBody} format={bodyFormat} onFormatChange={setBodyFormat} t={t} />
       <label>{t("Photos and files (up to five, 1 MiB each)")}<input type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain" onChange={(event) => { const chosen = Array.from(event.target.files ?? []).slice(0, 5); const invalid = chosen.find((file) => file.size > 1_048_576); if (invalid) { setError(t("Each attachment must be 1 MiB or smaller.")); setFiles([]); } else { setError(""); setFiles(chosen); } }} /></label>{files.length > 0 && <small>{files.map((file) => file.name).join(" · ")}</small>}
       <div className="community-post-composer-options"><label>{t("Link or mention")}<select value={linkType} onChange={(event) => setLinkType(event.target.value as FeedLink["type"])}><option value="person" disabled={!canMentionPeople}>{t("Mention a person")}</option><option value="group">{t("Group")}</option><option value="wiki">{t("Wiki page")}</option><option value="song">{t("Song")}</option></select></label><label>{t("Search this location")}<input value={linkQuery} onChange={(event) => setLinkQuery(event.target.value)} placeholder={t("Type a name…")} /></label>{entityOptions.length > 0 && <div role="listbox" className="community-entity-options">{entityOptions.map((option) => <button type="button" key={option.id} onClick={() => addLink(option)}>{option.label}</button>)}</div>}</div>{mentionedPeople.length > 0 && <div className="community-post-link-chips">{mentionedPeople.map((person) => <button type="button" key={`mention:${person.id}`} onClick={() => { setMentionedPeople((current) => current.filter((item) => item.id !== person.id)); setBody((current) => current.replace(`@${person.label}`, "").replace(/\s{2,}/g, " ")); }}>@{person.label} ×</button>)}</div>}{postLinks.length > 0 && <div className="community-post-link-chips">{postLinks.map((link) => <button type="button" key={`${link.type}:${link.id}`} onClick={() => setPostLinks((current) => current.filter((item) => item.id !== link.id || item.type !== link.type))}>{link.type}: {link.label} ×</button>)}</div>}
-      <div className="community-post-composer-options"><label>{t("Post to group (optional)")}<select value={groupId} onChange={(event) => { setGroupId(event.target.value); if (!event.target.value) setVisibility("location"); }}><option value="">{t("Everyone in this location")}</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>{groupId && <><label>{t("Who can see this post?")}<select value={visibility} onChange={(event) => setVisibility(event.target.value as "location" | "members")}><option value="location">{t("Everyone in this location")}</option><option value="members">{t("Group members only")}</option></select></label>{(() => { const group = groups.find((item) => item.id === groupId); return group ? <button className="community-post-details" type="button" disabled={subscriptionBusy || groupsLocationId !== departmentId} onClick={() => void toggleSubscription(group)}>{group.isSubscribed ? t("Unfollow group") : t("Follow group")}</button> : null; })()}</>}</div>
-      <div className="community-post-composer-options"><label>{t("Schedule publication")}<input type="datetime-local" min={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)} value={publishAt} onChange={(event) => setPublishAt(event.target.value)} /></label><label>{t("Automatically remove after")}<input type="datetime-local" min={publishAt || new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)} value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} /></label><label className="community-post-checkbox"><input type="checkbox" checked={commentsEnabled} onChange={(event) => setCommentsEnabled(event.target.checked)} />{t("Allow comments")}</label></div>
-      <div className="community-post-composer-footer"><small>{body.length}/4000</small><button className="button button-primary" type="submit" disabled={saving || !body.trim()}><Send size={15} />{saving ? t("Saving…") : publishAt ? t("Schedule post") : t("Publish")}</button></div>
+      <div className="community-post-composer-options">
+        <label>{t("Post to group (optional)")}<select value={groupId} onChange={event => changePostDestination(event.target.value)}>
+          <option value="">{t("Everyone in this location")}</option>
+          {groupDestinationUnavailable && <option value={groupId} disabled>{selectedGroup?.name ?? t("Selected group")}</option>}
+          {currentGroups.filter(group => group.canPost).map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+        </select></label>
+        {groupId && !groupDestinationUnavailable && <label>{t("Who can see this post?")}
+          <select value={visibility} onChange={event => setVisibilityOverride(event.target.value as PostVisibility)}>
+            <option value="location" disabled={audienceLimited}>{t("Everyone in this location")}</option>
+            <option value="members">{t("Group members only")}</option>
+          </select>
+        </label>}
+        {selectedGroup && <button className="community-post-details" type="button" disabled={subscriptionBusy}
+          onClick={() => void toggleSubscription(selectedGroup)}>{selectedGroup.isSubscribed ? t("Unfollow group") : t("Follow group")}</button>}
+      </div>
+      {groupDestinationUnavailable && groupsLocationId === departmentId && <p role="status">{t("Choose another destination to publish a post.")}</p>}
+      <div className="community-post-composer-options"><label>{t("Schedule publication")}<input type="datetime-local" min={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)} value={publishAt} onChange={(event) => setPublishAt(event.target.value)} /></label><label>{t("Automatically remove after")}<input type="datetime-local" min={publishAt || new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)} value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} /></label><label className="community-post-checkbox"><input type="checkbox" checked={commentsEnabled} onChange={(event) => setCommentsOverride(event.target.checked)} />{t("Allow comments")}</label></div>
+      <div className="community-post-composer-footer"><small>{body.length}/4000</small><button className="button button-primary" type="submit" disabled={saving || groupDestinationUnavailable || !body.trim()}><Send size={15} />{saving ? t("Saving…") : publishAt ? t("Schedule post") : t("Publish")}</button></div>
     </form>
     {error && <p className="community-feed-error" role="alert">{error}</p>}
     {feedback && <p className="community-feed-feedback" role="status">{feedback}</p>}
@@ -433,7 +500,7 @@ export function CommunityFeedModule({ department, departmentId, csrfToken, langu
         }} /></label>
         <button type="submit" className="community-post-details">{t("Search")}</button>
       </form>
-      <label>{t("Show")}<select value={feedScope} onChange={(event) => setFeedScope(event.target.value as "all" | "mine" | "groups" | "following" | "hidden" | "expired")}><option value="all">{t("All posts")}</option><option value="groups">{t("Group posts")}</option><option value="following">{t("Following")}</option><option value="mine">{t("My posts")}</option><option value="hidden">{t("Hidden posts")}</option>{canReviewReports && <option value="expired">{t("Expired posts")}</option>}</select></label>{feedScope === "groups" && <label>{t("Group")}<select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}><option value="">{t("All my groups")}</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}{canReviewReports && <button type="button" className="community-post-details" onClick={() => { const next = !showReports; setShowReports(next); if (next) void loadReports(); }}>{showReports ? t("Hide reports") : t("Review reports")}</button>}</div>
+      <label>{t("Show")}<select value={feedScope} onChange={(event) => setFeedScope(event.target.value as "all" | "mine" | "groups" | "following" | "hidden" | "expired")}><option value="all">{t("All posts")}</option><option value="groups">{t("Group posts")}</option><option value="following">{t("Following")}</option><option value="mine">{t("My posts")}</option><option value="hidden">{t("Hidden posts")}</option>{canReviewReports && <option value="expired">{t("Expired posts")}</option>}</select></label>{feedScope === "groups" && <label>{t("Group")}<select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}><option value="">{t("All my groups")}</option>{groupFilter && !currentGroups.some(group => group.id === groupFilter) && <option value={groupFilter}>{t("Selected group")}</option>}{currentGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}{canReviewReports && <button type="button" className="community-post-details" onClick={() => { const next = !showReports; setShowReports(next); if (next) void loadReports(); }}>{showReports ? t("Hide reports") : t("Review reports")}</button>}</div>
     {groupsLocationId === departmentId && <GroupSubscriptions key={departmentId} groups={groups} busy={subscriptionBusy}
       language={language} t={t} onToggle={(group) => void toggleSubscription(group)} />}
     {showReports && <section className="community-post-list" aria-label={t("Post reports")}><div className="community-feed-filters"><label>{t("Report status")}<select value={reportStatus} onChange={(event) => { const next = event.target.value as FeedReport["status"]; setReportStatus(next); void loadReports(next); }}><option value="open">{t("Open")}</option><option value="dismissed">{t("Dismissed")}</option><option value="actioned">{t("Actioned")}</option></select></label></div>{reports.length ? reports.map((report) => <article className="community-post-card" key={report.id}><header className="community-post-header"><div className="community-post-author"><strong>{report.title || t("Community update")}</strong><time>{t("Reported by")} {report.reporterName} · {formatPostDate(report.createdAt)}</time></div></header><p>{t("Post by")} {report.authorName} · {t(report.reason)}{report.details ? ` — ${report.details}` : ""}</p><p className="community-post-body">{report.body}</p>{report.status === "open" && <div className="community-post-actions"><button type="button" className="community-post-details" onClick={() => void reviewReport(report, "dismissed")}>{t("Dismiss report")}</button><button type="button" className="community-post-details" onClick={() => void reviewReport(report, "actioned")}>{t("Mark actioned")}</button></div>}</article>) : <p className="community-feed-empty">{t("There are no reports in this status.")}</p>}</section>}

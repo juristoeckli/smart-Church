@@ -1,6 +1,19 @@
 import { useState } from "react";
 
-export type FeedGroup = { id: string; name: string; isSubscribed: boolean };
+export type PostVisibility = "location" | "members";
+export type FeedGroup = {
+  id: string;
+  name: string;
+  isSubscribed: boolean;
+  canPost: boolean;
+  canManagePostPolicy: boolean;
+  postPolicy: {
+    enabled: boolean;
+    defaultVisibility: PostVisibility;
+    maxVisibility: PostVisibility;
+    defaultCommentsEnabled: boolean;
+  };
+};
 
 function searchableName(value: string, language: string) {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase(language);
