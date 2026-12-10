@@ -3,6 +3,7 @@ import type { UserLanguage } from "@smart-church/contracts";
 import { translateModuleText } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePeoplePortrait } from "./WebsitePeoplePortrait";
+import { WebsitePeopleCardTags } from "./WebsitePeopleTags";
 import "./website-people-import.css";
 
 type Props = {
@@ -161,6 +162,7 @@ function PublicationPanel(props: Props) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selectSource, setSelectSource] = useState(false);
   const [portraitCardId, setPortraitCardId] = useState<string | null>(null);
+  const [tagCardId, setTagCardId] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{ card: Card; action: "publish" | "delete" } | null>(null);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -305,6 +307,7 @@ function PublicationPanel(props: Props) {
         <div className="community-inline-actions">
           <button type="button" disabled={busy || Boolean(draft)} onClick={() => setDraft(editCard(card))}>{t("Edit card")}</button>
           <button type="button" disabled={busy || Boolean(draft)} onClick={() => setPortraitCardId(card.id)}>{t("Manage website portrait")}</button>
+          <button type="button" disabled={busy || Boolean(draft)} onClick={() => setTagCardId(card.id)}>{t("Manage person card tags")}</button>
           {card.publishedAt ? <button type="button" disabled={busy} onClick={() => changeCard(card, "unpublish")}>{t("Unpublish card")}</button>
             : <button type="button" disabled={busy || Boolean(card.contactId && !card.sourceEligible)} onClick={() => {
               setConsent(false); setConfirmation({ card, action: "publish" });
@@ -315,6 +318,8 @@ function PublicationPanel(props: Props) {
         </div>
         {portraitCardId === card.id && <WebsitePeoplePortrait key={card.id} cardId={card.id} departmentId={departmentId}
           csrfToken={csrfToken} language={language} onClose={() => setPortraitCardId(null)} onChange={() => setReload(count => count + 1)} />}
+        {tagCardId === card.id && <WebsitePeopleCardTags key={card.id} cardId={card.id} departmentId={departmentId}
+          csrfToken={csrfToken} language={language} onClose={() => setTagCardId(null)} onChange={() => setReload(count => count + 1)} />}
       </li>)}
     </ul> : <p>{t(directory ? "No person cards found." : "Loading person cards…")}</p>}
     {confirmation && <section className="module-card" aria-label={t("Confirm person card action")}>

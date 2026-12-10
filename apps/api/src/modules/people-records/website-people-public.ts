@@ -3,23 +3,24 @@ import type { Pool } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readWebsitePublicPersonCards, type WebsitePublicPersonCard } from "./website-people-publication-source.js";
 import { readWebsitePeoplePortraitMetadata, type WebsitePeoplePortraitMetadata } from "./website-people-portraits.js";
+import { readWebsitePeoplePublicTagSelection, type WebsitePeoplePublicTag } from "./website-people-tags.js";
 
 const base = "/api/public/people-records/website-people/";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const pageSize = 24;
 const phrases = {
-  en: { title: "Website People", unavailable: "This People page is unavailable.", search: "Search people", submit: "Search", clear: "Clear search",
-    empty: "No people match this search.", email: "Email", phone: "Phone", pages: "People pages", previous: "Previous page", next: "Next page" },
-  de: { title: "Personen auf der Website", unavailable: "Diese Personenseite ist nicht verfügbar.", search: "Personen suchen", submit: "Suchen", clear: "Suche löschen",
-    empty: "Keine Personen entsprechen dieser Suche.", email: "E-Mail", phone: "Telefon", pages: "Personenseiten", previous: "Vorherige Seite", next: "Nächste Seite" },
-  fr: { title: "Personnes sur le site", unavailable: "Cette page de personnes est indisponible.", search: "Rechercher des personnes", submit: "Rechercher", clear: "Effacer la recherche",
-    empty: "Aucune personne ne correspond à cette recherche.", email: "E-mail", phone: "Téléphone", pages: "Pages de l’annuaire", previous: "Page précédente", next: "Page suivante" },
-  it: { title: "Persone sul sito", unavailable: "Questa pagina delle persone non è disponibile.", search: "Cerca persone", submit: "Cerca", clear: "Cancella ricerca",
-    empty: "Nessuna persona corrisponde alla ricerca.", email: "Email", phone: "Telefono", pages: "Pagine dell’elenco", previous: "Pagina precedente", next: "Pagina successiva" },
+  en: { title: "Website People", unavailable: "This People page is unavailable.", search: "Search people", submit: "Search", clear: "Clear filters",
+    topic: "Topic", allTopics: "All topics", empty: "No people match this search.", email: "Email", phone: "Phone", pages: "People pages", previous: "Previous page", next: "Next page" },
+  de: { title: "Personen auf der Website", unavailable: "Diese Personenseite ist nicht verfügbar.", search: "Personen suchen", submit: "Suchen", clear: "Filter zurücksetzen",
+    topic: "Thema", allTopics: "Alle Themen", empty: "Keine Personen entsprechen dieser Suche.", email: "E-Mail", phone: "Telefon", pages: "Personenseiten", previous: "Vorherige Seite", next: "Nächste Seite" },
+  fr: { title: "Personnes sur le site", unavailable: "Cette page de personnes est indisponible.", search: "Rechercher des personnes", submit: "Rechercher", clear: "Effacer les filtres",
+    topic: "Thème", allTopics: "Tous les thèmes", empty: "Aucune personne ne correspond à cette recherche.", email: "E-mail", phone: "Téléphone", pages: "Pages de l’annuaire", previous: "Page précédente", next: "Page suivante" },
+  it: { title: "Persone sul sito", unavailable: "Questa pagina delle persone non è disponibile.", search: "Cerca persone", submit: "Cerca", clear: "Azzera i filtri",
+    topic: "Argomento", allTopics: "Tutti gli argomenti", empty: "Nessuna persona corrisponde alla ricerca.", email: "Email", phone: "Telefono", pages: "Pagine dell’elenco", previous: "Pagina precedente", next: "Pagina successiva" },
 };
 type Language = keyof typeof phrases;
 type Page = { departmentId: string; title: string; showEmail: boolean; showPhone: boolean; showPortraits: boolean };
-type Filters = { q: string; page: number };
+type Filters = { q: string; page: number; tag: string };
 
 function languagePreference(header: string | undefined): Language {
   const choices = header?.split(",").flatMap(value => {
@@ -33,10 +34,11 @@ function languagePreference(header: string | undefined): Language {
 }
 
 function parseFilters(query: Record<string, unknown>): Filters | null {
-  const { q = "", page = "" } = query;
+  const { q = "", page = "", tag = "" } = query;
   if (typeof q !== "string" || q.length > 120 || /[\x00-\x1f\x7f]/.test(q)
-    || typeof page !== "string" || (page !== "" && !/^[1-9]\d{0,8}$/.test(page))) return null;
-  return { q: q.trim(), page: Number(page || "1") };
+    || typeof page !== "string" || (page !== "" && !/^[1-9]\d{0,8}$/.test(page))
+    || typeof tag !== "string" || tag.length > 60 || (tag !== "" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tag))) return null;
+  return { q: q.trim(), page: Number(page || "1"), tag };
 }
 
 function escapeHtml(text: string) {
@@ -56,7 +58,7 @@ function pageHtml(language: Language, title: string, body: string) {
   h2{font-size:1.35rem;line-height:1.25;margin:0}.role{color:var(--quiet);margin:.15rem 0 0}.bio{white-space:pre-wrap}
   form,nav{display:flex;flex-wrap:wrap;align-items:end;gap:.75rem}form{margin-bottom:1.35rem}
   label{display:grid;gap:.25rem;flex:1;min-width:min(12rem,100%)}a{color:var(--accent);text-underline-offset:.18em}
-  input,button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:.4rem;min-height:2.65rem;padding:.45rem .65rem;font:inherit}
+  input,select,button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:.4rem;min-height:2.65rem;padding:.45rem .65rem;font:inherit}
   button{font-weight:650}form a,nav a{padding:.5rem .15rem}.people{list-style:none;margin:0;padding:0;display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(17rem,100%),1fr))}
   figure{margin:0 0 .8rem}figure img{display:block;width:min(100%,13rem);height:auto;border-radius:.45rem}figcaption{font-size:.85rem;color:var(--quiet)}
   .people li{background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:clamp(.85rem,2vw,1.45rem)}
@@ -81,11 +83,16 @@ function contactLinks(card: WebsitePublicPersonCard, language: Language) {
 }
 
 function renderPage(language: Language, path: string, title: string, filters: Filters, entries: WebsitePublicPersonCard[],
-  portraits: ReadonlyMap<string, WebsitePeoplePortraitMetadata>,
+  portraits: ReadonlyMap<string, WebsitePeoplePortraitMetadata>, tags: readonly WebsitePeoplePublicTag[],
 ) {
   const copy = phrases[language];
+  const activeTag = tags.some(item => item.slug === filters.tag) ? filters.tag : "";
+  const tagSelect = tags.length ? `<label>${escapeHtml(copy.topic)}<select name="tag">
+    <option value="">${escapeHtml(copy.allTopics)}</option>
+    ${tags.map(tag => `<option value="${escapeHtml(tag.slug)}"${tag.slug === activeTag ? " selected" : ""}>${escapeHtml(tag.label)}</option>`).join("")}
+  </select></label>` : "";
   const form = `<form method="get" action="${path}"><label>${escapeHtml(copy.search)}
-    <input type="search" name="q" maxlength="120" value="${escapeHtml(filters.q)}"></label>
+    <input type="search" name="q" maxlength="120" value="${escapeHtml(filters.q)}"></label>${tagSelect}
     <button type="submit">${escapeHtml(copy.submit)}</button><a href="${path}">${escapeHtml(copy.clear)}</a></form>`;
   const people = entries.slice(0, pageSize).map(card => {
     const portrait = portraits.get(card.cardId);
@@ -102,6 +109,7 @@ function renderPage(language: Language, path: string, title: string, filters: Fi
   function link(page: number, rel: "prev" | "next", label: string) {
     const params = new URLSearchParams();
     if (filters.q) params.set("q", filters.q);
+    if (activeTag) params.set("tag", activeTag);
     if (page > 1) params.set("page", String(page));
     return `<a rel="${rel}" href="${escapeHtml(path + (params.size ? "?" + params : ""))}">${escapeHtml(label)}</a>`;
   }
@@ -122,13 +130,16 @@ async function readPublicPage(pool: Pool, pageId: string, filters: Filters) {
         WHERE settings.page_id=$1 AND settings.enabled`,
       [pageId],
     );
-    const cards = page ? await readWebsitePublicPersonCards(client, page.departmentId, {
+    const tags = page ? await readWebsitePeoplePublicTagSelection(client, page.departmentId) : undefined;
+    const selectedTag = tags?.visitorTags.find(item => item.slug === filters.tag);
+    const cards = page && tags && (!filters.tag || selectedTag) ? await readWebsitePublicPersonCards(client, page.departmentId, {
       showEmail: page.showEmail, showPhone: page.showPhone, search: filters.q, limit: pageSize + 1, offset: (filters.page - 1) * pageSize,
+      visitorTagId: selectedTag?.id, contentTagIds: tags.contentRestricted ? tags.contentTags.map(item => item.id) : undefined,
     }) : [];
     const portraits = page?.showPortraits
       ? await readWebsitePeoplePortraitMetadata(client, page.departmentId, cards.slice(0, pageSize).map(card => card.cardId)) : new Map();
     await client.query("COMMIT");
-    return page ? { title: page.title, cards, portraits } : null;
+    return page ? { title: page.title, cards, portraits, tags: tags?.visitorTags ?? [] } : null;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -153,7 +164,7 @@ export function registerPublicWebsitePeople(
     const id = request.params.pageId.toLowerCase();
     try {
       const page = await readPublicPage(context.pool, id, filters);
-      return page ? reply.send(renderPage(language, base + id, page.title, filters, page.cards, page.portraits)) : unavailable();
+      return page ? reply.send(renderPage(language, base + id, page.title, filters, page.cards, page.portraits, page.tags)) : unavailable();
     } catch (error) {
       request.log.error({ err: error }, "Could not read the public Website People page.");
       return unavailable();

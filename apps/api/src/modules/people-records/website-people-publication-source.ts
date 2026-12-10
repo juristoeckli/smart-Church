@@ -50,7 +50,10 @@ export type WebsitePublicPersonCard = {
 };
 
 export async function readWebsitePublicPersonCards(
-  db: Db, departmentId: string, filters: { showEmail: boolean; showPhone: boolean; search: string; limit: number; offset: number },
+  db: Db, departmentId: string, filters: {
+    showEmail: boolean; showPhone: boolean; search: string; limit: number; offset: number;
+    visitorTagId?: string; contentTagIds?: readonly string[];
+  },
 ) {
   const { cte, params } = await prepareWebsitePeoplePublication(db, departmentId);
   const { rows } = await db.query<WebsitePublicPersonCard>(
@@ -69,9 +72,16 @@ export async function readWebsitePublicPersonCards(
     )
     SELECT id AS "cardId","firstName","lastName","roleTitle",description,email,phone
       FROM cards
-     WHERE $7='' OR strpos(lower(concat_ws(' ',"firstName","lastName","roleTitle",description)),lower($7))>0
+     WHERE ($7='' OR strpos(lower(concat_ws(' ',"firstName","lastName","roleTitle",description)),lower($7))>0)
+       AND ($10::uuid IS NULL OR EXISTS (
+         SELECT 1 FROM people_website_card_tags tag WHERE tag.department_id=$1 AND tag.card_id=cards.id AND tag.tag_id=$10
+       ))
+       AND ($11::uuid[] IS NULL OR EXISTS (
+         SELECT 1 FROM people_website_card_tags tag WHERE tag.department_id=$1 AND tag.card_id=cards.id AND tag.tag_id=ANY($11)
+       ))
      ORDER BY lower("lastName"),lower("firstName"),id LIMIT $8 OFFSET $9`,
-    [...params, filters.showEmail, filters.showPhone, filters.search, filters.limit, filters.offset],
+    [...params, filters.showEmail, filters.showPhone, filters.search, filters.limit, filters.offset,
+      filters.visitorTagId ?? null, filters.contentTagIds ?? null],
   );
   return rows;
 }

@@ -37,6 +37,8 @@ Both the site settings and the card control email and phone display. A page star
 
 The website editor can upload a portrait copy with alternative text and credit. An independent site setting enables visitor portraits. Replacing the copy returns a card to draft, and removing the copy immediately removes the image. Portrait URLs check the live page, card, source eligibility, and consent. Website portraits are stored separately from private People attachments and can be restored from the encrypted standby snapshot.
 
+Use **Website People topics** to manage public or private tags with stable link suffixes. Site administrators can assign tags to cards, choose which topics visitors can filter by, and independently limit the page to cards with any selected content tag. Visitor topic and search filters apply within that page selection. If the last selected content tag is deleted or made private, the page remains limited until an administrator changes its selection. The encrypted standby snapshot preserves the catalog, settings, and assignments.
+
 ## Access and data boundaries
 
 Read APIs require `people_view_private` or `people_manage` at the resolved location. Mutations require `people_manage`, CSRF validation, and location-scoped record queries. The module manifest also advertises `view` and `manage` grants. API responses do not include another location's records.
