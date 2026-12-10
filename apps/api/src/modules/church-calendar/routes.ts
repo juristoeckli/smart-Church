@@ -47,6 +47,7 @@ import { applyServiceRoleSlotCounts, serviceRoleSlotLimit, validServicePlanDurat
 import { registerCalendarReplication } from "./replication.js";
 import { registerWebsiteCalendarSettings, runDueWebsiteCalendarImports } from "./website-calendar.js";
 import { registerPublicWebsiteCalendar } from "./website-calendar-public.js";
+import { registerWebsiteCalendarCustomizations } from "./website-calendar-customizations.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { calendarReminderOccurrence, calendarReminderWindow, type CalendarReminderSchedule } from "../../calendar-reminders.js";
 import { appointmentInstants, appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
@@ -371,6 +372,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerCalendarEmailSubscriptions(app, context);
   registerCalendarReplication(context);
   registerWebsiteCalendarSettings(app, context);
+  registerWebsiteCalendarCustomizations(app, context);
   registerPublicWebsiteCalendar(app, context);
   startWebsiteCalendarWorker(app, context);
   registerAppointmentTemplates(app, context, canManageCalendar);

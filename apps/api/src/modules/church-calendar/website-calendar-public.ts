@@ -33,7 +33,10 @@ type Settings = {
   horizonDays: number; displayLimit: number; timeZone: string | null; clock: Date;
 };
 type Choice = { id: string; name: string };
-type CachedReference = WebsiteCalendarReference & { calendarId: string; startsAt: string; cursorStart: string; cursorOriginal: string };
+type CachedReference = WebsiteCalendarReference & {
+  calendarId: string; startsAt: string; cursorStart: string; cursorOriginal: string;
+  previewTitle: string | null; previewText: string | null;
+};
 type CalendarPage = { title: string; calendars: Choice[]; occurrences: WebsiteCalendarOccurrence[] };
 
 function visitorLanguage(header: string | undefined): Language {
@@ -134,15 +137,19 @@ async function readCachedLiveOccurrences(client: PoolClient, settings: Settings,
   let cursor: CachedReference | undefined;
   while (calendarIds.length && occurrences.length < limit) {
     const { rows }: { rows: CachedReference[] } = await client.query<CachedReference>(
-      `SELECT appointment_id AS "appointmentId",calendar_id AS "calendarId",
-              to_char(original_start,'YYYY-MM-DD"T"HH24:MI:SS') AS "originalStart",
-              to_char(starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS "startsAt",
-              starts_at::text AS "cursorStart",original_start::text AS "cursorOriginal"
-         FROM church_calendar_website_occurrences
-        WHERE department_id=$1 AND calendar_id=ANY($2::uuid[])
-          AND starts_at < ($3::date + 1)::timestamp
-          AND ($4::timestamp IS NULL OR (starts_at,appointment_id,original_start)>($4::timestamp,$5::uuid,$6::timestamp))
-        ORDER BY starts_at,appointment_id,original_start
+      `SELECT cached.appointment_id AS "appointmentId",cached.calendar_id AS "calendarId",
+              to_char(cached.original_start,'YYYY-MM-DD"T"HH24:MI:SS') AS "originalStart",
+              to_char(cached.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS "startsAt",
+              cached.starts_at::text AS "cursorStart",cached.original_start::text AS "cursorOriginal",
+              custom.preview_title AS "previewTitle",custom.preview_text AS "previewText"
+         FROM church_calendar_website_occurrences cached
+         LEFT JOIN church_calendar_website_customizations custom
+           ON custom.department_id=cached.department_id AND custom.appointment_id=cached.appointment_id
+          AND custom.original_start=cached.original_start
+        WHERE cached.department_id=$1 AND cached.calendar_id=ANY($2::uuid[])
+          AND custom.hidden IS DISTINCT FROM TRUE AND cached.starts_at < ($3::date + 1)::timestamp
+          AND ($4::timestamp IS NULL OR (cached.starts_at,cached.appointment_id,cached.original_start)>($4::timestamp,$5::uuid,$6::timestamp))
+        ORDER BY cached.starts_at,cached.appointment_id,cached.original_start
         LIMIT $7`,
       [settings.departmentId, calendarIds, window.through, cursor?.cursorStart ?? null, cursor?.appointmentId ?? null,
         cursor?.cursorOriginal ?? null, cacheBatchSize],
@@ -152,7 +159,12 @@ async function readCachedLiveOccurrences(client: PoolClient, settings: Settings,
     const visible = new Map(live.map(occurrence => [occurrenceKey(occurrence), occurrence]));
     for (const cached of rows) {
       const occurrence = visible.get(occurrenceKey(cached));
-      if (occurrence?.calendarId === cached.calendarId && occurrence.startsAt === cached.startsAt) occurrences.push(occurrence);
+      if (occurrence?.calendarId !== cached.calendarId || occurrence.startsAt !== cached.startsAt) continue;
+      occurrences.push({
+        ...occurrence,
+        title: cached.previewTitle ?? occurrence.title,
+        description: cached.previewText ?? occurrence.description,
+      });
       if (occurrences.length === limit) break;
     }
     if (rows.length < cacheBatchSize) break;

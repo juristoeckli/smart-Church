@@ -50,11 +50,17 @@ function isProjection(value: unknown, row: Row, original: string, startsAt: stri
     && isUtc(item.startsAtUtc) && isUtc(item.endsAtUtc) && item.startsAtUtc <= item.endsAtUtc;
 }
 
-export function validateWebsiteCalendarSnapshot(settings: Row[], occurrences: Row[]) {
+function isPreview(value: unknown, limit: number, multiline = false) {
+  if (value === null) return true;
+  if (!isText(value) || !value || value.trim() !== value || [...value].length > limit) return false;
+  return !/\p{Cc}/u.test(multiline ? value.replace(/[\t\n]/g, "") : value);
+}
+
+export function validateWebsiteCalendarSnapshot(settings: Row[], occurrences: Row[], customizations: Row[]) {
   if (settings.length > 1) throw new Error(invalid);
   const current = settings[0];
   if (!current) {
-    if (occurrences.length) throw new Error(invalid);
+    if (occurrences.length || customizations.length) throw new Error(invalid);
     return;
   }
   if (!isUuid(current.page_id) || !boundedInteger(current.revision, 1, 2_147_483_647)
@@ -78,5 +84,16 @@ export function validateWebsiteCalendarSnapshot(settings: Row[], occurrences: Ro
     const reference = row.appointment_id + ":" + original;
     if (references.has(reference)) throw new Error(invalid);
     references.add(reference);
+  }
+
+  const customized = new Set<string>();
+  for (const row of customizations) {
+    const original = wallSeconds(row.original_start);
+    if (!isUuid(row.appointment_id) || !original || !boundedInteger(row.revision, 1, 2_147_483_647)
+      || !isPreview(row.preview_title, 160) || !isPreview(row.preview_text, 2000, true)
+      || typeof row.hidden !== "boolean") throw new Error(invalid);
+    const reference = row.appointment_id + ":" + original;
+    if (customized.has(reference)) throw new Error(invalid);
+    customized.add(reference);
   }
 }

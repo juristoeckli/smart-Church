@@ -39,6 +39,8 @@ Site administrators can open General Calendar settings, approve individual publi
 
 Visitors can filter by approved calendar. The public page checks each imported entry against the current calendar and occurrence. Removing approval, revoking a public calendar, or making an occurrence internal or canceled hides it immediately. A moved appointment appears at its new time after a refresh. Website Calendar settings, publication IDs, and imported occurrence references are included in Calendar standby snapshots from v16.
 
+The Website Calendar editor searches imported occurrences and can open or copy the signed-in link to the original. Editors can set a website preview title and text, or hide an occurrence from the published page. Preview edits stay tied to the original occurrence through a reschedule and refresh. Each published entry still needs current public source access. Resetting a preview restores the source text after saving. Calendar standby snapshots include preview edits and their revisions from v17.
+
 ## Follow-up parity work
 
 The feed currently expands one year ahead and does not emit resource bookings, participant registration groups, or event staffing.

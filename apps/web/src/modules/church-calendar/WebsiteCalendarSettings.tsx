@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { translateModuleText, type ModuleSettingsContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
+import { WebsiteCalendarEditor } from "./WebsiteCalendarEditor";
 import "./website-calendar-settings.css";
 
+type SettingsProps = ModuleSettingsContext & { onImportedContentChange?: () => void };
 type CalendarChoice = { id: string; name: string };
 type Page = { title: string; calendarIds: string[]; horizonDays: number; displayLimit: number; enabled: boolean };
 type Settings = Page & {
@@ -63,7 +65,7 @@ async function fetchSettings(departmentId: string, signal: AbortSignal): Promise
   return await response.json() as Settings;
 }
 
-function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language }: ModuleSettingsContext) {
+function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, onImportedContentChange }: SettingsProps) {
   const t = (message: string) => translateModuleText(message, translations, language);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<Draft>(noDraft);
@@ -76,6 +78,17 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language }: 
   const [conflict, setConflict] = useState(false);
   const requestScope = useRef<AbortController | null>(null);
   const pending = useRef(false);
+  const observedContent = useRef<string | null>(null);
+  const availableIds = new Set(settings?.calendars.map(calendar => calendar.id));
+  const contentKey = settings ? JSON.stringify([
+    settings.lastImportAt, settings.horizonDays, settings.calendarIds.filter(id => availableIds.has(id)),
+  ]) : null;
+
+  useEffect(() => {
+    if (contentKey === observedContent.current) return;
+    observedContent.current = contentKey;
+    if (contentKey !== null) onImportedContentChange?.();
+  }, [contentKey, onImportedContentChange]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -294,6 +307,14 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language }: 
   </section>;
 }
 
-export function WebsiteCalendarSettings(props: ModuleSettingsContext) {
+export function WebsiteCalendarSettings(props: SettingsProps) {
   return <LocationWebsiteCalendarSettings key={props.departmentId} {...props} />;
+}
+
+export function WebsiteCalendarModuleSettings(props: ModuleSettingsContext) {
+  const [importGeneration, setImportGeneration] = useState(0);
+  return <>
+    <WebsiteCalendarSettings {...props} onImportedContentChange={() => setImportGeneration(current => current + 1)} />
+    <WebsiteCalendarEditor {...props} importGeneration={importGeneration} />
+  </>;
 }
