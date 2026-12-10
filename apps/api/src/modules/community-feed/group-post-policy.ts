@@ -4,6 +4,7 @@ import { lockGroupDirectoryCatalog } from "../community/group-directory-catalog.
 import { hasGroupTypeRoleStorage } from "../community/group-type-roles.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { postAudiences, type PostAudience, type PostAudienceLimit } from "./post-audience.js";
+import { isSavedPostingInvitation, postingInvitationMaxLength } from "./posting-invitation.js";
 
 type Query = Pick<PoolClient, "query">;
 type Authoring = "members" | "leaders" | "roles";
@@ -16,7 +17,9 @@ type Policy = {
   defaultCommentsEnabled: boolean;
 };
 type TypePolicy = Policy & { revision: number; defaultEnabled: boolean };
-type GroupPolicy = { revision: number } & { [K in keyof Policy]: Policy[K] | null };
+type GroupPolicy = { revision: number; postingInvitation: string | null } & { [K in keyof Policy]: Policy[K] | null };
+type GroupPolicyInput = Omit<GroupPolicy, "postingInvitation"> & Pick<Partial<GroupPolicy>, "postingInvitation">;
+type EffectiveGroupPolicy = Policy & Pick<GroupPolicy, "postingInvitation">;
 type RoleOption = { id: string; name: string; kind: "leadership" | "participation" };
 type Account = { userId: string; contactId: string | null; siteAdmin: boolean; groupManager: boolean };
 type GroupContext = {
@@ -36,7 +39,7 @@ const typeDefaults: TypePolicy = {
 };
 const groupDefaults: GroupPolicy = {
   revision: 0, enabled: null, authoring: null, roleIds: null,
-  defaultVisibility: null, maxVisibility: null, defaultCommentsEnabled: null,
+  defaultVisibility: null, maxVisibility: null, defaultCommentsEnabled: null, postingInvitation: null,
 };
 const maximumRevision = 2_147_483_647;
 const uuid = { type: "string", format: "uuid" } as const;
@@ -61,6 +64,7 @@ const groupFields = {
   maxVisibility: { type: ["string", "null"], enum: [...fields.maxVisibility.enum, null] },
   defaultCommentsEnabled: { type: ["boolean", "null"] },
 } as const;
+const invitationSchema = { type: ["string", "null"], maxLength: postingInvitationMaxLength } as const;
 const staleMessage = "Posting settings changed. Refresh them and try again.";
 
 function effectivePolicy(type: TypePolicy, group: GroupPolicy): Policy {
@@ -73,6 +77,14 @@ function effectivePolicy(type: TypePolicy, group: GroupPolicy): Policy {
     defaultVisibility: maxVisibility === "members" ? "members" : group.defaultVisibility ?? type.defaultVisibility,
     maxVisibility,
     defaultCommentsEnabled: group.defaultCommentsEnabled ?? type.defaultCommentsEnabled,
+  };
+}
+
+function effectiveGroupPolicy(group: GroupContext, policy = group.groupPolicy ?? groupDefaults): EffectiveGroupPolicy {
+  const effective = effectivePolicy(group.typePolicy ?? typeDefaults, policy);
+  return {
+    ...effective,
+    postingInvitation: group.status === "active" && effective.enabled ? policy.postingInvitation : null,
   };
 }
 
@@ -93,7 +105,7 @@ const policyJson = (alias: string) => `json_build_object(
   'revision',${alias}.revision, 'enabled',${alias}.enabled,
   'authoring',${alias}.authoring, 'roleIds',${alias}.role_ids,
   'defaultVisibility',${alias}.default_visibility, 'maxVisibility',${alias}.max_visibility,
-  'defaultCommentsEnabled',${alias}.default_comments_enabled${alias === "type_policy" ? ",'defaultEnabled',type_policy.default_enabled" : ""})`;
+  'defaultCommentsEnabled',${alias}.default_comments_enabled${alias === "type_policy" ? ",'defaultEnabled',type_policy.default_enabled" : ",'postingInvitation',group_policy.posting_invitation"})`;
 
 async function readGroups(db: Query, departmentId: string, account: Account | null, groupIds: string[], lock: boolean) {
   if (lock && account?.contactId) {
@@ -140,13 +152,13 @@ async function lockGroupPolicies(db: Query, departmentId: string, groupIds: stri
 }
 
 export async function readGroupPostCapabilities(db: Query, departmentId: string, userId: string, groupIds: string[], lock = false) {
-  const result = new Map<string, { canPost: boolean; canManagePostPolicy: boolean; policy: Policy }>();
+  const result = new Map<string, { canPost: boolean; canManagePostPolicy: boolean; policy: EffectiveGroupPolicy }>();
   if (!groupIds.length) return result;
   if (lock) await lockGroupPolicies(db, departmentId, groupIds);
   const account = await readAccount(db, departmentId, userId, lock);
   const { rows } = await readGroups(db, departmentId, account, groupIds, lock);
   for (const group of rows) {
-    const policy = effectivePolicy(group.typePolicy ?? typeDefaults, group.groupPolicy ?? groupDefaults);
+    const policy = effectiveGroupPolicy(group);
     const allowedRole = group.assignedRoleId !== null && policy.roleIds.includes(group.assignedRoleId);
     const memberAuthor = group.member && (policy.authoring === "members"
       || (policy.authoring === "leaders" && group.leader) || (policy.authoring === "roles" && allowedRole));
@@ -304,11 +316,11 @@ export function registerGroupPostPolicies(app: FastifyInstance, context: ModuleS
     if (!canEdit && !account?.groupManager) return denied(reply);
     const policy = group.groupPolicy ?? groupDefaults;
     const roles = await selectableRoles(pool, departmentId, group.groupTypeId, Boolean(account?.groupManager));
-    return reply.header("Cache-Control", "private, no-store").send({ policy, effective: effectivePolicy(group.typePolicy ?? typeDefaults, policy), typePolicy: configuredTypeSummary(group), roles, canEdit });
+    return reply.header("Cache-Control", "private, no-store").send({ policy, effective: effectiveGroupPolicy(group, policy), typePolicy: configuredTypeSummary(group), roles, canEdit });
   });
 
-  app.put<{ Params: { groupId: string }; Body: GroupPolicy }>(groupPath, {
-    schema: { params: groupParams, body: { type: "object", additionalProperties: false, required: Object.keys(groupFields), properties: groupFields } },
+  app.put<{ Params: { groupId: string }; Body: GroupPolicyInput }>(groupPath, {
+    schema: { params: groupParams, body: { type: "object", additionalProperties: false, required: Object.keys(groupFields), properties: { ...groupFields, postingInvitation: invitationSchema } } },
   }, (request, reply) => write(request, reply, async (db, departmentId, userId) => {
     const { groupId } = request.params;
     await lockGroupPolicies(db, departmentId, [groupId]);
@@ -320,21 +332,29 @@ export function registerGroupPostPolicies(app: FastifyInstance, context: ModuleS
     if (request.body.revision !== priorRevision || priorRevision >= maximumRevision) {
       reply.code(409); return { error: staleMessage };
     }
-    const policy = { ...request.body, revision: priorRevision + 1, roleIds: request.body.roleIds?.map(id => id.toLowerCase()) ?? null };
+    const postingInvitation = request.body.postingInvitation === undefined
+      ? group.groupPolicy?.postingInvitation ?? null : request.body.postingInvitation?.trim() || null;
+    if (!isSavedPostingInvitation(postingInvitation)) {
+      reply.code(400); return { error: "Enter a short plain-text invitation." };
+    }
+    const policy = {
+      ...request.body, revision: priorRevision + 1, roleIds: request.body.roleIds?.map(id => id.toLowerCase()) ?? null,
+      postingInvitation,
+    };
     const roles = await selectableRoles(db, departmentId, group.groupTypeId, Boolean(account?.groupManager));
     const problem = policyProblem(policy, roles, group.groupPolicy?.roleIds ?? []);
     if (problem) { reply.code(400); return { error: problem }; }
     if (policy.authoring !== "roles") policy.roleIds = null;
     await db.query(
       `INSERT INTO community_group_post_policies
-         (department_id,group_id,revision,enabled,authoring,role_ids,default_visibility,max_visibility,default_comments_enabled)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         (department_id,group_id,revision,enabled,authoring,role_ids,default_visibility,max_visibility,default_comments_enabled,posting_invitation)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        ON CONFLICT (department_id,group_id) DO UPDATE SET
          revision=EXCLUDED.revision,enabled=EXCLUDED.enabled,authoring=EXCLUDED.authoring,role_ids=EXCLUDED.role_ids,
-         default_visibility=EXCLUDED.default_visibility,max_visibility=EXCLUDED.max_visibility,default_comments_enabled=EXCLUDED.default_comments_enabled`,
+         default_visibility=EXCLUDED.default_visibility,max_visibility=EXCLUDED.max_visibility,default_comments_enabled=EXCLUDED.default_comments_enabled,posting_invitation=EXCLUDED.posting_invitation`,
       [departmentId, groupId, policy.revision, policy.enabled, policy.authoring, policy.roleIds, policy.defaultVisibility,
-        policy.maxVisibility, policy.defaultCommentsEnabled],
+        policy.maxVisibility, policy.defaultCommentsEnabled, policy.postingInvitation],
     );
-    return { policy, effective: effectivePolicy(group.typePolicy ?? typeDefaults, policy), typePolicy: configuredTypeSummary(group), roles, canEdit: true };
+    return { policy, effective: effectiveGroupPolicy(group, policy), typePolicy: configuredTypeSummary(group), roles, canEdit: true };
   }));
 }

@@ -11,6 +11,7 @@ type Policy = {
   defaultVisibility: PostVisibility | null;
   maxVisibility: PostAudienceLimit | null;
   defaultCommentsEnabled: boolean | null;
+  postingInvitation?: string | null;
 };
 
 type PolicyData = {
@@ -209,6 +210,10 @@ export function GroupPostPolicySettings({ departmentId, csrfToken, scope, target
       <fieldset className="group-type-behavior-settings" disabled={busy || stale || !data.canEdit}>
         <legend>{isGroup ? "Group overrides" : "Group type defaults"}</legend>
         <PolicyFields draft={draft} data={data} canInherit={isGroup} onChange={setDraft} />
+        {isGroup && <label>Invitation to post
+          <textarea rows={3} maxLength={240} value={draft.postingInvitation ?? ""}
+            onChange={event => setDraft({ ...draft, postingInvitation: event.target.value || null })} />
+        </label>}
       </fieldset>
       {data.canEdit && <button className="button button-primary" type="submit"
         disabled={busy || stale || unchanged || invalidRoles}>{busy ? "Saving…" : "Save posting settings"}</button>}

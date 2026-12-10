@@ -3,6 +3,7 @@ const groupAccessActions = new Set([
   "membership-bulk-assigned", "membership-rules-updated", "member-added", "invitation-accepted",
   "connected-member-admitted", "approved", "waitlist-member-promoted", "waitlist-batch-promoted",
   "lifecycle-updated", "group-deleted", "automatic-membership-updated",
+  "scheduled-registration-group-ended",
 ]);
 
 export function isGroupAccessChange(payload: unknown) {

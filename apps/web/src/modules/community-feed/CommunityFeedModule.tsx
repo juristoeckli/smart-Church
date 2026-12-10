@@ -53,6 +53,20 @@ type FeedPost = {
   links: FeedLink[];
 };
 
+function clearGroupScopedLinks(post: FeedPost): FeedPost {
+  const links = post.links.filter(link => link.type === "person");
+  return links.length === post.links.length ? post : { ...post, links };
+}
+
+function changesPostingGroups(payload: unknown) {
+  if (!payload || typeof payload !== "object") return false;
+  const { action, path, method } = payload as { action?: string; path?: string; method?: string };
+  return (path === "/api/groups" && method === "POST")
+    || (path === "/api/groups/:id" && method === "PUT")
+    || action === "duplicated" || action === "types-updated" || action === "churchtools-structure-imported"
+    || action === "registration-group-created" || action === "registration-groups-scheduled";
+}
+
 function formatPostDate(value: string) {
   return formatUserDate(value, true);
 }
@@ -119,6 +133,8 @@ export function CommunityFeedModule({
   const [commentsOverride, setCommentsOverride] = useState<boolean | null>(null);
   const currentGroups = groupsLocationId === departmentId ? groups : [];
   const selectedGroup = currentGroups.find(group => group.id === groupId);
+  const invitationGroup = groupId ? selectedGroup : feedScope === "groups" ? currentGroups.find(group => group.id === groupFilter) : undefined;
+  const postingInvitation = invitationGroup?.postPolicy?.postingInvitation;
   const audienceLimited = selectedGroup?.postPolicy?.maxVisibility === "members";
   const visibility = audienceLimited ? "members" : visibilityOverride ?? selectedGroup?.postPolicy?.defaultVisibility ?? "location";
   const commentsEnabled = commentsOverride ?? selectedGroup?.postPolicy?.defaultCommentsEnabled ?? true;
@@ -207,7 +223,7 @@ export function CommunityFeedModule({
       const sharedPostKey = sharedPostId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(sharedPostId)
         ? departmentId + ":" + sharedPostId : "";
       if (sharedPostId && sharedPostKey && openedSharedPost.current !== sharedPostKey) parameters.set("postId", sharedPostId);
-      const response = await fetch(`/api/modules/community-feed/posts?${parameters}`, { headers: { "x-department-id": departmentId }, signal });
+      const response = await fetch(`/api/modules/community-feed/posts?${parameters}`, { headers: { "x-department-id": departmentId }, signal, cache: "no-store" });
       const result = await response.json() as FeedPost[] | { error?: string };
       if (!response.ok || !Array.isArray(result)) throw new Error(!Array.isArray(result) ? result.error ?? t("Could not load community posts.") : t("Could not load community posts."));
       if (signal?.aborted || accessRevision.current !== revision) return;
@@ -261,7 +277,9 @@ export function CommunityFeedModule({
     const subscriptions = [
       realtime?.subscribe("core:groups:changed", event => {
         if (event.departmentId !== departmentId) return;
-        if (isGroupAccessChange(event.payload)) setGroups([]);
+        const recheckAccess = isGroupAccessChange(event.payload);
+        if (!recheckAccess && !changesPostingGroups(event.payload)) return;
+        if (recheckAccess) setGroups([]);
         loadGroups();
       }),
       realtime?.subscribe("module:community-feed:changed", event => {
@@ -278,7 +296,7 @@ export function CommunityFeedModule({
   const loadNotifications = useCallback(async () => {
     const revision = accessRevision.current;
     try {
-      const response = await fetch("/api/modules/community-feed/notifications", { headers: { "x-department-id": departmentId } });
+      const response = await fetch("/api/modules/community-feed/notifications", { headers: { "x-department-id": departmentId }, cache: "no-store" });
       const result = await response.json() as { items?: FeedNotification[] };
       if (accessRevision.current === revision && response.ok && Array.isArray(result.items)) setNotifications(result.items);
     } catch { /* Keep the feed available if the inbox request fails. */ }
@@ -289,17 +307,20 @@ export function CommunityFeedModule({
   useEffect(() => realtime?.subscribe("core:groups:changed", event => {
     if (event.departmentId !== departmentId || !isGroupAccessChange(event.payload)) return;
     accessRevision.current++;
-    setPosts(current => current.filter(post => !post.groupId));
-    setDetailsPost(current => current?.groupId ? null : current);
+    setPosts(current => current.filter(post => !post.groupId).map(clearGroupScopedLinks));
+    setDetailsPost(current => current && !current.groupId ? clearGroupScopedLinks(current) : null);
     setEditingDetails(false);
-    setReportTarget(current => current?.groupId ? null : current);
+    setReportTarget(current => current && !current.groupId ? clearGroupScopedLinks(current) : null);
+    setPostLinks(current => current.filter(link => link.type === "person"));
+    if (linkType !== "person") setLinkQuery("");
+    setEntityOptions([]);
     setShowReports(false);
     setReports([]);
     setNotifications([]);
     setLoading(true);
     void load();
     void loadNotifications();
-  }), [departmentId, load, loadNotifications, realtime]);
+  }), [departmentId, linkType, load, loadNotifications, realtime]);
 
   const loadNotificationPreferences = useCallback(async () => {
     try {
@@ -325,8 +346,14 @@ export function CommunityFeedModule({
   useEffect(() => {
     if (!linkQuery.trim() || (linkType === "person" && !canMentionPeople)) { setEntityOptions([]); return; }
     const controller = new AbortController();
-    const timer = window.setTimeout(() => void fetch(`/api/modules/community-feed/entities?${new URLSearchParams({ type: linkType, q: linkQuery })}`, { headers: { "x-department-id": departmentId }, signal: controller.signal })
-      .then((response) => response.json() as Promise<EntityOption[]>).then(setEntityOptions).catch(() => undefined), 180);
+    const revision = accessRevision.current;
+    const timer = window.setTimeout(() => void fetch(`/api/modules/community-feed/entities?${new URLSearchParams({ type: linkType, q: linkQuery })}`, {
+      headers: { "x-department-id": departmentId }, signal: controller.signal, cache: "no-store",
+    }).then(async response => {
+      const options = await response.json() as EntityOption[];
+      if (response.ok && Array.isArray(options) && !controller.signal.aborted
+        && (linkType === "person" || accessRevision.current === revision)) setEntityOptions(options);
+    }).catch(() => undefined), 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [departmentId, linkType, linkQuery, canMentionPeople]);
 
@@ -441,14 +468,17 @@ export function CommunityFeedModule({
     const revision = accessRevision.current;
     try {
       await sendMutation(`/api/modules/community-feed/notifications/${notification.id}/read`, "POST");
+      if (accessRevision.current !== revision) return;
       setNotifications((current) => current.map((item) => item.id === notification.id ? { ...item, readAt: new Date().toISOString() } : item));
-      const response = await fetch(`/api/modules/community-feed/posts?${new URLSearchParams({ scope: "all" })}`, { headers: { "x-department-id": departmentId } });
+      const response = await fetch(`/api/modules/community-feed/posts?${new URLSearchParams({ scope: "all" })}`, { headers: { "x-department-id": departmentId }, cache: "no-store" });
       const result = await response.json() as FeedPost[];
       if (accessRevision.current !== revision) return;
       const post = Array.isArray(result) ? result.find((item) => item.id === notification.postId) : null;
       if (post) setDetailsPost(post);
       else setFeedback(t("This post is no longer available to you."));
-    } catch (reason) { setError(reason instanceof Error ? reason.message : t("Could not open this notification.")); }
+    } catch (reason) {
+      if (accessRevision.current === revision) setError(reason instanceof Error ? reason.message : t("Could not open this notification."));
+    }
   }
 
   async function markNotificationsRead() {
@@ -587,6 +617,7 @@ export function CommunityFeedModule({
           ? "Anyone with the link can read this post while the group is public."
           : "This post follows who can view the selected group.")
           : t("Your post will be visible to signed-in members of this location.")}</small></div></div>
+      {postingInvitation && <p className="community-post-invitation" data-no-translate>{postingInvitation}</p>}
       <input aria-label={t("Post title")} maxLength={120} placeholder={t("Title (optional)")} value={title} onChange={(event) => setTitle(event.target.value)} />
       <PostBodyEditor label={t("Post text")} placeholder={t("What would you like the church to know?")} value={body} onChange={setBody} format={bodyFormat} onFormatChange={setBodyFormat} t={t} />
       <label>{t("Photos and files (up to five, 1 MiB each)")}<input type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain" onChange={(event) => { const chosen = Array.from(event.target.files ?? []).slice(0, 5); const invalid = chosen.find((file) => file.size > 1_048_576); if (invalid) { setError(t("Each attachment must be 1 MiB or smaller.")); setFiles([]); } else { setError(""); setFiles(chosen); } }} /></label>{files.length > 0 && <small>{files.map((file) => file.name).join(" · ")}</small>}

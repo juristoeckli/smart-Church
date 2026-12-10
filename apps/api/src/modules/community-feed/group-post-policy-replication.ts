@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { feedGroupAudienceVersion, validPostAudience, type PostAudience, type PostAudienceLimit } from "./post-audience.js";
+import { feedPostingInvitationVersion, isSavedPostingInvitation } from "./posting-invitation.js";
 
 export const feedPostingPolicyVersion = 14;
 const maxPolicyRows = 100_000;
@@ -35,7 +36,8 @@ type TypePolicy = PolicyFields & {
   default_comments_enabled: boolean;
 };
 
-type GroupPolicy = PolicyFields & { group_id: string };
+type GroupPolicyFields = PolicyFields & { group_id: string; posting_invitation?: string | null };
+type GroupPolicy = GroupPolicyFields & { posting_invitation: string | null };
 
 type PostingPolicies = { groupTypePostPolicies: TypePolicy[]; groupPostPolicies: GroupPolicy[] };
 
@@ -79,9 +81,12 @@ function validTypePolicy(value: unknown): value is TypePolicy {
     && typeof row.default_comments_enabled === "boolean";
 }
 
-function validGroupPolicy(value: unknown): value is GroupPolicy {
-  return validPolicy(value) && Object.keys(value).length === 8 && uuid((value as Partial<GroupPolicy>).group_id)
-    && (value.authoring === "roles" || value.role_ids === null);
+function validGroupPolicy(value: unknown, includesInvitation: boolean): value is GroupPolicyFields {
+  if (!validPolicy(value)) return false;
+  const row = value as Partial<GroupPolicyFields>;
+  return uuid(row.group_id) && Object.keys(value).length === (includesInvitation ? 9 : 8)
+    && (row.authoring === "roles" || row.role_ids === null)
+    && (includesInvitation ? isSavedPostingInvitation(row.posting_invitation) : !Object.hasOwn(value, "posting_invitation"));
 }
 
 function uniqueKeys<T>(rows: T[], key: (row: T) => string) {
@@ -92,6 +97,7 @@ export function feedPostingPoliciesFromSnapshot(input: unknown): PostingPolicies
   const snapshot = input as { version?: unknown; groupTypePostPolicies?: unknown; groupPostPolicies?: unknown } | null | undefined;
   const typePolicies = snapshot?.groupTypePostPolicies;
   const groupPolicies = snapshot?.groupPostPolicies;
+  const includesInvitation = Number(snapshot?.version) >= feedPostingInvitationVersion;
   if (!snapshot || Number(snapshot.version) < feedPostingPolicyVersion) {
     if ([typePolicies, groupPolicies].some(rows => rows !== undefined && (!Array.isArray(rows) || rows.length))) {
       throw new Error("The older Community Feed snapshot contains unsupported posting policies.");
@@ -100,14 +106,17 @@ export function feedPostingPoliciesFromSnapshot(input: unknown): PostingPolicies
   }
   if (!Array.isArray(typePolicies) || typePolicies.length > maxPolicyRows || !typePolicies.every(validTypePolicy)
     || !uniqueKeys(typePolicies, row => row.group_type_id)
-    || !Array.isArray(groupPolicies) || groupPolicies.length > maxPolicyRows || !groupPolicies.every(validGroupPolicy)
+    || !Array.isArray(groupPolicies) || groupPolicies.length > maxPolicyRows || !groupPolicies.every(row => validGroupPolicy(row, includesInvitation))
     || !uniqueKeys(groupPolicies, row => row.group_id)) {
     throw new Error(invalidPolicies);
   }
   if (Number(snapshot.version) < feedGroupAudienceVersion && [...typePolicies, ...groupPolicies].some(policy => policy.default_visibility === "group")) {
     throw new Error("The older Community Feed snapshot contains unsupported inherited group audiences.");
   }
-  return { groupTypePostPolicies: typePolicies, groupPostPolicies: groupPolicies };
+  return {
+    groupTypePostPolicies: typePolicies,
+    groupPostPolicies: groupPolicies.map(row => ({ ...row, posting_invitation: row.posting_invitation ?? null })),
+  };
 }
 
 export function countFeedPostingPolicies(policies: PostingPolicies) {
@@ -119,7 +128,7 @@ export async function loadFeedPostingPolicies(db: Db, departmentId: string): Pro
     `SELECT group_type_id,default_enabled,${commonColumns} FROM ${typeTable} WHERE department_id=$1 ORDER BY group_type_id`, [departmentId],
   );
   const { rows: groupPostPolicies } = await db.query<GroupPolicy>(
-    `SELECT group_id,${commonColumns} FROM ${groupTable} WHERE department_id=$1 ORDER BY group_id`, [departmentId],
+    `SELECT group_id,${commonColumns},posting_invitation FROM ${groupTable} WHERE department_id=$1 ORDER BY group_id`, [departmentId],
   );
   return { groupTypePostPolicies, groupPostPolicies };
 }
@@ -136,6 +145,12 @@ export async function protectFeedPostingPolicies(db: Db, departmentId: string, i
   const version = Number((input as { version?: unknown } | null | undefined)?.version);
   if (!(version >= feedPostingPolicyVersion) && await hasFeedPostingPolicies(db, departmentId)) {
     throw new Error("The incoming Community Feed snapshot omits existing group posting policies.");
+  }
+  if (!(version >= feedPostingInvitationVersion)) {
+    const { rowCount } = await db.query(
+      `SELECT 1 FROM ${groupTable} WHERE department_id=$1 AND posting_invitation IS NOT NULL LIMIT 1`, [departmentId],
+    );
+    if (rowCount) throw new Error("The incoming Community Feed snapshot omits existing group posting invitations.");
   }
 }
 
@@ -221,9 +236,9 @@ export async function restoreFeedPostingPolicies(db: Db, departmentId: string, p
   }
   for (let first = 0; first < policies.groupPostPolicies.length; first += 500) {
     await db.query(
-      `INSERT INTO ${groupTable}(department_id,group_id,${commonColumns})
-       SELECT $1,group_id,${commonColumns}
-       FROM jsonb_to_recordset($2::jsonb) AS policy(group_id uuid,${recordColumns})`,
+      `INSERT INTO ${groupTable}(department_id,group_id,${commonColumns},posting_invitation)
+       SELECT $1,group_id,${commonColumns},posting_invitation
+       FROM jsonb_to_recordset($2::jsonb) AS policy(group_id uuid,${recordColumns},posting_invitation text)`,
       [departmentId, JSON.stringify(policies.groupPostPolicies.slice(first, first + 500))],
     );
   }

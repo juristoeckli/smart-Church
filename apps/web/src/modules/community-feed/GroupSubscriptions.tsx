@@ -14,6 +14,7 @@ export type FeedGroup = {
     defaultVisibility: PostVisibility;
     maxVisibility: PostAudienceLimit;
     defaultCommentsEnabled: boolean;
+    postingInvitation?: string | null;
   };
 };
 

@@ -6,6 +6,7 @@ import { DIGEST_TITLE, queueDueCommunityDigests } from "./digests.js";
 import { registerPublicCommunityPost } from "./public-post.js";
 import { readGroupPostCapabilities, registerGroupPostPolicies } from "./group-post-policy.js";
 import { effectivePublicationSql, lockPostForEditing, registerFeedEditSettings } from "./feed-edit-settings.js";
+import { feedPostingInvitationVersion } from "./posting-invitation.js";
 import { worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
 import {
   assertInheritedFeedSnapshotDependencies, hasInheritedFeedAudiences, inheritedFeedSnapshotBlockers,
@@ -38,7 +39,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   let scheduledExpiryJobRunning = false;
   let scheduledDigestJobRunning = false;
   context.replication.register({
-    schemaVersion: String(feedGroupAudienceVersion),
+    schemaVersion: String(feedPostingInvitationVersion),
     requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady()
       && (await hasFeedPostingPolicies(pool, departmentId) || await hasFeedEditMetadata(pool, departmentId) || await hasInheritedFeedAudiences(pool, departmentId))),
     inspect: async (departmentId, replication) => {
@@ -74,14 +75,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const notifications = await client.query("SELECT * FROM community_post_notifications WHERE department_id=$1 ORDER BY id", [departmentId]);
       const reports = await client.query("SELECT * FROM community_post_reports WHERE department_id=$1 ORDER BY id", [departmentId]);
       const preferences = await client.query("SELECT * FROM community_post_notification_preferences WHERE department_id=$1 ORDER BY user_id", [departmentId]);
-      const policies = feedPostingPoliciesFromSnapshot({ version: feedGroupAudienceVersion, ...await loadFeedPostingPolicies(client, departmentId) });
+      const policies = feedPostingPoliciesFromSnapshot({ version: feedPostingInvitationVersion, ...await loadFeedPostingPolicies(client, departmentId) });
       const blockers = [
         ...await feedPostingPolicyDependencyBlockers(client, departmentId, policies, replication?.moduleIds),
         ...await inheritedFeedSnapshotBlockers(client, departmentId, replication?.moduleIds),
       ];
       if (blockers.length) throw new Error(blockers.join(" "));
       const authorEditWindowMinutes = await loadFeedAuthorEditWindow(client, departmentId);
-      return { version: feedGroupAudienceVersion, authorEditWindowMinutes, posts, likes: likes.rows, comments: comments.rows, commentMentions: commentMentions.rows, lifecycleAudit: lifecycleAudit.rows, attachments: attachments.rows, links: links.rows, notifications: notifications.rows, reports: reports.rows, preferences: preferences.rows, ...policies };
+      return { version: feedPostingInvitationVersion, authorEditWindowMinutes, posts, likes: likes.rows, comments: comments.rows, commentMentions: commentMentions.rows, lifecycleAudit: lifecycleAudit.rows, attachments: attachments.rows, links: links.rows, notifications: notifications.rows, reports: reports.rows, preferences: preferences.rows, ...policies };
     },
     restoreDependencies: {
       moduleIds: ["core-site", "community"],
@@ -101,7 +102,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion, feedGroupAudienceVersion].includes(Number((input as { version?: unknown }).version)) || !Array.isArray((input as { posts?: unknown }).posts) || !Array.isArray((input as { likes?: unknown }).likes) || !Array.isArray((input as { comments?: unknown }).comments)) throw new Error("The Community Feed snapshot is invalid.");
+      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion, feedGroupAudienceVersion, feedPostingInvitationVersion].includes(Number((input as { version?: unknown }).version)) || !Array.isArray((input as { posts?: unknown }).posts) || !Array.isArray((input as { likes?: unknown }).likes) || !Array.isArray((input as { comments?: unknown }).comments)) throw new Error("The Community Feed snapshot is invalid.");
       const snapshot = input as { posts: Array<Record<string, unknown>>; likes: Array<Record<string, unknown>>; comments: Array<Record<string, unknown>>; commentMentions?: Array<Record<string, unknown>>; lifecycleAudit?: Array<Record<string, unknown>>; attachments?: Array<Record<string, unknown>>; links?: Array<Record<string, unknown>>; notifications?: Array<Record<string, unknown>>; reports?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>> };
       const policies = feedPostingPoliciesFromSnapshot(input);
       const authorEditWindowMinutes = feedAuthorEditWindowFromSnapshot(input);
@@ -148,7 +149,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       return { recordCount: snapshot.posts.length + snapshot.likes.length + snapshot.comments.length + commentMentions.length + lifecycleAudit.length + attachments.length + links.length + notifications.length + reports.length + preferences.length + countFeedPostingPolicies(policies) + (authorEditWindowMinutes === null ? 0 : 1) };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion, feedGroupAudienceVersion].includes(Number((input as { version?: unknown }).version))) return { ready: false, blockers: ["No verified Community Feed snapshot is available."] };
+      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion, feedGroupAudienceVersion, feedPostingInvitationVersion].includes(Number((input as { version?: unknown }).version))) return { ready: false, blockers: ["No verified Community Feed snapshot is available."] };
       const snapshot = input as { posts?: Array<Record<string, unknown>>; likes?: Array<Record<string, unknown>>; comments?: Array<Record<string, unknown>>; commentMentions?: Array<Record<string, unknown>>; lifecycleAudit?: Array<Record<string, unknown>>; attachments?: Array<Record<string, unknown>>; links?: Array<Record<string, unknown>>; notifications?: Array<Record<string, unknown>>; reports?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>> };
       let expectedPolicies;
       try {
@@ -748,6 +749,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           defaultVisibility: policy.defaultVisibility,
           maxVisibility: policy.maxVisibility,
           defaultCommentsEnabled: policy.defaultCommentsEnabled,
+          postingInvitation: policy.postingInvitation,
         } } : {}),
       };
     });

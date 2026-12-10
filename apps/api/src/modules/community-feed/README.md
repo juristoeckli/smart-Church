@@ -14,7 +14,7 @@ Group subscription, post destination, filter, and linked-group selectors show ac
 
 Groups managers can set a managed type's posting policy. The type controls whether its groups can enable posting, their default posting state, which members can author posts, the maximum and default audience, and the default comment setting. Group leaders and managers can override the group's inherited settings where the type permits it. A role-based policy uses stable role IDs, so renaming a role does not interrupt permission.
 
-The group view opens the feed filtered to that group. Available composer destinations and defaults reflect current permissions. The server rechecks the policy when saving, including the members-only audience limit. Policies apply to new posts. Existing posts retain their saved audience, comments and publication schedule.
+The group view opens the feed filtered to that group. Available composer destinations and defaults reflect current permissions. Leaders and Groups managers can add a short plain-text invitation that appears in the composer for the active group when posting is enabled. The server rechecks the policy when saving, including the members-only audience limit. Policies apply to new posts. Existing posts retain their saved audience, comments and publication schedule.
 
 ## Editing and audience changes
 
@@ -35,7 +35,7 @@ Location site admins can grant the Community Feed `Review post reports` module p
 - Authors and site admins can attach up to five files per post. Each file is limited to 1 MiB. Accepted types are JPEG, PNG, GIF, WebP, PDF, and plain text. Uploads are stored in the module database with the location and post IDs; downloads require the current location and the same post visibility checks as the feed.
 - Authors and site admins can link a post to an active location Person, Group, Wiki page, or Worship song. Search is allow-listed by entity type and location; link creation revalidates that the target exists in that location. The UI renders these as typed references, rather than accepting arbitrary external URLs. Person, Group, Wiki, and Worship song references navigate to their location-scoped destination. Wiki navigation opens the page through the Wiki module's permission-checked page API; unavailable or newly restricted targets show the module's safe error state.
 - Wiki link search, creation and feed display respect the linked page's audience; inaccessible or archived Wiki pages are not suggested or shown.
-- Feed snapshots are version 16 and include posting policies, edit-window settings, publication and edit timestamps, posts and comments, post attachments and links, notifications, reports, and per-user preferences. Older snapshots restore with compatible defaults when they would not discard newer settings or timestamps.
+- Feed snapshots are version 17 and include posting policies and invitations, edit-window settings, publication and edit timestamps, posts and comments, post attachments and links, notifications, reports, and per-user preferences. Older snapshots restore with compatible defaults when they would not discard newer settings or timestamps.
 
 ## Known gaps
 
