@@ -1,3 +1,4 @@
+import { WebsitePeopleImportSettings } from "./WebsitePeopleImportSettings";
 import { PeopleCreateForm } from "./PeopleCreateForm";
 import { PersonalFollowupOverview } from "./PersonalFollowupOverview";
 import { PersonPersonalFollowups } from "./PersonPersonalFollowups";
@@ -207,7 +208,7 @@ function PersonGroupMemberships({ contactId, request, onNavigateEntity }: {
   </details>;
 }
 
-export function PeopleRecordsModule({departmentId,csrfToken,department,canManageSite,accountId,state,onStateChange,onNavigateEntity,realtime}:ModuleContext){
+export function PeopleRecordsModule({departmentId,csrfToken,department,canManageSite,accountId,state,onStateChange,onNavigateEntity,realtime,language}:ModuleContext){
   const canManage=canManageSite||department.role==="site_admin"||(department.permissions??[]).includes("people_manage")||(department.modulePermissions?.["people-records"]??[]).includes("manage");
   const [directoryPeople,setPeople]=useState<Person[]>([]),[loadedFields,setLoadedFields]=useState<{ scope: string; rows: Field[] } | null>(null),[selected,setSelected]=useState<Person|null>(null),[extras,setExtras]=useState<Extra[]>([]),[detailsSection,setDetailsSection]=useState("history"),[duplicates,setDuplicates]=useState<Candidate[]>([]),[status,setStatus]=useState(""),[customFilters,setCustomFilters]=useState<DirectoryFieldFilter[]>([]),[relationshipFilters,setRelationshipFilters]=useState<RelationshipFilter[]>([]),[columns,setColumns]=useState<string[]>(defaultDirectoryColumns),[tab,setTab]=useState("directory"),[label,setLabel]=useState(""),[key,setKey]=useState(""),[fieldType,setFieldType]=useState<Field["type"]>("text"),[options,setOptions]=useState(""),[consentPurpose,setConsentPurpose]=useState(""),[consentStatus,setConsentStatus]=useState("granted"),[relatedId,setRelatedId]=useState(""),[relationshipTypeId,setRelationshipTypeId]=useState(""),[relationshipTypes,setRelationshipTypes]=useState<RelationshipType[]>([]),[legacyRelationshipLabels,setLegacyRelationshipLabels]=useState<string[]>([]),[newRelationshipLabel,setNewRelationshipLabel]=useState(""),[newRelationshipReverseLabel,setNewRelationshipReverseLabel]=useState(""),[preview,setPreview]=useState<ImportPreview|null>(null),[selectedRows,setSelectedRows]=useState<number[]>([]),[importResult,setImportResult]=useState<unknown>(null),[dates,setDates]=useState<{birthDate:string|null;weddingAnniversary:string|null}>({birthDate:null,weddingAnniversary:null}),[error,setError]=useState(""),[message,setMessage]=useState(""),[mergePreview,setMergePreview]=useState<MergePreview|null>(null),[mergeConflictsConfirmed,setMergeConflictsConfirmed]=useState(false);
   const [search, setSearch] = useState(() => ({ text: tagFromPeopleNavigation(state) ?? "", departmentId }));
@@ -651,6 +652,7 @@ export function PeopleRecordsModule({departmentId,csrfToken,department,canManage
     <nav className="module-tabs">{[["directory","Directory"],["personal-followups","My follow-ups"],["fields","Custom fields"],["duplicates","Duplicate review"],...(canManage?[["import","Import preview"]]:[])].map(([id,name])=><button key={id} aria-current={tab===id?"page":undefined} onClick={()=>setTab(id)}>{name}</button>)}</nav>
     {error&&<p role="alert" className="module-error">{error}</p>}{message&&<p role="status">{message}</p>}
     {tab==="directory"&&<>
+      {department.role === "site_admin" && <WebsitePeopleImportSettings key={accountId} departmentId={departmentId} csrfToken={csrfToken} language={language} />}
       {canManagePeopleRecords && loadedFields?.scope === fieldScope && (
         createScope === fieldScope ?
           <PeopleCreateForm key={fieldScope} timeZone={department.timeZone} fields={fields.filter((field) => field.active && field.showOnCreate)}

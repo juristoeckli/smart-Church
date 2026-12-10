@@ -2,6 +2,11 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext, ReplicationRestoreContext } from "../module-sdk.js";
 import { isPortraitPng } from "./portrait-png.js";
+import {
+  assertWebsitePeopleImportDependencies, checkWebsitePeopleImportScope, clearWebsitePeopleImport, insertWebsitePeopleImport,
+  loadWebsitePeopleImport, protectWebsitePeopleImport, websitePeopleAdapterVersion, websitePeopleImportFromSnapshot,
+  websitePeoplePayloadVersion, type WebsitePeopleImportSnapshot,
+} from "./website-people-import-replication.js";
 
 const tables = {
   fields: { name: "people_record_fields", key: "id", columns: "id label field_key field_type options required active position created_at updated_at visibility tag_color category text_max_length show_on_create" },
@@ -23,7 +28,10 @@ const tables = {
 } satisfies Record<string, { name: string; columns: string; key: string }>;
 type Table = keyof typeof tables;
 type Row = Record<string, unknown>;
-type Snapshot = { version: 1 } & Record<Table, Row[]>;
+type CurrentSnapshot = {
+  version: typeof websitePeoplePayloadVersion; sourceDepartmentId: string; websitePeopleImport: WebsitePeopleImportSnapshot;
+} & Record<Table, Row[]>;
+type Snapshot = ({ version: 1 } & Record<Table, Row[]>) | CurrentSnapshot;
 const keys = Object.keys(tables) as Table[];
 const dateColumns = new Set(["expires_at", "date_value", "due_on"]);
 const jsonColumns = new Set(["options", "postal_address", "value", "before_value", "after_value", "outcomes", "source_snapshot", "criteria", "steps", "mappings"]);
@@ -40,7 +48,14 @@ function record(value: unknown): value is Row {
 }
 
 function readSnapshot(input: unknown): Snapshot {
-  if (!record(input) || input.version !== 1) throw new Error("The People Records snapshot is invalid.");
+  if (!record(input) || (input.version !== 1 && input.version !== websitePeoplePayloadVersion)) {
+    throw new Error("The People Records snapshot is invalid.");
+  }
+  if (input.version === 1 && (Object.hasOwn(input, "websitePeopleImport") || Object.hasOwn(input, "sourceDepartmentId"))) {
+    throw new Error("The People Records snapshot is invalid.");
+  }
+  const website = input.version === websitePeoplePayloadVersion
+    ? websitePeopleImportFromSnapshot(input.websitePeopleImport, input.sourceDepartmentId) : null;
   for (const key of keys) {
     const columns = tables[key].columns.split(" ");
     const rows = input[key];
@@ -49,7 +64,8 @@ function readSnapshot(input: unknown): Snapshot {
       throw new Error(`People Records snapshot rows for ${key} are invalid.`);
     }
   }
-  if (keys.reduce((total, key) => total + (input[key] as Row[]).length, 0) > maxRecords) throw new Error(overLimit);
+  const websiteRecords = website ? Number(Boolean(website.settings)) + website.drafts.length : 0;
+  if (keys.reduce((total, key) => total + (input[key] as Row[]).length, websiteRecords) > maxRecords) throw new Error(overLimit);
   return input as Snapshot;
 }
 
@@ -58,6 +74,10 @@ async function readiness(client: Pick<PoolClient, "query">, departmentId: string
   const result = await client.query<{ count: string; bytes: string; orphan_owner: boolean }>(`WITH totals AS (
     ${keys.map((key) => `SELECT count(*) AS records,COALESCE(sum(${key === "attachments" ? "file_size * 2 + 512" : "octet_length(row_to_json(item)::text)"}),0) AS bytes
       FROM ${tables[key].name} item WHERE department_id=$1`).join(" UNION ALL ")}
+    UNION ALL SELECT count(*),COALESCE(sum(octet_length(row_to_json(item)::text)),0)
+      FROM people_website_import_settings item WHERE department_id=$1
+    UNION ALL SELECT count(*),COALESCE(sum(octet_length(row_to_json(item)::text)),0)
+      FROM people_website_import_drafts item WHERE department_id=$1
   ) SELECT sum(records)::text AS count,sum(bytes)::text AS bytes,
     EXISTS(SELECT 1 FROM people_record_saved_views item WHERE item.department_id=$1
       AND NOT EXISTS(SELECT 1 FROM department_memberships member WHERE member.department_id=$1 AND member.user_id=item.user_id))
@@ -71,8 +91,11 @@ async function readiness(client: Pick<PoolClient, "query">, departmentId: string
   return { blockers, recordCount: Number(row.count) };
 }
 
-function assertDependencies(snapshot: Snapshot, core: unknown) {
+function assertDependencies(snapshot: Snapshot, core: unknown, community: unknown) {
   if (!record(core) || !record(core.tables)) throw new Error("People Records standby requires a corresponding Core snapshot.");
+  if (snapshot.version === websitePeoplePayloadVersion) {
+    assertWebsitePeopleImportDependencies(snapshot.websitePeopleImport, snapshot.sourceDepartmentId, core, community);
+  }
   const ids = (name: string, key = "id") => {
     const rows = (core.tables as Row)[name];
     return new Set(Array.isArray(rows) ? rows.filter(record).map((row) => row[key]) : []);
@@ -107,8 +130,11 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
   }
 }
 
-async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<Snapshot> {
-  const snapshot = { version: 1 } as Snapshot;
+async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<CurrentSnapshot> {
+  const snapshot = {
+    version: websitePeoplePayloadVersion, sourceDepartmentId: departmentId,
+    websitePeopleImport: await loadWebsitePeopleImport(client, departmentId),
+  } as CurrentSnapshot;
   for (const key of keys) {
     const table = tables[key];
     const columns = table.columns.split(" ").map((column) => {
@@ -154,7 +180,7 @@ function canonical(value: unknown): unknown {
 export function registerPeopleRecordsReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: "9",
+    schemaVersion: websitePeopleAdapterVersion,
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean((await readiness(pool, departmentId)).recordCount);
@@ -168,8 +194,9 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       const { blockers } = await readiness(client, departmentId);
       if (blockers.length) throw new Error(blockers.join(" "));
       const snapshot = await collect(client, departmentId);
+      await checkWebsitePeopleImportScope(client, departmentId, snapshot.websitePeopleImport);
       if (Buffer.byteLength(JSON.stringify(snapshot)) > maxSnapshotBytes) throw new Error(overLimit);
-      return snapshot;
+      return readSnapshot(snapshot);
     },
     prepareSnapshotForPeer: async (input, seal) => {
       const plain = Buffer.from(JSON.stringify(readSnapshot(input)), "utf8");
@@ -197,16 +224,25 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       return readSnapshot(JSON.parse(plain.toString("utf8")));
     },
     restoreDependencies: {
-      moduleIds: ["core-site"],
-      validate(input, dependencies) { assertDependencies(readSnapshot(input), dependencies.get("core-site")); },
+      moduleIds: ["core-site", "community"],
+      validate(input, dependencies) {
+        assertDependencies(readSnapshot(input), dependencies.get("core-site"), dependencies.get("community"));
+      },
     },
     async validateRestoreTarget(client, departmentId, input) {
-      if (input === undefined && (await readiness(client, departmentId)).recordCount) {
-        throw new Error("The incoming standby snapshot omits existing People Records data.");
+      if (input === undefined) {
+        if ((await readiness(client, departmentId)).recordCount) throw new Error("The incoming standby snapshot omits existing People Records data.");
+        return;
       }
+      const snapshot = readSnapshot(input);
+      if (snapshot.version === 1) await protectWebsitePeopleImport(client, departmentId);
+      else await checkWebsitePeopleImportScope(client, departmentId, snapshot.websitePeopleImport);
     },
     async prepareRestore(client, departmentId, input) {
       if (input === undefined) return;
+      const snapshot = readSnapshot(input);
+      if (snapshot.version === 1) await protectWebsitePeopleImport(client, departmentId);
+      else await clearWebsitePeopleImport(client, departmentId);
       // Delete children before the owning lookup tables and before Core contacts.
       for (const key of [...keys].reverse()) {
         await client.query(`DELETE FROM ${tables[key].name} WHERE department_id=$1`, [departmentId]);
@@ -220,7 +256,13 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       const memberships = await client.query("SELECT user_id FROM department_memberships WHERE department_id=$1 AND user_id=ANY($2::uuid[])", [departmentId, mappedOwners]);
       if (memberships.rows.length !== owners.length) throw new Error(inactiveOwner);
       for (const key of keys) await insert(client, departmentId, key, snapshot[key], restoreContext);
-      return { recordCount: keys.reduce((sum, key) => sum + snapshot[key].length, 0) };
+      let websiteRecords = 0;
+      if (snapshot.version === websitePeoplePayloadVersion) {
+        await checkWebsitePeopleImportScope(client, departmentId, snapshot.websitePeopleImport);
+        await insertWebsitePeopleImport(client, departmentId, snapshot.websitePeopleImport);
+        websiteRecords = Number(Boolean(snapshot.websitePeopleImport.settings)) + snapshot.websitePeopleImport.drafts.length;
+      }
+      return { recordCount: keys.reduce((sum, key) => sum + snapshot[key].length, websiteRecords) };
     },
     async verifySnapshot(client, departmentId, input, restoreContext) {
       const snapshot = readSnapshot(input);
@@ -231,6 +273,14 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
         if (JSON.stringify(signature(rows)) !== JSON.stringify(signature(actual[key]))) {
           return { ready: false, blockers: [`People Records ${key} differs from the signed snapshot.`] };
         }
+      }
+      const website = snapshot.version === websitePeoplePayloadVersion ? snapshot.websitePeopleImport : { settings: null, drafts: [] };
+      const remapped = {
+        settings: website.settings && { ...website.settings, department_id: departmentId },
+        drafts: website.drafts.map(row => ({ ...row, department_id: departmentId })).sort((left, right) => left.contact_id.localeCompare(right.contact_id)),
+      };
+      if (JSON.stringify(canonical(remapped)) !== JSON.stringify(canonical(actual.websitePeopleImport))) {
+        return { ready: false, blockers: ["Website People import differs from the signed snapshot."] };
       }
       return { ready: true, blockers: [] };
     },

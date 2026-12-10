@@ -1,3 +1,4 @@
+import { registerWebsitePeopleImport, runDueWebsitePeopleImports } from "./website-people-import.js";
 import { registerPersonCreation } from "./create-person.js";
 import { fieldActivationBlocker } from "./field-activation.js";
 import { applyChoiceRename, choiceRemovalBlocker, inspectChoiceRename, lockChoiceDefinitionWrite, lockChoiceRenameContacts, withChoiceDefinitionWrite } from "./choice-rename.js";
@@ -106,9 +107,29 @@ function normalizeFieldFilter(fieldType: string, options: unknown, value: string
   if (fieldType === "select") return (requestedOperator===undefined||requestedOperator==="equals")&&Array.isArray(options)&&options.some(option=>option===value) ? {operator:"equals",value} : null;
   return null;
 }
+function startWebsitePeopleWorker(app: FastifyInstance, context: ModuleServerContext) {
+  let timer: NodeJS.Timeout | undefined;
+  let running: Promise<void> | undefined;
+  app.addHook("onReady", async () => {
+    const onError = (error: unknown, departmentId?: string) =>
+      app.log.error({ err: error, departmentId }, "Could not refresh Website People drafts.");
+    timer = setInterval(() => {
+      if (running) return;
+      running = runDueWebsitePeopleImports(context, onError).catch(onError).finally(() => { running = undefined; });
+    }, 60_000);
+    timer.unref();
+  });
+  app.addHook("onClose", async () => {
+    clearInterval(timer);
+    await running;
+  });
+}
+
 export function registerModuleRoutes(app: FastifyInstance, context: ModuleServerContext) {
   const { pool, isDatabaseReady, resolveDepartmentId, validateMutation, realtime } = context;
   registerPeopleRecordsReplication(context);
+  registerWebsitePeopleImport(app, context);
+  startWebsitePeopleWorker(app, context);
   app.register(async (routes) => {
     async function department(request: FastifyRequest, reply: FastifyReply, write = false) {
       if (!isDatabaseReady() || !pool) { reply.code(503).send({ error: "People Records are unavailable because the database is not ready." }); return null; }
@@ -1581,6 +1602,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         }
         const hasGroupCustom=await client.query<{installed:boolean}>("SELECT to_regclass('public.group_membership_custom_fields') IS NOT NULL AS installed");
         if(hasGroupCustom.rows[0]?.installed)await client.query("DELETE FROM group_membership_custom_fields s USING group_membership_custom_fields k WHERE s.department_id=$1 AND s.contact_id=$2 AND k.department_id=s.department_id AND k.contact_id=$3 AND k.group_id=s.group_id AND s.custom_fields=k.custom_fields",[d,sourceId,keeperId]);
+        // Import drafts record cached eligibility. Retain the first import when both contacts have a draft.
+        const { rows: [draftStorage] } = await client.query<{ installed: boolean }>(
+          "SELECT to_regclass('public.people_website_import_drafts') IS NOT NULL AS installed",
+        );
+        if (draftStorage?.installed) {
+          await client.query(`UPDATE people_website_import_drafts keeper
+            SET imported_at=LEAST(keeper.imported_at,source.imported_at)
+            FROM people_website_import_drafts source
+            WHERE keeper.department_id=$1 AND source.department_id=keeper.department_id
+              AND keeper.contact_id=$2 AND source.contact_id=$3`, [d, keeperId, sourceId]);
+          await client.query(`DELETE FROM people_website_import_drafts source USING people_website_import_drafts keeper
+            WHERE source.department_id=$1 AND keeper.department_id=source.department_id
+              AND source.contact_id=$3 AND keeper.contact_id=$2`, [d, keeperId, sourceId]);
+        }
         // Remove self-edges before moving both ends, then deduplicate equivalent edges after reparenting.
         await client.query("DELETE FROM people_record_relationships WHERE department_id=$1 AND ((person_id=$2 AND related_person_id=$3) OR (person_id=$3 AND related_person_id=$2))",[d,keeperId,sourceId]);
         // Rewrite embedded service position references (these have no relational FK).

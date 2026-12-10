@@ -23,6 +23,12 @@ The optional `people-records` module adds location-scoped directory extensions t
 - Edit structured postal addresses in the contact profile with People management access. Private People readers can open addresses in profiles, select address columns for directory and CSV views, and include addresses in vCard exports. People managers can map address columns in CSV imports, preview their values, and create selected contacts after the duplicate recheck. A duplicate merge keeps the chosen record’s address when both records have different addresses and requires confirmation before merging.
 - The Reports module adds upcoming birthdays and upcoming wedding anniversaries (next 30 days); report access requires both Reports view and private People permission.
 
+## Website People imports
+
+Site administrators can open **Website People imports** in the People Records directory and approve a precise combination of group and role. Managed roles use stable IDs. Legacy and imported memberships use the same normalized role label the manager selected. A manual refresh is available after saving. Automatic refresh is optional and runs every 30 minutes when enabled.
+
+The private draft list shows the current first and last name of eligible contacts. It omits people who are archived, leave an approved role, or belong to another location. The import cache holds contact IDs and timestamps. The encrypted standby snapshot preserves those references and the site's approvals. Publication requires a separate website action.
+
 ## Access and data boundaries
 
 Read APIs require `people_view_private` or `people_manage` at the resolved location. Mutations require `people_manage`, CSRF validation, and location-scoped record queries. The module manifest also advertises `view` and `manage` grants. API responses do not include another location's records.
