@@ -113,33 +113,52 @@ function effectiveMode(row: Pick<Receipt, "source_visibility" | "source_lifecycl
 
 const receiptTable = "churchtools_migration_group_visibility";
 
-async function readBoundReceipt(db: Db, departmentId: string, groupId: string, requirePublic = false) {
+const boundReceiptRows = `FROM ${receiptTable} source
+  JOIN church_groups grp ON grp.department_id=source.department_id AND grp.id=source.group_id
+  JOIN churchtools_sync_settings settings ON settings.department_id=source.department_id AND settings.instance_url=source.instance_url
+  WHERE ((grp.source_system='churchtools' AND grp.source_id=source.source_group_id)
+    OR (grp.source_system IS NULL AND EXISTS (
+      SELECT 1 FROM churchtools_migration_links link
+      JOIN churchtools_migration_group_structure structure ON structure.department_id=link.department_id
+        AND structure.group_id=link.local_record_id AND structure.source_group_id=link.source_id
+      WHERE link.department_id=source.department_id AND link.area='group' AND link.local_record_id=source.group_id
+        AND link.source_id=source.source_group_id AND structure.instance_url=source.instance_url
+        AND structure.source_group_guid=source.source_group_guid
+    )))`;
+
+async function receiptStorageIsInstalled(db: Db) {
   const { rows: [installed] } = await db.query<{ present: boolean }>(
     "SELECT to_regclass('public.churchtools_migration_group_visibility') IS NOT NULL AS present",
   );
-  if (!installed?.present) return null;
-  const { rows: [receipt] } = await db.query<Receipt>(`SELECT source.* FROM ${receiptTable} source
-    JOIN church_groups grp ON grp.department_id=source.department_id AND grp.id=source.group_id
-    JOIN churchtools_sync_settings settings ON settings.department_id=source.department_id AND settings.instance_url=source.instance_url
-    WHERE source.department_id=$1 AND source.group_id=$2
-      AND (NOT $3::boolean OR (grp.status='active' AND grp.visibility='public' AND NOT grp.visibility_local_override))
-      AND ((grp.source_system='churchtools' AND grp.source_id=source.source_group_id)
-        OR (grp.source_system IS NULL AND EXISTS (
-          SELECT 1 FROM churchtools_migration_links link
-          JOIN churchtools_migration_group_structure structure ON structure.department_id=link.department_id
-            AND structure.group_id=link.local_record_id AND structure.source_group_id=link.source_id
-          WHERE link.department_id=source.department_id AND link.area='group' AND link.local_record_id=source.group_id
-            AND link.source_id=source.source_group_id AND structure.instance_url=source.instance_url
-            AND structure.source_group_guid=source.source_group_guid
-        )))`, [departmentId, groupId, requirePublic]);
+  return installed?.present === true;
+}
+
+export async function churchToolsPublicGroupProjectionSql(db: Db) {
+  if (!await receiptStorageIsInstalled(db)) {
+    return "SELECT NULL::uuid AS department_id,NULL::uuid AS group_id,NULL::text AS name,NULL::text AS description WHERE false";
+  }
+  return `SELECT source.department_id,source.group_id,source.public_name AS name,source.public_description AS description
+    ${boundReceiptRows}
+    AND grp.status='active' AND grp.visibility='public' AND NOT grp.visibility_local_override
+    AND source.source_visibility='public' AND source.source_lifecycle='active'
+    AND source.public_name IS NOT NULL AND source.public_description IS NOT NULL`;
+}
+
+async function readBoundReceipt(db: Db, departmentId: string, groupId: string) {
+  if (!await receiptStorageIsInstalled(db)) return null;
+  const { rows: [receipt] } = await db.query<Receipt>(
+    `SELECT source.* ${boundReceiptRows} AND source.department_id=$1 AND source.group_id=$2`, [departmentId, groupId],
+  );
   return receipt ?? null;
 }
 
 export async function readChurchToolsPublicGroup(db: Db, departmentId: string, groupId: string): Promise<PublicProjection | null> {
-  const receipt = await readBoundReceipt(db, departmentId, groupId, true);
-  if (receipt?.source_visibility !== "public" || receipt.source_lifecycle !== "active"
-    || receipt.public_name === null || receipt.public_description === null) return null;
-  return { name: receipt.public_name, description: receipt.public_description };
+  const projection = await churchToolsPublicGroupProjectionSql(db);
+  const { rows: [group] } = await db.query<PublicProjection>(`
+    SELECT name,description FROM (${projection}) verified
+    WHERE verified.department_id=$1 AND verified.group_id=$2
+  `, [departmentId, groupId]);
+  return group ?? null;
 }
 
 export async function readChurchToolsFollowSourceVisibility(db: Db, departmentId: string, groupId: string): Promise<Visibility | null> {
