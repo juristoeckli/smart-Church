@@ -1,3 +1,5 @@
+import { registerGroupVisibilitySettings } from "./group-visibility-settings.js";
+import { registerPublicGroup } from "./public-group.js";
 import { registerGroupMeetingPlaces } from "./group-meeting-places.js";
 import { registerGroupMeetingPins } from "./group-meeting-pins.js";
 import { canReadPrivateContactDetails, hasLocationPermission } from "../../location-grants.js";
@@ -155,6 +157,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
 
     registerGroupMeetingPins(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
     registerGroupMeetingPlaces(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
+    registerGroupVisibilitySettings(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
+    registerPublicGroup(routes, dependencies);
 
     registerGroupDirectoryViews(routes, dependencies, department);
     registerGroupDuplication(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));

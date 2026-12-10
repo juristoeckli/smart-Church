@@ -1,6 +1,7 @@
 import { GroupSignupAppointments } from "./GroupSignupAppointments";
 import { GroupFavoriteButton, GroupFavoritesShelf, useGroupFavorites } from "./GroupFavorites";
 import { GroupInfoPanel } from "./GroupInfoPanel";
+import { GroupVisibilitySettings } from "./GroupVisibilitySettings";
 import { GroupInfoSettings } from "./GroupInfoSettings";
 import { GroupDirectoryLinks } from "./GroupDirectoryLinks";
 import { groupSignupStateLabels, isGroupSignupState, type GroupDirectoryFacet } from "./group-directory-link";
@@ -1364,6 +1365,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       {groupTags.ready && <GroupTagOverview key={detailsGroup.id} {...groupTags} busy={classificationControlsDisabled} groupId={detailsGroup.id}
         tagIds={detailsGroup.tagIds} canManage={canManage} />}
       {groupTagFeedback}{groupCategoryFeedback}{groupAudienceFeedback}
+      {canManage && <GroupVisibilitySettings key={departmentId + ":" + detailsGroup.id}
+        departmentId={departmentId} groupId={detailsGroup.id} csrfToken={csrfToken} status={detailsGroup.status ?? "active"} />}
       <p>{groupSignupStateLabels[publicSignupState(detailsGroup)]}</p>
       <GroupInfoPanel departmentId={departmentId} accountId={accountId} groupId={detailsGroup.id}
         csrfToken={csrfToken} catalogRevision={groupInfoCatalogRevision} />

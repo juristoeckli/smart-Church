@@ -19,9 +19,10 @@ import { CalendarTagDescriptionButton, CalendarTagDescriptionDialog, hasCalendar
 import { CalendarMeetingRequests } from "./CalendarMeetingRequests";
 import { CalendarInfoScreenManager } from "./CalendarInfoScreenManager";
 import { CalendarInitialSeriesAdjustments, duplicateInitialSeriesAdjustments, emptyInitialSeriesAdjustments, initialSeriesAdjustmentsPayload } from "./CalendarInitialSeriesAdjustments";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, Printer, Repeat2, RotateCcw, Trash2, X } from "lucide-react";
 import { checkInAppointmentTarget } from "../../check-in-navigation";
+import { isGroupAccessChange } from "../../group-access-realtime";
 import type { ModuleContext } from "../../module-registry";
 import { EventDescription, EventDescriptionEditor } from "../../EventDescription";
 import { EventDescriptionReferencePicker, useEventDescriptionReferences } from "../../EventDescriptionReferences";
@@ -156,6 +157,8 @@ const calendarVisibilityText = {
   it: { group: "Calendari visualizzati", all: "Seleziona tutti", none: "Deseleziona tutti", empty: "Nessun calendario selezionato", help: "Seleziona un calendario per vedere i suoi appuntamenti." },
 };
 
+const emptyChoices: ChoiceSet = { groups: [], signupGroups: [], events: [], resourceBookings: [], servicePlanTemplates: [], canSelectPeople: false };
+
 function savedCalendarSelection(key?: string): string[] | null {
   if (!key) return null;
   try {
@@ -184,7 +187,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   activeVisibility.current = { scope: visibilityScope, ids: chosenCalendars };
   const selectedCalendarIds = calendars.filter(({ id }) => chosenCalendars === null || chosenCalendars.includes(id)).map(({ id }) => id);
   const visibilityText = calendarVisibilityText[language];
-  function rememberCalendarSelection(ids: string[] | null) {
+  const rememberCalendarSelection = useCallback((ids: string[] | null) => {
     activeVisibility.current = { scope: visibilityScope, ids };
     setVisibility({ scope: visibilityScope, ids });
     if (visibilityKey) {
@@ -193,10 +196,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         else localStorage.setItem(visibilityKey, JSON.stringify(ids));
       } catch { /* Keep the in-memory selection when storage is unavailable. */ }
     }
-  }
+  }, [visibilityKey, visibilityScope]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [archivedAppointments, setArchivedAppointments] = useState<ArchivedAppointment[]>([]);
-  const [choices, setChoices] = useState<ChoiceSet>({ groups: [], signupGroups: [], events: [], resourceBookings: [], servicePlanTemplates: [], canSelectPeople: false });
+  const [choices, setChoices] = useState<ChoiceSet>(emptyChoices);
   const [personSearch, setPersonSearch] = useState("");
   const [personChoices, setPersonChoices] = useState<PersonChoice[]>([]);
   const [tagDefinitions, setTagDefinitions] = useState<{ departmentId: string; rows: CalendarTagDefinition[] }>();
@@ -328,6 +331,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const printScope = JSON.stringify([departmentId, accountId, range.from, range.to, queryTimeZone, meetingRequests, showTimeGrid]);
 
   const loadVersion = useRef(0);
+  const groupAccessVersion = useRef(0);
+  const recheckSelection = useRef<string | undefined>(undefined);
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
     setLoading(true); setLoadedPrintScope(""); setError("");
@@ -342,6 +347,15 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         api<ChoiceSet>("/api/modules/church-calendar/choices", { headers }),
       ]);
       if (version !== loadVersion.current) return;
+      if (recheckSelection.current === visibilityScope) {
+        recheckSelection.current = undefined;
+        const ids = activeVisibility.current.scope === visibilityScope ? activeVisibility.current.ids : null;
+        if (ids) {
+          const visibleIds = new Set(calendarRows.map(({ id }) => id));
+          const validIds = ids.filter(id => visibleIds.has(id));
+          if (validIds.length !== ids.length) rememberCalendarSelection(validIds);
+        }
+      }
       setLoadedCalendars({ scope: visibilityScope, rows: calendarRows });
       setAppointments(eventRows);
       setLoadedPrintScope(printScope);
@@ -351,7 +365,31 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     } finally {
       if (version === loadVersion.current) setLoading(false);
     }
-  }, [headers, printScope, range.from, range.to, queryTimeZone, meetingRequests, showTimeGrid, visibilityScope]);
+  }, [headers, printScope, range.from, range.to, queryTimeZone, meetingRequests, rememberCalendarSelection, showTimeGrid, visibilityScope]);
+
+  const recheckGroupAccess = useEffectEvent(() => {
+    groupAccessVersion.current += 1;
+    if (latestCalendarOpen.current) handledCalendarOpen.current = null;
+    recheckSelection.current = visibilityScope;
+    // Existing rows and dialogs can contain details the viewer can no longer open.
+    setLoadedCalendars(undefined);
+    setAppointments([]);
+    setChoices(emptyChoices);
+    setCalendarEdit(null);
+    setGroupId("");
+    setAttendance(undefined);
+    setShowArchive(false);
+    setArchivedAppointments([]);
+    setIssuedFeed(current => current?.confidential ? null : current);
+    if (editing || calendars.some(calendar => calendar.id === draft.calendarId && calendar.scope === "group")
+      || draft.signupGroupId || draft.descriptionMarkdown || newResourceBookings.length) {
+      closeAppointmentForm();
+      setEditing(null);
+      setDraft(initialDraft());
+      setExtraDates([]);
+    }
+    void load();
+  });
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -359,14 +397,18 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const unsubscribeCalendar = realtime?.subscribe("module:church-calendar:changed", refresh);
     const unsubscribeCore = realtime?.subscribe("core:data:changed", refresh);
     const unsubscribeResources = realtime?.subscribe("module:resource-scheduler:changed", refresh);
+    const unsubscribeGroups = realtime?.subscribe("core:groups:changed", event => {
+      if (event.departmentId === departmentId && isGroupAccessChange(event.payload)) recheckGroupAccess();
+    });
     window.addEventListener("focus", refresh);
     return () => {
       unsubscribeCalendar?.();
       unsubscribeCore?.();
       unsubscribeResources?.();
+      unsubscribeGroups?.();
       window.removeEventListener("focus", refresh);
     };
-  }, [realtime, load]);
+  }, [departmentId, realtime, load]);
   useEffect(() => {
     if (!choices.canSelectPeople) { setPersonChoices([]); return; }
     if (draft.responsibleContactId) return;
@@ -656,6 +698,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setShowForm(true);
   }
   async function openEdit(item: Appointment) {
+    const accessVersion = groupAccessVersion.current;
     resetAppointmentSaveIssue();
     setConfirmRemoval(false);
     const defaultTemplateId = calendars.find((calendar) => calendar.id === item.calendarId)?.defaultServicePlanTemplateId;
@@ -677,10 +720,14 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     setRegistrationTemplateId("");
     setDraft({ timeZone: item.seriesTimeZone ?? "", calendarId: item.calendarId, title: item.title, subtitle: item.subtitle, description: item.description, descriptionMarkdown: item.descriptionMarkdown ?? null, startsAt: item.occurrenceStartAt.slice(0,16), endsAt: item.occurrenceEndAt.slice(0,16), allDay: item.allDay, place: item.place, url: item.url, internalOnly: item.internalOnly, tags: item.tags.join(", "), repeat: Boolean(item.recurrence), frequency: item.recurrence?.frequency ?? "weekly", interval: item.recurrence?.interval ?? 1, weekdays: item.recurrence?.weekdays ?? [], weekday: item.recurrence?.weekday ?? new Date(`${item.occurrenceStartAt.slice(0,10)}T00:00:00`).getDay(), weekOfMonth: item.recurrence?.weekOfMonth ?? monthlyWeekdayParts(new Date(`${item.occurrenceStartAt.slice(0,10)}T00:00:00`)).weekOfMonth, endsOn: item.recurrence?.endsOn ?? "", count: item.recurrence?.count ? String(item.recurrence.count) : "", manualDates: item.recurrence?.dates?.join(", ") ?? "", linkedEventId: item.linkedEventId ?? "", resourceBookingIds: item.resourceBookingIds, signupGroupId: item.signupGroupId ?? "", responsibleContactId: item.responsibleContactId ?? "" });
     if (item.canManage) {
-      try { setExtraDates(await api<ExtraDate[]>(`/api/modules/church-calendar/appointments/${item.appointmentId}/extra-dates`, { headers })); }
-      catch (reason) { setError(reason instanceof Error ? reason.message : "Could not load extra dates."); }
+      try {
+        const dates = await api<ExtraDate[]>(`/api/modules/church-calendar/appointments/${item.appointmentId}/extra-dates`, { headers });
+        if (accessVersion === groupAccessVersion.current) setExtraDates(dates);
+      } catch (reason) {
+        if (accessVersion === groupAccessVersion.current) setError(reason instanceof Error ? reason.message : "Could not load extra dates.");
+      }
     }
-    setShowForm(true);
+    if (accessVersion === groupAccessVersion.current) setShowForm(true);
   }
 
   const handledCalendarOpen = useRef<number | null>(null);
@@ -703,10 +750,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     }
     if (loading || loadedPrintScope !== printScope) return;
     handledCalendarOpen.current = target.requestId;
+    const accessVersion = groupAccessVersion.current;
     const matchesTarget = (item: Appointment) => item.appointmentId === target.appointmentId
       && (item.originalOccurrenceStartAt ?? item.occurrenceStartAt) === target.originalStartAt;
     const showAppointment = (occurrence?: Appointment) => {
       if (latestCalendarOpen.current?.requestId !== target.requestId) return;
+      if (accessVersion !== groupAccessVersion.current) return;
       onCalendarAppointmentOpened?.(target.requestId);
       if (!occurrence) {
         setError("The linked appointment is no longer available.");
@@ -971,10 +1020,11 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   }
 
   async function changeSubscription(calendar: Calendar, method: "POST" | "DELETE") {
+    const accessVersion = groupAccessVersion.current;
     setBusy(true); setError(""); setNotice(""); setIssuedFeed(null);
     try {
       const result = await api<{ url?: string }>(`/api/modules/church-calendar/calendars/${calendar.id}/subscription`, { method, headers: mutationHeaders, body: "{}" });
-      if (result.url) setIssuedFeed({ url: new URL(result.url, window.location.origin).toString(), departmentId, name: calendar.name, confidential: true });
+      if (result.url && accessVersion === groupAccessVersion.current) setIssuedFeed({ url: new URL(result.url, window.location.origin).toString(), departmentId, name: calendar.name, confidential: true });
       setNotice(method === "DELETE" ? "Calendar subscription revoked." : calendar.hasSubscription ? "Previous subscription link replaced." : "Calendar subscription created.");
       await load();
     } catch (reason) {
@@ -998,7 +1048,12 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   async function toggleArchive() {
     if (!showArchive) {
       setError("");
-      try { setArchivedAppointments(await api<ArchivedAppointment[]>("/api/modules/church-calendar/archive", { headers })); }
+      const accessVersion = groupAccessVersion.current;
+      try {
+        const rows = await api<ArchivedAppointment[]>("/api/modules/church-calendar/archive", { headers });
+        if (accessVersion !== groupAccessVersion.current) return;
+        setArchivedAppointments(rows);
+      }
       catch (reason) { setError(reason instanceof Error ? reason.message : "Could not load the calendar archive."); return; }
     }
     setShowArchive(!showArchive);
@@ -1229,7 +1284,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           {calendar.hasSubscription && <button type="button" className="church-calendar-feed-button" disabled={busy} onClick={() => void changeSubscription(calendar, "DELETE")}>Revoke</button>}
         </div>)}
       </section>}
-      <CalendarEmailUpdates key={JSON.stringify([accountId, departmentId])} departmentId={departmentId} csrfToken={csrfToken} />
+      {calendarsReady && <CalendarEmailUpdates key={JSON.stringify([accountId, departmentId])} departmentId={departmentId} csrfToken={csrfToken} />}
       {canManageTags && <CalendarPublicAgendas key={`${accountId ?? ""}:${departmentId}`} departmentId={departmentId} csrfToken={csrfToken}
         calendars={calendars.filter((calendar) => calendar.scope === "community" && calendar.hasPublicFeed)} />}
       {issuedFeed?.departmentId === departmentId && <section className="church-calendar-feed-result" aria-label="Calendar link">

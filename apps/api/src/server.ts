@@ -570,7 +570,8 @@ app.addHook("preHandler", async (request, reply) => {
     || /^\/api\/modules\/calendar-sync\/oauth\/callback\/(google|microsoft)$/.test(new URL(request.url, "http://localhost").pathname)
   );
   const publicCalendarEmbedRequest = request.method === "GET" && publicCalendarEmbedPath.test(new URL(request.url, "http://localhost").pathname);
-  if (publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || demoModeEnabled && request.url === "/api/demo/login" || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
+  const publicGroupRequest = (request.method === "GET" || request.method === "HEAD") && /^\/api\/public\/groups\/[^/?]+\/?(?:\?.*)?$/.test(request.url);
+  if (publicGroupRequest || publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || demoModeEnabled && request.url === "/api/demo/login" || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
   if (request.url.startsWith("/api/modules/presenter/public/") || ["/api/public/signage/pair","/api/public/signage/pairing/start","/api/public/signage/pairing/status"].includes(request.url)) return;
   if (!databaseReady) return;
   const authorization = request.headers.authorization;
@@ -5564,6 +5565,7 @@ try {
       if (extname(pathname)) return reply.code(404).send({ error: "Not found." });
       target = resolve(webRoot, "index.html");
     }
+    if (/^\/group\/[^/]+\/?$/i.test(pathname)) reply.header("X-Robots-Tag", "noindex, nofollow");
     reply.type(webContentTypes.get(extname(target).toLowerCase()) ?? "application/octet-stream");
     reply.header("Cache-Control", target.includes(`${sep}assets${sep}`) ? "public, max-age=31536000, immutable" : "no-cache");
     if (request.method === "HEAD") return reply.code(200).send();

@@ -65,6 +65,7 @@ const server = createServer(async (request, response) => {
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("X-Frame-Options", "DENY");
   response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (/^\/group\/[^/]+\/?$/i.test(pathname)) response.setHeader("X-Robots-Tag", "noindex, nofollow");
   const attendanceScanner = pathname === "/check-in-camera.html" && target === resolve(root, "check-in-camera.html");
   response.setHeader("Permissions-Policy", attendanceScanner
     ? "camera=(self), microphone=(), geolocation=()"
