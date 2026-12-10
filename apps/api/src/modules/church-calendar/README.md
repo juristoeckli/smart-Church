@@ -45,6 +45,8 @@ Site administrators can enable **Show public registration links** in Website Cal
 
 Site administrators can separately enable **Show appointment images**. Public images follow the exact approved occurrence and are withdrawn when the appointment becomes hidden, private, canceled, unavailable, or needs a refresh after a move. The page uses the saved alt text, focal point, image credit, and AI label. The image setting is included in Calendar standby snapshots from v19.
 
+Site administrators can approve managed Calendar tags as visitor topics. Visitors can combine a calendar and a topic filter. Per-occurrence tags take precedence over series tags. Topic approvals follow the stable source key when a tag is renamed and stop showing tags whose definitions are removed. Calendar standby snapshots preserve topic approvals from v20.
+
 ## Follow-up parity work
 
 The iCalendar feed expands appointments one year ahead. Resource bookings and event staffing remain available through the signed-in Calendar.

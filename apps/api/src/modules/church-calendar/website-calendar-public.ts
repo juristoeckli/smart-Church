@@ -5,6 +5,8 @@ import type { ModuleServerContext } from "../module-sdk.js";
 import { websiteCalendarWindow } from "./website-calendar.js";
 import { readWebsiteCalendarRegistrationLinks, type RegistrationLinks } from "./website-calendar-registration-links.js";
 import { readWebsiteCalendarImageMetadata, type WebsiteCalendarImageMetadata } from "./website-calendar-image.js";
+import { normalizeWebsiteCalendarTopicKey, readWebsiteCalendarOccurrenceTopicKeys, readWebsiteCalendarTopicChoices,
+  type WebsiteCalendarTopicChoice } from "./website-calendar-topics.js";
 import {
   listWebsitePublicCalendars, readWebsiteCalendarOccurrencesForReferences,
   type WebsiteCalendarOccurrence, type WebsiteCalendarReference, type WebsiteCalendarWindow,
@@ -15,13 +17,13 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const cacheBatchSize = 100;
 const contentPolicy = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const copy = {
-  en: { title: "Website calendar", unavailable: "This calendar page is unavailable.", filters: "Filter events by calendar",
+  en: { title: "Website calendar", unavailable: "This calendar page is unavailable.", filters: "Filter events by calendar", topics: "Filter events by topic", allTopics: "All topics",
     all: "All calendars", allDay: "All day", details: "Event website", groupRegistration: "Sign up for the group", eventRegistration: "Register for the event", aiImage: "AI-generated image", empty: "No events match this selection." },
-  de: { title: "Website-Kalender", unavailable: "Diese Kalenderseite ist nicht verfügbar.", filters: "Veranstaltungen nach Kalender filtern",
+  de: { title: "Website-Kalender", unavailable: "Diese Kalenderseite ist nicht verfügbar.", filters: "Veranstaltungen nach Kalender filtern", topics: "Veranstaltungen nach Thema filtern", allTopics: "Alle Themen",
     all: "Alle Kalender", allDay: "Ganztägig", details: "Website zur Veranstaltung", groupRegistration: "Für die Gruppe anmelden", eventRegistration: "Für die Veranstaltung anmelden", aiImage: "KI-generiertes Bild", empty: "Für diese Auswahl sind keine Veranstaltungen vorhanden." },
-  fr: { title: "Calendrier du site", unavailable: "Cette page de calendrier est indisponible.", filters: "Filtrer les événements par calendrier",
+  fr: { title: "Calendrier du site", unavailable: "Cette page de calendrier est indisponible.", filters: "Filtrer les événements par calendrier", topics: "Filtrer les événements par sujet", allTopics: "Tous les sujets",
     all: "Tous les calendriers", allDay: "Toute la journée", details: "Site de l’événement", groupRegistration: "S’inscrire au groupe", eventRegistration: "S’inscrire à l’événement", aiImage: "Image générée par IA", empty: "Aucun événement ne correspond à cette sélection." },
-  it: { title: "Calendario del sito", unavailable: "Questa pagina del calendario non è disponibile.", filters: "Filtra gli eventi per calendario",
+  it: { title: "Calendario del sito", unavailable: "Questa pagina del calendario non è disponibile.", filters: "Filtra gli eventi per calendario", topics: "Filtra gli eventi per argomento", allTopics: "Tutti gli argomenti",
     all: "Tutti i calendari", allDay: "Tutto il giorno", details: "Sito dell’evento", groupRegistration: "Iscriviti al gruppo", eventRegistration: "Iscriviti all’evento", aiImage: "Immagine generata con IA", empty: "Nessun evento corrisponde a questa selezione." },
 };
 type Language = keyof typeof copy;
@@ -31,16 +33,17 @@ const locales = Object.fromEntries(Object.keys(copy).map(language => [language, 
 }])) as Record<Language, { date: Intl.DateTimeFormat; time: Intl.DateTimeFormat }>;
 
 type Settings = {
-  departmentId: string; title: string; calendarIds: string[];
+  departmentId: string; title: string; calendarIds: string[]; topicKeys: string[];
   horizonDays: number; displayLimit: number; timeZone: string | null; clock: Date; showRegistrationLinks: boolean; showAppointmentImages: boolean;
 };
 type Choice = { id: string; name: string };
+type CalendarFilters = { calendar?: string; topic?: string };
 type CachedReference = WebsiteCalendarReference & {
   calendarId: string; startsAt: string; cursorStart: string; cursorOriginal: string;
   previewTitle: string | null; previewText: string | null;
 };
 type CalendarPage = {
-  title: string; calendars: Choice[]; occurrences: WebsiteCalendarOccurrence[];
+  title: string; calendars: Choice[]; topics: WebsiteCalendarTopicChoice[]; occurrences: WebsiteCalendarOccurrence[];
   registrationLinks: Map<string, RegistrationLinks>; images: Map<string, WebsiteCalendarImageMetadata>;
 };
 
@@ -129,14 +132,25 @@ function renderOccurrence(language: Language, occurrence: WebsiteCalendarOccurre
     ${links ? `<p class="event-links">${links}</p>` : ""}</div></article>`;
 }
 
-function renderPage(language: Language, pageId: string, activeCalendar: string | undefined, page: CalendarPage) {
+function filterUrl(pageId: string, filters: CalendarFilters) {
+  const parameters = new URLSearchParams();
+  if (filters.calendar) parameters.set("calendar", filters.calendar);
+  if (filters.topic) parameters.set("topic", filters.topic);
+  return escapeHtml(base + pageId + (parameters.size ? "?" + parameters : ""));
+}
+
+function renderPage(language: Language, pageId: string, filters: CalendarFilters, page: CalendarPage) {
   const languageCopy = copy[language];
-  const rootLink = base + pageId;
   const choices = page.calendars.map(calendar =>
-    `<a href="${rootLink}?calendar=${calendar.id}"${activeCalendar === calendar.id ? ' aria-current="page"' : ""}>${escapeHtml(calendar.name)}</a>`,
+    `<a href="${filterUrl(pageId, { ...filters, calendar: calendar.id })}"${filters.calendar === calendar.id ? ' aria-current="page"' : ""}>${escapeHtml(calendar.name)}</a>`,
   ).join("");
-  const navigation = choices || activeCalendar
-    ? `<nav aria-label="${escapeHtml(languageCopy.filters)}"><a href="${rootLink}"${activeCalendar ? "" : ' aria-current="page"'}>${escapeHtml(languageCopy.all)}</a>${choices}</nav>` : "";
+  const navigation = choices || filters.calendar
+    ? `<nav aria-label="${escapeHtml(languageCopy.filters)}"><a href="${filterUrl(pageId, { topic: filters.topic })}"${filters.calendar ? "" : ' aria-current="page"'}>${escapeHtml(languageCopy.all)}</a>${choices}</nav>` : "";
+  const topics = page.topics.map(topic =>
+    `<a href="${filterUrl(pageId, { ...filters, topic: topic.key })}"${filters.topic === topic.key ? ' aria-current="page"' : ""}>${escapeHtml(topic.name)}</a>`,
+  ).join("");
+  const topicNavigation = topics || filters.topic
+    ? `<nav aria-label="${escapeHtml(languageCopy.topics)}"><a href="${filterUrl(pageId, { calendar: filters.calendar })}"${filters.topic ? "" : ' aria-current="page"'}>${escapeHtml(languageCopy.allTopics)}</a>${topics}</nav>` : "";
   const byDay = new Map<string, WebsiteCalendarOccurrence[]>();
   for (const occurrence of page.occurrences) {
     const day = occurrence.startsAt.slice(0, 10);
@@ -148,14 +162,14 @@ function renderPage(language: Language, pageId: string, activeCalendar: string |
     <h2 id="day-${day}"><time datetime="${day}">${escapeHtml(locales[language].date.format(startOfDay(day)))}</time></h2>
     ${occurrences.map(occurrence => renderOccurrence(language, occurrence,
       page.registrationLinks.get(occurrenceKey(occurrence)), renderPhoto(language, pageId, occurrence, page.images.get(occurrence.appointmentId)))).join("")}</section>`).join("");
-  return html(language, page.title, navigation + (sections || `<p class="empty">${escapeHtml(languageCopy.empty)}</p>`));
+  return html(language, page.title, navigation + topicNavigation + (sections || `<p class="empty">${escapeHtml(languageCopy.empty)}</p>`));
 }
 
 function occurrenceKey(occurrence: WebsiteCalendarReference) {
   return occurrence.appointmentId + ":" + occurrence.originalStart;
 }
 
-async function readCachedLiveOccurrences(client: PoolClient, settings: Settings, calendarIds: string[], window: WebsiteCalendarWindow) {
+async function readCachedLiveOccurrences(client: PoolClient, settings: Settings, calendarIds: string[], window: WebsiteCalendarWindow, topic?: string) {
   const occurrences: WebsiteCalendarOccurrence[] = [];
   const limit = Math.min(settings.displayLimit, 100);
   let cursor: CachedReference | undefined;
@@ -181,9 +195,11 @@ async function readCachedLiveOccurrences(client: PoolClient, settings: Settings,
     if (!rows.length) break;
     const live = await readWebsiteCalendarOccurrencesForReferences(client, settings.departmentId, calendarIds, window, rows);
     const visible = new Map(live.map(occurrence => [occurrenceKey(occurrence), occurrence]));
+    const topicMatches = topic && await readWebsiteCalendarOccurrenceTopicKeys(client, settings.departmentId, live, [topic]);
     for (const cached of rows) {
       const occurrence = visible.get(occurrenceKey(cached));
-      if (occurrence?.calendarId !== cached.calendarId || occurrence.startsAt !== cached.startsAt) continue;
+      if (occurrence?.calendarId !== cached.calendarId || occurrence.startsAt !== cached.startsAt
+        || (topic && !(topicMatches && topicMatches.get(occurrenceKey(occurrence))?.includes(topic)))) continue;
       occurrences.push({
         ...occurrence,
         title: cached.previewTitle ?? occurrence.title,
@@ -197,12 +213,12 @@ async function readCachedLiveOccurrences(client: PoolClient, settings: Settings,
   return occurrences;
 }
 
-async function readPage(pool: Pool, pageId: string, activeCalendar: string | undefined): Promise<CalendarPage | null> {
+async function readPage(pool: Pool, pageId: string, filters: CalendarFilters): Promise<CalendarPage | null> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const { rows: [settings] } = await client.query<Settings>(
-      `SELECT page.department_id AS "departmentId",page.title,page.calendar_ids AS "calendarIds",
+      `SELECT page.department_id AS "departmentId",page.title,page.calendar_ids AS "calendarIds",page.website_tag_keys AS "topicKeys",
               page.horizon_days AS "horizonDays",page.display_limit AS "displayLimit",site.time_zone AS "timeZone",now() AS clock,
               page.show_registration_links AS "showRegistrationLinks",page.show_appointment_images AS "showAppointmentImages"
          FROM church_calendar_website_settings page JOIN departments site ON site.id=page.department_id
@@ -215,9 +231,11 @@ async function readPage(pool: Pool, pageId: string, activeCalendar: string | und
     }
     const allowed = new Set(settings.calendarIds);
     const calendars = (await listWebsitePublicCalendars(client, settings.departmentId)).filter(calendar => allowed.has(calendar.id));
-    const selected = calendars.filter(calendar => !activeCalendar || calendar.id === activeCalendar).map(calendar => calendar.id);
+    const selected = calendars.filter(calendar => !filters.calendar || calendar.id === filters.calendar).map(calendar => calendar.id);
+    const topics = calendars.length ? await readWebsiteCalendarTopicChoices(client, settings.departmentId, settings.topicKeys) : [];
     const window = websiteCalendarWindow(settings.horizonDays, settings.timeZone, settings.clock);
-    const occurrences = await readCachedLiveOccurrences(client, settings, selected, window);
+    const occurrences = !filters.topic || topics.some(topic => topic.key === filters.topic)
+      ? await readCachedLiveOccurrences(client, settings, selected, window, filters.topic) : [];
     const registrationLinks = settings.showRegistrationLinks
       ? await readWebsiteCalendarRegistrationLinks(client, settings.departmentId, occurrences, settings.clock)
       : new Map<string, RegistrationLinks>();
@@ -225,7 +243,7 @@ async function readPage(pool: Pool, pageId: string, activeCalendar: string | und
       ? await readWebsiteCalendarImageMetadata(client, settings.departmentId, occurrences.map(occurrence => occurrence.appointmentId))
       : new Map<string, WebsiteCalendarImageMetadata>();
     await client.query("COMMIT");
-    return { title: settings.title, calendars, occurrences, registrationLinks, images };
+    return { title: settings.title, calendars, topics, occurrences, registrationLinks, images };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -237,7 +255,7 @@ async function readPage(pool: Pool, pageId: string, activeCalendar: string | und
 export function registerPublicWebsiteCalendar(
   app: FastifyInstance, context: Pick<ModuleServerContext, "pool" | "isDatabaseReady" | "activation">,
 ) {
-  app.get<{ Params: { pageId: string }; Querystring: { calendar?: string } }>(base + ":pageId", async (request, reply) => {
+  app.get<{ Params: { pageId: string }; Querystring: CalendarFilters }>(base + ":pageId", async (request, reply) => {
     reply.type("text/html; charset=utf-8")
       .header("Content-Security-Policy", contentPolicy)
       .header("Cache-Control", "no-store")
@@ -248,14 +266,16 @@ export function registerPublicWebsiteCalendar(
     const unavailable = () => reply.code(404).send(html(language, copy[language].title, `<p class="empty">${escapeHtml(copy[language].unavailable)}</p>`));
     const { pool, activation, isDatabaseReady } = context;
     const { pageId } = request.params;
-    const { calendar } = request.query;
+    const { calendar, topic } = request.query;
+    const topicKey = normalizeWebsiteCalendarTopicKey(topic);
     if (!pool || !isDatabaseReady() || !activation.isEnabled() || !uuid.test(pageId)
-      || (calendar !== undefined && (typeof calendar !== "string" || !uuid.test(calendar)))) return unavailable();
+      || (calendar !== undefined && (typeof calendar !== "string" || !uuid.test(calendar)))
+      || (topic !== undefined && !topicKey)) return unavailable();
     try {
       const id = pageId.toLowerCase();
-      const selected = calendar?.toLowerCase();
-      const page = await readPage(pool, id, selected);
-      return page ? reply.send(renderPage(language, id, selected, page)) : unavailable();
+      const filters = { calendar: calendar?.toLowerCase(), topic: topicKey ?? undefined };
+      const page = await readPage(pool, id, filters);
+      return page ? reply.send(renderPage(language, id, filters, page)) : unavailable();
     } catch (error) {
       request.log.error({ err: error }, "Could not read the public Website Calendar page.");
       return unavailable();

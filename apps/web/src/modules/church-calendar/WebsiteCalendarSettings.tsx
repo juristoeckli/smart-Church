@@ -6,6 +6,7 @@ import "./website-calendar-settings.css";
 
 type SettingsProps = ModuleSettingsContext & { onImportedContentChange?: () => void };
 type CalendarChoice = { id: string; name: string };
+type TopicChoice = { key: string; name: string };
 type Page = {
   title: string;
   calendarIds: string[];
@@ -14,6 +15,7 @@ type Page = {
   enabled: boolean;
   showRegistrationLinks: boolean;
   showAppointmentImages: boolean;
+  topicKeys: string[];
 };
 type Settings = Page & {
   pageId: string | null;
@@ -23,6 +25,7 @@ type Settings = Page & {
   importComplete: boolean | null;
   occurrenceCount: number;
   calendars: CalendarChoice[];
+  topics: TopicChoice[];
 };
 type Draft = Omit<Page, "horizonDays" | "displayLimit"> & { horizonDays: string; displayLimit: string };
 type Operation = "save" | "import";
@@ -32,11 +35,13 @@ const publicRoute = "/api/public/church-calendar/website-calendar";
 const translations = translationsForModule("church-calendar");
 const titleLimit = 120;
 const calendarLimit = 100;
+const topicLimit = 100;
 const maxHorizon = 366;
 const maxDisplay = 100;
 const refreshInterval = 60_000;
 const noDraft: Draft = {
   title: "", calendarIds: [], horizonDays: "", displayLimit: "", enabled: false, showRegistrationLinks: false, showAppointmentImages: false,
+  topicKeys: [],
 };
 const loadFallback = "Could not load Website Calendar settings.";
 const staleSettings = "Website Calendar settings changed. Reload before saving.";
@@ -48,13 +53,17 @@ const settingsErrors = new Set([
   "This location is read-only.",
   "Choose calendars with an active public feed at this location.",
   "Choose each public calendar only once.",
+  "Choose valid Website Calendar topics.",
+  "Choose each Website Calendar topic only once.",
+  "Choose Website Calendar topics from this location.",
   "Enter a title for Website Calendar.",
   "Enable Website Calendar before importing appointments.",
 ]);
 
-function draftFor({ title, calendarIds, horizonDays, displayLimit, enabled, showRegistrationLinks, showAppointmentImages }: Settings): Draft {
+function draftFor({ title, calendarIds, horizonDays, displayLimit, enabled, showRegistrationLinks, showAppointmentImages, topicKeys }: Settings): Draft {
   return {
-    title, calendarIds, horizonDays: String(horizonDays), displayLimit: String(displayLimit), enabled, showRegistrationLinks, showAppointmentImages,
+    title, calendarIds, horizonDays: String(horizonDays), displayLimit: String(displayLimit),
+    enabled, showRegistrationLinks, showAppointmentImages, topicKeys,
   };
 }
 
@@ -70,14 +79,14 @@ async function errorMessage(response: Response, fallback: string) {
 }
 
 async function readSettings(response: Response): Promise<Settings> {
-  const result = await response.json() as Omit<Settings, "showRegistrationLinks" | "showAppointmentImages"> & {
-    showRegistrationLinks?: boolean;
-    showAppointmentImages?: boolean;
-  };
+  type CompatibleField = "showRegistrationLinks" | "showAppointmentImages" | "topicKeys" | "topics";
+  const result = await response.json() as Omit<Settings, CompatibleField> & Partial<Pick<Settings, CompatibleField>>;
   return {
     ...result,
     showRegistrationLinks: result.showRegistrationLinks === true,
     showAppointmentImages: result.showAppointmentImages === true,
+    topicKeys: result.topicKeys ?? [],
+    topics: result.topics ?? [],
   };
 }
 
@@ -96,6 +105,7 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
   const [settings, setSettings] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<Draft>(noDraft);
   const [calendarChoice, setCalendarChoice] = useState("");
+  const [topicChoice, setTopicChoice] = useState("");
   const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
   const [operation, setOperation] = useState<Operation | null>(null);
@@ -128,6 +138,7 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
         setSettings(data);
         setDraft(draftFor(data));
         setCalendarChoice("");
+        setTopicChoice("");
         setConflict(false);
       })
       .catch((reason: unknown) => {
@@ -167,6 +178,7 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
           importComplete: data.importComplete,
           occurrenceCount: data.occurrenceCount,
           calendars: data.calendars,
+          topics: data.topics,
         });
       } catch {
         if (controller.signal.aborted) return;
@@ -194,11 +206,16 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
     || settings.showAppointmentImages !== draft.showAppointmentImages
     || settings.calendarIds.length !== draft.calendarIds.length
     || draft.calendarIds.some(id => !settings.calendarIds.includes(id))
+    || settings.topicKeys.length !== draft.topicKeys.length
+    || draft.topicKeys.some((key, index) => key !== settings.topicKeys[index])
   ));
   const busy = loading || operation !== null;
   const calendarNames = new Map(settings?.calendars.map(calendar => [calendar.id, calendar.name]));
   const available = settings?.calendars.filter(calendar => !draft.calendarIds.includes(calendar.id)) ?? [];
   const canApprove = draft.calendarIds.length < calendarLimit && available.some(calendar => calendar.id === calendarChoice);
+  const topicNames = new Map(settings?.topics.map(topic => [topic.key, topic.name]));
+  const availableTopics = settings?.topics.filter(topic => !draft.topicKeys.includes(topic.key)) ?? [];
+  const canApproveTopic = draft.topicKeys.length < topicLimit && availableTopics.some(topic => topic.key === topicChoice);
   const canImport = published && !dirty;
 
   async function run(action: Operation) {
@@ -215,6 +232,7 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
       ? {
         expectedRevision: settings.revision, title, calendarIds: draft.calendarIds, horizonDays, displayLimit,
         enabled: draft.enabled, showRegistrationLinks: draft.showRegistrationLinks, showAppointmentImages: draft.showAppointmentImages,
+        topicKeys: draft.topicKeys,
       }
       : { expectedRevision: settings.revision };
     try {
@@ -236,6 +254,7 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
       setSettings(updated);
       setDraft(draftFor(updated));
       setCalendarChoice("");
+      setTopicChoice("");
       setNotice(action === "save" ? "Website Calendar settings saved." : "Website Calendar import finished.");
     } catch {
       if (!controller.signal.aborted) setError(fallback);
@@ -321,6 +340,33 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
             setCalendarChoice("");
           }}>{t("Approve calendar")}</button>
           {draft.calendarIds.length >= calendarLimit && <p>{t("You can approve up to 100 calendars.")}</p>}
+        </fieldset>
+        <fieldset disabled={busy || conflict}>
+          <legend>{t("Approved appointment topics")}</legend>
+          <p>{t("Visitors can filter by approved appointment topics in addition to calendars.")}</p>
+          {draft.topicKeys.length ? <ul>
+            {draft.topicKeys.map(key => {
+              const name = topicNames.get(key) ?? t("Unavailable topic");
+              return <li key={key}><strong>{name}</strong>
+                <button className="button button-secondary" type="button" aria-label={`${t("Remove topic approval for")} ${name}`}
+                  onClick={() => edit({ topicKeys: draft.topicKeys.filter(topicKey => topicKey !== key) })}>
+                  {t("Remove topic approval")}
+                </button>
+              </li>;
+            })}
+          </ul> : <p>{t("No appointment topics are approved.")}</p>}
+          <label>{t("Appointment topic to approve")}
+            <select value={topicChoice} disabled={draft.topicKeys.length >= topicLimit || !availableTopics.length}
+              onChange={event => setTopicChoice(event.target.value)}>
+              <option value="">{t(availableTopics.length ? "Choose an appointment topic" : "No other appointment topics available")}</option>
+              {availableTopics.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}
+            </select>
+          </label>
+          <button className="button button-secondary" type="button" disabled={!canApproveTopic} onClick={() => {
+            edit({ topicKeys: [...draft.topicKeys, topicChoice] });
+            setTopicChoice("");
+          }}>{t("Approve topic")}</button>
+          {draft.topicKeys.length >= topicLimit && <p>{t("You can approve up to 100 appointment topics.")}</p>}
         </fieldset>
         <div className="form-actions">
           <button className="button button-primary" type="submit" disabled={busy || conflict || !dirty || !valid}>

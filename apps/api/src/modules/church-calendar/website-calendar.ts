@@ -7,6 +7,7 @@ import { appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
 import {
   listWebsitePublicCalendars, readWebsiteCalendarOccurrences, type WebsiteCalendarWindow,
 } from "./website-calendar-occurrences.js";
+import { isWebsiteCalendarTopicKey, normalizeWebsiteCalendarTopicKey, type WebsiteCalendarTopicChoice } from "./website-calendar-topics.js";
 
 const base = "/api/modules/church-calendar/website-calendar";
 const importInterval = "30 minutes";
@@ -29,13 +30,14 @@ const unavailable = { error: "Website Calendar is temporarily unavailable." };
 const stale = { error: "Website Calendar settings changed. Reload before saving." };
 const pageDisabled = { error: "Enable Website Calendar before importing appointments." };
 const invalidCalendars = { error: "Choose calendars with an active public feed at this location." };
+const invalidTopics = { error: "Choose valid Website Calendar topics." };
 
 type Revision = { expectedRevision: number };
 type Preferences = {
   title: string; calendarIds: string[]; horizonDays: number; displayLimit: number; enabled: boolean;
-  showRegistrationLinks: boolean; showAppointmentImages: boolean;
+  showRegistrationLinks: boolean; showAppointmentImages: boolean; topicKeys: string[];
 };
-type PublicationPreferences = "showRegistrationLinks" | "showAppointmentImages";
+type PublicationPreferences = "showRegistrationLinks" | "showAppointmentImages" | "topicKeys";
 type PreferencesInput = Omit<Preferences, PublicationPreferences> & Partial<Pick<Preferences, PublicationPreferences>>;
 type SavedSettings = Preferences & {
   pageId: string; revision: number; lastImportAt: Date | null; nextImportAt: Date | null; importComplete: boolean | null;
@@ -49,11 +51,12 @@ type DueImport = { department_id: string; due_at: string };
 type WorkerContext = Pick<ModuleServerContext, "pool" | "activation" | "isDatabaseReady" | "lockDepartmentForWrite">;
 
 const columns = `page_id AS "pageId",revision,title,calendar_ids AS "calendarIds",horizon_days AS "horizonDays",
-  display_limit AS "displayLimit",enabled,show_registration_links AS "showRegistrationLinks",show_appointment_images AS "showAppointmentImages",
+  display_limit AS "displayLimit",enabled,show_registration_links AS "showRegistrationLinks",
+  show_appointment_images AS "showAppointmentImages",website_tag_keys AS "topicKeys",
   last_import_at AS "lastImportAt",next_import_at AS "nextImportAt",import_complete AS "importComplete"`;
 const emptySettings: Settings = {
   pageId: null, revision: 0, title: "Church Calendar", calendarIds: [], horizonDays: 90, displayLimit: 20, enabled: false,
-  showRegistrationLinks: false, showAppointmentImages: false, lastImportAt: null, nextImportAt: null, importComplete: null,
+  showRegistrationLinks: false, showAppointmentImages: false, topicKeys: [], lastImportAt: null, nextImportAt: null, importComplete: null,
 };
 
 export function websiteCalendarWindow(horizonDays: number, timeZone: string | null, clock: Date): WebsiteCalendarWindow {
@@ -93,31 +96,38 @@ async function lockWebsiteCalendar(client: PoolClient, departmentId: string, wai
   return lock?.acquired === true;
 }
 
-function sameCalendars(current: Settings, desired: Preferences) {
-  return current.calendarIds.length === desired.calendarIds.length
-    && current.calendarIds.every((id, index) => id === desired.calendarIds[index]);
+function sameOrder(current: readonly string[], desired: readonly string[]) {
+  return current.length === desired.length && current.every((id, index) => id === desired[index]);
+}
+
+async function listTopicChoices(client: PoolClient, departmentId: string) {
+  const { rows } = await client.query<WebsiteCalendarTopicChoice>(`
+    SELECT tag_key AS key,name FROM church_calendar_tag_definitions
+     WHERE department_id=$1 ORDER BY lower(name),tag_key`, [departmentId]);
+  return rows.filter(topic => isWebsiteCalendarTopicKey(topic.key));
 }
 
 async function saveSettings(client: PoolClient, departmentId: string, current: Settings, desired: Preferences) {
   const args = [departmentId, desired.title, desired.calendarIds, desired.horizonDays, desired.displayLimit, desired.enabled,
-    desired.showRegistrationLinks, desired.showAppointmentImages];
+    desired.showRegistrationLinks, desired.showAppointmentImages, desired.topicKeys];
   const { rows: [settings] } = current.pageId
     ? await client.query<SavedSettings>(`
         UPDATE church_calendar_website_settings SET title=$2,calendar_ids=$3,horizon_days=$4,display_limit=$5,enabled=$6,
-          show_registration_links=$7,show_appointment_images=$8,revision=revision+1,
-          next_import_at=CASE WHEN NOT $6 THEN NULL WHEN NOT enabled OR $10 THEN statement_timestamp() ELSE next_import_at END
-         WHERE department_id=$1 AND revision=$9 RETURNING ${columns}`,
-      [...args, current.revision, current.horizonDays !== desired.horizonDays || !sameCalendars(current, desired)])
+          show_registration_links=$7,show_appointment_images=$8,website_tag_keys=$9,revision=revision+1,
+          next_import_at=CASE WHEN NOT $6 THEN NULL WHEN NOT enabled OR $11 THEN statement_timestamp() ELSE next_import_at END
+         WHERE department_id=$1 AND revision=$10 RETURNING ${columns}`,
+      [...args, current.revision, current.horizonDays !== desired.horizonDays || !sameOrder(current.calendarIds, desired.calendarIds)])
     : await client.query<SavedSettings>(`
         INSERT INTO church_calendar_website_settings(
-          department_id,title,calendar_ids,horizon_days,display_limit,enabled,show_registration_links,show_appointment_images,page_id,revision,next_import_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,CASE WHEN $6 THEN statement_timestamp() END)
+          department_id,title,calendar_ids,horizon_days,display_limit,enabled,show_registration_links,show_appointment_images,
+          website_tag_keys,page_id,revision,next_import_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1,CASE WHEN $6 THEN statement_timestamp() END)
         ON CONFLICT (department_id) DO NOTHING RETURNING ${columns}`, [...args, randomUUID()]);
   return settings;
 }
 
 async function settingsResponse(
-  client: PoolClient, departmentId: string, settings: Settings, calendars: Calendar[],
+  client: PoolClient, departmentId: string, settings: Settings, calendars: Calendar[], topics: WebsiteCalendarTopicChoice[],
 ) {
   const approved = new Set(settings.calendarIds);
   const eligible = calendars.filter(calendar => approved.has(calendar.id)).map(calendar => calendar.id);
@@ -126,7 +136,7 @@ async function settingsResponse(
       SELECT count(*)::int AS count FROM church_calendar_website_occurrences WHERE department_id=$1 AND calendar_id=ANY($2::uuid[])`,
     [departmentId, eligible])
     : { rows: [] };
-  return { ...settings, occurrenceCount: cache?.count ?? 0, calendars };
+  return { ...settings, occurrenceCount: cache?.count ?? 0, calendars, topics };
 }
 
 async function refreshWebsiteCalendar(client: PoolClient, departmentId: string, settings: Settings, site: Site) {
@@ -207,16 +217,20 @@ export function registerWebsiteCalendarSettings(app: FastifyInstance, context: M
           const current = await readSettings(client, departmentId, true);
           if (current.revision !== expectedRevision) return await reject(409, stale);
           const calendars = await listWebsitePublicCalendars(client, departmentId);
+          const topics = await listTopicChoices(client, departmentId);
           let saved = current;
           if (change.mode === "import") {
             if (!current.pageId || !current.enabled) return await reject(409, pageDisabled);
             saved = await refreshWebsiteCalendar(client, departmentId, current, site);
           } else {
+            const topicKeys = change.settings.topicKeys?.map(normalizeWebsiteCalendarTopicKey).filter(key => key !== null);
+            if (change.settings.topicKeys && topicKeys?.length !== change.settings.topicKeys.length) return await reject(400, invalidTopics);
             const desired = {
               ...change.settings, title: change.settings.title.trim(),
               calendarIds: change.settings.calendarIds.map(id => id.toLowerCase()),
               showRegistrationLinks: change.settings.showRegistrationLinks ?? current.showRegistrationLinks,
               showAppointmentImages: change.settings.showAppointmentImages ?? current.showAppointmentImages,
+              topicKeys: topicKeys ?? current.topicKeys,
             };
             if (!desired.title || desired.title.includes("\0")) return await reject(400, { error: "Enter a title for Website Calendar." });
             if (new Set(desired.calendarIds).size !== desired.calendarIds.length) {
@@ -224,17 +238,25 @@ export function registerWebsiteCalendarSettings(app: FastifyInstance, context: M
             }
             const eligible = new Set([...calendars.map(calendar => calendar.id), ...current.calendarIds]);
             if (desired.calendarIds.some(id => !eligible.has(id))) return await reject(400, invalidCalendars);
-            if (!current.pageId || !sameCalendars(current, desired) || current.title !== desired.title
+            if (new Set(desired.topicKeys).size !== desired.topicKeys.length) {
+              return await reject(400, { error: "Choose each Website Calendar topic only once." });
+            }
+            const eligibleTopics = new Set([...topics.map(topic => topic.key), ...current.topicKeys]);
+            if (desired.topicKeys.some(key => !eligibleTopics.has(key))) {
+              return await reject(400, { error: "Choose Website Calendar topics from this location." });
+            }
+            if (!current.pageId || !sameOrder(current.calendarIds, desired.calendarIds) || current.title !== desired.title
                 || current.horizonDays !== desired.horizonDays || current.displayLimit !== desired.displayLimit
                 || current.enabled !== desired.enabled || current.showRegistrationLinks !== desired.showRegistrationLinks
-                || current.showAppointmentImages !== desired.showAppointmentImages) {
+                || current.showAppointmentImages !== desired.showAppointmentImages
+                || !sameOrder(current.topicKeys, desired.topicKeys)) {
               if (current.revision >= maxRevision) return await reject(409, stale);
               const changed = await saveSettings(client, departmentId, current, desired);
               if (!changed) return await reject(409, stale);
               saved = changed;
             }
           }
-          const result = await settingsResponse(client, departmentId, saved, calendars);
+          const result = await settingsResponse(client, departmentId, saved, calendars, topics);
           await client.query("COMMIT");
           return result;
         } catch (error) {
@@ -261,7 +283,8 @@ export function registerWebsiteCalendarSettings(app: FastifyInstance, context: M
       }
       const settings = await readSettings(client, access.departmentId);
       const calendars = await listWebsitePublicCalendars(client, access.departmentId);
-      const result = await settingsResponse(client, access.departmentId, settings, calendars);
+      const topics = await listTopicChoices(client, access.departmentId);
+      const result = await settingsResponse(client, access.departmentId, settings, calendars, topics);
       await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -275,8 +298,17 @@ export function registerWebsiteCalendarSettings(app: FastifyInstance, context: M
     config: { realtimeBroadcast: false },
     schema: { body: {
       type: "object", additionalProperties: false, required: Object.keys(settingsFields),
-      properties: { ...settingsFields, showRegistrationLinks: { enum: [true, false] }, showAppointmentImages: { enum: [true, false] } },
+      properties: {
+        ...settingsFields, showRegistrationLinks: { enum: [true, false] }, showAppointmentImages: { enum: [true, false] },
+        topicKeys: { type: "array", maxItems: 100, items: { type: "string" } },
+      },
     } },
+    preValidation: async (request, reply) => {
+      const keys = request.body?.topicKeys;
+      if (keys !== undefined && (!Array.isArray(keys) || keys.some(key => typeof key !== "string"))) {
+        return reply.code(400).send(invalidTopics);
+      }
+    },
   }, (request, reply) => {
     const { expectedRevision, ...settings } = request.body;
     return mutate(request, reply, expectedRevision, { mode: "settings", settings });

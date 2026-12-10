@@ -1,4 +1,5 @@
 import { cleanLocalDateTime } from "../../calendar-occurrences.js";
+import { isWebsiteCalendarTopicKey } from "./website-calendar-topics.js";
 
 type Row = Record<string, unknown>;
 
@@ -68,6 +69,8 @@ export function validateWebsiteCalendarSnapshot(settings: Row[], occurrences: Ro
     || !Array.isArray(current.calendar_ids) || current.calendar_ids.length > 100 || !current.calendar_ids.every(isUuid)
     || new Set(current.calendar_ids).size !== current.calendar_ids.length
     || !boundedInteger(current.horizon_days, 1, 366) || !boundedInteger(current.display_limit, 1, 100)
+    || !Array.isArray(current.website_tag_keys) || current.website_tag_keys.length > 100 || !current.website_tag_keys.every(isWebsiteCalendarTopicKey)
+    || new Set(current.website_tag_keys).size !== current.website_tag_keys.length
     || typeof current.show_registration_links !== "boolean" || typeof current.show_appointment_images !== "boolean"
     || typeof current.enabled !== "boolean" || current.enabled !== (current.next_import_at !== null)
     || (current.last_import_at !== null && !isUtc(current.last_import_at))
