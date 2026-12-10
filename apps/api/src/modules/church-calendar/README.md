@@ -43,6 +43,8 @@ The Website Calendar editor searches imported occurrences and can open or copy t
 
 Site administrators can enable **Show public registration links** in Website Calendar settings. The page resolves the linked group or service-event form for each visible occurrence and shows a link while registration is open. Occurrence-specific replacements and removals apply. The existing forms handle capacity, waitlists, and submissions. The page setting is included in Calendar standby snapshots from v18.
 
+Site administrators can separately enable **Show appointment images**. Public images follow the exact approved occurrence and are withdrawn when the appointment becomes hidden, private, canceled, unavailable, or needs a refresh after a move. The page uses the saved alt text, focal point, image credit, and AI label. The image setting is included in Calendar standby snapshots from v19.
+
 ## Follow-up parity work
 
 The iCalendar feed expands appointments one year ahead. Resource bookings and event staffing remain available through the signed-in Calendar.

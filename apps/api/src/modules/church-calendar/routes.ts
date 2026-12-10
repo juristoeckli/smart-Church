@@ -48,6 +48,7 @@ import { registerCalendarReplication } from "./replication.js";
 import { registerWebsiteCalendarSettings, runDueWebsiteCalendarImports } from "./website-calendar.js";
 import { registerPublicWebsiteCalendar } from "./website-calendar-public.js";
 import { registerWebsiteCalendarCustomizations } from "./website-calendar-customizations.js";
+import { registerPublicWebsiteCalendarImage } from "./website-calendar-image.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { calendarReminderOccurrence, calendarReminderWindow, type CalendarReminderSchedule } from "../../calendar-reminders.js";
 import { appointmentInstants, appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
@@ -374,6 +375,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerWebsiteCalendarSettings(app, context);
   registerWebsiteCalendarCustomizations(app, context);
   registerPublicWebsiteCalendar(app, context);
+  registerPublicWebsiteCalendarImage(app, context);
   startWebsiteCalendarWorker(app, context);
   registerAppointmentTemplates(app, context, canManageCalendar);
   registerCalendarInfoScreens(app, context);

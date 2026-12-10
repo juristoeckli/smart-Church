@@ -7,7 +7,13 @@ import "./website-calendar-settings.css";
 type SettingsProps = ModuleSettingsContext & { onImportedContentChange?: () => void };
 type CalendarChoice = { id: string; name: string };
 type Page = {
-  title: string; calendarIds: string[]; horizonDays: number; displayLimit: number; enabled: boolean; showRegistrationLinks: boolean;
+  title: string;
+  calendarIds: string[];
+  horizonDays: number;
+  displayLimit: number;
+  enabled: boolean;
+  showRegistrationLinks: boolean;
+  showAppointmentImages: boolean;
 };
 type Settings = Page & {
   pageId: string | null;
@@ -29,7 +35,9 @@ const calendarLimit = 100;
 const maxHorizon = 366;
 const maxDisplay = 100;
 const refreshInterval = 60_000;
-const noDraft: Draft = { title: "", calendarIds: [], horizonDays: "", displayLimit: "", enabled: false, showRegistrationLinks: false };
+const noDraft: Draft = {
+  title: "", calendarIds: [], horizonDays: "", displayLimit: "", enabled: false, showRegistrationLinks: false, showAppointmentImages: false,
+};
 const loadFallback = "Could not load Website Calendar settings.";
 const staleSettings = "Website Calendar settings changed. Reload before saving.";
 const settingsErrors = new Set([
@@ -44,8 +52,10 @@ const settingsErrors = new Set([
   "Enable Website Calendar before importing appointments.",
 ]);
 
-function draftFor({ title, calendarIds, horizonDays, displayLimit, enabled, showRegistrationLinks }: Settings): Draft {
-  return { title, calendarIds, horizonDays: String(horizonDays), displayLimit: String(displayLimit), enabled, showRegistrationLinks };
+function draftFor({ title, calendarIds, horizonDays, displayLimit, enabled, showRegistrationLinks, showAppointmentImages }: Settings): Draft {
+  return {
+    title, calendarIds, horizonDays: String(horizonDays), displayLimit: String(displayLimit), enabled, showRegistrationLinks, showAppointmentImages,
+  };
 }
 
 function importTime(value: string | null, language: ModuleSettingsContext["language"], fallback: string) {
@@ -60,8 +70,15 @@ async function errorMessage(response: Response, fallback: string) {
 }
 
 async function readSettings(response: Response): Promise<Settings> {
-  const result = await response.json() as Omit<Settings, "showRegistrationLinks"> & { showRegistrationLinks?: boolean };
-  return { ...result, showRegistrationLinks: result.showRegistrationLinks === true };
+  const result = await response.json() as Omit<Settings, "showRegistrationLinks" | "showAppointmentImages"> & {
+    showRegistrationLinks?: boolean;
+    showAppointmentImages?: boolean;
+  };
+  return {
+    ...result,
+    showRegistrationLinks: result.showRegistrationLinks === true,
+    showAppointmentImages: result.showAppointmentImages === true,
+  };
 }
 
 async function fetchSettings(departmentId: string, signal: AbortSignal): Promise<Settings> {
@@ -75,6 +92,7 @@ async function fetchSettings(departmentId: string, signal: AbortSignal): Promise
 function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, onImportedContentChange }: SettingsProps) {
   const t = (message: string) => translateModuleText(message, translations, language);
   const registrationDescription = useId();
+  const imagesDescription = useId();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<Draft>(noDraft);
   const [calendarChoice, setCalendarChoice] = useState("");
@@ -173,6 +191,7 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
   const dirty = Boolean(settings && (
     settings.title !== title || settings.horizonDays !== horizonDays || settings.displayLimit !== displayLimit
     || settings.enabled !== draft.enabled || settings.showRegistrationLinks !== draft.showRegistrationLinks
+    || settings.showAppointmentImages !== draft.showAppointmentImages
     || settings.calendarIds.length !== draft.calendarIds.length
     || draft.calendarIds.some(id => !settings.calendarIds.includes(id))
   ));
@@ -195,7 +214,7 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
     const body = action === "save"
       ? {
         expectedRevision: settings.revision, title, calendarIds: draft.calendarIds, horizonDays, displayLimit,
-        enabled: draft.enabled, showRegistrationLinks: draft.showRegistrationLinks,
+        enabled: draft.enabled, showRegistrationLinks: draft.showRegistrationLinks, showAppointmentImages: draft.showAppointmentImages,
       }
       : { expectedRevision: settings.revision };
     try {
@@ -270,6 +289,12 @@ function LocationWebsiteCalendarSettings({ departmentId, csrfToken, language, on
             <span>{t("Show public registration links")}</span>
           </label>
           <p id={registrationDescription}>{t("The website links to existing public registration forms while registration is open.")}</p>
+          <label className="website-calendar-publish">
+            <input type="checkbox" checked={draft.showAppointmentImages} aria-describedby={imagesDescription}
+              onChange={event => edit({ showAppointmentImages: event.target.checked })} />
+            <span>{t("Show appointment images")}</span>
+          </label>
+          <p id={imagesDescription}>{t("Show images attached to approved public occurrences.")}</p>
         </fieldset>
         <fieldset disabled={busy || conflict}>
           <legend>{t("Approved calendars")}</legend>

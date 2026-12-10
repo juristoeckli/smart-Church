@@ -32,9 +32,11 @@ const invalidCalendars = { error: "Choose calendars with an active public feed a
 
 type Revision = { expectedRevision: number };
 type Preferences = {
-  title: string; calendarIds: string[]; horizonDays: number; displayLimit: number; enabled: boolean; showRegistrationLinks: boolean;
+  title: string; calendarIds: string[]; horizonDays: number; displayLimit: number; enabled: boolean;
+  showRegistrationLinks: boolean; showAppointmentImages: boolean;
 };
-type PreferencesInput = Omit<Preferences, "showRegistrationLinks"> & { showRegistrationLinks?: boolean };
+type PublicationPreferences = "showRegistrationLinks" | "showAppointmentImages";
+type PreferencesInput = Omit<Preferences, PublicationPreferences> & Partial<Pick<Preferences, PublicationPreferences>>;
 type SavedSettings = Preferences & {
   pageId: string; revision: number; lastImportAt: Date | null; nextImportAt: Date | null; importComplete: boolean | null;
 };
@@ -47,11 +49,11 @@ type DueImport = { department_id: string; due_at: string };
 type WorkerContext = Pick<ModuleServerContext, "pool" | "activation" | "isDatabaseReady" | "lockDepartmentForWrite">;
 
 const columns = `page_id AS "pageId",revision,title,calendar_ids AS "calendarIds",horizon_days AS "horizonDays",
-  display_limit AS "displayLimit",enabled,show_registration_links AS "showRegistrationLinks",
+  display_limit AS "displayLimit",enabled,show_registration_links AS "showRegistrationLinks",show_appointment_images AS "showAppointmentImages",
   last_import_at AS "lastImportAt",next_import_at AS "nextImportAt",import_complete AS "importComplete"`;
 const emptySettings: Settings = {
   pageId: null, revision: 0, title: "Church Calendar", calendarIds: [], horizonDays: 90, displayLimit: 20, enabled: false,
-  showRegistrationLinks: false, lastImportAt: null, nextImportAt: null, importComplete: null,
+  showRegistrationLinks: false, showAppointmentImages: false, lastImportAt: null, nextImportAt: null, importComplete: null,
 };
 
 export function websiteCalendarWindow(horizonDays: number, timeZone: string | null, clock: Date): WebsiteCalendarWindow {
@@ -98,18 +100,18 @@ function sameCalendars(current: Settings, desired: Preferences) {
 
 async function saveSettings(client: PoolClient, departmentId: string, current: Settings, desired: Preferences) {
   const args = [departmentId, desired.title, desired.calendarIds, desired.horizonDays, desired.displayLimit, desired.enabled,
-    desired.showRegistrationLinks];
+    desired.showRegistrationLinks, desired.showAppointmentImages];
   const { rows: [settings] } = current.pageId
     ? await client.query<SavedSettings>(`
         UPDATE church_calendar_website_settings SET title=$2,calendar_ids=$3,horizon_days=$4,display_limit=$5,enabled=$6,
-          show_registration_links=$7,revision=revision+1,
-          next_import_at=CASE WHEN NOT $6 THEN NULL WHEN NOT enabled OR $9 THEN statement_timestamp() ELSE next_import_at END
-         WHERE department_id=$1 AND revision=$8 RETURNING ${columns}`,
+          show_registration_links=$7,show_appointment_images=$8,revision=revision+1,
+          next_import_at=CASE WHEN NOT $6 THEN NULL WHEN NOT enabled OR $10 THEN statement_timestamp() ELSE next_import_at END
+         WHERE department_id=$1 AND revision=$9 RETURNING ${columns}`,
       [...args, current.revision, current.horizonDays !== desired.horizonDays || !sameCalendars(current, desired)])
     : await client.query<SavedSettings>(`
         INSERT INTO church_calendar_website_settings(
-          department_id,title,calendar_ids,horizon_days,display_limit,enabled,show_registration_links,page_id,revision,next_import_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,CASE WHEN $6 THEN statement_timestamp() END)
+          department_id,title,calendar_ids,horizon_days,display_limit,enabled,show_registration_links,show_appointment_images,page_id,revision,next_import_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,CASE WHEN $6 THEN statement_timestamp() END)
         ON CONFLICT (department_id) DO NOTHING RETURNING ${columns}`, [...args, randomUUID()]);
   return settings;
 }
@@ -214,6 +216,7 @@ export function registerWebsiteCalendarSettings(app: FastifyInstance, context: M
               ...change.settings, title: change.settings.title.trim(),
               calendarIds: change.settings.calendarIds.map(id => id.toLowerCase()),
               showRegistrationLinks: change.settings.showRegistrationLinks ?? current.showRegistrationLinks,
+              showAppointmentImages: change.settings.showAppointmentImages ?? current.showAppointmentImages,
             };
             if (!desired.title || desired.title.includes("\0")) return await reject(400, { error: "Enter a title for Website Calendar." });
             if (new Set(desired.calendarIds).size !== desired.calendarIds.length) {
@@ -223,7 +226,8 @@ export function registerWebsiteCalendarSettings(app: FastifyInstance, context: M
             if (desired.calendarIds.some(id => !eligible.has(id))) return await reject(400, invalidCalendars);
             if (!current.pageId || !sameCalendars(current, desired) || current.title !== desired.title
                 || current.horizonDays !== desired.horizonDays || current.displayLimit !== desired.displayLimit
-                || current.enabled !== desired.enabled || current.showRegistrationLinks !== desired.showRegistrationLinks) {
+                || current.enabled !== desired.enabled || current.showRegistrationLinks !== desired.showRegistrationLinks
+                || current.showAppointmentImages !== desired.showAppointmentImages) {
               if (current.revision >= maxRevision) return await reject(409, stale);
               const changed = await saveSettings(client, departmentId, current, desired);
               if (!changed) return await reject(409, stale);
@@ -271,7 +275,7 @@ export function registerWebsiteCalendarSettings(app: FastifyInstance, context: M
     config: { realtimeBroadcast: false },
     schema: { body: {
       type: "object", additionalProperties: false, required: Object.keys(settingsFields),
-      properties: { ...settingsFields, showRegistrationLinks: { enum: [true, false] } },
+      properties: { ...settingsFields, showRegistrationLinks: { enum: [true, false] }, showAppointmentImages: { enum: [true, false] } },
     } },
   }, (request, reply) => {
     const { expectedRevision, ...settings } = request.body;

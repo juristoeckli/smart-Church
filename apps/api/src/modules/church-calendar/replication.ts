@@ -29,13 +29,13 @@ const tables = {
   reminders: { name: "church_calendar_reminders", key: "id", columns: "id appointment_id user_id original_start minutes_before clock_time clock_time_zone next_check_at delivered_at" },
   infoScreens: { name: "church_calendar_info_screens", key: "id", columns: "id owner_user_id name settings created_at updated_at" },
   meetingRequests: { name: "church_calendar_meeting_requests", key: "appointment_id,original_start,recipient_user_id", columns: "appointment_id original_start recipient_user_id notice_id invited_by scheduled_start scheduled_end status invited_at responded_at historical_actor_id historical_actor_name", child: true },
-  websiteSettings: { name: "church_calendar_website_settings", key: "department_id", columns: "page_id revision title calendar_ids horizon_days display_limit enabled last_import_at next_import_at import_complete show_registration_links" },
+  websiteSettings: { name: "church_calendar_website_settings", key: "department_id", columns: "page_id revision title calendar_ids horizon_days display_limit enabled last_import_at next_import_at import_complete show_registration_links show_appointment_images" },
   websiteOccurrences: { name: "church_calendar_website_occurrences", key: "appointment_id,original_start", columns: "appointment_id original_start calendar_id starts_at projected" },
   websiteCustomizations: { name: "church_calendar_website_customizations", key: "appointment_id,original_start", columns: "appointment_id original_start revision preview_title preview_text hidden" },
 } satisfies Record<string, { name: string; columns: string; key: string; child?: boolean }>;
 type Table = keyof typeof tables;
 type Row = Record<string, unknown>;
-type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18; calendarBookingEvidence?: string } & Record<Table, Row[]>;
+type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19; calendarBookingEvidence?: string } & Record<Table, Row[]>;
 const keys = Object.keys(tables) as Table[];
 const descriptionVersions: Partial<Record<Table, number>> = { appointments: 9, templates: 9, tags: 10 };
 const wallTimes = new Set(["starts_at", "ends_at", "original_start", "occurrence_start"]);
@@ -111,7 +111,7 @@ function normalizeInfoScreens(rows: Row[]) {
 }
 
 function readSnapshot(input: unknown): Snapshot {
-  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12 && input.version !== 13 && input.version !== 14 && input.version !== 15 && input.version !== 16 && input.version !== 17 && input.version !== 18)) {
+  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12 && input.version !== 13 && input.version !== 14 && input.version !== 15 && input.version !== 16 && input.version !== 17 && input.version !== 18 && input.version !== 19)) {
     throw new Error("The Church Calendar snapshot is invalid.");
   }
   const version = input.version;
@@ -122,7 +122,8 @@ function readSnapshot(input: unknown): Snapshot {
       && (column !== "responsible_contact_id" || key !== "templates" || version >= 11)
       && (column !== "creation_settings" || version >= 12)
       && (column !== "timing" || version >= 14)
-      && (column !== "show_registration_links" || version >= 18));
+      && (column !== "show_registration_links" || version >= 18)
+      && (column !== "show_appointment_images" || version >= 19));
     const legacyMissingTable = (version < 13 && key === "templateImages") || (version < 15 && key === "infoScreens")
       || (version < 16 && (key === "websiteSettings" || key === "websiteOccurrences")) || (version < 17 && key === "websiteCustomizations");
     const rows = (version === 7 && key === "eventChatSettings") || (legacyMissingTable && !Object.hasOwn(input, key)) ? [] : input[key];
@@ -131,7 +132,9 @@ function readSnapshot(input: unknown): Snapshot {
       throw new Error(`Church Calendar snapshot rows for ${key} are invalid.`);
     }
     rowsByTable[key] = key === "infoScreens" ? normalizeInfoScreens(rows)
-      : key === "websiteSettings" && version < 18 ? rows.map(row => ({ ...row, show_registration_links: false })) : rows;
+      : key === "websiteSettings" && version < 19 ? rows.map(row => ({
+        ...row, ...(version < 18 ? { show_registration_links: false } : {}), show_appointment_images: false,
+      })) : rows;
   }
   const snapshot = { ...input, ...rowsByTable, version } as Snapshot;
   if (version >= 9 && [...snapshot.appointments, ...snapshot.templates].some(row =>
@@ -152,6 +155,11 @@ function readSnapshot(input: unknown): Snapshot {
 }
 
 async function rejectSnapshotDowngrade(client: Pick<PoolClient, "query">, departmentId: string, snapshot: Snapshot) {
+  if (snapshot.version >= 19) return;
+  const appointmentImages = await client.query(
+    "SELECT 1 FROM church_calendar_website_settings WHERE department_id=$1 AND show_appointment_images", [departmentId],
+  );
+  if (appointmentImages.rowCount) throw new Error("The older Church Calendar snapshot omits this location’s Website Calendar image setting.");
   if (snapshot.version >= 18) return;
   const registrationLinks = await client.query(
     "SELECT 1 FROM church_calendar_website_settings WHERE department_id=$1 AND show_registration_links", [departmentId],
@@ -309,7 +317,7 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
 }
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<Snapshot> {
-  const snapshot = { version: 18 } as Snapshot;
+  const snapshot = { version: 19 } as Snapshot;
   for (const key of keys) {
     const table = tables[key];
     const columns = table.columns.split(" ").map((column) => {
@@ -386,7 +394,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     return totals.rows[0].count;
   };
   context.replication.register({
-    schemaVersion: "18",
+    schemaVersion: "19",
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean(await count(pool, departmentId) || (await blockers(pool, departmentId)).length);

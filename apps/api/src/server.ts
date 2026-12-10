@@ -523,7 +523,7 @@ app.addHook("onRequest", async (request, reply) => {
 const publicCalendarEmbedPath = /^\/api\/public\/church-calendar\/(?:embed|agenda)\/[A-Za-z0-9_-]{40,80}$/;
 const publicWebsiteFeedEmbedPath = /^\/api\/public\/community-feed\/embed\/[^/]+$/;
 const publicWebsiteNewsPath = /^\/api\/public\/community-feed\/website-news\/[^/]+$/;
-const publicWebsiteCalendarPath = /^\/api\/public\/church-calendar\/website-calendar\/[^/]+$/;
+const publicWebsiteCalendarPath = /^\/api\/public\/church-calendar\/website-calendar\/[^/]+(?:\/images\/[^/]+)?$/;
 const publicExternalFeedPath = /^\/api\/public\/community-feed\/external\/groups(?:\/[^/]+\/posts)?$/;
 
 app.addHook("onSend", async (request, reply, payload) => {
