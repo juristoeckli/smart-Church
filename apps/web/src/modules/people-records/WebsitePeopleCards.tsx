@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { UserLanguage } from "@smart-church/contracts";
 import { translateModuleText } from "../../module-registry";
 import { translationsForModule } from "../translations";
+import { WebsitePeoplePortrait } from "./WebsitePeoplePortrait";
 import "./website-people-import.css";
 
 type Props = {
@@ -11,7 +12,7 @@ type Props = {
   onOpenContact: (contactId: string) => void;
 };
 type Publication = {
-  revision: number; pageId: string | null; title: string; enabled: boolean; showEmail: boolean; showPhone: boolean;
+  revision: number; pageId: string | null; title: string; enabled: boolean; showEmail: boolean; showPhone: boolean; showPortraits: boolean;
 };
 type CardFields = {
   contactId: string | null; firstName: string | null; lastName: string | null; roleTitle: string; description: string;
@@ -159,6 +160,7 @@ function PublicationPanel(props: Props) {
   const [pageReload, setPageReload] = useState(0);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selectSource, setSelectSource] = useState(false);
+  const [portraitCardId, setPortraitCardId] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{ card: Card; action: "publish" | "delete" } | null>(null);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -208,9 +210,9 @@ function PublicationPanel(props: Props) {
   function savePage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!page || !saved) return;
-    const { enabled, showEmail, showPhone } = page;
+    const { enabled, showEmail, showPhone, showPortraits } = page;
     void change<Publication>("/publication-settings", "PUT",
-      { expectedRevision: saved.revision, title: page.title.trim(), enabled, showEmail, showPhone }, values => {
+      { expectedRevision: saved.revision, title: page.title.trim(), enabled, showEmail, showPhone, showPortraits }, values => {
         setSaved(values); setPage(values); setStatus("Website People page settings saved.");
       });
   }
@@ -251,7 +253,7 @@ function PublicationPanel(props: Props) {
   }
 
   const pageChanged = Boolean(saved && page && (saved.title !== page.title.trim() || saved.enabled !== page.enabled
-    || saved.showEmail !== page.showEmail || saved.showPhone !== page.showPhone));
+    || saved.showEmail !== page.showEmail || saved.showPhone !== page.showPhone || saved.showPortraits !== page.showPortraits));
   const nextOffset = directory?.nextOffset;
 
   return <section aria-label={t("Website People cards")} aria-busy={busy}>
@@ -266,6 +268,7 @@ function PublicationPanel(props: Props) {
         <label><input type="checkbox" checked={page.enabled} onChange={e => setPage({ ...page, enabled: e.target.checked })} /> {t("Publish the People page")}</label>
         <label><input type="checkbox" checked={page.showEmail} onChange={e => setPage({ ...page, showEmail: e.target.checked })} /> {t("Allow email on the People page")}</label>
         <label><input type="checkbox" checked={page.showPhone} onChange={e => setPage({ ...page, showPhone: e.target.checked })} /> {t("Allow phone on the People page")}</label>
+        <label><input type="checkbox" checked={page.showPortraits} onChange={e => setPage({ ...page, showPortraits: e.target.checked })} /> {t("Allow portraits on the People page")}</label>
         <button className="button button-primary" type="submit" disabled={!pageChanged || !page.title.trim()}>{t("Save People page settings")}</button>
       </fieldset>
       {saved?.enabled && saved.pageId && <a href={publicationRoute + saved.pageId} target="_blank" rel="noopener noreferrer">{t("Open People page")}</a>}
@@ -301,6 +304,7 @@ function PublicationPanel(props: Props) {
         {card.contactId && card.sourceEligible && !card.websiteConsent && <> · {t("Website consent required")}</>}
         <div className="community-inline-actions">
           <button type="button" disabled={busy || Boolean(draft)} onClick={() => setDraft(editCard(card))}>{t("Edit card")}</button>
+          <button type="button" disabled={busy || Boolean(draft)} onClick={() => setPortraitCardId(card.id)}>{t("Manage website portrait")}</button>
           {card.publishedAt ? <button type="button" disabled={busy} onClick={() => changeCard(card, "unpublish")}>{t("Unpublish card")}</button>
             : <button type="button" disabled={busy || Boolean(card.contactId && !card.sourceEligible)} onClick={() => {
               setConsent(false); setConfirmation({ card, action: "publish" });
@@ -309,6 +313,8 @@ function PublicationPanel(props: Props) {
             onClick={() => changeCard(card, "duplicate")}>{t("Duplicate card")}</button>
           <button type="button" disabled={busy} onClick={() => setConfirmation({ card, action: "delete" })}>{t("Delete card")}</button>
         </div>
+        {portraitCardId === card.id && <WebsitePeoplePortrait key={card.id} cardId={card.id} departmentId={departmentId}
+          csrfToken={csrfToken} language={language} onClose={() => setPortraitCardId(null)} onChange={() => setReload(count => count + 1)} />}
       </li>)}
     </ul> : <p>{t(directory ? "No person cards found." : "Loading person cards…")}</p>}
     {confirmation && <section className="module-card" aria-label={t("Confirm person card action")}>

@@ -524,7 +524,7 @@ const publicCalendarEmbedPath = /^\/api\/public\/church-calendar\/(?:embed|agend
 const publicWebsiteFeedEmbedPath = /^\/api\/public\/community-feed\/embed\/[^/]+$/;
 const publicWebsiteNewsPath = /^\/api\/public\/community-feed\/website-news\/[^/]+$/;
 const publicWebsiteCalendarPath = /^\/api\/public\/church-calendar\/website-calendar\/[^/]+(?:\/images\/[^/]+)?$/;
-const publicWebsitePeoplePath = /^\/api\/public\/people-records\/website-people\/[^/]+$/;
+const publicWebsitePeoplePath = /^\/api\/public\/people-records\/website-people\/[^/]+(?:\/portraits\/[^/]+)?$/;
 const publicWebsiteGroupsPath = /^\/api\/public\/community\/website-groups\/[^/]+$/;
 const publicExternalFeedPath = /^\/api\/public\/community-feed\/external\/groups(?:\/[^/]+\/posts)?$/;
 

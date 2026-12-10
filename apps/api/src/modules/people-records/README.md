@@ -35,6 +35,8 @@ Use **Website People cards** to create a standalone card or link one to an eligi
 
 Both the site settings and the card control email and phone display. A page starts disabled. Once enabled, visitors can search permitted cards by the names and text displayed on the page. Editing published card content returns it to draft, and merging linked People records withdraws affected cards for review. Encrypted standby replay preserves the latest consent decision even when records are created within the same millisecond.
 
+The website editor can upload a portrait copy with alternative text and credit. An independent site setting enables visitor portraits. Replacing the copy returns a card to draft, and removing the copy immediately removes the image. Portrait URLs check the live page, card, source eligibility, and consent. Website portraits are stored separately from private People attachments and can be restored from the encrypted standby snapshot.
+
 ## Access and data boundaries
 
 Read APIs require `people_view_private` or `people_manage` at the resolved location. Mutations require `people_manage`, CSRF validation, and location-scoped record queries. The module manifest also advertises `view` and `manage` grants. API responses do not include another location's records.

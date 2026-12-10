@@ -1,6 +1,7 @@
 import { registerGroupVisibilitySettings } from "./group-visibility-settings.js";
 import { registerPublicGroup } from "./public-group.js";
 import { registerPublicWebsiteGroups } from "./website-groups-public.js";
+import { registerWebsiteGroupsPreviews } from "./website-groups-previews.js";
 import { registerWebsiteGroupsSettings, runDueWebsiteGroupsImports } from "./website-groups.js";
 import { registerGroupMeetingPlaces } from "./group-meeting-places.js";
 import { registerGroupMeetingPins } from "./group-meeting-pins.js";
@@ -97,6 +98,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
   registerCommunityReplication(dependencies);
   registerWebsiteGroupsSettings(app, dependencies);
   registerPublicWebsiteGroups(app, dependencies);
+  registerWebsiteGroupsPreviews(app, dependencies);
   startWebsiteGroupsWorker(app, dependencies);
   app.register(async (routes) => {
     async function department(request: FastifyRequest, reply: FastifyReply, permission?: LocationPermission) {

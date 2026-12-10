@@ -1,33 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { ModuleContext } from "../../module-registry";
 import { formatUserDate } from "../../date-format";
+import { preparePersonPortrait } from "./prepare-person-portrait";
 
 type Attachment = { id: string; fileName: string; fileSize: number; isPortrait?: boolean; managersOnly?: boolean; uploadedAt: string; uploadedBy: string | null };
 const maxAttachmentBytes = 10 * 1024 * 1024;
 const maxPortraitBytes = 2 * 1024 * 1024;
 
 async function portraitFile(file: File) {
-  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-    throw new Error("Choose a JPEG, PNG or WebP image.");
-  }
-  const image = await createImageBitmap(file).catch(() => {
-    throw new Error("The image could not be opened.");
-  });
-  try {
-    const scale = Math.min(1, 600 / Math.max(image.width, image.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.width * scale));
-    canvas.height = Math.max(1, Math.round(image.height * scale));
-    const drawing = canvas.getContext("2d");
-    if (!drawing) throw new Error("The portrait could not be prepared.");
-    drawing.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!png || png.size > maxPortraitBytes) throw new Error("The portrait could not be prepared.");
-    const base = file.name.replace(/\.[^.]*$/, "").slice(0, 172);
-    return new File([png], (base || "portrait") + ".png", { type: "image/png" });
-  } finally {
-    image.close();
-  }
+  const png = await preparePersonPortrait(file, 600, maxPortraitBytes);
+  const base = file.name.replace(/\.[^.]*$/, "").slice(0, 172);
+  return new File([png], (base || "portrait") + ".png", { type: "image/png" });
 }
 
 async function expectSuccess(response: Response, fallback: string) {

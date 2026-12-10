@@ -146,8 +146,12 @@ async function readOpenSignupLinks(client: PoolClient, settings: Settings, group
 async function readGroupRows(client: PoolClient, settings: Settings, filters: Filters) {
   const { rows: [result] } = await client.query<{ groups: Group[]; choices: Choices }>(
     `${await publicWebsiteGroupSourceCte(client)}, eligible AS MATERIALIZED (
-      SELECT source.id,source.name,source.description FROM public_website_groups source
+      SELECT source.id,COALESCE(preview.preview_title,source.name) AS name,
+        COALESCE(preview.preview_summary,source.description) AS description
+      FROM public_website_groups source
       JOIN community_website_group_ids cached ON cached.department_id=$1 AND cached.group_id=source.id
+      LEFT JOIN community_website_group_previews preview ON preview.department_id=$1 AND preview.group_id=source.id
+      WHERE NOT COALESCE(preview.hidden,false)
     ), categories AS MATERIALIZED (
       SELECT definition.id,definition.name,assignment.group_id
         FROM group_category_definitions definition JOIN group_category_assignments assignment

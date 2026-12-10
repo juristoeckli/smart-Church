@@ -13,7 +13,7 @@ const boolean = { enum: [true, false] } as const;
 const optionalText = (maxLength: number) => ({ type: ["string", "null"], maxLength });
 const settingFields = {
   title: { type: "string", minLength: 1, maxLength: 120 },
-  enabled: boolean, showEmail: boolean, showPhone: boolean,
+  enabled: boolean, showEmail: boolean, showPhone: boolean, showPortraits: boolean,
 } as const;
 const cardFields = {
   contactId: { type: ["string", "null"], format: "uuid" },
@@ -42,8 +42,8 @@ const duplicateSource = { error: "This contact already has a Website People card
 type Revision = { expectedRevision: number };
 type CardId = { id: string };
 type PublishInput = Revision & { consentConfirmed?: boolean };
-type SettingsInput = { title: string; enabled: boolean; showEmail: boolean; showPhone: boolean };
-type Settings = SettingsInput & { revision: number; pageId: string | null };
+type SettingsInput = { title: string; enabled: boolean; showEmail: boolean; showPhone: boolean; showPortraits?: boolean };
+type Settings = SettingsInput & { revision: number; pageId: string | null; showPortraits: boolean };
 type CardInput = {
   contactId: string | null; firstName: string | null; lastName: string | null; roleTitle: string; description: string;
   email: string | null; phone: string | null; showEmail: boolean; showPhone: boolean;
@@ -55,11 +55,11 @@ type Action = (client: PoolClient, departmentId: string) => Promise<Result>;
 type EditAction = { mode: "save"; input: CardInput } | { mode: "publish"; consentConfirmed?: boolean }
   | { mode: "unpublish" | "delete" | "duplicate" };
 
-const settingsColumns = 'page_id AS "pageId",revision,title,enabled,show_email AS "showEmail",show_phone AS "showPhone"';
+const settingsColumns = 'page_id AS "pageId",revision,title,enabled,show_email AS "showEmail",show_phone AS "showPhone",show_portraits AS "showPortraits"';
 const cardColumns = `id,revision,contact_id AS "contactId",first_name AS "firstName",last_name AS "lastName",
   role_title AS "roleTitle",description,email,phone,show_email AS "showEmail",show_phone AS "showPhone",
   published_at AS "publishedAt",manual_consent_at AS "manualConsentAt"`;
-const emptySettings: Settings = { revision: 0, pageId: null, title: "Church People", enabled: false, showEmail: false, showPhone: false };
+const emptySettings: Settings = { revision: 0, pageId: null, title: "Church People", enabled: false, showEmail: false, showPhone: false, showPortraits: false };
 
 async function noStore(_request: FastifyRequest, reply: FastifyReply, payload: unknown) {
   reply.header("Cache-Control", "private, no-store");
@@ -88,9 +88,9 @@ async function readSettings(client: PoolClient, departmentId: string, lock = fal
 
 async function createSettings(client: PoolClient, departmentId: string, settings: SettingsInput) {
   const { rows: [saved] } = await client.query<Settings>(`
-    INSERT INTO people_website_public_settings(department_id,page_id,revision,title,enabled,show_email,show_phone)
-      VALUES ($1,$2,1,$3,$4,$5,$6) ON CONFLICT (department_id) DO NOTHING
-    RETURNING ${settingsColumns}`, [departmentId, randomUUID(), settings.title, settings.enabled, settings.showEmail, settings.showPhone]);
+    INSERT INTO people_website_public_settings(department_id,page_id,revision,title,enabled,show_email,show_phone,show_portraits)
+      VALUES ($1,$2,1,$3,$4,$5,$6,$7) ON CONFLICT (department_id) DO NOTHING
+    RETURNING ${settingsColumns}`, [departmentId, randomUUID(), settings.title, settings.enabled, settings.showEmail, settings.showPhone, settings.showPortraits ?? false]);
   return saved;
 }
 
@@ -99,14 +99,15 @@ async function saveSettings(client: PoolClient, departmentId: string, input: Set
   if (!title || /\p{Cc}/u.test(title)) return { status: 400, body: { error: "Enter a valid Website People page title.", field: "title" } };
   const current = await readSettings(client, departmentId, true);
   if (current.revision !== input.expectedRevision) return { status: 409, body: staleSettings };
+  const showPortraits = input.showPortraits ?? current.showPortraits;
   if (current.pageId && current.title === title && current.enabled === input.enabled
-      && current.showEmail === input.showEmail && current.showPhone === input.showPhone) return { status: 200, body: current };
+      && current.showEmail === input.showEmail && current.showPhone === input.showPhone && current.showPortraits === showPortraits) return { status: 200, body: current };
   if (current.revision >= maxRevision) return { status: 409, body: staleSettings };
 
   const { rows: [updated] } = current.pageId ? await client.query<Settings>(`
-    UPDATE people_website_public_settings SET title=$2,enabled=$3,show_email=$4,show_phone=$5,revision=revision+1
-     WHERE department_id=$1 AND revision=$6 RETURNING ${settingsColumns}`,
-  [departmentId, title, input.enabled, input.showEmail, input.showPhone, current.revision]) : { rows: [] };
+    UPDATE people_website_public_settings SET title=$2,enabled=$3,show_email=$4,show_phone=$5,show_portraits=$6,revision=revision+1
+     WHERE department_id=$1 AND revision=$7 RETURNING ${settingsColumns}`,
+  [departmentId, title, input.enabled, input.showEmail, input.showPhone, showPortraits, current.revision]) : { rows: [] };
   const saved = current.pageId ? updated : await createSettings(client, departmentId, { ...input, title });
   return saved ? { status: 200, body: saved } : { status: 409, body: staleSettings };
 }
@@ -311,7 +312,7 @@ export function registerWebsitePeopleCards(app: FastifyInstance, context: Module
   })));
   app.put<{ Body: SettingsInput & Revision }>(base + "/publication-settings", {
     ...mutation, schema: { body: {
-      type: "object", additionalProperties: false, required: ["expectedRevision", ...Object.keys(settingFields)],
+      type: "object", additionalProperties: false, required: ["expectedRevision", "title", "enabled", "showEmail", "showPhone"],
       properties: { ...settingFields, expectedRevision: revision },
     } },
   }, (request, reply) => run(request, reply, true, (client, departmentId) => saveSettings(client, departmentId, request.body)));

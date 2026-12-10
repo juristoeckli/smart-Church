@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readWebsitePublicPersonCards, type WebsitePublicPersonCard } from "./website-people-publication-source.js";
+import { readWebsitePeoplePortraitMetadata, type WebsitePeoplePortraitMetadata } from "./website-people-portraits.js";
 
 const base = "/api/public/people-records/website-people/";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -17,7 +18,7 @@ const phrases = {
     empty: "Nessuna persona corrisponde alla ricerca.", email: "Email", phone: "Telefono", pages: "Pagine dell’elenco", previous: "Pagina precedente", next: "Pagina successiva" },
 };
 type Language = keyof typeof phrases;
-type Page = { departmentId: string; title: string; showEmail: boolean; showPhone: boolean };
+type Page = { departmentId: string; title: string; showEmail: boolean; showPhone: boolean; showPortraits: boolean };
 type Filters = { q: string; page: number };
 
 function languagePreference(header: string | undefined): Language {
@@ -57,6 +58,7 @@ function pageHtml(language: Language, title: string, body: string) {
   label{display:grid;gap:.25rem;flex:1;min-width:min(12rem,100%)}a{color:var(--accent);text-underline-offset:.18em}
   input,button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:.4rem;min-height:2.65rem;padding:.45rem .65rem;font:inherit}
   button{font-weight:650}form a,nav a{padding:.5rem .15rem}.people{list-style:none;margin:0;padding:0;display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(17rem,100%),1fr))}
+  figure{margin:0 0 .8rem}figure img{display:block;width:min(100%,13rem);height:auto;border-radius:.45rem}figcaption{font-size:.85rem;color:var(--quiet)}
   .people li{background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:clamp(.85rem,2vw,1.45rem)}
   dl{display:grid;grid-template-columns:max-content 1fr;gap:.2rem .65rem}dd{margin:0}dt{color:var(--quiet)}nav{margin-top:1.5rem;justify-content:space-between}
   :focus-visible{outline:.18rem solid var(--accent);outline-offset:.16rem}
@@ -78,17 +80,24 @@ function contactLinks(card: WebsitePublicPersonCard, language: Language) {
   return entries.length ? "<dl>" + entries.join("") + "</dl>" : "";
 }
 
-function renderPage(language: Language, path: string, title: string, filters: Filters, entries: WebsitePublicPersonCard[]) {
+function renderPage(language: Language, path: string, title: string, filters: Filters, entries: WebsitePublicPersonCard[],
+  portraits: ReadonlyMap<string, WebsitePeoplePortraitMetadata>,
+) {
   const copy = phrases[language];
   const form = `<form method="get" action="${path}"><label>${escapeHtml(copy.search)}
     <input type="search" name="q" maxlength="120" value="${escapeHtml(filters.q)}"></label>
     <button type="submit">${escapeHtml(copy.submit)}</button><a href="${path}">${escapeHtml(copy.clear)}</a></form>`;
-  const people = entries.slice(0, pageSize).map(card => `<li><article>
+  const people = entries.slice(0, pageSize).map(card => {
+    const portrait = portraits.get(card.cardId);
+    const picture = portrait ? `<figure><img src="${path}/portraits/${card.cardId}" alt="${escapeHtml(portrait.altText)}" loading="lazy">
+      ${portrait.credit ? `<figcaption>${escapeHtml(portrait.credit)}</figcaption>` : ""}</figure>` : "";
+    return `<li><article>${picture}
     <h2>${escapeHtml(card.firstName)} ${escapeHtml(card.lastName)}</h2>
     ${card.roleTitle ? `<p class="role">${escapeHtml(card.roleTitle)}</p>` : ""}
     ${card.description ? `<p class="bio">${escapeHtml(card.description)}</p>` : ""}
     ${contactLinks(card, language)}
-  </article></li>`);
+  </article></li>`;
+  });
   const directory = people.length ? `<ul class="people">${people.join("")}</ul>` : `<p>${escapeHtml(copy.empty)}</p>`;
   function link(page: number, rel: "prev" | "next", label: string) {
     const params = new URLSearchParams();
@@ -107,7 +116,7 @@ async function readPublicPage(pool: Pool, pageId: string, filters: Filters) {
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const { rows: [page] } = await client.query<Page>(
-      `SELECT site.id AS "departmentId", settings.title, settings.show_email AS "showEmail", settings.show_phone AS "showPhone"
+      `SELECT site.id AS "departmentId", settings.title, settings.show_email AS "showEmail", settings.show_phone AS "showPhone",settings.show_portraits AS "showPortraits"
          FROM people_website_public_settings settings
          JOIN departments site ON site.id=settings.department_id AND 'people-records'=ANY(site.enabled_modules)
         WHERE settings.page_id=$1 AND settings.enabled`,
@@ -116,8 +125,10 @@ async function readPublicPage(pool: Pool, pageId: string, filters: Filters) {
     const cards = page ? await readWebsitePublicPersonCards(client, page.departmentId, {
       showEmail: page.showEmail, showPhone: page.showPhone, search: filters.q, limit: pageSize + 1, offset: (filters.page - 1) * pageSize,
     }) : [];
+    const portraits = page?.showPortraits
+      ? await readWebsitePeoplePortraitMetadata(client, page.departmentId, cards.slice(0, pageSize).map(card => card.cardId)) : new Map();
     await client.query("COMMIT");
-    return page ? { title: page.title, cards } : null;
+    return page ? { title: page.title, cards, portraits } : null;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -131,7 +142,7 @@ export function registerPublicWebsitePeople(
 ) {
   app.get<{ Params: { pageId: string }; Querystring: Record<string, unknown> }>(base + ":pageId", async (request, reply) => {
     reply.type("text/html; charset=utf-8")
-      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
       .header("Cache-Control", "no-store")
       .header("Referrer-Policy", "no-referrer")
       .header("Vary", "Accept-Language");
@@ -142,7 +153,7 @@ export function registerPublicWebsitePeople(
     const id = request.params.pageId.toLowerCase();
     try {
       const page = await readPublicPage(context.pool, id, filters);
-      return page ? reply.send(renderPage(language, base + id, page.title, filters, page.cards)) : unavailable();
+      return page ? reply.send(renderPage(language, base + id, page.title, filters, page.cards, page.portraits)) : unavailable();
     } catch (error) {
       request.log.error({ err: error }, "Could not read the public Website People page.");
       return unavailable();

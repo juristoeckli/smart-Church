@@ -40,6 +40,7 @@ export async function websitePersonCanBePublished(db: Db, departmentId: string, 
 }
 
 export type WebsitePublicPersonCard = {
+  cardId: string;
   firstName: string;
   lastName: string;
   roleTitle: string;
@@ -66,7 +67,7 @@ export async function readWebsitePublicPersonCards(
        WHERE card.department_id=$1 AND card.published_at<=now()
          AND (person.contact_id IS NOT NULL OR (card.contact_id IS NULL AND card.manual_consent_at<=now()))
     )
-    SELECT "firstName","lastName","roleTitle",description,email,phone
+    SELECT id AS "cardId","firstName","lastName","roleTitle",description,email,phone
       FROM cards
      WHERE $7='' OR strpos(lower(concat_ws(' ',"firstName","lastName","roleTitle",description)),lower($7))>0
      ORDER BY lower("lastName"),lower("firstName"),id LIMIT $8 OFFSET $9`,
