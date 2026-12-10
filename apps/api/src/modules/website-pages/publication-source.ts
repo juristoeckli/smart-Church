@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import {
-  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePagesModuleId,
+  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageImageIds, websitePagesModuleId,
   type WebsitePageBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav,
 } from "./model.js";
 
@@ -8,16 +8,20 @@ import { readWebsitePagePeopleContent, type WebsitePagePeopleContent } from "./p
 import { readWebsitePageCalendarContent, type WebsitePageCalendarContent } from "./calendar-content.js";
 import { readWebsitePageGroupsContent, type WebsitePageGroupsContent } from "./groups-content.js";
 import { readWebsitePageNewsContent } from "./news-content.js";
+import { readWebsitePageImageMetadata, type WebsitePageImageMetadata } from "./image-library.js";
+import { websitePageImageHref } from "./public-image.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
 type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
-type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" }>
+type PublicImage = WebsitePageImageMetadata & { href: string };
+type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" }>
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
   | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] }
-  | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] };
+  | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] }
+  | { type: "images"; title: string; gallery: boolean; images: PublicImage[] };
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[] };
@@ -97,6 +101,7 @@ export async function readPublishedWebsitePage(
   const calendarSources = new Map<string, WebsitePageCalendarContent | null>();
   const groupSources = new Map<string, WebsitePageGroupsContent | null>();
   const newsSources = new Map<string, NewsContent | null>();
+  const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageImageIds(content.blocks));
   for (const item of content.blocks) {
     if (item.type === "people") {
       if (!peopleSections.has(item.sectionId)) {
@@ -128,6 +133,12 @@ export async function readPublishedWebsitePage(
       }
       const source = newsSources.get(key);
       if (source) blocks.push({ type: "news", title: label || source.title, newsHref: source.newsHref, articles: source.articles });
+    } else if (item.type === "image" || item.type === "gallery") {
+      const images = (item.type === "image" ? [item.imageId] : item.imageIds).flatMap(imageId => {
+        const entry = media.get(imageId);
+        return entry ? [{ ...entry, href: websitePageImageHref(siteId, id, imageId) }] : [];
+      });
+      if (images.length) blocks.push({ type: "images", title: item.label, gallery: item.type === "gallery", images });
     } else if (item.type !== "page") blocks.push(item);
     else {
       const href = graph.paths.get(item.pageId)?.path;

@@ -73,6 +73,7 @@ nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight
 .content{margin:clamp(1.2rem,4vw,3rem) 0}.content.standard{max-width:48rem}.content.portal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem}
 .people-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:1rem;padding:0;list-style:none}.people-cards figure{margin:0}.people-cards img{width:100%;max-width:15rem;height:auto;border-radius:.4rem}.people-cards p{white-space:pre-wrap}.people-block{grid-column:1/-1}
 .source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
+.page-images{grid-column:1/-1}.page-images figure{margin:0}.page-images figure img{border-radius:.45rem;display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.page-images figcaption{color:var(--muted);margin-top:.4rem;overflow-wrap:anywhere}.page-image-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:1rem;list-style:none;padding:0;margin:0}
 .block{white-space:pre-wrap;overflow-wrap:anywhere}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem}
 </style></head><body>${content}</body></html>`;
 }
@@ -156,6 +157,14 @@ function renderNews(language: Language, block: Extract<PageBlock, { type: "news"
     <p>${sourceLink(block.newsHref, copy.open)}</p></section>`;
 }
 
+function renderImages(block: Extract<PageBlock, { type: "images" }>) {
+  const images = block.images.map(image => `<figure><img src="${escapeHtml(image.href)}" alt="${escapeHtml(image.altText)}"
+    loading="lazy" decoding="async" style="object-position:${image.focalX}% ${image.focalY}%">
+    ${image.credit ? `<figcaption>${escapeHtml(image.credit)}</figcaption>` : ""}</figure>`);
+  return `<section class="page-images">${block.title ? `<h2>${escapeHtml(block.title)}</h2>` : ""}
+    ${block.gallery ? `<ul class="page-image-gallery">${images.map(image => `<li>${image}</li>`).join("")}</ul>` : images.join("")}</section>`;
+}
+
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
@@ -170,6 +179,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
       ${[card.roleTitle, card.description, card.email, card.phone].filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("")}</article></li>`).join("")}</ul></section>`;
     if (block.type === "calendar" || block.type === "groups") return renderSource(language, block);
     if (block.type === "news") return renderNews(language, block);
+    if (block.type === "images") return renderImages(block);
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");

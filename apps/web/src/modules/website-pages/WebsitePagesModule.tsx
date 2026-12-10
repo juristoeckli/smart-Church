@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
+import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
+import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview, type GalleryBlock, type ImageBlock } from "./WebsitePageImageBlocks";
 import "./website-pages.css";
 
 type CalendarBlock = { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null };
@@ -9,7 +11,7 @@ type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: numbe
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
 type Block = { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string } | LiveBlock;
+  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock;
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
 type ContentSources = {
@@ -44,6 +46,8 @@ const emptyPeople: Block = { type: "people", label: "", sectionId: "" };
 const emptyCalendar: CalendarBlock = { type: "calendar", label: "", calendarPageId: "", limit: 6, calendarId: null, topicKey: null };
 const emptyGroups: GroupsBlock = { type: "groups", label: "", directoryId: "", limit: 6, categoryId: null, targetGroupId: null, ageGroupId: null };
 const emptyNews: NewsBlock = { type: "news", label: "", newsPageId: "", limit: 6, groupId: null, topicId: null };
+const emptyImage: ImageBlock = { type: "image", label: "", imageId: "" };
+const emptyGallery: GalleryBlock = { type: "gallery", label: "", imageIds: [] };
 const emptySources: ContentSources = { calendars: [], groups: [], news: [] };
 
 async function call<Result>(scope: Context, path: string, signal: AbortSignal, mutation?: Mutation) {
@@ -132,10 +136,11 @@ function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; so
 }
 
 const blockTitles = { text: "Text block", link: "Link block", page: "Page link block", people: "People section block",
-  calendar: "Calendar section block", groups: "Groups section block", news: "News section block" } as const;
+  calendar: "Calendar section block", groups: "Groups section block", news: "News section block",
+  image: "Image block", gallery: "Image gallery block" } as const;
 
-function BlocksEditor({ values, choices, people, sources, onPeopleSearch, onChange, t }: {
-  values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources;
+function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, onPeopleSearch, onChange, t }: {
+  values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources; scope: Context; imageRefresh: number;
   onPeopleSearch: (query: string) => void;
   onChange: (value: Block[]) => void; t: Translate;
 }) {
@@ -171,7 +176,9 @@ function BlocksEditor({ values, choices, people, sources, onPeopleSearch, onChan
             </select></label>
           : block.type === "calendar" || block.type === "groups" || block.type === "news"
             ? <LiveBlockFields block={block} sources={sources} onChange={value => update(index, value)} t={t} />
-            : <label>{t("Destination page")}<select value={block.pageId} onChange={event => update(index, { ...block, pageId: event.target.value })}>
+            : block.type === "image" || block.type === "gallery"
+              ? <WebsitePageImageBlockFields block={block} scope={scope} t={t} refresh={imageRefresh} onChange={value => update(index, value)} />
+              : <label>{t("Destination page")}<select value={block.pageId} onChange={event => update(index, { ...block, pageId: event.target.value })}>
             <option value="">{t("Choose a page")}</option>
             {block.pageId && !choices.some(page => page.id === block.pageId) && <option value={block.pageId}>{t("Selected page")}</option>}
             {choices.map(page => <option key={page.id} value={page.id} data-no-translate>{page.draft.title}</option>)}
@@ -191,6 +198,8 @@ function BlocksEditor({ values, choices, people, sources, onPeopleSearch, onChan
       <button type="button" disabled={values.length >= 60 || !sources.calendars.length} onClick={() => onChange([...values, emptyCalendar])}>{t("Add Calendar section")}</button>
       <button type="button" disabled={values.length >= 60 || !sources.groups.length} onClick={() => onChange([...values, emptyGroups])}>{t("Add Groups section")}</button>
       <button type="button" disabled={values.length >= 60 || !sources.news.length} onClick={() => onChange([...values, emptyNews])}>{t("Add News section")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyImage])}>{t("Add image")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyGallery])}>{t("Add image gallery")}</button>
     </div>
   </section>;
 }
@@ -356,7 +365,7 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
   </section>;
 }
 
-function Preview({ content, scope, t }: { content: Content; scope: Context; t: Translate }) {
+function Preview({ content, scope, imageRefresh, t }: { content: Content; scope: Context; imageRefresh: number; t: Translate }) {
   const [viewport, setViewport] = useState("desktop");
   return <section className="website-pages-preview" aria-label={t("Live draft preview")}>
     <header><h3>{t("Live draft preview")}</h3><label>{t("Preview width")}
@@ -372,6 +381,9 @@ function Preview({ content, scope, t }: { content: Content; scope: Context; t: T
           if (block.type === "text") return <p key={index} data-no-translate>{block.text}</p>;
           if (block.type === "people") return <PeopleBlockPreview key={index} sectionId={block.sectionId} label={block.label} scope={scope} t={t} />;
           if (block.type === "calendar" || block.type === "groups" || block.type === "news") return <LiveBlockPreview key={index} block={block} scope={scope} t={t} />;
+          if (block.type === "image" || block.type === "gallery") {
+            return <WebsitePageImageBlockPreview key={index} block={block} scope={scope} t={t} refresh={imageRefresh} />;
+          }
           const href = block.type === "link" ? freezeLink(block.href) : null;
           return href ? <a key={index} href={href} target="_blank" rel="noopener noreferrer" data-no-translate>{block.label}</a>
             : <span key={index} data-no-translate>{block.label}</span>;
@@ -396,6 +408,7 @@ function WebsitePagesLocation(scope: Context) {
   const [search, setSearch] = useState({ q: "", offset: 0, previous: [] as number[] });
   const [query, setQuery] = useState("");
   const [reload, setReload] = useState(0);
+  const [imageRefresh, setImageRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -537,6 +550,7 @@ function WebsitePagesLocation(scope: Context) {
         </fieldset>
       </form>
     </details>}
+    <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />
     <div className="website-pages-workspace">
       <aside className="module-card">
         <h2>{t("Pages")}</h2>
@@ -575,7 +589,7 @@ function WebsitePagesLocation(scope: Context) {
             <label>{t("Navigation label")}<input maxLength={100} value={current.navigationLabel} onChange={event => edit({ navigationLabel: event.target.value })} /></label>
             <label>{t("Navigation order")}<input type="number" min={0} max={10_000} value={current.sortOrder}
               onChange={event => edit({ sortOrder: Number(event.target.value) })} /></label>
-            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
+            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
             <button className="button button-primary" type="submit" disabled={!dirty}>{t("Save page draft")}</button>
           </fieldset>
         </form>
@@ -592,7 +606,7 @@ function WebsitePagesLocation(scope: Context) {
           {deleting && <div><button type="button" disabled={busy} onClick={() => publish("delete")}>{t("Confirm page deletion")}</button>
             <button type="button" onClick={() => setDeleting(false)}>{t("Cancel")}</button></div>}
         </section>}
-        <Preview content={current} scope={scope} t={t} />
+        <Preview content={current} scope={scope} imageRefresh={imageRefresh} t={t} />
       </section>}
     </div>
   </main>;

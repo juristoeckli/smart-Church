@@ -4,11 +4,13 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import {
   isValidWebsitePageParent, isWebsitePageSlug, maxRevision, normalizeWebsitePageContent, normalizeWebsitePageId,
-  websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
+  websitePageImageIds, websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
   type WebsitePageMetadata,
 } from "./model.js";
 import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./publication-source.js";
 import { registerPublicWebsitePages } from "./public-page.js";
+import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from "./image-library.js";
+import { registerPublicWebsitePageImages } from "./public-image.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
 import { isWebsitePageCalendarSelectable, listWebsitePageCalendars, readWebsitePageCalendarContent } from "./calendar-content.js";
@@ -172,6 +174,16 @@ async function pageLinksAreScoped(
   client: PoolClient, departmentId: string, graph: Graph, content: WebsitePageContent, previous?: WebsitePageContent,
 ) {
   if (!await liveSourcesAreScoped(client, departmentId, content.blocks, previous?.blocks ?? [])) return false;
+  const images = websitePageImageIds(content.blocks);
+  if (images.length) {
+    const { rowCount: foreignImage } = await client.query(
+      "SELECT 1 FROM website_page_images WHERE department_id<>$1 AND id=ANY($2::uuid[]) LIMIT 1", [departmentId, images],
+    );
+    if (foreignImage) return false;
+    const retained = new Set(websitePageImageIds(previous?.blocks ?? []));
+    const added = images.filter(id => !retained.has(id));
+    if ((await readWebsitePageImageMetadata(client, departmentId, added)).size !== added.length) return false;
+  }
   const people = [...new Set(content.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []))];
   if (people.length) {
     const retainedPeople = new Set(previous?.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []));
@@ -268,6 +280,7 @@ async function scoped(client: PoolClient, departmentId: string, id: string, expe
 
 export function registerModuleRoutes(app: FastifyInstance, context: ModuleServerContext) {
   registerPublicWebsitePages(app, context);
+  registerPublicWebsitePageImages(app, context);
   registerWebsitePagesReplication(context);
   async function operate(request: FastifyRequest, reply: FastifyReply, write: boolean, run: Operation) {
     reply.header("Cache-Control", "private, no-store");
@@ -301,6 +314,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       client.release();
     }
   }
+
+  registerWebsitePageImageLibrary(app, operate);
 
   function target(request: FastifyRequest<Target>, reply: FastifyReply, write: boolean, run: (id: string) => Operation) {
     const id = normalizeWebsitePageId(request.params.id);

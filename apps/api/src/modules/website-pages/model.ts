@@ -18,7 +18,9 @@ export type WebsitePageBlock =
   | { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null }
   | { type: "groups"; label: string; directoryId: string; limit: number; categoryId: string | null;
       targetGroupId: string | null; ageGroupId: string | null }
-  | { type: "news"; label: string; newsPageId: string; limit: number; groupId: string | null; topicId: string | null };
+  | { type: "news"; label: string; newsPageId: string; limit: number; groupId: string | null; topicId: string | null }
+  | { type: "image"; label: string; imageId: string }
+  | { type: "gallery"; label: string; imageIds: string[] };
 
 export type WebsitePageContent = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
@@ -106,6 +108,17 @@ function liveBlock(value: Record<string, unknown>): WebsitePageBlock | null {
   return null;
 }
 
+export function websitePageImageIds(blocks: readonly WebsitePageBlock[]) {
+  return [...new Set(blocks.flatMap(item => item.type === "image" ? [item.imageId]
+    : item.type === "gallery" ? item.imageIds : []))];
+}
+
+function normalizeGalleryIds(value: unknown) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 12) return null;
+  const ids = value.map(normalizeWebsitePageId);
+  return ids.every(id => id !== null) && new Set(ids).size === ids.length ? ids : null;
+}
+
 function block(value: unknown): WebsitePageBlock | null {
   if (!record(value)) return null;
   if (value.type === "text" && Object.keys(value).length === 2) {
@@ -114,10 +127,18 @@ function block(value: unknown): WebsitePageBlock | null {
   }
   if (value.type === "calendar" || value.type === "groups" || value.type === "news") return liveBlock(value);
   if (Object.keys(value).length !== 3) return null;
-  const label = websitePageLine(value.label, 120, value.type !== "people");
+  const label = websitePageLine(value.label, 120, value.type === "link" || value.type === "page");
   if (value.type === "people") {
     const sectionId = normalizeWebsitePageId(value.sectionId);
     return sectionId && label !== null ? { type: "people", label, sectionId } : null;
+  }
+  if (value.type === "image") {
+    const imageId = normalizeWebsitePageId(value.imageId);
+    return imageId && label !== null ? { type: "image", label, imageId } : null;
+  }
+  if (value.type === "gallery") {
+    const imageIds = normalizeGalleryIds(value.imageIds);
+    return imageIds && label !== null ? { type: "gallery", label, imageIds } : null;
   }
   if (!label) return null;
   if (value.type === "link") {
