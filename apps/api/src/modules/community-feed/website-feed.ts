@@ -10,6 +10,8 @@ const tokenPattern = /^[a-f0-9]{64}$/;
 
 type FeedSettings = { department_id: string; label: string; group_ids: string[]; max_posts: number };
 type FeedPost = { title: string; body: string; publishedAt: Date; groupName: string };
+type PublicWebsitePost = FeedPost & { id: string; groupId: string };
+type PublicWebsiteGroup = { id: string; name: string };
 
 function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
@@ -38,29 +40,39 @@ function feedHtml(label: string, posts: readonly FeedPost[], emptyMessage = "No 
 </style></head><body><main><h1>${title}</h1>${entries || `<p>${escapeHtml(emptyMessage)}</p>`}</main></body></html>`;
 }
 
-async function readFeedPosts(client: PoolClient, feed: FeedSettings) {
-  const published = effectivePublicationSql("post");
+async function publicWebsiteGroupsCte(client: PoolClient) {
   const verifiedGroup = await churchToolsPublicGroupProjectionSql(client);
-  const { rows } = await client.query<FeedPost>(`
-    WITH verified_sources AS MATERIALIZED (
+  return `WITH verified_sources AS MATERIALIZED (
       SELECT verified.group_id,verified.name FROM (${verifiedGroup}) verified WHERE verified.department_id=$1
     ), selected_groups AS MATERIALIZED (
       SELECT grp.id,CASE WHEN grp.visibility_local_override THEN grp.name ELSE verified.name END AS name
         FROM church_groups grp LEFT JOIN verified_sources verified ON verified.group_id=grp.id
        WHERE grp.department_id=$1 AND grp.status='active' AND grp.visibility='public'
-         AND (cardinality($2::uuid[])=0 OR grp.id=ANY($2))
+         AND ($2::uuid[] IS NULL OR grp.id=ANY($2))
          AND (grp.visibility_local_override OR verified.name IS NOT NULL)
     ), visible_groups AS MATERIALIZED (
       SELECT id,name FROM selected_groups WHERE smart_church_group_visible(id,$1,NULL)
-    )
-    SELECT post.title,post.body,${published} AS "publishedAt",owner.name AS "groupName"
+    )`;
+}
+
+export async function readPublicWebsiteGroups(client: PoolClient, departmentId: string, groupIds: readonly string[] | null) {
+  return (await client.query<PublicWebsiteGroup>(`
+    ${await publicWebsiteGroupsCte(client)} SELECT id,name FROM visible_groups ORDER BY lower(name),id
+  `, [departmentId, groupIds])).rows;
+}
+
+export async function readPublicWebsitePosts(client: PoolClient, departmentId: string, groupIds: readonly string[] | null, limit: number) {
+  const published = effectivePublicationSql("post");
+  const { rows } = await client.query<PublicWebsitePost>(`
+    ${await publicWebsiteGroupsCte(client)}
+    SELECT post.id,owner.id AS "groupId",post.title,post.body,${published} AS "publishedAt",owner.name AS "groupName"
       FROM community_posts post JOIN visible_groups owner ON owner.id=post.group_id
      WHERE post.department_id=$1 AND post.visibility='group'
        AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now())
        AND ${published}<=now()
      ORDER BY ${published} DESC,post.id DESC
      LIMIT $3
-  `, [feed.department_id, feed.group_ids, feed.max_posts]);
+  `, [departmentId, groupIds, limit]);
   return rows;
 }
 
@@ -74,7 +86,7 @@ async function readWebsiteFeed(pool: Pool, token: string) {
         FROM community_website_feeds feed JOIN departments location ON location.id=feed.department_id
        WHERE feed.token_hash=$1 AND feed.is_enabled AND 'community-feed'=ANY(location.enabled_modules)
     `, [tokenHash]);
-    const posts = feed ? await readFeedPosts(client, feed) : [];
+    const posts = feed ? await readPublicWebsitePosts(client, feed.department_id, feed.group_ids.length ? feed.group_ids : null, feed.max_posts) : [];
     await client.query("COMMIT");
     return feed ? { label: feed.label, posts } : null;
   } catch (error) {

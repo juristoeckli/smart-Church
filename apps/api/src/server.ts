@@ -577,7 +577,8 @@ app.addHook("preHandler", async (request, reply) => {
   const publicShareRequest = (request.method === "GET" || request.method === "HEAD")
     && (/^\/api\/public\/(?:groups|community-posts)\/[^/?]+\/?(?:\?.*)?$/.test(request.url)
       || publicWebsiteFeedEmbedPath.test(new URL(request.url, "http://localhost").pathname)
-      || publicExternalFeedPath.test(new URL(request.url, "http://localhost").pathname));
+      || publicExternalFeedPath.test(new URL(request.url, "http://localhost").pathname)
+      || new URL(request.url, "http://localhost").pathname === "/api/public/community-feed/website-import");
   if (publicShareRequest || publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || demoModeEnabled && request.url === "/api/demo/login" || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
   if (request.url.startsWith("/api/modules/presenter/public/") || ["/api/public/signage/pair","/api/public/signage/pairing/start","/api/public/signage/pairing/status"].includes(request.url)) return;
   if (!databaseReady) return;

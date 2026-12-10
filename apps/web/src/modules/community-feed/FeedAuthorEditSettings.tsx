@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { ModuleSettingsContext } from "../../module-registry";
+import { translateModuleText, type ModuleSettingsContext } from "../../module-registry";
+import { translationsForModule } from "../translations";
 import { WebsiteFeedSettings } from "./WebsiteFeedSettings";
+import { WebsitePostImportSettings } from "./WebsitePostImportSettings";
 import { FeedDiscoverySettings } from "./FeedDiscoverySettings";
 import "./community-feed-details.css";
 
@@ -85,10 +87,12 @@ function LocationFeedAuthorEditSettings({ departmentId, csrfToken }: Pick<Module
   </section>;
 }
 
-export function FeedAuthorEditSettings({ departmentId, csrfToken }: ModuleSettingsContext) {
+export function FeedAuthorEditSettings({ departmentId, csrfToken, language }: ModuleSettingsContext) {
+  const t = (message: string) => translateModuleText(message, translationsForModule("community-feed"), language);
   return <>
     <LocationFeedAuthorEditSettings key={"editing:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} />
     <FeedDiscoverySettings key={"discovery:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} />
     <WebsiteFeedSettings key={"website:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} />
+    <WebsitePostImportSettings key={"website-import:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} t={t} />
   </>;
 }
