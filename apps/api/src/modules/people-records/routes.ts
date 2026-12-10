@@ -1,4 +1,6 @@
 import { registerWebsitePeopleImport, runDueWebsitePeopleImports } from "./website-people-import.js";
+import { registerWebsitePeopleCards } from "./website-people-cards.js";
+import { registerPublicWebsitePeople } from "./website-people-public.js";
 import { registerPersonCreation } from "./create-person.js";
 import { fieldActivationBlocker } from "./field-activation.js";
 import { applyChoiceRename, choiceRemovalBlocker, inspectChoiceRename, lockChoiceDefinitionWrite, lockChoiceRenameContacts, withChoiceDefinitionWrite } from "./choice-rename.js";
@@ -129,6 +131,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   const { pool, isDatabaseReady, resolveDepartmentId, validateMutation, realtime } = context;
   registerPeopleRecordsReplication(context);
   registerWebsitePeopleImport(app, context);
+  registerWebsitePeopleCards(app, context);
+  registerPublicWebsitePeople(app, context);
   startWebsitePeopleWorker(app, context);
   app.register(async (routes) => {
     async function department(request: FastifyRequest, reply: FastifyReply, write = false) {
@@ -1615,6 +1619,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           await client.query(`DELETE FROM people_website_import_drafts source USING people_website_import_drafts keeper
             WHERE source.department_id=$1 AND keeper.department_id=source.department_id
               AND source.contact_id=$3 AND keeper.contact_id=$2`, [d, keeperId, sourceId]);
+        }
+        const { rows: [cardStorage] } = await client.query<{ installed: boolean }>(
+          "SELECT to_regclass('public.people_website_cards') IS NOT NULL AS installed",
+        );
+        if (cardStorage?.installed) {
+          // A merge changes which profile supplies the public details. Require a fresh publication action.
+          await client.query(`UPDATE people_website_cards SET published_at=NULL,
+              revision=LEAST(revision::bigint+1,2147483647)::integer
+            WHERE department_id=$1 AND contact_id=ANY($2::uuid[])`, [d, [keeperId, sourceId]]);
+          // Preserve both editors' copy when the keeper already owns the sole linked card.
+          await client.query(`UPDATE people_website_cards source SET contact_id=NULL,first_name=$4,last_name=$5,
+                show_email=false,show_phone=false
+            WHERE source.department_id=$1 AND source.contact_id=$3
+              AND EXISTS (SELECT 1 FROM people_website_cards keeper WHERE keeper.department_id=$1 AND keeper.contact_id=$2)`,
+          [d, keeperId, sourceId, String(source.first_name).trim(), String(source.last_name).trim()]);
         }
         // Remove self-edges before moving both ends, then deduplicate equivalent edges after reparenting.
         await client.query("DELETE FROM people_record_relationships WHERE department_id=$1 AND ((person_id=$2 AND related_person_id=$3) OR (person_id=$3 AND related_person_id=$2))",[d,keeperId,sourceId]);

@@ -29,6 +29,12 @@ Site administrators can open **Website People imports** in the People Records di
 
 The private draft list shows the current first and last name of eligible contacts. It omits people who are archived, leave an approved role, or belong to another location. The import cache holds contact IDs and timestamps. The encrypted standby snapshot preserves those references and the site's approvals. Publication requires a separate website action.
 
+## Website People cards
+
+Use **Website People cards** to create a standalone card or link one to an eligible private import draft. The editor can add a public role title and description, duplicate a card as a draft, publish, unpublish, or delete it. Standalone cards require confirmation that the person agreed to publication. Linked cards require the latest applicable **Website publication** consent in the person's People record. Their current eligibility and consent are checked again whenever the public page loads.
+
+Both the site settings and the card control email and phone display. A page starts disabled. Once enabled, visitors can search permitted cards by the names and text displayed on the page. Editing published card content returns it to draft, and merging linked People records withdraws affected cards for review. Encrypted standby replay preserves the latest consent decision even when records are created within the same millisecond.
+
 ## Access and data boundaries
 
 Read APIs require `people_view_private` or `people_manage` at the resolved location. Mutations require `people_manage`, CSRF validation, and location-scoped record queries. The module manifest also advertises `view` and `manage` grants. API responses do not include another location's records.

@@ -1,4 +1,5 @@
 import { WebsitePeopleImportSettings } from "./WebsitePeopleImportSettings";
+import { WebsitePeopleCards } from "./WebsitePeopleCards";
 import { PeopleCreateForm } from "./PeopleCreateForm";
 import { PersonalFollowupOverview } from "./PersonalFollowupOverview";
 import { PersonPersonalFollowups } from "./PersonPersonalFollowups";
@@ -652,7 +653,11 @@ export function PeopleRecordsModule({departmentId,csrfToken,department,canManage
     <nav className="module-tabs">{[["directory","Directory"],["personal-followups","My follow-ups"],["fields","Custom fields"],["duplicates","Duplicate review"],...(canManage?[["import","Import preview"]]:[])].map(([id,name])=><button key={id} aria-current={tab===id?"page":undefined} onClick={()=>setTab(id)}>{name}</button>)}</nav>
     {error&&<p role="alert" className="module-error">{error}</p>}{message&&<p role="status">{message}</p>}
     {tab==="directory"&&<>
-      {department.role === "site_admin" && <WebsitePeopleImportSettings key={accountId} departmentId={departmentId} csrfToken={csrfToken} language={language} />}
+      {department.role === "site_admin" && <>
+        <WebsitePeopleImportSettings key={"import:" + accountId} departmentId={departmentId} csrfToken={csrfToken} language={language} />
+        <WebsitePeopleCards key={"cards:" + accountId} departmentId={departmentId} csrfToken={csrfToken} language={language}
+          onOpenContact={id => onNavigateEntity?.("person", id)} />
+      </>}
       {canManagePeopleRecords && loadedFields?.scope === fieldScope && (
         createScope === fieldScope ?
           <PeopleCreateForm key={fieldScope} timeZone={department.timeZone} fields={fields.filter((field) => field.active && field.showOnCreate)}

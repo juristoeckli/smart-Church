@@ -1,0 +1,151 @@
+import type { FastifyInstance } from "fastify";
+import type { Pool } from "pg";
+import type { ModuleServerContext } from "../module-sdk.js";
+import { readWebsitePublicPersonCards, type WebsitePublicPersonCard } from "./website-people-publication-source.js";
+
+const base = "/api/public/people-records/website-people/";
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const pageSize = 24;
+const phrases = {
+  en: { title: "Website People", unavailable: "This People page is unavailable.", search: "Search people", submit: "Search", clear: "Clear search",
+    empty: "No people match this search.", email: "Email", phone: "Phone", pages: "People pages", previous: "Previous page", next: "Next page" },
+  de: { title: "Personen auf der Website", unavailable: "Diese Personenseite ist nicht verfügbar.", search: "Personen suchen", submit: "Suchen", clear: "Suche löschen",
+    empty: "Keine Personen entsprechen dieser Suche.", email: "E-Mail", phone: "Telefon", pages: "Personenseiten", previous: "Vorherige Seite", next: "Nächste Seite" },
+  fr: { title: "Personnes sur le site", unavailable: "Cette page de personnes est indisponible.", search: "Rechercher des personnes", submit: "Rechercher", clear: "Effacer la recherche",
+    empty: "Aucune personne ne correspond à cette recherche.", email: "E-mail", phone: "Téléphone", pages: "Pages de l’annuaire", previous: "Page précédente", next: "Page suivante" },
+  it: { title: "Persone sul sito", unavailable: "Questa pagina delle persone non è disponibile.", search: "Cerca persone", submit: "Cerca", clear: "Cancella ricerca",
+    empty: "Nessuna persona corrisponde alla ricerca.", email: "Email", phone: "Telefono", pages: "Pagine dell’elenco", previous: "Pagina precedente", next: "Pagina successiva" },
+};
+type Language = keyof typeof phrases;
+type Page = { departmentId: string; title: string; showEmail: boolean; showPhone: boolean };
+type Filters = { q: string; page: number };
+
+function languagePreference(header: string | undefined): Language {
+  const choices = header?.split(",").flatMap(value => {
+    const match = /^\s*([a-z]{2})(?:-[a-z0-9]+)*\s*(?:;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/i.exec(value);
+    if (!match) return [];
+    const language = match[1]!.toLowerCase();
+    const quality = Number(match[2] ?? 1);
+    return quality > 0 && Object.hasOwn(phrases, language) ? [{ language: language as Language, quality }] : [];
+  });
+  return choices?.sort((a, b) => b.quality - a.quality)[0]?.language ?? "en";
+}
+
+function parseFilters(query: Record<string, unknown>): Filters | null {
+  const { q = "", page = "" } = query;
+  if (typeof q !== "string" || q.length > 120 || /[\x00-\x1f\x7f]/.test(q)
+    || typeof page !== "string" || (page !== "" && !/^[1-9]\d{0,8}$/.test(page))) return null;
+  return { q: q.trim(), page: Number(page || "1") };
+}
+
+function escapeHtml(text: string) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function pageHtml(language: Language, title: string, body: string) {
+  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>
+  <style>
+  :root{color-scheme:light dark;--ink:#1d2730;--quiet:#39515e;--paper:#f8f6f0;--card:#fffefa;--line:#bbc8cc;--accent:#265568}
+  @media(prefers-color-scheme:dark){:root{--ink:#f0f5f5;--quiet:#bbd0d9;--paper:#162329;--card:#203238;--line:#4b626c;--accent:#a4d9ef}}
+  *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.55 system-ui,sans-serif}
+  main{width:min(72rem,100% - 2rem);margin:auto;padding-block:clamp(1.5rem,5vw,4.5rem)}
+  h1,h2,p,dd{overflow-wrap:anywhere}h1{font:500 clamp(2.25rem,7vw,4rem)/1.12 Georgia,serif;padding-bottom:1rem;border-bottom:.22rem solid var(--accent)}
+  h2{font-size:1.35rem;line-height:1.25;margin:0}.role{color:var(--quiet);margin:.15rem 0 0}.bio{white-space:pre-wrap}
+  form,nav{display:flex;flex-wrap:wrap;align-items:end;gap:.75rem}form{margin-bottom:1.35rem}
+  label{display:grid;gap:.25rem;flex:1;min-width:min(12rem,100%)}a{color:var(--accent);text-underline-offset:.18em}
+  input,button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:.4rem;min-height:2.65rem;padding:.45rem .65rem;font:inherit}
+  button{font-weight:650}form a,nav a{padding:.5rem .15rem}.people{list-style:none;margin:0;padding:0;display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(17rem,100%),1fr))}
+  .people li{background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:clamp(.85rem,2vw,1.45rem)}
+  dl{display:grid;grid-template-columns:max-content 1fr;gap:.2rem .65rem}dd{margin:0}dt{color:var(--quiet)}nav{margin-top:1.5rem;justify-content:space-between}
+  :focus-visible{outline:.18rem solid var(--accent);outline-offset:.16rem}
+  </style></head><body><main><h1>${escapeHtml(title)}</h1>${body}</main></body></html>`;
+}
+
+function contactLinks(card: WebsitePublicPersonCard, language: Language) {
+  const entries: string[] = [];
+  if (card.email && /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,}$/i.test(card.email)) {
+    const [local, domain] = card.email.split("@");
+    entries.push(`<dt>${escapeHtml(phrases[language].email)}</dt><dd><a href="mailto:${encodeURIComponent(local!)}@${domain}">${escapeHtml(card.email)}</a></dd>`);
+  }
+  if (card.phone) {
+    const number = card.phone.replace(/[ .()-]/g, "");
+    if (/^\+?[0-9]{3,20}$/.test(number)) {
+      entries.push(`<dt>${escapeHtml(phrases[language].phone)}</dt><dd><a href="tel:${number}">${escapeHtml(card.phone)}</a></dd>`);
+    }
+  }
+  return entries.length ? "<dl>" + entries.join("") + "</dl>" : "";
+}
+
+function renderPage(language: Language, path: string, title: string, filters: Filters, entries: WebsitePublicPersonCard[]) {
+  const copy = phrases[language];
+  const form = `<form method="get" action="${path}"><label>${escapeHtml(copy.search)}
+    <input type="search" name="q" maxlength="120" value="${escapeHtml(filters.q)}"></label>
+    <button type="submit">${escapeHtml(copy.submit)}</button><a href="${path}">${escapeHtml(copy.clear)}</a></form>`;
+  const people = entries.slice(0, pageSize).map(card => `<li><article>
+    <h2>${escapeHtml(card.firstName)} ${escapeHtml(card.lastName)}</h2>
+    ${card.roleTitle ? `<p class="role">${escapeHtml(card.roleTitle)}</p>` : ""}
+    ${card.description ? `<p class="bio">${escapeHtml(card.description)}</p>` : ""}
+    ${contactLinks(card, language)}
+  </article></li>`);
+  const directory = people.length ? `<ul class="people">${people.join("")}</ul>` : `<p>${escapeHtml(copy.empty)}</p>`;
+  function link(page: number, rel: "prev" | "next", label: string) {
+    const params = new URLSearchParams();
+    if (filters.q) params.set("q", filters.q);
+    if (page > 1) params.set("page", String(page));
+    return `<a rel="${rel}" href="${escapeHtml(path + (params.size ? "?" + params : ""))}">${escapeHtml(label)}</a>`;
+  }
+  const previous = filters.page > 1 ? link(filters.page - 1, "prev", copy.previous) : "";
+  const next = entries.length > pageSize ? link(filters.page + 1, "next", copy.next) : "";
+  const nav = previous || next ? `<nav aria-label="${escapeHtml(copy.pages)}">${previous}${next}</nav>` : "";
+  return pageHtml(language, title, form + directory + nav);
+}
+
+async function readPublicPage(pool: Pool, pageId: string, filters: Filters) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const { rows: [page] } = await client.query<Page>(
+      `SELECT site.id AS "departmentId", settings.title, settings.show_email AS "showEmail", settings.show_phone AS "showPhone"
+         FROM people_website_public_settings settings
+         JOIN departments site ON site.id=settings.department_id AND 'people-records'=ANY(site.enabled_modules)
+        WHERE settings.page_id=$1 AND settings.enabled`,
+      [pageId],
+    );
+    const cards = page ? await readWebsitePublicPersonCards(client, page.departmentId, {
+      showEmail: page.showEmail, showPhone: page.showPhone, search: filters.q, limit: pageSize + 1, offset: (filters.page - 1) * pageSize,
+    }) : [];
+    await client.query("COMMIT");
+    return page ? { title: page.title, cards } : null;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function registerPublicWebsitePeople(
+  app: FastifyInstance, context: Pick<ModuleServerContext, "activation" | "pool" | "isDatabaseReady">,
+) {
+  app.get<{ Params: { pageId: string }; Querystring: Record<string, unknown> }>(base + ":pageId", async (request, reply) => {
+    reply.type("text/html; charset=utf-8")
+      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+      .header("Cache-Control", "no-store")
+      .header("Referrer-Policy", "no-referrer")
+      .header("Vary", "Accept-Language");
+    const language = languagePreference(request.headers["accept-language"]);
+    const unavailable = () => reply.code(404).send(pageHtml(language, phrases[language].title, `<p>${escapeHtml(phrases[language].unavailable)}</p>`));
+    const filters = parseFilters(request.query);
+    if (!context.pool || !context.isDatabaseReady() || !context.activation.isEnabled() || !filters || !uuid.test(request.params.pageId)) return unavailable();
+    const id = request.params.pageId.toLowerCase();
+    try {
+      const page = await readPublicPage(context.pool, id, filters);
+      return page ? reply.send(renderPage(language, base + id, page.title, filters, page.cards)) : unavailable();
+    } catch (error) {
+      request.log.error({ err: error }, "Could not read the public Website People page.");
+      return unavailable();
+    }
+  });
+}
