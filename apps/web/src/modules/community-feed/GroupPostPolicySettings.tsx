@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { PostAudienceLimit, PostVisibility } from "./GroupSubscriptions";
 import type { PostAlertDefault } from "./GroupPostAlertPreferences";
+import { ExternalFeedSourceSettings } from "./ExternalFeedSourceSettings";
 type Authoring = "members" | "leaders" | "roles";
 type Policy = {
   revision: number;
@@ -231,5 +232,8 @@ export function GroupPostPolicySettings({ departmentId, csrfToken, scope, target
         disabled={busy || stale || unchanged || invalidRoles}>{busy ? "Saving…" : "Save posting settings"}</button>}
     </form>}
   </>;
-  return isGroup ? <details className="group-tag-controls"><summary>Posting settings</summary>{content}</details> : content;
+  return isGroup ? <details className="group-tag-controls"><summary>Posting settings</summary>{content}
+    <ExternalFeedSourceSettings key={departmentId + ":" + targetId}
+      departmentId={departmentId} csrfToken={csrfToken} groupId={targetId} t={text => text} />
+  </details> : content;
 }

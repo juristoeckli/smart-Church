@@ -522,6 +522,7 @@ app.addHook("onRequest", async (request, reply) => {
 
 const publicCalendarEmbedPath = /^\/api\/public\/church-calendar\/(?:embed|agenda)\/[A-Za-z0-9_-]{40,80}$/;
 const publicWebsiteFeedEmbedPath = /^\/api\/public\/community-feed\/embed\/[^/]+$/;
+const publicExternalFeedPath = /^\/api\/public\/community-feed\/external\/groups(?:\/[^/]+\/posts)?$/;
 
 app.addHook("onSend", async (request, reply, payload) => {
   reply.header("X-Content-Type-Options", "nosniff");
@@ -575,7 +576,8 @@ app.addHook("preHandler", async (request, reply) => {
   const publicCalendarEmbedRequest = request.method === "GET" && publicCalendarEmbedPath.test(new URL(request.url, "http://localhost").pathname);
   const publicShareRequest = (request.method === "GET" || request.method === "HEAD")
     && (/^\/api\/public\/(?:groups|community-posts)\/[^/?]+\/?(?:\?.*)?$/.test(request.url)
-      || publicWebsiteFeedEmbedPath.test(new URL(request.url, "http://localhost").pathname));
+      || publicWebsiteFeedEmbedPath.test(new URL(request.url, "http://localhost").pathname)
+      || publicExternalFeedPath.test(new URL(request.url, "http://localhost").pathname));
   if (publicShareRequest || publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || demoModeEnabled && request.url === "/api/demo/login" || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
   if (request.url.startsWith("/api/modules/presenter/public/") || ["/api/public/signage/pair","/api/public/signage/pairing/start","/api/public/signage/pairing/status"].includes(request.url)) return;
   if (!databaseReady) return;
