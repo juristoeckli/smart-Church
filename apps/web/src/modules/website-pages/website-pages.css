@@ -83,3 +83,34 @@
 @media(max-width: 55rem) {
   .website-pages-workspace { grid-template-columns: 1fr; }
 }
+
+.website-page-facets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  gap: .55rem;
+}
+
+.website-page-facets select { min-width: 0; }
+
+.website-page-live-preview-items {
+  display: grid;
+  gap: .65rem;
+  margin-block: .55rem;
+}
+
+.website-page-live-preview-items article {
+  border: 1px solid var(--line, currentColor);
+  border-radius: .5rem;
+  padding: .65rem;
+}
+
+.website-page-live-preview-items h4,
+.website-page-live-preview-items p { margin-block: 0 .35rem; }
+
+.website-page-live-preview-items img {
+  display: block;
+  max-width: min(100%, 12rem);
+  height: auto;
+  border-radius: .25rem;
+  margin-block-end: .45rem;
+}

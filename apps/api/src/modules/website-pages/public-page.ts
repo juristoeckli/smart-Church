@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
+import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
+import type { WebsitePageCalendarOccurrence } from "./calendar-content.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readPublishedWebsitePage, type PublicWebsitePage } from "./publication-source.js";
 
@@ -13,6 +15,22 @@ const messages = {
   it: { navigation: "Navigazione del sito", unavailable: "Questa pagina non è disponibile.", site: "Sito web" },
 };
 type Language = keyof typeof messages;
+const sourceCopy = {
+  en: { calendar: "Open calendar", groups: "Open group directory", event: "Event website", view: "Group details",
+    groupSignup: "Sign up for the group", eventSignup: "Register for the event", allDay: "All day", aiImage: "AI-generated image",
+    noEvents: "No events match this selection.", noGroups: "No groups match this selection." },
+  de: { calendar: "Kalender öffnen", groups: "Gruppenverzeichnis öffnen", event: "Website zur Veranstaltung", view: "Gruppendetails",
+    groupSignup: "Für die Gruppe anmelden", eventSignup: "Für die Veranstaltung anmelden", allDay: "Ganztägig", aiImage: "KI-generiertes Bild",
+    noEvents: "Für diese Auswahl sind keine Veranstaltungen vorhanden.", noGroups: "Für diese Auswahl sind keine Gruppen vorhanden." },
+  fr: { calendar: "Ouvrir le calendrier", groups: "Ouvrir l’annuaire des groupes", event: "Site de l’événement", view: "Détails du groupe",
+    groupSignup: "S’inscrire au groupe", eventSignup: "S’inscrire à l’événement", allDay: "Toute la journée", aiImage: "Image générée par IA",
+    noEvents: "Aucun événement ne correspond à cette sélection.", noGroups: "Aucun groupe ne correspond à cette sélection." },
+  it: { calendar: "Apri il calendario", groups: "Apri l’elenco dei gruppi", event: "Sito dell’evento", view: "Dettagli del gruppo",
+    groupSignup: "Iscriviti al gruppo", eventSignup: "Iscriviti all’evento", allDay: "Tutto il giorno", aiImage: "Immagine generata con IA",
+    noEvents: "Nessun evento corrisponde a questa selezione.", noGroups: "Nessun gruppo corrisponde a questa selezione." },
+};
+type PageBlock = PublicWebsitePage["page"]["blocks"][number];
+type SourceBlock = Extract<PageBlock, { type: "calendar" | "groups" }>;
 type Params = { siteId: string; "*"?: string };
 type Context = Pick<ModuleServerContext, "activation" | "isDatabaseReady" | "pool">;
 
@@ -48,6 +66,7 @@ nav ul{list-style:none;margin:.55rem 0 0;padding:0;display:flex;flex-wrap:wrap;g
 nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight:700}
 .content{margin:clamp(1.2rem,4vw,3rem) 0}.content.standard{max-width:48rem}.content.portal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem}
 .people-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:1rem;padding:0;list-style:none}.people-cards figure{margin:0}.people-cards img{width:100%;max-width:15rem;height:auto;border-radius:.4rem}.people-cards p{white-space:pre-wrap}.people-block{grid-column:1/-1}
+.source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
 .block{white-space:pre-wrap;overflow-wrap:anywhere}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem}
 </style></head><body>${content}</body></html>`;
 }
@@ -68,6 +87,53 @@ function renderNavigation(language: Language, sitePath: string, view: PublicWebs
   return items ? `<nav aria-label="${escapeHtml(messages[language].navigation)}">${items}</nav>` : "";
 }
 
+function sourceLink(href: string | null, label: string) {
+  return href ? `<a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(label)}</a>` : "";
+}
+
+function occurrenceDate(language: Language, occurrence: WebsitePageCalendarOccurrence) {
+  const date = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeZone: "UTC" });
+  const clock = new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+  const cell = (datetime: string, value: string) => `<time datetime="${escapeHtml(datetime)}">${escapeHtml(value)}</time>`;
+  if (occurrence.allDay && occurrence.startDate && occurrence.endDateExclusive) {
+    const start = startOfDay(occurrence.startDate);
+    const last = addDays(startOfDay(occurrence.endDateExclusive), -1);
+    const through = last > start ? " – " + cell(last.toISOString().slice(0, 10), date.format(last)) : "";
+    return cell(occurrence.startDate, date.format(start)) + through + " · " + sourceCopy[language].allDay;
+  }
+  const start = wallDate(occurrence.startsAt), end = wallDate(occurrence.endsAt);
+  const first = cell(occurrence.startsAtUtc ?? occurrence.startsAt, date.format(start) + " · " + clock.format(start));
+  if (occurrence.startsAt === occurrence.endsAt && occurrence.startsAtUtc === occurrence.endsAtUtc) return first;
+  const last = (occurrence.startsAt.slice(0, 10) === occurrence.endsAt.slice(0, 10) ? "" : date.format(end) + " · ") + clock.format(end);
+  return first + " – " + cell(occurrence.endsAtUtc ?? occurrence.endsAt, last);
+}
+
+function renderSource(language: Language, block: SourceBlock) {
+  const copy = sourceCopy[language];
+  const notes = (values: (string | null)[]) => values.filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("");
+  const links = (values: string[]) => values.some(Boolean) ? `<p class="source-links">${values.join("")}</p>` : "";
+  const calendar = block.type === "calendar";
+  const items = calendar ? block.occurrences.map(event => {
+    const image = event.image;
+    const caption = image ? [image.credit, image.aiGenerated ? copy.aiImage : ""].filter(Boolean).join(" · ") : "";
+    return `<li><article><h3>${escapeHtml(event.title)}</h3><p>${occurrenceDate(language, event)}</p>
+      ${image ? `<figure><img src="${escapeHtml(image.href)}" alt="${escapeHtml(image.altText)}" loading="lazy" decoding="async"
+        style="object-position:${image.focalX}% ${image.focalY}%">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>` : ""}
+      ${notes([event.subtitle, event.calendarName, event.place, event.description])}
+      ${links([sourceLink(event.url, copy.event), sourceLink(event.groupHref, copy.groupSignup), sourceLink(event.eventHref, copy.eventSignup)])}
+      </article></li>`;
+  }) : block.groups.map(group => {
+    const day = group.weekday ? new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" })
+      .format(new Date(Date.UTC(2024, 0, group.weekday))) : null;
+    const meeting = [day, group.startTime, group.meetingName].filter(Boolean).join(" · ");
+    return `<li><article><h3>${escapeHtml(group.name)}</h3>${notes([meeting, group.description])}
+      ${links([sourceLink(group.detailHref, copy.view), sourceLink(group.signupHref, copy.groupSignup)])}</article></li>`;
+  });
+  return `<section class="source-block"><h2>${escapeHtml(block.title)}</h2>
+    ${items.length ? `<ul class="source-items">${items.join("")}</ul>` : `<p>${calendar ? copy.noEvents : copy.noGroups}</p>`}
+    <p>${calendar ? sourceLink(block.agendaHref, copy.calendar) : sourceLink(block.directoryHref, copy.groups)}</p></section>`;
+}
+
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
@@ -80,6 +146,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
       ${card.portrait ? `<figure><img src="${escapeHtml(card.portrait.href)}" alt="${escapeHtml(card.portrait.altText)}" loading="lazy">${card.portrait.credit ? `<figcaption>${escapeHtml(card.portrait.credit)}</figcaption>` : ""}</figure>` : ""}
       <h3>${escapeHtml(card.firstName)} ${escapeHtml(card.lastName)}</h3>
       ${[card.roleTitle, card.description, card.email, card.phone].filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("")}</article></li>`).join("")}</ul></section>`;
+    if (block.type === "calendar" || block.type === "groups") return renderSource(language, block);
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");

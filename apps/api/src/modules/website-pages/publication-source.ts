@@ -5,12 +5,16 @@ import {
 } from "./model.js";
 
 import { readWebsitePagePeopleContent, type WebsitePagePeopleContent } from "./people-content.js";
+import { readWebsitePageCalendarContent, type WebsitePageCalendarContent } from "./calendar-content.js";
+import { readWebsitePageGroupsContent, type WebsitePageGroupsContent } from "./groups-content.js";
 
 type Db = Pick<PoolClient, "query">;
 type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
-type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" }>
-  | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] };
+type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" }>
+  | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
+  | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
+  | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] };
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[] };
@@ -61,7 +65,7 @@ export function projectPublishedWebsitePageGraph(nodes: Iterable<PublishedNode>)
 
 /** The caller owns a single repeatable read transaction across this projection and response. */
 export async function readPublishedWebsitePage(
-  client: Db, requestedSiteId: string, segments: readonly string[],
+  client: PoolClient, requestedSiteId: string, segments: readonly string[],
 ): Promise<PublicWebsitePage | null> {
   const siteId = normalizeWebsitePageId(requestedSiteId);
   if (!siteId || segments.length > maxWebsitePageDepth || !segments.every(isWebsitePageSlug)) return null;
@@ -87,6 +91,8 @@ export async function readPublishedWebsitePage(
   if (!content) return null;
   const blocks: PublicBlock[] = [];
   const peopleSections = new Map<string, WebsitePagePeopleContent | null>();
+  const calendarSources = new Map<string, WebsitePageCalendarContent | null>();
+  const groupSources = new Map<string, WebsitePageGroupsContent | null>();
   for (const item of content.blocks) {
     if (item.type === "people") {
       if (!peopleSections.has(item.sectionId)) {
@@ -94,6 +100,22 @@ export async function readPublishedWebsitePage(
       }
       const people = peopleSections.get(item.sectionId);
       if (people?.cards.length) blocks.push({ type: "people", title: item.label || people.title, cards: people.cards });
+    } else if (item.type === "calendar") {
+      const { label, calendarPageId, ...options } = item;
+      const key = JSON.stringify([calendarPageId, options.calendarId, options.topicKey, options.limit]);
+      if (!calendarSources.has(key)) {
+        calendarSources.set(key, await readWebsitePageCalendarContent(client, site.departmentId, calendarPageId, options));
+      }
+      const source = calendarSources.get(key);
+      if (source) blocks.push({ type: "calendar", title: label || source.title, agendaHref: source.agendaHref, occurrences: source.occurrences });
+    } else if (item.type === "groups") {
+      const { label, directoryId, ...options } = item;
+      const key = JSON.stringify([directoryId, options.categoryId, options.targetGroupId, options.ageGroupId, options.limit]);
+      if (!groupSources.has(key)) {
+        groupSources.set(key, await readWebsitePageGroupsContent(client, site.departmentId, directoryId, options));
+      }
+      const source = groupSources.get(key);
+      if (source) blocks.push({ type: "groups", title: label || source.title, directoryHref: source.directoryHref, groups: source.groups });
     } else if (item.type !== "page") blocks.push(item);
     else {
       const href = graph.paths.get(item.pageId)?.path;

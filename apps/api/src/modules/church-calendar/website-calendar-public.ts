@@ -112,9 +112,13 @@ function renderTime(language: Language, occurrence: AgendaTime) {
   return start + " – " + makeTime(occurrence.endsAtUtc ?? occurrence.endsAt, endLabel);
 }
 
+export function websiteCalendarImageHref(pageId: string, occurrence: WebsiteCalendarReference) {
+  return base + pageId + "/images/" + occurrence.appointmentId + "?originalStart=" + encodeURIComponent(occurrence.originalStart);
+}
+
 function renderPhoto(language: Language, pageId: string, occurrence: WebsiteCalendarOccurrence, image: WebsiteCalendarImageMetadata | undefined) {
   if (!image) return "";
-  const href = base + pageId + "/images/" + occurrence.appointmentId + "?originalStart=" + encodeURIComponent(occurrence.originalStart);
+  const href = websiteCalendarImageHref(pageId, occurrence);
   const caption = [image.credit, image.aiGenerated ? copy[language].aiImage : ""].filter(Boolean).join(" · ");
   return `<figure><img src="${escapeHtml(href)}" alt="${escapeHtml(image.altText)}" loading="lazy" decoding="async"
     style="object-position:${image.focalX}% ${image.focalY}%">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>`;
@@ -226,54 +230,78 @@ async function readCachedLiveOccurrences(client: PoolClient, settings: Settings,
   return occurrences;
 }
 
+async function readPublishedWebsiteCalendarSettings(client: PoolClient, pageId: string, departmentId?: string) {
+  const { rows: [settings] } = await client.query<Settings>(
+    `SELECT page.department_id AS "departmentId",page.title,page.calendar_ids AS "calendarIds",page.website_tag_keys AS "topicKeys",
+            page.horizon_days AS "horizonDays",page.display_limit AS "displayLimit",site.time_zone AS "timeZone",now() AS clock,
+            page.show_registration_links AS "showRegistrationLinks",page.show_appointment_images AS "showAppointmentImages"
+       FROM church_calendar_website_settings page JOIN departments site ON site.id=page.department_id
+      WHERE page.page_id=$1 AND ($2::uuid IS NULL OR page.department_id=$2) AND page.enabled AND 'church-calendar'=ANY(site.enabled_modules)`,
+    [pageId, departmentId ?? null],
+  );
+  return settings;
+}
+
+async function readAgendaChoices(client: PoolClient, settings: Settings) {
+  const allowed = new Set(settings.calendarIds);
+  const calendars = (await listWebsitePublicCalendars(client, settings.departmentId)).filter(calendar => allowed.has(calendar.id));
+  const topics = await readWebsiteCalendarTopicChoices(client, settings.departmentId, settings.topicKeys);
+  return { title: settings.title, calendars, topics };
+}
+
+export async function readWebsiteCalendarAgendaChoices(client: PoolClient, pageId: string, departmentId: string) {
+  const settings = await readPublishedWebsiteCalendarSettings(client, pageId, departmentId);
+  return settings ? readAgendaChoices(client, settings) : null;
+}
+
+/** Share the exact current public agenda with callers that already own a repeatable-read transaction. */
+export async function readWebsiteCalendarAgenda(
+  client: PoolClient, pageId: string, filters: CalendarFilters = {},
+  restrictions: { departmentId?: string; displayLimit?: number; requireApprovedFilters?: boolean } = {},
+): Promise<CalendarPage | null> {
+  const stored = await readPublishedWebsiteCalendarSettings(client, pageId, restrictions.departmentId);
+  if (!stored) return null;
+  const settings = restrictions.displayLimit === undefined
+    ? stored : { ...stored, displayLimit: Math.min(stored.displayLimit, restrictions.displayLimit) };
+  const { title, calendars, topics } = await readAgendaChoices(client, settings);
+  const selected = calendars.filter(calendar => !filters.calendar || calendar.id === filters.calendar).map(calendar => calendar.id);
+  const topicAllowed = !filters.topic || topics.some(topic => topic.key === filters.topic);
+  if (restrictions.requireApprovedFilters && (!topicAllowed || (filters.calendar && !selected.length))) return null;
+  const window = websiteCalendarWindow(settings.horizonDays, settings.timeZone, settings.clock);
+  const imported = topicAllowed ? await readCachedLiveOccurrences(client, settings, selected, window, filters.topic) : [];
+  const standalone = topicAllowed && !filters.calendar
+    ? await readPublishedWebsiteCalendarManualAppointments(client, settings.departmentId, window,
+        { topicKey: filters.topic, limit: settings.displayLimit }) : [];
+  const occurrences: AgendaEntry[] = [
+    ...imported.map(occurrence => ({ kind: "imported" as const, occurrence })),
+    ...standalone.map(occurrence => ({ kind: "standalone" as const, occurrence })),
+  ];
+  const entryKey = (entry: AgendaEntry) => entry.kind === "imported" ? occurrenceKey(entry.occurrence) : entry.occurrence.id;
+  occurrences.sort((left, right) => left.occurrence.startsAt.localeCompare(right.occurrence.startsAt)
+    || entryKey(left).localeCompare(entryKey(right)) || left.kind.localeCompare(right.kind));
+  const visible = occurrences.slice(0, settings.displayLimit);
+  const currentImported = visible.flatMap(entry => entry.kind === "imported" ? [entry.occurrence] : []);
+  const currentStandalone = visible.flatMap(entry => entry.kind === "standalone" ? [entry.occurrence] : []);
+  const registrationLinks = settings.showRegistrationLinks
+    ? await readWebsiteCalendarRegistrationLinks(client, settings.departmentId, currentImported, settings.clock)
+    : new Map<string, RegistrationLinks>();
+  const standaloneRegistrationLinks = settings.showRegistrationLinks
+    ? await readWebsiteCalendarDirectRegistrationLinks(client, settings.departmentId,
+        currentStandalone.map(row => ({ key: row.id, groupId: row.groupId, eventId: row.eventId })), settings.clock)
+    : new Map<string, RegistrationLinks>();
+  const images = settings.showAppointmentImages
+    ? await readWebsiteCalendarImageMetadata(client, settings.departmentId, currentImported.map(occurrence => occurrence.appointmentId))
+    : new Map<string, WebsiteCalendarImageMetadata>();
+  return { title, calendars, topics, occurrences: visible, registrationLinks, standaloneRegistrationLinks, images };
+}
+
 async function readPage(pool: Pool, pageId: string, filters: CalendarFilters): Promise<CalendarPage | null> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const { rows: [settings] } = await client.query<Settings>(
-      `SELECT page.department_id AS "departmentId",page.title,page.calendar_ids AS "calendarIds",page.website_tag_keys AS "topicKeys",
-              page.horizon_days AS "horizonDays",page.display_limit AS "displayLimit",site.time_zone AS "timeZone",now() AS clock,
-              page.show_registration_links AS "showRegistrationLinks",page.show_appointment_images AS "showAppointmentImages"
-         FROM church_calendar_website_settings page JOIN departments site ON site.id=page.department_id
-        WHERE page.page_id=$1 AND page.enabled AND 'church-calendar'=ANY(site.enabled_modules)`,
-      [pageId],
-    );
-    if (!settings) {
-      await client.query("COMMIT");
-      return null;
-    }
-    const allowed = new Set(settings.calendarIds);
-    const calendars = (await listWebsitePublicCalendars(client, settings.departmentId)).filter(calendar => allowed.has(calendar.id));
-    const selected = calendars.filter(calendar => !filters.calendar || calendar.id === filters.calendar).map(calendar => calendar.id);
-    const topics = await readWebsiteCalendarTopicChoices(client, settings.departmentId, settings.topicKeys);
-    const window = websiteCalendarWindow(settings.horizonDays, settings.timeZone, settings.clock);
-    const topicAllowed = !filters.topic || topics.some(topic => topic.key === filters.topic);
-    const imported = topicAllowed ? await readCachedLiveOccurrences(client, settings, selected, window, filters.topic) : [];
-    const standalone = topicAllowed && !filters.calendar
-      ? await readPublishedWebsiteCalendarManualAppointments(client, settings.departmentId, window,
-          { topicKey: filters.topic, limit: settings.displayLimit }) : [];
-    const occurrences: AgendaEntry[] = [
-      ...imported.map(occurrence => ({ kind: "imported" as const, occurrence })),
-      ...standalone.map(occurrence => ({ kind: "standalone" as const, occurrence })),
-    ];
-    const entryKey = (entry: AgendaEntry) => entry.kind === "imported" ? occurrenceKey(entry.occurrence) : entry.occurrence.id;
-    occurrences.sort((left, right) => left.occurrence.startsAt.localeCompare(right.occurrence.startsAt)
-      || entryKey(left).localeCompare(entryKey(right)) || left.kind.localeCompare(right.kind));
-    const visible = occurrences.slice(0, settings.displayLimit);
-    const currentImported = visible.flatMap(entry => entry.kind === "imported" ? [entry.occurrence] : []);
-    const currentStandalone = visible.flatMap(entry => entry.kind === "standalone" ? [entry.occurrence] : []);
-    const registrationLinks = settings.showRegistrationLinks
-      ? await readWebsiteCalendarRegistrationLinks(client, settings.departmentId, currentImported, settings.clock)
-      : new Map<string, RegistrationLinks>();
-    const standaloneRegistrationLinks = settings.showRegistrationLinks
-      ? await readWebsiteCalendarDirectRegistrationLinks(client, settings.departmentId,
-          currentStandalone.map(row => ({ key: row.id, groupId: row.groupId, eventId: row.eventId })), settings.clock)
-      : new Map<string, RegistrationLinks>();
-    const images = settings.showAppointmentImages
-      ? await readWebsiteCalendarImageMetadata(client, settings.departmentId, currentImported.map(occurrence => occurrence.appointmentId))
-      : new Map<string, WebsiteCalendarImageMetadata>();
+    const page = await readWebsiteCalendarAgenda(client, pageId, filters);
     await client.query("COMMIT");
-    return { title: settings.title, calendars, topics, occurrences: visible, registrationLinks, standaloneRegistrationLinks, images };
+    return page;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;

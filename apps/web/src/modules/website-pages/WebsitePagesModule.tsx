@@ -3,10 +3,18 @@ import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import "./website-pages.css";
 
+type CalendarBlock = { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null };
+type GroupsBlock = { type: "groups"; label: string; directoryId: string; limit: number; categoryId: string | null; targetGroupId: string | null; ageGroupId: string | null };
+type LiveBlock = CalendarBlock | GroupsBlock;
 type Block = { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string };
+  | { type: "people"; label: string; sectionId: string } | LiveBlock;
 type SectionChoice = { id: string; title: string };
+type FacetChoice = { id: string; name: string };
+type ContentSources = {
+  calendars: Array<SectionChoice & { calendars: FacetChoice[]; topics: { key: string; name: string }[] }>;
+  groups: Array<SectionChoice & { categories: FacetChoice[]; targetGroups: FacetChoice[]; ageGroups: FacetChoice[] }>;
+};
 type Content = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
   showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: Block[];
@@ -31,6 +39,9 @@ const emptyText: Block = { type: "text", text: "" };
 const emptyLink: Block = { type: "link", label: "", href: "" };
 const emptyPage: Block = { type: "page", label: "", pageId: "" };
 const emptyPeople: Block = { type: "people", label: "", sectionId: "" };
+const emptyCalendar: CalendarBlock = { type: "calendar", label: "", calendarPageId: "", limit: 6, calendarId: null, topicKey: null };
+const emptyGroups: GroupsBlock = { type: "groups", label: "", directoryId: "", limit: 6, categoryId: null, targetGroupId: null, ageGroupId: null };
+const emptySources: ContentSources = { calendars: [], groups: [] };
 
 async function call<Result>(scope: Context, path: string, signal: AbortSignal, mutation?: Mutation) {
   const result = await fetch(base + path, {
@@ -58,8 +69,62 @@ function freezeLink(href: string) {
   }
 }
 
-function BlocksEditor({ values, choices, people, onPeopleSearch, onChange, t }: {
-  values: Block[]; choices: Summary[]; people: SectionChoice[]; onPeopleSearch: (query: string) => void;
+function LiveBlockSelect({ label, current, choices, emptyLabel, onChange, t }: {
+  label: string; current: string | null; choices: Array<{ value: string; name: string }>;
+  emptyLabel: string; onChange: (value: string) => void; t: Translate;
+}) {
+  return <label>{t(label)}
+    <select value={current ?? ""} onChange={event => onChange(event.target.value)}>
+      <option value="">{t(emptyLabel)}</option>
+      {current && !choices.some(choice => choice.value === current) && <option value={current}>{t("Unavailable selection")}</option>}
+      {choices.map(choice => <option key={choice.value} value={choice.value} data-no-translate>{choice.name}</option>)}
+    </select>
+  </label>;
+}
+
+function facetChoices(choices: FacetChoice[] = []) {
+  return choices.map(choice => ({ value: choice.id, name: choice.name }));
+}
+
+function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; sources: ContentSources; onChange: (block: LiveBlock) => void; t: Translate }) {
+  const calendar = block.type === "calendar" ? sources.calendars.find(choice => choice.id === block.calendarPageId) : null;
+  const groups = block.type === "groups" ? sources.groups.find(choice => choice.id === block.directoryId) : null;
+  return <>
+    {block.type === "calendar"
+      ? <LiveBlockSelect label="Published Website Calendar" current={block.calendarPageId} emptyLabel="Choose a Website Calendar"
+        choices={sources.calendars.map(choice => ({ value: choice.id, name: choice.title }))}
+        onChange={calendarPageId => onChange({ ...block, calendarPageId, calendarId: null, topicKey: null })} t={t} />
+      : <LiveBlockSelect label="Published Website Groups directory" current={block.directoryId} emptyLabel="Choose a Groups directory"
+        choices={sources.groups.map(choice => ({ value: choice.id, name: choice.title }))}
+        onChange={directoryId => onChange({ ...block, directoryId, categoryId: null, targetGroupId: null, ageGroupId: null })} t={t} />}
+    <div className="website-page-facets">
+      {block.type === "calendar" ? <>
+        <LiveBlockSelect label="Calendar" current={block.calendarId} choices={facetChoices(calendar?.calendars)} emptyLabel="All calendars"
+          onChange={calendarId => onChange({ ...block, calendarId: calendarId || null })} t={t} />
+        <LiveBlockSelect label="Appointment topic" current={block.topicKey}
+          choices={(calendar?.topics ?? []).map(choice => ({ value: choice.key, name: choice.name }))} emptyLabel="All topics"
+          onChange={topicKey => onChange({ ...block, topicKey: topicKey || null })} t={t} />
+      </> : <>
+        <LiveBlockSelect label="Category" current={block.categoryId} choices={facetChoices(groups?.categories)} emptyLabel="All categories"
+          onChange={categoryId => onChange({ ...block, categoryId: categoryId || null })} t={t} />
+        <LiveBlockSelect label="Target group" current={block.targetGroupId} choices={facetChoices(groups?.targetGroups)} emptyLabel="All target groups"
+          onChange={targetGroupId => onChange({ ...block, targetGroupId: targetGroupId || null })} t={t} />
+        <LiveBlockSelect label="Age group" current={block.ageGroupId} choices={facetChoices(groups?.ageGroups)} emptyLabel="All age groups"
+          onChange={ageGroupId => onChange({ ...block, ageGroupId: ageGroupId || null })} t={t} />
+      </>}
+      <label>{t("Maximum entries")}<select value={block.limit} onChange={event => onChange({ ...block, limit: Number(event.target.value) })}>
+        {Array.from({ length: 12 }, (_, index) => index + 1).map(limit => <option value={limit} key={limit}>{limit}</option>)}
+      </select></label>
+    </div>
+  </>;
+}
+
+const blockTitles = { text: "Text block", link: "Link block", page: "Page link block", people: "People section block",
+  calendar: "Calendar section block", groups: "Groups section block" } as const;
+
+function BlocksEditor({ values, choices, people, sources, onPeopleSearch, onChange, t }: {
+  values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources;
+  onPeopleSearch: (query: string) => void;
   onChange: (value: Block[]) => void; t: Translate;
 }) {
   const [peopleQuery, setPeopleQuery] = useState("");
@@ -79,11 +144,11 @@ function BlocksEditor({ values, choices, people, onPeopleSearch, onChange, t }: 
       <button type="button" onClick={() => onPeopleSearch(peopleQuery.trim())}>{t("Search")}</button>
     </div>}
     {values.map((block, index) => <fieldset key={index}>
-      <legend>{t(block.type === "text" ? "Text block" : block.type === "link" ? "Link block" : block.type === "people" ? "People section block" : "Page link block")}</legend>
+      <legend>{t(blockTitles[block.type])}</legend>
       {block.type === "text" ? <label>{t("Text")}
         <textarea rows={4} value={block.text} maxLength={4000} onChange={event => update(index, { ...block, text: event.target.value })} />
       </label> : <>
-        <label>{t(block.type === "people" ? "Section heading" : "Link label")}<input maxLength={120} value={block.label} onChange={event => update(index, { ...block, label: event.target.value })} /></label>
+        <label>{t(block.type === "people" || block.type === "calendar" || block.type === "groups" ? "Section heading" : "Link label")}<input maxLength={120} value={block.label} onChange={event => update(index, { ...block, label: event.target.value })} /></label>
         {block.type === "link" ? <label>{t("HTTPS link address")}<input maxLength={2000} value={block.href}
           onChange={event => update(index, { ...block, href: event.target.value })} /></label>
           : block.type === "people" ? <label>{t("Published People section")}
@@ -92,7 +157,9 @@ function BlocksEditor({ values, choices, people, onPeopleSearch, onChange, t }: 
               {block.sectionId && !people.some(section => section.id === block.sectionId) && <option value={block.sectionId}>{t("Unavailable People section")}</option>}
               {people.map(section => <option key={section.id} value={section.id} data-no-translate>{section.title}</option>)}
             </select></label>
-          : <label>{t("Destination page")}<select value={block.pageId} onChange={event => update(index, { ...block, pageId: event.target.value })}>
+          : block.type === "calendar" || block.type === "groups"
+            ? <LiveBlockFields block={block} sources={sources} onChange={value => update(index, value)} t={t} />
+            : <label>{t("Destination page")}<select value={block.pageId} onChange={event => update(index, { ...block, pageId: event.target.value })}>
             <option value="">{t("Choose a page")}</option>
             {block.pageId && !choices.some(page => page.id === block.pageId) && <option value={block.pageId}>{t("Selected page")}</option>}
             {choices.map(page => <option key={page.id} value={page.id} data-no-translate>{page.draft.title}</option>)}
@@ -109,6 +176,8 @@ function BlocksEditor({ values, choices, people, onPeopleSearch, onChange, t }: 
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyLink])}>{t("Add link")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyPage])}>{t("Link to a page")}</button>
       <button type="button" disabled={values.length >= 60 || !people.length} onClick={() => onChange([...values, emptyPeople])}>{t("Add People section")}</button>
+      <button type="button" disabled={values.length >= 60 || !sources.calendars.length} onClick={() => onChange([...values, emptyCalendar])}>{t("Add Calendar section")}</button>
+      <button type="button" disabled={values.length >= 60 || !sources.groups.length} onClick={() => onChange([...values, emptyGroups])}>{t("Add Groups section")}</button>
     </div>
   </section>;
 }
@@ -135,6 +204,116 @@ function PeopleBlockPreview({ sectionId, label, scope, t }: { sectionId: string;
   </section>;
 }
 
+type CalendarPreview = {
+  title: string; agendaHref: string; occurrences: Array<{
+    title: string; subtitle: string; description: string; place: string; calendarName: string | null; url: string | null;
+    allDay: boolean; startsAt: string; endsAt: string; startsAtUtc: string | null; startDate: string | null; endDateExclusive: string | null;
+    groupHref: string | null; eventHref: string | null; image: { href: string; altText: string } | null;
+  }>;
+};
+type GroupsPreview = {
+  title: string; directoryHref: string; groups: Array<{
+    name: string; description: string; weekday: number | null; startTime: string | null; meetingName: string | null;
+    detailHref: string; signupHref: string | null;
+  }>;
+};
+type LivePreview = { path: string; data: CalendarPreview | GroupsPreview | null };
+
+function livePreviewPath(block: LiveBlock) {
+  const params = new URLSearchParams({ limit: String(block.limit) });
+  if (block.type === "calendar") {
+    if (!block.calendarPageId) return "";
+    if (block.calendarId) params.set("calendarId", block.calendarId);
+    if (block.topicKey) params.set("topicKey", block.topicKey);
+    return "/calendar-content/" + encodeURIComponent(block.calendarPageId) + "?" + params;
+  }
+  if (!block.directoryId) return "";
+  if (block.categoryId) params.set("categoryId", block.categoryId);
+  if (block.targetGroupId) params.set("targetGroupId", block.targetGroupId);
+  if (block.ageGroupId) params.set("ageGroupId", block.ageGroupId);
+  return "/groups-content/" + encodeURIComponent(block.directoryId) + "?" + params;
+}
+
+function formatAppointmentTime(entry: CalendarPreview["occurrences"][number], language: Context["language"]) {
+  const date = (wall: string) => new Date(wall.slice(0, 19).replace(" ", "T") + "Z");
+  const start = date(entry.startDate ? entry.startDate + "T00:00:00" : entry.startsAt);
+  const end = entry.endDateExclusive ? new Date(date(entry.endDateExclusive + "T00:00:00").getTime() - 86_400_000) : date(entry.endsAt);
+  if (!Number.isFinite(start.getTime())) return "";
+  const format = new Intl.DateTimeFormat(language, { timeZone: "UTC", dateStyle: "medium", ...(entry.allDay ? {} : { timeStyle: "short" }) });
+  return Number.isFinite(end.getTime()) && end > start ? format.formatRange(start, end) : format.format(start);
+}
+
+function safeLocalHref(value: string | null | undefined) {
+  return value?.startsWith("/") && !value.startsWith("//") && !/[\\\x00-\x20]/.test(value) ? value : null;
+}
+
+function PreviewLink({ href, label, external = false }: { href: string | null | undefined; label: string; external?: boolean }) {
+  const link = external && href ? freezeLink(href) : safeLocalHref(href);
+  return link ? <a href={link} target="_blank" rel="noopener noreferrer">{label}</a> : null;
+}
+
+function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Context; t: Translate }) {
+  const [result, setResult] = useState<LivePreview | null>(null);
+  const path = livePreviewPath(block);
+  const { departmentId, csrfToken, language } = scope;
+  const requestKey = departmentId + path;
+  useEffect(() => {
+    if (!path) return;
+    const controller = new AbortController();
+    void call<CalendarPreview | GroupsPreview | null>({ departmentId, csrfToken, language }, path, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setResult({ path: requestKey, data }); })
+      .catch(() => { if (!controller.signal.aborted) setResult({ path: requestKey, data: null }); });
+    return () => controller.abort();
+  }, [departmentId, csrfToken, language, path, requestKey]);
+  const current = path && result?.path === requestKey ? result : null;
+  const preview = current?.data;
+  const header = <h3 data-no-translate>{block.label || preview?.title || t(blockTitles[block.type])}</h3>;
+  if (!current) return <section className="block">{header}</section>;
+  if (!preview) return <section className="block">{header}<p>{t("This selection is unavailable.")}</p></section>;
+  if ("occurrences" in preview) return <section className="block">
+    {header}
+    <div className="website-page-live-preview-items">
+      {preview.occurrences.map((entry, index) => {
+        const image = safeLocalHref(entry.image?.href);
+        return <article key={index}>
+          {image && <img src={image} alt={entry.image?.altText ?? ""} />}
+          <h4 data-no-translate>{entry.title}</h4>
+          <time dateTime={entry.startsAtUtc ?? entry.startDate ?? entry.startsAt}>{formatAppointmentTime(entry, language)}</time>
+          {[entry.subtitle, entry.calendarName, entry.place, entry.description].filter(Boolean).map((line, position) => <p data-no-translate key={position}>{line}</p>)}
+          <div className="website-page-actions">
+            <PreviewLink href={entry.url} external label={t("More information")} />
+            <PreviewLink href={entry.groupHref} label={t("Group signup")} />
+            <PreviewLink href={entry.eventHref} label={t("Event registration")} />
+          </div>
+        </article>;
+      })}
+    </div>
+    {preview.occurrences.length === 0 && <p>{t("No upcoming appointments match this selection.")}</p>}
+    <PreviewLink href={preview.agendaHref} label={t("View calendar")} />
+  </section>;
+  return <section className="block">
+    {header}
+    <div className="website-page-live-preview-items">
+      {preview.groups.map(group => {
+        const weekday = group.weekday === null ? "" : new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" })
+          .format(new Date(Date.UTC(2024, 0, group.weekday)));
+        const meeting = [weekday, group.startTime, group.meetingName].filter(Boolean).join(" · ");
+        return <article key={group.detailHref}>
+          <h4 data-no-translate>{group.name}</h4>
+          {group.description && <p data-no-translate>{group.description}</p>}
+          {meeting && <p data-no-translate>{meeting}</p>}
+          <div className="website-page-actions">
+            <PreviewLink href={group.detailHref} label={t("Group details")} />
+            <PreviewLink href={group.signupHref} label={t("Sign up")} />
+          </div>
+        </article>;
+      })}
+    </div>
+    {preview.groups.length === 0 && <p>{t("No groups match this selection.")}</p>}
+    <PreviewLink href={preview.directoryHref} label={t("View Groups directory")} />
+  </section>;
+}
+
 function Preview({ content, scope, t }: { content: Content; scope: Context; t: Translate }) {
   const [viewport, setViewport] = useState("desktop");
   return <section className="website-pages-preview" aria-label={t("Live draft preview")}>
@@ -150,6 +329,7 @@ function Preview({ content, scope, t }: { content: Content; scope: Context; t: T
         {content.blocks.map((block, index) => {
           if (block.type === "text") return <p key={index} data-no-translate>{block.text}</p>;
           if (block.type === "people") return <PeopleBlockPreview key={index} sectionId={block.sectionId} label={block.label} scope={scope} t={t} />;
+          if (block.type === "calendar" || block.type === "groups") return <LiveBlockPreview key={index} block={block} scope={scope} t={t} />;
           const href = block.type === "link" ? freezeLink(block.href) : null;
           return href ? <a key={index} href={href} target="_blank" rel="noopener noreferrer" data-no-translate>{block.label}</a>
             : <span key={index} data-no-translate>{block.label}</span>;
@@ -166,6 +346,7 @@ function WebsitePagesLocation(scope: Context) {
   const [settings, setSettings] = useState<Site | null>(null);
   const [pages, setPages] = useState<List | null>(null);
   const [people, setPeople] = useState<SectionChoice[]>([]);
+  const [sources, setSources] = useState<ContentSources>(emptySources);
   const [peopleQuery, setPeopleQuery] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -211,6 +392,14 @@ function WebsitePagesLocation(scope: Context) {
       .then(data => { if (!controller.signal.aborted) setPeople(data.sections); }).catch(() => {});
     return () => controller.abort();
   }, [departmentId, csrfToken, language, reload, peopleQuery]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void call<ContentSources>({ departmentId, csrfToken, language }, "/content-sources", controller.signal)
+      .then(data => { if (!controller.signal.aborted) setSources(data); })
+      .catch(() => { if (!controller.signal.aborted) setSources(emptySources); });
+    return () => controller.abort();
+  }, [departmentId, csrfToken, language, reload]);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -344,7 +533,7 @@ function WebsitePagesLocation(scope: Context) {
             <label>{t("Navigation label")}<input maxLength={100} value={current.navigationLabel} onChange={event => edit({ navigationLabel: event.target.value })} /></label>
             <label>{t("Navigation order")}<input type="number" min={0} max={10_000} value={current.sortOrder}
               onChange={event => edit({ sortOrder: Number(event.target.value) })} /></label>
-            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
+            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
             <button className="button button-primary" type="submit" disabled={!dirty}>{t("Save page draft")}</button>
           </fieldset>
         </form>

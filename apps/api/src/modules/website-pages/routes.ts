@@ -4,18 +4,22 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import {
   isValidWebsitePageParent, isWebsitePageSlug, maxRevision, normalizeWebsitePageContent, normalizeWebsitePageId,
-  websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageContent, type WebsitePageGraphNode,
+  websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
   type WebsitePageMetadata,
 } from "./model.js";
 import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./publication-source.js";
 import { registerPublicWebsitePages } from "./public-page.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
+import { isWebsitePageCalendarSelectable, listWebsitePageCalendars, readWebsitePageCalendarContent } from "./calendar-content.js";
+import { isWebsitePageGroupsDirectorySelectable, listWebsitePageGroupsDirectories, readWebsitePageGroupsContent } from "./groups-content.js";
 
 const base = "/api/modules/website-pages";
 const pageLimit = 50;
 const defaultTitle = "Church Website";
 const config = { realtimeBroadcast: false } as const;
+const previewLimit = { type: "integer", minimum: 1, maximum: 12 };
+const filterId = { type: "string", minLength: 36, maxLength: 36 };
 const unavailable = { error: "Website Pages is temporarily unavailable." };
 const denied = { error: "Site administrator access is required to manage Website Pages." };
 const disabled = { error: "Website Pages is disabled for this location." };
@@ -24,7 +28,7 @@ const invalid = { error: "Enter valid website page details." };
 const invalidSettings = { error: "Enter valid website settings." };
 const invalidParent = { error: "Choose a parent on this website without creating a loop or exceeding 16 levels." };
 const parentNotPublished = { error: "Publish the parent page before publishing this page." };
-const invalidLink = { error: "Choose links to pages from this website." };
+const invalidLink = { error: "Choose page links and content sources from this website." };
 const invalidHome = { error: "Choose a published page from this website as its homepage." };
 const stale = { error: "Website content changed. Reload before saving." };
 const duplicateSlug = { error: "That link suffix is already used on this website." };
@@ -35,6 +39,8 @@ type PageRow<T = WebsitePageContent> = {
   id: string; slug: string; revision: number; draft: T; published: T | null; publishedAt: Date | null;
 };
 type Target = { Params: { id: string } };
+type CalendarQuery = { limit?: number; calendarId?: string; topicKey?: string };
+type GroupsQuery = { limit?: number; categoryId?: string; targetGroupId?: string; ageGroupId?: string };
 type Result = { status: number; body?: unknown };
 type Operation = (client: PoolClient, departmentId: string) => Promise<Result>;
 type Graph = Map<string, WebsitePageGraphNode>;
@@ -117,9 +123,47 @@ async function presented(client: PoolClient, departmentId: string, entry: PageRo
   return withPublishedPath(entry, projectPublishedWebsitePageGraph(graph.values()).paths);
 }
 
+type LiveBlock = Extract<WebsitePageBlock, { type: "calendar" | "groups" }>;
+
+function sameLiveSource(left: LiveBlock, right: WebsitePageBlock) {
+  if (left.type === "calendar" && right.type === "calendar") {
+    return left.calendarPageId === right.calendarPageId && left.calendarId === right.calendarId && left.topicKey === right.topicKey;
+  }
+  if (left.type === "groups" && right.type === "groups") {
+    return left.directoryId === right.directoryId && left.categoryId === right.categoryId
+      && left.targetGroupId === right.targetGroupId && left.ageGroupId === right.ageGroupId;
+  }
+  return false;
+}
+
+async function liveSourcesAreScoped(client: PoolClient, departmentId: string, blocks: WebsitePageBlock[], previous: WebsitePageBlock[]) {
+  const checked: LiveBlock[] = [];
+  for (const block of blocks) {
+    if ((block.type !== "calendar" && block.type !== "groups") || checked.some(item => sameLiveSource(block, item))) continue;
+    const calendar = block.type === "calendar";
+    const id = calendar ? block.calendarPageId : block.directoryId;
+    if (previous.some(item => sameLiveSource(block, item))) {
+      const relation = calendar ? "church_calendar_website_settings" : "community_website_groups_settings";
+      const { rows: [schema] } = await client.query<{ installed: boolean }>(
+        "SELECT to_regclass($1) IS NOT NULL AS installed", ["public." + relation],
+      );
+      if (schema?.installed && (await client.query(
+        `SELECT 1 FROM ${relation} WHERE department_id<>$1 AND page_id=$2 LIMIT 1`, [departmentId, id],
+      )).rowCount) return false;
+    } else {
+      const allowed = calendar ? await isWebsitePageCalendarSelectable(client, departmentId, id, block)
+        : await isWebsitePageGroupsDirectorySelectable(client, departmentId, id, block);
+      if (!allowed) return false;
+    }
+    checked.push(block);
+  }
+  return true;
+}
+
 async function pageLinksAreScoped(
   client: PoolClient, departmentId: string, graph: Graph, content: WebsitePageContent, previous?: WebsitePageContent,
 ) {
+  if (!await liveSourcesAreScoped(client, departmentId, content.blocks, previous?.blocks ?? [])) return false;
   const people = [...new Set(content.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []))];
   if (people.length) {
     const retainedPeople = new Set(previous?.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []));
@@ -262,6 +306,24 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   app.get<Target>(base + "/people-sections/:id", (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
     result(await readWebsitePagePeopleContent(client, departmentId, id))));
+
+  app.get(base + "/content-sources", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
+    result({ calendars: await listWebsitePageCalendars(client, departmentId),
+      groups: await listWebsitePageGroupsDirectories(client, departmentId) })));
+
+  app.get<Target & { Querystring: CalendarQuery }>(base + "/calendar-content/:id", {
+    schema: { querystring: { type: "object", additionalProperties: false, properties: {
+      limit: previewLimit, calendarId: filterId, topicKey: { type: "string", minLength: 1, maxLength: 40 },
+    } } },
+  }, (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
+    result(await readWebsitePageCalendarContent(client, departmentId, id, request.query))));
+
+  app.get<Target & { Querystring: GroupsQuery }>(base + "/groups-content/:id", {
+    schema: { querystring: { type: "object", additionalProperties: false, properties: {
+      limit: previewLimit, categoryId: filterId, targetGroupId: filterId, ageGroupId: filterId,
+    } } },
+  }, (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
+    result(await readWebsitePageGroupsContent(client, departmentId, id, request.query))));
 
   app.get(base + "/settings", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readSiteSettings(client, departmentId))));

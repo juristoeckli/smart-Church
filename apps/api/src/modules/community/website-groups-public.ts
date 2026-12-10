@@ -22,6 +22,7 @@ const copy = {
     category: "Categoria", target: "Gruppo di riferimento", age: "Fascia d’età", all: "Tutti", clear: "Azzera i filtri", signup: "Iscriviti",
     meeting: "Incontro", back: "Torna ai gruppi", empty: "Nessun gruppo corrisponde a questa selezione.", pagination: "Pagine dell’elenco dei gruppi", previous: "Pagina precedente", next: "Pagina successiva" },
 };
+type Db = Pick<PoolClient, "query">;
 type Language = keyof typeof copy;
 const axes = ["category", "target", "age"] as const;
 type Axis = typeof axes[number];
@@ -91,12 +92,16 @@ nav{justify-content:space-between;margin-top:1.5rem}nav a,.clear{padding:.35rem 
 </style></head><body><main><header><h1>${escapeHtml(title)}</h1></header>${body}</main></body></html>`;
 }
 
-function directoryLink(pageId: string, filters: Filters, page: number) {
+function directoryHref(pageId: string, filters: Filters, page: number) {
   const params = new URLSearchParams();
   if (filters.q) params.set("q", filters.q);
   for (const axis of axes) if (filters[axis]) params.set(axis, filters[axis]);
   if (page > 1) params.set("page", String(page));
-  return escapeHtml(base + pageId + (params.size ? "?" + params : ""));
+  return base + pageId + (params.size ? "?" + params : "");
+}
+
+function groupDetailHref(pageId: string, group: Group) {
+  return group.manual ? base + pageId + "/groups/" + group.id : "/group/" + group.id;
 }
 
 function meetingLine(language: Language, group: Group) {
@@ -120,7 +125,7 @@ function renderDirectory(language: Language, pageId: string, filters: Filters, d
     <a href="${route}" class="clear">${escapeHtml(languageCopy.clear)}</a></div>${facets ? `<div class="filters">${facets}</div>` : ""}</form>`;
   const groups = directory.groups.map(group => {
     const signup = group.signupGroupId ? directory.signupLinks.get(group.signupGroupId) : undefined;
-    const link = group.manual ? route + "/groups/" + group.id : "/group/" + group.id;
+    const link = groupDetailHref(pageId, group);
     return `<li><article><h2><a href="${link}">${escapeHtml(group.name)}</a></h2>
       ${group.description ? `<p class="description">${escapeHtml(group.description)}</p>` : ""}
       ${meetingLine(language, group)}
@@ -133,15 +138,15 @@ function renderDirectory(language: Language, pageId: string, filters: Filters, d
     if (!directory.choices[axis].some(choice => choice.id === filters[axis])) delete pageFilters[axis];
   }
   const previous = filters.page > 1
-    ? `<a rel="prev" href="${directoryLink(pageId, pageFilters, filters.page - 1)}">${escapeHtml(languageCopy.previous)}</a>` : "";
+    ? `<a rel="prev" href="${escapeHtml(directoryHref(pageId, pageFilters, filters.page - 1))}">${escapeHtml(languageCopy.previous)}</a>` : "";
   const next = directory.hasNext
-    ? `<a rel="next" href="${directoryLink(pageId, pageFilters, filters.page + 1)}">${escapeHtml(languageCopy.next)}</a>` : "";
+    ? `<a rel="next" href="${escapeHtml(directoryHref(pageId, pageFilters, filters.page + 1))}">${escapeHtml(languageCopy.next)}</a>` : "";
   const pages = previous || next
     ? `<nav aria-label="${escapeHtml(languageCopy.pagination)}">${previous}${next}</nav>` : "";
   return documentHtml(language, directory.title, form + results + pages);
 }
 
-async function readOpenSignupLinks(client: PoolClient, settings: Settings, groups: Group[]) {
+async function readOpenSignupLinks(client: Db, settings: Settings, groups: Group[]) {
   const signupLinks = new Map<string, string>();
   const nativeIds = [...new Set(groups.flatMap(group => group.signupGroupId ?? []))];
   if (!nativeIds.length) return signupLinks;
@@ -158,7 +163,7 @@ async function readOpenSignupLinks(client: PoolClient, settings: Settings, group
   return signupLinks;
 }
 
-async function readGroupRows(client: PoolClient, settings: Settings, filters: Filters) {
+async function readGroupRows(client: Db, settings: Settings, filters: Filters) {
   const { rows: [result] } = await client.query<{ groups: Group[]; choices: Choices }>(
     `${await publicWebsiteGroupSourceCte(client)}, ${websiteManualGroupsCte}, eligible AS MATERIALIZED (
       SELECT source.id,COALESCE(preview.preview_title,source.name) AS name,
@@ -213,16 +218,21 @@ async function readGroupRows(client: PoolClient, settings: Settings, filters: Fi
   return result!;
 }
 
+async function readDirectorySettings(client: Db, pageId: string, departmentId?: string) {
+  const { rows: [settings] } = await client.query<Settings>(
+    `SELECT department_id AS "departmentId",title,layout,display_limit AS "displayLimit",category_ids AS "categoryIds",
+            target_group_ids AS "targetGroupIds",age_group_ids AS "ageGroupIds",now() AS clock
+       FROM community_website_groups_settings WHERE page_id=$1 AND enabled AND ($2::uuid IS NULL OR department_id=$2)`,
+    [pageId, departmentId ?? null],
+  );
+  return settings;
+}
+
 async function websiteGroupsRead<T>(pool: Pool, pageId: string, get: (client: PoolClient, settings: Settings) => Promise<T>) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const { rows: [settings] } = await client.query<Settings>(
-      `SELECT department_id AS "departmentId",title,layout,display_limit AS "displayLimit",category_ids AS "categoryIds",
-              target_group_ids AS "targetGroupIds",age_group_ids AS "ageGroupIds",now() AS clock
-         FROM community_website_groups_settings WHERE page_id=$1 AND enabled`,
-      [pageId],
-    );
+    const settings = await readDirectorySettings(client, pageId);
     const result = settings ? await get(client, settings) : null;
     await client.query("COMMIT");
     return result;
@@ -234,13 +244,33 @@ async function websiteGroupsRead<T>(pool: Pool, pageId: string, get: (client: Po
   }
 }
 
+async function directoryRows(client: Db, settings: Settings, filters: Filters): Promise<Directory> {
+  const { groups: matched, choices } = await readGroupRows(client, settings, filters);
+  const groups = matched.slice(0, settings.displayLimit);
+  const signupLinks = await readOpenSignupLinks(client, settings, groups);
+  return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks };
+}
+
 function readDirectory(pool: Pool, pageId: string, filters: Filters): Promise<Directory | null> {
-  return websiteGroupsRead(pool, pageId, async (client, settings) => {
-    const { groups: matched, choices } = await readGroupRows(client, settings, filters);
-    const groups = matched.slice(0, settings.displayLimit);
-    const signupLinks = await readOpenSignupLinks(client, settings, groups);
-    return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks };
-  });
+  return websiteGroupsRead(pool, pageId, (client, settings) => directoryRows(client, settings, filters));
+}
+
+/** Read public fields only, under the caller's repeatable-read snapshot and exact location. */
+export async function readWebsiteGroupsDirectorySlice(
+  client: Db, departmentId: string, pageId: string, selected: Partial<Record<Axis, string>>, limit: number,
+) {
+  const settings = await readDirectorySettings(client, pageId, departmentId);
+  if (!settings) return null;
+  const filters = { ...selected, q: "", page: 1 };
+  const directory = await directoryRows(client, { ...settings, displayLimit: Math.min(settings.displayLimit, limit) }, filters);
+  return {
+    title: directory.title, directoryHref: directoryHref(pageId, filters, 1),
+    groups: directory.groups.map(group => ({
+      name: group.name, description: group.description, weekday: group.weekday, startTime: group.startTime, meetingName: group.meetingName,
+      detailHref: groupDetailHref(pageId, group),
+      signupHref: group.signupGroupId ? directory.signupLinks.get(group.signupGroupId) ?? null : null,
+    })),
+  };
 }
 
 function readManualGroup(pool: Pool, pageId: string, groupId: string) {

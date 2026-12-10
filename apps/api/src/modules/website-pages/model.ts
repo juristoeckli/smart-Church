@@ -1,4 +1,5 @@
 import { safeEventDescriptionLink } from "@smart-church/contracts";
+import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 
 export const websitePagesModuleId = "website-pages";
 export const maxWebsitePageDepth = 16;
@@ -13,7 +14,10 @@ export type WebsitePageBlock =
   | { type: "text"; text: string }
   | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string };
+  | { type: "people"; label: string; sectionId: string }
+  | { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null }
+  | { type: "groups"; label: string; directoryId: string; limit: number; categoryId: string | null;
+      targetGroupId: string | null; ageGroupId: string | null };
 
 export type WebsitePageContent = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
@@ -67,12 +71,40 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+export function websitePageBlockLimit(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 12;
+}
+
+function liveBlock(value: Record<string, unknown>): WebsitePageBlock | null {
+  const label = websitePageLine(value.label, 120);
+  const { limit } = value;
+  if (label === null || !websitePageBlockLimit(limit)) return null;
+  if (value.type === "calendar" && Object.keys(value).length === 6) {
+    const calendarPageId = normalizeWebsitePageId(value.calendarPageId);
+    const calendarId = normalizeWebsitePageId(value.calendarId);
+    const topicKey = normalizeWebsiteCalendarTopicKey(value.topicKey);
+    if (!calendarPageId || (value.calendarId !== null && !calendarId) || (value.topicKey !== null && !topicKey)) return null;
+    return { type: "calendar", label, calendarPageId, limit, calendarId, topicKey };
+  }
+  if (value.type === "groups" && Object.keys(value).length === 7) {
+    const directoryId = normalizeWebsitePageId(value.directoryId);
+    const categoryId = normalizeWebsitePageId(value.categoryId);
+    const targetGroupId = normalizeWebsitePageId(value.targetGroupId);
+    const ageGroupId = normalizeWebsitePageId(value.ageGroupId);
+    if (!directoryId || (value.categoryId !== null && !categoryId) || (value.targetGroupId !== null && !targetGroupId)
+      || (value.ageGroupId !== null && !ageGroupId)) return null;
+    return { type: "groups", label, directoryId, limit, categoryId, targetGroupId, ageGroupId };
+  }
+  return null;
+}
+
 function block(value: unknown): WebsitePageBlock | null {
   if (!record(value)) return null;
   if (value.type === "text" && Object.keys(value).length === 2) {
     const text = plainText(value.text);
     return text ? { type: "text", text } : null;
   }
+  if (value.type === "calendar" || value.type === "groups") return liveBlock(value);
   if (Object.keys(value).length !== 3) return null;
   const label = websitePageLine(value.label, 120, value.type !== "people");
   if (value.type === "people") {
