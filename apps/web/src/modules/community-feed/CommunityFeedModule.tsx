@@ -8,6 +8,7 @@ import { PostBody, PostBodyEditor, type PostBodyFormat } from "./PostBody";
 import { DigestPreferences } from "./DigestPreferences";
 import { EmailHistory } from "./EmailHistory";
 import { GroupSubscriptions, type FeedGroup, type PostVisibility } from "./GroupSubscriptions";
+import { FeedPostAudience } from "./FeedPostAudience";
 import "./community-feed.css";
 import "./community-feed-details.css";
 
@@ -27,6 +28,7 @@ type FeedPost = {
   authorName: string;
   createdAt: string;
   publishAt: string | null;
+  publishedAt?: string | null;
   expiresAt: string | null;
   expiredAt: string | null;
   commentsEnabled: boolean;
@@ -38,6 +40,12 @@ type FeedPost = {
   likeCount: number;
   likedByMe: boolean;
   canDelete: boolean;
+  canEdit?: boolean;
+  canPublish?: boolean;
+  canChangeVisibility?: boolean;
+  editableUntil?: string | null;
+  maximumVisibility?: PostVisibility;
+  editedAt?: string | null;
   comments: FeedComment[];
   attachments: FeedAttachment[];
   links: FeedLink[];
@@ -49,6 +57,33 @@ function formatPostDate(value: string) {
 
 function isScheduled(post: FeedPost) {
   return Boolean(post.publishAt && new Date(post.publishAt).getTime() > Date.now());
+}
+
+function canEditPost(post: FeedPost, now = Date.now()) {
+  return (post.canEdit ?? post.canDelete) && (!post.editableUntil || Date.parse(post.editableUntil) > now);
+}
+
+function PublicationTime({ post, t }: { post: FeedPost; t: (message: string) => string }) {
+  const scheduledAt = isScheduled(post) ? post.publishAt : null;
+  const displayedTime = scheduledAt ?? post.publishedAt ?? post.createdAt;
+  return <time dateTime={displayedTime}>
+    {scheduledAt ? `${t("Scheduled for")} ${formatPostDate(displayedTime)}` : formatPostDate(displayedTime)}
+  </time>;
+}
+
+function EditedTime({ editedAt, t }: { editedAt: string; t: (message: string) => string }) {
+  return <time className="community-post-edited" dateTime={editedAt}>
+    {t("Edited {date}").replace("{date}", formatPostDate(editedAt))}
+  </time>;
+}
+
+function EditWindowStatus({ post, now, t }: { post: FeedPost; now: number; t: (message: string) => string }) {
+  if (!post.editableUntil) return null;
+  return canEditPost(post, now)
+    ? <time className="community-post-edit-window" dateTime={post.editableUntil}>
+      {t("Editable until {date}").replace("{date}", formatPostDate(post.editableUntil))}
+    </time>
+    : <small className="community-post-edit-window">{t("Editing closed")}</small>;
 }
 
 function groupFromFeedNavigation(state: string) {
@@ -96,11 +131,16 @@ export function CommunityFeedModule({
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
   const [detailsPost, setDetailsPost] = useState<FeedPost | null>(null);
+  const currentDetails = detailsPost ? posts.find(post => post.id === detailsPost.id) ?? detailsPost : null;
+  const [editClock, setEditClock] = useState(Date.now);
+  const now = Math.max(editClock, Date.now());
   const openedSharedPost = useRef("");
   const [editingDetails, setEditingDetails] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
   const [editBodyFormat, setEditBodyFormat] = useState<PostBodyFormat>("plain");
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [linkType, setLinkType] = useState<FeedLink["type"]>("person");
   const [linkQuery, setLinkQuery] = useState("");
@@ -140,6 +180,19 @@ export function CommunityFeedModule({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [detailsPost]);
 
+  useEffect(() => {
+    const currentTime = Date.now();
+    const nextUpdate = [...posts, ...(currentDetails ? [currentDetails] : [])]
+      .flatMap(post => [post.editableUntil, post.canPublish ? post.publishAt : null])
+      .reduce((next, date) => {
+        const time = date ? Date.parse(date) : NaN;
+        return time > currentTime ? Math.min(next, time) : next;
+      }, Infinity);
+    if (!Number.isFinite(nextUpdate)) return;
+    const timeout = window.setTimeout(() => setEditClock(Date.now()), Math.min(nextUpdate - currentTime + 1, 2_147_483_647));
+    return () => window.clearTimeout(timeout);
+  }, [posts, currentDetails, editClock]);
+
   const load = useCallback(async (signal?: AbortSignal) => {
     setError("");
     try {
@@ -170,8 +223,17 @@ export function CommunityFeedModule({
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
-    return () => controller.abort();
-  }, [load]);
+    const unsubscribe = realtime?.subscribe("module:community-feed:changed", event => {
+      const action = (event.payload as { action?: string } | undefined)?.action;
+      if (event.departmentId === departmentId && (action === "author-edit-window" || action === "visibility-updated")) {
+        void load(controller.signal);
+      }
+    });
+    return () => {
+      controller.abort();
+      unsubscribe?.();
+    };
+  }, [load, departmentId, realtime]);
 
   useEffect(() => {
     let pending: AbortController | undefined;
@@ -312,13 +374,18 @@ export function CommunityFeedModule({
   }
 
   async function toggleComments(post: FeedPost) {
+    if (!canEditPost(post)) return;
     try {
       await sendMutation(`/api/modules/community-feed/posts/${post.id}/comments`, "PATCH", { commentsEnabled: !post.commentsEnabled });
       await load();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : t("Could not update comments.")); }
+    } catch (reason) {
+      await load();
+      setError(reason instanceof Error ? t(reason.message) : t("Could not update comments."));
+    }
   }
 
   async function publishNow(post: FeedPost) {
+    if (!(post.canPublish ?? post.canDelete) || !isScheduled(post)) return;
     try {
       await sendMutation(`/api/modules/community-feed/posts/${post.id}/publish`, "POST");
       setFeedback(t("Your scheduled post was published."));
@@ -387,6 +454,8 @@ export function CommunityFeedModule({
   }
 
   function beginEdit(post: FeedPost) {
+    if (!canEditPost(post)) return;
+    setEditError("");
     setDetailsPost(post);
     setEditTitle(post.title);
     setEditBody(post.body);
@@ -396,14 +465,32 @@ export function CommunityFeedModule({
 
   async function savePostEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!detailsPost) return;
+    if (!currentDetails || !canEditPost(currentDetails) || editSaving || !editBody.trim()) return;
+    setEditSaving(true);
+    setEditError("");
     try {
-      await sendMutation(`/api/modules/community-feed/posts/${detailsPost.id}`, "PATCH", { title: editTitle.trim(), body: editBody.trim(), bodyFormat: editBodyFormat });
+      await sendMutation(`/api/modules/community-feed/posts/${currentDetails.id}`, "PATCH", { title: editTitle.trim(), body: editBody.trim(), bodyFormat: editBodyFormat });
       setEditingDetails(false);
       setDetailsPost(null);
       setFeedback(t("Your post was updated."));
       await load();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : t("Could not update your post.")); }
+    } catch (reason) {
+      await load();
+      setEditError(reason instanceof Error ? t(reason.message) : t("Could not update your post."));
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function updatePostAudience(post: FeedPost, visibility: PostVisibility) {
+    if (!post.canChangeVisibility || !canEditPost(post)) throw new Error("Editing closed");
+    const saved = await sendMutation(`/api/modules/community-feed/posts/${post.id}/visibility`, "PATCH", { visibility }) as {
+      visibility: PostVisibility; editedAt: string | null;
+    };
+    setDetailsPost(current => current?.id === post.id ? { ...current, ...saved } : current);
+    setPosts(current => current.map(item => item.id === post.id ? { ...item, ...saved } : item));
+    setFeedback(t("Post audience updated."));
+    await load();
   }
 
   async function comment(post: FeedPost, formEvent: FormEvent<HTMLFormElement>) {
@@ -506,19 +593,58 @@ export function CommunityFeedModule({
     {showReports && <section className="community-post-list" aria-label={t("Post reports")}><div className="community-feed-filters"><label>{t("Report status")}<select value={reportStatus} onChange={(event) => { const next = event.target.value as FeedReport["status"]; setReportStatus(next); void loadReports(next); }}><option value="open">{t("Open")}</option><option value="dismissed">{t("Dismissed")}</option><option value="actioned">{t("Actioned")}</option></select></label></div>{reports.length ? reports.map((report) => <article className="community-post-card" key={report.id}><header className="community-post-header"><div className="community-post-author"><strong>{report.title || t("Community update")}</strong><time>{t("Reported by")} {report.reporterName} · {formatPostDate(report.createdAt)}</time></div></header><p>{t("Post by")} {report.authorName} · {t(report.reason)}{report.details ? ` — ${report.details}` : ""}</p><p className="community-post-body">{report.body}</p>{report.status === "open" && <div className="community-post-actions"><button type="button" className="community-post-details" onClick={() => void reviewReport(report, "dismissed")}>{t("Dismiss report")}</button><button type="button" className="community-post-details" onClick={() => void reviewReport(report, "actioned")}>{t("Mark actioned")}</button></div>}</article>) : <p className="community-feed-empty">{t("There are no reports in this status.")}</p>}</section>}
     <section className="community-post-list" aria-label={t("Community posts")}>
       {loading ? <p className="community-feed-empty">{t("Loading posts…")}</p> : posts.length ? posts.map((post) => <article className="community-post-card" key={post.id}>
-        <header className="community-post-header"><span className="community-post-avatar">{post.authorName.split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</span><div className="community-post-author"><strong>{post.authorName}</strong><time dateTime={post.publishAt ?? post.createdAt}>{isScheduled(post) ? `${t("Scheduled for")} ${formatPostDate(post.publishAt!)}` : formatPostDate(post.createdAt)}</time></div>{post.canDelete && <div className="community-post-owner-actions">{isScheduled(post) && <button type="button" className="community-post-details" onClick={() => void publishNow(post)}>{t("Publish now")}</button>}<button className="community-post-delete" type="button" aria-label={t("Delete post")} title={t("Delete post")} onClick={() => void deletePost(post)}><Trash2 size={16} /></button></div>}</header>
+        <header className="community-post-header"><span className="community-post-avatar">{post.authorName.split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</span><div className="community-post-author"><strong>{post.authorName}</strong><PublicationTime post={post} t={t} />{post.editedAt && <EditedTime editedAt={post.editedAt} t={t} />}</div>{post.canDelete && <div className="community-post-owner-actions">{(post.canPublish ?? post.canDelete) && isScheduled(post) && <button type="button" className="community-post-details" onClick={() => void publishNow(post)}>{t("Publish now")}</button>}<button className="community-post-delete" type="button" aria-label={t("Delete post")} title={t("Delete post")} onClick={() => void deletePost(post)}><Trash2 size={16} /></button></div>}</header>
         {post.groupName && <span className="community-post-group">{post.groupName}{post.visibility === "members" ? ` · ${t("Group members")}` : ""}</span>}{post.title && <h2>{post.title}</h2>}<PostBody value={post.body} format={post.bodyFormat} />{post.links?.length > 0 && <div className="community-post-link-chips">{post.links.map((link) => {
           const navigable = link.type === "person" || link.type === "group" || link.type === "wiki" || link.type === "song";
           return navigable && onNavigateEntity
             ? <button type="button" className="community-post-link-chip community-post-link-chip-button" key={`${link.type}:${link.id}`} aria-label={t("Open linked record")} onClick={() => onNavigateEntity(link.type, link.id)}>{link.type}: {link.label}</button>
             : <span className="community-post-link-chip" key={`${link.type}:${link.id}`}>{link.type}: {link.label}</span>;
         })}</div>}{post.attachments?.length > 0 && <div className="community-post-attachments">{post.attachments.map((file) => file.contentType.startsWith("image/") ? <a key={file.id} href={file.url} target="_blank" rel="noreferrer"><img src={file.url} alt={file.filename} loading="lazy" /></a> : <a key={file.id} href={file.url} target="_blank" rel="noreferrer">{file.filename}</a>)}</div>}
-        <div className="community-post-actions">{(["like", "love", "pray", "celebrate"] as const).map((reaction) => { const labels = { like: "Like", love: "Love", pray: "Pray", celebrate: "Celebrate" }; const icons = { like: "👍", love: "❤️", pray: "🙏", celebrate: "🎉" }; return <button key={reaction} type="button" className={post.myReaction === reaction ? "community-post-like is-liked" : "community-post-like"} onClick={() => void setReaction(post, reaction)} aria-pressed={post.myReaction === reaction} aria-label={t(labels[reaction])} title={t(labels[reaction])}>{icons[reaction]} {post.reactions?.[reaction] ?? 0}</button>; })}<span><MessageCircle size={16} />{post.comments.length} {t(post.comments.length === 1 ? "comment" : "comments")}</span><button type="button" className="community-post-details" onClick={() => { setDetailsPost(post); setEditingDetails(false); }}>{t("View details")}</button><button type="button" className="community-post-details" onClick={() => void sharePost(post)}><Link2 size={14} /> {t("Share")}</button><button type="button" className="community-post-details" onClick={() => void toggleHidden(post)}>{feedScope === "hidden" ? t("Show again") : t("Hide post")}</button>{!post.canDelete && feedScope !== "hidden" && <button type="button" className="community-post-details" onClick={() => { setReportTarget(post); setReportReason("inappropriate"); setReportDetails(""); }}>{t("Report post")}</button>}{post.canDelete && <><button type="button" className="community-post-details" onClick={() => void toggleComments(post)}>{post.commentsEnabled ? t("Turn comments off") : t("Turn comments on")}</button><button type="button" className="community-post-details" onClick={() => beginEdit(post)}>{t("Edit")}</button></>}</div>
+        <div className="community-post-actions">{(["like", "love", "pray", "celebrate"] as const).map((reaction) => { const labels = { like: "Like", love: "Love", pray: "Pray", celebrate: "Celebrate" }; const icons = { like: "👍", love: "❤️", pray: "🙏", celebrate: "🎉" }; return <button key={reaction} type="button" className={post.myReaction === reaction ? "community-post-like is-liked" : "community-post-like"} onClick={() => void setReaction(post, reaction)} aria-pressed={post.myReaction === reaction} aria-label={t(labels[reaction])} title={t(labels[reaction])}>{icons[reaction]} {post.reactions?.[reaction] ?? 0}</button>; })}<span><MessageCircle size={16} />{post.comments.length} {t(post.comments.length === 1 ? "comment" : "comments")}</span><button type="button" className="community-post-details" onClick={() => { setDetailsPost(post); setEditingDetails(false); }}>{t("View details")}</button><button type="button" className="community-post-details" onClick={() => void sharePost(post)}><Link2 size={14} /> {t("Share")}</button><button type="button" className="community-post-details" onClick={() => void toggleHidden(post)}>{feedScope === "hidden" ? t("Show again") : t("Hide post")}</button>{!post.canDelete && feedScope !== "hidden" && <button type="button" className="community-post-details" onClick={() => { setReportTarget(post); setReportReason("inappropriate"); setReportDetails(""); }}>{t("Report post")}</button>}{canEditPost(post, now) && <><button type="button" className="community-post-details" onClick={() => void toggleComments(post)}>{post.commentsEnabled ? t("Turn comments off") : t("Turn comments on")}</button><button type="button" className="community-post-details" onClick={() => beginEdit(post)}>{t("Edit")}</button></>}<EditWindowStatus post={post} now={now} t={t} /></div>
         {post.comments.length > 0 && <div className="community-post-comments">{post.comments.map((item) => <div className="community-post-comment" key={item.id}><strong>{item.authorName}</strong><p>{item.body}</p><time dateTime={item.createdAt}>{formatPostDate(item.createdAt)}</time></div>)}</div>}
         {post.commentsEnabled && !isScheduled(post) && <><form className="community-comment-form" onSubmit={(event) => void comment(post, event)}><input aria-label={t("Write a comment…")} maxLength={1000} placeholder={t("Write a comment…")} value={commentDrafts[post.id] ?? ""} onChange={(event) => setCommentDrafts((current) => ({ ...current, [post.id]: event.target.value }))} /><button type="submit" className="community-comment-submit" disabled={!(commentDrafts[post.id] ?? "").trim()} aria-label={t("Post comment")}><Send size={16} /></button></form>{canMentionPeople && <div className="community-comment-mention-editor"><button type="button" className="community-post-details" aria-expanded={Boolean(commentMentionOpen[post.id])} onClick={() => setCommentMentionOpen((current) => ({ ...current, [post.id]: !current[post.id] }))}>{t("Mention a person")}</button>{commentMentionOpen[post.id] && <><input aria-label={t("Search this location")} placeholder={t("Search this location")} value={commentMentionQueries[post.id] ?? ""} onChange={(event) => setCommentMentionQueries((current) => ({ ...current, [post.id]: event.target.value }))} />{(commentMentionOptions[post.id] ?? []).length > 0 && <div role="listbox" className="community-entity-options">{commentMentionOptions[post.id]!.map((person) => <button type="button" key={person.id} onClick={() => { setCommentMentionPeople((current) => ({ ...current, [post.id]: [...(current[post.id] ?? []).filter((item) => item.id !== person.id), person] })); setCommentDrafts((current) => ({ ...current, [post.id]: `${current[post.id] ?? ""}${current[post.id]?.trim() ? " " : ""}@${person.label}`.slice(0, 1000) })); setCommentMentionQueries((current) => ({ ...current, [post.id]: "" })); setCommentMentionOptions((current) => ({ ...current, [post.id]: [] })); }}>{person.label}</button>)}</div>}{(commentMentionPeople[post.id] ?? []).length > 0 && <div className="community-post-link-chips">{commentMentionPeople[post.id]!.map((person) => <button type="button" key={person.id} onClick={() => { setCommentMentionPeople((current) => ({ ...current, [post.id]: current[post.id]?.filter((item) => item.id !== person.id) ?? [] })); setCommentDrafts((current) => ({ ...current, [post.id]: (current[post.id] ?? "").replace(`@${person.label}`, "").replace(/\s{2,}/g, " ") })); }}>@{person.label} ×</button>)}</div>}</>}</div>}</>}
       </article>) : <p className="community-feed-empty">{t("There are no posts yet. Share the first update with your church.")}</p>}
     </section>
-    {detailsPost && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDetailsPost(null)}><section className="modal community-post-details-modal" role="dialog" aria-modal="true" aria-labelledby="community-post-details-title"><div className="modal-heading"><div><span className="eyebrow">{t("Church life")}</span><h2 id="community-post-details-title">{editingDetails ? t("Edit post") : detailsPost.title || t("Community update")}</h2><p>{detailsPost.authorName} · {formatPostDate(detailsPost.createdAt)}</p></div><button className="icon-button" type="button" aria-label={t("Close dialog")} onClick={() => { setDetailsPost(null); setEditingDetails(false); }}><span aria-hidden="true">×</span></button></div>{editingDetails ? <form className="community-post-edit-form" onSubmit={(event) => void savePostEdit(event)}><input aria-label={t("Post title")} maxLength={120} value={editTitle} onChange={(event) => setEditTitle(event.target.value)} /><PostBodyEditor label={t("Post text")} value={editBody} onChange={setEditBody} format={editBodyFormat} onFormatChange={setEditBodyFormat} t={t} /><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setEditingDetails(false)}>{t("Cancel")}</button><button className="button button-primary" type="submit" disabled={!editBody.trim()}>{t("Save changes")}</button></div></form> : <><PostBody value={detailsPost.body} format={detailsPost.bodyFormat} className="community-post-details-body" /><section className="community-post-details-comments"><h3>{t("Comments ({count})").replace("{count}", String(detailsPost.comments.length))}</h3>{detailsPost.comments.length ? <ul>{detailsPost.comments.map((item) => <li key={item.id}><strong>{item.authorName}</strong><p>{item.body}</p><time dateTime={item.createdAt}>{formatPostDate(item.createdAt)}</time></li>)}</ul> : <p>{t("No comments yet.")}</p>}</section><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setDetailsPost(null)}>{t("Close")}</button></div></>}</section></div>}
+    {currentDetails && <div className="modal-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && setDetailsPost(null)}>
+      <section className="modal community-post-details-modal" role="dialog" aria-modal="true" aria-labelledby="community-post-details-title">
+        <div className="modal-heading">
+          <div>
+            <span className="eyebrow">{t("Church life")}</span>
+            <h2 id="community-post-details-title">{editingDetails ? t("Edit post") : currentDetails.title || t("Community update")}</h2>
+            <p>{currentDetails.authorName} · <PublicationTime post={currentDetails} t={t} /></p>
+            {currentDetails.editedAt && <EditedTime editedAt={currentDetails.editedAt} t={t} />}
+          </div>
+          <button className="icon-button" type="button" aria-label={t("Close dialog")} onClick={() => { setDetailsPost(null); setEditingDetails(false); }}>
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
+        <EditWindowStatus post={currentDetails} now={now} t={t} />
+        {editingDetails ? <form className="community-post-edit-form" onSubmit={event => void savePostEdit(event)}>
+          <input aria-label={t("Post title")} maxLength={120} value={editTitle} onChange={event => setEditTitle(event.target.value)} />
+          <PostBodyEditor label={t("Post text")} value={editBody} onChange={setEditBody} format={editBodyFormat} onFormatChange={setEditBodyFormat} t={t} />
+          {editError && <p role="alert">{editError}</p>}
+          <div className="form-actions">
+            <button className="button button-secondary" type="button" onClick={() => setEditingDetails(false)}>{t("Cancel")}</button>
+            <button className="button button-primary" type="submit" disabled={editSaving || !canEditPost(currentDetails, now) || !editBody.trim()}>
+              {editSaving ? t("Saving…") : t("Save changes")}
+            </button>
+          </div>
+        </form> : <>
+          <PostBody value={currentDetails.body} format={currentDetails.bodyFormat} className="community-post-details-body" />
+          {currentDetails.groupId && <FeedPostAudience key={`${currentDetails.id}:${currentDetails.visibility}`}
+            visibility={currentDetails.visibility} maximum={currentDetails.maximumVisibility ?? "members"}
+            canChange={Boolean(currentDetails.canChangeVisibility) && canEditPost(currentDetails, now)}
+            save={visibility => updatePostAudience(currentDetails, visibility)} t={t} />}
+          <section className="community-post-details-comments">
+            <h3>{t("Comments ({count})").replace("{count}", String(currentDetails.comments.length))}</h3>
+            {currentDetails.comments.length
+              ? <ul>{currentDetails.comments.map(item => <li key={item.id}><strong>{item.authorName}</strong><p>{item.body}</p><time dateTime={item.createdAt}>{formatPostDate(item.createdAt)}</time></li>)}</ul>
+              : <p>{t("No comments yet.")}</p>}
+          </section>
+          <div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setDetailsPost(null)}>{t("Close")}</button></div>
+        </>}
+      </section>
+    </div>}
     {reportTarget && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setReportTarget(null)}><section className="modal community-post-details-modal" role="dialog" aria-modal="true" aria-labelledby="community-report-title"><div className="modal-heading"><div><span className="eyebrow">{t("Community moderation")}</span><h2 id="community-report-title">{t("Report post")}</h2><p>{reportTarget.title || t("Community update")}</p></div><button className="icon-button" type="button" aria-label={t("Close dialog")} onClick={() => setReportTarget(null)}><span aria-hidden="true">×</span></button></div><form className="community-post-edit-form" onSubmit={(event) => void submitReport(event)}><label>{t("Reason")}<select value={reportReason} onChange={(event) => setReportReason(event.target.value as FeedReport["reason"])}><option value="inappropriate">{t("Inappropriate")}</option><option value="spam">{t("Spam")}</option><option value="harmful">{t("Harmful")}</option><option value="other">{t("Other")}</option></select></label><label>{t("Details (optional)")}<textarea maxLength={500} rows={4} value={reportDetails} onChange={(event) => setReportDetails(event.target.value)} /></label><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setReportTarget(null)}>{t("Cancel")}</button><button className="button button-primary" type="submit">{t("Send report")}</button></div></form></section></div>}
   </main>;
 }

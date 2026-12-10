@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { effectivePublicationSql } from "./feed-edit-settings.js";
 
 export const DIGEST_TITLE = "Community Feed digest";
 const DIGEST_BODY = "New posts are available in Community Feed. Sign in to Smart Church to read the posts you can access.";
@@ -27,8 +28,8 @@ export async function queueDueCommunityDigests(client: PoolClient, departmentId:
      WHERE EXISTS (
        SELECT 1 FROM community_posts post
        WHERE post.department_id=$1 AND post.author_user_id<>advanced.user_id
-         AND COALESCE(post.publish_at,post.created_at)>GREATEST(advanced.digest_window_start,now()-interval '8 days')
-         AND COALESCE(post.publish_at,post.created_at)<=now()
+         AND ${effectivePublicationSql("post")}>GREATEST(advanced.digest_window_start,now()-interval '8 days')
+         AND ${effectivePublicationSql("post")}<=now()
          AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now())
          AND NOT EXISTS (SELECT 1 FROM community_post_hidden hidden WHERE hidden.post_id=post.id AND hidden.user_id=advanced.user_id)
          AND (post.group_id IS NULL OR post.visibility='location' OR membership.role='site_admin' OR EXISTS (

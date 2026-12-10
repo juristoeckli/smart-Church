@@ -743,8 +743,8 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
 const dependentModuleRecords = [
   {
     moduleId: "community-feed",
-    tables: ["community_group_type_post_policies", "community_group_post_policies"],
-    message: "This location has group posting policies. A matching Community Feed snapshot is required to preserve them.",
+    tables: ["community_group_type_post_policies", "community_group_post_policies", "community_feed_edit_settings"],
+    message: "This location has group posting policies or author edit settings. A matching Community Feed snapshot is required to preserve them.",
   },
   {
     moduleId: "community",

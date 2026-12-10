@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { DIGEST_TITLE, queueDueCommunityDigests } from "./digests.js";
 import { readGroupPostCapabilities, registerGroupPostPolicies } from "./group-post-policy.js";
+import { effectivePublicationSql, lockPostForEditing, registerFeedEditSettings } from "./feed-edit-settings.js";
 import { worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
 
 import {
@@ -11,6 +12,10 @@ import {
   feedPostingPolicyDependencyBlockers, feedPostingPolicyVersion, hasFeedPostingPolicies, loadFeedPostingPolicies,
   protectFeedPostingPolicies, restoreFeedPostingPolicies,
 } from "./group-post-policy-replication.js";
+import {
+  feedAuthorEditWindowFromSnapshot, feedEditMetadataVersion, feedPostsSnapshotSql, feedPostsWithEditMetadata,
+  hasFeedEditMetadata, loadFeedAuthorEditWindow, protectFeedEditMetadata, restoreFeedAuthorEditWindow,
+} from "./feed-edit-replication.js";
 
 function canonical(value: unknown): string {
   if (value instanceof Date) return JSON.stringify(value.toISOString());
@@ -26,8 +31,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   let scheduledExpiryJobRunning = false;
   let scheduledDigestJobRunning = false;
   context.replication.register({
-    schemaVersion: String(feedPostingPolicyVersion),
-    requiresSnapshot: async (departmentId) => Boolean(pool && isDatabaseReady() && await hasFeedPostingPolicies(pool, departmentId)),
+    schemaVersion: String(feedEditMetadataVersion),
+    requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady()
+      && (await hasFeedPostingPolicies(pool, departmentId) || await hasFeedEditMetadata(pool, departmentId))),
     inspect: async (departmentId, replication) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["The Community Feed database is unavailable."], recordCount: 0 };
       const result = await pool.query<{ posts: string; likes: string; comments: string; commentMentions: string; lifecycleAudit: string; attachments: string; links: string; notifications: string; reports: string; preferences: string }>(
@@ -43,11 +49,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 (SELECT count(*) FROM community_post_notification_preferences WHERE department_id=$1)::text AS preferences`, [departmentId],
       );
       const policies = await loadFeedPostingPolicies(pool, departmentId);
+      const editWindowCount = await loadFeedAuthorEditWindow(pool, departmentId) === null ? 0 : 1;
       const blockers = await feedPostingPolicyDependencyBlockers(pool, departmentId, policies, replication?.moduleIds);
-      return { ready: blockers.length === 0, blockers, recordCount: Number(result.rows[0].posts) + Number(result.rows[0].likes) + Number(result.rows[0].comments) + Number(result.rows[0].commentMentions) + Number(result.rows[0].lifecycleAudit) + Number(result.rows[0].attachments) + Number(result.rows[0].links) + Number(result.rows[0].notifications) + Number(result.rows[0].reports) + Number(result.rows[0].preferences) + countFeedPostingPolicies(policies) };
+      return { ready: blockers.length === 0, blockers, recordCount: Number(result.rows[0].posts) + Number(result.rows[0].likes) + Number(result.rows[0].comments) + Number(result.rows[0].commentMentions) + Number(result.rows[0].lifecycleAudit) + Number(result.rows[0].attachments) + Number(result.rows[0].links) + Number(result.rows[0].notifications) + Number(result.rows[0].reports)+ Number(result.rows[0].preferences) + countFeedPostingPolicies(policies) + editWindowCount };
     },
     exportSnapshot: async (client: PoolClient, departmentId, replication) => {
-      const posts = await client.query("SELECT * FROM community_posts WHERE department_id=$1 ORDER BY id", [departmentId]);
+      const posts = feedPostsWithEditMetadata((await client.query(feedPostsSnapshotSql, [departmentId])).rows, feedEditMetadataVersion);
       const likes = await client.query("SELECT * FROM community_post_likes WHERE post_id IN (SELECT id FROM community_posts WHERE department_id=$1) ORDER BY post_id,user_id", [departmentId]);
       const comments = await client.query("SELECT * FROM community_post_comments WHERE post_id IN (SELECT id FROM community_posts WHERE department_id=$1) ORDER BY id", [departmentId]);
       const commentMentions = await client.query("SELECT * FROM community_comment_mentions WHERE department_id=$1 ORDER BY comment_id,contact_id", [departmentId]);
@@ -57,10 +64,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const notifications = await client.query("SELECT * FROM community_post_notifications WHERE department_id=$1 ORDER BY id", [departmentId]);
       const reports = await client.query("SELECT * FROM community_post_reports WHERE department_id=$1 ORDER BY id", [departmentId]);
       const preferences = await client.query("SELECT * FROM community_post_notification_preferences WHERE department_id=$1 ORDER BY user_id", [departmentId]);
-      const policies = feedPostingPoliciesFromSnapshot({ version: feedPostingPolicyVersion, ...await loadFeedPostingPolicies(client, departmentId) });
+      const policies = feedPostingPoliciesFromSnapshot({ version: feedEditMetadataVersion, ...await loadFeedPostingPolicies(client, departmentId) });
       const blockers = await feedPostingPolicyDependencyBlockers(client, departmentId, policies, replication?.moduleIds);
       if (blockers.length) throw new Error(blockers.join(" "));
-      return { version: feedPostingPolicyVersion, posts: posts.rows, likes: likes.rows, comments: comments.rows, commentMentions: commentMentions.rows, lifecycleAudit: lifecycleAudit.rows, attachments: attachments.rows, links: links.rows, notifications: notifications.rows, reports: reports.rows, preferences: preferences.rows, ...policies };
+      const authorEditWindowMinutes = await loadFeedAuthorEditWindow(client, departmentId);
+      return { version: feedEditMetadataVersion, authorEditWindowMinutes, posts, likes: likes.rows, comments: comments.rows, commentMentions: commentMentions.rows, lifecycleAudit: lifecycleAudit.rows, attachments: attachments.rows, links: links.rows, notifications: notifications.rows, reports: reports.rows, preferences: preferences.rows, ...policies };
     },
     restoreDependencies: {
       moduleIds: ["core-site", "community"],
@@ -70,14 +78,22 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     },
     validateRestoreTarget: async (client, departmentId, input) => {
       await protectFeedPostingPolicies(client, departmentId, input);
-      if (input) feedPostingPoliciesFromSnapshot(input);
+      await protectFeedEditMetadata(client, departmentId, input);
+      if (input) {
+        feedPostingPoliciesFromSnapshot(input);
+        feedAuthorEditWindowFromSnapshot(input);
+      }
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion].includes(Number((input as { version?: unknown }).version)) || !Array.isArray((input as { posts?: unknown }).posts) || !Array.isArray((input as { likes?: unknown }).likes) || !Array.isArray((input as { comments?: unknown }).comments)) throw new Error("The Community Feed snapshot is invalid.");
+      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion].includes(Number((input as { version?: unknown }).version)) || !Array.isArray((input as { posts?: unknown }).posts) || !Array.isArray((input as { likes?: unknown }).likes) || !Array.isArray((input as { comments?: unknown }).comments)) throw new Error("The Community Feed snapshot is invalid.");
       const snapshot = input as { posts: Array<Record<string, unknown>>; likes: Array<Record<string, unknown>>; comments: Array<Record<string, unknown>>; commentMentions?: Array<Record<string, unknown>>; lifecycleAudit?: Array<Record<string, unknown>>; attachments?: Array<Record<string, unknown>>; links?: Array<Record<string, unknown>>; notifications?: Array<Record<string, unknown>>; reports?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>> };
       const policies = feedPostingPoliciesFromSnapshot(input);
+      const authorEditWindowMinutes = feedAuthorEditWindowFromSnapshot(input);
+      const posts = feedPostsWithEditMetadata(snapshot.posts, Number((input as { version?: unknown }).version));
       await protectFeedPostingPolicies(client, departmentId, input);
+      await protectFeedEditMetadata(client, departmentId, input);
       await restoreFeedPostingPolicies(client, departmentId, policies);
+      await restoreFeedAuthorEditWindow(client, departmentId, authorEditWindowMinutes);
       await client.query("DELETE FROM community_post_reports WHERE department_id=$1", [departmentId]);
       await client.query("DELETE FROM community_post_notification_preferences WHERE department_id=$1", [departmentId]);
       await client.query("DELETE FROM community_post_notifications WHERE department_id=$1", [departmentId]);
@@ -86,7 +102,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("DELETE FROM community_post_attachments WHERE department_id=$1", [departmentId]);
       await client.query("DELETE FROM community_post_links WHERE department_id=$1", [departmentId]);
       await client.query("DELETE FROM community_posts WHERE department_id=$1", [departmentId]);
-      for (const post of snapshot.posts) await client.query("INSERT INTO community_posts(id,department_id,author_user_id,title,body,created_at,updated_at,publish_at,comments_enabled,group_id,visibility,mentions_notified_at,expires_at,expired_at,body_format) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)", [post.id, departmentId, restoreContext.userIdMap.get(String(post.author_user_id)) ?? post.author_user_id, post.title, post.body, post.created_at, post.updated_at, post.publish_at ?? null, post.comments_enabled ?? true, post.group_id ?? null, post.visibility ?? "location", post.mentions_notified_at ?? null, post.expires_at ?? null, post.expired_at ?? null, post.body_format ?? "plain"]);
+      for (const post of posts) await client.query(
+        `INSERT INTO community_posts(id,department_id,author_user_id,title,body,created_at,updated_at,
+             publish_at,comments_enabled,group_id,visibility,mentions_notified_at,expires_at,expired_at,body_format,published_at,edited_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+        [post.id, departmentId, restoreContext.userIdMap.get(String(post.author_user_id)) ?? post.author_user_id,
+          post.title, post.body, post.created_at, post.updated_at, post.publish_at ?? null, post.comments_enabled ?? true,
+          post.group_id ?? null, post.visibility ?? "location", post.mentions_notified_at ?? null, post.expires_at ?? null,
+          post.expired_at ?? null, post.body_format ?? "plain", post.published_at, post.edited_at],
+      );
       for (const like of snapshot.likes) await client.query("INSERT INTO community_post_likes(post_id,user_id,created_at,reaction_type) VALUES($1,$2,$3,$4)", [like.post_id, restoreContext.userIdMap.get(String(like.user_id)) ?? like.user_id, like.created_at, like.reaction_type ?? "like"]);
       for (const comment of snapshot.comments) await client.query("INSERT INTO community_post_comments(id,post_id,author_user_id,body,created_at) VALUES($1,$2,$3,$4,$5)", [comment.id, comment.post_id, restoreContext.userIdMap.get(String(comment.author_user_id)) ?? comment.author_user_id, comment.body, comment.created_at]);
       const commentMentions = snapshot.commentMentions ?? [];
@@ -103,10 +127,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const preferences = snapshot.preferences ?? [];
       for (const preference of preferences) await client.query("INSERT INTO community_post_notification_preferences(department_id,user_id,notify_posts,notify_reactions,notify_comments,notify_email_posts,notify_email_reactions,notify_email_comments,updated_at,digest_weekday,digest_next_at,digest_window_start) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)", [departmentId, restoreContext.userIdMap.get(String(preference.user_id)) ?? preference.user_id, preference.notify_posts ?? true, preference.notify_reactions ?? true, preference.notify_comments ?? true, preference.notify_email_posts ?? true, preference.notify_email_reactions ?? true, preference.notify_email_comments ?? true, preference.updated_at ?? new Date(), preference.digest_weekday ?? null, preference.digest_next_at ?? null, preference.digest_window_start ?? null]);
       const lifecycleAudit = snapshot.lifecycleAudit ?? [];
-      return { recordCount: snapshot.posts.length + snapshot.likes.length + snapshot.comments.length + commentMentions.length + lifecycleAudit.length + attachments.length + links.length + notifications.length + reports.length + preferences.length + countFeedPostingPolicies(policies) };
+      return { recordCount: snapshot.posts.length + snapshot.likes.length + snapshot.comments.length + commentMentions.length + lifecycleAudit.length + attachments.length + links.length + notifications.length + reports.length + preferences.length + countFeedPostingPolicies(policies) + (authorEditWindowMinutes === null ? 0 : 1) };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
-      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion].includes(Number((input as { version?: unknown }).version))) return { ready: false, blockers: ["No verified Community Feed snapshot is available."] };
+      if (!input || typeof input !== "object" || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion].includes(Number((input as { version?: unknown }).version))) return { ready: false, blockers: ["No verified Community Feed snapshot is available."] };
       const snapshot = input as { posts?: Array<Record<string, unknown>>; likes?: Array<Record<string, unknown>>; comments?: Array<Record<string, unknown>>; commentMentions?: Array<Record<string, unknown>>; lifecycleAudit?: Array<Record<string, unknown>>; attachments?: Array<Record<string, unknown>>; links?: Array<Record<string, unknown>>; notifications?: Array<Record<string, unknown>>; reports?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>> };
       let expectedPolicies;
       try {
@@ -116,7 +140,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       const actualPolicies = await loadFeedPostingPolicies(client, departmentId);
       const policyBlockers = await feedPostingPolicyDependencyBlockers(client, departmentId, actualPolicies);
-      const actualPosts = (await client.query("SELECT * FROM community_posts WHERE department_id=$1 ORDER BY id", [departmentId])).rows as Array<Record<string, unknown>>;
+      const actualPosts = (await client.query(feedPostsSnapshotSql, [departmentId])).rows as Array<Record<string, unknown>>;
       const actualLikes = (await client.query("SELECT * FROM community_post_likes WHERE post_id IN (SELECT id FROM community_posts WHERE department_id=$1) ORDER BY post_id,user_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualComments = (await client.query("SELECT * FROM community_post_comments WHERE post_id IN (SELECT id FROM community_posts WHERE department_id=$1) ORDER BY id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualCommentMentions = (await client.query("SELECT * FROM community_comment_mentions WHERE department_id=$1 ORDER BY comment_id,contact_id", [departmentId])).rows as Array<Record<string, unknown>>;
@@ -154,6 +178,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           preference.digest_window_start ??= null;
         }
       }
+      let expectedPosts;
+      let expectedEditWindow;
+      try {
+        expectedPosts = feedPostsWithEditMetadata(snapshot.posts ?? [], snapshotVersion);
+        expectedEditWindow = feedAuthorEditWindowFromSnapshot(input);
+      } catch (error) {
+        return { ready: false, blockers: [error instanceof Error ? error.message : "The Community Feed edit metadata is invalid."] };
+      }
+      const actualEditWindow = await loadFeedAuthorEditWindow(client, departmentId);
       const compare = (name: string, source: Array<Record<string, unknown>>, actual: Array<Record<string, unknown>>, userColumns: string[]) => {
         if (source.length !== actual.length) return `${name} row count differs.`;
         const expectedRows = source.map((row) => {
@@ -167,9 +200,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       };
       const blockers = [
         ...policyBlockers,
+        expectedEditWindow === actualEditWindow ? null : "The Community Feed author edit setting differs.",
         compare("Group type posting policies", expectedPolicies.groupTypePostPolicies, actualPolicies.groupTypePostPolicies, []),
         compare("Group posting policies", expectedPolicies.groupPostPolicies, actualPolicies.groupPostPolicies, []),
-        compare("Posts", snapshot.posts ?? [], actualPosts, ["author_user_id"]),
+        compare("Posts", expectedPosts, actualPosts, ["author_user_id"]),
         compare("Likes", snapshot.likes ?? [], actualLikes, ["user_id"]),
         compare("Comments", snapshot.comments ?? [], actualComments, ["author_user_id"]),
         ...(snapshotVersion >= 10 ? [compare("Comment mentions", snapshot.commentMentions ?? [], actualCommentMentions, [])] : []),
@@ -183,6 +217,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     },
   });
   registerGroupPostPolicies(app, context);
+  registerFeedEditSettings(app, context);
 
   const unavailable = (reply: { code: (status: number) => { send: (body: object) => unknown } }) => reply.code(503).send({ error: "The community feed is unavailable." });
   const groupAccess = (postAlias: string, userParameter: number, adminParameter: number) => `(${postAlias}.group_id IS NULL OR ${postAlias}.visibility='location' OR ${postAlias}.author_user_id=$${userParameter} OR $${adminParameter} OR EXISTS (
@@ -192,9 +227,63 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       AND access_group_member.group_id=${postAlias}.group_id AND access_group_member.status='active'
   ))`;
 
-  async function createFeedNotifications(postId: string, departmentId: string, actorId: string, kind: "post" | "reaction" | "comment", commentId: string | null = null) {
-    if (!pool) return;
-    const created = await pool.query<{ id: string }>(
+  type PostForEditing = Extract<Awaited<ReturnType<typeof lockPostForEditing>>, { post: object }>["post"];
+  type AudienceLimit = { groupId: string; canPost: boolean; maximumVisibility: "location" | "members" };
+
+  async function withPostEdit<T>(
+    request: FastifyRequest, reply: FastifyReply, departmentId: string, postId: string,
+    edit: (client: PoolClient, post: PostForEditing, audience: AudienceLimit | null) => Promise<T>,
+    checkAudience = false,
+  ) {
+    const client = await pool!.connect();
+    const actorId = request.authenticatedUser!.id;
+    const administrator = request.activeDepartmentRole === "site_admin";
+    try {
+      await client.query("BEGIN");
+      if (!await context.lockDepartmentForWrite(client, departmentId)) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "This location is read-only." });
+      }
+      let audience: AudienceLimit | null = null;
+      if (checkAudience) {
+        const { rows: [preflight] } = await client.query<{ group_id: string | null }>(
+          "SELECT group_id FROM community_posts WHERE id=$1 AND department_id=$2 AND (author_user_id=$3 OR $4::boolean)",
+          [postId, departmentId, actorId, administrator],
+        );
+        if (preflight?.group_id) {
+          // Policy writes lock the owning group before modifying its settings.
+          const groups = await readGroupPostCapabilities(client, departmentId, actorId, [preflight.group_id], true);
+          const capability = groups.get(preflight.group_id);
+          audience = { groupId: preflight.group_id, canPost: capability?.canPost === true,
+            maximumVisibility: capability?.policy.maxVisibility ?? "members" };
+        }
+      }
+      const current = await lockPostForEditing(client, departmentId, postId, actorId, administrator);
+      if ("error" in current) {
+        await client.query("ROLLBACK");
+        return reply.code(current.status).send({ error: current.error });
+      }
+      const result = await edit(client, current.post, audience);
+      await client.query(reply.statusCode >= 400 ? "ROLLBACK" : "COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  const editedPostTime = `CASE WHEN ${effectivePublicationSql("community_posts")}<=clock_timestamp()
+    THEN clock_timestamp() ELSE edited_at END`;
+
+  async function createFeedNotifications(
+    postId: string, departmentId: string, actorId: string, kind: "post" | "reaction" | "comment",
+    commentId: string | null = null, client?: PoolClient,
+  ) {
+    const queryable = client ?? pool;
+    if (!queryable) return;
+    const created = await queryable.query<{ id: string }>(
       `WITH post AS (
          SELECT id,department_id,author_user_id,group_id,visibility FROM community_posts
          WHERE id=$1 AND department_id=$2 AND expired_at IS NULL AND (expires_at IS NULL OR expires_at>now()) AND (publish_at IS NULL OR publish_at<=now())
@@ -230,8 +319,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     // retries, and provider status. Keep this email copy deliberately generic so a
     // delayed email cannot expose a post after the recipient loses group access.
     if (created.rowCount) {
+      if (client) await client.query("SAVEPOINT feed_email_notifications");
       try {
-        await pool.query(
+        await queryable.query(
           `INSERT INTO module_notifications(id,department_id,recipient_user_id,kind,title,body,in_app_enabled,email_enabled)
            SELECT notification.id,notification.department_id,notification.recipient_user_id,'community_feed',
                   CASE notification.kind
@@ -247,9 +337,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           [created.rows.map((row) => row.id)],
         );
       } catch (error) {
-        // In-app feed delivery must remain available if optional notification storage
-        // is temporarily unavailable. The email pipeline will resume for new actions.
+        if (client) await client.query("ROLLBACK TO SAVEPOINT feed_email_notifications");
+        // In-app feed delivery remains available if email notification storage is temporarily unavailable.
         app.log.warn({ err: error }, "Could not enqueue Community Feed email notifications.");
+      } finally {
+        if (client) await client.query("RELEASE SAVEPOINT feed_email_notifications");
       }
     }
   }
@@ -661,13 +753,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
     const { rows } = await pool.query(
-      `SELECT post.id,post.title,COALESCE(post.publish_at,post.created_at) AS "publishedAt",linked_group.name AS "groupName"
+      `SELECT post.id,post.title,${effectivePublicationSql("post")} AS "publishedAt",linked_group.name AS "groupName"
          FROM community_posts post
          LEFT JOIN church_groups linked_group ON linked_group.id=post.group_id AND linked_group.department_id=post.department_id
         WHERE post.department_id=$1 AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now())
-          AND COALESCE(post.publish_at,post.created_at)<=now() AND ${groupAccess("post", 2, 3)}
+          AND ${effectivePublicationSql("post")}<=now() AND ${groupAccess("post", 2, 3)}
           AND NOT EXISTS (SELECT 1 FROM community_post_hidden hidden_row WHERE hidden_row.post_id=post.id AND hidden_row.user_id=$2)
-        ORDER BY COALESCE(post.publish_at,post.created_at) DESC,post.id DESC LIMIT 5`,
+        ORDER BY ${effectivePublicationSql("post")} DESC,post.id DESC LIMIT 5`,
       [departmentId, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin"],
     );
     return reply.header("Cache-Control", "private, no-store").send({ posts: rows });
@@ -702,8 +794,18 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
              ))
            )))), '[]'::json)`
       : `COALESCE((SELECT json_agg(json_build_object('type',link.link_type,'id',link.entity_id,'label',link.label) ORDER BY link.created_at,link.link_type) FROM community_post_links link WHERE link.post_id=post.id AND link.department_id=post.department_id AND link.link_type<>'wiki' AND ${visibleSongLink}), '[]'::json)`;
-    const result = await pool.query(
+    const result = await pool.query<{ id: string; groupId: string | null; canEdit: boolean }>(
       `SELECT post.id,post.title,post.body,post.body_format AS "bodyFormat",post.created_at AS "createdAt",post.author_user_id AS "authorId",author.display_name AS "authorName",
+              CASE WHEN ${effectivePublicationSql("post")}<=now() THEN ${effectivePublicationSql("post")} END AS "publishedAt",
+              post.edited_at AS "editedAt",
+              CASE WHEN post.author_user_id=$2 AND NOT $3::boolean
+                   THEN ${effectivePublicationSql("post")} + edit_settings.author_edit_window_minutes * interval '1 minute' END AS "editableUntil",
+              ($3::boolean OR (post.author_user_id=$2 AND post.expired_at IS NULL
+                 AND (post.expires_at IS NULL OR post.expires_at>now())
+                 AND (edit_settings.author_edit_window_minutes IS NULL OR
+                   ${effectivePublicationSql("post")} + edit_settings.author_edit_window_minutes * interval '1 minute'>now()))) AS "canEdit",
+              ((post.author_user_id=$2 OR $3::boolean) AND COALESCE(post.publish_at>now(),false)
+                 AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now())) AS "canPublish",
               (SELECT count(*)::int FROM community_post_likes like_row WHERE like_row.post_id=post.id AND like_row.reaction_type='like') AS "likeCount",
               EXISTS (SELECT 1 FROM community_post_likes like_row WHERE like_row.post_id=post.id AND like_row.user_id=$2 AND like_row.reaction_type='like') AS "likedByMe",
               (SELECT reaction_type FROM community_post_likes like_row WHERE like_row.post_id=post.id AND like_row.user_id=$2) AS "myReaction",
@@ -721,6 +823,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                WHERE comment.post_id=post.id), '[]'::json) AS comments
          FROM community_posts post JOIN app_users author ON author.id=post.author_user_id
          LEFT JOIN church_groups linked_group ON linked_group.id=post.group_id AND linked_group.department_id=post.department_id
+         LEFT JOIN community_feed_edit_settings edit_settings ON edit_settings.department_id=post.department_id
         WHERE post.department_id=$1 AND (COALESCE($4,'all')='expired' AND post.expired_at IS NOT NULL OR COALESCE($4,'all')<>'expired' AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now()))
           AND (post.publish_at IS NULL OR post.publish_at<=now() OR post.author_user_id=$2 OR $3)
           AND ${groupAccess("post", 2, 3)}
@@ -730,10 +833,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           AND ($5::uuid IS NULL OR post.group_id=$5)
           AND (CASE WHEN $4='hidden' THEN EXISTS (SELECT 1 FROM community_post_hidden hidden_row WHERE hidden_row.post_id=post.id AND hidden_row.user_id=$2) WHEN $4='expired' THEN TRUE ELSE NOT EXISTS (SELECT 1 FROM community_post_hidden hidden_row WHERE hidden_row.post_id=post.id AND hidden_row.user_id=$2) END)
           AND ($7::text IS NULL OR post.id=$6::uuid OR strpos(lower(post.title),lower($7))>0 OR strpos(lower(post.body),lower($7))>0)
-        ORDER BY (post.id=$6::uuid) DESC NULLS LAST,COALESCE(post.publish_at,post.created_at) DESC,post.id DESC LIMIT 100`,
+        ORDER BY (post.id=$6::uuid) DESC NULLS LAST,${effectivePublicationSql("post")} DESC,post.id DESC LIMIT 100`,
       [departmentId, currentUserId, request.activeDepartmentRole === "site_admin", request.query.scope ?? "all", request.query.groupId ?? null, request.query.postId ?? null, request.query.q?.trim() || null, ...(wikiSchema.rows[0]?.present ? [canReadRestrictedWiki] : [])],
     );
-    return result.rows;
+    const editableGroups = [...new Set(result.rows.flatMap(post => post.canEdit && post.groupId ? [post.groupId] : []))];
+    const capabilities = await readGroupPostCapabilities(pool, departmentId, currentUserId, editableGroups);
+    return result.rows.map(post => {
+      const capability = post.groupId ? capabilities.get(post.groupId) : undefined;
+      return {
+        ...post,
+        canChangeVisibility: post.canEdit && post.groupId !== null,
+        maximumVisibility: !post.groupId || (capability?.canPost && capability.policy.maxVisibility === "location")
+          ? "location" : "members",
+      };
+    });
   });
 
   app.get<{ Querystring: { type: "person" | "group" | "wiki" | "song"; q?: string } }>("/api/modules/community-feed/entities", {
@@ -797,14 +910,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (request.body.type === "song") lookupParams.push(request.authenticatedUser!.id);
     const entity = await pool.query<{ label: string }>(lookup, lookupParams);
     if (!entity.rowCount) return reply.code(404).send({ error: "Choose an active item from this location." });
-    const result = await pool.query(
-      `INSERT INTO community_post_links(post_id,department_id,link_type,entity_id,label)
-       SELECT post.id,$2,$3,$4,$5 FROM community_posts post WHERE post.id=$1 AND post.department_id=$2 AND (post.author_user_id=$6 OR $7)
-       ON CONFLICT(post_id,link_type,entity_id) DO NOTHING RETURNING post_id`,
-      [request.params.postId, departmentId, request.body.type, request.body.entityId, entity.rows[0].label, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin"],
-    );
-    if (!result.rowCount) return reply.code(404).send({ error: "This post could not be found or you cannot edit it." });
-    return reply.code(201).send({ type: request.body.type, id: request.body.entityId, label: entity.rows[0].label });
+    return withPostEdit(request, reply, departmentId, request.params.postId, async client => {
+      const result = await client.query(
+        `INSERT INTO community_post_links(post_id,department_id,link_type,entity_id,label)
+         VALUES($1,$2,$3,$4,$5)
+         ON CONFLICT(post_id,link_type,entity_id) DO NOTHING RETURNING post_id`,
+        [request.params.postId, departmentId, request.body.type, request.body.entityId, entity.rows[0].label],
+      );
+      if (!result.rowCount) {
+        reply.code(404);
+        return { error: "This post could not be found or you cannot edit it." };
+      }
+      reply.code(201);
+      return { type: request.body.type, id: request.body.entityId, label: entity.rows[0].label };
+    });
   });
 
   app.post<{ Params: { postId: string }; Body: { filename: string; contentType: string; data: string } }>("/api/modules/community-feed/posts/:postId/attachments", {
@@ -830,16 +949,25 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       "text/plain": !bytes.includes(0),
     };
     if (!signatures[type]) return reply.code(400).send({ error: "The file contents do not match an allowed file type." });
-    const canAttach = await pool.query(
-      `SELECT 1 FROM community_posts post WHERE post.id=$1 AND post.department_id=$2 AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now()) AND (post.author_user_id=$3 OR $4)`,
-      [request.params.postId, departmentId, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin"],
-    );
-    if (!canAttach.rowCount) return reply.code(404).send({ error: "This post could not be found or you cannot edit it." });
-    const count = await pool.query("SELECT count(*)::int AS count FROM community_post_attachments WHERE department_id=$1 AND post_id=$2", [departmentId, request.params.postId]);
-    if (count.rows[0].count >= 5) return reply.code(400).send({ error: "A post can have up to five attachments." });
-    const id = randomUUID();
-    await pool.query("INSERT INTO community_post_attachments(id,post_id,department_id,uploaded_by,filename,content_type,content) VALUES($1,$2,$3,$4,$5,$6,$7)", [id, request.params.postId, departmentId, request.authenticatedUser!.id, safeName, type, bytes]);
-    return reply.code(201).send({ id, filename: safeName, contentType: type, url: `/api/modules/community-feed/attachments/${id}` });
+    return withPostEdit(request, reply, departmentId, request.params.postId, async (client, post) => {
+      if (post.expiredAt || (post.expiresAt && post.expiresAt <= new Date())) {
+        reply.code(409);
+        return { error: "This post has expired." };
+      }
+      const count = await client.query("SELECT count(*)::int AS count FROM community_post_attachments WHERE department_id=$1 AND post_id=$2",
+        [departmentId, request.params.postId]);
+      if (count.rows[0].count >= 5) {
+        reply.code(400);
+        return { error: "A post can have up to five attachments." };
+      }
+      const id = randomUUID();
+      await client.query(
+        "INSERT INTO community_post_attachments(id,post_id,department_id,uploaded_by,filename,content_type,content) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        [id, request.params.postId, departmentId, request.authenticatedUser!.id, safeName, type, bytes],
+      );
+      reply.code(201);
+      return { id, filename: safeName, contentType: type, url: `/api/modules/community-feed/attachments/${id}` };
+    });
   });
 
   app.get<{ Params: { attachmentId: string } }>("/api/modules/community-feed/attachments/:attachmentId", {
@@ -1054,31 +1182,34 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const expiresAt = request.body.expiresAt ? new Date(request.body.expiresAt) : null;
     if (expiresAt && (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now())) return reply.code(400).send({ error: "Choose a future expiry time." });
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      if (!await context.lockDepartmentForWrite(client, departmentId)) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This location is currently read-only." }); }
-      const current = await client.query<{ expires_at: Date | string | null }>(
-        `SELECT expires_at FROM community_posts WHERE id=$1 AND department_id=$2
-          AND expired_at IS NULL AND (author_user_id=$3 OR $4) FOR UPDATE`,
-        [request.params.postId, departmentId, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin"],
-      );
-      if (!current.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This post could not be found or cannot be edited." }); }
-      if (expiresAt) {
-        const updated = await client.query<{ publish_at: Date | string | null }>("UPDATE community_posts SET expires_at=$3,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING publish_at", [request.params.postId, departmentId, expiresAt]);
-        const publishAt = updated.rows[0]!.publish_at;
-        if (publishAt && expiresAt.getTime() <= new Date(publishAt).getTime()) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Expiry must be after the scheduled publication time." }); }
-      } else await client.query("UPDATE community_posts SET expires_at=NULL,updated_at=now() WHERE id=$1 AND department_id=$2", [request.params.postId, departmentId]);
-      const previous = current.rows[0]!.expires_at ? new Date(current.rows[0]!.expires_at).toISOString() : null;
+    const response = await withPostEdit(request, reply, departmentId, request.params.postId, async (client, post) => {
+      if (post.expiredAt) {
+        reply.code(404);
+        return { error: "This post could not be found or you cannot edit it." };
+      }
+      if (expiresAt && post.publishAt && expiresAt <= post.publishAt) {
+        reply.code(400);
+        return { error: "Expiry must be after the scheduled publication time." };
+      }
+      const previous = post.expiresAt?.toISOString() ?? null;
       const next = expiresAt?.toISOString() ?? null;
-      if (previous !== next) await client.query(
-        "INSERT INTO community_post_lifecycle_audit(id,department_id,post_id,actor_user_id,action,details) VALUES($1,$2,$3,$4,$5,$6::jsonb)",
-        [randomUUID(), departmentId, request.params.postId, request.authenticatedUser!.id, !next ? "expiry_cancelled" : !previous ? "expiry_scheduled" : "expiry_changed", JSON.stringify({ previousExpiresAt: previous, expiresAt: next })],
+      if (previous === next) return { expiresAt: next };
+      await client.query(
+        `UPDATE community_posts SET expires_at=$3,edited_at=${editedPostTime},updated_at=clock_timestamp() WHERE id=$1 AND department_id=$2`,
+        [request.params.postId, departmentId, expiresAt],
       );
-      await client.query("COMMIT");
-      realtime.publish("module:community-feed:changed", departmentId, { postId: request.params.postId, action: "expiry-updated" });
+      await client.query(
+        "INSERT INTO community_post_lifecycle_audit(id,department_id,post_id,actor_user_id,action,details) VALUES($1,$2,$3,$4,$5,$6::jsonb)",
+        [randomUUID(), departmentId, request.params.postId, request.authenticatedUser!.id,
+          !next ? "expiry_cancelled" : !previous ? "expiry_scheduled" : "expiry_changed",
+          JSON.stringify({ previousExpiresAt: previous, expiresAt: next })],
+      );
       return { expiresAt: next };
-    } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+    });
+    if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
+      postId: request.params.postId, action: "expiry-updated",
+    });
+    return response;
   });
 
   app.post<{ Params: { postId: string } }>("/api/modules/community-feed/posts/:postId/publish", {
@@ -1088,16 +1219,29 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!validateMutation(request, reply)) return reply;
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const result = await pool.query(
-      "UPDATE community_posts SET publish_at=NULL,updated_at=now() WHERE id=$1 AND department_id=$2 AND (author_user_id=$3 OR $4) RETURNING id,author_user_id",
-      [request.params.postId, departmentId, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin"],
-    );
-    if (!result.rowCount) return reply.code(404).send({ error: "This post could not be found or you cannot publish it." });
-    const mentions = await pool.query<{ contact_id: string }>("SELECT contact_id::text FROM community_post_mentions WHERE department_id=$1 AND post_id=$2", [departmentId, request.params.postId]);
-    await createMentionNotifications(request.params.postId, departmentId, String(result.rows[0].author_user_id), mentions.rows.map((mention) => mention.contact_id));
-    await createFeedNotifications(request.params.postId, departmentId, String(result.rows[0].author_user_id), "post");
-    realtime.publish("module:community-feed:changed", departmentId, { postId: request.params.postId, action: "published" });
-    return { published: true };
+    const response = await withPostEdit(request, reply, departmentId, request.params.postId, async (client, post) => {
+      const { rows: [published] } = await client.query<{ published_at: Date }>(
+        `UPDATE community_posts SET publish_at=NULL,published_at=clock_timestamp(),updated_at=clock_timestamp()
+          WHERE id=$1 AND department_id=$2 AND publish_at>clock_timestamp()
+            AND expired_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp()) RETURNING published_at`,
+        [post.id, departmentId],
+      );
+      if (!published) {
+        reply.code(409);
+        return { error: "Only a scheduled post can be published early." };
+      }
+      const mentions = await client.query<{ contact_id: string }>(
+        "SELECT contact_id::text FROM community_post_mentions WHERE department_id=$1 AND post_id=$2",
+        [departmentId, post.id],
+      );
+      await createMentionNotifications(post.id, departmentId, post.authorId, mentions.rows.map(mention => mention.contact_id), client);
+      await createFeedNotifications(post.id, departmentId, post.authorId, "post", null, client);
+      return { published: true, publishedAt: published.published_at };
+    });
+    if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
+      postId: request.params.postId, action: "published",
+    });
+    return response;
   });
 
   app.patch<{ Params: { postId: string }; Body: { title: string; body: string; bodyFormat?: "plain" | "formatted" } }>("/api/modules/community-feed/posts/:postId", {
@@ -1112,14 +1256,65 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const body = request.body.body.trim();
     if (!body) return reply.code(400).send({ error: "Write something before saving the post." });
-    const result = await pool.query(
-      "UPDATE community_posts SET title=$1,body=$2,body_format=COALESCE($7,body_format),updated_at=now() WHERE id=$3 AND department_id=$4 AND (author_user_id=$5 OR $6) RETURNING id",
-      [request.body.title.trim(), body, request.params.postId, departmentId, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin", request.body.bodyFormat ?? null],
-    );
-    if (!result.rowCount) return reply.code(404).send({ error: "This post could not be found or you cannot edit it." });
-    realtime.publish("module:community-feed:changed", departmentId, { postId: request.params.postId, action: "edited" });
-    return { updated: true };
+    const response = await withPostEdit(request, reply, departmentId, request.params.postId, async client => {
+      await client.query(
+        `UPDATE community_posts SET title=$3,body=$4,body_format=COALESCE($5,body_format),
+                edited_at=${editedPostTime},updated_at=clock_timestamp()
+          WHERE id=$1 AND department_id=$2
+            AND (title,body,body_format) IS DISTINCT FROM ($3,$4,COALESCE($5,body_format))`,
+        [request.params.postId, departmentId, request.body.title.trim(), body, request.body.bodyFormat ?? null],
+      );
+      return { updated: true };
+    });
+    if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
+      postId: request.params.postId, action: "edited",
+    });
+    return response;
   });
+
+  app.patch<{ Params: { postId: string }; Body: { visibility: "location" | "members" } }>(
+    "/api/modules/community-feed/posts/:postId/visibility",
+    { schema: {
+      params: { type: "object", required: ["postId"], properties: { postId: { type: "string", format: "uuid" } } },
+      body: { type: "object", additionalProperties: false, required: ["visibility"],
+        properties: { visibility: { type: "string", enum: ["location", "members"] } } },
+    } },
+    async (request, reply) => {
+      if (!pool || !isDatabaseReady()) return unavailable(reply);
+      if (!validateMutation(request, reply)) return reply;
+      const departmentId = await resolveDepartmentId(request, reply);
+      if (!departmentId) return reply;
+      const { postId } = request.params;
+      const { visibility } = request.body;
+      const response = await withPostEdit(request, reply, departmentId, postId, async (client, post, audience) => {
+        if (!post.groupId) {
+          reply.code(400);
+          return { error: "Only a group post can change its audience." };
+        }
+        if (visibility === "location" && post.visibility !== "location") {
+          if (audience?.groupId !== post.groupId || !audience.canPost) {
+            reply.code(403);
+            return { error: "You need permission to post in this group to share a post with the whole location." };
+          }
+          if (audience.maximumVisibility !== "location") {
+            reply.code(400);
+            return { error: "This group's posts can only be shared with group members." };
+          }
+        }
+        if (post.visibility === visibility) return { visibility, editedAt: post.editedAt };
+        const { rows: [updated] } = await client.query<{ edited_at: Date | null }>(
+          `UPDATE community_posts SET visibility=$3,edited_at=${editedPostTime},updated_at=clock_timestamp()
+            WHERE id=$1 AND department_id=$2 RETURNING edited_at`,
+          [postId, departmentId, visibility],
+        );
+        return { visibility, editedAt: updated.edited_at };
+      }, visibility === "location");
+      if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
+        postId, action: "visibility-updated",
+      });
+      return response;
+    },
+  );
 
   app.patch<{ Params: { postId: string }; Body: { commentsEnabled: boolean } }>("/api/modules/community-feed/posts/:postId/comments", {
     schema: {
@@ -1131,12 +1326,18 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!validateMutation(request, reply)) return reply;
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const result = await pool.query(
-      "UPDATE community_posts SET comments_enabled=$1,updated_at=now() WHERE id=$2 AND department_id=$3 AND (author_user_id=$4 OR $5) RETURNING id",
-      [request.body.commentsEnabled, request.params.postId, departmentId, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin"],
-    );
-    if (!result.rowCount) return reply.code(404).send({ error: "This post could not be found or you cannot edit it." });
-    return { commentsEnabled: request.body.commentsEnabled };
+    const response = await withPostEdit(request, reply, departmentId, request.params.postId, async client => {
+      await client.query(
+        `UPDATE community_posts SET comments_enabled=$3,edited_at=${editedPostTime},updated_at=clock_timestamp()
+          WHERE id=$1 AND department_id=$2 AND comments_enabled IS DISTINCT FROM $3`,
+        [request.params.postId, departmentId, request.body.commentsEnabled],
+      );
+      return { commentsEnabled: request.body.commentsEnabled };
+    });
+    if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
+      postId: request.params.postId, action: "edited",
+    });
+    return response;
   });
 
   app.post<{ Params: { postId: string } }>("/api/modules/community-feed/posts/:postId/likes", {

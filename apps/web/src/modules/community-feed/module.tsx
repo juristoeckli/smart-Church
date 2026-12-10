@@ -13,4 +13,5 @@ export const moduleRegistration: ModuleRegistration = {
   accessLabel: "Community Feed moderation",
   accessLevels: [{ value: "moderate", label: "Review post reports", description: "View and resolve Community Feed reports for posts you can access at this location." }],
   component: lazy(() => import("./CommunityFeedModule").then(({ CommunityFeedModule }) => ({ default: CommunityFeedModule }))),
+  settings: lazy(() => import("./FeedAuthorEditSettings").then(({ FeedAuthorEditSettings }) => ({ default: FeedAuthorEditSettings }))),
 };
