@@ -2,7 +2,13 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import "./community-feed-details.css";
 import "./website-news-settings.css";
 
-type Props = { departmentId: string; csrfToken: string; t: (message: string) => string; sourceGeneration?: number };
+type Props = {
+  departmentId: string;
+  csrfToken: string;
+  t: (message: string) => string;
+  sourceGeneration?: number;
+  onImportChange?: () => void;
+};
 type GroupTag = { id: string; name: string; count: number };
 type NewsPage = { title: string; displayLimit: number; groupIds: string[]; enabled: boolean };
 type Settings = NewsPage & {
@@ -71,7 +77,7 @@ function ImportTime({ value, fallback }: { value: string | null; fallback: strin
   return Number.isFinite(date.valueOf()) ? <time dateTime={value}>{date.toLocaleString()}</time> : <>{fallback}</>;
 }
 
-function LocationWebsiteNewsSettings({ departmentId, csrfToken, t, sourceGeneration }: Props) {
+function LocationWebsiteNewsSettings({ departmentId, csrfToken, t, sourceGeneration, onImportChange }: Props) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [groupChoice, setGroupChoice] = useState("");
@@ -84,6 +90,14 @@ function LocationWebsiteNewsSettings({ departmentId, csrfToken, t, sourceGenerat
   const requestScope = useRef<AbortController | null>(null);
   const pending = useRef(false);
   const observedSourceGeneration = useRef(sourceGeneration);
+  const observedImport = useRef<string | null>(null);
+  const importTimestamp = settings?.lastImportAt ?? null;
+
+  useEffect(() => {
+    if (importTimestamp === observedImport.current) return;
+    observedImport.current = importTimestamp;
+    if (importTimestamp) onImportChange?.();
+  }, [importTimestamp, onImportChange]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -155,7 +169,7 @@ function LocationWebsiteNewsSettings({ departmentId, csrfToken, t, sourceGenerat
 
   const title = draft.title.trim();
   const displayLimit = Number(draft.displayLimit);
-  const valid = title.length > 0 && title.length <= titleLimit && Number.isInteger(displayLimit)
+  const valid = title.length > 0 && [...title].length <= titleLimit && Number.isInteger(displayLimit)
     && displayLimit >= 1 && displayLimit <= maxDisplayLimit;
   const dirty = Boolean(settings && (
     settings.title !== title || settings.displayLimit !== displayLimit || settings.enabled !== draft.enabled
@@ -235,7 +249,7 @@ function LocationWebsiteNewsSettings({ departmentId, csrfToken, t, sourceGenerat
         <fieldset disabled={busy || conflict}>
           <legend>{t("News page settings")}</legend>
           <label>{t("News page title")}
-            <input value={draft.title} required maxLength={titleLimit} onChange={event => edit({ title: event.target.value })} />
+            <input value={draft.title} required maxLength={titleLimit * 2} onChange={event => edit({ title: event.target.value })} />
           </label>
           <label>{t("Maximum posts on the News page")}
             <input type="number" min={1} max={maxDisplayLimit} step={1} value={draft.displayLimit} required

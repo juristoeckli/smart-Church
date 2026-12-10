@@ -6,15 +6,16 @@ import { readPublicWebsiteGroups } from "./website-feed.js";
 
 const base = "/api/public/community-feed/website-news/";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const topicSlug = /^(?=.{1,60}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const messages = {
-  en: { title: "Website news", unavailable: "This news page is unavailable.", filter: "Filter news by group", all: "All news",
+  en: { title: "Website news", unavailable: "This news page is unavailable.", filter: "Filter news by group", all: "All news", topicFilter: "Filter news by topic", allTopics: "All topics",
     article: "News item", empty: "No published news matches this selection." },
-  de: { title: "Website-Nachrichten", unavailable: "Diese Nachrichtenseite ist nicht verfügbar.", filter: "Nachrichten nach Gruppe filtern", all: "Alle Nachrichten",
+  de: { title: "Website-Nachrichten", unavailable: "Diese Nachrichtenseite ist nicht verfügbar.", filter: "Nachrichten nach Gruppe filtern", all: "Alle Nachrichten", topicFilter: "Nachrichten nach Thema filtern", allTopics: "Alle Themen",
     article: "Nachricht", empty: "Für diese Auswahl sind keine veröffentlichten Nachrichten vorhanden." },
-  fr: { title: "Actualités du site", unavailable: "Cette page d’actualités est indisponible.", filter: "Filtrer les actualités par groupe", all: "Toutes les actualités",
+  fr: { title: "Actualités du site", unavailable: "Cette page d’actualités est indisponible.", filter: "Filtrer les actualités par groupe", all: "Toutes les actualités", topicFilter: "Filtrer les actualités par sujet", allTopics: "Tous les sujets",
     article: "Actualité", empty: "Aucune actualité publiée ne correspond à cette sélection." },
-  it: { title: "Notizie del sito", unavailable: "Questa pagina delle notizie non è disponibile.", filter: "Filtra le notizie per gruppo", all: "Tutte le notizie",
+  it: { title: "Notizie del sito", unavailable: "Questa pagina delle notizie non è disponibile.", filter: "Filtra le notizie per gruppo", all: "Tutte le notizie", topicFilter: "Filtra le notizie per argomento", allTopics: "Tutti gli argomenti",
     article: "Notizia", empty: "Nessuna notizia pubblicata corrisponde a questa selezione." },
 };
 type NewsLanguage = keyof typeof messages;
@@ -40,7 +41,9 @@ type NewsPage = {
 type CachedArticle = { title: string; body: string; publishedAt: string; groupId: string };
 type GroupCount = { id: string; count: number };
 type NewsTag = GroupCount & { name: string };
-type NewsContent = { title: string; articles: CachedArticle[]; tags: NewsTag[]; groups: Map<string, string> };
+type NewsTopic = { slug: string; name: string; count: number };
+type NewsFilters = { tag?: string; topic?: string };
+type NewsContent = { title: string; articles: CachedArticle[]; tags: NewsTag[]; topics: NewsTopic[]; groups: Map<string, string> };
 
 function escapeHtml(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
@@ -65,14 +68,27 @@ function html(language: NewsLanguage, title: string, content: string) {
 </style></head><body><main><header><h1>${escapeHtml(title)}</h1></header>${content}</main></body></html>`;
 }
 
-function renderNews(language: NewsLanguage, pageId: string, activeTag: string | undefined, page: NewsContent) {
+function newsLink(pageId: string, filters: NewsFilters) {
+  const parameters = new URLSearchParams();
+  if (filters.tag) parameters.set("tag", filters.tag);
+  if (filters.topic) parameters.set("topic", filters.topic);
+  return escapeHtml(base + pageId + (parameters.size ? "?" + parameters : ""));
+}
+
+function renderNews(language: NewsLanguage, pageId: string, filters: NewsFilters, page: NewsContent) {
   const copy = messages[language];
   const publicationDate = dateFormats.get(language)!;
   const total = page.tags.reduce((sum, tag) => sum + tag.count, 0);
   const choices = page.tags.map(tag =>
-    `<a href="${base}${pageId}?tag=${tag.id}"${tag.id === activeTag ? ' aria-current="page"' : ""}>${escapeHtml(tag.name)} <span>(${tag.count})</span></a>`,
+    `<a href="${newsLink(pageId, { ...filters, tag: tag.id })}"${tag.id === filters.tag ? ' aria-current="page"' : ""}>${escapeHtml(tag.name)} <span>(${tag.count})</span></a>`,
   ).join("");
-  const navigation = page.tags.length ? `<nav aria-label="${escapeHtml(copy.filter)}"><a href="${base}${pageId}"${activeTag ? "" : ' aria-current="page"'}>${escapeHtml(copy.all)} <span>(${total})</span></a>${choices}</nav>` : "";
+  const navigation = page.tags.length || filters.tag
+    ? `<nav aria-label="${escapeHtml(copy.filter)}"><a href="${newsLink(pageId, { topic: filters.topic })}"${filters.tag ? "" : ' aria-current="page"'}>${escapeHtml(copy.all)} <span>(${total})</span></a>${choices}</nav>` : "";
+  const topicChoices = page.topics.map(topic =>
+    `<a href="${newsLink(pageId, { ...filters, topic: topic.slug })}"${topic.slug === filters.topic ? ' aria-current="page"' : ""}>${escapeHtml(topic.name)} <span>(${topic.count})</span></a>`,
+  ).join("");
+  const topicNavigation = page.topics.length || filters.topic
+    ? `<nav aria-label="${escapeHtml(copy.topicFilter)}"><a href="${newsLink(pageId, { tag: filters.tag })}"${filters.topic ? "" : ' aria-current="page"'}>${escapeHtml(copy.allTopics)}</a>${topicChoices}</nav>` : "";
   const articles = page.articles.map(article => {
     const group = page.groups.get(article.groupId) ?? "";
     const date = new Date(article.publishedAt);
@@ -80,12 +96,12 @@ function renderNews(language: NewsLanguage, pageId: string, activeTag: string | 
       <p class="details">${escapeHtml(group)} · <time datetime="${escapeHtml(article.publishedAt)}">${escapeHtml(publicationDate.format(date))}</time></p>
       <p class="body">${escapeHtml(article.body)}</p></article>`;
   }).join("");
-  return html(language, page.title, navigation + (articles || `<p class="empty">${escapeHtml(copy.empty)}</p>`));
+  return html(language, page.title, navigation + topicNavigation + (articles || `<p class="empty">${escapeHtml(copy.empty)}</p>`));
 }
 
-async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: string[], tag: string | undefined) {
-  if (!groupIds.length) return { articles: [], counts: [] };
-  const { rows: [result] } = await client.query<{ articles: CachedArticle[]; counts: GroupCount[] }>(
+async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: string[], filters: NewsFilters) {
+  if (!groupIds.length) return { articles: [], counts: [], topics: [] };
+  const { rows: [result] } = await client.query<{ articles: CachedArticle[]; counts: GroupCount[]; topics: NewsTopic[] }>(
     `WITH eligible AS MATERIALIZED (
        SELECT cached.post_id,cached.group_id,cached.published_at
          FROM community_website_news_posts cached
@@ -93,27 +109,47 @@ async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: st
         WHERE cached.department_id=$1 AND cached.publication_id=$2 AND cached.group_id=ANY($3::uuid[])
           AND post.visibility='group' AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now())
           AND ${effectivePublicationSql("post")}<=now() AND cached.published_at<=now()
+     ), visible_topics AS MATERIALIZED (
+       SELECT saved.post_id,tag.slug,COALESCE(tag.label,tag.name) AS name,tag.sort_order
+         FROM community_website_news_post_tags saved
+         JOIN community_website_news_tags tag ON tag.department_id=saved.department_id AND tag.id=saved.tag_id AND tag.visible
+         JOIN eligible ON eligible.post_id=saved.post_id
+        WHERE saved.department_id=$1 AND saved.publication_id=$2
+     ), topic_filtered AS MATERIALIZED (
+       SELECT * FROM eligible WHERE $6::text IS NULL OR EXISTS (
+         SELECT 1 FROM visible_topics topic WHERE topic.post_id=eligible.post_id AND topic.slug=$6
+       )
      )
      SELECT COALESCE((
          SELECT jsonb_agg(jsonb_build_object('title',article.title,'body',article.body,'groupId',latest.group_id,
                    'publishedAt',to_char(latest.published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
                    ORDER BY latest.published_at DESC,latest.post_id DESC)
            FROM (
-             SELECT * FROM eligible WHERE ($4::uuid IS NULL OR group_id=$4)
+             SELECT * FROM topic_filtered WHERE ($4::uuid IS NULL OR group_id=$4)
              ORDER BY published_at DESC,post_id DESC LIMIT $5
            ) latest JOIN community_website_news_posts article
              ON article.department_id=$1 AND article.publication_id=$2 AND article.post_id=latest.post_id
        ),'[]'::jsonb) AS articles,
        COALESCE((
          SELECT jsonb_agg(jsonb_build_object('id',groups.group_id,'count',groups.count))
-           FROM (SELECT group_id,count(*)::int AS count FROM eligible GROUP BY group_id) groups
-       ),'[]'::jsonb) AS counts`,
-    [page.departmentId, page.publicationId, groupIds, tag ?? null, Math.min(page.displayLimit, 50)],
+           FROM (SELECT group_id,count(*)::int AS count FROM topic_filtered GROUP BY group_id) groups
+       ),'[]'::jsonb) AS counts,
+       COALESCE((
+         SELECT jsonb_agg(jsonb_build_object('slug',topics.slug,'name',topics.name,'count',topics.count)
+                   ORDER BY topics.sort_order,lower(topics.name),topics.slug)
+           FROM (
+             SELECT topic.slug,topic.name,topic.sort_order,count(*)::int AS count
+               FROM visible_topics topic JOIN eligible ON eligible.post_id=topic.post_id
+              WHERE $4::uuid IS NULL OR eligible.group_id=$4
+              GROUP BY topic.slug,topic.name,topic.sort_order
+           ) topics
+       ),'[]'::jsonb) AS topics`,
+    [page.departmentId, page.publicationId, groupIds, filters.tag ?? null, Math.min(page.displayLimit, 50), filters.topic ?? null],
   );
   return result!;
 }
 
-async function readNewsPage(pool: Pool, pageId: string, tag: string | undefined): Promise<NewsContent | null> {
+async function readNewsPage(pool: Pool, pageId: string, filters: NewsFilters): Promise<NewsContent | null> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -133,14 +169,14 @@ async function readNewsPage(pool: Pool, pageId: string, tag: string | undefined)
     const allowed = pageGroups.size ? page.sourceGroupIds.filter(id => pageGroups.has(id)) : page.sourceGroupIds;
     const available = allowed.length ? await readPublicWebsiteGroups(client, page.departmentId, allowed) : [];
     const groups = new Map(available.map(group => [group.id, group.name]));
-    const { articles, counts } = await readEligibleNews(client, page, [...groups.keys()], tag);
+    const { articles, counts, topics } = await readEligibleNews(client, page, [...groups.keys()], filters);
     const countByGroup = new Map(counts.map(group => [group.id, group.count]));
     const tags = available.flatMap(group => {
       const count = countByGroup.get(group.id);
       return count ? [{ ...group, count }] : [];
     });
     await client.query("COMMIT");
-    return { title: page.title, articles, tags, groups };
+    return { title: page.title, articles, tags, topics, groups };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -152,7 +188,7 @@ async function readNewsPage(pool: Pool, pageId: string, tag: string | undefined)
 export function registerPublicWebsiteNews(
   app: FastifyInstance, context: Pick<ModuleServerContext, "pool" | "isDatabaseReady" | "activation">,
 ) {
-  app.get<{ Params: { pageId: string }; Querystring: { tag?: string } }>(base + ":pageId", async (request, reply) => {
+  app.get<{ Params: { pageId: string }; Querystring: NewsFilters }>(base + ":pageId", async (request, reply) => {
     reply.type("text/html; charset=utf-8")
       .header("Content-Security-Policy", contentPolicy)
       .header("Cache-Control", "no-store")
@@ -161,17 +197,18 @@ export function registerPublicWebsiteNews(
       .header("X-Content-Type-Options", "nosniff");
     const { pool, activation, isDatabaseReady } = context;
     const { pageId } = request.params;
-    const { tag } = request.query;
+    const { tag, topic } = request.query;
     const language = visitorLanguage(request.headers["accept-language"]);
     const copy = messages[language];
     const unavailable = () => reply.code(404).send(html(language, copy.title, `<p class="empty">${escapeHtml(copy.unavailable)}</p>`));
     if (!activation.isEnabled() || !pool || !isDatabaseReady() || !uuid.test(pageId)
-      || (tag !== undefined && (typeof tag !== "string" || !uuid.test(tag)))) return unavailable();
+      || (tag !== undefined && (typeof tag !== "string" || !uuid.test(tag)))
+      || (topic !== undefined && (typeof topic !== "string" || !topicSlug.test(topic)))) return unavailable();
     try {
       const id = pageId.toLowerCase();
-      const selectedTag = tag?.toLowerCase();
-      const page = await readNewsPage(pool, id, selectedTag);
-      return page ? reply.send(renderNews(language, id, selectedTag, page)) : unavailable();
+      const filters = { tag: tag?.toLowerCase(), topic };
+      const page = await readNewsPage(pool, id, filters);
+      return page ? reply.send(renderNews(language, id, filters, page)) : unavailable();
     } catch (error) {
       request.log.error({ err: error }, "Could not read the public Website news page.");
       return unavailable();
