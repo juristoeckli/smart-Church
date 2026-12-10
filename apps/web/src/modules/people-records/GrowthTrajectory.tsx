@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { peopleGroupTypeOptions } from "./group-type-options";
 import type { ModuleRealtime } from "../../module-registry";
 
 type Request = <T>(path: string, options?: RequestInit) => Promise<T>;
@@ -6,7 +7,7 @@ type Step = { id: string; name: string };
 type Mapping = { groupId?: string; groupType?: string; role: string; stepId: string | null };
 type Visibility = "people_managers" | "private_people";
 type Settings = { revision: number; visibility: Visibility; steps: Step[]; mappings: Mapping[] };
-type Group = { id: string; name: string; type: string };
+type Group = { id: string; name: string; type: string; typeLabel?: string };
 const path = "/api/people-records/growth-trajectory";
 const suggestedSteps = ["Welcome", "Connect", "Grow", "Lead (Group)", "Lead (Division)", "Leadership (Board)"];
 
@@ -44,7 +45,7 @@ function GrowthTrajectoryEditor({ settings, save }: { settings: Settings & { gro
   const [nextName, setNextName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const groupTypes = [...new Set(settings.groups.map(group => group.type).filter(Boolean))].sort((a,b) => a.localeCompare(b));
+  const groupTypes = peopleGroupTypeOptions(settings.groups.map(group => ({ key: group.type, label: group.typeLabel })));
   const changed = visibility !== settings.visibility
     || JSON.stringify([steps,mappings]) !== JSON.stringify([settings.steps,settings.mappings]);
   const title = (mapping: Mapping) => mapping.groupId ? "Group" : "Group type";
@@ -98,7 +99,7 @@ function GrowthTrajectoryEditor({ settings, save }: { settings: Settings & { gro
         <label>Applies to<select value={mapping.groupId ? "group" : "type"} onChange={event => {
           const { role, stepId } = mapping;
           updateMapping(index,event.target.value === "group" ? { groupId: settings.groups[0].id, role, stepId }
-            : { groupType: groupTypes[0], role, stepId: stepId ?? steps[0]?.id ?? null });
+            : { groupType: groupTypes[0]?.key, role, stepId: stepId ?? steps[0]?.id ?? null });
         }}>
           <option value="type" disabled={!groupTypes.length}>Group type</option>
           <option value="group" disabled={!settings.groups.length}>Specific group</option>
@@ -107,8 +108,8 @@ function GrowthTrajectoryEditor({ settings, save }: { settings: Settings & { gro
           {!settings.groups.some(group => group.id === mapping.groupId) && <option value={mapping.groupId}>Unavailable group</option>}
           {settings.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
         </select></label> : <label>Group type<select value={mapping.groupType} onChange={event => updateMapping(index,{ ...mapping,groupType:event.target.value })}>
-          {mapping.groupType && !groupTypes.includes(mapping.groupType) && <option value={mapping.groupType}>Unavailable group type</option>}
-          {groupTypes.map(type => <option key={type} value={type}>{type}</option>)}
+          {mapping.groupType && !groupTypes.some(type => type.key === mapping.groupType) && <option value={mapping.groupType}>Unavailable group type</option>}
+          {groupTypes.map(type => <option key={type.key} value={type.key}>{type.label}</option>)}
         </select></label>}
         <label>Membership role<input required maxLength={80} value={mapping.role}
           onChange={event => updateMapping(index,{ ...mapping, role:event.target.value })} /></label>
@@ -122,7 +123,7 @@ function GrowthTrajectoryEditor({ settings, save }: { settings: Settings & { gro
       <button type="button" disabled={!settings.groups.length || !steps.length || mappings.length >= 1000} onClick={() => {
         const role = "";
         const stepId = steps[0].id;
-        setMappings([...mappings,groupTypes.length ? { groupType:groupTypes[0],role,stepId } : { groupId:settings.groups[0].id,role,stepId }]);
+        setMappings([...mappings,groupTypes.length ? { groupType:groupTypes[0].key,role,stepId } : { groupId:settings.groups[0].id,role,stepId }]);
       }}>Add role mapping</button>
     </fieldset>
     <fieldset disabled={busy}>

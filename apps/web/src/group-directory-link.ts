@@ -1,6 +1,6 @@
 import type { GroupPublicSignupState } from "@smart-church/contracts";
 
-export type GroupDirectoryFacet = "category" | "target" | "age" | "signup";
+export type GroupDirectoryFacet = "category" | "target" | "age" | "signup" | "type";
 
 export const groupSignupStateLabels: Record<GroupPublicSignupState, string> = {
   open: "Signup open",
@@ -14,7 +14,7 @@ export function isGroupSignupState(value: string): value is GroupPublicSignupSta
 }
 
 const uuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
-const route = new RegExp("^#group-directory/(" + uuid + ")/(category|target|age|signup)/([0-9a-zA-Z-]+)$");
+const route = new RegExp("^#group-directory/(" + uuid + ")/(category|target|age|signup|type)/([0-9a-zA-Z-]+)$");
 const uuidPattern = new RegExp("^" + uuid + "$");
 
 export function groupDirectoryLinkFromHash(hash: string): { departmentId: string; kind: GroupDirectoryFacet; id: string } | null {

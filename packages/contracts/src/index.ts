@@ -471,6 +471,8 @@ export interface ChurchGroup {
   name: string;
   description: string;
   groupType?: string;
+  groupTypeId?: string;
+  groupTypeName?: string;
   tagIds?: string[];
   categoryId?: string | null;
   targetGroupId?: string | null;

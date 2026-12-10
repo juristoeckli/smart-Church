@@ -22,6 +22,12 @@ Groups managers can create, rename, recolor, describe, and delete tags for the s
 
 Signed-in location members see assigned tags in the Groups directory. They can filter the list to groups matching any selected tag and save that selection with other view preferences. The Community standby snapshot carries tag definitions and assignments with their stable IDs.
 
+## Managed group types
+
+Groups managers can define a location's types with singular and plural labels, a short code, color, description and display order. A manager can adopt an existing native label so its groups retain their type and existing filters keep matching. Managed types have separate stable IDs and display labels. Renaming a catalog entry preserves its group assignments and the underlying label used by existing integrations.
+
+Readers can open a type from the directory, share a link to that type, or include it in a saved view. Managers can assign an active type while creating or editing a group, or in a bulk update. Archived types remain visible for groups already using them. Imported groups retain their source-managed type labels. Community standby includes the managed catalog.
+
 ## Group categories
 
 Groups managers can maintain a category catalog for each location and assign a category to one or several groups. They can select a category when creating a group or classify an imported group locally. Duplicate drafts carry the source group's category and tags. A bulk change checks every selected group's current category before applying any updates. Deleting a category clears its assignments and saved-view filters.

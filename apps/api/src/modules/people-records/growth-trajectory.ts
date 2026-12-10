@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { readManagedGroupTypeLabels } from "../community/group-type-labels.js";
 import { canManagePeopleFields, customFieldVisibilities, type CustomFieldVisibility } from "./field-privacy.js";
 
 type DepartmentResolver = (request: FastifyRequest, reply: FastifyReply, write?: boolean) => Promise<string | null>;
@@ -46,17 +47,26 @@ export function registerGrowthTrajectory(routes: FastifyInstance, context: Modul
     const id = await department(request, reply);
     if (!id) return reply;
     if (!canConfigure(request)) return reply.code(403).send({ error: "People and Groups management access is required." });
-    const result = await pool!.query<Settings & { groups: { id: string; name: string; type: string }[] }>(
-      `SELECT COALESCE(config.revision,0) AS revision,COALESCE(config.steps,'[]') AS steps,
-              COALESCE(config.mappings,'[]') AS mappings,
-              COALESCE(config.visibility,'people_managers') AS visibility,
-              COALESCE((SELECT jsonb_agg(jsonb_build_object('id',g.id,'name',g.name,'type',
-                lower(btrim(COALESCE(to_jsonb(g)->>'group_type','')))) ORDER BY lower(g.name),g.id)
-                 FROM church_groups g WHERE g.department_id=location.id),'[]') AS groups
-         FROM departments location LEFT JOIN people_growth_config config ON config.department_id=location.id
-        WHERE location.id=$1`, [id],
-    );
-    return reply.header("Cache-Control", "private, no-store").send(result.rows[0] ?? { ...emptySettings, groups: [] });
+    const [result, typeLabels] = await Promise.all([
+      pool!.query<Settings & { groups: { id: string; name: string; type: string; localTypeKey: string | null }[] }>(
+        `SELECT COALESCE(config.revision,0) AS revision,COALESCE(config.steps,'[]') AS steps,
+                COALESCE(config.mappings,'[]') AS mappings,
+                COALESCE(config.visibility,'people_managers') AS visibility,
+                COALESCE((SELECT jsonb_agg(jsonb_build_object('id',g.id,'name',g.name,'type',
+                  lower(btrim(COALESCE(to_jsonb(g)->>'group_type',''))),'localTypeKey',
+                  CASE WHEN (to_jsonb(g)->>'source_system') IS NULL THEN (to_jsonb(g)->>'group_type') END) ORDER BY lower(g.name),g.id)
+                   FROM church_groups g WHERE g.department_id=location.id),'[]') AS groups
+           FROM departments location LEFT JOIN people_growth_config config ON config.department_id=location.id
+          WHERE location.id=$1`, [id],
+      ),
+      readManagedGroupTypeLabels(pool!, id),
+    ]);
+    const settings = result.rows[0] ?? { ...emptySettings, groups: [] };
+    const groups = settings.groups.map(({ localTypeKey, ...group }) => {
+      const typeLabel = localTypeKey ? typeLabels.get(localTypeKey) : undefined;
+      return typeLabel ? { ...group, typeLabel } : group;
+    });
+    return reply.header("Cache-Control", "private, no-store").send({ ...settings, groups });
   });
 
   routes.put<{ Body: SettingsUpdate }>(settingsPath, { schema: { body: {

@@ -23,6 +23,8 @@ import { normalizeGroupTagIds, registerGroupTags } from "./group-tags.js";
 import { ageGroupIdsSchema, registerGroupAudiences, targetGroupIdSchema } from "./group-audiences.js";
 import { registerGroupCategories } from "./group-categories.js";
 import { registerGroupFavorites } from "./group-favorites.js";
+import { registerGroupTypes, readActiveGroupType } from "./group-types.js";
+import { lockGroupDirectoryCatalog } from "./group-directory-catalog.js";
 import { registerGroupInfoFields } from "./group-info.js";
 import { registerGroupDirectoryViews } from "./group-directory-views.js";
 import { registerCommunityReplication } from "./replication.js";
@@ -39,9 +41,16 @@ type BookingRow = {
   purpose: string; starts_at: Date | string; ends_at: Date | string; status: ResourceBooking["status"]; is_intake_request?: boolean; created_at: Date | string;
 };
 
-function mapGroup(row: { id: string; name: string; description: string; group_type?: string | null; tag_ids?: string[]; category_id?: string | null; target_group_id?: string | null; age_group_ids?: string[]; status?: GroupLifecycleStatus; starts_on?: string | Date | null; ends_on?: string | Date | null; member_count: number; member_ids: string[]; member_details?: ChurchGroup["memberDetails"]; created_at: Date | string; source_system?: string | null; public_signup_enabled?: boolean; public_signup_token?: string | null }): ChurchGroup {
+function mapGroup(row: { id: string; name: string; description: string; group_type?: string | null; group_type_id?: string | null; group_type_name?: string | null; tag_ids?: string[]; category_id?: string | null; target_group_id?: string | null; age_group_ids?: string[]; status?: GroupLifecycleStatus; starts_on?: string | Date | null; ends_on?: string | Date | null; member_count: number; member_ids: string[]; member_details?: ChurchGroup["memberDetails"]; created_at: Date | string; source_system?: string | null; public_signup_enabled?: boolean; public_signup_token?: string | null }): ChurchGroup {
   const memberDetails = (row.member_details ?? []).map((member) => ({ contactId: member.contactId, role: member.role, status: member.status, ...(member.joinedOn ? { joinedOn: String(member.joinedOn).slice(0, 10) } : {}) }));
-  return { id: row.id, name: row.name, description: row.description, ...(row.group_type?.trim() ? { groupType: row.group_type.trim() } : {}), ...(row.tag_ids ? { tagIds: row.tag_ids } : {}), ...(row.category_id !== undefined ? { categoryId: row.category_id } : {}), ...(row.target_group_id !== undefined ? { targetGroupId: row.target_group_id } : {}), ...(row.age_group_ids ? { ageGroupIds: row.age_group_ids } : {}), status: row.status ?? "active", startsOn: row.starts_on ? String(row.starts_on).slice(0, 10) : null, endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null, memberCount: Number(row.member_count), memberIds: row.member_ids ?? [], memberDetails, createdAt: new Date(row.created_at).toISOString(), publicSignupEnabled: row.public_signup_enabled ?? false, ...(row.public_signup_token ? { publicSignupToken: row.public_signup_token } : {}), ...(row.source_system === "churchtools" || row.source_system === "elvanto" ? { importedFrom: row.source_system } : {}) };
+  return { id: row.id, name: row.name, description: row.description, ...(row.group_type?.trim() ? { groupType: row.group_type.trim() } : {}), ...(row.group_type_id ? { groupTypeId: row.group_type_id, groupTypeName: row.group_type_name ?? undefined } : {}), ...(row.tag_ids ? { tagIds: row.tag_ids } : {}), ...(row.category_id !== undefined ? { categoryId: row.category_id } : {}), ...(row.target_group_id !== undefined ? { targetGroupId: row.target_group_id } : {}), ...(row.age_group_ids ? { ageGroupIds: row.age_group_ids } : {}), status: row.status ?? "active", startsOn: row.starts_on ? String(row.starts_on).slice(0, 10) : null, endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null, memberCount: Number(row.member_count), memberIds: row.member_ids ?? [], memberDetails, createdAt: new Date(row.created_at).toISOString(), publicSignupEnabled: row.public_signup_enabled ?? false, ...(row.public_signup_token ? { publicSignupToken: row.public_signup_token } : {}), ...(row.source_system === "churchtools" || row.source_system === "elvanto" ? { importedFrom: row.source_system } : {}) };
+}
+
+async function archivedGroupType(client: PoolClient, departmentId: string, label: string | null) {
+  return Boolean(label && (await client.query(
+    "SELECT 1 FROM group_type_definitions WHERE department_id=$1 AND legacy_label=$2 AND archived_at IS NOT NULL",
+    [departmentId, label],
+  )).rowCount);
 }
 
 function mapBookableResource(row: BookableResourceRow): BookableResource & { calendarRequired: boolean; managerBookingOnly: boolean } {
@@ -69,11 +78,12 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     registerGroupAudiences(routes, dependencies, department);
     registerGroupFavorites(routes, dependencies, department);
     registerGroupInfoFields(routes, dependencies, department);
+    registerGroupTypes(routes, dependencies, department);
     routes.get("/api/groups", async (request, reply) => {
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
       const result = await pool!.query(
-        `SELECT g.id, g.name, g.description, g.group_type, g.status, g.starts_on, g.ends_on, g.created_at, g.source_system, g.public_signup_enabled, g.public_signup_token, signup.opens_at AS signup_opens_at, signup.closes_at AS signup_closes_at,
+        `SELECT g.id, g.name, g.description, g.group_type, group_type.id AS group_type_id, group_type.name AS group_type_name, g.status, g.starts_on, g.ends_on, g.created_at, g.source_system, g.public_signup_enabled, g.public_signup_token, signup.opens_at AS signup_opens_at, signup.closes_at AS signup_closes_at,
                 pin.latitude, pin.longitude, meeting.place AS meeting_place,
                 (g.public_signup_enabled AND g.status='active'
                 AND meeting.public_approval_hash=encode(sha256(convert_to(g.public_signup_token::text || ':' || meeting.place::text,'UTF8')),'hex')) AS place_public,
@@ -94,9 +104,10 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
                 COALESCE(json_agg(json_build_object('contactId',gm.contact_id,'role',gm.role,'status',gm.status,'joinedOn',gm.joined_on) ORDER BY lower(c.last_name),lower(c.first_name)) FILTER (WHERE gm.contact_id IS NOT NULL), '[]'::json) AS member_details
            FROM church_groups g LEFT JOIN group_meeting_pins pin ON pin.group_id=g.id AND pin.department_id=g.department_id
            LEFT JOIN group_meeting_places meeting ON meeting.group_id=g.id AND meeting.department_id=g.department_id
+           LEFT JOIN group_type_definitions group_type ON group_type.department_id=g.department_id AND g.source_system IS NULL AND group_type.legacy_label=g.group_type
            LEFT JOIN group_signup_forms signup ON signup.group_id=g.id AND signup.department_id=g.department_id
            LEFT JOIN group_members gm ON gm.group_id = g.id LEFT JOIN contacts c ON c.id=gm.contact_id
-          WHERE g.department_id = $1 GROUP BY g.id,pin.latitude,pin.longitude,meeting.place,meeting.public_approval_hash,signup.opens_at,signup.closes_at
+          WHERE g.department_id = $1 GROUP BY g.id,group_type.id,group_type.name,pin.latitude,pin.longitude,meeting.place,meeting.public_approval_hash,signup.opens_at,signup.closes_at
           ORDER BY lower(g.name),g.created_at`,
         [departmentId, request.authenticatedUser!.id],
       );
@@ -129,25 +140,41 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     registerGroupDirectoryViews(routes, dependencies, department);
     registerGroupDuplication(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
 
-    routes.post<{ Body: { name: string; description?: string; groupType?: string; categoryId?: string | null; targetGroupId?: string | null; ageGroupIds?: string[]; status?: GroupLifecycleStatus; startsOn?: string | null; endsOn?: string | null } }>("/api/groups", { schema: {
-      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, groupType: { type: "string", maxLength: 80 }, categoryId: { type: ["string", "null"], format: "uuid" }, targetGroupId: targetGroupIdSchema, ageGroupIds: ageGroupIdsSchema, status: { type: "string", enum: ["active", "draft", "ended", "archived"] }, startsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] }, endsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } },
+    routes.post<{ Body: { name: string; description?: string; groupType?: string; groupTypeId?: string | null; categoryId?: string | null; targetGroupId?: string | null; ageGroupIds?: string[]; status?: GroupLifecycleStatus; startsOn?: string | null; endsOn?: string | null } }>("/api/groups", { schema: {
+      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, groupType: { type: "string", maxLength: 80 }, groupTypeId: { type: ["string", "null"], format: "uuid" }, categoryId: { type: ["string", "null"], format: "uuid" }, targetGroupId: targetGroupIdSchema, ageGroupIds: ageGroupIdsSchema, status: { type: "string", enum: ["active", "draft", "ended", "archived"] }, startsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] }, endsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } },
     } }, async (request, reply) => {
       const departmentId = await department(request, reply, "groups_manage");
       if (!departmentId) return reply;
       const { categoryId = null, targetGroupId = null } = request.body;
       const ageGroupIds = normalizeGroupTagIds(request.body.ageGroupIds ?? []);
       if (!ageGroupIds) return reply.code(400).send({ error: "Choose distinct age groups." });
-      if ((categoryId || targetGroupId || ageGroupIds.length) && !validateMutation(request, reply)) return reply;
+      if ((categoryId || targetGroupId || ageGroupIds.length || request.body.groupTypeId !== undefined) && !validateMutation(request, reply)) return reply;
       const name = request.body.name.trim();
       const description = request.body.description?.trim() ?? "";
-      const groupType = request.body.groupType?.trim() ?? "";
+      const groupType = request.body.groupTypeId === null ? "" : request.body.groupType?.trim() ?? "";
       const status = request.body.status ?? "active";
       const startsOn = request.body.startsOn ?? null;
       const endsOn = request.body.endsOn ?? null;
       if (!name) return reply.code(400).send({ error: "Enter a group name." });
       if (startsOn && endsOn && startsOn > endsOn) return reply.code(400).send({ error: "The group end date must be on or after its start date." });
+      const client = await pool!.connect();
       try {
-        const result = await pool!.query(
+        await client.query("BEGIN");
+        if (!await dependencies.lockDepartmentForWrite(client, departmentId)) {
+          await client.query("ROLLBACK");
+          return reply.code(423).send({ error: "This location is read-only." });
+        }
+        await lockGroupDirectoryCatalog(client, departmentId);
+        const managedType = request.body.groupTypeId ? await readActiveGroupType(client, departmentId, request.body.groupTypeId) : null;
+        if (request.body.groupTypeId && !managedType) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "Choose an active group type from this location." });
+        }
+        if (!managedType && await archivedGroupType(client, departmentId, groupType)) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "Choose an active group type from this location." });
+        }
+        const result = await client.query(
           `WITH category AS (
              SELECT id FROM group_category_definitions WHERE department_id=$2 AND id=$9::uuid FOR KEY SHARE
            ), target AS (
@@ -174,34 +201,56 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
            SELECT created.*,assigned.category_id,(SELECT id FROM target) AS target_group_id,
                   ARRAY(SELECT id FROM ages ORDER BY id) AS age_group_ids
              FROM created LEFT JOIN assigned ON assigned.group_id=created.id`,
-          [randomUUID(), departmentId, name, description, groupType, status, startsOn, endsOn, categoryId, targetGroupId, ageGroupIds],
+          [randomUUID(), departmentId, name, description, managedType?.legacyLabel ?? groupType, status, startsOn, endsOn, categoryId, targetGroupId, ageGroupIds],
         );
-        if (!result.rowCount) return reply.code(400).send({ error: "Choose a category, target group and age groups from this location." });
-        return reply.code(201).send(mapGroup({ ...result.rows[0], member_count: 0, member_ids: [] }));
+        if (!result.rowCount) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "Choose a category, target group and age groups from this location." });
+        }
+        const { rows: [type] } = await client.query(
+          "SELECT id AS group_type_id,name AS group_type_name FROM group_type_definitions WHERE department_id=$1 AND legacy_label=$2",
+          [departmentId, result.rows[0].group_type],
+        );
+        await client.query("COMMIT");
+        return reply.code(201).send(mapGroup({ ...result.rows[0], ...type, member_count: 0, member_ids: [] }));
       } catch (error) {
+        await client.query("ROLLBACK");
         if (error && typeof error === "object" && "code" in error && error.code === "23505") return reply.code(409).send({ error: "A group with that name already exists." });
         throw error;
-      }
+      } finally { client.release(); }
     });
 
-    routes.put<{ Params: { id: string }; Body: { name: string; description?: string; groupType?: string; status?: GroupLifecycleStatus; startsOn?: string | null; endsOn?: string | null } }>("/api/groups/:id", { schema: {
+    routes.put<{ Params: { id: string }; Body: { name: string; description?: string; groupType?: string; groupTypeId?: string | null; status?: GroupLifecycleStatus; startsOn?: string | null; endsOn?: string | null } }>("/api/groups/:id", { schema: {
       params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, groupType: { type: "string", maxLength: 80 }, status: { type: "string", enum: ["active", "draft", "ended", "archived"] }, startsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] }, endsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } },
+      body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, groupType: { type: "string", maxLength: 80 }, groupTypeId: { type: ["string", "null"], format: "uuid" }, status: { type: "string", enum: ["active", "draft", "ended", "archived"] }, startsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] }, endsOn: { anyOf: [{ type: "string", format: "date" }, { type: "null" }] } } },
     } }, async (request, reply) => {
       const departmentId = await department(request, reply, "groups_manage");
       if (!departmentId) return reply;
-      const existing = await pool!.query<{ source_system: string | null; group_type: string; status: GroupLifecycleStatus; starts_on: string | null; ends_on: string | null }>("SELECT source_system,group_type,status,starts_on::text,ends_on::text FROM church_groups WHERE id=$1 AND department_id=$2", [request.params.id, departmentId]);
-      if (!existing.rowCount) return reply.code(404).send({ error: "Group not found." });
-      if (existing.rows[0].source_system === "churchtools" || existing.rows[0].source_system === "elvanto") return reply.code(403).send({ error: "This group is managed by an external sync. Edit it in the source system and sync again." });
-      const name = request.body.name.trim();
-      if (!name) return reply.code(400).send({ error: "Enter a group name." });
-      const status = request.body.status ?? existing.rows[0].status;
-      const groupType = request.body.groupType === undefined ? existing.rows[0].group_type : request.body.groupType.trim();
-      const startsOn = request.body.startsOn === undefined ? existing.rows[0].starts_on : request.body.startsOn;
-      const endsOn = request.body.endsOn === undefined ? existing.rows[0].ends_on : request.body.endsOn;
-      if (startsOn && endsOn && startsOn > endsOn) return reply.code(400).send({ error: "The group end date must be on or after its start date." });
+      if (request.body.groupTypeId !== undefined && !validateMutation(request, reply)) return reply;
+      const client = await pool!.connect();
+      let committed = false;
       try {
-        const result = await pool!.query(
+        await client.query("BEGIN");
+        if (!await dependencies.lockDepartmentForWrite(client, departmentId)) {
+          return reply.code(423).send({ error: "This location is read-only." });
+        }
+        await lockGroupDirectoryCatalog(client, departmentId);
+        const managedType = request.body.groupTypeId ? await readActiveGroupType(client, departmentId, request.body.groupTypeId) : null;
+        if (request.body.groupTypeId && !managedType) return reply.code(400).send({ error: "Choose an active group type from this location." });
+        const existing = await client.query<{ source_system: string | null; group_type: string; status: GroupLifecycleStatus; starts_on: string | null; ends_on: string | null }>("SELECT source_system,group_type,status,starts_on::text,ends_on::text FROM church_groups WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, departmentId]);
+        if (!existing.rowCount) return reply.code(404).send({ error: "Group not found." });
+        if (existing.rows[0].source_system === "churchtools" || existing.rows[0].source_system === "elvanto") return reply.code(403).send({ error: "This group is managed by an external sync. Edit it in the source system and sync again." });
+        const name = request.body.name.trim();
+        if (!name) return reply.code(400).send({ error: "Enter a group name." });
+        const status = request.body.status ?? existing.rows[0].status;
+        const groupType = managedType?.legacyLabel ?? (request.body.groupTypeId === null ? "" : request.body.groupType?.trim() ?? existing.rows[0].group_type);
+        if (groupType !== existing.rows[0].group_type && !managedType && await archivedGroupType(client, departmentId, groupType)) {
+          return reply.code(400).send({ error: "Choose an active group type from this location." });
+        }
+        const startsOn = request.body.startsOn === undefined ? existing.rows[0].starts_on : request.body.startsOn;
+        const endsOn = request.body.endsOn === undefined ? existing.rows[0].ends_on : request.body.endsOn;
+        if (startsOn && endsOn && startsOn > endsOn) return reply.code(400).send({ error: "The group end date must be on or after its start date." });
+        const result = await client.query(
           `UPDATE church_groups SET name=$3,description=$4,group_type=$5,status=$6,starts_on=$7,ends_on=$8,
                public_signup_enabled=CASE WHEN $6='active' THEN public_signup_enabled ELSE false END,
                public_signup_token=CASE WHEN $6='active' THEN public_signup_token ELSE NULL END,updated_at=now()
@@ -212,10 +261,19 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           [request.params.id, departmentId, name, request.body.description?.trim() ?? "", groupType, status, startsOn, endsOn],
         );
         if (!result.rowCount) return reply.code(404).send({ error: "Group not found." });
-        return mapGroup(result.rows[0]);
+        const { rows: [type] } = await client.query(
+          "SELECT id AS group_type_id,name AS group_type_name FROM group_type_definitions WHERE department_id=$1 AND legacy_label=$2",
+          [departmentId, result.rows[0].group_type],
+        );
+        await client.query("COMMIT");
+        committed = true;
+        return mapGroup({ ...result.rows[0], ...type });
       } catch (error) {
         if (error && typeof error === "object" && "code" in error && error.code === "23505") return reply.code(409).send({ error: "A group with that name already exists." });
         throw error;
+      } finally {
+        if (!committed) await client.query("ROLLBACK");
+        client.release();
       }
     });
 
@@ -241,16 +299,15 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
 
     registerBulkGroupLifecycle(routes, dependencies, (request, reply) => department(request, reply, "groups_manage"));
 
-    routes.patch<{ Body: { groupIds: string[]; groupType: string } }>("/api/groups/bulk-type", { schema: {
-      body: { type: "object", additionalProperties: false, required: ["groupIds", "groupType"], properties: {
+    routes.patch<{ Body: { groupIds: string[]; groupType?: string; groupTypeId?: string | null } }>("/api/groups/bulk-type", { schema: {
+      body: { type: "object", additionalProperties: false, required: ["groupIds"], anyOf: [{ required: ["groupType"] }, { required: ["groupTypeId"] }], properties: {
         groupIds: { type: "array", minItems: 1, maxItems: 100, uniqueItems: true, items: { type: "string", format: "uuid" } },
-        groupType: { type: "string", maxLength: 80 },
+        groupType: { type: "string", maxLength: 80 }, groupTypeId: { type: ["string", "null"], format: "uuid" },
       } },
     } }, async (request, reply) => {
       const departmentId = await department(request, reply, "groups_manage");
       if (!departmentId) return reply;
       if (!validateMutation(request, reply)) return reply;
-      const groupType = request.body.groupType.trim();
       const client = await pool!.connect();
       let updated = 0;
       try {
@@ -259,6 +316,13 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           await client.query("ROLLBACK");
           return reply.code(423).send({ error: "This location is read-only." });
         }
+        await lockGroupDirectoryCatalog(client, departmentId);
+        const managedType = request.body.groupTypeId ? await readActiveGroupType(client, departmentId, request.body.groupTypeId) : null;
+        if (request.body.groupTypeId && !managedType) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "Choose an active group type from this location." });
+        }
+        const groupType = managedType?.legacyLabel ?? (request.body.groupTypeId === null ? "" : request.body.groupType?.trim() ?? "");
         const selected = await client.query<{ id: string; source_system: string | null; group_type: string | null }>(
           "SELECT id, source_system, group_type FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE",
           [departmentId, request.body.groupIds],
@@ -266,6 +330,11 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         if (selected.rows.length !== request.body.groupIds.length || selected.rows.some((group) => group.source_system)) {
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "Only existing local groups in this location can be updated together." });
+        }
+        if (!managedType && selected.rows.some(group => (group.group_type ?? "") !== groupType)
+          && await archivedGroupType(client, departmentId, groupType)) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "Choose an active group type from this location." });
         }
         for (const group of selected.rows) {
           if ((group.group_type ?? "") === groupType) continue;

@@ -3,6 +3,7 @@ import { fieldActivationBlocker } from "./field-activation.js";
 import { applyChoiceRename, choiceRemovalBlocker, inspectChoiceRename, lockChoiceDefinitionWrite, lockChoiceRenameContacts, withChoiceDefinitionWrite } from "./choice-rename.js";
 import { registerPersonalFollowups } from "./personal-followups.js";
 import { registerGrowthTrajectory } from "./growth-trajectory.js";
+import { readManagedGroupTypeLabels } from "../community/group-type-labels.js";
 import { personTagMatch } from "./tag-search.js";
 import { registerGroupMembershipImport } from "./group-membership-import.js";
 import { presentMeetingFilter, registerPeopleMeetingFilter } from "./directory-meeting-filter.js";
@@ -715,12 +716,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     routes.get("/api/people-records/directory-groups", async (request, reply) => {
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
-      const groups = await pool!.query<{id:string;name:string;groupType:string|null;isLocal:boolean}>(
-        `SELECT g.id,g.name,(to_jsonb(g)->>'group_type') AS "groupType",
-                COALESCE(to_jsonb(g)->>'source_system','') NOT IN ('churchtools','elvanto') AS "isLocal"
-             FROM church_groups g WHERE g.department_id=$1 AND ${activeDirectoryGroup} ORDER BY lower(g.name),g.id`, [departmentId],
-      );
-      return groups.rows;
+      const [groups, typeLabels] = await Promise.all([
+        pool!.query<{ id: string; name: string; groupType: string | null; isLocal: boolean; localType: boolean }>(
+          `SELECT g.id,g.name,(to_jsonb(g)->>'group_type') AS "groupType",
+                  COALESCE(to_jsonb(g)->>'source_system','') NOT IN ('churchtools','elvanto') AS "isLocal",
+                  (to_jsonb(g)->>'source_system') IS NULL AS "localType"
+               FROM church_groups g WHERE g.department_id=$1 AND ${activeDirectoryGroup} ORDER BY lower(g.name),g.id`, [departmentId],
+        ),
+        readManagedGroupTypeLabels(pool!, departmentId),
+      ]);
+      return groups.rows.map(({ localType, ...group }) => {
+        const groupTypeLabel = localType && group.groupType ? typeLabels.get(group.groupType) : undefined;
+        return groupTypeLabel ? { ...group, groupTypeLabel } : group;
+      });
     });
     registerGroupMembershipImport(routes, context, department, activeDirectoryGroup);
     type MembershipStatus = "active" | "paused" | "waitlist";

@@ -79,6 +79,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       calendarReady: boolean;
       contactSourceReady: boolean;
       groupSourceReady: boolean;
+      groupTypesReady: boolean;
       migrationLinksReady: boolean;
     }>(
       `SELECT COALESCE($2::text = ANY(location.enabled_modules),false) AS "wikiEnabled",
@@ -97,6 +98,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='contacts' AND column_name='source_id') AS "contactSourceReady",
               EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='church_groups' AND column_name='source_system')
                 AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='church_groups' AND column_name='source_id') AS "groupSourceReady",
+              to_regclass('public.group_type_definitions') IS NOT NULL AS "groupTypesReady",
               to_regclass('public.churchtools_migration_links') IS NOT NULL
                 AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='churchtools_migration_links' AND column_name='department_id')
                 AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='churchtools_migration_links' AND column_name='area')
@@ -105,7 +107,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          FROM departments location WHERE location.id=$1`,
       [departmentId, "wiki", "community"],
     );
-    const state = optional.rows[0] ?? { wikiEnabled: false, wikiReady: false, wikiSourceReady: false, songsReady: false, communityEnabled: false, calendarReady: false, contactSourceReady: false, groupSourceReady: false, migrationLinksReady: false };
+    const state = optional.rows[0] ?? { wikiEnabled: false, wikiReady: false, wikiSourceReady: false, songsReady: false, communityEnabled: false, calendarReady: false, contactSourceReady: false, groupSourceReady: false, groupTypesReady: false, migrationLinksReady: false };
+    const legacyGroupType = "COALESCE(to_jsonb(group_row)->>'group_type','')";
+    const groupTypeLabel = state.groupTypesReady ? `COALESCE(managed_type.name,${legacyGroupType})` : legacyGroupType;
+    const groupTypeJoin = state.groupTypesReady ? `LEFT JOIN group_type_definitions managed_type
+      ON managed_type.department_id=group_row.department_id AND to_jsonb(group_row)->>'source_system' IS NULL
+      AND managed_type.legacy_label=${legacyGroupType}` : "";
     const wikiIdCondition = state.wikiSourceReady ? `(page.id=$2 OR EXISTS (
       SELECT 1 FROM churchtools_migration_wiki_pages source
       WHERE source.department_id=page.department_id AND source.page_id=page.id AND source.source_guid=$2
@@ -127,10 +134,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ).then((result) => result.rows) : Promise.resolve([]),
       pool.query<{ id: string; title: string; detail: string }>(
         localUuidQuery
-          ? `SELECT id,name AS title,COALESCE(to_jsonb(group_row)->>'group_type','') AS detail FROM church_groups group_row WHERE department_id=$1 AND status='active' AND id=$2`
+          ? `SELECT group_row.id,group_row.name AS title,${groupTypeLabel} AS detail FROM church_groups group_row ${groupTypeJoin} WHERE group_row.department_id=$1 AND group_row.status='active' AND group_row.id=$2`
           : validIdQuery
             ? externalGroupLookupSql(state.groupSourceReady, state.migrationLinksReady)
-            : `SELECT id,name AS title,COALESCE(to_jsonb(group_row)->>'group_type','') AS detail FROM church_groups group_row WHERE department_id=$1 AND status='active' AND name ILIKE $2 ORDER BY lower(name),id LIMIT 6`,
+            : `SELECT group_row.id,group_row.name AS title,${groupTypeLabel} AS detail
+              FROM church_groups group_row ${groupTypeJoin}
+              WHERE group_row.department_id=$1 AND group_row.status='active'
+                AND (group_row.name ILIKE $2 OR ${groupTypeLabel} ILIKE $2 OR ${legacyGroupType} ILIKE $2)
+              ORDER BY (group_row.name ILIKE $2) DESC,lower(group_row.name),group_row.id LIMIT 6`,
         localUuidQuery || !validIdQuery ? values : [departmentId, id],
       ).then((result) => result.rows),
       state.wikiEnabled && state.wikiReady && (!validIdQuery || localUuidQuery) ? pool.query<{ id: string; title: string; detail: string }>(

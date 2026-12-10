@@ -13,7 +13,7 @@ type ViewInput = {
   sourceFilter?: "all" | "local" | "churchtools" | "elvanto"; myGroupsOnly?: boolean;
   sortOrder?: "name_asc" | "name_desc" | "members_desc" | "start_desc" | "category_asc";
   displayMode?: "list" | "table" | "map"; visibleColumns?: string[]; tagIds?: string[]; categoryFilter?: string;
-  targetGroupFilter?: string; ageGroupIds?: string[];
+  targetGroupFilter?: string; ageGroupIds?: string[]; groupTypeIdFilter?: string | null;
   signupFilter?: "all" | GroupPublicSignupState;
 };
 const params = { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } } } as const;
@@ -27,13 +27,14 @@ const body = {
     visibleColumns: { type: "array", maxItems: 5, uniqueItems: true, items: { type: "string", enum: ["type", "status", "members", "start", "end"] } },
     tagIds: groupTagIdsSchema, categoryFilter: { type: "string", maxLength: 36 },
     targetGroupFilter: { type: "string", maxLength: 36 }, ageGroupIds: ageGroupIdsSchema,
+    groupTypeIdFilter: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] },
     signupFilter: { type: "string", enum: ["all", "open", "scheduled", "closed", "disabled"] },
   },
 } as const;
 const viewColumns = `id,name,search_text AS "searchText",status_filter AS "statusFilter",group_type_filter AS "groupTypeFilter",
   source_filter AS "sourceFilter",my_groups_only AS "myGroupsOnly",sort_order AS "sortOrder",display_mode AS "displayMode",
   visible_columns AS "visibleColumns",tag_id_filter AS "tagIds",category_filter AS "categoryFilter",
-  target_group_filter AS "targetGroupFilter",age_group_filter AS "ageGroupIds",signup_filter AS "signupFilter",created_at AS "createdAt",updated_at AS "updatedAt"`;
+  target_group_filter AS "targetGroupFilter",age_group_filter AS "ageGroupIds",signup_filter AS "signupFilter",group_type_id_filter AS "groupTypeIdFilter",created_at AS "createdAt",updated_at AS "updatedAt"`;
 
 export function registerGroupDirectoryViews(routes: FastifyInstance, context: ModuleServerContext,
   department: (request: FastifyRequest, reply: FastifyReply) => Promise<string | null>,
@@ -54,7 +55,7 @@ export function registerGroupDirectoryViews(routes: FastifyInstance, context: Mo
     if (!departmentId) return reply;
     const { name: rawName, searchText, statusFilter, groupTypeFilter, sortOrder, displayMode, visibleColumns,
       sourceFilter, myGroupsOnly, tagIds: rawTags, categoryFilter: rawCategory,
-      targetGroupFilter: rawTarget, ageGroupIds: rawAges, signupFilter } = request.body;
+      targetGroupFilter: rawTarget, ageGroupIds: rawAges, signupFilter, groupTypeIdFilter } = request.body;
     const name = rawName.trim();
     if (!name) return reply.code(400).send({ error: "Enter a name for this saved view." });
     const tagIds = rawTags === undefined ? null : normalizeGroupTagIds(rawTags);
@@ -75,16 +76,17 @@ export function registerGroupDirectoryViews(routes: FastifyInstance, context: Mo
                   display_mode=COALESCE($9,display_mode),visible_columns=COALESCE($10,visible_columns),source_filter=COALESCE($11,source_filter),
                   my_groups_only=COALESCE($12,my_groups_only),tag_id_filter=COALESCE($13::uuid[],tag_id_filter),
                   category_filter=COALESCE($14,category_filter),target_group_filter=COALESCE($15,target_group_filter),
-                  age_group_filter=COALESCE($16::uuid[],age_group_filter),signup_filter=COALESCE($17,signup_filter),updated_at=now()
+                  age_group_filter=COALESCE($16::uuid[],age_group_filter),signup_filter=COALESCE($17,signup_filter),
+                  group_type_id_filter=CASE WHEN $19 THEN $18::uuid ELSE group_type_id_filter END,updated_at=now()
             WHERE id=$1 AND department_id=$2 AND user_id=$3 RETURNING ${viewColumns}`,
           [id, departmentId, userId, name, searchText?.trim() ?? null, statusFilter ?? null, groupTypeFilter?.trim() ?? null,
             sortOrder ?? null, displayMode ?? null, visibleColumns ?? null, sourceFilter ?? null, myGroupsOnly ?? null, tagIds, categoryFilter,
-            targetGroupFilter, ageGroupIds, signupFilter ?? null],
+            targetGroupFilter, ageGroupIds, signupFilter ?? null, groupTypeIdFilter ?? null, groupTypeIdFilter !== undefined],
         )
       : db.query(
-          `INSERT INTO group_directory_views(id,department_id,user_id,name,search_text,status_filter,group_type_filter,sort_order,display_mode,visible_columns,source_filter,my_groups_only,tag_id_filter,category_filter,target_group_filter,age_group_filter,signup_filter)
+          `INSERT INTO group_directory_views(id,department_id,user_id,name,search_text,status_filter,group_type_filter,sort_order,display_mode,visible_columns,source_filter,my_groups_only,tag_id_filter,category_filter,target_group_filter,age_group_filter,signup_filter,group_type_id_filter)
            VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9,'list'),COALESCE($10,ARRAY['type','status','members','start','end']::TEXT[]),
-                  COALESCE($11,'all'),COALESCE($12,false),COALESCE($13::uuid[],ARRAY[]::uuid[]),COALESCE($14,''),COALESCE($15,''),COALESCE($16::uuid[],ARRAY[]::uuid[]),COALESCE($17,'all'))
+                  COALESCE($11,'all'),COALESCE($12,false),COALESCE($13::uuid[],ARRAY[]::uuid[]),COALESCE($14,''),COALESCE($15,''),COALESCE($16::uuid[],ARRAY[]::uuid[]),COALESCE($17,'all'),$18::uuid)
            ON CONFLICT(department_id,user_id,(lower(name))) DO UPDATE
              SET name=EXCLUDED.name,search_text=EXCLUDED.search_text,status_filter=EXCLUDED.status_filter,group_type_filter=EXCLUDED.group_type_filter,
                  sort_order=EXCLUDED.sort_order,display_mode=COALESCE($9,group_directory_views.display_mode),visible_columns=COALESCE($10,group_directory_views.visible_columns),
@@ -93,11 +95,12 @@ export function registerGroupDirectoryViews(routes: FastifyInstance, context: Mo
                  category_filter=COALESCE($14,group_directory_views.category_filter),
                  target_group_filter=COALESCE($15,group_directory_views.target_group_filter),
                  age_group_filter=COALESCE($16::uuid[],group_directory_views.age_group_filter),
-                 signup_filter=COALESCE($17,group_directory_views.signup_filter),updated_at=now()
+                 signup_filter=COALESCE($17,group_directory_views.signup_filter),
+                 group_type_id_filter=CASE WHEN $19 THEN $18::uuid ELSE group_directory_views.group_type_id_filter END,updated_at=now()
            RETURNING ${viewColumns}`,
           [randomUUID(), departmentId, userId, name, (searchText ?? "").trim().slice(0, 120), statusFilter ?? "all", (groupTypeFilter ?? "").trim(),
             sortOrder ?? "name_asc", displayMode ?? null, visibleColumns ?? null, sourceFilter ?? null, myGroupsOnly ?? null, tagIds, categoryFilter,
-            targetGroupFilter, ageGroupIds, signupFilter ?? null],
+            targetGroupFilter, ageGroupIds, signupFilter ?? null, groupTypeIdFilter ?? null, groupTypeIdFilter !== undefined],
         );
 
     // The catalog lock keeps a concurrent deletion from leaving a stale filter selection.
@@ -108,7 +111,13 @@ export function registerGroupDirectoryViews(routes: FastifyInstance, context: Mo
         await client.query("ROLLBACK");
         return reply.code(423).send({ error: "This location is read-only." });
       }
-      if (tagIds || categoryFilter !== null || targetGroupFilter !== null || ageGroupIds) await lockGroupDirectoryCatalog(client, departmentId);
+      if (tagIds || categoryFilter !== null || targetGroupFilter !== null || ageGroupIds || groupTypeIdFilter) await lockGroupDirectoryCatalog(client, departmentId);
+      if (groupTypeIdFilter && !(await client.query(
+        "SELECT 1 FROM group_type_definitions WHERE department_id=$1 AND id=$2 FOR KEY SHARE", [departmentId, groupTypeIdFilter],
+      )).rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(400).send({ error: "Choose a group type from this location." });
+      }
       if (tagIds && !await groupTagIdsExist(client, departmentId, tagIds)) {
         await client.query("ROLLBACK");
         return reply.code(400).send({ error: "Choose tags from this location." });

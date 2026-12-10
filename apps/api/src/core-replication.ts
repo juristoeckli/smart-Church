@@ -742,6 +742,11 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
 
 const dependentModuleRecords = [
   {
+    moduleId: "community",
+    tables: ["group_type_definitions"],
+    message: "This location has managed group types. A matching Community snapshot is required to preserve them.",
+  },
+  {
     moduleId: "file-storage",
     tables: ["worship_arrangement_projection_files", "service_event_files", "worship_catalog_files"],
     message: "This location has worship files or event attachments. A matching File Storage snapshot is required to preserve them.",
