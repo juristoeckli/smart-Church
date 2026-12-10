@@ -1,8 +1,9 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { signupState } from "./signup-policy.js";
 import { publicWebsiteGroupSourceCte } from "./website-groups-source.js";
+import { websiteManualGroupsCte } from "./website-groups-manual.js";
 
 const base = "/api/public/community/website-groups/";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -10,16 +11,16 @@ const contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ance
 const copy = {
   en: { title: "Website groups", unavailable: "This group directory is unavailable.", search: "Search groups", submit: "Search",
     category: "Category", target: "Target group", age: "Age group", all: "All", clear: "Clear filters", signup: "Sign up",
-    empty: "No groups match this selection.", pagination: "Group directory pages", previous: "Previous page", next: "Next page" },
+    meeting: "Meeting", back: "Back to groups", empty: "No groups match this selection.", pagination: "Group directory pages", previous: "Previous page", next: "Next page" },
   de: { title: "Website-Gruppen", unavailable: "Dieses Gruppenverzeichnis ist nicht verfügbar.", search: "Gruppen suchen", submit: "Suchen",
     category: "Kategorie", target: "Zielgruppe", age: "Altersgruppe", all: "Alle", clear: "Filter zurücksetzen", signup: "Anmelden",
-    empty: "Für diese Auswahl sind keine Gruppen vorhanden.", pagination: "Seiten des Gruppenverzeichnisses", previous: "Vorherige Seite", next: "Nächste Seite" },
+    meeting: "Treffen", back: "Zurück zu den Gruppen", empty: "Für diese Auswahl sind keine Gruppen vorhanden.", pagination: "Seiten des Gruppenverzeichnisses", previous: "Vorherige Seite", next: "Nächste Seite" },
   fr: { title: "Groupes du site", unavailable: "Cet annuaire des groupes est indisponible.", search: "Rechercher des groupes", submit: "Rechercher",
     category: "Catégorie", target: "Public cible", age: "Tranche d’âge", all: "Tous", clear: "Effacer les filtres", signup: "S’inscrire",
-    empty: "Aucun groupe ne correspond à cette sélection.", pagination: "Pages de l’annuaire des groupes", previous: "Page précédente", next: "Page suivante" },
+    meeting: "Rencontre", back: "Retour aux groupes", empty: "Aucun groupe ne correspond à cette sélection.", pagination: "Pages de l’annuaire des groupes", previous: "Page précédente", next: "Page suivante" },
   it: { title: "Gruppi del sito", unavailable: "Questo elenco di gruppi non è disponibile.", search: "Cerca gruppi", submit: "Cerca",
     category: "Categoria", target: "Gruppo di riferimento", age: "Fascia d’età", all: "Tutti", clear: "Azzera i filtri", signup: "Iscriviti",
-    empty: "Nessun gruppo corrisponde a questa selezione.", pagination: "Pagine dell’elenco dei gruppi", previous: "Pagina precedente", next: "Pagina successiva" },
+    meeting: "Incontro", back: "Torna ai gruppi", empty: "Nessun gruppo corrisponde a questa selezione.", pagination: "Pagine dell’elenco dei gruppi", previous: "Pagina precedente", next: "Pagina successiva" },
 };
 type Language = keyof typeof copy;
 const axes = ["category", "target", "age"] as const;
@@ -31,7 +32,11 @@ type Settings = {
   departmentId: string; title: string; layout: "cards" | "list"; displayLimit: number;
   categoryIds: string[]; targetGroupIds: string[]; ageGroupIds: string[]; clock: Date;
 };
-type Group = { id: string; name: string; description: string };
+type Group = {
+  id: string; name: string; description: string; manual: boolean; weekday: number | null; startTime: string | null;
+  meetingName: string | null; signupGroupId: string | null;
+};
+type ManualGroup = Group & { meetingAddress: string | null };
 type Directory = { title: string; layout: Settings["layout"]; groups: Group[]; choices: Choices; hasNext: boolean; signupLinks: Map<string, string> };
 
 function visitorLanguage(header: string | undefined): Language {
@@ -94,6 +99,13 @@ function directoryLink(pageId: string, filters: Filters, page: number) {
   return escapeHtml(base + pageId + (params.size ? "?" + params : ""));
 }
 
+function meetingLine(language: Language, group: Group) {
+  const day = group.weekday ? new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" })
+    .format(new Date(Date.UTC(2024, 0, group.weekday))) : null;
+  const terms = [day, group.startTime, group.meetingName].filter(Boolean).join(" · ");
+  return terms ? `<p class="description">${escapeHtml(copy[language].meeting)} · ${escapeHtml(terms)}</p>` : "";
+}
+
 function renderDirectory(language: Language, pageId: string, filters: Filters, directory: Directory) {
   const languageCopy = copy[language];
   const route = base + pageId;
@@ -107,9 +119,11 @@ function renderDirectory(language: Language, pageId: string, filters: Filters, d
     <input type="search" name="q" maxlength="120" value="${escapeHtml(filters.q)}"></label><button type="submit">${escapeHtml(languageCopy.submit)}</button>
     <a href="${route}" class="clear">${escapeHtml(languageCopy.clear)}</a></div>${facets ? `<div class="filters">${facets}</div>` : ""}</form>`;
   const groups = directory.groups.map(group => {
-    const signup = directory.signupLinks.get(group.id);
-    return `<li><article><h2><a href="/group/${group.id}">${escapeHtml(group.name)}</a></h2>
+    const signup = group.signupGroupId ? directory.signupLinks.get(group.signupGroupId) : undefined;
+    const link = group.manual ? route + "/groups/" + group.id : "/group/" + group.id;
+    return `<li><article><h2><a href="${link}">${escapeHtml(group.name)}</a></h2>
       ${group.description ? `<p class="description">${escapeHtml(group.description)}</p>` : ""}
+      ${meetingLine(language, group)}
       ${signup ? `<p class="signup"><a class="button" href="${escapeHtml(signup)}">${escapeHtml(languageCopy.signup)}</a></p>` : ""}</article></li>`;
   }).join("");
   const results = groups ? `<ul class="groups ${directory.layout}">${groups}</ul>`
@@ -129,13 +143,14 @@ function renderDirectory(language: Language, pageId: string, filters: Filters, d
 
 async function readOpenSignupLinks(client: PoolClient, settings: Settings, groups: Group[]) {
   const signupLinks = new Map<string, string>();
-  if (!groups.length) return signupLinks;
+  const nativeIds = [...new Set(groups.flatMap(group => group.signupGroupId ?? []))];
+  if (!nativeIds.length) return signupLinks;
   const { rows } = await client.query<{ id: string; token: string; opensAt: Date | null; closesAt: Date | null }>(
     `SELECT grp.id,grp.public_signup_token AS token,form.opens_at AS "opensAt",form.closes_at AS "closesAt"
       FROM church_groups grp LEFT JOIN group_signup_forms form ON form.department_id=grp.department_id AND form.group_id=grp.id
      WHERE grp.department_id=$1 AND grp.id=ANY($2::uuid[]) AND grp.source_system IS NULL AND grp.status='active'
        AND grp.visibility='public' AND grp.public_signup_enabled AND grp.public_signup_token IS NOT NULL`,
-    [settings.departmentId, groups.map(group => group.id)],
+    [settings.departmentId, nativeIds],
   );
   for (const { id, token, opensAt, closesAt } of rows) {
     if (uuid.test(token) && signupState(opensAt, closesAt, settings.clock.getTime()) === "open") signupLinks.set(id, "/join-group/" + token);
@@ -145,36 +160,45 @@ async function readOpenSignupLinks(client: PoolClient, settings: Settings, group
 
 async function readGroupRows(client: PoolClient, settings: Settings, filters: Filters) {
   const { rows: [result] } = await client.query<{ groups: Group[]; choices: Choices }>(
-    `${await publicWebsiteGroupSourceCte(client)}, eligible AS MATERIALIZED (
+    `${await publicWebsiteGroupSourceCte(client)}, ${websiteManualGroupsCte}, eligible AS MATERIALIZED (
       SELECT source.id,COALESCE(preview.preview_title,source.name) AS name,
-        COALESCE(preview.preview_summary,source.description) AS description
+        COALESCE(preview.preview_summary,source.description) AS description,
+        false AS manual,NULL::integer AS weekday,NULL::text AS "startTime",NULL::text AS "meetingName",source.id AS "signupGroupId",
+        (SELECT assignment.category_id FROM group_category_assignments assignment
+          WHERE assignment.department_id=$1 AND assignment.group_id=source.id) AS "categoryId",
+        (SELECT assignment.definition_id FROM group_audience_assignments assignment
+          WHERE assignment.department_id=$1 AND assignment.group_id=source.id AND assignment.kind='target') AS "targetGroupId",
+        ARRAY(SELECT assignment.definition_id FROM group_audience_assignments assignment
+          WHERE assignment.department_id=$1 AND assignment.group_id=source.id AND assignment.kind='age') AS "ageGroupIds"
       FROM public_website_groups source
       JOIN community_website_group_ids cached ON cached.department_id=$1 AND cached.group_id=source.id
       LEFT JOIN community_website_group_previews preview ON preview.department_id=$1 AND preview.group_id=source.id
       WHERE NOT COALESCE(preview.hidden,false)
+      UNION ALL
+      SELECT id,name,description,true,weekday,"startTime","meetingName","signupGroupId","categoryId","targetGroupId","ageGroupIds"
+        FROM manual_website_groups
     ), categories AS MATERIALIZED (
-      SELECT definition.id,definition.name,assignment.group_id
-        FROM group_category_definitions definition JOIN group_category_assignments assignment
-          ON assignment.department_id=definition.department_id AND assignment.category_id=definition.id
-        JOIN eligible ON eligible.id=assignment.group_id
-       WHERE definition.department_id=$1 AND definition.id=ANY($7::uuid[])
+      SELECT definition.id,definition.name,eligible.id AS group_id,eligible.manual
+        FROM eligible JOIN group_category_definitions definition
+          ON definition.department_id=$1 AND definition.id=eligible."categoryId"
+       WHERE definition.id=ANY($7::uuid[])
     ), audiences AS MATERIALIZED (
-      SELECT definition.id,definition.kind,definition.name,assignment.group_id
-        FROM group_audience_definitions definition JOIN group_audience_assignments assignment
-          ON assignment.department_id=definition.department_id AND assignment.definition_id=definition.id AND assignment.kind=definition.kind
-        JOIN eligible ON eligible.id=assignment.group_id
-       WHERE definition.department_id=$1 AND (
-         (definition.kind='target' AND definition.id=ANY($8::uuid[])) OR (definition.kind='age' AND definition.id=ANY($9::uuid[]))
-       )
+      SELECT definition.id,definition.kind,definition.name,eligible.id AS group_id,eligible.manual
+        FROM eligible JOIN group_audience_definitions definition ON definition.department_id=$1
+          AND ((definition.kind='target' AND definition.id=eligible."targetGroupId" AND definition.id=ANY($8::uuid[]))
+            OR (definition.kind='age' AND definition.id=ANY(eligible."ageGroupIds") AND definition.id=ANY($9::uuid[])))
     ), matched AS (
-      SELECT eligible.* FROM eligible
+      SELECT id,name,description,manual,weekday,"startTime","meetingName","signupGroupId" FROM eligible
       WHERE ($3='' OR strpos(lower(eligible.name),lower($3))>0 OR strpos(lower(eligible.description),lower($3))>0)
-        AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM categories item WHERE item.group_id=eligible.id AND item.id=$4))
-        AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM audiences item WHERE item.group_id=eligible.id AND item.kind='target' AND item.id=$5))
-        AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM audiences item WHERE item.group_id=eligible.id AND item.kind='age' AND item.id=$6))
-      ORDER BY lower(eligible.name),eligible.id LIMIT $10 OFFSET $11
+        AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM categories item
+          WHERE item.group_id=eligible.id AND item.manual=eligible.manual AND item.id=$4))
+        AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM audiences item
+          WHERE item.group_id=eligible.id AND item.manual=eligible.manual AND item.kind='target' AND item.id=$5))
+        AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM audiences item
+          WHERE item.group_id=eligible.id AND item.manual=eligible.manual AND item.kind='age' AND item.id=$6))
+      ORDER BY lower(eligible.name),eligible.id,eligible.manual LIMIT $10 OFFSET $11
     )
-    SELECT COALESCE((SELECT jsonb_agg(to_jsonb(matched) ORDER BY lower(matched.name),matched.id) FROM matched),'[]'::jsonb) AS groups,
+    SELECT COALESCE((SELECT jsonb_agg(to_jsonb(matched) ORDER BY lower(matched.name),matched.id,matched.manual) FROM matched),'[]'::jsonb) AS groups,
       jsonb_build_object(
         'category',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name) ORDER BY array_position($7::uuid[],id))
           FROM (SELECT DISTINCT id,name FROM categories) choices),'[]'::jsonb),
@@ -189,7 +213,7 @@ async function readGroupRows(client: PoolClient, settings: Settings, filters: Fi
   return result!;
 }
 
-async function readDirectory(pool: Pool, pageId: string, filters: Filters): Promise<Directory | null> {
+async function websiteGroupsRead<T>(pool: Pool, pageId: string, get: (client: PoolClient, settings: Settings) => Promise<T>) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -199,15 +223,9 @@ async function readDirectory(pool: Pool, pageId: string, filters: Filters): Prom
          FROM community_website_groups_settings WHERE page_id=$1 AND enabled`,
       [pageId],
     );
-    if (!settings) {
-      await client.query("COMMIT");
-      return null;
-    }
-    const { groups: matched, choices } = await readGroupRows(client, settings, filters);
-    const groups = matched.slice(0, settings.displayLimit);
-    const signupLinks = await readOpenSignupLinks(client, settings, groups);
+    const result = settings ? await get(client, settings) : null;
     await client.query("COMMIT");
-    return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks };
+    return result;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -216,16 +234,39 @@ async function readDirectory(pool: Pool, pageId: string, filters: Filters): Prom
   }
 }
 
+function readDirectory(pool: Pool, pageId: string, filters: Filters): Promise<Directory | null> {
+  return websiteGroupsRead(pool, pageId, async (client, settings) => {
+    const { groups: matched, choices } = await readGroupRows(client, settings, filters);
+    const groups = matched.slice(0, settings.displayLimit);
+    const signupLinks = await readOpenSignupLinks(client, settings, groups);
+    return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks };
+  });
+}
+
+function readManualGroup(pool: Pool, pageId: string, groupId: string) {
+  return websiteGroupsRead(pool, pageId, async (client, settings) => {
+    const { rows: [group] } = await client.query<ManualGroup>(
+      `${await publicWebsiteGroupSourceCte(client)}, ${websiteManualGroupsCte}
+       SELECT id,name,description,true AS manual,weekday,"startTime","meetingName","meetingAddress","signupGroupId"
+         FROM manual_website_groups WHERE id=$3`, [settings.departmentId, null, groupId],
+    );
+    if (!group) return null;
+    const links = await readOpenSignupLinks(client, settings, [group]);
+    return { group, signup: group.signupGroupId ? links.get(group.signupGroupId) : undefined };
+  });
+}
+
+function groupResponseHeaders(reply: FastifyReply) {
+  reply.type("text/html; charset=utf-8")
+    .header("Content-Security-Policy", contentPolicy).header("Cache-Control", "no-store")
+    .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff").header("Vary", "Accept-Language");
+}
+
 export function registerPublicWebsiteGroups(
   app: FastifyInstance, context: Pick<ModuleServerContext, "pool" | "isDatabaseReady" | "activation">,
 ) {
   app.get<{ Params: { pageId: string }; Querystring: Record<string, unknown> }>(base + ":pageId", async (request, reply) => {
-    reply.type("text/html; charset=utf-8")
-      .header("Content-Security-Policy", contentPolicy)
-      .header("Cache-Control", "no-store")
-      .header("Referrer-Policy", "no-referrer")
-      .header("X-Content-Type-Options", "nosniff")
-      .header("Vary", "Accept-Language");
+    groupResponseHeaders(reply);
     const { pool, activation, isDatabaseReady } = context;
     const { pageId } = request.params;
     const language = visitorLanguage(request.headers["accept-language"]);
@@ -239,6 +280,31 @@ export function registerPublicWebsiteGroups(
       return directory ? reply.send(renderDirectory(language, id, filters, directory)) : unavailable();
     } catch (error) {
       request.log.error({ err: error }, "Could not read the public Website Groups directory.");
+      return unavailable();
+    }
+  });
+
+  app.get<{ Params: { pageId: string; groupId: string } }>(base + ":pageId/groups/:groupId", async (request, reply) => {
+    groupResponseHeaders(reply);
+    const { pool, activation, isDatabaseReady } = context;
+    const { pageId, groupId } = request.params;
+    const language = visitorLanguage(request.headers["accept-language"]);
+    const messages = copy[language];
+    const unavailable = () => reply.code(404).send(documentHtml(language, messages.title, `<p class="empty">${escapeHtml(messages.unavailable)}</p>`));
+    if (!pool || !isDatabaseReady() || !activation.isEnabled() || !uuid.test(pageId) || !uuid.test(groupId)) return unavailable();
+    try {
+      const id = pageId.toLowerCase();
+      const detail = await readManualGroup(pool, id, groupId.toLowerCase());
+      if (!detail) return unavailable();
+      const { group, signup } = detail;
+      return reply.send(documentHtml(language, group.name,
+        `<a href="${base + id}">${escapeHtml(messages.back)}</a>
+         ${group.description ? `<p class="description">${escapeHtml(group.description)}</p>` : ""}
+         ${meetingLine(language, group)}
+         ${group.meetingAddress ? `<address class="description">${escapeHtml(group.meetingAddress)}</address>` : ""}
+         ${signup ? `<p><a class="button" href="${escapeHtml(signup)}">${escapeHtml(messages.signup)}</a></p>` : ""}`));
+    } catch (error) {
+      request.log.error({ err: error }, "Could not read the standalone Website Group.");
       return unavailable();
     }
   });

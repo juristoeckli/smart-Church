@@ -525,7 +525,7 @@ const publicWebsiteFeedEmbedPath = /^\/api\/public\/community-feed\/embed\/[^/]+
 const publicWebsiteNewsPath = /^\/api\/public\/community-feed\/website-news\/[^/]+$/;
 const publicWebsiteCalendarPath = /^\/api\/public\/church-calendar\/website-calendar\/[^/]+(?:\/images\/[^/]+)?$/;
 const publicWebsitePeoplePath = /^\/api\/public\/people-records\/website-people\/(?:sections\/)?[^/]+(?:\/portraits\/[^/]+)?$/;
-const publicWebsiteGroupsPath = /^\/api\/public\/community\/website-groups\/[^/]+$/;
+const publicWebsiteGroupsPath = /^\/api\/public\/community\/website-groups\/[^/]+(?:\/groups\/[^/]+)?$/;
 const publicExternalFeedPath = /^\/api\/public\/community-feed\/external\/groups(?:\/[^/]+\/posts)?$/;
 
 app.addHook("onSend", async (request, reply, payload) => {

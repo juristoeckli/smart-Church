@@ -38,6 +38,8 @@ The initial import and later refreshes run manually or every 30 minutes while th
 
 Site administrators can use **Website group previews** to set a website-only title or description, hide a group from the directory, or reset it to its original public text. They can open the original group from the editor. Overrides remain attached to the group through temporary withdrawal or reimport, and they are kept with their revisions during standby replay. Hidden groups are removed before the visitor search and page limits.
 
+Use **Standalone website groups** to create, edit, duplicate, publish, and withdraw entries created for the website. A standalone entry can include a weekday, start time, meeting place or public address, and location categories or audience selections. Its public detail page can link an existing native public signup form while the form is open. Standalone and imported groups use the same visitor search, filters and pagination. Standby copies the authored entries and their publication state.
+
 ## Managed group types
 
 Groups managers can define a location's types with singular and plural labels, a short code, color, description and display order. A manager can adopt an existing native label so its groups retain their type and existing filters keep matching. Managed types have separate stable IDs and display labels. Renaming a catalog entry preserves its group assignments and the underlying label used by existing integrations.

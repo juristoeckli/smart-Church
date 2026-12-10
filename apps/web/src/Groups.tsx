@@ -3,6 +3,7 @@ import { GroupFavoriteButton, GroupFavoritesShelf, useGroupFavorites } from "./G
 import { GroupInfoPanel } from "./GroupInfoPanel";
 import { WebsiteGroupsSettings } from "./WebsiteGroupsSettings";
 import { WebsiteGroupPreviews } from "./WebsiteGroupPreviews";
+import { WebsiteManualGroups } from "./WebsiteManualGroups";
 import { GroupVisibilitySettings } from "./GroupVisibilitySettings";
 import { GroupInfoSettings } from "./GroupInfoSettings";
 import { GroupDirectoryLinks } from "./GroupDirectoryLinks";
@@ -1018,6 +1019,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, canManage
       <WebsiteGroupsSettings departmentId={departmentId} csrfToken={csrfToken} language={getActiveLanguage()} />
       {onOpenGroupSource && <WebsiteGroupPreviews departmentId={departmentId} csrfToken={csrfToken}
         language={getActiveLanguage()} onOpenSource={onOpenGroupSource} />}
+      <WebsiteManualGroups departmentId={departmentId} csrfToken={csrfToken} language={getActiveLanguage()} />
     </>}
     {pendingDirectoryLink || unavailableDirectoryLink ? <section className="directory-card">
       <p role="status">{pendingDirectoryLink ? "Loading the group directory filter…" : "This group directory filter is unavailable."}</p>
