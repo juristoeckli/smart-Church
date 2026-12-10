@@ -4,7 +4,7 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import {
   isValidWebsitePageParent, isWebsitePageSlug, maxRevision, normalizeWebsitePageContent, normalizeWebsitePageId,
-  websitePageImageIds, websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
+  websitePageContentImageIds, websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
   type WebsitePageMetadata,
 } from "./model.js";
 import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./publication-source.js";
@@ -13,6 +13,7 @@ import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from ".
 import { registerPublicWebsitePageImages } from "./public-image.js";
 import { readWebsiteSiteIdentity, saveWebsiteSiteIdentity } from "./site-identity.js";
 import { registerWebsitePageRedirects } from "./redirects.js";
+import { maxWebsiteSeoReportLimit, maxWebsiteSeoReportOffset, readWebsiteSeoReport } from "./seo-report.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
 import { isWebsitePageCalendarSelectable, listWebsitePageCalendars, readWebsitePageCalendarContent } from "./calendar-content.js";
@@ -47,6 +48,7 @@ type Target = { Params: { id: string } };
 type CalendarQuery = { limit?: number; calendarId?: string; topicKey?: string };
 type GroupsQuery = { limit?: number; categoryId?: string; targetGroupId?: string; ageGroupId?: string };
 type NewsQuery = { limit?: number; groupId?: string; topicId?: string };
+type SeoReportQuery = { limit?: number; offset?: number; issuesOnly?: boolean };
 type Result = { status: number; body?: unknown };
 type Operation = (client: PoolClient, departmentId: string) => Promise<Result>;
 type Graph = Map<string, WebsitePageGraphNode>;
@@ -176,13 +178,13 @@ async function pageLinksAreScoped(
   client: PoolClient, departmentId: string, graph: Graph, content: WebsitePageContent, previous?: WebsitePageContent,
 ) {
   if (!await liveSourcesAreScoped(client, departmentId, content.blocks, previous?.blocks ?? [])) return false;
-  const images = websitePageImageIds(content.blocks);
+  const images = websitePageContentImageIds(content);
   if (images.length) {
     const { rowCount: foreignImage } = await client.query(
       "SELECT 1 FROM website_page_images WHERE department_id<>$1 AND id=ANY($2::uuid[]) LIMIT 1", [departmentId, images],
     );
     if (foreignImage) return false;
-    const retained = new Set(websitePageImageIds(previous?.blocks ?? []));
+    const retained = new Set(previous ? websitePageContentImageIds(previous) : []);
     const added = images.filter(id => !retained.has(id));
     if ((await readWebsitePageImageMetadata(client, departmentId, added)).size !== added.length) return false;
   }
@@ -223,10 +225,15 @@ async function createPage(client: PoolClient, departmentId: string, slug: string
   return entry ? result({ ...entry, publishedPath: null }, 201) : result(duplicateSlug, 409);
 }
 
+function hasPageWriteFields(body: unknown, extra: "expectedRevision" | "slug"): body is Record<string, unknown> {
+  return hasFields(body, [...contentFields, extra]) || hasFields(body, [...contentFields, extra, "seo"]);
+}
+
 async function writePage(client: PoolClient, departmentId: string, body: unknown, previous?: PageRow, loadedGraph?: Graph) {
   const field = previous ? "expectedRevision" : "slug";
-  if (!hasFields(body, [...contentFields, field])) return result(invalid, 400);
-  const draft = normalizeWebsitePageContent(body);
+  if (!hasPageWriteFields(body, field)) return result(invalid, 400);
+  const input = previous?.draft.seo && !Object.hasOwn(body, "seo") ? { ...body, seo: previous.draft.seo } : body;
+  const draft = normalizeWebsitePageContent(input);
   if (!draft || (!previous && !isWebsitePageSlug(body.slug))) return result(invalid, 400);
   const id = previous?.id ?? randomUUID();
   const graph = loadedGraph ?? await readWebsitePageGraph(client, departmentId);
@@ -363,6 +370,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   app.put(base + "/site-identity", { config }, (request, reply) =>
     operate(request, reply, true, (client, departmentId) => saveWebsiteSiteIdentity(client, departmentId, request.body)));
 
+  app.get<{ Querystring: SeoReportQuery }>(base + "/seo-report", {
+    schema: { querystring: { type: "object", additionalProperties: false, properties: {
+      limit: { type: "integer", minimum: 1, maximum: maxWebsiteSeoReportLimit },
+      offset: { type: "integer", minimum: 0, maximum: maxWebsiteSeoReportOffset },
+      issuesOnly: { type: "boolean" },
+    } } },
+  }, (request, reply) => operate(request, reply, false, async (client, departmentId) => {
+    const report = await readWebsiteSeoReport(client, departmentId, request.query);
+    return report ? result(report) : result(disabled, 404);
+  }));
+
   app.get(base + "/settings", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readSiteSettings(client, departmentId))));
   app.put(base + "/settings", { config }, (request, reply) =>
@@ -392,7 +410,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   app.put<Target>(base + "/pages/:id", { config }, (request, reply) =>
     target(request, reply, true, id => async (client, departmentId) => {
       const body = request.body;
-      if (!hasFields(body, [...contentFields, "expectedRevision"])) return result(invalid, 400);
+      if (!hasPageWriteFields(body, "expectedRevision")) return result(invalid, 400);
       return scoped(client, departmentId, id, body.expectedRevision, (db, site, entry, graph) => writePage(db, site, body, entry, graph));
     }));
   app.delete<Target>(base + "/pages/:id", { config }, (request, reply) => target(request, reply, true,

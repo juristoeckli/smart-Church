@@ -230,6 +230,35 @@ function renderSiteIdentity(language: Language, identity: WebsiteSiteIdentity | 
     ${socialLinks.length ? `<ul class="public-social">${socialLinks.map(({ href, label }) => `<li>${sourceLink(href, label)}</li>`).join("")}</ul>` : ""}</footer>`;
 }
 
+function websiteOrigin() {
+  try {
+    const origin = new URL(process.env.SMART_CHURCH_WEB_ORIGIN ?? "");
+    return (origin.protocol === "http:" || origin.protocol === "https:") && !origin.username && !origin.password
+      && origin.pathname === "/" && !origin.search && !origin.hash ? origin.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function pageSeoHead(view: PublicWebsitePage) {
+  const { page, siteId, siteTitle } = view;
+  const { title, description, image } = page.seo;
+  const origin = websiteOrigin();
+  const canonical = origin ? origin + base + siteId + page.path : null;
+  const properties: [string, string][] = [["og:type", "website"], ["og:site_name", siteTitle], ["og:title", title]];
+  if (description) properties.push(["og:description", description]);
+  if (canonical) properties.push(["og:url", canonical]);
+  if (origin && image) {
+    properties.push(["og:image", origin + image.href]);
+    if (image.altText) properties.push(["og:image:alt", image.altText]);
+  }
+  const metadata = properties.map(([property, value]) => `<meta property="${property}" content="${escapeHtml(value)}">`);
+  if (description) metadata.push(`<meta name="description" content="${escapeHtml(description)}">`);
+  if (canonical) metadata.push(`<link rel="canonical" href="${escapeHtml(canonical)}">`);
+  if (origin && image) metadata.push('<meta name="twitter:card" content="summary_large_image">');
+  return metadata.join("\n");
+}
+
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
@@ -248,10 +277,10 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");
-  return document(language, page.title, `<header>${siteHeader}${renderNavigation(language, sitePath, view)}</header>
+  return document(language, page.seo.title, `<header>${siteHeader}${renderNavigation(language, sitePath, view)}</header>
     <main><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
-    ${renderSiteIdentity(language, view.identity)}`, siteIdentityHead(view.identity, view.siteTitle));
+    ${renderSiteIdentity(language, view.identity)}`, pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle));
 }
 
 async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null) {

@@ -22,9 +22,11 @@ export type WebsitePageBlock =
   | { type: "image"; label: string; imageId: string }
   | { type: "gallery"; label: string; imageIds: string[] };
 
+export type WebsitePageSeo = { title: string; description: string; imageId: string | null };
+
 export type WebsitePageContent = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
-  showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: WebsitePageBlock[];
+  showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: WebsitePageBlock[]; seo?: WebsitePageSeo;
 };
 
 export type WebsitePageMetadata = Omit<WebsitePageContent, "blocks">;
@@ -152,6 +154,21 @@ function block(value: unknown): WebsitePageBlock | null {
   return null;
 }
 
+function normalizePageSeo(value: unknown): WebsitePageSeo | null {
+  if (!record(value) || Object.keys(value).length !== 3) return null;
+  const title = websitePageLine(value.title, 160);
+  const description = websitePageLine(typeof value.description === "string" ? value.description.replace(/\s+/gu, " ") : value.description, 320);
+  const imageId = normalizeWebsitePageId(value.imageId);
+  if (title === null || description === null || (value.imageId !== null && !imageId)) return null;
+  return { title, description, imageId };
+}
+
+export function websitePageContentImageIds(content: WebsitePageContent) {
+  const images = websitePageImageIds(content.blocks);
+  const featured = content.seo?.imageId;
+  return featured && !images.includes(featured) ? [...images, featured] : images;
+}
+
 export function normalizeWebsitePageContent(value: unknown): WebsitePageContent | null {
   if (!record(value) || !Array.isArray(value.blocks) || value.blocks.length > 60
     || (value.layout !== "standard" && value.layout !== "portal") || typeof value.showInNavigation !== "boolean"
@@ -160,7 +177,9 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
   const subtitle = websitePageLine(value.subtitle, 200);
   const parentId = normalizeWebsitePageId(value.parentId);
   const navigationLabel = websitePageLine(value.navigationLabel, 100);
-  if (!title || subtitle === null || (value.parentId !== null && !parentId) || navigationLabel === null) return null;
+  const seo = value.seo === undefined ? null : normalizePageSeo(value.seo);
+  if (!title || subtitle === null || (value.parentId !== null && !parentId) || navigationLabel === null
+    || (value.seo !== undefined && !seo)) return null;
   const blocks: WebsitePageBlock[] = [];
   for (const entry of value.blocks) {
     const cleaned = block(entry);
@@ -168,7 +187,7 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
     blocks.push(cleaned);
   }
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
-    navigationLabel, sortOrder: value.sortOrder, blocks };
+    navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId) && { seo }) };
 }
 
 export function websitePageRevision(value: unknown): value is number {

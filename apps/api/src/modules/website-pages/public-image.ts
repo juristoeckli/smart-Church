@@ -25,7 +25,8 @@ async function readPublishedImage(pool: Pool, siteId: string, pageId: string, im
           FROM site JOIN website_pages page USING(department_id)
          WHERE page.id=$2 AND page.published_at<=transaction_timestamp()
            AND (page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
-             OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','gallery','imageIds',jsonb_build_array($3::text))))
+             OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','gallery','imageIds',jsonb_build_array($3::text)))
+             OR page.published->'seo'->>'imageId'=$3::text)
         UNION ALL
         SELECT parent.department_id,parent.published->>'parentId',ancestry.depth + 1
           FROM ancestry JOIN website_pages parent ON parent.department_id=ancestry.department_id AND parent.id=ancestry.parent::uuid

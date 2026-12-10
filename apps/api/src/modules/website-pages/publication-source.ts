@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import {
-  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageImageIds, websitePagesModuleId,
+  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageContentImageIds, websitePagesModuleId,
   type WebsitePageBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav,
 } from "./model.js";
 
@@ -25,7 +25,8 @@ type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calend
   | { type: "images"; title: string; gallery: boolean; images: PublicImage[] };
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null;
-  page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[] };
+  page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[];
+    seo: { title: string; description: string; image: PublicImage | null } };
   navigation: WebsitePageNav[];
 };
 
@@ -102,7 +103,11 @@ export async function readPublishedWebsitePage(
   const calendarSources = new Map<string, WebsitePageCalendarContent | null>();
   const groupSources = new Map<string, WebsitePageGroupsContent | null>();
   const newsSources = new Map<string, NewsContent | null>();
-  const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageImageIds(content.blocks));
+  const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageContentImageIds(content));
+  const seoAssetId = content.seo?.imageId;
+  const seoAsset = seoAssetId ? media.get(seoAssetId) : null;
+  const seo = { title: content.seo?.title || content.title, description: content.seo?.description || content.subtitle,
+    image: seoAsset && seoAssetId ? { ...seoAsset, href: websitePageImageHref(siteId, id, seoAssetId) } : null };
   for (const item of content.blocks) {
     if (item.type === "people") {
       if (!peopleSections.has(item.sectionId)) {
@@ -148,6 +153,6 @@ export async function readPublishedWebsitePage(
   }
   const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
   return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity,
-    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks },
+    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, seo },
     navigation: graph.navigation };
 }

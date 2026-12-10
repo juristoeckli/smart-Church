@@ -4,7 +4,7 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import {
   isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId,
-  websitePageImageIds, websitePageLine, websitePageRevision, type WebsitePageContent,
+  websitePageContentImageIds, websitePageLine, websitePageRevision, type WebsitePageContent,
 } from "./model.js";
 import {
   checkWebsitePageImageScope, hasWebsitePageImages, inspectWebsitePageImages, loadWebsitePageImages, maxWebsitePageImageSnapshotRecords,
@@ -28,9 +28,11 @@ type Page = {
 };
 const imageVersion = 5 as const;
 const identityVersion = 6 as const;
-const currentVersion = 7 as const;
+const redirectVersion = 7 as const;
+const currentVersion = 8 as const;
 type Snapshot = {
-  version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof currentVersion; sourceDepartmentId: string;
+  version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof currentVersion;
+  sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[];
 };
@@ -41,6 +43,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderSeoOmission = "The incoming standby snapshot omits existing Website Pages SEO settings.";
 const olderIdentityOmission = "The incoming standby snapshot omits existing Website Pages site identity.";
 const olderImageOmission = "The incoming standby snapshot omits existing Website Pages image blocks.";
 const olderNewsOmission = "The incoming standby snapshot omits existing Website Pages News blocks.";
@@ -110,23 +113,25 @@ function validateParentGraphs(pages: Map<string, Page>) {
 
 function readSnapshot(input: unknown): Snapshot {
   if (!record(input)) throw new Error(invalid);
+  const version = input.version;
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
+      && version !== identityVersion && version !== redirectVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
-  if (input.version === imageVersion || input.version === identityVersion || input.version === currentVersion) fields.push("images");
-  if (input.version === identityVersion || input.version === currentVersion) fields.push("identity");
-  if (input.version === currentVersion) fields.push("redirects");
+  if (version >= imageVersion) fields.push("images");
+  if (version >= identityVersion) fields.push("identity");
+  if (version >= redirectVersion) fields.push("redirects");
   if (!hasFields(input, fields)
-      || (input.version !== 1 && input.version !== 2 && input.version !== 3 && input.version !== 4
-        && input.version !== imageVersion && input.version !== identityVersion && input.version !== currentVersion)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
       || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
-  const { version, settings, sourceDepartmentId, pages } = input;
+  const { settings, sourceDepartmentId, pages } = input;
+  if (version < currentVersion && pages.some(page => page.draft.seo !== undefined || page.published?.seo !== undefined)) throw new Error(invalid);
   const graph = new Map(pages.map(page => [page.id, page]));
   const previous = version < imageVersion ? blockTargets(pages) : null;
   const images = version >= imageVersion ? websitePageImagesFromSnapshot(input.images, sourceDepartmentId) : undefined;
   const identity = version >= identityVersion && input.identity !== null
     ? normalizeWebsiteSiteIdentitySnapshot(input.identity, sourceDepartmentId) : null;
-  const redirects = version === currentVersion ? websitePageRedirectsFromSnapshot(input.redirects, sourceDepartmentId) : undefined;
+  const redirects = version >= redirectVersion ? websitePageRedirectsFromSnapshot(input.redirects, sourceDepartmentId) : undefined;
   if (version >= identityVersion && !isDeepStrictEqual(input.identity, identity)) throw new Error(invalid);
   if ((!settings && (pages.length > 0 || redirects?.length)) || graph.size !== pages.length
       || new Set(pages.map(page => page.slug)).size !== pages.length
@@ -155,8 +160,9 @@ function blockTargets(pages: Page[]) {
   // Deleted targets remain dormant in both draft and published copies.
   for (const { draft, published } of pages) {
     for (const content of [draft, published]) {
-      for (const id of websitePageImageIds(content?.blocks ?? [])) images.add(id);
-      for (const block of content?.blocks ?? []) {
+      if (!content) continue;
+      for (const id of websitePageContentImageIds(content)) images.add(id);
+      for (const block of content.blocks) {
         if (block.type === "page" && !ids.has(block.pageId)) missingPages.add(block.pageId);
         if (block.type === "people") people.add(block.sectionId);
         if (block.type === "calendar") {
@@ -182,6 +188,10 @@ function blockTargets(pages: Page[]) {
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  const { rowCount: savedSeo } = await db.query(`
+    SELECT 1 FROM website_pages WHERE department_id=$1 AND (draft ? 'seo' OR published ? 'seo') LIMIT 1`, [departmentId]);
+  if (savedSeo) throw new Error(olderSeoOmission);
+  if (snapshot.version === redirectVersion) return;
   await protectWebsitePageRedirects(db, departmentId);
   if (snapshot.version === identityVersion) return;
   if (await hasSiteIdentity(db, departmentId)) throw new Error(olderIdentityOmission);

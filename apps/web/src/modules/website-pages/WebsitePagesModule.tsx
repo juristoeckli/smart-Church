@@ -4,6 +4,8 @@ import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
 import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
 import { WebsitePageRedirects } from "./WebsitePageRedirects";
+import { WebsitePageSeoFields, defaultWebsitePageSeo, type WebsitePageSeo } from "./WebsitePageSeoFields";
+import { WebsitePageSeoReport } from "./WebsitePageSeoReport";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview, type GalleryBlock, type ImageBlock } from "./WebsitePageImageBlocks";
 import "./website-pages.css";
 
@@ -23,7 +25,7 @@ type ContentSources = {
 };
 type Content = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
-  showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: Block[];
+  showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: Block[]; seo?: WebsitePageSeo;
 };
 type Page = { id: string; slug: string; revision: number; draft: Content; published: Content | null;
   publishedAt: string | null; publishedPath: string | null };
@@ -554,6 +556,7 @@ function WebsitePagesLocation(scope: Context) {
     </details>}
     <WebsiteSiteIdentity {...scope} t={t} publicEnabled={site?.enabled} />
     <WebsitePageRedirects departmentId={departmentId} csrfToken={csrfToken} t={t} />
+    <WebsitePageSeoReport departmentId={departmentId} publicEnabled={site?.enabled} t={t} />
     <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />
     <div className="website-pages-workspace">
       <aside className="module-card">
@@ -593,6 +596,8 @@ function WebsitePagesLocation(scope: Context) {
             <label>{t("Navigation label")}<input maxLength={100} value={current.navigationLabel} onChange={event => edit({ navigationLabel: event.target.value })} /></label>
             <label>{t("Navigation order")}<input type="number" min={0} max={10_000} value={current.sortOrder}
               onChange={event => edit({ sortOrder: Number(event.target.value) })} /></label>
+            <WebsitePageSeoFields value={current.seo ?? defaultWebsitePageSeo} pageTitle={current.title} pageSubtitle={current.subtitle}
+              scope={scope} refresh={imageRefresh} t={t} onChange={seo => edit({ seo })} />
             <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
             <button className="button button-primary" type="submit" disabled={!dirty}>{t("Save page draft")}</button>
           </fieldset>
