@@ -508,6 +508,9 @@ export type GroupPublicSignupState = "open" | "scheduled" | "closed" | "disabled
 export interface ChurchGroupMembership {
   contactId: string;
   role: string;
+  groupTypeRoleId?: string;
+  groupTypeRoleName?: string;
+  groupTypeRoleArchived?: boolean;
   status: "active" | "paused" | "waitlist";
   joinedOn?: string;
 }

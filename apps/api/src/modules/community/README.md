@@ -10,7 +10,7 @@ Managers can filter the directory by lifecycle status and name, edit dates/statu
 
 Draft and archived groups are hidden from Check-in choices and are rejected by Check-in roster/pickup mutations. Church Calendar group choices and public-signup selectors only offer active groups. Public group signup endpoints also require active status, and moving a group out of active disables and revokes its public signup token. Calendar-generated registration groups are draft and date-bounded until a manager activates them. Historical group links and administrative group-operation screens may still show ended or archived groups.
 
-Groups also have an optional location-scoped type label (up to 80 characters). Managers can set it on local groups; it appears on directory cards and details, participates in text search, and can be used as a directory filter. Saved per-user views now include this optional type filter alongside name and lifecycle status. Existing saved views migrate with an empty type filter, preserving their previous behavior. Existing and imported groups default to an empty type. Provider group types are not imported or synchronized.
+Groups also have an optional location-scoped type label (up to 80 characters). Managers can set it on local groups; it appears on directory cards and details, participates in text search, and can be used as a directory filter. Saved per-user views now include this optional type filter alongside name and lifecycle status. Existing saved views migrate with an empty type filter, preserving their previous behavior. Groups can have an empty type. Imported groups keep the source type label when the provider exposes it.
 
 The Groups UI treats source-managed fields on ChurchTools and Elvanto groups as read-only. Existing imports receive the database default `active`; source sync does not currently map lifecycle status or dates from either provider, so those values are not authoritative external data. The application does not currently synchronize lifecycle edits back to those providers.
 
@@ -27,6 +27,8 @@ Signed-in location members see assigned tags in the Groups directory. They can f
 Groups managers can define a location's types with singular and plural labels, a short code, color, description and display order. A manager can adopt an existing native label so its groups retain their type and existing filters keep matching. Managed types have separate stable IDs and display labels. Renaming a catalog entry preserves its group assignments and the underlying label used by existing integrations.
 
 Readers can open a type from the directory, share a link to that type, or include it in a saved view. Managers can assign an active type while creating or editing a group, or in a bulk update. Archived types remain visible for groups already using them. Imported groups retain their source-managed type labels. Community standby includes the managed catalog.
+
+Each managed type can define reusable leadership and participation roles with a name, abbreviation, visibility and display order. Roster and People bulk edits use a stable role ID. Existing members retain the role label after a rename, archive or change of group type. An active, visible participation role can be the default for eligible public admissions. A role can link to a location's Growth Trajectory step. People and Groups management access is required to configure that link. Community standby carries both the definitions and the assignment IDs.
 
 ## Group categories
 

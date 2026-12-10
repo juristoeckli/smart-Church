@@ -7,7 +7,7 @@ const stopReasons = {
   batch: "Review the next batch after promoting these members.",
 } as const;
 
-type WaitlistRow = { contactId: string; firstName: string; lastName: string; role: string; position: number };
+type WaitlistRow = { contactId: string; firstName: string; lastName: string; role: string; groupTypeRoleName?: string | null; position: number };
 
 type PromotionPreview = { candidates: WaitlistRow[]; stoppedBy: keyof typeof stopReasons | null; expectedOrder: string[] };
 
@@ -125,7 +125,7 @@ export function GroupWaitlist({ departmentId, groupId, csrfToken, rosterRevision
         const blocked = busy || disabled || Boolean(error) || Boolean(preview);
         return <li key={record.contactId} className="community-member-row">
           <span className="community-member-avatar">{record.position}</span>
-          <span><strong>{name}</strong> <small>{record.role}</small></span>
+          <span><strong>{name}</strong> <small data-no-translate>{record.groupTypeRoleName ?? record.role}</small></span>
           <div className="community-inline-actions">
             <button className="button button-secondary" type="button" aria-label={"Move " + name + " up"} disabled={blocked || index === 0} onClick={() => move(index, index - 1)}>Move up</button>
             <button className="button button-secondary" type="button" aria-label={"Move " + name + " down"} disabled={blocked || index === rows.length - 1} onClick={() => move(index, index + 1)}>Move down</button>

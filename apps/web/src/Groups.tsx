@@ -8,6 +8,7 @@ import { emptyAudienceValues, GroupAudienceCatalog, GroupAudienceFilters, GroupA
   GroupAudienceOverview, GroupBulkAudiences, useGroupAudiences, type AudienceValues } from "./GroupAudiences";
 import { GroupBulkCategory, GroupCategoryCatalog, GroupCategoryOverview, useGroupCategories } from "./GroupCategories";
 import { GroupTypeCatalog, GroupTypePicker, GroupTypesDirectory, retainLegacyGroupType, useGroupTypes } from "./GroupTypes";
+import { GroupMemberRoleOverview, GroupMemberRolePicker, groupTypeDefaultRole } from "./GroupTypeRoles";
 import { GroupTagCatalog, GroupTagChips, GroupTagFilter, GroupTagOverview, useGroupTags } from "./GroupTags";
 import { GroupNotesPanel, groupNoteUnavailableMessage } from "./modules/group-hierarchy/GroupNotesPanel";
 import { GroupMeetingPlaceDetails, GroupMeetingPlaceEditor } from "./GroupMeetingPlace";
@@ -205,7 +206,10 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   const loadingDirectNote = Boolean(navigationTarget?.noteId && navigationTarget.requestId !== groupNoteTarget?.requestId);
 
   const [memberDraft, setMemberDraft] = useState<string[]>([]);
-  const [memberDetailsDraft, setMemberDetailsDraft] = useState<Record<string, { role: string; status: "active" | "paused" | "waitlist"; joinedOn?: string }>>({});
+  const [memberDetailsDraft, setMemberDetailsDraft] = useState<Record<string, {
+    role: string; status: "active" | "paused" | "waitlist"; joinedOn?: string;
+    groupTypeRoleId?: string | null; groupTypeRoleName?: string;
+  }>>({});
   const [query, setQuery] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -304,6 +308,10 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   const changeDirectoryPage = (page: number) => setDirectoryPagination({ filterKey: directoryFilterKey, page });
 
   const selected = visibleGroups.find((group) => group.id === selectedId) ?? null;
+  const memberGroupType = managedTypes.types.find(type => type.id === selected?.groupTypeId);
+  const roleOptions = memberGroupType && !memberGroupType.archivedAt ? memberGroupType.roles ?? [] : [];
+  const rosterRevision = JSON.stringify(selected?.memberDetails ?? []);
+  const roleOptionsPending = managedTypes.busy || Boolean(selected?.groupTypeId && !managedTypes.settled);
   const currentDetailGroup = groups.find(group => group.id === detailsGroup?.id);
   const groupClassificationsBusy = groupTags.busy || groupCategories.busy || groupAudiences.busy || managedTypes.busy;
   const groupAudienceFeedback = <>
@@ -325,7 +333,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     memberDraft.some((id) => {
       const draft = memberDetailsDraft[id];
       const saved = selected.memberDetails?.find((item) => item.contactId === id);
-      return !draft || !saved || draft.role !== saved.role || draft.status !== saved.status || draft.joinedOn !== saved.joinedOn;
+      return !draft || !saved || draft.role !== saved.role || draft.status !== saved.status || draft.joinedOn !== saved.joinedOn
+        || (draft.groupTypeRoleId ?? null) !== (saved.groupTypeRoleId ?? null);
     })
   ));
 
@@ -670,7 +679,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   }
 
   useEffect(() => {
-    if (!selected) { setName(""); setDescription(""); setGroupType(""); setGroupStatus("active"); setStartsOn(""); setEndsOn(""); setMemberDraft([]); setEditing(false); return; }
+    if (!selected) { setName(""); setDescription(""); setGroupType(""); setGroupStatus("active"); setStartsOn(""); setEndsOn(""); setEditing(false); return; }
     setName(selected.name);
     setDescription(selected.description);
     setGroupType(selected.groupType ?? "");
@@ -678,10 +687,13 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     setGroupStatus(selected.status);
     setStartsOn(selected.startsOn ?? "");
     setEndsOn(selected.endsOn ?? "");
-    setMemberDraft(selected.memberIds);
-    setMemberDetailsDraft(Object.fromEntries((selected.memberDetails ?? []).map((member) => [member.contactId, { role: member.role, status: member.status, joinedOn: member.joinedOn }])));
     setEditing(false);
-  }, [selectedId, selected?.name, selected?.description, selected?.groupType, selected?.groupTypeId, selected?.status, selected?.startsOn, selected?.endsOn, selected?.memberIds.join(",")]);
+  }, [selectedId, selected?.name, selected?.description, selected?.groupType, selected?.groupTypeId, selected?.status, selected?.startsOn, selected?.endsOn]);
+
+  useEffect(() => {
+    setMemberDraft(selected?.memberIds ?? []);
+    setMemberDetailsDraft(Object.fromEntries((selected?.memberDetails ?? []).map(({ contactId, ...details }) => [contactId, details])));
+  }, [selectedId, selected?.groupTypeId, selected?.memberIds.join(","), rosterRevision]);
 
   useEffect(() => {
     setMeetings([]);
@@ -822,14 +834,23 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   }
 
   async function saveMembers() {
-    if (!selected || waitlistPending) return;
+    if (!selected || waitlistPending || roleOptionsPending) return;
     setSaving(true);
     setError("");
     try {
-      const members = memberDraft.map((contactId) => ({ contactId, role: memberDetailsDraft[contactId]?.role.trim() || "Member", status: memberDetailsDraft[contactId]?.status ?? "active", ...(memberDetailsDraft[contactId]?.joinedOn ? { joinedOn: memberDetailsDraft[contactId].joinedOn } : {}) }));
+      const members = memberDraft.map(contactId => {
+        const draft = memberDetailsDraft[contactId];
+        return { contactId, role: draft?.role.trim() || "Member", status: draft?.status ?? "active",
+          ...(draft?.joinedOn ? { joinedOn: draft.joinedOn } : {}),
+          ...(draft?.groupTypeRoleId !== undefined ? { groupTypeRoleId: draft.groupTypeRoleId } : {}) };
+      });
+      const expectedMembers = selected.memberDetails?.map(({ contactId, role, status, joinedOn, groupTypeRoleId }) => ({
+        contactId, role, status, joinedOn,
+        ...(selected.groupTypeId || groupTypeRoleId ? { groupTypeRoleId: groupTypeRoleId ?? null } : {}),
+      })) ?? [];
       const response = await fetch(`/api/groups/${selected.id}/members`, {
         method: "PUT", headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
-        body: JSON.stringify({ members, expectedMembers: selected.memberDetails ?? [] }),
+        body: JSON.stringify({ members, expectedMembers }),
       });
       const result = await response.json() as { memberIds?: string[]; memberDetails?: ChurchGroup["memberDetails"]; error?: string };
       if (!response.ok || !result.memberIds || !result.memberDetails) throw new Error(result.error ?? "Could not save group members.");
@@ -954,7 +975,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
         {!detailsGroup && groupFavorites.error && <p role="alert">{groupFavorites.error}</p>}
         {managedTypes.ready && !groupTypeIdFilter && <GroupTypesDirectory departmentId={departmentId} types={managedTypes.types}
           groups={groups} onOpenGroup={openGroupDetails} onCreateGroup={canManage ? startNewGroup : undefined} />}
-        {managedTypes.ready && canManage && <GroupTypeCatalog key={departmentId + ":" + accountId} {...managedTypes} busy={classificationControlsDisabled} />}
+        {managedTypes.ready && canManage && <GroupTypeCatalog key={departmentId + ":" + accountId} {...managedTypes}
+          departmentId={departmentId} busy={classificationControlsDisabled || memberListChanged} />}
         {!managedTypes.ready && managedTypes.error && <p role="alert">{managedTypes.error}</p>}
         <div className="community-group-directory-tools" onChange={dismissDirectoryLink}><label className="search-field"><Search size={15} /><input type="search" value={directorySearch} onChange={(event) => { setDirectorySearch(event.target.value); }} placeholder={groupAudiences.ready ? "Search groups by name or details" : groupCategories.ready ? "Search groups by name, type, category or description" : "Search groups by name, type or description"}
           aria-label={groupAudiences.ready ? "Search groups by name or details" : groupCategories.ready ? "Search groups by name, type, category or description" : "Search groups by name, type or description"} /></label><label><input type="checkbox" checked={myGroupsOnly} onChange={(event) => setMyGroupsOnly(event.target.checked)} /> My groups only</label><label className="community-group-status-filter">Group status<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as GroupStatusFilter); }}><option value="all">All statuses</option>{availableStatuses.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}</select></label><label className="community-group-status-filter">Group type<select value={groupTypeIdFilter ? "type:" + groupTypeIdFilter : groupTypeFilter ? "legacy:" + groupTypeFilter : ""} onChange={(event) => {
@@ -1155,21 +1177,50 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
               disabled={saving || waitlistPending || memberListChanged || (matches.length > 1 && !requestContactIds[joinRequest.id])}
               onClick={() => void reviewJoinRequest(joinRequest, "waitlisted")}>Add to waitlist</button><button className="button button-primary" type="button" disabled={saving || waitlistPending || memberListChanged || (matches.length > 1 && !requestContactIds[joinRequest.id])} onClick={() => void reviewJoinRequest(joinRequest, "approved")}><Check size={14} />{translate("groups.approve")}</button></div></article>;
           })}</div> : <p className="community-empty">{translate("groups.noJoinRequests")}</p>}</section>}
-          <div className="community-members-heading"><div><h3>{translate("groups.members")}</h3><p>{translate("groups.personCount").replace("{count}", String(selected.memberCount))}{selected.importedFrom ? translate("groups.managedInChurchTools") : ""}</p></div>{canManage && !selected.importedFrom && <button className="button button-primary" type="button" disabled={saving || waitlistPending || !memberListChanged} onClick={() => void saveMembers()}><Check size={15} />{translate("groups.saveMembers")}</button>}</div>
+          <div className="community-members-heading"><div><h3>{translate("groups.members")}</h3><p>{translate("groups.personCount").replace("{count}", String(selected.memberCount))}{selected.importedFrom ? translate("groups.managedInChurchTools") : ""}</p></div>{canManage && !selected.importedFrom && <button className="button button-primary" type="button" disabled={saving || waitlistPending || roleOptionsPending || !memberListChanged} onClick={() => void saveMembers()}><Check size={15} />{translate("groups.saveMembers")}</button>}</div>
           {canManage && !selected.importedFrom && <label className="search-field community-member-search"><Search size={15} /><input aria-label={translate("groups.searchPeople")} placeholder={translate("groups.searchPeople")} value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
           {selected.importedFrom ? <p className="community-empty">{translate("groups.importedMemberships")}</p> : contacts.length ? <div className="community-member-list">{visibleContacts.map((person) => {
             const isMember = memberDraft.includes(person.id);
-            const details = memberDetailsDraft[person.id] ?? { role: "Member", status: "active" as const };
-            return <div className="community-member-row group-member-details-row" key={person.id}><input type="checkbox" aria-label={(isMember ? translate("groups.removePerson") : translate("groups.addPerson")).replace("{name}", `${person.firstName} ${person.lastName}`)} checked={isMember} disabled={!canManage} onChange={(event) => {
-              if (event.target.checked) {
-                setMemberDraft((current) => [...current, person.id]);
-                setMemberDetailsDraft((current) => ({ ...current, [person.id]: current[person.id] ?? { role: "Member", status: "active" } }));
-              } else setMemberDraft((current) => current.filter((id) => id !== person.id));
-            }} /><span className="community-member-avatar">{person.firstName[0]}{person.lastName[0]}</span><span className="group-member-person"><strong>{person.firstName} {person.lastName}</strong><small>{person.status === "member" ? translate("groups.member") : translate("groups.visitor")}</small></span>{isMember && <div className="group-membership-controls">{canManage ? <><input aria-label={translate("groups.roleFor").replace("{name}", `${person.firstName} ${person.lastName}`)} maxLength={80} value={details.role} onChange={(event) => setMemberDetailsDraft((current) => ({ ...current, [person.id]: { ...details, role: event.target.value } }))} /><select aria-label={translate("groups.statusFor").replace("{name}", `${person.firstName} ${person.lastName}`)} value={details.status} onChange={(event) => setMemberDetailsDraft((current) => ({ ...current, [person.id]: { ...details, status: event.target.value as typeof details.status } }))}><option value="active">{translate("groups.active")}</option><option value="paused">{translate("groups.paused")}</option><option value="waitlist">{translate("groups.waitlist")}</option></select><input type="date" aria-label={translate("groups.joinDateFor").replace("{name}", `${person.firstName} ${person.lastName}`)} value={details.joinedOn ?? ""} onChange={(event) => setMemberDetailsDraft((current) => ({ ...current, [person.id]: { ...details, joinedOn: event.target.value || undefined } }))} /></> : <small>{details.role} · {details.status}</small>}</div>}</div>;
+            const original = selected.memberDetails?.find(member => member.contactId === person.id);
+            const details = memberDetailsDraft[person.id] ?? original ?? { ...groupTypeDefaultRole(roleOptions), status: "active" as const };
+            const personName = `${person.firstName} ${person.lastName}`;
+            const controlsDisabled = saving || waitlistPending || roleOptionsPending;
+            const changeDetails = (change: Partial<typeof details>) =>
+              setMemberDetailsDraft(current => ({ ...current, [person.id]: { ...details, ...change } }));
+            return <div className="community-member-row group-member-details-row" key={person.id}>
+              <input type="checkbox" aria-label={translate(isMember ? "groups.removePerson" : "groups.addPerson").replace("{name}", personName)}
+                checked={isMember} disabled={!canManage || controlsDisabled} onChange={event => {
+                  if (event.target.checked) {
+                    setMemberDraft(current => [...current, person.id]);
+                    setMemberDetailsDraft(current => ({ ...current, [person.id]: current[person.id] ?? original
+                      ?? { ...groupTypeDefaultRole(roleOptions), status: "active" } }));
+                  } else setMemberDraft(current => current.filter(id => id !== person.id));
+                }} />
+              <span className="community-member-avatar">{person.firstName[0]}{person.lastName[0]}</span>
+              <span className="group-member-person"><strong>{personName}</strong>
+                <small>{person.status === "member" ? translate("groups.member") : translate("groups.visitor")}</small>
+              </span>
+              {isMember && <div className="group-membership-controls">
+                {canManage ? <>
+                  <GroupMemberRolePicker label={translate("groups.roleFor").replace("{name}", personName)} roles={roleOptions}
+                    value={details} disabled={controlsDisabled}
+                    onChange={role => changeDetails({ ...role, groupTypeRoleName: role.groupTypeRoleName })} />
+                  <select aria-label={translate("groups.statusFor").replace("{name}", personName)} value={details.status}
+                    disabled={controlsDisabled} onChange={event => changeDetails({ status: event.target.value as typeof details.status })}>
+                    <option value="active">{translate("groups.active")}</option>
+                    <option value="paused">{translate("groups.paused")}</option>
+                    <option value="waitlist">{translate("groups.waitlist")}</option>
+                  </select>
+                  <input type="date" aria-label={translate("groups.joinDateFor").replace("{name}", personName)}
+                    value={details.joinedOn ?? ""} disabled={controlsDisabled}
+                    onChange={event => changeDetails({ joinedOn: event.target.value || undefined })} />
+                </> : <small data-no-translate>{details.groupTypeRoleName ?? details.role} · {details.status}</small>}
+              </div>}
+            </div>;
           })}</div> : <p className="community-empty">{translate("groups.addPeopleFirst")}</p>}
           {canManage && loadedDepartmentId === departmentId && !selected.importedFrom && <GroupWaitlist
             key={departmentId + ":" + selected.id} departmentId={departmentId} groupId={selected.id} csrfToken={csrfToken}
-            rosterRevision={JSON.stringify(selected.memberDetails ?? [])} disabled={saving || memberListChanged}
+            rosterRevision={rosterRevision} disabled={saving || memberListChanged}
             onPending={(pending) => setWaitlistPendingScope((scope) => pending ? waitlistScope : scope === waitlistScope ? "" : scope)} onChanged={loadGroups}
           />}
           {!selected.importedFrom && <section className="group-attendance-section" aria-labelledby="group-attendance-title">
@@ -1219,7 +1270,8 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       {groupNotesEnabled && <GroupNotesPanel key={groupNoteTarget?.requestId ?? 0} departmentId={departmentId}
         groupId={detailsGroup.id} csrfToken={csrfToken} language={getActiveLanguage()}
         targetNoteId={groupNoteTarget?.departmentId === departmentId && groupNoteTarget.groupId === detailsGroup.id ? groupNoteTarget.noteId : undefined} />}
-      {detailsGroup.memberIds.length > 0 && <section className="event-details-section"><h3>{translate("groups.members")}</h3><ul>{detailsGroup.memberIds.map((id) => { const person = contacts.find((contact) => contact.id === id); return person ? <li key={id}><strong>{person.firstName} {person.lastName}</strong><span>{person.status === "member" ? translate("groups.member") : translate("groups.visitor")}</span></li> : null; })}</ul></section>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => closeGroupDetails()}>{translate("events.close")}</button><button className="button button-primary" type="button" onClick={() => { setSelectedId(detailsGroup.id); closeGroupDetails(); }}>{translate("groups.edit")}</button></div></section></div>}
+      {currentDetailGroup && <GroupMemberRoleOverview group={currentDetailGroup} contacts={contacts} label={translate("groups.members")}
+        memberLabel={translate("groups.member")} visitorLabel={translate("groups.visitor")} />}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => closeGroupDetails()}>{translate("events.close")}</button><button className="button button-primary" type="button" onClick={() => { setSelectedId(detailsGroup.id); closeGroupDetails(); }}>{translate("groups.edit")}</button></div></section></div>}
     <footer className="page-footer"><span>{translate("groups.footer")}</span><span>© 2026 Smart Church</span></footer>
   </>;
 }

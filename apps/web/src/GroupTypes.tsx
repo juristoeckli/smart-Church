@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ChurchGroup } from "@smart-church/contracts";
 import { groupDirectoryLinkPath } from "./group-directory-link";
+import { GroupTypeRoleCatalog, type GroupTypeRole, type GroupTypeRoleEdit } from "./GroupTypeRoles";
 
 export type ManagedGroupType = {
   id: string; legacyLabel: string; name: string; pluralName: string; code: string; color: string;
   description: string; position: number; archivedAt: string | null; revision: number;
+  roles?: GroupTypeRole[];
 };
 
 type LegacyGroupType = { label: string; groupCount: number; revision: string };
@@ -14,7 +16,8 @@ type Scope = { key: string; controller: AbortController; busy: boolean; read: nu
 type TypeFields = Pick<ManagedGroupType, "name" | "pluralName" | "code" | "color" | "description">;
 type CatalogEdit =
   | { kind: "create"; fields: TypeFields; legacy?: LegacyGroupType }
-  | { kind: "edit"; type: ManagedGroupType; fields: Partial<TypeFields & { position: number; archived: boolean }> };
+  | { kind: "edit"; type: ManagedGroupType; fields: Partial<TypeFields & { position: number; archived: boolean }> }
+  | GroupTypeRoleEdit;
 
 const path = "/api/groups/types";
 const emptyCatalog: Catalog = { types: [], legacyLabels: [] };
@@ -67,23 +70,28 @@ export function useGroupTypes(departmentId: string, accountId: string | undefine
     };
     update({ busy: true, error: "", notice: "" });
     try {
-      const url = edit.kind === "create" ? path : path + "/" + encodeURIComponent(edit.type.id);
+      const isRole = edit.kind === "create-role" || edit.kind === "edit-role";
+      const isCreate = edit.kind === "create" || edit.kind === "create-role";
+      const scopePath = isRole ? path + "/" + encodeURIComponent(edit.typeId) + "/roles" : path;
+      const url = isCreate ? scopePath
+        : scopePath + "/" + encodeURIComponent(edit.kind === "edit-role" ? edit.role.id : edit.type.id);
       const body = edit.kind === "create" ? { ...edit.fields, ...(edit.legacy ? {
         legacyLabel: edit.legacy.label, expectedLegacyRevision: edit.legacy.revision,
-      } : {}) } : { ...edit.fields, expectedRevision: edit.type.revision };
+      } : {}) } : isCreate ? edit.fields
+        : { ...edit.fields, expectedRevision: edit.kind === "edit-role" ? edit.role.revision : edit.type.revision };
       const response = await fetch(url, {
-        method: edit.kind === "create" ? "POST" : "PATCH", signal,
+        method: isCreate ? "POST" : "PATCH", signal,
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-      const result = await response.json().catch(() => null) as { type?: ManagedGroupType; error?: string } | null;
-      if (!response.ok || !result?.type) {
+      const result = await response.json().catch(() => null) as { type?: ManagedGroupType; role?: GroupTypeRole; error?: string } | null;
+      if (!response.ok || !(isRole ? result?.role : result?.type)) {
         if (response.status === 409 || response.status === 403) await load(current);
-        update({ error: result?.error ?? "Could not save the group type." });
+        update({ error: result?.error ?? (isRole ? "Could not save the role." : "Could not save the group type.") });
         return false;
       }
       await Promise.all([load(current), onChanged(signal)]);
-      update({ notice: "Group type saved." });
+      update({ notice: isRole ? "Group type role saved." : "Group type saved." });
       return !signal.aborted;
     } catch (reason) {
       update({ error: reason instanceof Error ? reason.message : "Could not save the group type." });
@@ -107,9 +115,10 @@ function TypeColor({ color }: { color: string }) {
   return <span aria-hidden="true" style={{ display: "inline-block", backgroundColor: color, width: ".7em", height: ".7em", borderRadius: "50%", marginInlineEnd: ".4em" }} />;
 }
 
-export function GroupTypeCatalog({ types, legacyLabels, busy, error, notice, change }: Controls) {
+export function GroupTypeCatalog({ types, legacyLabels, busy, error, notice, change, departmentId }: Controls & { departmentId: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [adopt, setAdopt] = useState("");
+  const [rolesTypeId, setRolesTypeId] = useState("");
   const current = types.find(type => type.id === draft?.type?.id);
   const selectedLegacy = legacyLabels.find(item => item.label === adopt);
   const currentLegacy = legacyLabels.find(item => item.label === draft?.legacy?.label);
@@ -160,10 +169,15 @@ export function GroupTypeCatalog({ types, legacyLabels, busy, error, notice, cha
           <span><TypeColor color={type.color} /><strong data-no-translate>{type.name}</strong>{type.archivedAt ? " · Archived" : ""}</span>
           <div className="community-inline-actions">
             <button className="button button-secondary" type="button" disabled={busy} onClick={() => setDraft({ ...type, type })} aria-label={"Edit group type " + type.name}>Edit</button>
+            {Array.isArray(type.roles) && <button className="button button-secondary" type="button" disabled={busy}
+              aria-label={"Manage roles for " + type.name} aria-expanded={rolesTypeId === type.id}
+              onClick={() => setRolesTypeId(rolesTypeId === type.id ? "" : type.id)}>Roles</button>}
             <button className="button button-secondary" type="button" disabled={busy}
               onClick={() => void change({ kind: "edit", type, fields: { archived: !type.archivedAt } })}
               aria-label={(type.archivedAt ? "Restore" : "Archive") + " group type " + type.name}>{type.archivedAt ? "Restore" : "Archive"}</button>
           </div>
+          {rolesTypeId === type.id && type.roles && <GroupTypeRoleCatalog typeId={type.id} typeName={type.name}
+            departmentId={departmentId} roles={type.roles} busy={busy} typeArchived={Boolean(type.archivedAt)} onChange={change} />}
         </li>)}
       </ul>}
     </>}

@@ -2,12 +2,13 @@ import type { PoolClient } from "pg";
 import type { GroupInfoAudience } from "./group-info-value.js";
 
 type Query = Pick<PoolClient, "query">;
-type GroupInfoAccount = { manager: boolean; contactId: string | null };
+type GroupInfoAccount = { manager: boolean; peopleManager: boolean; contactId: string | null };
 export type GroupInfoAccess = { audiences: readonly GroupInfoAudience[]; canEdit: boolean };
 
 export async function readGroupInfoAccount(db: Query, departmentId: string, userId: string, write = false) {
   const { rows } = await db.query<GroupInfoAccount>(
     `SELECT (membership.role='site_admin' OR COALESCE('groups_manage'=ANY(membership.permissions),false)) AS manager,
+            (membership.role='site_admin' OR COALESCE('people_manage'=ANY(membership.permissions),false)) AS "peopleManager",
             membership.contact_id AS "contactId"
        FROM department_memberships membership JOIN app_users actor ON actor.id=membership.user_id
       WHERE membership.department_id=$1 AND membership.user_id=$2 AND actor.is_enabled

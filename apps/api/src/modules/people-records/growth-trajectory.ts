@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readManagedGroupTypeLabels } from "../community/group-type-labels.js";
+import { hasGroupTypeRoleStorage } from "../community/group-type-roles.js";
 import { canManagePeopleFields, customFieldVisibilities, type CustomFieldVisibility } from "./field-privacy.js";
 
 type DepartmentResolver = (request: FastifyRequest, reply: FastifyReply, write?: boolean) => Promise<string | null>;
@@ -11,6 +12,8 @@ const settingsPath = "/api/people-records/growth-trajectory";
 const uuid = { type: "string", format: "uuid" } as const;
 const emptySettings: Settings = { revision: 0, visibility: "people_managers", steps: [], mappings: [] };
 const normalized = (value: string) => value.trim().toLowerCase();
+
+
 
 function canConfigure(request: FastifyRequest) {
   return canManagePeopleFields(request)
@@ -108,6 +111,19 @@ export function registerGrowthTrajectory(routes: FastifyInstance, context: Modul
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "Remove unavailable group or group-type mappings before saving." });
       }
+      if (await hasGroupTypeRoleStorage(client)) {
+        await client.query("SELECT 1 FROM people_growth_config WHERE department_id=$1 FOR UPDATE", [id]);
+        const referenced = await client.query(
+          `SELECT 1 FROM group_type_role_definitions
+             WHERE department_id=$1 AND growth_step_id IS NOT NULL AND NOT (growth_step_id=ANY($2::uuid[]))
+             LIMIT 1`,
+          [id, input.steps.map(step => step.id)],
+        );
+        if (referenced.rowCount) {
+          await client.query("ROLLBACK");
+          return reply.code(409).send({ error: "Clear the growth step on the group type role before removing the step." });
+        }
+      }
       const saved = await client.query<{ revision: number; visibility: CustomFieldVisibility }>(input.revision === 0
         ? `INSERT INTO people_growth_config(department_id,revision,steps,mappings,visibility)
            SELECT $1,1,$2::jsonb,$3::jsonb,COALESCE($5::text,'people_managers') WHERE $4::int=0
@@ -139,11 +155,21 @@ export function registerGrowthTrajectory(routes: FastifyInstance, context: Modul
     if (!id) return reply;
     reply.header("Cache-Control", "private, no-store");
     const manager = canManagePeopleFields(request);
-    const { rows } = await pool!.query<{ steps: Step[]; memberships: { role: string; groupId: string; groupType: string }[]; mappings: Mapping[] }>(
+    const managedRoles = await hasGroupTypeRoleStorage(pool!);
+    const { rows } = await pool!.query<{
+      steps: Step[];
+      memberships: { role: string; groupId: string; groupType: string; managedStepId: string | null }[];
+      mappings: Mapping[];
+    }>(
       `SELECT COALESCE(config.steps,'[]') AS steps,COALESCE(config.mappings,'[]') AS mappings,
               COALESCE((SELECT jsonb_agg(jsonb_build_object('role',lower(btrim(m.role)),'groupId',g.id,
-                'groupType',lower(btrim(COALESCE(to_jsonb(g)->>'group_type','')))))
+                'groupType',lower(btrim(COALESCE(to_jsonb(g)->>'group_type',''))),
+                'managedStepId',${managedRoles ? "managed_role.growth_step_id" : "NULL::uuid"}))
                  FROM group_members m JOIN church_groups g ON g.id=m.group_id AND g.department_id=c.department_id
+                 ${managedRoles ? `LEFT JOIN group_member_type_roles assignment
+                     ON assignment.department_id=g.department_id AND assignment.group_id=g.id AND assignment.contact_id=m.contact_id
+                   LEFT JOIN group_type_role_definitions managed_role
+                     ON managed_role.department_id=assignment.department_id AND managed_role.id=assignment.group_type_role_id` : ""}
                 WHERE m.contact_id=c.id AND m.status='active' AND COALESCE(to_jsonb(g)->>'status','active')='active'),'[]') AS memberships
          FROM contacts c LEFT JOIN people_growth_config config ON config.department_id=c.department_id
         WHERE c.department_id=$1 AND c.id=$2 AND c.archived_at IS NULL
@@ -157,10 +183,11 @@ export function registerGrowthTrajectory(routes: FastifyInstance, context: Modul
     const achieved = new Set<string>();
     for (const member of memberships) {
       const override = byScope.get(JSON.stringify([member.groupId, null, member.role]));
-      const mapping = override ?? byScope.get(JSON.stringify([null, member.groupType, member.role]));
-      if (mapping?.stepId) achieved.add(mapping.stepId);
+      const stepId = override ? override.stepId
+        : member.managedStepId ?? byScope.get(JSON.stringify([null, member.groupType, member.role]))?.stepId;
+      if (stepId) achieved.add(stepId);
     }
-    const achievedSteps = steps.filter(step => achieved.has(step.id));
+    const achievedSteps = steps.filter(step => achieved.has(step.id.toLowerCase()));
     return reply.send({ current: achievedSteps.at(-1) ?? null, achieved: achievedSteps });
   });
 }

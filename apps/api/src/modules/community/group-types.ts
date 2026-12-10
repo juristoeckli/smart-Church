@@ -4,6 +4,8 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { groupCatalogWriter, type GroupCatalogDepartment } from "./group-directory-catalog.js";
 import { readGroupInfoAccount } from "./group-info-access.js";
+import { readGroupTypeRoles } from "./group-type-roles.js";
+import { canManagePeopleFields } from "../people-records/field-privacy.js";
 
 type Query = Pick<PoolClient, "query">;
 type TypeFields = { name: string; pluralName: string; code: string; color: string; description: string };
@@ -86,7 +88,16 @@ export function registerGroupTypes(routes: FastifyInstance, context: ModuleServe
     const { rows: types } = await context.pool!.query<GroupType>(
       `SELECT ${typeColumns} FROM group_type_definitions WHERE department_id=$1 ORDER BY position,lower(name),id`, [departmentId],
     );
-    return { types, legacyLabels: manager ? await legacyLabels(context.pool!, departmentId) : [] };
+    const rolesByType = new Map<string, Awaited<ReturnType<typeof readGroupTypeRoles>>>();
+    for (const role of await readGroupTypeRoles(context.pool!, departmentId, manager, undefined, manager && canManagePeopleFields(request))) {
+      const roles = rolesByType.get(role.groupTypeId);
+      if (roles) roles.push(role);
+      else rolesByType.set(role.groupTypeId, [role]);
+    }
+    return {
+      types: types.map(type => ({ ...type, roles: rolesByType.get(type.id) ?? [] })),
+      legacyLabels: manager ? await legacyLabels(context.pool!, departmentId) : [],
+    };
   });
 
   routes.post<{ Body: NewType }>(path, { schema: { body: {

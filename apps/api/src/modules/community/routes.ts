@@ -24,6 +24,7 @@ import { ageGroupIdsSchema, registerGroupAudiences, targetGroupIdSchema } from "
 import { registerGroupCategories } from "./group-categories.js";
 import { registerGroupFavorites } from "./group-favorites.js";
 import { registerGroupTypes, readActiveGroupType } from "./group-types.js";
+import { readAssignableGroupTypeRole, readAssignableGroupTypeRoles, readGroupMemberTypeRoles, registerGroupTypeRoles, replaceGroupMemberTypeRoles } from "./group-type-roles.js";
 import { lockGroupDirectoryCatalog } from "./group-directory-catalog.js";
 import { registerGroupInfoFields } from "./group-info.js";
 import { registerGroupDirectoryViews } from "./group-directory-views.js";
@@ -42,7 +43,14 @@ type BookingRow = {
 };
 
 function mapGroup(row: { id: string; name: string; description: string; group_type?: string | null; group_type_id?: string | null; group_type_name?: string | null; tag_ids?: string[]; category_id?: string | null; target_group_id?: string | null; age_group_ids?: string[]; status?: GroupLifecycleStatus; starts_on?: string | Date | null; ends_on?: string | Date | null; member_count: number; member_ids: string[]; member_details?: ChurchGroup["memberDetails"]; created_at: Date | string; source_system?: string | null; public_signup_enabled?: boolean; public_signup_token?: string | null }): ChurchGroup {
-  const memberDetails = (row.member_details ?? []).map((member) => ({ contactId: member.contactId, role: member.role, status: member.status, ...(member.joinedOn ? { joinedOn: String(member.joinedOn).slice(0, 10) } : {}) }));
+  const memberDetails = (row.member_details ?? []).map((member) => ({
+    contactId: member.contactId, role: member.role, status: member.status,
+    ...(member.joinedOn ? { joinedOn: String(member.joinedOn).slice(0, 10) } : {}),
+    ...(member.groupTypeRoleId ? {
+      groupTypeRoleId: member.groupTypeRoleId, groupTypeRoleName: member.groupTypeRoleName,
+      groupTypeRoleArchived: member.groupTypeRoleArchived,
+    } : {}),
+  }));
   return { id: row.id, name: row.name, description: row.description, ...(row.group_type?.trim() ? { groupType: row.group_type.trim() } : {}), ...(row.group_type_id ? { groupTypeId: row.group_type_id, groupTypeName: row.group_type_name ?? undefined } : {}), ...(row.tag_ids ? { tagIds: row.tag_ids } : {}), ...(row.category_id !== undefined ? { categoryId: row.category_id } : {}), ...(row.target_group_id !== undefined ? { targetGroupId: row.target_group_id } : {}), ...(row.age_group_ids ? { ageGroupIds: row.age_group_ids } : {}), status: row.status ?? "active", startsOn: row.starts_on ? String(row.starts_on).slice(0, 10) : null, endsOn: row.ends_on ? String(row.ends_on).slice(0, 10) : null, memberCount: Number(row.member_count), memberIds: row.member_ids ?? [], memberDetails, createdAt: new Date(row.created_at).toISOString(), publicSignupEnabled: row.public_signup_enabled ?? false, ...(row.public_signup_token ? { publicSignupToken: row.public_signup_token } : {}), ...(row.source_system === "churchtools" || row.source_system === "elvanto" ? { importedFrom: row.source_system } : {}) };
 }
 
@@ -79,9 +87,11 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     registerGroupFavorites(routes, dependencies, department);
     registerGroupInfoFields(routes, dependencies, department);
     registerGroupTypes(routes, dependencies, department);
+    registerGroupTypeRoles(routes, dependencies, department);
     routes.get("/api/groups", async (request, reply) => {
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
+      const canManageGroups = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
       const result = await pool!.query(
         `SELECT g.id, g.name, g.description, g.group_type, group_type.id AS group_type_id, group_type.name AS group_type_name, g.status, g.starts_on, g.ends_on, g.created_at, g.source_system, g.public_signup_enabled, g.public_signup_token, signup.opens_at AS signup_opens_at, signup.closes_at AS signup_closes_at,
                 pin.latitude, pin.longitude, meeting.place AS meeting_place,
@@ -101,17 +111,24 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
                 ARRAY(SELECT definition_id FROM group_audience_assignments WHERE department_id=g.department_id AND group_id=g.id AND kind='age' ORDER BY definition_id) AS age_group_ids,
                 count(gm.contact_id)::int AS member_count,
                 COALESCE(array_agg(gm.contact_id) FILTER (WHERE gm.contact_id IS NOT NULL), ARRAY[]::uuid[]) AS member_ids,
-                COALESCE(json_agg(json_build_object('contactId',gm.contact_id,'role',gm.role,'status',gm.status,'joinedOn',gm.joined_on) ORDER BY lower(c.last_name),lower(c.first_name)) FILTER (WHERE gm.contact_id IS NOT NULL), '[]'::json) AS member_details
+                COALESCE(json_agg(json_build_object('contactId',gm.contact_id,'role',gm.role,'status',gm.status,'joinedOn',gm.joined_on,
+                  'groupTypeRoleId',CASE WHEN $3 OR NOT type_role.hidden THEN type_role.id END,
+                  'groupTypeRoleName',CASE WHEN $3 OR NOT type_role.hidden THEN type_role.name END,
+                  'groupTypeRoleArchived',CASE WHEN $3 OR NOT type_role.hidden THEN
+                    type_role.archived_at IS NOT NULL OR group_type.archived_at IS NOT NULL OR type_role.group_type_id IS DISTINCT FROM group_type.id END)
+                  ORDER BY lower(c.last_name),lower(c.first_name)) FILTER (WHERE gm.contact_id IS NOT NULL), '[]'::json) AS member_details
            FROM church_groups g LEFT JOIN group_meeting_pins pin ON pin.group_id=g.id AND pin.department_id=g.department_id
            LEFT JOIN group_meeting_places meeting ON meeting.group_id=g.id AND meeting.department_id=g.department_id
            LEFT JOIN group_type_definitions group_type ON group_type.department_id=g.department_id AND g.source_system IS NULL AND group_type.legacy_label=g.group_type
            LEFT JOIN group_signup_forms signup ON signup.group_id=g.id AND signup.department_id=g.department_id
            LEFT JOIN group_members gm ON gm.group_id = g.id LEFT JOIN contacts c ON c.id=gm.contact_id
+           LEFT JOIN group_member_type_roles type_assignment ON type_assignment.department_id=g.department_id AND type_assignment.group_id=g.id
+             AND type_assignment.contact_id=gm.contact_id AND g.source_system IS NULL
+           LEFT JOIN group_type_role_definitions type_role ON type_role.department_id=type_assignment.department_id AND type_role.id=type_assignment.group_type_role_id
           WHERE g.department_id = $1 GROUP BY g.id,group_type.id,group_type.name,pin.latitude,pin.longitude,meeting.place,meeting.public_approval_hash,signup.opens_at,signup.closes_at
           ORDER BY lower(g.name),g.created_at`,
-        [departmentId, request.authenticatedUser!.id],
+        [departmentId, request.authenticatedUser!.id, canManageGroups],
       );
-      const canManageGroups = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
       reply.header('cache-control', 'private, no-store');
       const now = Date.now();
       let signupRefreshAt = Infinity;
@@ -265,9 +282,12 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           "SELECT id AS group_type_id,name AS group_type_name FROM group_type_definitions WHERE department_id=$1 AND legacy_label=$2",
           [departmentId, result.rows[0].group_type],
         );
+        const assignments = await readGroupMemberTypeRoles(client, departmentId, request.params.id);
+        const memberDetails = (result.rows[0].member_details as ChurchGroup["memberDetails"] ?? [])
+          .map(member => ({ ...member, ...assignments.get(member.contactId) }));
         await client.query("COMMIT");
         committed = true;
-        return mapGroup({ ...result.rows[0], ...type });
+        return mapGroup({ ...result.rows[0], ...type, member_details: memberDetails });
       } catch (error) {
         if (error && typeof error === "object" && "code" in error && error.code === "23505") return reply.code(409).send({ error: "A group with that name already exists." });
         throw error;
@@ -365,33 +385,66 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     } }, async (request, reply) => {
       const departmentId = await department(request, reply, "groups_manage");
       if (!departmentId) return reply;
+      const { members: requested, expectedMembers } = request.body;
+      const explicitRoles = requested.some(member => member.groupTypeRoleId !== undefined)
+        || expectedMembers?.some(member => member.groupTypeRoleId !== undefined);
+      if (explicitRoles && !validateMutation(request, reply)) return reply;
+      const groupId = request.params.id;
       const client = await pool!.connect();
       try {
         await client.query("BEGIN");
-        const group = await client.query("SELECT id,source_system FROM church_groups WHERE id = $1 AND department_id = $2 FOR UPDATE", [request.params.id, departmentId]);
+        if (!await dependencies.lockDepartmentForWrite(client, departmentId)) {
+          await client.query("ROLLBACK"); return reply.code(423).send({ error: "This location is read-only." });
+        }
+        const group = await client.query("SELECT id,source_system FROM church_groups WHERE id = $1 AND department_id = $2 FOR UPDATE", [groupId, departmentId]);
         if (!group.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Group not found." }); }
         if (group.rows[0].source_system === "churchtools" || group.rows[0].source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "This group is managed by an external sync." }); }
-        const contactIds = request.body.members.map((member) => member.contactId);
+        const contactIds = requested.map((member) => member.contactId);
         if (new Set(contactIds).size !== contactIds.length) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Each person can only appear once." }); }
         if (contactIds.length) {
           const people = await client.query("SELECT id FROM contacts WHERE department_id = $1 AND id = ANY($2::uuid[])", [departmentId, contactIds]);
           if (people.rowCount !== contactIds.length) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "One or more selected people do not belong to this site." }); }
         }
-        if (request.body.expectedMembers) {
-          const before = await client.query<GroupMembershipDraft>(
-            `SELECT contact_id AS "contactId",role,status,joined_on::text AS "joinedOn" FROM group_members WHERE group_id=$1 FOR UPDATE`,
-            [request.params.id],
-          );
-          if (groupMembershipState(before.rows) !== groupMembershipState(request.body.expectedMembers)) {
-            await client.query("ROLLBACK");
-            return reply.code(409).send({ error: "Group membership changed. Refresh the group before saving your changes." });
-          }
+        const { rows: before } = await client.query<GroupMembershipDraft>(
+          `SELECT member.contact_id AS "contactId",member.role,member.status,member.joined_on::text AS "joinedOn",
+                  assignment.group_type_role_id AS "groupTypeRoleId"
+             FROM group_members member LEFT JOIN group_member_type_roles assignment ON assignment.department_id=$2
+               AND assignment.group_id=member.group_id AND assignment.contact_id=member.contact_id
+            WHERE member.group_id=$1 FOR UPDATE OF member`, [groupId, departmentId],
+        );
+        if (expectedMembers && groupMembershipState(before, explicitRoles) !== groupMembershipState(expectedMembers, explicitRoles)) {
+          await client.query("ROLLBACK");
+          return reply.code(409).send({ error: "Group membership changed. Refresh the group before saving your changes." });
         }
-        const members = request.body.members.map((member) => ({ ...member, role: member.role.trim() }));
-        if (members.some((member) => !member.role)) {
+        const previousByContact = new Map(before.map(member => [member.contactId, member]));
+        const changes = requested.map((member) => ({
+          ...member, role: member.role.trim(),
+          ...(member.groupTypeRoleId ? { groupTypeRoleId: member.groupTypeRoleId.toLowerCase() } : {}),
+        }));
+        if (changes.some((member) => !member.role)) {
           await client.query("ROLLBACK");
           return reply.code(400).send({ error: "Enter a role for every group member." });
         }
+        const newRoleIds = [...new Set(changes.flatMap(({ contactId, groupTypeRoleId }) =>
+          groupTypeRoleId && groupTypeRoleId !== previousByContact.get(contactId)?.groupTypeRoleId ? [groupTypeRoleId] : [],
+        ))];
+        const allowed = newRoleIds.length ? await readAssignableGroupTypeRoles(client, departmentId, groupId, newRoleIds) : [];
+        if (allowed.length !== newRoleIds.length) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "Choose an active role from this group's current type." });
+        }
+        const defaultRole = changes.some(member => !previousByContact.has(member.contactId) && member.groupTypeRoleId === undefined && member.role.toLowerCase() === "member")
+          ? await readAssignableGroupTypeRole(client, departmentId, groupId) : null;
+        const allowedById = new Map(allowed.map(role => [role.id, role]));
+        const members = changes.map(({ groupTypeRoleId, ...member }) => {
+          const previous = previousByContact.get(member.contactId);
+          if (groupTypeRoleId === null) return { ...member, groupTypeRoleId };
+          if (groupTypeRoleId && groupTypeRoleId === previous?.groupTypeRoleId) return { ...member, role: previous.role, groupTypeRoleId };
+          const selected = groupTypeRoleId ? allowedById.get(groupTypeRoleId)
+            : !previous && member.role.toLowerCase() === "member" ? defaultRole : null;
+          if (selected) return { ...member, role: selected.role, groupTypeRoleId: selected.id };
+          return { ...member, groupTypeRoleId: previous?.role.toLowerCase() === member.role.toLowerCase() ? previous.groupTypeRoleId ?? null : null };
+        });
         await client.query("SELECT set_config('smart_church.actor_id',$1,true)", [request.authenticatedUser?.id ?? ""]);
         await client.query("DELETE FROM group_members WHERE group_id=$1 AND NOT (contact_id=ANY($2::uuid[]))", [request.params.id, contactIds]);
         if (members.length) await client.query(
@@ -402,9 +455,13 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
            WHERE (member.role,member.status,member.joined_on) IS DISTINCT FROM (EXCLUDED.role,EXCLUDED.status,EXCLUDED.joined_on)`,
           [request.params.id, JSON.stringify(members)],
         );
+        await replaceGroupMemberTypeRoles(client, departmentId, groupId, members.filter(
+          ({ contactId, groupTypeRoleId }) => (previousByContact.get(contactId)?.groupTypeRoleId ?? null) !== groupTypeRoleId,
+        ));
+        const assignments = await readGroupMemberTypeRoles(client, departmentId, groupId);
         await client.query("COMMIT");
-        realtime.publish("core:groups:changed", departmentId, { groupId: request.params.id, action: "members-updated" });
-        return { memberIds: contactIds, memberDetails: members };
+        realtime.publish("core:groups:changed", departmentId, { groupId, action: "members-updated" });
+        return { memberIds: contactIds, memberDetails: members.map(({ groupTypeRoleId: _id, ...member }) => ({ ...member, ...assignments.get(member.contactId) })) };
       } catch (error) {
         await client.query("ROLLBACK");
         throw error;
@@ -650,10 +707,18 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       const departmentId = await department(request, reply, "groups_manage");
       if (!departmentId) return reply;
       const result = await pool!.query(
-        `SELECT id,group_id AS "groupId",first_name AS "firstName",last_name AS "lastName",email,status,answer_snapshot AS "answers",created_at AS "createdAt",
-                  COALESCE((SELECT default_role FROM group_signup_forms WHERE group_id=$1 AND department_id=$2),'Member') AS "defaultRole"
-           FROM group_join_requests WHERE group_id=$1 AND department_id=$2 AND status='pending'
-          ORDER BY created_at,id`,
+        `SELECT signup.id,signup.group_id AS "groupId",signup.first_name AS "firstName",signup.last_name AS "lastName",signup.email,
+                  signup.status,signup.answer_snapshot AS "answers",signup.created_at AS "createdAt",
+                  COALESCE(type_role.name,form.default_role,'Member') AS "defaultRole"
+           FROM group_join_requests signup
+           JOIN church_groups grp ON grp.id=signup.group_id AND grp.department_id=signup.department_id
+           LEFT JOIN group_signup_forms form ON form.group_id=grp.id AND form.department_id=grp.department_id
+           LEFT JOIN group_type_definitions group_type ON group_type.department_id=grp.department_id AND group_type.legacy_label=grp.group_type
+             AND grp.source_system IS NULL AND group_type.archived_at IS NULL AND lower(trim(COALESCE(form.default_role,'Member')))='member'
+           LEFT JOIN group_type_role_definitions type_role ON type_role.department_id=group_type.department_id AND type_role.group_type_id=group_type.id
+             AND type_role.is_default
+          WHERE signup.group_id=$1 AND signup.department_id=$2 AND signup.status='pending'
+          ORDER BY signup.created_at,signup.id`,
         [request.params.id, departmentId],
       );
       reply.header("cache-control", "private, no-store");
@@ -701,7 +766,10 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
             return reply.code(409).send({ error: "This person already has a different membership status. Review their membership before resolving the application." });
           }
           if (!membership) {
-            const capacityError = await checkGroupAdmissionCapacity(client, departmentId, request.params.id, destination, form.policy.defaultRole, form.policy);
+            const defaultTypeRole = form.policy.defaultRole.toLowerCase() === "member"
+              ? await readAssignableGroupTypeRole(client, departmentId, request.params.id) : null;
+            const capacityError = await checkGroupAdmissionCapacity(client, departmentId, request.params.id, destination,
+              form.policy.defaultRole, form.policy);
             if (capacityError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: capacityError }); }
             await client.query("SELECT set_config('smart_church.actor_id',$1,true)", [request.authenticatedUser!.id]);
             if (!contactId) {
@@ -721,6 +789,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
                ON CONFLICT (group_id,contact_id) DO NOTHING RETURNING contact_id`,
               [request.params.id, contactId, destination, form.policy.defaultRole],
             );
+            if (inserted.rowCount && defaultTypeRole) await replaceGroupMemberTypeRoles(client, departmentId, request.params.id,
+              [{ contactId, groupTypeRoleId: defaultTypeRole.id }]);
             if (!inserted.rowCount && (await findMembership(contactId))?.status !== destination) {
               await client.query("ROLLBACK");
               return reply.code(409).send({ error: "This person's group membership changed. Review it before retrying." });
@@ -884,6 +954,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           `SELECT 1 FROM group_members member JOIN contacts person ON person.id=member.contact_id AND person.department_id=$2
             WHERE member.group_id=$1 AND member.status='waitlist' LIMIT 1`, [group.id, group.department_id],
         );
+        const defaultTypeRole = await readAssignableGroupTypeRole(client, group.department_id, group.id);
         const capacityError = await checkGroupAdmissionCapacity(client, group.department_id, group.id, "active", "Member", form.policy);
         if (waiting.rowCount || capacityError) {
           await client.query("ROLLBACK");
@@ -907,6 +978,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "Your membership changed. Reload the signup form." });
         }
+        if (defaultTypeRole) await replaceGroupMemberTypeRoles(client, group.department_id, group.id,
+          [{ contactId: person.id, groupTypeRoleId: defaultTypeRole.id }]);
         await client.query(
           `INSERT INTO group_join_requests(id,department_id,group_id,first_name,last_name,email,status,contact_id,answer_snapshot,reviewed_at)
            VALUES($1,$2,$3,$4,$5,$6,'approved',$7,$8::jsonb,now())`,
@@ -1168,6 +1241,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           }
           if (joinGroup && (!member || newVisitor)) {
             const form = await readSignupForm(client, departmentId, group.id);
+            const defaultTypeRole = !member && form.policy.defaultRole.toLowerCase() === "member"
+              ? await readAssignableGroupTypeRole(client, departmentId, group.id) : null;
             const capacity = await checkGroupAdmissionCapacity(client, departmentId, group.id, "active",
               member?.role ?? form.policy.defaultRole, form.policy, member ? contactId : undefined);
             if (capacity) {
@@ -1176,13 +1251,15 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
             }
             if (!member) {
               await client.query("SELECT set_config('smart_church.actor_id',$1,true)", [request.authenticatedUser!.id]);
-              const inserted = await client.query(`INSERT INTO group_members(group_id,contact_id,role,status,joined_on)
+              const inserted = await client.query<{ contact_id: string }>(`INSERT INTO group_members(group_id,contact_id,role,status,joined_on)
                 VALUES($1,$2,$3,'active',CURRENT_DATE) ON CONFLICT(group_id,contact_id) DO NOTHING RETURNING contact_id`,
                 [group.id, contactId, form.policy.defaultRole]);
               if (!inserted.rowCount) {
                 await client.query("ROLLBACK");
                 return reply.code(409).send({ error: "This person’s group membership changed. Reload the roster and try again." });
               }
+              if (defaultTypeRole) await replaceGroupMemberTypeRoles(client, departmentId, group.id,
+                [{ contactId: inserted.rows[0].contact_id, groupTypeRoleId: defaultTypeRole.id }]);
             }
             joinedGroup = true;
           }

@@ -70,3 +70,20 @@
   justify-content: space-between;
   gap: .5rem;
 }
+
+.group-type-role-settings {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+.group-type-role-settings .group-type-role-check {
+  align-items: center;
+  flex-direction: row;
+  min-height: 35px;
+}
+
+.group-type-role-check input[type="checkbox"] {
+  width: auto;
+  min-height: 0;
+  padding: 0;
+}

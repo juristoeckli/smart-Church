@@ -20,7 +20,7 @@ export type GroupTypeDefinition = {
 
 type Db = Pick<PoolClient, "query">;
 
-function validTimestamp(value: unknown) {
+export function validGroupTypeSnapshotTimestamp(value: unknown) {
   if (value === null) return true;
   if (typeof value !== "string" || value.length !== 27 || !timestamp.test(value) || value.startsWith("0000-")) return false;
   const instant = new Date(value);
@@ -43,7 +43,7 @@ function validGroupType(value: unknown): value is GroupTypeDefinition {
     && Array.from(row.description).length <= 1000 && !control.test(row.description.replace(/[\n\t]/gu, ""))
     && typeof row.position === "number" && Number.isInteger(row.position) && row.position >= 0 && row.position <= 10_000
     && typeof row.revision === "number" && Number.isInteger(row.revision) && row.revision > 0 && row.revision <= 2_147_483_647
-    && validTimestamp(row.archived_at);
+    && validGroupTypeSnapshotTimestamp(row.archived_at);
 }
 
 export function groupTypesFromSnapshot(snapshot: { version: number; groupTypeDefinitions?: unknown }): GroupTypeDefinition[] {
