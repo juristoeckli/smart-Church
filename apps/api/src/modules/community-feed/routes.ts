@@ -7,6 +7,7 @@ import { registerPublicCommunityPost } from "./public-post.js";
 import { registerPublicWebsiteFeed } from "./website-feed.js";
 import { registerExternalFeedSource } from "./external-feed-source.js";
 import { feedDiscoveryVersion, registerFeedDiscovery } from "./feed-discovery.js";
+import { feedPostDateBoundsSql, feedPostDateRangeError, feedPostFilterQueryProperties, registerFeedPostFilters, type FeedPostFilters } from "./feed-post-filters.js";
 import {
   assertDiscoverySnapshotDependencies, discoverySettingsFromSnapshot, feedDiscoveryRequiresSource, hasDiscoverySettings,
   loadDiscoverySettings, protectDiscoverySettings, restoreDiscoverySettings,
@@ -62,6 +63,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerExternalFeedSource(app, context);
   registerExternalFeedSubscriptions(app, context);
   registerFeedDiscovery(app, context);
+  registerFeedPostFilters(app, context);
   const { pool, isDatabaseReady, resolveDepartmentId, validateMutation, realtime } = context;
   let scheduledMentionTimer: ReturnType<typeof setInterval> | undefined;
   let scheduledMentionJobRunning = false;
@@ -903,12 +905,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return reply.header("Cache-Control", "private, no-store").send({ posts: rows });
   });
 
-  app.get<{ Querystring: { scope?: "all" | "mine" | "groups" | "following" | "hidden" | "expired"; groupId?: string; postId?: string; q?: string } }>("/api/modules/community-feed/posts", {
-    schema: { querystring: { type: "object", additionalProperties: false, properties: { scope: { type: "string", enum: ["all", "mine", "groups", "following", "hidden", "expired"] }, groupId: { type: "string", format: "uuid" }, postId: { type: "string", format: "uuid" }, q: { type: "string", maxLength: 100 } } } },
+  app.get<{ Querystring: { scope?: "all" | "mine" | "groups" | "following" | "hidden" | "expired"; groupId?: string; postId?: string; q?: string } & FeedPostFilters }>("/api/modules/community-feed/posts", {
+    schema: { querystring: { type: "object", additionalProperties: false, properties: { scope: { type: "string", enum: ["all", "mine", "groups", "following", "hidden", "expired"] }, groupId: { type: "string", format: "uuid" }, postId: { type: "string", format: "uuid" }, q: { type: "string", maxLength: 100 }, ...feedPostFilterQueryProperties } } },
   }, async (request, reply) => {
     if (!pool || !isDatabaseReady()) return unavailable(reply);
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
+    const { from, through, authorId, visibility } = request.query;
+    const dateRangeError = feedPostDateRangeError(request.query);
+    if (dateRangeError) return reply.code(400).send({ error: dateRangeError });
     const currentUserId = request.authenticatedUser!.id;
     const canReviewReports = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentModulePermissions?.["community-feed"] ?? []).includes("moderate");
     if (request.query.scope === "expired" && !canReviewReports) return reply.code(403).send({ error: "Community Feed moderator access is required to review expired posts." });
@@ -927,7 +932,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             ON link.link_type='wiki' AND wiki_page.id=link.entity_id AND wiki_page.department_id=post.department_id
          WHERE link.post_id=post.id AND link.department_id=post.department_id AND ${visibleSongLink} AND ${visibleGroupLink}
            AND (link.link_type<>'wiki' OR (wiki_page.id IS NOT NULL AND wiki_page.status='active' AND (
-             $8::boolean OR wiki_page.audience='location' OR (wiki_page.audience='group'
+             $12::boolean OR wiki_page.audience='location' OR (wiki_page.audience='group'
                AND smart_church_group_visible(wiki_page.audience_group_id,wiki_page.department_id,$2) AND EXISTS (
                SELECT 1 FROM group_members wiki_member JOIN department_memberships wiki_membership ON wiki_membership.contact_id=wiki_member.contact_id AND wiki_membership.department_id=post.department_id
                 WHERE wiki_member.group_id=wiki_page.audience_group_id AND wiki_member.status='active' AND wiki_membership.user_id=$2
@@ -972,9 +977,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           AND (COALESCE($4,'all')<>'following' OR EXISTS (SELECT 1 FROM community_post_subscriptions subscription WHERE subscription.user_id=$2 AND subscription.department_id=$1 AND subscription.group_id=post.group_id))
           AND ($5::uuid IS NULL OR post.group_id=$5)
           AND (CASE WHEN $4='hidden' THEN EXISTS (SELECT 1 FROM community_post_hidden hidden_row WHERE hidden_row.post_id=post.id AND hidden_row.user_id=$2) WHEN $4='expired' THEN TRUE ELSE NOT EXISTS (SELECT 1 FROM community_post_hidden hidden_row WHERE hidden_row.post_id=post.id AND hidden_row.user_id=$2) END)
-          AND ($7::text IS NULL OR post.id=$6::uuid OR strpos(lower(post.title),lower($7))>0 OR strpos(lower(post.body),lower($7))>0)
+          AND (post.id=$6::uuid OR (
+            ($7::text IS NULL OR strpos(lower(post.title),lower($7))>0 OR strpos(lower(post.body),lower($7))>0)
+            AND ${feedPostDateBoundsSql("post", 8, 9)}
+            AND ($10::uuid IS NULL OR post.author_user_id=$10)
+            AND ($11::text IS NULL OR post.visibility=$11)
+          ))
         ORDER BY (post.id=$6::uuid) DESC NULLS LAST,${effectivePublicationSql("post")} DESC,post.id DESC LIMIT 100`,
-      [departmentId, currentUserId, request.activeDepartmentRole === "site_admin", request.query.scope ?? "all", request.query.groupId ?? null, request.query.postId ?? null, request.query.q?.trim() || null, ...(wikiSchema.rows[0]?.present ? [canReadRestrictedWiki] : [])],
+      [departmentId, currentUserId, request.activeDepartmentRole === "site_admin", request.query.scope ?? "all", request.query.groupId ?? null, request.query.postId ?? null, request.query.q?.trim() || null,
+        from ?? null, through ?? null, authorId ?? null, visibility ?? null, ...(wikiSchema.rows[0]?.present ? [canReadRestrictedWiki] : [])],
     );
     const editableGroups = [...new Set(result.rows.flatMap(post => post.canEdit && post.groupId ? [post.groupId] : []))];
     const capabilities = await readGroupPostCapabilities(pool, departmentId, currentUserId, editableGroups);

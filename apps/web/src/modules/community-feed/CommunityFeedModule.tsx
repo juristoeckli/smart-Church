@@ -10,6 +10,7 @@ import { DigestPreferences } from "./DigestPreferences";
 import { EmailHistory } from "./EmailHistory";
 import { GroupSubscriptions, type FeedGroup, type PostAudienceLimit, type PostVisibility } from "./GroupSubscriptions";
 import { FeedPostAudience } from "./FeedPostAudience";
+import { emptyFeedPostFilters, FeedPostFilters, type FeedPostFilterValues, type FeedPostScope } from "./FeedPostFilters";
 import { GroupPostAlertPreferences } from "./GroupPostAlertPreferences";
 import { ExternalFeedSubscriptions, useExternalFeedPosts, type ExternalFeedSubscription } from "./ExternalFeedSubscriptions";
 import "./community-feed.css";
@@ -129,6 +130,11 @@ function groupFromFeedNavigation(state: string) {
   return /^group-posts:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(state)?.[1].toLowerCase() ?? "";
 }
 
+function publicationDateFormatter(timeZone: string) {
+  try { return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }); }
+  catch { return new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit" }); }
+}
+
 export function CommunityFeedModule({
   department, departmentId, csrfToken, language, canManageSite, onNavigateEntity, state, onStateChange, realtime,
 }: ModuleContext) {
@@ -144,7 +150,9 @@ export function CommunityFeedModule({
   const [groupFilter, setGroupFilter] = useState(() => groupFromFeedNavigation(state));
   const [postSearch, setPostSearch] = useState("");
   const [submittedPostSearch, setSubmittedPostSearch] = useState("");
-  const [feedScope, setFeedScope] = useState<"all" | "mine" | "groups" | "following" | "hidden" | "expired">(
+  const [appliedFilters, setAppliedFilters] = useState<{ departmentId: string; values: FeedPostFilterValues } | null>(null);
+  const postFilters = appliedFilters?.departmentId === departmentId ? appliedFilters.values : emptyFeedPostFilters;
+  const [feedScope, setFeedScope] = useState<FeedPostScope>(
     () => groupFromFeedNavigation(state) ? "groups" : "all",
   );
   const [externalSelection, setExternalSelection] = useState<{ departmentId: string; items: ExternalFeedSubscription[] } | null>(null);
@@ -152,7 +160,8 @@ export function CommunityFeedModule({
   const setExternalSubscriptions = useCallback((items: ExternalFeedSubscription[]) => {
     setExternalSelection({ departmentId, items });
   }, [departmentId]);
-  const showExternal = feedScope === "all" || feedScope === "following";
+  const showExternal = (feedScope === "all" || feedScope === "following") && !postFilters.authorId
+    && (!postFilters.visibility || postFilters.visibility === "group");
   const externalFeed = useExternalFeedPosts(departmentId, showExternal ? externalSubscriptions : noExternalSubscriptions);
   const [visibilityOverride, setVisibilityOverride] = useState<PostVisibility | null>(null);
   const [title, setTitle] = useState("");
@@ -248,13 +257,19 @@ export function CommunityFeedModule({
     return () => window.clearTimeout(timeout);
   }, [posts, currentDetails, editClock]);
 
+  const postsRequest = useRef(0);
   const load = useCallback(async (signal?: AbortSignal) => {
+    const requestId = ++postsRequest.current;
     const revision = accessRevision.current;
+    const isCurrent = () => !signal?.aborted && postsRequest.current === requestId && accessRevision.current === revision;
     setError("");
     try {
       const parameters = new URLSearchParams({ scope: feedScope });
       if (feedScope === "groups" && groupFilter) parameters.set("groupId", groupFilter);
       if (submittedPostSearch) parameters.set("q", submittedPostSearch);
+      for (const [name, value] of Object.entries(postFilters)) {
+        if (value) parameters.set(name, value);
+      }
       const sharedPostId = new URLSearchParams(window.location.search).get("communityPost")?.toLowerCase();
       const sharedPostKey = sharedPostId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(sharedPostId)
         ? departmentId + ":" + sharedPostId : "";
@@ -262,7 +277,7 @@ export function CommunityFeedModule({
       const response = await fetch(`/api/modules/community-feed/posts?${parameters}`, { headers: { "x-department-id": departmentId }, signal, cache: "no-store" });
       const result = await response.json() as FeedPost[] | { error?: string };
       if (!response.ok || !Array.isArray(result)) throw new Error(!Array.isArray(result) ? result.error ?? t("Could not load community posts.") : t("Could not load community posts."));
-      if (signal?.aborted || accessRevision.current !== revision) return;
+      if (!isCurrent()) return;
       setPosts(result);
       if (!sharedPostKey || openedSharedPost.current === sharedPostKey
         || new URLSearchParams(window.location.search).get("communityPost")?.toLowerCase() !== sharedPostId) return;
@@ -272,9 +287,9 @@ export function CommunityFeedModule({
         setDetailsPost(sharedPost);
       }
     } catch (reason) {
-      if (!signal?.aborted && accessRevision.current === revision) setError(reason instanceof Error ? t(reason.message) : t("Could not load the community feed."));
-    } finally { if (!signal?.aborted && accessRevision.current === revision) setLoading(false); }
-  }, [departmentId, feedScope, groupFilter, submittedPostSearch, language]);
+      if (isCurrent()) setError(reason instanceof Error ? t(reason.message) : t("Could not load the community feed."));
+    } finally { if (isCurrent()) setLoading(false); }
+  }, [departmentId, feedScope, groupFilter, submittedPostSearch, postFilters, language]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -681,8 +696,16 @@ export function CommunityFeedModule({
 
   const searchTerm = submittedPostSearch.toLocaleLowerCase(language);
   const subscribed = new Set(externalSubscriptions.map(item => item.origin + ":" + item.groupId));
-  const externalMatches = showExternal ? externalFeed.posts.filter(post => subscribed.has(post.origin + ":" + post.groupId)
-    && (!searchTerm || [post.title, post.body, post.locationName, post.groupName].some(value => value.toLocaleLowerCase(language).includes(searchTerm)))) : [];
+  const hasPostFilters = Boolean(submittedPostSearch || groupFilter && feedScope === "groups" || Object.values(postFilters).some(Boolean));
+  const dateFormatter = postFilters.from || postFilters.through ? publicationDateFormatter(department.timeZone) : null;
+  const externalMatches = showExternal ? externalFeed.posts.filter(post => {
+    if (!subscribed.has(post.origin + ":" + post.groupId)) return false;
+    if (dateFormatter) {
+      const date = dateFormatter.format(new Date(post.publishedAt));
+      if ((postFilters.from && date < postFilters.from) || (postFilters.through && date > postFilters.through)) return false;
+    }
+    return !searchTerm || [post.title, post.body, post.locationName, post.groupName].some(value => value.toLocaleLowerCase(language).includes(searchTerm));
+  }) : [];
   const sharedPostId = new URLSearchParams(window.location.search).get("communityPost")?.toLowerCase();
   const timeline = [
     ...posts.map(local => ({ local, published: Date.parse(local.publishedAt ?? local.publishAt ?? local.createdAt), pinned: local.id === sharedPostId })),
@@ -740,7 +763,13 @@ export function CommunityFeedModule({
         }} /></label>
         <button type="submit" className="community-post-details">{t("Search")}</button>
       </form>
-      <label>{t("Show")}<select value={feedScope} onChange={(event) => setFeedScope(event.target.value as "all" | "mine" | "groups" | "following" | "hidden" | "expired")}><option value="all">{t("All posts")}</option><option value="groups">{t("Group posts")}</option><option value="following">{t("Following")}</option><option value="mine">{t("My posts")}</option><option value="hidden">{t("Hidden posts")}</option>{canReviewReports && <option value="expired">{t("Expired posts")}</option>}</select></label>{feedScope === "groups" && <label>{t("Group")}<select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}><option value="">{t("All my groups")}</option>{groupFilter && !groupFilterOptions.some(group => group.id === groupFilter) && <option value={groupFilter}>{t("Selected group")}</option>}{groupFilterOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}{canReviewReports && <button type="button" className="community-post-details" onClick={() => { const next = !showReports; setShowReports(next); if (next) void loadReports(); }}>{showReports ? t("Hide reports") : t("Review reports")}</button>}</div>
+      <label>{t("Show")}<select value={feedScope} onChange={(event) => setFeedScope(event.target.value as FeedPostScope)}><option value="all">{t("All posts")}</option><option value="groups">{t("Group posts")}</option><option value="following">{t("Following")}</option><option value="mine">{t("My posts")}</option><option value="hidden">{t("Hidden posts")}</option>{canReviewReports && <option value="expired">{t("Expired posts")}</option>}</select></label>{feedScope === "groups" && <label>{t("Group")}<select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}><option value="">{t("All my groups")}</option>{groupFilter && !groupFilterOptions.some(group => group.id === groupFilter) && <option value={groupFilter}>{t("Selected group")}</option>}{groupFilterOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}{canReviewReports && <button type="button" className="community-post-details" onClick={() => { const next = !showReports; setShowReports(next); if (next) void loadReports(); }}>{showReports ? t("Hide reports") : t("Review reports")}</button>}</div>
+    <FeedPostFilters departmentId={departmentId} t={t} filters={postFilters} scope={feedScope}
+      onApply={values => {
+        if (postFilters === values) return;
+        setLoading(true);
+        setAppliedFilters({ departmentId, values });
+      }} />
     {recommendations.groups.length > 0 && <nav className="community-inline-actions" aria-label={t("Recommended groups")}>
       <strong>{t("Recommended groups")}</strong>
       {recommendations.groups.map(group => <button key={group.id} type="button" className="button button-secondary"
@@ -782,7 +811,7 @@ export function CommunityFeedModule({
         {post.comments.length > 0 && <div className="community-post-comments">{post.comments.map((item) => <div className="community-post-comment" key={item.id}><strong>{item.authorName}</strong><p>{item.body}</p><time dateTime={item.createdAt}>{formatPostDate(item.createdAt)}</time></div>)}</div>}
         {post.commentsEnabled && !isScheduled(post) && <><form className="community-comment-form" onSubmit={(event) => void comment(post, event)}><input aria-label={t("Write a comment…")} maxLength={1000} placeholder={t("Write a comment…")} value={commentDrafts[post.id] ?? ""} onChange={(event) => setCommentDrafts((current) => ({ ...current, [post.id]: event.target.value }))} /><button type="submit" className="community-comment-submit" disabled={!(commentDrafts[post.id] ?? "").trim()} aria-label={t("Post comment")}><Send size={16} /></button></form>{canMentionPeople && <div className="community-comment-mention-editor"><button type="button" className="community-post-details" aria-expanded={Boolean(commentMentionOpen[post.id])} onClick={() => setCommentMentionOpen((current) => ({ ...current, [post.id]: !current[post.id] }))}>{t("Mention a person")}</button>{commentMentionOpen[post.id] && <><input aria-label={t("Search this location")} placeholder={t("Search this location")} value={commentMentionQueries[post.id] ?? ""} onChange={(event) => setCommentMentionQueries((current) => ({ ...current, [post.id]: event.target.value }))} />{(commentMentionOptions[post.id] ?? []).length > 0 && <div role="listbox" className="community-entity-options">{commentMentionOptions[post.id]!.map((person) => <button type="button" key={person.id} onClick={() => { setCommentMentionPeople((current) => ({ ...current, [post.id]: [...(current[post.id] ?? []).filter((item) => item.id !== person.id), person] })); setCommentDrafts((current) => ({ ...current, [post.id]: `${current[post.id] ?? ""}${current[post.id]?.trim() ? " " : ""}@${person.label}`.slice(0, 1000) })); setCommentMentionQueries((current) => ({ ...current, [post.id]: "" })); setCommentMentionOptions((current) => ({ ...current, [post.id]: [] })); }}>{person.label}</button>)}</div>}{(commentMentionPeople[post.id] ?? []).length > 0 && <div className="community-post-link-chips">{commentMentionPeople[post.id]!.map((person) => <button type="button" key={person.id} onClick={() => { setCommentMentionPeople((current) => ({ ...current, [post.id]: current[post.id]?.filter((item) => item.id !== person.id) ?? [] })); setCommentDrafts((current) => ({ ...current, [post.id]: (current[post.id] ?? "").replace(`@${person.label}`, "").replace(/\s{2,}/g, " ") })); }}>@{person.label} ×</button>)}</div>}</>}</div>}</>}
       </article>;
-      }) : <p className="community-feed-empty">{t(externalFeed.loading && showExternal ? "Loading posts…" : "There are no posts yet. Share the first update with your church.")}</p>}
+      }) : <p className="community-feed-empty">{t(externalFeed.loading && showExternal ? "Loading posts…" : hasPostFilters ? "No posts match these filters." : "There are no posts yet. Share the first update with your church.")}</p>}
     </section>
     {currentDetails && <div className="modal-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && setDetailsPost(null)}>
       <section className="modal community-post-details-modal" role="dialog" aria-modal="true" aria-labelledby="community-post-details-title">

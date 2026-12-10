@@ -12,6 +12,8 @@ Users can opt in to a weekly post digest for each location by selecting a weekda
 
 Group subscription, post destination, filter, and linked-group selectors show active groups only. The API validates new subscriptions, destinations, and group links as active. Existing posts and group links remain stored and continue to follow their existing visibility rules when a group later becomes inactive; users can still unsubscribe from an older group subscription.
 
+The feed combines text and group filtering with author, audience, and inclusive publication dates in the location’s time zone. Author search lists only authors of posts the reader can access in the current location and archive view. Local author selection excludes external posts. External posts still respect the audience and date selections.
+
 ## Group posting policies
 
 Groups managers can set a managed type's posting policy. The type controls whether its groups can enable posting, their default posting state, which members can author posts, the maximum and default audience, and the default comment setting. Group leaders and managers can override the group's inherited settings where the type permits it. A role-based policy uses stable role IDs, so renaming a role does not interrupt permission.
