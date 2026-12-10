@@ -10,6 +10,9 @@ import {
   checkWebsitePageImageScope, hasWebsitePageImages, inspectWebsitePageImages, loadWebsitePageImages, maxWebsitePageImageSnapshotRecords,
   protectWebsitePageImages, restoreWebsitePageImages, websitePageImagesFromSnapshot, type WebsitePageImageSnapshot,
 } from "./image-library-replication.js";
+import {
+  normalizeWebsiteSiteIdentitySnapshot, readWebsiteSiteIdentitySnapshot, type WebsiteSiteIdentitySnapshot,
+} from "./site-identity.js";
 
 type Db = Pick<PoolClient, "query">;
 type Settings = {
@@ -19,10 +22,11 @@ type Page = {
   id: string; slug: string; revision: number; draft: WebsitePageContent;
   published: WebsitePageContent | null; published_at: string | null;
 };
-const currentVersion = 5 as const;
+const imageVersion = 5 as const;
+const currentVersion = 6 as const;
 type Snapshot = {
-  version: 1 | 2 | 3 | 4 | typeof currentVersion; sourceDepartmentId: string;
-  settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[];
+  version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof currentVersion; sourceDepartmentId: string;
+  settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
 };
 
 const invalid = "The Website Pages snapshot is invalid.";
@@ -31,6 +35,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderIdentityOmission = "The incoming standby snapshot omits existing Website Pages site identity.";
 const olderImageOmission = "The incoming standby snapshot omits existing Website Pages image blocks.";
 const olderNewsOmission = "The incoming standby snapshot omits existing Website Pages News blocks.";
 const olderPeopleOmission = "The incoming standby snapshot omits existing Website Pages People blocks.";
@@ -100,16 +105,21 @@ function validateParentGraphs(pages: Map<string, Page>) {
 function readSnapshot(input: unknown): Snapshot {
   if (!record(input)) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
-  if (input.version === currentVersion) fields.push("images");
+  if (input.version === imageVersion || input.version === currentVersion) fields.push("images");
+  if (input.version === currentVersion) fields.push("identity");
   if (!hasFields(input, fields)
-      || (input.version !== 1 && input.version !== 2 && input.version !== 3 && input.version !== 4 && input.version !== currentVersion)
+      || (input.version !== 1 && input.version !== 2 && input.version !== 3 && input.version !== 4
+        && input.version !== imageVersion && input.version !== currentVersion)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
       || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
   const { version, settings, sourceDepartmentId, pages } = input;
   const graph = new Map(pages.map(page => [page.id, page]));
-  const previous = version < currentVersion ? blockTargets(pages) : null;
-  const images = version === currentVersion ? websitePageImagesFromSnapshot(input.images, sourceDepartmentId) : undefined;
+  const previous = version < imageVersion ? blockTargets(pages) : null;
+  const images = version >= imageVersion ? websitePageImagesFromSnapshot(input.images, sourceDepartmentId) : undefined;
+  const identity = version === currentVersion && input.identity !== null
+    ? normalizeWebsiteSiteIdentitySnapshot(input.identity, sourceDepartmentId) : null;
+  if (version === currentVersion && !isDeepStrictEqual(input.identity, identity)) throw new Error(invalid);
   if ((!settings && pages.length > 0) || graph.size !== pages.length
       || new Set(pages.map(page => page.slug)).size !== pages.length
       || (settings?.home_page_id && !graph.has(settings.home_page_id))
@@ -117,7 +127,8 @@ function readSnapshot(input: unknown): Snapshot {
       || (version < 3 && (previous?.calendarPages.size || previous?.directories.size))
       || (version < 4 && previous?.newsPages.size) || previous?.images.size) throw new Error(invalid);
   validateParentGraphs(graph);
-  return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)), ...(images && { images }) };
+  return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)),
+    ...(images && { images }), ...(version === currentVersion && { identity }) };
 }
 
 function snapshotBytes(snapshot: Snapshot) {
@@ -163,6 +174,8 @@ function blockTargets(pages: Page[]) {
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  if (await hasSiteIdentity(db, departmentId)) throw new Error(olderIdentityOmission);
+  if (snapshot.version === imageVersion) return;
   const { rows: [found] } = await db.query<{ people: boolean; native_sources: boolean; news: boolean; images: boolean }>(`
     SELECT $2 AND EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND
       (draft @? '$.blocks[*] ? (@.type == "people")' OR published @? '$.blocks[*] ? (@.type == "people")')) AS people,
@@ -247,7 +260,10 @@ async function collect(db: Db, departmentId: string) {
     SELECT id,slug,revision,draft,published,to_char(published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at
       FROM website_pages WHERE department_id=$1 ORDER BY id`, [departmentId]);
   const images = await loadWebsitePageImages(db, departmentId);
-  const snapshot = readSnapshot({ version: currentVersion, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows, images });
+  const identity = await readWebsiteSiteIdentitySnapshot(db, departmentId);
+  const snapshot = readSnapshot({
+    version: currentVersion, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows, images, identity,
+  });
   await checkReferenceScope(db, departmentId, snapshot);
   return snapshot;
 }
@@ -255,6 +271,26 @@ async function collect(db: Db, departmentId: string) {
 async function hasSite(db: Db, departmentId: string) {
   const result = await db.query("SELECT 1 FROM website_page_settings WHERE department_id=$1", [departmentId]);
   return result.rowCount === 1;
+}
+
+async function hasSiteIdentity(db: Db, departmentId: string) {
+  const result = await db.query("SELECT 1 FROM website_site_identity WHERE department_id=$1", [departmentId]);
+  return result.rowCount === 1;
+}
+
+async function hasWebsiteData(db: Db, departmentId: string) {
+  return await hasSite(db, departmentId) || await hasWebsitePageImages(db, departmentId) || await hasSiteIdentity(db, departmentId);
+}
+
+async function restoreSiteIdentity(db: Db, departmentId: string, identity: WebsiteSiteIdentitySnapshot | null) {
+  if (identity) {
+    await db.query(`
+      INSERT INTO website_site_identity(department_id,revision,identity) VALUES($1,$2,$3::jsonb)
+      ON CONFLICT (department_id) DO UPDATE SET revision=EXCLUDED.revision,identity=EXCLUDED.identity`,
+    [departmentId, identity.revision, JSON.stringify(identity.identity)]);
+  } else {
+    await db.query("DELETE FROM website_site_identity WHERE department_id=$1", [departmentId]);
+  }
 }
 
 function openEnvelope(input: unknown, open: (value: string) => string) {
@@ -278,17 +314,19 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
     schemaVersion: String(currentVersion),
-    requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady()
-      && (await hasSite(pool, departmentId) || await hasWebsitePageImages(pool, departmentId))),
+    requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady() && await hasWebsiteData(pool, departmentId)),
     async inspect(departmentId) {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["The Website Pages database is unavailable."], recordCount: 0 };
-      const { rows: [counts] } = await pool.query<{ pages: number; settings: number; bytes: string }>(`
+      const { rows: [counts] } = await pool.query<{ pages: number; settings: number; identity: number; bytes: string }>(`
         SELECT count(*)::int AS pages,
           (SELECT count(*)::int FROM website_page_settings WHERE department_id=$1) AS settings,
-          COALESCE(sum(octet_length(to_jsonb(page)::text)),0)::text AS bytes
+          (SELECT count(*)::int FROM website_site_identity WHERE department_id=$1) AS identity,
+          (COALESCE(sum(octet_length(to_jsonb(page)::text)),0) + COALESCE((
+            SELECT octet_length(to_jsonb(details)::text) FROM website_site_identity details WHERE department_id=$1
+          ),0))::text AS bytes
           FROM website_pages page WHERE department_id=$1`, [departmentId]);
       const images = await inspectWebsitePageImages(pool, departmentId);
-      const recordCount = counts!.pages + counts!.settings + images.recordCount;
+      const recordCount = counts!.pages + counts!.settings + counts!.identity + images.recordCount;
       const blockers = counts!.pages > maxPages || images.recordCount > maxWebsitePageImageSnapshotRecords
         || Number(counts!.bytes) + images.base64Bytes > maxSnapshotBytes ? [overLimit] : [];
       return { ready: blockers.length === 0, blockers, recordCount };
@@ -349,7 +387,7 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
     },
     async validateRestoreTarget(client, departmentId, input) {
       if (input === undefined) {
-        if (await hasSite(client, departmentId) || await hasWebsitePageImages(client, departmentId)) throw new Error(missing);
+        if (await hasWebsiteData(client, departmentId)) throw new Error(missing);
         return;
       }
       const snapshot = readSnapshot(input);
@@ -362,8 +400,10 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       await checkReferenceScope(client, departmentId, snapshot);
       const images = snapshot.images ?? [];
       await restoreWebsitePageImages(client, departmentId, images);
+      if (snapshot.version === currentVersion) await restoreSiteIdentity(client, departmentId, snapshot.identity ?? null);
+      const recordCount = images.length + Number(Boolean(snapshot.identity));
       await client.query("DELETE FROM website_page_settings WHERE department_id=$1", [departmentId]);
-      if (!snapshot.settings) return { recordCount: images.length };
+      if (!snapshot.settings) return { recordCount };
       const settings = snapshot.settings;
       await client.query(`
         INSERT INTO website_page_settings(department_id,site_id,revision,title,enabled,home_page_id) VALUES ($1,$2,$3,$4,$5,$6)`,
@@ -373,13 +413,14 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
         SELECT $1,id,slug,revision,draft,published,published_at FROM jsonb_to_recordset($2::jsonb)
           AS page(id uuid,slug text,revision integer,draft jsonb,published jsonb,published_at timestamptz)`,
       [departmentId, JSON.stringify(snapshot.pages)]);
-      return { recordCount: snapshot.pages.length + images.length + 1 };
+      return { recordCount: snapshot.pages.length + recordCount + 1 };
     },
     async verifySnapshot(client, departmentId, input) {
       const expected = readSnapshot(input);
       const actual = await collect(client, departmentId);
       const images = (expected.images ?? []).map(image => ({ ...image, department_id: departmentId }));
-      const match = isDeepStrictEqual({ ...expected, version: actual.version, sourceDepartmentId: departmentId, images }, actual);
+      const identity = expected.identity ? { ...expected.identity, department_id: departmentId } : null;
+      const match = isDeepStrictEqual({ ...expected, version: actual.version, sourceDepartmentId: departmentId, images, identity }, actual);
       return match ? { ready: true, blockers: [] } : { ready: false, blockers: ["Website Pages differ from the signed snapshot."] };
     },
   });

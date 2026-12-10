@@ -10,6 +10,7 @@ import { readWebsitePageGroupsContent, type WebsitePageGroupsContent } from "./g
 import { readWebsitePageNewsContent } from "./news-content.js";
 import { readWebsitePageImageMetadata, type WebsitePageImageMetadata } from "./image-library.js";
 import { websitePageImageHref } from "./public-image.js";
+import { readPublicWebsiteSiteIdentity, type WebsiteSiteIdentity } from "./site-identity.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
@@ -23,7 +24,7 @@ type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calend
   | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] }
   | { type: "images"; title: string; gallery: boolean; images: PublicImage[] };
 export type PublicWebsitePage = {
-  siteId: string; siteTitle: string; homePath: string | null;
+  siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[] };
   navigation: WebsitePageNav[];
 };
@@ -145,7 +146,8 @@ export async function readPublishedWebsitePage(
       if (href) blocks.push({ type: "link", label: item.label, href });
     }
   }
-  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null,
+  const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
+  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity,
     page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks },
     navigation: graph.navigation };
 }

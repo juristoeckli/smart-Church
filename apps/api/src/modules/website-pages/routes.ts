@@ -11,6 +11,7 @@ import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./public
 import { registerPublicWebsitePages } from "./public-page.js";
 import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from "./image-library.js";
 import { registerPublicWebsitePageImages } from "./public-image.js";
+import { readWebsiteSiteIdentity, saveWebsiteSiteIdentity } from "./site-identity.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
 import { isWebsitePageCalendarSelectable, listWebsitePageCalendars, readWebsitePageCalendarContent } from "./calendar-content.js";
@@ -354,6 +355,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } } },
   }, (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
     result(await readWebsitePageNewsContent(client, departmentId, id, request.query))));
+
+  app.get(base + "/site-identity", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
+    result(await readWebsiteSiteIdentity(client, departmentId))));
+  app.put(base + "/site-identity", { config }, (request, reply) =>
+    operate(request, reply, true, (client, departmentId) => saveWebsiteSiteIdentity(client, departmentId, request.body)));
 
   app.get(base + "/settings", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readSiteSettings(client, departmentId))));

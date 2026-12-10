@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
 import type { WebsitePageCalendarOccurrence } from "./calendar-content.js";
+import type { WebsiteSiteIdentity } from "./site-identity.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readPublishedWebsitePage, type PublicWebsitePage } from "./publication-source.js";
 
@@ -55,15 +56,17 @@ function escapeHtml(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-function document(language: Language, title: string, content: string) {
+function document(language: Language, title: string, content: string, head = "") {
   return `<!doctype html>
 <html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title>
+${head}
 <style>
 :root{color-scheme:light dark;--canvas:#f8f6f0;--panel:#fffdf8;--ink:#24261e;--line:#dedacd;--accent:#42685b;--muted:#51594b}
 @media(prefers-color-scheme:dark){:root{--canvas:#18211d;--panel:#222c25;--ink:#edf3e8;--line:#4c5b51;--accent:#a6d4b9;--muted:#c6d0c3}}
 *{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:1rem/1.65 system-ui,sans-serif}
-header,main{width:min(100% - 2rem,76rem);margin:auto}
+header,main,footer{width:min(100% - 2rem,76rem);margin:auto}
+footer{padding:1.75rem 0 2.5rem;border-top:1px solid var(--line);overflow-wrap:anywhere}footer h2{margin:0 0 .65rem}footer address{font-style:normal}footer p{margin:.35rem 0}footer ul{list-style:none;margin:.35rem 0;padding:0}footer .public-social{display:flex;flex-wrap:wrap;gap:.3rem 1rem}
 header{padding:1.75rem 0;border-bottom:1px solid var(--line)}main{padding:clamp(2rem,7vw,6rem) 0}
 .site{font-weight:700;letter-spacing:.01em}h1,h2,p{overflow-wrap:anywhere}h1{font:500 clamp(2.25rem,8vw,5.2rem)/1.08 Georgia,serif;margin:0}
 .subtitle{color:var(--muted);font-size:1.2rem;margin:.65rem 0 1.5rem}
@@ -165,6 +168,66 @@ function renderImages(block: Extract<PageBlock, { type: "images" }>) {
     ${block.gallery ? `<ul class="page-image-gallery">${images.map(image => `<li>${image}</li>`).join("")}</ul>` : images.join("")}</section>`;
 }
 
+const serviceDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const identityCopy = {
+  en: { contact: "Contact", hours: "Service hours" },
+  de: { contact: "Kontakt", hours: "Gottesdienstzeiten" },
+  fr: { contact: "Contact", hours: "Horaires des cultes" },
+  it: { contact: "Contatti", hours: "Orari delle funzioni" },
+};
+
+function siteIdentityHead(identity: WebsiteSiteIdentity | null, siteTitle: string) {
+  if (!identity) return "";
+  const { organizationName, address, email, phone, socialLinks, serviceHours, googleVerification, bingVerification } = identity;
+  const fields = {
+    streetAddress: [address.line1, address.line2].filter(Boolean).join(", "),
+    postalCode: address.postalCode, addressLocality: address.city, addressRegion: address.region, addressCountry: address.country,
+  };
+  const addressFields = Object.fromEntries(Object.entries(fields).filter(([, value]) => value));
+  const name = organizationName || siteTitle;
+  const location = {
+    "@type": "Church", name,
+    ...(Object.keys(addressFields).length > 0 && { address: { "@type": "PostalAddress", ...addressFields } }),
+    ...(serviceHours.length > 0 && { openingHoursSpecification: serviceHours.map(hours => ({
+      "@type": "OpeningHoursSpecification", dayOfWeek: "https://schema.org/" + serviceDays[hours.day - 1],
+      opens: hours.opens, closes: hours.closes,
+    })) }),
+  };
+  const details = {
+    "@context": "https://schema.org", "@type": "Organization", name,
+    ...(email && { email }), ...(phone && { telephone: phone }),
+    ...(socialLinks.length > 0 && { sameAs: socialLinks.map(link => link.href) }),
+    ...((Object.keys(addressFields).length || serviceHours.length) > 0 && { location }),
+  };
+  const metadata = [
+    ["google-site-verification", googleVerification], ["msvalidate.01", bingVerification],
+  ].flatMap(([name, value]) => value ? [`<meta name="${name}" content="${escapeHtml(value)}">`] : []);
+  if (organizationName || email || phone || Object.keys(addressFields).length || socialLinks.length || serviceHours.length) {
+    metadata.push(`<script type="application/ld+json">${JSON.stringify(details).replaceAll("<", "\\u003c")}</script>`);
+  }
+  return metadata.join("\n");
+}
+
+function renderSiteIdentity(language: Language, identity: WebsiteSiteIdentity | null) {
+  if (!identity) return "";
+  const { organizationName, address, email, phone, socialLinks, serviceHours } = identity;
+  const lines = [address.line1, address.line2, [address.postalCode, address.city].filter(Boolean).join(" "), address.region, address.country].filter(Boolean);
+  if (!organizationName && !lines.length && !email && !phone && !socialLinks.length && !serviceHours.length) return "";
+  const copy = identityCopy[language];
+  const weekday = new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" });
+  const contacts = [
+    ...lines.map(line => `<p>${escapeHtml(line)}</p>`),
+    email ? `<p><a href="mailto:${escapeHtml(email.split("@").map(encodeURIComponent).join("@"))}">${escapeHtml(email)}</a></p>` : "",
+    phone ? `<p><a href="tel:${escapeHtml(phone.replace(/[^+0-9]/g, ""))}">${escapeHtml(phone)}</a></p>` : "",
+  ].join("");
+  return `<footer><h2>${escapeHtml(organizationName || copy.contact)}</h2>
+    ${contacts ? `<address>${contacts}</address>` : ""}
+    ${serviceHours.length ? `<h3>${copy.hours}</h3><ul>${serviceHours.map(({ day, opens, closes }) =>
+      `<li>${escapeHtml(weekday.format(new Date(Date.UTC(2024, 0, day))))} <time datetime="${opens}">${opens}</time>–<time datetime="${closes}">${closes}</time></li>`,
+    ).join("")}</ul>` : ""}
+    ${socialLinks.length ? `<ul class="public-social">${socialLinks.map(({ href, label }) => `<li>${sourceLink(href, label)}</li>`).join("")}</ul>` : ""}</footer>`;
+}
+
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
@@ -185,7 +248,8 @@ function renderPage(language: Language, view: PublicWebsitePage) {
   }).join("");
   return document(language, page.title, `<header>${siteHeader}${renderNavigation(language, sitePath, view)}</header>
     <main><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
-      ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>`);
+      ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
+    ${renderSiteIdentity(language, view.identity)}`, siteIdentityHead(view.identity, view.siteTitle));
 }
 
 async function readPage(pool: Pool, siteId: string, segments: string[]) {

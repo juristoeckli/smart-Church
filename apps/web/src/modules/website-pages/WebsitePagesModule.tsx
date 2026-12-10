@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
+import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview, type GalleryBlock, type ImageBlock } from "./WebsitePageImageBlocks";
 import "./website-pages.css";
 
@@ -550,6 +551,7 @@ function WebsitePagesLocation(scope: Context) {
         </fieldset>
       </form>
     </details>}
+    <WebsiteSiteIdentity {...scope} t={t} publicEnabled={site?.enabled} />
     <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />
     <div className="website-pages-workspace">
       <aside className="module-card">
