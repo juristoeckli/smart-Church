@@ -3,6 +3,7 @@ import { translateModuleText, type ModuleSettingsContext } from "../../module-re
 import { translationsForModule } from "../translations";
 import { WebsiteFeedSettings } from "./WebsiteFeedSettings";
 import { WebsitePostImportSettings } from "./WebsitePostImportSettings";
+import { WebsiteNewsSettings } from "./WebsiteNewsSettings";
 import { FeedDiscoverySettings } from "./FeedDiscoverySettings";
 import "./community-feed-details.css";
 
@@ -88,11 +89,15 @@ function LocationFeedAuthorEditSettings({ departmentId, csrfToken }: Pick<Module
 }
 
 export function FeedAuthorEditSettings({ departmentId, csrfToken, language }: ModuleSettingsContext) {
+  const [sourceGeneration, setSourceGeneration] = useState(0);
   const t = (message: string) => translateModuleText(message, translationsForModule("community-feed"), language);
   return <>
     <LocationFeedAuthorEditSettings key={"editing:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} />
     <FeedDiscoverySettings key={"discovery:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} />
     <WebsiteFeedSettings key={"website:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} />
-    <WebsitePostImportSettings key={"website-import:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} t={t} />
+    <WebsitePostImportSettings key={"website-import:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} t={t}
+      onPublicationChange={() => setSourceGeneration(current => current + 1)} />
+    <WebsiteNewsSettings key={"website-news:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} t={t}
+      sourceGeneration={sourceGeneration} />
   </>;
 }

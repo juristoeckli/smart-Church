@@ -61,17 +61,21 @@ export async function readPublicWebsiteGroups(client: PoolClient, departmentId: 
   `, [departmentId, groupIds])).rows;
 }
 
-export async function readPublicWebsitePosts(client: PoolClient, departmentId: string, groupIds: readonly string[] | null, limit: number) {
+export async function publicWebsitePostsCte(client: PoolClient) {
   const published = effectivePublicationSql("post");
-  const { rows } = await client.query<PublicWebsitePost>(`
-    ${await publicWebsiteGroupsCte(client)}
+  return `${await publicWebsiteGroupsCte(client)}, eligible_posts AS (
     SELECT post.id,owner.id AS "groupId",post.title,post.body,${published} AS "publishedAt",owner.name AS "groupName"
       FROM community_posts post JOIN visible_groups owner ON owner.id=post.group_id
      WHERE post.department_id=$1 AND post.visibility='group'
        AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now())
        AND ${published}<=now()
-     ORDER BY ${published} DESC,post.id DESC
-     LIMIT $3
+  )`;
+}
+
+export async function readPublicWebsitePosts(client: PoolClient, departmentId: string, groupIds: readonly string[] | null, limit: number) {
+  const { rows } = await client.query<PublicWebsitePost>(`
+    ${await publicWebsitePostsCte(client)}
+    SELECT * FROM eligible_posts ORDER BY "publishedAt" DESC,id DESC LIMIT $3
   `, [departmentId, groupIds, limit]);
   return rows;
 }

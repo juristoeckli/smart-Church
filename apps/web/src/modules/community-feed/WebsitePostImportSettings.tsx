@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import "./community-feed-details.css";
 
-type Props = { departmentId: string; csrfToken: string; t: (message: string) => string };
+type Props = { departmentId: string; csrfToken: string; t: (message: string) => string; onPublicationChange?: () => void };
 type Group = { id: string; name: string };
 type Settings = {
   publicationId: string | null;
@@ -29,7 +29,7 @@ async function readResponse<T>(response: Response, fallback: string): Promise<T>
   }
 }
 
-function LocationWebsitePostImportSettings({ departmentId, csrfToken, t }: Props) {
+function LocationWebsitePostImportSettings({ departmentId, csrfToken, t, onPublicationChange }: Props) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [groupIds, setGroupIds] = useState<string[]>([]);
   const [groupChoice, setGroupChoice] = useState("");
@@ -145,6 +145,7 @@ function LocationWebsitePostImportSettings({ departmentId, csrfToken, t }: Props
         enabled: data.enabled,
       };
       setSettings(saved);
+      if (saved.revision !== settings.revision) onPublicationChange?.();
       if (action === "save") {
         setGroupIds(saved.groupIds);
         setGroupChoice("");

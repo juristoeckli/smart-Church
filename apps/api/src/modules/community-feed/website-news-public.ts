@@ -1,0 +1,180 @@
+import type { FastifyInstance } from "fastify";
+import type { Pool, PoolClient } from "pg";
+import type { ModuleServerContext } from "../module-sdk.js";
+import { effectivePublicationSql } from "./feed-edit-settings.js";
+import { readPublicWebsiteGroups } from "./website-feed.js";
+
+const base = "/api/public/community-feed/website-news/";
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const messages = {
+  en: { title: "Website news", unavailable: "This news page is unavailable.", filter: "Filter news by group", all: "All news",
+    article: "News item", empty: "No published news matches this selection." },
+  de: { title: "Website-Nachrichten", unavailable: "Diese Nachrichtenseite ist nicht verfügbar.", filter: "Nachrichten nach Gruppe filtern", all: "Alle Nachrichten",
+    article: "Nachricht", empty: "Für diese Auswahl sind keine veröffentlichten Nachrichten vorhanden." },
+  fr: { title: "Actualités du site", unavailable: "Cette page d’actualités est indisponible.", filter: "Filtrer les actualités par groupe", all: "Toutes les actualités",
+    article: "Actualité", empty: "Aucune actualité publiée ne correspond à cette sélection." },
+  it: { title: "Notizie del sito", unavailable: "Questa pagina delle notizie non è disponibile.", filter: "Filtra le notizie per gruppo", all: "Tutte le notizie",
+    article: "Notizia", empty: "Nessuna notizia pubblicata corrisponde a questa selezione." },
+};
+type NewsLanguage = keyof typeof messages;
+const dateFormats = new Map(Object.keys(messages).map(language =>
+  [language, new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" })],
+));
+
+function visitorLanguage(header: string | undefined): NewsLanguage {
+  const preferences = header?.split(",").flatMap(preference => {
+    const match = /^\s*([a-z]{2})(?:-[a-z0-9]+)*\s*(?:;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/i.exec(preference);
+    if (!match) return [];
+    const language = match[1]!.toLowerCase();
+    const quality = Number(match[2] ?? 1);
+    return quality > 0 && Object.hasOwn(messages, language) ? [{ language: language as NewsLanguage, quality }] : [];
+  });
+  return preferences?.sort((a, b) => b.quality - a.quality)[0]?.language ?? "en";
+}
+
+type NewsPage = {
+  departmentId: string; publicationId: string; title: string; displayLimit: number;
+  pageGroupIds: string[]; sourceGroupIds: string[];
+};
+type CachedArticle = { title: string; body: string; publishedAt: string; groupId: string };
+type GroupCount = { id: string; count: number };
+type NewsTag = GroupCount & { name: string };
+type NewsContent = { title: string; articles: CachedArticle[]; tags: NewsTag[]; groups: Map<string, string> };
+
+function escapeHtml(text: string) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function html(language: NewsLanguage, title: string, content: string) {
+  return `<!doctype html>
+<html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title>
+<style>
+  :root{color-scheme:light dark;--background:#f8f6f0;--surface:#fffdf8;--text:#222822;--muted:#535a50;--edge:#dcded2;--accent:#215846;--active:#e0eee6}
+  @media (prefers-color-scheme:dark){:root{--background:#171e19;--surface:#212b24;--text:#edf2e9;--muted:#bbc8bd;--edge:#3c4b40;--accent:#9ed5ba;--active:#2f4b3b}}
+  *{box-sizing:border-box}body{margin:0;background:var(--background);color:var(--text);font:1rem/1.6 system-ui,sans-serif}
+  main{max-width:56rem;margin:auto;padding:clamp(1rem,5vw,3.5rem)}header{padding-block:clamp(1rem,5vw,2.75rem);border-bottom:.2rem solid var(--accent)}
+  h1,h2{font-family:Georgia,serif;font-weight:600;line-height:1.18;overflow-wrap:anywhere}h1{font-size:clamp(2.15rem,8vw,4.5rem);margin:0}
+  h2{font-size:clamp(1.45rem,5vw,2.1rem);margin:0 0 .35rem}nav{display:flex;flex-wrap:wrap;gap:.55rem;margin:1.35rem 0 1.8rem}
+  nav a{display:flex;gap:.5rem;align-items:center;color:var(--accent);border:1px solid var(--edge);border-radius:1.2rem;padding:.4rem .72rem;text-underline-offset:.18rem;overflow-wrap:anywhere}
+  nav a[aria-current]{background:var(--active);border-color:var(--accent);font-weight:700}a:focus-visible{outline:.15rem solid var(--accent);outline-offset:.18rem}
+  article{background:var(--surface);border:1px solid var(--edge);border-radius:.65rem;padding:clamp(1rem,4vw,2.15rem);margin:0 0 1rem;overflow-wrap:anywhere}
+  .details{font-size:.95rem;color:var(--muted);margin:.25rem 0 .85rem}.body{white-space:pre-wrap;margin:0}.empty{color:var(--muted);margin:1.2rem 0}
+</style></head><body><main><header><h1>${escapeHtml(title)}</h1></header>${content}</main></body></html>`;
+}
+
+function renderNews(language: NewsLanguage, pageId: string, activeTag: string | undefined, page: NewsContent) {
+  const copy = messages[language];
+  const publicationDate = dateFormats.get(language)!;
+  const total = page.tags.reduce((sum, tag) => sum + tag.count, 0);
+  const choices = page.tags.map(tag =>
+    `<a href="${base}${pageId}?tag=${tag.id}"${tag.id === activeTag ? ' aria-current="page"' : ""}>${escapeHtml(tag.name)} <span>(${tag.count})</span></a>`,
+  ).join("");
+  const navigation = page.tags.length ? `<nav aria-label="${escapeHtml(copy.filter)}"><a href="${base}${pageId}"${activeTag ? "" : ' aria-current="page"'}>${escapeHtml(copy.all)} <span>(${total})</span></a>${choices}</nav>` : "";
+  const articles = page.articles.map(article => {
+    const group = page.groups.get(article.groupId) ?? "";
+    const date = new Date(article.publishedAt);
+    return `<article><h2>${escapeHtml(article.title || copy.article)}</h2>
+      <p class="details">${escapeHtml(group)} · <time datetime="${escapeHtml(article.publishedAt)}">${escapeHtml(publicationDate.format(date))}</time></p>
+      <p class="body">${escapeHtml(article.body)}</p></article>`;
+  }).join("");
+  return html(language, page.title, navigation + (articles || `<p class="empty">${escapeHtml(copy.empty)}</p>`));
+}
+
+async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: string[], tag: string | undefined) {
+  if (!groupIds.length) return { articles: [], counts: [] };
+  const { rows: [result] } = await client.query<{ articles: CachedArticle[]; counts: GroupCount[] }>(
+    `WITH eligible AS MATERIALIZED (
+       SELECT cached.post_id,cached.group_id,cached.published_at
+         FROM community_website_news_posts cached
+         JOIN community_posts post ON post.department_id=cached.department_id AND post.id=cached.post_id AND post.group_id=cached.group_id
+        WHERE cached.department_id=$1 AND cached.publication_id=$2 AND cached.group_id=ANY($3::uuid[])
+          AND post.visibility='group' AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now())
+          AND ${effectivePublicationSql("post")}<=now() AND cached.published_at<=now()
+     )
+     SELECT COALESCE((
+         SELECT jsonb_agg(jsonb_build_object('title',article.title,'body',article.body,'groupId',latest.group_id,
+                   'publishedAt',to_char(latest.published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+                   ORDER BY latest.published_at DESC,latest.post_id DESC)
+           FROM (
+             SELECT * FROM eligible WHERE ($4::uuid IS NULL OR group_id=$4)
+             ORDER BY published_at DESC,post_id DESC LIMIT $5
+           ) latest JOIN community_website_news_posts article
+             ON article.department_id=$1 AND article.publication_id=$2 AND article.post_id=latest.post_id
+       ),'[]'::jsonb) AS articles,
+       COALESCE((
+         SELECT jsonb_agg(jsonb_build_object('id',groups.group_id,'count',groups.count))
+           FROM (SELECT group_id,count(*)::int AS count FROM eligible GROUP BY group_id) groups
+       ),'[]'::jsonb) AS counts`,
+    [page.departmentId, page.publicationId, groupIds, tag ?? null, Math.min(page.displayLimit, 50)],
+  );
+  return result!;
+}
+
+async function readNewsPage(pool: Pool, pageId: string, tag: string | undefined): Promise<NewsContent | null> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const { rows: [page] } = await client.query<NewsPage>(
+      `SELECT news.department_id AS "departmentId",source.publication_id AS "publicationId",news.title,
+              news.display_limit AS "displayLimit",news.group_ids AS "pageGroupIds",source.group_ids AS "sourceGroupIds"
+         FROM community_website_news_settings news JOIN departments site ON site.id=news.department_id
+         JOIN community_website_post_import_settings source ON source.department_id=news.department_id
+        WHERE news.page_id=$1 AND news.enabled AND source.token_hash IS NOT NULL AND 'community-feed'=ANY(site.enabled_modules)`,
+      [pageId],
+    );
+    if (!page) {
+      await client.query("COMMIT");
+      return null;
+    }
+    const pageGroups = new Set(page.pageGroupIds);
+    const allowed = pageGroups.size ? page.sourceGroupIds.filter(id => pageGroups.has(id)) : page.sourceGroupIds;
+    const available = allowed.length ? await readPublicWebsiteGroups(client, page.departmentId, allowed) : [];
+    const groups = new Map(available.map(group => [group.id, group.name]));
+    const { articles, counts } = await readEligibleNews(client, page, [...groups.keys()], tag);
+    const countByGroup = new Map(counts.map(group => [group.id, group.count]));
+    const tags = available.flatMap(group => {
+      const count = countByGroup.get(group.id);
+      return count ? [{ ...group, count }] : [];
+    });
+    await client.query("COMMIT");
+    return { title: page.title, articles, tags, groups };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function registerPublicWebsiteNews(
+  app: FastifyInstance, context: Pick<ModuleServerContext, "pool" | "isDatabaseReady" | "activation">,
+) {
+  app.get<{ Params: { pageId: string }; Querystring: { tag?: string } }>(base + ":pageId", async (request, reply) => {
+    reply.type("text/html; charset=utf-8")
+      .header("Content-Security-Policy", contentPolicy)
+      .header("Cache-Control", "no-store")
+      .header("Referrer-Policy", "no-referrer")
+      .header("Vary", "Accept-Language")
+      .header("X-Content-Type-Options", "nosniff");
+    const { pool, activation, isDatabaseReady } = context;
+    const { pageId } = request.params;
+    const { tag } = request.query;
+    const language = visitorLanguage(request.headers["accept-language"]);
+    const copy = messages[language];
+    const unavailable = () => reply.code(404).send(html(language, copy.title, `<p class="empty">${escapeHtml(copy.unavailable)}</p>`));
+    if (!activation.isEnabled() || !pool || !isDatabaseReady() || !uuid.test(pageId)
+      || (tag !== undefined && (typeof tag !== "string" || !uuid.test(tag)))) return unavailable();
+    try {
+      const id = pageId.toLowerCase();
+      const selectedTag = tag?.toLowerCase();
+      const page = await readNewsPage(pool, id, selectedTag);
+      return page ? reply.send(renderNews(language, id, selectedTag, page)) : unavailable();
+    } catch (error) {
+      request.log.error({ err: error }, "Could not read the public Website news page.");
+      return unavailable();
+    }
+  });
+}
