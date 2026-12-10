@@ -31,6 +31,14 @@ Calendar can display timed appointments in their authored zones, the location zo
 
 The editor rejects timed values in a spring-forward gap. If a recurring date later lands in a gap, its start shifts forward by the gap and keeps its duration. A repeated fall-back time uses the later instant. Generated service events use the location clock and reject timed occurrences that cross midnight there.
 
+## Managed Website Calendar
+
+Site administrators can open General Calendar settings, approve individual public community calendars, and publish a Calendar page. They can choose a title, an import window of 1–366 days, and a display limit of 1–100 appointments. The window starts on the current date in the location’s time zone and includes ongoing appointments that overlap it.
+
+**Import now** runs the same location-scoped refresh as the automatic 30-minute import. The refresh preserves original occurrence IDs and handles recurrence, extra dates, cancellations, and moves. A completed import reconciles entries that leave the source window. An incomplete import keeps entries that the refresh could not confirm.
+
+Visitors can filter by approved calendar. The public page checks each imported entry against the current calendar and occurrence. Removing approval, revoking a public calendar, or making an occurrence internal or canceled hides it immediately. A moved appointment appears at its new time after a refresh. Website Calendar settings, publication IDs, and imported occurrence references are included in Calendar standby snapshots from v16.
+
 ## Follow-up parity work
 
 The feed currently expands one year ahead and does not emit resource bookings, participant registration groups, or event staffing.

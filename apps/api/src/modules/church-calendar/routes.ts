@@ -45,6 +45,8 @@ import type { ServicePlanItem, ServicePlanTemplate } from "@smart-church/contrac
 import { applyServiceRoleSlotCounts, serviceRoleSlotLimit, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming,
   type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { registerCalendarReplication } from "./replication.js";
+import { registerWebsiteCalendarSettings, runDueWebsiteCalendarImports } from "./website-calendar.js";
+import { registerPublicWebsiteCalendar } from "./website-calendar-public.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { calendarReminderOccurrence, calendarReminderWindow, type CalendarReminderSchedule } from "../../calendar-reminders.js";
 import { appointmentInstants, appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
@@ -346,10 +348,31 @@ async function moveCalendarOccurrenceLinks(db: PoolClient, oldId: string, newId:
     FROM ${positions} WHERE generation.appointment_id=$1 AND generation.occurrence_start=positions.original`, bindings);
 }
 
+function startWebsiteCalendarWorker(app: FastifyInstance, context: ModuleServerContext) {
+  let timer: NodeJS.Timeout | undefined;
+  let running: Promise<void> | undefined;
+  app.addHook("onReady", async () => {
+    const onError = (error: unknown, departmentId?: string) =>
+      app.log.error({ err: error, departmentId }, "Could not refresh Website Calendar imports.");
+    timer = setInterval(() => {
+      if (running) return;
+      running = runDueWebsiteCalendarImports(context, onError).catch(onError).finally(() => { running = undefined; });
+    }, 60_000);
+    timer.unref();
+  });
+  app.addHook("onClose", async () => {
+    clearInterval(timer);
+    await running;
+  });
+}
+
 export function registerModuleRoutes(app: FastifyInstance, context: ModuleServerContext) {
   registerCalendarGroupAttendance(app, context);
   registerCalendarEmailSubscriptions(app, context);
   registerCalendarReplication(context);
+  registerWebsiteCalendarSettings(app, context);
+  registerPublicWebsiteCalendar(app, context);
+  startWebsiteCalendarWorker(app, context);
   registerAppointmentTemplates(app, context, canManageCalendar);
   registerCalendarInfoScreens(app, context);
   registerSignupAppointmentLinks(app, context, hasGroupVisibility);

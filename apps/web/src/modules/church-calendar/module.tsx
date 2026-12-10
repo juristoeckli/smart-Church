@@ -11,4 +11,5 @@ export const moduleRegistration: ModuleRegistration = {
   accessLevels: [{ value: "manage", label: "Manage shared calendars", description: "Create and update community and group calendar appointments." }],
   pageClassName: "page-wrap-church-calendar",
   component: lazy(() => import("./ChurchCalendarModule").then(({ ChurchCalendarModule }) => ({ default: ChurchCalendarModule }))),
+  settings: lazy(() => import("./WebsiteCalendarSettings").then(({ WebsiteCalendarSettings }) => ({ default: WebsiteCalendarSettings }))),
 };

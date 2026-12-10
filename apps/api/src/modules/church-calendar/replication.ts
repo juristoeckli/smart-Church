@@ -2,6 +2,7 @@ import { eventDescriptionPlainText, parseCalendarTemplateCreationSettings, parse
 import { normalizeCalendarImageMetadata } from "./image-metadata.js";
 import { calendarImageContentMatches } from "./appointment-image-upload.js";
 import { parseCalendarInfoScreenName, parseCalendarInfoScreenSettings } from "./info-screen-settings.js";
+import { validateWebsiteCalendarSnapshot } from "./website-calendar-snapshot.js";
 import type { PoolClient } from "pg";
 import { collectCalendarBookingEvidence, requireCalendarBookingModules, validateCalendarBookingSnapshots } from "../../calendar-booking-replication.js";
 import type { ModuleServerContext, ReplicationExportContext, ReplicationRestoreContext } from "../module-sdk.js";
@@ -28,15 +29,17 @@ const tables = {
   reminders: { name: "church_calendar_reminders", key: "id", columns: "id appointment_id user_id original_start minutes_before clock_time clock_time_zone next_check_at delivered_at" },
   infoScreens: { name: "church_calendar_info_screens", key: "id", columns: "id owner_user_id name settings created_at updated_at" },
   meetingRequests: { name: "church_calendar_meeting_requests", key: "appointment_id,original_start,recipient_user_id", columns: "appointment_id original_start recipient_user_id notice_id invited_by scheduled_start scheduled_end status invited_at responded_at historical_actor_id historical_actor_name", child: true },
+  websiteSettings: { name: "church_calendar_website_settings", key: "department_id", columns: "page_id revision title calendar_ids horizon_days display_limit enabled last_import_at next_import_at import_complete" },
+  websiteOccurrences: { name: "church_calendar_website_occurrences", key: "appointment_id,original_start", columns: "appointment_id original_start calendar_id starts_at projected" },
 } satisfies Record<string, { name: string; columns: string; key: string; child?: boolean }>;
 type Table = keyof typeof tables;
 type Row = Record<string, unknown>;
-type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15; calendarBookingEvidence?: string } & Record<Table, Row[]>;
+type Snapshot = { version: 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16; calendarBookingEvidence?: string } & Record<Table, Row[]>;
 const keys = Object.keys(tables) as Table[];
 const descriptionVersions: Partial<Record<Table, number>> = { appointments: 9, templates: 9, tags: 10 };
 const wallTimes = new Set(["starts_at", "ends_at", "original_start", "occurrence_start"]);
 const tokenTables = ["feeds", "agendaPublications", "subscriptions"] as const;
-const jsonColumns = new Set(["recurrence", "overrides", "image_metadata", "settings"]);
+const jsonColumns = new Set(["recurrence", "overrides", "image_metadata", "settings", "projected"]);
 const userColumns = new Set(["owner_user_id", "created_by", "updated_by", "uploaded_by", "actor_user_id", "invited_by", "user_id", "recipient_user_id"]);
 const tokenHash = /^[0-9a-f]{64}$/;
 const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -107,7 +110,7 @@ function normalizeInfoScreens(rows: Row[]) {
 }
 
 function readSnapshot(input: unknown): Snapshot {
-  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12 && input.version !== 13 && input.version !== 14 && input.version !== 15)) {
+  if (!record(input) || (input.version !== 7 && input.version !== 8 && input.version !== 9 && input.version !== 10 && input.version !== 11 && input.version !== 12 && input.version !== 13 && input.version !== 14 && input.version !== 15 && input.version !== 16)) {
     throw new Error("The Church Calendar snapshot is invalid.");
   }
   const version = input.version;
@@ -118,7 +121,8 @@ function readSnapshot(input: unknown): Snapshot {
       && (column !== "responsible_contact_id" || key !== "templates" || version >= 11)
       && (column !== "creation_settings" || version >= 12)
       && (column !== "timing" || version >= 14));
-    const legacyMissingTable = (version < 13 && key === "templateImages") || (version < 15 && key === "infoScreens");
+    const legacyMissingTable = (version < 13 && key === "templateImages") || (version < 15 && key === "infoScreens")
+      || (version < 16 && (key === "websiteSettings" || key === "websiteOccurrences"));
     const rows = (version === 7 && key === "eventChatSettings") || (legacyMissingTable && !Object.hasOwn(input, key)) ? [] : input[key];
     if (!Array.isArray(rows) || (legacyMissingTable && rows.length !== 0) || !rows.every((row) => record(row) &&
       Object.keys(row).length === columns.length && columns.every((column) => Object.hasOwn(row, column)))) {
@@ -140,10 +144,14 @@ function readSnapshot(input: unknown): Snapshot {
     throw new Error("A Church Calendar snapshot occurrence has an invalid formatted description override.");
   }
   validateTemplateImages(snapshot);
+  validateWebsiteCalendarSnapshot(snapshot.websiteSettings, snapshot.websiteOccurrences);
   return version >= 12 ? { ...snapshot, templates: snapshot.templates.map(row => normalizeTemplateSettings(row, version >= 14)) } : snapshot;
 }
 
 async function rejectSnapshotDowngrade(client: Pick<PoolClient, "query">, departmentId: string, snapshot: Snapshot) {
+  if (snapshot.version >= 16) return;
+  const website = await client.query("SELECT 1 FROM church_calendar_website_settings WHERE department_id=$1", [departmentId]);
+  if (website.rowCount) throw new Error("The older Church Calendar snapshot omits this location’s Website Calendar.");
   if (snapshot.version >= 15) return;
   const protectedInfoScreens = await client.query(
     "SELECT 1 FROM church_calendar_info_screens WHERE department_id=$1 LIMIT 1", [departmentId],
@@ -290,11 +298,14 @@ function assertDependencies(snapshot: Snapshot, core: unknown) {
 }
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<Snapshot> {
-  const snapshot = { version: 15 } as Snapshot;
+  const snapshot = { version: 16 } as Snapshot;
   for (const key of keys) {
     const table = tables[key];
     const columns = table.columns.split(" ").map((column) => {
       if (wallTimes.has(column)) return `to_char(item.${column},'YYYY-MM-DD HH24:MI:SS.US') AS ${column}`;
+      if (column === "last_import_at" || column === "next_import_at") {
+        return `to_char(item.${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${column}`;
+      }
       if (column === "content") return "replace(encode(item.content,'base64'),chr(10),'') AS content";
       return `item.${column}`;
     }).join(",");
@@ -316,6 +327,15 @@ function mappedRow(row: Row, context: ReplicationRestoreContext) {
 }
 
 async function insert(client: PoolClient, departmentId: string, key: Table, rows: Row[], context: ReplicationRestoreContext) {
+  if (key === "websiteOccurrences") {
+    if (rows.length) await client.query(`
+      INSERT INTO church_calendar_website_occurrences(department_id,appointment_id,original_start,calendar_id,starts_at,projected)
+      SELECT $1,appointment_id,original_start,calendar_id,starts_at,projected
+        FROM jsonb_to_recordset($2::jsonb) AS item(
+          appointment_id uuid,original_start timestamp,calendar_id uuid,starts_at timestamp,projected jsonb)`,
+    [departmentId, JSON.stringify(rows)]);
+    return;
+  }
   const table = tables[key];
   const columns = table.columns.split(" ");
   if (!("child" in table)) columns.unshift("department_id");
@@ -355,7 +375,7 @@ export function registerCalendarReplication(context: ModuleServerContext) {
     return totals.rows[0].count;
   };
   context.replication.register({
-    schemaVersion: "15",
+    schemaVersion: "16",
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean(await count(pool, departmentId) || (await blockers(pool, departmentId)).length);
@@ -403,11 +423,19 @@ export function registerCalendarReplication(context: ModuleServerContext) {
         if (await count(client, departmentId)) throw new Error("The incoming standby snapshot omits existing Church Calendar data.");
         return;
       }
-      await rejectSnapshotDowngrade(client, departmentId, readSnapshot(input));
+      const snapshot = readSnapshot(input);
+      await rejectSnapshotDowngrade(client, departmentId, snapshot);
+      const pageId = snapshot.websiteSettings[0]?.page_id;
+      if (pageId) {
+        const collision = await client.query(
+          "SELECT 1 FROM church_calendar_website_settings WHERE department_id<>$1 AND page_id=$2", [departmentId, pageId],
+        );
+        if (collision.rowCount) throw new Error("The Website Calendar page belongs to another location.");
+      }
     },
     async prepareRestore(client, departmentId, input) {
       if (input === undefined) return;
-      for (const key of ["infoScreens", "eventChatSettings", "calendars", "generations", "tags", "agendaPublications", "signupDeactivations"] as const) {
+      for (const key of ["websiteSettings", "infoScreens", "eventChatSettings", "calendars", "generations", "tags", "agendaPublications", "signupDeactivations"] as const) {
         await client.query(`DELETE FROM ${tables[key].name} WHERE department_id=$1`, [departmentId]);
       }
     },
