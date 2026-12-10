@@ -60,6 +60,7 @@ export async function loadCalendarEmailPeopleGroupLabels(client: PoolClient, {
     const { rows } = await client.query<LabelRow>(
       `SELECT group_row.id,group_row.name AS label FROM church_groups group_row
         WHERE group_row.department_id=$1 AND group_row.id=ANY($2::uuid[])
+          AND smart_church_group_visible(group_row.id,group_row.department_id,$5)
           AND (group_row.status='active' OR (group_row.status IN ('draft','ended') AND ($3::boolean OR EXISTS (
             SELECT 1 FROM group_members member
               JOIN contacts contact ON contact.id=member.contact_id AND contact.department_id=$1 AND contact.archived_at IS NULL
@@ -67,7 +68,7 @@ export async function loadCalendarEmailPeopleGroupLabels(client: PoolClient, {
              FOR SHARE OF contact,member
           ))))
         ORDER BY group_row.id FOR SHARE OF group_row`,
-      [departmentId, groups, hasLocationPermission(viewer.role, viewer.permissions, "groups_manage"), viewer.contact_id],
+      [departmentId, groups, hasLocationPermission(viewer.role, viewer.permissions, "groups_manage"), viewer.contact_id, userId],
     );
     for (const { id, label } of rows) labels.set(`group:${id}`, label);
   }

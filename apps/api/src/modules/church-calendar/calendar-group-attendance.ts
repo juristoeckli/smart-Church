@@ -18,7 +18,7 @@ type Group = { id: string; name: string };
 type Meeting = { id: string; groupId: string; completedAt: Date | null };
 type RosterMember = { groupId: string; contactId: string; firstName: string; lastName: string; role: string | null; status: Status };
 
-async function loadAppointment(database: Pick<PoolClient, "query">, departmentId: string, params: Params, lock = false) {
+async function loadAppointment(database: Pick<PoolClient, "query">, departmentId: string, params: Params, viewerId: string, lock = false) {
   const original = cleanLocalDateTime(params.originalStart);
   if (!original || original !== params.originalStart) return null;
   const { rows: [appointment] } = await database.query<{ title: string; starts_at: string; recurrence: Recurrence | null }>(
@@ -30,7 +30,8 @@ async function loadAppointment(database: Pick<PoolClient, "query">, departmentId
         AND (calendar.scope='community' OR (calendar.scope='group' AND EXISTS(
           SELECT 1 FROM church_groups owner WHERE owner.id=calendar.group_id
             AND owner.department_id=$1 AND owner.status='active' AND owner.source_system IS NULL
-        )))` + (lock ? " FOR UPDATE OF a FOR SHARE OF calendar" : ""), [departmentId, params.appointmentId],
+            AND smart_church_group_visible(owner.id,owner.department_id,$3)
+        )))` + (lock ? " FOR UPDATE OF a FOR SHARE OF calendar" : ""), [departmentId, params.appointmentId, viewerId],
   );
   if (!appointment) return null;
   const { rows: [exception] } = await database.query<{ cancelled: boolean; overrides: Record<string, unknown> | null; extra: boolean }>(
@@ -77,11 +78,11 @@ export function registerCalendarGroupAttendance(app: FastifyInstance, context: M
     if (groupIds.some(id => !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))) {
       return reply.code(400).send({ error: "Choose valid groups for the roster." });
     }
-    const appointment = await loadAppointment(pool!, departmentId, request.params);
+    const appointment = await loadAppointment(pool!, departmentId, request.params, request.authenticatedUser!.id);
     if (!appointment) return reply.code(404).send({ error: "This calendar occurrence is unavailable." });
     const groups = await pool!.query<Group>(
-      "SELECT id,name FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) AND status='active' AND source_system IS NULL ORDER BY lower(name),id",
-      [departmentId, groupIds],
+      "SELECT id,name FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) AND status='active' AND source_system IS NULL AND smart_church_group_visible(id,department_id,$3) ORDER BY lower(name),id",
+      [departmentId, groupIds, request.authenticatedUser!.id],
     );
     if (groups.rows.length !== groupIds.length) return reply.code(404).send({ error: "One or more groups are unavailable at this location." });
     const meetings = await pool!.query<Meeting>(
@@ -123,11 +124,11 @@ export function registerCalendarGroupAttendance(app: FastifyInstance, context: M
     try {
       await client.query("BEGIN");
       if (!await context.lockDepartmentForWrite(client, departmentId)) return reply.code(423).send({ error: "This location is read-only." });
-      const appointment = await loadAppointment(client, departmentId, request.params, true);
+      const appointment = await loadAppointment(client, departmentId, request.params, request.authenticatedUser!.id, true);
       if (!appointment) return reply.code(404).send({ error: "This calendar occurrence is unavailable." });
       const group = await client.query(
-        "SELECT id FROM church_groups WHERE department_id=$1 AND id=$2 AND status='active' AND source_system IS NULL FOR UPDATE",
-        [departmentId, groupId],
+        "SELECT id FROM church_groups WHERE department_id=$1 AND id=$2 AND status='active' AND source_system IS NULL AND smart_church_group_visible(id,department_id,$3) FOR UPDATE",
+        [departmentId, groupId, request.authenticatedUser!.id],
       );
       if (!group.rowCount) return reply.code(404).send({ error: "This group is unavailable at this location." });
       const { rows: [existing] } = await client.query<{ id: string; completed: boolean }>(

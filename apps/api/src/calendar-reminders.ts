@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { addDays, calendarOccurrenceExists, cleanLocalDateTime, localDateTime, startOfDay, type Recurrence } from "./calendar-occurrences.js";
 import { appointmentWallTime, canonicalTimeZone, resolveAppointmentWallTime } from "./calendar-time.js";
+import { calendarOwningGroupVisibleSql } from "./modules/church-calendar/appointment-audience.js";
 
 export type CalendarReminderSchedule = { minutesBefore: number } | { clockTime: string; clockTimeZone: string };
 type CalendarReminderOccurrence = { title: string } & ({ allDay: false; startsAt: number } | { allDay: true; date: string });
@@ -34,6 +35,7 @@ export async function calendarReminderOccurrence(client: Pick<PoolClient, "query
        LEFT JOIN church_calendar_extra_dates extra ON extra.appointment_id=appointment.id AND extra.starts_at=$4::timestamp
        LEFT JOIN church_calendar_appointment_exceptions exception ON exception.appointment_id=appointment.id AND exception.original_start=$4::timestamp
       WHERE appointment.id=$3 AND appointment.department_id=$1 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
+        AND ${calendarOwningGroupVisibleSql("$2")}
         AND (calendar.scope='community' OR calendar.owner_user_id=membership.user_id OR (calendar.scope='group' AND (
           membership.role='site_admin' OR membership.permissions && ARRAY['groups_manage','events_manage']
           OR COALESCE(membership.module_permissions->'church-calendar','[]'::jsonb) @> '["manage"]'::jsonb

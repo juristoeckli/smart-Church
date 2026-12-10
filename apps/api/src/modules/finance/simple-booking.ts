@@ -75,16 +75,21 @@ export function registerSimpleBookingGrants(app: FastifyInstance, context: Modul
 
   app.get(path, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply;
+    const userId = request.authenticatedUser!.id;
+    reply.header("Cache-Control", "private, no-store");
     const [groups, grants] = await Promise.all([
       pool!.query(`SELECT parent.id,parent.name,
         COALESCE(array_agg(DISTINCT trim(member.role) ORDER BY trim(member.role)) FILTER (WHERE member.role IS NOT NULL), '{}') AS roles
         FROM church_groups parent LEFT JOIN group_members member ON member.group_id=parent.id AND member.status='active'
-        WHERE parent.department_id=$1 AND COALESCE(to_jsonb(parent)->>'status','active')='active' GROUP BY parent.id ORDER BY lower(parent.name),parent.id`, [departmentId]),
+        WHERE parent.department_id=$1 AND COALESCE(to_jsonb(parent)->>'status','active')='active'
+          AND smart_church_group_visible(parent.id,parent.department_id,$2)
+        GROUP BY parent.id ORDER BY lower(parent.name),parent.id`, [departmentId, userId]),
       pool!.query<Grant>(`SELECT entry.id,entry.group_id AS "groupId",entry.membership_role AS role,entry.cost_center_id AS "costCenterId",
         entry.active,entry.can_post AS "canPost",entry.can_view_budget AS "canViewBudget",entry.can_view_journal AS "canViewJournal",entry.can_view_donors AS "canViewDonors",
         parent.name AS "groupName" FROM finance_simple_booking_grants entry
         LEFT JOIN church_groups parent ON parent.id=entry.group_id AND parent.department_id=entry.department_id
-        WHERE entry.department_id=$1 ORDER BY entry.active DESC,lower(parent.name),entry.membership_role,entry.id`, [departmentId]),
+        WHERE entry.department_id=$1 AND smart_church_group_visible(entry.group_id,entry.department_id,$2)
+        ORDER BY entry.active DESC,lower(parent.name),entry.membership_role,entry.id`, [departmentId, userId]),
     ]);
     return { groups: groups.rows, grants: grants.rows };
   });
@@ -92,6 +97,7 @@ export function registerSimpleBookingGrants(app: FastifyInstance, context: Modul
   async function write(request: FastifyRequest, reply: FastifyReply, input: GrantInput | ({ id: string } & GrantChange)) {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply;
     if (!validateMutation(request, reply)) return reply;
+    const userId = request.authenticatedUser!.id;
     const existingId = "id" in input ? input.id : undefined;
     const id = existingId ?? randomUUID();
     const client = await pool!.connect();
@@ -102,8 +108,9 @@ export function registerSimpleBookingGrants(app: FastifyInstance, context: Modul
       }
       const previous = "id" in input ? (await client.query<Grant>(`SELECT id,group_id AS "groupId",membership_role AS role,
         cost_center_id AS "costCenterId",active,
-        can_post AS "canPost",can_view_budget AS "canViewBudget",can_view_journal AS "canViewJournal",can_view_donors AS "canViewDonors" FROM finance_simple_booking_grants WHERE department_id=$1 AND id=$2 FOR UPDATE`,
-      [departmentId, id])).rows[0] : undefined;
+        can_post AS "canPost",can_view_budget AS "canViewBudget",can_view_journal AS "canViewJournal",can_view_donors AS "canViewDonors" FROM finance_simple_booking_grants WHERE department_id=$1 AND id=$2
+        AND smart_church_group_visible(group_id,department_id,$3) FOR UPDATE`,
+      [departmentId, id, userId])).rows[0] : undefined;
       if ("id" in input && !previous) {
         await client.query("ROLLBACK"); return reply.code(404).send({ error: "Simple booking grant not found." });
       }
@@ -125,8 +132,9 @@ export function registerSimpleBookingGrants(app: FastifyInstance, context: Modul
         const references = await client.query(`SELECT 1 FROM church_groups parent
           JOIN finance_cost_centers center ON center.id=$3 AND center.department_id=parent.department_id AND center.active
           WHERE parent.department_id=$1 AND parent.id=$2 AND COALESCE(to_jsonb(parent)->>'status','active')='active'
+            AND smart_church_group_visible(parent.id,parent.department_id,$4)
           LIMIT 1 FOR SHARE OF parent,center`,
-        [departmentId,scope.groupId,scope.costCenterId]);
+        [departmentId,scope.groupId,scope.costCenterId,userId]);
         if (!references.rowCount) {
           await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose an active group and cost center from this location." });
         }

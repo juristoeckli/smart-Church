@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { canonicalTimeZone } from "../../calendar-time.js";
 import { isResourceBookingManager } from "../../resource-booking-policy.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
-import { calendarAppointmentAudienceSql, hasGroupVisibility } from "./appointment-audience.js";
+import { calendarAppointmentAudienceSql, calendarOwningGroupVisibleSql, hasGroupVisibility } from "./appointment-audience.js";
 import { calendarInfoScreenSettingsProperties, parseCalendarInfoScreenName, parseCalendarInfoScreenSettings, type CalendarInfoScreenSettings } from "./info-screen-settings.js";
 
 type ScreenInput = CalendarInfoScreenSettings & { name: string };
@@ -52,16 +52,20 @@ export function registerCalendarInfoScreens(app: FastifyInstance, context: Modul
   app.get(base, async (request, reply) => {
     const departmentId = await scope(request, reply);
     if (!departmentId) return reply;
-    const [owned, resources] = await Promise.all([
+    const viewerId = request.authenticatedUser!.id;
+    const [owned, resources, calendars] = await Promise.all([
       context.pool!.query<ScreenRow>(
         "SELECT id,name,settings FROM church_calendar_info_screens WHERE department_id=$1 AND owner_user_id=$2 ORDER BY lower(name),id",
-        [departmentId, request.authenticatedUser!.id],
+        [departmentId, viewerId],
       ),
       visibleResources(context.pool!, request, departmentId),
+      context.pool!.query<{ id: string }>(`SELECT calendar.id FROM church_calendar_calendars calendar
+        WHERE calendar.department_id=$1 AND ${calendarOwningGroupVisibleSql("$2")}`, [departmentId, viewerId]),
     ]);
+    const visibleCalendars = new Set(calendars.rows.map(calendar => calendar.id));
     const screens = owned.rows.flatMap(({ id, name, settings }) => {
       const parsed = parseCalendarInfoScreenSettings(settings);
-      return parsed ? [{ id, name, ...parsed }] : [];
+      return parsed ? [{ id, name, ...parsed, calendarIds: parsed.calendarIds.filter(calendarId => visibleCalendars.has(calendarId)) }] : [];
     });
     return { screens, resources };
   });

@@ -11,10 +11,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, History, Pencil, Plus, Printer, Settings2, Star, X } from "lucide-react";
 import "./resource-scheduler.css";
 
-type Resource = { id: string; name: string; category: string; location: string; active: boolean; marked: boolean; matchesSearch: boolean; requires_approval: boolean; calendarRequired?: boolean; intakeOnly?: boolean; managerBookingOnly?: boolean; visibilityGroupId?: string | null; responsibleUserId?: string | null; totalUnits: number; defaultLeadInMinutes: number; defaultCleanupMinutes: number };
+type Resource = { id: string; name: string; category: string; location: string; active: boolean; marked: boolean; matchesSearch: boolean; requires_approval: boolean; calendarRequired?: boolean; intakeOnly?: boolean; managerBookingOnly?: boolean; visibilityGroupId?: string | null; visibilityGroupRestricted?: boolean; responsibleUserId?: string | null; totalUnits: number; defaultLeadInMinutes: number; defaultCleanupMinutes: number };
 type Booking = { id: string; canEditDetails?: boolean; resourceId: string; resourceName: string; location: string; requestedBy: string | null; requesterName: string; purpose: string; subtitle?: string; description?: string; beneficiaryName?: string | null; startsAt: string; endsAt: string; occurrenceDate: string | null; allDayDate?: string | null; seriesAllDay?: boolean; timeZone: string | null; status: "requested" | "approved" | "declined" | "cancelled"; quantity: number; leadInMinutes: number; cleanupMinutes: number; seriesId: string | null; recurrence: { frequency: string; interval?: number; endsOn?: string; count?: number; weekdays?: number[] } | null; isExtraDate: boolean; hasOccurrenceOverride: boolean; hasLinkedAppointment: boolean; canOpenCalendar?: boolean; canCopy?: boolean; canReassign?: boolean; isIntakeRequest?: boolean; canCancel: boolean; canEditSeries: boolean };
 type BookingCopyDraft = Pick<Booking, "resourceId" | "purpose" | "subtitle" | "description" | "quantity" | "startsAt" | "endsAt" | "leadInMinutes" | "cleanupMinutes"> & { allDay: boolean };
 type Appointment = { appointmentId: string; title: string; occurrenceStartAt: string; calendarName: string };
+const keepVisibilityGroup = "keep-existing";
 type Bootstrap = { resources: Resource[]; bookings: Booking[]; canManage: boolean; canBookForOthers?: boolean; canRequestIntake?: boolean; responsiblePeople?: { id: string; displayName: string }[]; visibilityGroups?: { id: string; name: string }[]; timeZone: string; from: string; to: string };
 type FutureEditForm = { departmentId: string; remainingLimit?: number; count: string; clearCount: boolean; originalEndsOn: string; originalStartsAt: string; originalEndsAt: string; weekdays?: number[]; allDay: boolean; seriesId: string; timeZone: string | null; fromDate: string; purpose: string; subtitle: string; description: string; startsAt: string; endsAt: string; quantity: number; leadInMinutes: number; cleanupMinutes: number; frequency: string; interval: number; endsOn: string };
 type FutureEditPreview = { fromDate: string; occurrenceCount: number; remainingRegularCount?: number | null; addedCount: number; updatedCount: number; cancelledCount: number; approvedCount: number; preservedApprovedCount: number; blockedApprovedCount: number; blockedStartedCount: number; blocked: boolean; calendarRequired?: boolean; managerRequired?: boolean; visibilityRequired?: boolean };
@@ -312,8 +313,18 @@ export function ResourceSchedulerModule({ departmentId, csrfToken, canManage, on
   async function saveResourceSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!editingResource) return;
     const formData = new FormData(event.currentTarget);
+    const visibilityGroup = formData.get("visibilityGroupId");
     try {
-      await mutate(`/api/modules/resource-scheduler/resources/${editingResource.id}/settings`, "PUT", { totalUnits: Number(formData.get("totalUnits")), defaultLeadInMinutes: Number(formData.get("defaultLeadInMinutes")), defaultCleanupMinutes: Number(formData.get("defaultCleanupMinutes")), calendarRequired: formData.get("calendarRequired") === "on", managerBookingOnly: formData.get("managerBookingOnly") === "on", intakeOnly: formData.get("intakeOnly") === "on", responsibleUserId: formData.get("responsibleUserId") || null, visibilityGroupId: formData.get("visibilityGroupId") || null });
+      await mutate(`/api/modules/resource-scheduler/resources/${editingResource.id}/settings`, "PUT", {
+        totalUnits: Number(formData.get("totalUnits")),
+        defaultLeadInMinutes: Number(formData.get("defaultLeadInMinutes")),
+        defaultCleanupMinutes: Number(formData.get("defaultCleanupMinutes")),
+        calendarRequired: formData.get("calendarRequired") === "on",
+        managerBookingOnly: formData.get("managerBookingOnly") === "on",
+        intakeOnly: formData.get("intakeOnly") === "on",
+        responsibleUserId: formData.get("responsibleUserId") || null,
+        ...(visibilityGroup === keepVisibilityGroup ? {} : { visibilityGroupId: visibilityGroup || null }),
+      });
       setEditingResource(null); setNotice("Resource availability settings saved."); await load();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not update resource availability."); }
   }
@@ -599,7 +610,8 @@ export function ResourceSchedulerModule({ departmentId, csrfToken, canManage, on
         <small>Requests stay pending until a manager assigns a specific resource.</small></label>
       <label><span><input type="checkbox" name="managerBookingOnly" defaultChecked={editingResource.managerBookingOnly} /> Only resource managers can make new bookings</span></label>
       <label>Who can see and request this resource
-        <select name="visibilityGroupId" defaultValue={editingResource.visibilityGroupId ?? ""}>
+        <select name="visibilityGroupId" defaultValue={editingResource.visibilityGroupRestricted ? keepVisibilityGroup : editingResource.visibilityGroupId ?? ""}>
+          {editingResource.visibilityGroupRestricted && <option value={keepVisibilityGroup}>Keep current group restriction</option>}
           <option value="">Everyone at this location</option>
           {editingResource.visibilityGroupId && !data.visibilityGroups?.some((group) => group.id === editingResource.visibilityGroupId)
             && <option value={editingResource.visibilityGroupId}>Current group (inactive or unavailable)</option>}

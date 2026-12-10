@@ -5,6 +5,7 @@ export const historicalGroupTypeOptionsSql = `
   FROM group_hierarchy_history history
   JOIN church_groups grp ON grp.department_id=history.department_id AND grp.id=history.group_id
   WHERE history.department_id=$1 AND history.entity_kind='group' AND history.entity_id=grp.id
+    AND smart_church_group_visible(grp.id,grp.department_id,$2)
     AND jsonb_typeof(history.after_data->'group_type')='string'
     AND char_length(btrim(history.after_data->>'group_type')) BETWEEN 1 AND 80
   GROUP BY lower(btrim(history.after_data->>'group_type'))
@@ -18,6 +19,7 @@ export const groupTypeDevelopmentSql = `
     FROM group_hierarchy_history history
     JOIN church_groups grp ON grp.department_id=history.department_id AND grp.id=history.group_id
     WHERE history.department_id=$1 AND history.entity_kind='membership'
+      AND smart_church_group_visible(grp.id,grp.department_id,$7)
       AND history.created_at>=($2::date::timestamp AT TIME ZONE $5::text)
       AND history.created_at<(($3::date+1)::timestamp AT TIME ZONE $5::text)
   ), attributed AS (

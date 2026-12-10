@@ -35,7 +35,8 @@ export async function automaticRoutineAuthority(client: Pick<PoolClient, "query"
              )) AS manage_group
        FROM department_memberships membership JOIN app_users actor ON actor.id=membership.user_id
       WHERE membership.department_id=$1 AND membership.user_id=$3 AND actor.is_enabled AND NOT actor.is_service_user
-        AND NOT (actor.must_change_password AND actor.can_change_password)`,
+        AND NOT (actor.must_change_password AND actor.can_change_password)
+        AND smart_church_group_visible($2,membership.department_id,membership.user_id)`,
     [departmentId, groupId, actorId],
   );
   return grant;
@@ -138,7 +139,7 @@ async function processCandidate(client: PoolClient, context: ModuleServerContext
     }
     if (step.kind === "addToGroup") {
       const target = await client.query(`SELECT id FROM church_groups WHERE id=$1 AND department_id=$2 AND id<>$3
-        AND status='active' AND source_system IS NULL FOR SHARE`, [step.targetGroupId, departmentId, job.group_id]);
+        AND status='active' AND source_system IS NULL AND smart_church_group_visible(id,department_id,$4) FOR SHARE`, [step.targetGroupId, departmentId, job.group_id, job.actor_id]);
       if (!target.rowCount) {
         await finish(client, job.id, "failed", next, "The destination group is no longer an active native group in this location.");
         return result();
@@ -200,10 +201,9 @@ export async function runAutomaticGroupRoutines(context: ModuleServerContext, no
         const change = await processCandidate(client, context, departmentId, candidate, now);
         await client.query("COMMIT");
         if (change) {
-          context.realtime.publish("module:group-operations:changed", departmentId, { action: "automatic-routine-progress", groupId: change.groupId });
-          for (const groupId of change.changedGroupIds) {
+          context.realtime.publish("module:group-operations:changed", departmentId, { action: "automatic-routine-progress" });
+          if (change.changedGroupIds.length > 0) {
             context.realtime.publish("core:groups:changed", departmentId, { action: "automatic-membership-updated" });
-            if (groupId !== change.groupId) context.realtime.publish("module:group-operations:changed", departmentId, { action: "automatic-routine-progress", groupId });
           }
         }
       } catch (error) {

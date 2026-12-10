@@ -17,7 +17,7 @@ type AppointmentRow = {
 };
 type Membership = { userId: string; name: string };
 
-async function currentOccurrence(client: PoolClient, departmentId: string, appointmentId: string, originalStart: string, withDetails = false) {
+async function currentOccurrence(client: PoolClient, departmentId: string, appointmentId: string, originalStart: string, viewerId: string, withDetails = false) {
   const { rows: [appointment] } = await client.query<AppointmentRow>(
     `SELECT calendar.group_id,appointment.recurrence,appointment.all_day,appointment.time_zone,department.time_zone AS location_time_zone,
             to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,
@@ -29,7 +29,8 @@ async function currentOccurrence(client: PoolClient, departmentId: string, appoi
        JOIN church_groups church_group ON church_group.id=calendar.group_id AND church_group.department_id=calendar.department_id
       WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL
         AND calendar.scope='group' AND calendar.archived_at IS NULL AND church_group.status='active'
-      FOR UPDATE OF appointment FOR SHARE OF calendar,church_group${withDetails ? ",department" : ""}`, [appointmentId, departmentId],
+        AND smart_church_group_visible(church_group.id,church_group.department_id,$3)
+      FOR UPDATE OF appointment FOR SHARE OF calendar,church_group${withDetails ? ",department" : ""}`, [appointmentId, departmentId, viewerId],
   );
   if (!appointment) return null;
   const { rows: [exception] } = await client.query<{ cancelled: boolean; overrides: Record<string, unknown> }>(
@@ -71,6 +72,7 @@ async function eligibleMembers(client: PoolClient, departmentId: string, groupId
        JOIN contacts contact ON contact.id=membership.contact_id AND contact.department_id=membership.department_id AND contact.archived_at IS NULL
        JOIN group_members member ON member.group_id=$2 AND member.contact_id=contact.id AND member.status='active'
       WHERE membership.department_id=$1 AND ($3::uuid[] IS NULL OR account.id=ANY($3::uuid[]))
+        AND smart_church_group_visible(member.group_id,membership.department_id,account.id)
       ORDER BY account.display_name,account.id LIMIT 501
       FOR SHARE OF membership,account,contact,member`, [departmentId, groupId, userIds],
   );
@@ -104,7 +106,7 @@ export async function loadCalendarMeetingRequestEmail(client: PoolClient, {
   if (!target) return null;
 
   // Resolve and lock the occurrence first, as the invitation write paths do.
-  const occurrence = await currentOccurrence(client, departmentId, target.appointmentId, target.originalStartAt, true);
+  const occurrence = await currentOccurrence(client, departmentId, target.appointmentId, target.originalStartAt, userId, true);
   if (!occurrence?.details || !(await eligibleMembers(client, departmentId, occurrence.groupId, [userId])).length) return null;
   const { rows: [invitation] } = await client.query<{ invitedAt: Date }>(
     `SELECT invitation.invited_at AS "invitedAt"
@@ -181,7 +183,7 @@ export function registerCalendarMeetingRequests(app: FastifyInstance, context: M
           await client.query("ROLLBACK");
           return reply.code(423).send({ error: "This location is read-only." });
         }
-        const occurrence = await currentOccurrence(client, departmentId, request.params.id, original);
+        const occurrence = await currentOccurrence(client, departmentId, request.params.id, original, request.authenticatedUser!.id);
         if (!occurrence) {
           await client.query("ROLLBACK");
           return reply.code(404).send({ error: "This group appointment occurrence is unavailable." });
@@ -282,6 +284,8 @@ export async function loadOccurrenceRequestScope(
        JOIN group_members member ON member.group_id=calendar.group_id AND member.contact_id=contact.id AND member.status='active'
       WHERE invitation.appointment_id=ANY($3::uuid[]) AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
         AND calendar.scope='group' AND invitation.scheduled_end>now()
+        AND smart_church_group_visible(church_group.id,church_group.department_id,$2)
+        AND smart_church_group_visible(church_group.id,church_group.department_id,invitation.recipient_user_id)
         AND invitation.scheduled_start<=$5 AND invitation.scheduled_end>=$4
       GROUP BY invitation.appointment_id,invitation.original_start,invitation.scheduled_start,invitation.scheduled_end`,
     [departmentId, viewerId, appointmentIds, start, end],

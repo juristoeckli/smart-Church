@@ -46,7 +46,7 @@ export function registerCalendarBookingDecisions(app: FastifyInstance, context: 
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "This location is read-only on this installation." });
       }
-      const appointment = await loadCalendarOccurrence(client, departmentId, id, original, true);
+      const appointment = await loadCalendarOccurrence(client, departmentId, id, original, request.authenticatedUser!.id, true);
       if (!appointment || !canManageCalendar(request, appointment.scope, appointment.owner_user_id)) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "The linked reservation is not available for this occurrence." });
@@ -96,7 +96,7 @@ export function registerCalendarBookingDecisions(app: FastifyInstance, context: 
       await recordResourceBookingDecision(client, departmentId, bookingId, actor, status);
       await client.query("COMMIT");
       context.realtime.publish("module:resource-scheduler:changed", departmentId, {});
-      context.realtime.publish("module:church-calendar:changed", departmentId, { action: "resource-booking-status-updated", appointmentId: id });
+      context.realtime.publish("module:church-calendar:changed", departmentId, { action: "resource-booking-status-updated" });
       return { status };
     } catch (error) {
       await client.query("ROLLBACK");

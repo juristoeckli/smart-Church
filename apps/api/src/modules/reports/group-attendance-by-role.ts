@@ -10,6 +10,7 @@ export const groupAttendanceByRoleSql = `
     JOIN group_meeting_attendance attendance ON attendance.meeting_id=meeting.id
     JOIN contacts person ON person.department_id=meeting.department_id AND person.id=attendance.contact_id
     WHERE meeting.department_id=$1 AND ($2::uuid IS NULL OR meeting.group_id=$2)
+      AND smart_church_group_visible(grp.id,grp.department_id,$6)
       AND meeting.meeting_date BETWEEN $3::date AND $4::date
   ), attributed AS (
     SELECT observed.*,

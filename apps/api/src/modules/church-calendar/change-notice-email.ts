@@ -41,12 +41,13 @@ function changeTarget(departmentId: string, value: unknown): CalendarChangeTarge
   return { appointmentId, originalStartAt };
 }
 
-async function authorizedGroup(client: PoolClient, departmentId: string, appointment: CalendarChangeAppointment) {
+async function authorizedGroup(client: PoolClient, departmentId: string, appointment: CalendarChangeAppointment, userId: string) {
   if (!appointment.group_id) return false;
   const active = await client.query(
     `SELECT 1 FROM church_groups owning_group WHERE id=$1 AND department_id=$2
-      AND COALESCE(to_jsonb(owning_group)->>'status','active')='active' FOR SHARE`,
-    [appointment.group_id, departmentId],
+      AND COALESCE(to_jsonb(owning_group)->>'status','active')='active'
+      AND smart_church_group_visible(owning_group.id,owning_group.department_id,$3) FOR SHARE`,
+    [appointment.group_id, departmentId, userId],
   );
   if (!active.rowCount) return false;
   if (appointment.can_view_all_groups) return true;
@@ -103,7 +104,7 @@ export async function loadCalendarChangeEmail(client: PoolClient, {
       FOR SHARE OF appointment,calendar,site,membership,account,preference,notification`,
     [notificationId, departmentId, userId, target.appointmentId, storedTarget, recipientEmail, notice.kind],
   );
-  if (!appointment || (appointment.scope === "group" && !await authorizedGroup(client, departmentId, appointment))) return null;
+  if (!appointment || (appointment.scope === "group" && !await authorizedGroup(client, departmentId, appointment, userId))) return null;
 
   const { rows: [exception] } = await client.query<{ cancelled: boolean; overrides: Record<string, unknown> }>(
     `SELECT cancelled,overrides FROM church_calendar_appointment_exceptions

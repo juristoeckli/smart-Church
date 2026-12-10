@@ -93,8 +93,9 @@ export function registerSignupAssignment(app: FastifyInstance, context: ModuleSe
                               WHERE form.group_id=groups.id AND form.department_id=groups.department_id)) AS signup,
                   EXISTS (SELECT 1 FROM church_calendar_signup_deactivations job WHERE job.group_id=groups.id) AS managed
              FROM church_groups groups WHERE groups.id=$1 AND groups.department_id=$2 AND groups.source_system IS NULL
-              AND groups.status IN ('active','draft') FOR UPDATE OF groups`,
-          [groupId, departmentId],
+              AND groups.status IN ('active','draft')
+              AND smart_church_group_visible(groups.id,groups.department_id,$3) FOR UPDATE OF groups`,
+          [groupId, departmentId, request.authenticatedUser!.id],
         );
         if (!group) return await fail(404, "Registration group not found in this location.");
         const target = await readOccurrence(client, departmentId, { appointmentId: destinationId, originalStartAt: targetStart });
@@ -126,7 +127,7 @@ export function registerSignupAssignment(app: FastifyInstance, context: ModuleSe
         if (source) await saveLink(client, source, null, actorId);
         await saveLink(client, target, groupId, actorId);
         await client.query("COMMIT");
-        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "registration-group-assigned", appointmentId: target.id });
+        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "registration-group-assigned" });
         context.realtime.publish("core:groups:changed", departmentId, { action: "registration-group-assigned" });
         return reply.send({ groupId, appointment: { appointmentId: target.id, originalStartAt: target.original } });
       } catch (error) {

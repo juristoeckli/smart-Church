@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { calendarOwningGroupVisibleSql } from "./appointment-audience.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
@@ -26,9 +27,10 @@ export function registerCalendarEmailSubscriptions(app: FastifyInstance, context
            ON subscription.calendar_id=calendar.id AND subscription.department_id=$1 AND subscription.user_id=$2
         CROSS JOIN LATERAL (SELECT ($3 AND church_calendar_can_receive_email($1,calendar.id,$2)) AS eligible) access
         WHERE calendar.department_id=$1 AND (subscription.calendar_id IS NOT NULL OR access.eligible)
+          AND ${calendarOwningGroupVisibleSql("$2")}
         ORDER BY "calendarName" NULLS LAST,calendar.id`, [departmentId, userId, enabled],
     );
-    // Users can stop their own stale subscriptions without seeing the old calendar name.
+    // Users can stop subscriptions that remain visible after losing email eligibility.
     return result.rows;
   });
 

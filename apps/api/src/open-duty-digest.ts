@@ -4,6 +4,7 @@ import type { ModuleServerContext } from "./modules/module-sdk.js";
 import { canViewStaffingPosition, readStaffingCategoryMap } from "./event-staffing-categories.js";
 
 const settingsPath = "/api/events/open-duty-digest";
+const subscriptionGroupLimit = 20;
 const managesEvents = "(member.role='site_admin' OR 'events_manage'=ANY(member.permissions))";
 const activeGroup = "COALESCE(to_jsonb(candidate)->>'status','active')='active'";
 const leadGroups = `FROM service_staffing_roles role
@@ -23,14 +24,22 @@ async function readLeaderGroups(db: Query, departmentId: string, userId: string,
   const { rows } = await db.query<GroupChoice>(`SELECT candidate.id,candidate.name ${leadGroups}
     JOIN department_memberships member ON ${ownContact}
     WHERE member.department_id=$1 AND member.user_id=$2 AND ($3::uuid[] IS NULL OR candidate.id=ANY($3))
+      AND smart_church_group_visible(candidate.id,candidate.department_id,member.user_id)
     ORDER BY role.id,candidate.id ${lock ? "FOR SHARE OF role,candidate,link,leadership,leader_contact" : ""}`,
   [departmentId, userId, selected]);
   return [...new Map(rows.map(group => [group.id, group])).values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-async function readManagerGroups(db: Query, departmentId: string) {
+async function readManagerGroups(db: Query, departmentId: string, userId: string) {
   return (await db.query<GroupChoice>(`SELECT candidate.id,candidate.name FROM church_groups candidate
-    WHERE candidate.department_id=$1 AND ${activeGroup} ORDER BY lower(candidate.name),candidate.id`, [departmentId])).rows;
+    WHERE candidate.department_id=$1 AND ${activeGroup} AND smart_church_group_visible(candidate.id,candidate.department_id,$2)
+    ORDER BY lower(candidate.name),candidate.id`, [departmentId, userId])).rows;
+}
+
+async function visibleDigestGroupIds(db: Query, departmentId: string, userId: string, groupIds: string[]) {
+  const { rows } = await db.query<{ id: string }>(`SELECT id FROM unnest($3::uuid[]) AS selection(id)
+    WHERE smart_church_group_visible(id,$1,$2)`, [departmentId, userId, groupIds]);
+  return rows.map(row => row.id);
 }
 
 async function readDigestMembership(db: Query, departmentId: string, userId: string, lock = false) {
@@ -72,18 +81,21 @@ export function registerOpenDutyDigest(app: FastifyInstance, context: Context) {
     if (!departmentId) return reply;
     const userId = request.authenticatedUser!.id;
     const manager = (await readDigestMembership(context.pool!, departmentId, userId))?.manager === true;
-    const eligibleGroups = manager ? await readManagerGroups(context.pool!, departmentId) : await readLeaderGroups(context.pool!, departmentId, userId);
+    const eligibleGroups = manager ? await readManagerGroups(context.pool!, departmentId, userId) : await readLeaderGroups(context.pool!, departmentId, userId);
     if (!manager && !eligibleGroups.length) return { groupIds: [], emailAvailable: false, eligibleGroups };
     const { rows: [saved] } = await context.pool!.query<{ group_ids: string[] }>(
       "SELECT group_ids FROM open_duty_digest_subscriptions WHERE department_id=$1 AND user_id=$2", [departmentId, userId]);
     const eligible = new Set(eligibleGroups.map(group => group.id));
-    const groupIds = (saved?.group_ids ?? []).filter(groupId => manager || eligible.has(groupId));
+    const savedIds = saved?.group_ids ?? [];
+    const groupIds = manager
+      ? await visibleDigestGroupIds(context.pool!, departmentId, userId, savedIds)
+      : savedIds.filter(groupId => eligible.has(groupId));
     return { groupIds, emailAvailable: await canDeliver(departmentId, userId), eligibleGroups };
   });
 
   app.put<{ Body: { groupIds: string[] } }>(settingsPath, {
     schema: { body: { type: "object", additionalProperties: false, required: ["groupIds"], properties: {
-      groupIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
+      groupIds: { type: "array", maxItems: subscriptionGroupLimit, uniqueItems: true, items: { type: "string", format: "uuid" } },
     } } },
   }, async (request, reply) => {
     const departmentId = await location(request, reply);
@@ -111,12 +123,15 @@ export function registerOpenDutyDigest(app: FastifyInstance, context: Context) {
       const saved = await client.query<{ group_ids: string[] }>(
         "SELECT group_ids FROM open_duty_digest_subscriptions WHERE department_id=$1 AND user_id=$2 FOR UPDATE", [departmentId, userId],
       );
-      eligibleGroups = manager ? await readManagerGroups(client, departmentId) : await readLeaderGroups(client, departmentId, userId, null, true);
+      eligibleGroups = manager ? await readManagerGroups(client, departmentId, userId) : await readLeaderGroups(client, departmentId, userId, null, true);
+      const savedIds = saved.rows[0]?.group_ids ?? [];
+      const visibleSavedIds = new Set(await visibleDigestGroupIds(client, departmentId, userId, savedIds));
       if (manager) {
-        const additions = groupIds.filter(id => !saved.rows[0]?.group_ids.includes(id));
+        const additions = groupIds.filter(id => !visibleSavedIds.has(id));
         const active = additions.length ? await client.query(`SELECT candidate.id FROM church_groups candidate
-          WHERE candidate.department_id=$1 AND candidate.id=ANY($2::uuid[]) AND ${activeGroup} ORDER BY candidate.id FOR SHARE`,
-        [departmentId, additions]) : { rowCount: 0 };
+          WHERE candidate.department_id=$1 AND candidate.id=ANY($2::uuid[]) AND ${activeGroup}
+            AND smart_church_group_visible(candidate.id,candidate.department_id,$3) ORDER BY candidate.id FOR SHARE`,
+        [departmentId, additions, userId]) : { rowCount: 0 };
         if (active.rowCount !== additions.length) {
           await client.query("ROLLBACK");
           return reply.code(400).send({ error: "Select active groups from this location." });
@@ -128,7 +143,9 @@ export function registerOpenDutyDigest(app: FastifyInstance, context: Context) {
           return reply.code(403).send({ error: "Select active groups you lead that are linked to a staffing role." });
         }
       }
-      await client.query("UPDATE open_duty_digest_subscriptions SET group_ids=$3 WHERE department_id=$1 AND user_id=$2", [departmentId, userId, groupIds]);
+      const hiddenIds = savedIds.filter(id => !visibleSavedIds.has(id)).slice(0, subscriptionGroupLimit - groupIds.length);
+      await client.query("UPDATE open_duty_digest_subscriptions SET group_ids=$3 WHERE department_id=$1 AND user_id=$2",
+        [departmentId, userId, [...hiddenIds, ...groupIds].sort()]);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
@@ -153,7 +170,8 @@ const pendingRecipients = `
   WHERE cardinality(subscription.group_ids)>0 AND subscription.processed_week IS DISTINCT FROM clock.week
     AND clock.local_now >= clock.week + time '08:00'
     AND (subscription.attempt_week IS DISTINCT FROM clock.week OR subscription.next_attempt_at <= now())
-    AND (${managesEvents} OR EXISTS (SELECT 1 ${leadGroups} WHERE ${ownContact} AND candidate.id=ANY(subscription.group_ids)))
+    AND (${managesEvents} OR EXISTS (SELECT 1 ${leadGroups} WHERE ${ownContact} AND candidate.id=ANY(subscription.group_ids)
+      AND smart_church_group_visible(candidate.id,candidate.department_id,member.user_id)))
     AND account.is_enabled AND NOT account.must_change_password AND NOT account.is_service_user AND NULLIF(btrim(account.email),'') IS NOT NULL`;
 
 type DigestRecipient = {
@@ -273,10 +291,10 @@ export async function deliverOpenDutyDigests(pool: Pool, departmentIds: string[]
         continue;
       }
       const suppressed = await client.query("SELECT 1 FROM module_notification_email_suppressions WHERE email=$1", [recipient.email]);
-      const groupIds = recipient.manager || suppressed.rowCount
-        ? recipient.group_ids
+      const groupIds = suppressed.rowCount ? [] : recipient.manager
+        ? await visibleDigestGroupIds(client, departmentId, userId, recipient.group_ids)
         : (await readLeaderGroups(client, departmentId, userId, recipient.group_ids, true)).map(group => group.id);
-      const duties = suppressed.rowCount ? [] : await loadDigestDuties(client, recipient, groupIds);
+      const duties = await loadDigestDuties(client, recipient, groupIds);
       let retry = false;
       if (duties.length) {
         const language = Object.hasOwn(copy, recipient.language) ? recipient.language as keyof typeof copy : "en";

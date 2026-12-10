@@ -26,7 +26,7 @@ Signed-in location members see assigned tags in the Groups directory. They can f
 
 Core stores native group visibility and location-scoped viewer grants. Existing records with no configured mode keep their signed-in location audience. Public groups can qualify for an anonymous projection while active. Restricted visibility recognizes active membership, Groups managers, and individual viewer grants. Hidden visibility recognizes Groups managers and individual viewer grants. Drafts with public or internal visibility are restricted until activation. Existing public signup links continue to use their own controls.
 
-The shared visibility predicate is being integrated into reads. Group settings and public group pages remain pending while the remaining linked-module access paths are covered.
+The Groups directory, Hierarchy, People, Search, Feed, Chat, Wiki and Check-in apply this policy. Calendar, Group Operations, Reports, staffing, Finance and Resource Scheduler also check visibility when they show or accept linked groups. Existing booking and staffing eligibility rules still apply. Duplicated groups retain the source visibility and start with an empty viewer list. Group settings and public group pages remain pending.
 
 ## Managed group types
 

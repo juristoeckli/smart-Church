@@ -2,6 +2,7 @@ import { canonicalTimeZone } from "../../calendar-time.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
+import { calendarOwningGroupVisibleSql } from "./appointment-audience.js";
 import { calendarBookingWindow, calendarOccurrenceExists, cleanLocalDateTime, localDateTime, wallDate, type Recurrence } from "../../calendar-occurrences.js";
 import { isResourceBookingManager } from "../../resource-booking-policy.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
@@ -18,7 +19,7 @@ const params = {
 } as const;
 const missing = "This linked reservation is no longer available to edit.";
 
-export async function loadCalendarOccurrence(client: PoolClient, departmentId: string, appointmentId: string, originalStart: string, apply: boolean) {
+export async function loadCalendarOccurrence(client: PoolClient, departmentId: string, appointmentId: string, originalStart: string, viewerId: string, apply: boolean) {
   const { rows: [appointment] } = await client.query<{ starts_at: string; ends_at: string; all_day: boolean; time_zone: string | null; location_time_zone: string; recurrence: Recurrence | null; scope: CalendarScope; owner_user_id: string | null }>(
     `SELECT to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,
             to_char(appointment.ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at,
@@ -28,7 +29,8 @@ export async function loadCalendarOccurrence(client: PoolClient, departmentId: s
        JOIN departments site ON site.id=appointment.department_id AND 'resource-scheduler'=ANY(site.enabled_modules)
       WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL
         AND calendar.archived_at IS NULL AND calendar.scope IN ('community','group')
-      ${apply ? "FOR UPDATE OF appointment FOR SHARE OF calendar" : ""}`, [appointmentId, departmentId],
+        AND ${calendarOwningGroupVisibleSql("$3")}
+      ${apply ? "FOR UPDATE OF appointment FOR SHARE OF calendar" : ""}`, [appointmentId, departmentId, viewerId],
   );
   if (!appointment) return null;
   const { rows: [occurrence] } = await client.query<{
@@ -81,7 +83,7 @@ export function registerCalendarBookingDescriptions(app: FastifyInstance, contex
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "This location is read-only on this installation." });
         }
-        const occurrence = await loadCalendarOccurrence(client, departmentId, id, originalStart, apply);
+        const occurrence = await loadCalendarOccurrence(client, departmentId, id, originalStart, request.authenticatedUser!.id, apply);
         if (!occurrence || !canManageCalendar(request, occurrence.scope, occurrence.owner_user_id)) {
           await client.query("ROLLBACK");
           return reply.code(404).send({ error: missing });

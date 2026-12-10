@@ -26,7 +26,7 @@ import { registerCalendarBookingDescriptions } from "./booking-descriptions.js";
 import { loadPublicAgenda, registerCalendarAgendaPublications } from "./calendar-agenda-publications.js";
 import { calendarEmbedContentPolicy, publicEmbedCalendarSelection, publicEmbedDateRange, publicEmbedCalendarWindow, renderCalendarEmbed, type EmbedAppointment, type EmbedSettings } from "./calendar-embed.js";
 import { registerCalendarTagDefinitions } from "./tag-definitions.js";
-import { calendarAppointmentAudienceSql, hasGroupVisibility } from "./appointment-audience.js";
+import { calendarAppointmentAudienceSql, calendarOwningGroupVisibleSql, hasGroupVisibility } from "./appointment-audience.js";
 import { loadOccurrenceRequestScope, occurrenceRequestKey, registerCalendarMeetingRequests } from "./meeting-requests.js";
 import { foldIcsLine, hashFeedToken, icsEscape } from "../../calendar-feed-format.js";
 import { isResourceBookingManager } from "../../resource-booking-policy.js";
@@ -256,7 +256,7 @@ function icsDateTime(value: string) { return value.replace(/[-:]/g, "").replace(
 
 const calendarSubscriptionAudience = `(
   (calendar.scope='personal' AND calendar.owner_user_id=membership.user_id)
-  OR (calendar.scope='group' AND EXISTS (
+  OR (calendar.scope='group' AND smart_church_group_visible(calendar.group_id,calendar.department_id,membership.user_id) AND EXISTS (
     SELECT 1 FROM church_groups church_group WHERE church_group.id=calendar.group_id
       AND church_group.department_id=calendar.department_id AND church_group.status='active'
   ) AND (
@@ -375,7 +375,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!context.validateMutation(request, reply)) return reply;
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const calendar = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null }>("SELECT scope,owner_user_id FROM church_calendar_calendars WHERE id=$1 AND department_id=$2 AND archived_at IS NULL", [request.params.id, departmentId]);
+    const calendar = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null }>(`SELECT scope,owner_user_id FROM church_calendar_calendars calendar
+      WHERE id=$1 AND department_id=$2 AND archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")}`, [request.params.id, departmentId, userId(request)]);
     const row = calendar.rows[0];
     if (!row) return responseError(reply, 404, "Calendar not found.");
     if (row.scope !== "community") return responseError(reply, 400, "Only community calendars can have a public feed.");
@@ -386,7 +387,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
        VALUES($1,$2,$3,$4,NULL) ON CONFLICT(calendar_id) DO UPDATE SET department_id=EXCLUDED.department_id,token_hash=EXCLUDED.token_hash,created_by=EXCLUDED.created_by,created_at=now(),revoked_at=NULL`,
       [request.params.id, departmentId, hashFeedToken(token), userId(request)],
     );
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "public-feed-rotated", calendarId: request.params.id });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "public-feed-rotated" });
     return { url: `/api/public/church-calendar/feed/${token}.ics`, embedUrl: `/api/public/church-calendar/embed/${token}` };
   });
 
@@ -397,12 +398,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!context.validateMutation(request, reply)) return reply;
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const calendar = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null }>("SELECT scope,owner_user_id FROM church_calendar_calendars WHERE id=$1 AND department_id=$2 AND archived_at IS NULL", [request.params.id, departmentId]);
+    const calendar = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null }>(`SELECT scope,owner_user_id FROM church_calendar_calendars calendar
+      WHERE id=$1 AND department_id=$2 AND archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")}`, [request.params.id, departmentId, userId(request)]);
     const row = calendar.rows[0];
     if (!row) return responseError(reply, 404, "Calendar not found.");
     if (row.scope !== "community" || !canManageCalendar(request, row.scope, row.owner_user_id)) return responseError(reply, 403, "You cannot manage this calendar feed.");
     await context.pool.query("UPDATE church_calendar_public_feeds SET revoked_at=now() WHERE calendar_id=$1 AND department_id=$2 AND revoked_at IS NULL", [request.params.id, departmentId]);
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "public-feed-revoked", calendarId: request.params.id });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "public-feed-revoked" });
     return { revoked: true };
   });
 
@@ -644,12 +646,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const availability = await loadCalendarSignupAvailability(context.pool);
     const groups = await context.pool.query(
       `SELECT church_group.id,church_group.name FROM church_groups church_group
-        WHERE church_group.department_id=$1 AND COALESCE(to_jsonb(church_group)->>'status','active')='active' AND ($3 OR EXISTS (SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id WHERE membership.user_id=$2 AND membership.department_id=$1 AND member.group_id=church_group.id))
+        WHERE church_group.department_id=$1 AND COALESCE(to_jsonb(church_group)->>'status','active')='active' AND smart_church_group_visible(church_group.id,church_group.department_id,$2)
+          AND ($3 OR EXISTS (SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id WHERE membership.user_id=$2 AND membership.department_id=$1 AND member.group_id=church_group.id AND member.status='active'))
         ORDER BY church_group.name LIMIT 500`, [departmentId, userId(request), canSeeAllGroups]);
     const signupGroups = availability.signupGroupsAvailable ? (await context.pool.query(
       `SELECT church_group.id,church_group.name,church_group.public_signup_token AS token FROM church_groups church_group
         WHERE church_group.department_id=$1 AND church_group.status='active' AND church_group.public_signup_enabled=true AND church_group.public_signup_token IS NOT NULL AND church_group.source_system IS NULL
-        ORDER BY church_group.name LIMIT 500`, [departmentId])).rows : [];
+           AND smart_church_group_visible(church_group.id,church_group.department_id,$2)
+         ORDER BY church_group.name LIMIT 500`, [departmentId, userId(request)])).rows : [];
     const events = await context.pool.query<{ id: string; title: string; event_date: string }>(
       "SELECT id,title,event_date::text FROM service_events WHERE department_id=$1 ORDER BY event_date DESC,title LIMIT 250", [departmentId]);
     const canSeeAllBookings = isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"));
@@ -714,6 +718,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     JOIN group_members member ON member.group_id=church_group.id AND member.contact_id=membership.contact_id
     WHERE calendar.id=$1 AND calendar.department_id=$2 AND membership.user_id=$3
       AND calendar.scope='group' AND calendar.archived_at IS NULL AND calendar.allow_member_appointments
+      AND smart_church_group_visible(church_group.id,church_group.department_id,$3)
       AND church_group.status='active' AND member.status='active'`;
 
   const calendarSortOrder = { type: "integer", minimum: 0, maximum: 2_147_483_647 } as const;
@@ -737,9 +742,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          LEFT JOIN church_groups church_group ON church_group.id=calendar.group_id AND church_group.department_id=calendar.department_id
          LEFT JOIN department_memberships membership ON membership.department_id=calendar.department_id AND membership.user_id=$2
         WHERE calendar.department_id=$1 AND calendar.archived_at IS NULL
-          AND (calendar.scope='community' OR calendar.owner_user_id=$2 OR (calendar.scope='group' AND ($3 OR EXISTS (
-            SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
-             WHERE membership.user_id=$2 AND membership.department_id=$1 AND member.group_id=calendar.group_id AND member.status='active'))))
+          AND ${calendarAppointmentAudienceSql("$1", "$2", "$3")}
         ORDER BY CASE calendar.scope WHEN 'community' THEN 0 WHEN 'group' THEN 1 ELSE 2 END,calendar.sort_order,calendar.name,calendar.id`,
       [departmentId, userId(request), hasGroupVisibility(request)],
     );
@@ -791,7 +794,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (scope !== "personal" && !canManageCalendar(request, scope, ownerId)) return responseError(reply, 403, "You do not have permission to create a shared calendar.");
     if (scope === "group") {
       if (!request.body.groupId) return responseError(reply, 400, "Choose a group for this calendar.");
-      const group = await context.pool.query("SELECT id FROM church_groups WHERE id=$1 AND department_id=$2", [request.body.groupId, departmentId]);
+      const group = await context.pool.query("SELECT id FROM church_groups WHERE id=$1 AND department_id=$2 AND smart_church_group_visible(id,department_id,$3)", [request.body.groupId, departmentId, userId(request)]);
       if (!group.rowCount) return responseError(reply, 404, "The selected group was not found.");
     }
     const id = randomUUID();
@@ -816,7 +819,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } finally {
       client.release();
     }
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "calendar-created", calendarId: id });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "calendar-created" });
     return reply.code(201).send(created);
   });
 
@@ -848,8 +851,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       const { id } = request.params;
       const { rows: [calendar] } = await client.query<{ scope: CalendarScope; owner_user_id: string | null }>(
-        "SELECT scope,owner_user_id FROM church_calendar_calendars WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR UPDATE",
-        [id, departmentId],
+        `SELECT scope,owner_user_id FROM church_calendar_calendars calendar WHERE id=$1 AND department_id=$2 AND archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")} FOR UPDATE`,
+        [id, departmentId, userId(request)],
       );
       if (!calendar || !canManageCalendar(request, calendar.scope, calendar.owner_user_id)) {
         await client.query("ROLLBACK");
@@ -889,7 +892,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         [id, departmentId, name, request.body.color, request.body.sortOrder ?? null, request.body.allowMemberAppointments ?? null, defaultTemplateId !== undefined, defaultTemplateId ?? null],
       );
       await client.query("COMMIT");
-      context.realtime.publish("module:church-calendar:changed", departmentId, { action: "calendar-updated", calendarId: id });
+      context.realtime.publish("module:church-calendar:changed", departmentId, { action: "calendar-updated" });
       return { id, name, color: request.body.color, ...updated, ...(defaultTemplateId !== undefined ? { defaultServicePlanTemplateId: defaultTemplateId } : {}) };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -934,8 +937,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
              JOIN church_groups church_group ON church_group.id=calendar.group_id AND church_group.department_id=calendar.department_id
             WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL
               AND calendar.archived_at IS NULL AND calendar.scope='group'
+              AND smart_church_group_visible(church_group.id,church_group.department_id,$3)
             ${create ? "FOR UPDATE OF appointment, church_group" : ""}`,
-          [request.params.id, departmentId],
+          [request.params.id, departmentId, userId(request)],
         );
         const row = source.rows[0];
         if (!row) { await client.query("ROLLBACK"); return responseError(reply, 404, "Group appointment not found."); }
@@ -1202,9 +1206,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ...appointments.map((row) => row.signup_group_id).filter((id): id is string => Boolean(id)),
       ...exceptions.rows.map((row) => typeof row.overrides?.signupGroupId === "string" ? row.overrides.signupGroupId : null).filter((id): id is string => Boolean(id)),
     ])];
-    const signupGroups = signupGroupsAvailable && signupGroupIds.length ? await context.pool.query<{ id: string; name: string; public_signup_enabled: boolean; public_signup_token: string | null }>(
-      "SELECT id,name,public_signup_enabled,public_signup_token FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, signupGroupIds],
-    ) : { rows: [] as Array<{ id: string; name: string; public_signup_enabled: boolean; public_signup_token: string | null }> };
+    const signupGroups = signupGroupsAvailable && signupGroupIds.length ? await context.pool.query<{ id: string; name: string; group_visible: boolean; public_signup_enabled: boolean; public_signup_token: string | null }>(
+      "SELECT id,name,public_signup_enabled,public_signup_token,smart_church_group_visible(id,department_id,$3) AS group_visible FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, signupGroupIds, userId(request)],
+    ) : { rows: [] as Array<{ id: string; name: string; group_visible: boolean; public_signup_enabled: boolean; public_signup_token: string | null }> };
     const signupGroupsById = new Map(signupGroups.rows.map((group) => [group.id, group]));
     const eventIds = [...new Set([
       ...appointments.map((row) => row.linked_event_id),
@@ -1344,7 +1348,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           ...(myMeetingResponse ? { myMeetingResponse } : {}),
           resourceBookingIds: seriesBookings.map((booking) => booking.resource_booking_id), resourceBookings,
           resourceWindow: resourceWindow && { startsAt: resourceWindow.startsAtUtc, endsAt: resourceWindow.endsAtUtc },
-          signupGroupId, signupGroupName: signupGroup?.name ?? null,
+          signupGroupId: signupGroup?.group_visible ? signupGroupId : null,
+           signupGroupName: signupGroup?.group_visible ? signupGroup.name : null,
           signupToken: signupGroup?.public_signup_enabled ? signupGroup.public_signup_token : null,
           responsibleContactId: canViewResponsiblePeople && responsibleContactId && responsibleNames.has(responsibleContactId) ? responsibleContactId : null,
           responsiblePersonName: canViewResponsiblePeople && responsibleContactId ? responsibleNames.get(responsibleContactId) ?? null : null,
@@ -1392,8 +1397,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 appointment.signup_group_id,calendar.scope AS calendar_scope,calendar.name AS calendar_name,calendar.owner_user_id,calendar.group_id
            FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
           WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
+            AND ${calendarOwningGroupVisibleSql("$3")}
           FOR UPDATE OF appointment FOR SHARE OF calendar`,
-        [request.params.id, departmentId],
+        [request.params.id, departmentId, userId(request)],
       );
       const row = found.rows[0];
       if (!row) { await client.query("ROLLBACK"); return responseError(reply, 404, "Appointment not found."); }
@@ -1462,8 +1468,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const created = createdGroupIds.length;
       await client.query("COMMIT");
       if (created) {
-        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "registration-groups-generated",
-          ...(row.calendar_scope === "personal" ? {} : { appointmentId: row.id }), created });
+        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "registration-groups-generated" });
         context.realtime.publish("core:groups:changed", departmentId, { action: "registration-group-created" });
       }
       return { created, alreadyLinked, skippedCancelled, skippedInternal, throughDate };
@@ -1493,8 +1498,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 calendar.owner_user_id,calendar.group_id
            FROM church_calendar_appointments appointment JOIN departments department ON department.id=appointment.department_id
            JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
-          WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL FOR UPDATE OF appointment`,
-        [request.params.id, departmentId],
+          WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
+            AND ${calendarOwningGroupVisibleSql("$3")} FOR UPDATE OF appointment`,
+        [request.params.id, departmentId, userId(request)],
       );
       const row = found.rows[0];
       if (!row) { await client.query("ROLLBACK"); return responseError(reply, 404, "Appointment not found."); }
@@ -1659,7 +1665,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         created += 1;
       }
       await client.query("COMMIT");
-      context.realtime.publish("module:church-calendar:changed", departmentId, { action: "service-events-generated", appointmentId: row.id, created });
+      context.realtime.publish("module:church-calendar:changed", departmentId, { action: "service-events-generated" });
       return { preview: false, created, alreadyLinked: starts.filter((start) => Boolean(effectiveLink(start))).length, skippedCancelled: starts.filter((start) => Boolean(byStart.get(start)?.cancelled)).length, throughDate };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
@@ -1675,14 +1681,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const appointment = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null }>(
       `SELECT calendar.scope,calendar.owner_user_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id
-        WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL`, [request.params.id, departmentId]);
+        WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")}`, [request.params.id, departmentId, userId(request)]);
     const row = appointment.rows[0];
     if (!row) return responseError(reply, 404, "Appointment not found.");
     if (!canManageCalendar(request, row.scope, row.owner_user_id)) return responseError(reply, 403, "You cannot change this appointment image.");
     const image = parseCalendarImageUpload(request.body);
     if (typeof image === "string") return responseError(reply, 400, image);
     await storeCalendarAppointmentImage(context.pool, { appointmentId: request.params.id, departmentId, actorId: userId(request), image });
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-image-updated", appointmentId: request.params.id });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-image-updated" });
     return { imageUrl: `/api/modules/church-calendar/appointments/${request.params.id}/image` };
   });
 
@@ -1694,18 +1700,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
     const appointment = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null }>(
-      `SELECT calendar.scope,calendar.owner_user_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL`, [request.params.id, departmentId]);
+      `SELECT calendar.scope,calendar.owner_user_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")}`, [request.params.id, departmentId, userId(request)]);
     if (!appointment.rows[0]) return responseError(reply, 404, "Appointment not found.");
     if (!canManageCalendar(request, appointment.rows[0].scope, appointment.rows[0].owner_user_id)) return responseError(reply, 403, "You cannot change this appointment image.");
     await context.pool.query("DELETE FROM church_calendar_appointment_images WHERE appointment_id=$1 AND department_id=$2", [request.params.id, departmentId]);
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-image-removed", appointmentId: request.params.id });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-image-removed" });
     return { removed: true };
   });
 
   const imageAudience = `WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
-         AND (calendar.scope='community' OR calendar.owner_user_id=$3 OR (calendar.scope='group' AND ($4 OR EXISTS(
-           SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
-            WHERE membership.user_id=$3 AND membership.department_id=$2 AND member.group_id=calendar.group_id AND member.status='active'))))`;
+         AND ${calendarAppointmentAudienceSql("$2", "$3", "$4")}`;
 
   app.get<{ Params: { id: string } }>("/api/modules/church-calendar/appointments/:id/image/metadata", {
     schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
@@ -1766,7 +1770,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           return responseError(reply, 409, "This image was changed or removed. Reload the image and try again.");
         }
         await client.query("COMMIT");
-        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-image-metadata-updated", appointmentId: request.params.id });
+        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-image-metadata-updated" });
         return { metadata, revision };
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -1807,8 +1811,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const calendarResult = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null; time_zone: string }>(
       `SELECT calendar.scope,calendar.owner_user_id,department.time_zone
          FROM church_calendar_calendars calendar JOIN departments department ON department.id=calendar.department_id
-        WHERE calendar.id=$1 AND calendar.department_id=$2 AND calendar.archived_at IS NULL`,
-      [normalized.calendarId, departmentId],
+        WHERE calendar.id=$1 AND calendar.department_id=$2 AND calendar.archived_at IS NULL
+          AND ${calendarOwningGroupVisibleSql("$3")}`,
+      [normalized.calendarId, departmentId, userId(request)],
     );
     const calendar = calendarResult.rows[0];
     if (!calendar) return responseError(reply, 404, "The calendar was not found.");
@@ -1894,7 +1899,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (!event.rowCount) return responseError(reply, 400, "The linked event does not belong to this location.");
     }
     if (normalized.signupGroupId) {
-      const group = await context.pool.query("SELECT id FROM church_groups WHERE id=$1 AND department_id=$2 AND status='active' AND public_signup_enabled=true AND public_signup_token IS NOT NULL AND source_system IS NULL", [normalized.signupGroupId, departmentId]);
+      const group = await context.pool.query("SELECT id FROM church_groups WHERE id=$1 AND department_id=$2 AND status='active' AND public_signup_enabled=true AND public_signup_token IS NOT NULL AND source_system IS NULL AND smart_church_group_visible(id,department_id,$3)", [normalized.signupGroupId, departmentId, userId(request)]);
       if (!group.rowCount) return responseError(reply, 400, "Choose an active public-signup group in this location.");
     }
     const resourceIds = [...new Set(normalized.resourceBookingIds ?? [])];
@@ -1919,8 +1924,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       if (newImage) {
         const { rows: [target] } = await client.query<{ scope: CalendarScope; owner_user_id: string | null }>(
-          "SELECT scope,owner_user_id FROM church_calendar_calendars WHERE id=$1 AND department_id=$2 AND archived_at IS NULL FOR SHARE",
-          [normalized.calendarId, departmentId],
+          `SELECT scope,owner_user_id FROM church_calendar_calendars calendar WHERE id=$1 AND department_id=$2 AND archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")} FOR SHARE`,
+          [normalized.calendarId, departmentId, userId(request)],
         );
         if (!target || !canManageCalendar(request, target.scope, target.owner_user_id)) {
           await client.query("ROLLBACK");
@@ -1959,8 +1964,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             WHERE calendar.id=$1 AND calendar.department_id=$2 AND calendar.archived_at IS NULL
               AND (calendar.scope='community' OR ($3 AND (
                 (calendar.scope='personal' AND calendar.owner_user_id=$4)
-                OR (calendar.scope='group' AND EXISTS (
-                  SELECT 1 FROM church_groups owning_group WHERE owning_group.id=calendar.group_id
+                OR (calendar.scope='group' AND ${calendarOwningGroupVisibleSql("$4")} AND EXISTS (
+                   SELECT 1 FROM church_groups owning_group WHERE owning_group.id=calendar.group_id
                     AND owning_group.department_id=calendar.department_id AND owning_group.status='active' FOR SHARE
                 ))
               ))) FOR SHARE OF calendar`, [normalized.calendarId, departmentId, !isScheduled, userId(request)],
@@ -2095,8 +2100,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-created",
-      ...(calendar.scope === "personal" ? {} : { appointmentId: id }) });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-created" });
     if (createdSignupGroupIds.length) context.realtime.publish("core:groups:changed", departmentId, {
       action: "registration-group-created",
     });
@@ -2114,9 +2118,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               calendar.id AS "calendarId",calendar.name AS "calendarName",calendar.scope AS "calendarScope",calendar.owner_user_id AS "ownerUserId"
          FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id
         WHERE appointment.department_id=$1 AND appointment.archived_at IS NOT NULL AND calendar.archived_at IS NULL
-          AND (calendar.scope='community' OR calendar.owner_user_id=$2 OR (calendar.scope='group' AND ($3 OR EXISTS (
-            SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
-             WHERE membership.user_id=$2 AND membership.department_id=$1 AND member.group_id=calendar.group_id AND member.status='active'))))
+          AND ${calendarAppointmentAudienceSql("$1", "$2", "$3")}
         ORDER BY appointment.archived_at DESC LIMIT 250`, [departmentId, userId(request), hasGroupVisibility(request)]);
     return result.rows.filter((row) => canManageCalendar(request, row.calendarScope, row.ownerUserId));
   });
@@ -2130,12 +2132,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const result = await context.pool.query<{ calendar_scope: CalendarScope; owner_user_id: string | null }>(
       `SELECT calendar.scope AS calendar_scope,calendar.owner_user_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id
-        WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NOT NULL`, [request.params.id, departmentId]);
+        WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NOT NULL AND ${calendarOwningGroupVisibleSql("$3")}`, [request.params.id, departmentId, userId(request)]);
     const row = result.rows[0];
     if (!row) return responseError(reply, 404, "The archived appointment was not found.");
     if (!canManageCalendar(request, row.calendar_scope, row.owner_user_id)) return responseError(reply, 403, "You do not have permission to restore this appointment.");
     await context.pool.query("UPDATE church_calendar_appointments SET archived_at=NULL,updated_at=now() WHERE id=$1 AND department_id=$2", [request.params.id, departmentId]);
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-restored", appointmentId: request.params.id });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-restored" });
     return { restored: true };
   });
 
@@ -2153,7 +2155,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const normalized = normalizeInput(request.body);
     if (typeof normalized === "string") return responseError(reply, 400, normalized);
     const found = await context.pool.query<AppointmentRow>(
-      `SELECT appointment.id,appointment.calendar_id,appointment.title,appointment.subtitle,appointment.description,to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,to_char(appointment.ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at,appointment.all_day,appointment.place,appointment.url,appointment.internal_only,appointment.tags,appointment.recurrence,appointment.linked_event_id,appointment.signup_group_id,appointment.responsible_contact_id,appointment.time_zone,department.time_zone AS location_time_zone,appointment.created_by,calendar.scope AS calendar_scope,calendar.name AS calendar_name,calendar.owner_user_id,calendar.group_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id JOIN departments department ON department.id=appointment.department_id WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL`, [request.params.id, departmentId]);
+      `SELECT appointment.id,appointment.calendar_id,appointment.title,appointment.subtitle,appointment.description,to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,to_char(appointment.ends_at,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at,appointment.all_day,appointment.place,appointment.url,appointment.internal_only,appointment.tags,appointment.recurrence,appointment.linked_event_id,appointment.signup_group_id,appointment.responsible_contact_id,appointment.time_zone,department.time_zone AS location_time_zone,appointment.created_by,calendar.scope AS calendar_scope,calendar.name AS calendar_name,calendar.owner_user_id,calendar.group_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id JOIN departments department ON department.id=appointment.department_id WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")}`, [request.params.id, departmentId, userId(request)]);
     const row = found.rows[0];
     if (!row) return responseError(reply, 404, "The appointment was not found.");
     if (!canManageCalendar(request, row.calendar_scope, row.owner_user_id)) return responseError(reply, 403, "You do not have permission to edit this appointment.");
@@ -2176,12 +2178,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           SELECT 1 FROM church_calendar_appointment_exceptions
            WHERE appointment_id=$5 AND original_start=$6::timestamp AND NOT cancelled
              AND overrides->>'signupGroupId'=church_groups.id::text
-        ))))) AND source_system IS NULL`,
+        ))))) AND source_system IS NULL AND smart_church_group_visible(id,department_id,$7)`,
         [normalized.signupGroupId, departmentId, row.signup_group_id ?? null,
-          Boolean(row.recurrence && scope !== "series" && occurrenceStart), row.id, occurrenceStart]);
+          Boolean(row.recurrence && scope !== "series" && occurrenceStart), row.id, occurrenceStart, userId(request)]);
       if (!group.rowCount) return responseError(reply, 400, "Choose a local group in this location.");
     }
-    const values = normalized;
+    const values = { ...normalized };
     const updateSeriesLinks = normalized.resourceBookingIds !== undefined && !(scope === "occurrence" && row.recurrence);
     const timeZone = normalized.timeZone === undefined ? row.time_zone ?? null : normalized.timeZone;
     const effectiveZone = timeZone ?? (normalized.timeZone === null ? canonicalTimeZone(row.location_time_zone) : null);
@@ -2209,12 +2211,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("ROLLBACK");
         return responseError(reply, 423, "This location is read-only.");
       }
-      const { rows: [current] } = await client.query<{ scope: CalendarScope; owner_user_id: string | null; description: string; description_markdown: string | null }>(
-        `SELECT calendar.scope,calendar.owner_user_id,appointment.description,appointment.description_markdown
+      const { rows: [current] } = await client.query<{ scope: CalendarScope; owner_user_id: string | null; description: string; description_markdown: string | null; signup_group_id: string | null }>(
+        `SELECT calendar.scope,calendar.owner_user_id,appointment.description,appointment.description_markdown,appointment.signup_group_id
          FROM church_calendar_appointments appointment
          JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
          WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
-         FOR UPDATE OF appointment FOR SHARE OF calendar`, [row.id, departmentId],
+           AND ${calendarOwningGroupVisibleSql("$3")}
+         FOR UPDATE OF appointment FOR SHARE OF calendar`, [row.id, departmentId, userId(request)],
       );
       if (!current || !canManageCalendar(request, current.scope, current.owner_user_id)) {
         await client.query("ROLLBACK");
@@ -2224,12 +2227,29 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         "SELECT cancelled,overrides FROM church_calendar_appointment_exceptions WHERE appointment_id=$1 AND original_start=$2::timestamp FOR UPDATE",
         [row.id, occurrenceStart],
       )).rows[0] : undefined;
+      const selectedSignup = scope !== "series" && selected?.overrides && Object.hasOwn(selected.overrides, "signupGroupId")
+        ? selected.overrides.signupGroupId : current.signup_group_id;
+      const { rows: hiddenSignup } = typeof selectedSignup === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(selectedSignup)
+        ? await client.query(`SELECT 1 FROM church_groups
+             WHERE id=$1 AND department_id=$2 AND NOT smart_church_group_visible(id,department_id,$3)`,
+          [selectedSignup, departmentId, userId(request)])
+        : { rows: [] };
+      if (hiddenSignup.length) {
+        if (values.signupGroupId) {
+          await client.query("ROLLBACK");
+          return responseError(reply, 403, "You cannot change this registration link.");
+        }
+        delete values.signupGroupId;
+      }
       const selectedDescription = effectiveCalendarDescription(current, selected?.overrides);
       if (scope === "occurrence" && row.recurrence) {
         noticeOriginalStart = occurrenceStart;
         const overrides = Object.fromEntries(calendarFields.filter(field => field !== "description" && field !== "descriptionMarkdown" && field in values)
           .map(field => [field, values[field]]));
         Object.assign(overrides, calendarDescriptionOverride(values, current, selected?.overrides));
+        if (hiddenSignup.length && typeof selectedSignup === "string" && Object.hasOwn(selected?.overrides ?? {}, "signupGroupId")) {
+          overrides.signupGroupId = selectedSignup;
+        }
         if (!canSeePrivatePeople(request) && !("responsibleContactId" in request.body)
           && selected?.overrides && Object.hasOwn(selected.overrides, "responsibleContactId")) {
           const retainedResponsibleContactId = selected.overrides.responsibleContactId;
@@ -2347,7 +2367,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-updated", appointmentId: row.id, ...(futureAppointmentId ? { futureAppointmentId } : {}), scope });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-updated" });
     return { updated: true, ...(futureAppointmentId ? { futureAppointmentId } : {}), ...(request.body.notifyCreator ? { creatorNotificationQueued } : {}) };
   });
 
@@ -2358,7 +2378,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
     const result = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null }>(
-      `SELECT calendar.scope,calendar.owner_user_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL`, [request.params.id, departmentId]);
+      `SELECT calendar.scope,calendar.owner_user_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")}`, [request.params.id, departmentId, userId(request)]);
     const calendar = result.rows[0];
     if (!calendar) return responseError(reply, 404, "The appointment was not found.");
     if (!canManageCalendar(request, calendar.scope, calendar.owner_user_id)) return responseError(reply, 403, "You do not have permission to view extra dates for this appointment.");
@@ -2379,7 +2399,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       `SELECT calendar.scope,calendar.owner_user_id,COALESCE(appointment.time_zone,department.time_zone) AS time_zone,appointment.all_day
          FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id
          JOIN departments department ON department.id=appointment.department_id
-        WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL`, [request.params.id, departmentId]);
+        WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")}`, [request.params.id, departmentId, userId(request)]);
     const calendar = result.rows[0];
     if (!calendar) return responseError(reply, 404, "The appointment was not found.");
     if (!canManageCalendar(request, calendar.scope, calendar.owner_user_id)) return responseError(reply, 403, "You do not have permission to edit this appointment.");
@@ -2394,7 +2414,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
        ON CONFLICT(appointment_id,starts_at) DO UPDATE SET ends_at=EXCLUDED.ends_at`, [request.params.id, startsAt, endsAt, userId(request), departmentId],
     );
     if (!saved.rowCount) return responseError(reply, 404, "The appointment was not found.");
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "extra-date-added", appointmentId: request.params.id });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "extra-date-added" });
     return reply.code(201).send({ added: true });
   });
 
@@ -2407,7 +2427,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await context.resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
     const result = await context.pool.query<{ scope: CalendarScope; owner_user_id: string | null }>(
-      `SELECT calendar.scope,calendar.owner_user_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL`, [request.params.id, departmentId]);
+      `SELECT calendar.scope,calendar.owner_user_id FROM church_calendar_appointments appointment JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")}`, [request.params.id, departmentId, userId(request)]);
     const calendar = result.rows[0];
     if (!calendar) return responseError(reply, 404, "The appointment was not found.");
     if (!canManageCalendar(request, calendar.scope, calendar.owner_user_id)) return responseError(reply, 403, "You do not have permission to edit extra dates for this appointment.");
@@ -2468,7 +2488,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("ROLLBACK");
       throw error;
     } finally { client.release(); }
-    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "extra-date-removed", appointmentId: request.params.id });
+    context.realtime.publish("module:church-calendar:changed", departmentId, { action: "extra-date-removed" });
     return { deleted: true };
   });
 }

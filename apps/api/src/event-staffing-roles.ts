@@ -74,10 +74,12 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
     const canManage = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
     const { rows } = await pool!.query(`SELECT ${roleColumns},CASE WHEN $2::boolean THEN NULLIF(calendar_title_addition,'') END AS "calendarTitleAddition",
         ARRAY(SELECT link.group_id FROM service_staffing_role_candidate_groups link
-          WHERE $2::boolean AND link.department_id=role.department_id AND link.staffing_role_id=role.id ORDER BY link.group_id) AS "candidateGroupIds",
+          WHERE $2::boolean AND $3::uuid IS NOT NULL AND link.department_id=role.department_id AND link.staffing_role_id=role.id
+            AND smart_church_group_visible(link.group_id,link.department_id,$3) ORDER BY link.group_id) AS "candidateGroupIds",
         ARRAY(SELECT link.group_id FROM service_staffing_role_candidate_groups link
-          WHERE $2::boolean AND link.department_id=role.department_id AND link.staffing_role_id=role.id AND link.self_claim_allowed ORDER BY link.group_id) AS "selfClaimGroupIds"
-      FROM service_staffing_roles role WHERE department_id=$1 ORDER BY archived_at IS NOT NULL,lower(category),sort_order NULLS LAST,lower(name),id`, [departmentId, canManage]);
+          WHERE $2::boolean AND $3::uuid IS NOT NULL AND link.department_id=role.department_id AND link.staffing_role_id=role.id AND link.self_claim_allowed
+            AND smart_church_group_visible(link.group_id,link.department_id,$3) ORDER BY link.group_id) AS "selfClaimGroupIds"
+      FROM service_staffing_roles role WHERE department_id=$1 ORDER BY archived_at IS NOT NULL,lower(category),sort_order NULLS LAST,lower(name),id`, [departmentId, canManage, request.authenticatedUser?.id ?? null]);
     const categories = canManage ? null : await readStaffingCategoryMap(pool!, departmentId);
     const tagCoverage = canManage ? await roleCandidateTagCoverage(pool!, departmentId, request) : undefined;
     return { roles: rows.filter(role => !categories || canViewStaffingPosition(categories, role))
@@ -90,6 +92,8 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
   async function save(request: FastifyRequest, reply: FastifyReply, id?: string, input?: RoleInput) {
     const departmentId = await scope(request, reply, true);
     if (!departmentId || !deps.validateMutation(request, reply)) return reply;
+    const userId = request.authenticatedUser?.id;
+    if (!userId) return reply.code(403).send({ error: "Sign in to manage staffing roles." });
     const name = input?.name.trim();
     const groupIds = input?.candidateGroupIds?.map((groupId) => groupId.toLowerCase());
     const selfClaimGroupIds = input?.selfClaimGroupIds?.map(groupId => groupId.toLowerCase());
@@ -129,9 +133,10 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
       if (groupIds?.length) {
         const groups = await db.query(`SELECT candidate.id FROM church_groups candidate
           WHERE candidate.department_id=$1 AND candidate.id=ANY($2::uuid[])
+            AND smart_church_group_visible(candidate.id,candidate.department_id,$4)
             AND (candidate.status='active' OR EXISTS (SELECT 1 FROM service_staffing_role_candidate_groups saved
               WHERE saved.department_id=$1 AND saved.staffing_role_id=$3 AND saved.group_id=candidate.id))
-          ORDER BY candidate.id FOR SHARE OF candidate`, [departmentId, groupIds, id ?? null]);
+          ORDER BY candidate.id FOR SHARE OF candidate`, [departmentId, groupIds, id ?? null, userId]);
         if (groups.rowCount !== groupIds.length) {
           await db.query("ROLLBACK");
           return reply.code(400).send({ error: "Select active candidate groups from this location." });
@@ -170,7 +175,8 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
       const { category, description, sortOrder, calendarTitleAddition, ...row } = result.rows[0];
       if (groupIds !== undefined) {
         await db.query(`DELETE FROM service_staffing_role_candidate_groups
-          WHERE department_id=$1 AND staffing_role_id=$2 AND NOT (group_id=ANY($3::uuid[]))`, [departmentId, row.id, groupIds]);
+          WHERE department_id=$1 AND staffing_role_id=$2 AND NOT (group_id=ANY($3::uuid[]))
+            AND smart_church_group_visible(group_id,department_id,$4)`, [departmentId, row.id, groupIds, userId]);
         if (groupIds.length) await db.query(`INSERT INTO service_staffing_role_candidate_groups(department_id,staffing_role_id,group_id)
           SELECT $1,$2,group_id FROM unnest($3::uuid[]) AS selected(group_id) ORDER BY group_id ON CONFLICT DO NOTHING`, [departmentId, row.id, groupIds]);
       }
@@ -184,36 +190,39 @@ export function registerEventStaffingRoleRoutes(app: FastifyInstance, deps: Depe
           return reply.code(400).send({ error: "Link at least one active candidate group before restricting assignments." });
         }
       }
-      const links = await db.query<{ group_id: string; self_claim_allowed: boolean; group_active: boolean }>(
-        `SELECT link.group_id,link.self_claim_allowed,COALESCE(to_jsonb(candidate)->>'status','active')='active' AS group_active
+      const links = await db.query<{ group_id: string; self_claim_allowed: boolean; group_active: boolean; visible: boolean }>(
+        `SELECT link.group_id,link.self_claim_allowed,COALESCE(to_jsonb(candidate)->>'status','active')='active' AS group_active,
+                smart_church_group_visible(link.group_id,link.department_id,$3) AS visible
          FROM service_staffing_role_candidate_groups link
          JOIN church_groups candidate ON candidate.department_id=link.department_id AND candidate.id=link.group_id
          WHERE link.department_id=$1 AND link.staffing_role_id=$2 ORDER BY link.group_id FOR SHARE OF candidate`,
-        [departmentId, row.id],
+        [departmentId, row.id, userId],
       );
+      const visibleLinks = links.rows.filter(link => link.visible);
       const selectedClaims = selfClaimGroupIds === undefined
-        ? links.rows.filter(link => link.self_claim_allowed).map(link => link.group_id)
+        ? visibleLinks.filter(link => link.self_claim_allowed).map(link => link.group_id)
         : selfClaimGroupIds;
       const selectedSet = new Set(selectedClaims);
-      if (selfClaimGroupIds !== undefined && links.rows.filter(link => selectedSet.has(link.group_id)
+      if (selfClaimGroupIds !== undefined && visibleLinks.filter(link => selectedSet.has(link.group_id)
         && (link.group_active || link.self_claim_allowed)).length !== selectedSet.size) {
         await db.query("ROLLBACK");
         return reply.code(400).send({ error: "Select active linked groups for volunteer self-claim." });
       }
       if (row.allowSelfClaim && (input?.allowSelfClaim === true || selfClaimGroupIds !== undefined || groupIds !== undefined)
-        && !links.rows.some(link => link.group_active && selectedSet.has(link.group_id))) {
+        && !links.rows.some(link => link.group_active && (link.visible ? selectedSet.has(link.group_id) : link.self_claim_allowed))) {
         await db.query("ROLLBACK");
         return reply.code(400).send({ error: "Select at least one active linked group to allow volunteers to claim this role." });
       }
       if (selfClaimGroupIds !== undefined) await db.query(`UPDATE service_staffing_role_candidate_groups
         SET self_claim_allowed=(group_id=ANY($3::uuid[])) WHERE department_id=$1 AND staffing_role_id=$2
-          AND self_claim_allowed IS DISTINCT FROM (group_id=ANY($3::uuid[]))`, [departmentId, row.id, selfClaimGroupIds]);
+          AND smart_church_group_visible(group_id,department_id,$4)
+          AND self_claim_allowed IS DISTINCT FROM (group_id=ANY($3::uuid[]))`, [departmentId, row.id, selfClaimGroupIds, userId]);
       const tagCoverage = (await roleCandidateTagCoverage(db, departmentId, request, row.id)).get(row.id);
       await db.query("COMMIT");
       return reply.code(id ? 200 : 201).send({ ...row, ...(category ? { category } : {}), ...(description ? { description } : {}),
         ...(sortOrder !== null ? { sortOrder } : {}), ...(calendarTitleAddition ? { calendarTitleAddition } : {}),
         ...(tagCoverage ? { candidateTagMatchedContactIds: [...tagCoverage] } : {}),
-        candidateGroupIds: links.rows.map(({ group_id }) => group_id), selfClaimGroupIds: [...selectedSet].sort() });
+        candidateGroupIds: visibleLinks.map(({ group_id }) => group_id), selfClaimGroupIds: [...selectedSet].sort() });
     } catch (error) {
       await db.query("ROLLBACK");
       if (error && typeof error === "object" && "constraint" in error && error.constraint === "service_staffing_roles_active_key") {

@@ -3,6 +3,8 @@ import { addDays, calendarOccurrenceExists, cleanLocalDateTime, localDateTime, o
 import { appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 
+import { calendarAppointmentAudienceSql } from "./appointment-audience.js";
+
 type Exception = { original: string; cancelled: boolean; overrides: Record<string, unknown> };
 type Appointment = {
   id: string;
@@ -75,9 +77,8 @@ export function registerSignupAppointmentLinks(app: FastifyInstance, context: Mo
          JOIN church_calendar_appointments appointment ON appointment.department_id=groups.department_id
          JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
         WHERE groups.id=$1 AND groups.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
-          AND (calendar.scope='community' OR calendar.owner_user_id=$3 OR (calendar.scope='group' AND ($4 OR EXISTS (
-            SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
-             WHERE membership.user_id=$3 AND membership.department_id=$2 AND member.group_id=calendar.group_id AND member.status='active'))))
+          AND smart_church_group_visible(groups.id,groups.department_id,$3)
+          AND ${calendarAppointmentAudienceSql("$2", "$3", "$4")}
           AND (appointment.signup_group_id=$1 OR EXISTS (SELECT 1 FROM church_calendar_appointment_exceptions linked
             WHERE linked.appointment_id=appointment.id AND NOT linked.cancelled AND linked.overrides->>'signupGroupId'=$1::uuid::text))
         ORDER BY appointment.starts_at DESC,appointment.id LIMIT 100`,

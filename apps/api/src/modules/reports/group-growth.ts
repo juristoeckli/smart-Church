@@ -24,6 +24,7 @@ export const groupGrowthSql = `
     FROM group_hierarchy_history history
     JOIN church_groups current_group ON current_group.department_id=history.department_id AND current_group.id=history.group_id
     WHERE history.department_id=$1 AND history.entity_kind='membership' AND ($2::uuid IS NULL OR history.group_id=$2)
+      AND smart_church_group_visible(current_group.id,current_group.department_id,$7)
       AND history.created_at>=($3::date::timestamp AT TIME ZONE $6::text)
       AND history.created_at<(($4::date+1)::timestamp AT TIME ZONE $6::text)
   ), changes AS (

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { parseCalendarTemplateCreationSettings, parseCalendarTemplateTiming } from "@smart-church/contracts";
+import { calendarOwningGroupVisibleSql } from "./appointment-audience.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { canReadPrivateContactDetails } from "../../location-grants.js";
@@ -109,7 +110,8 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
 
   async function authorize(db: Pick<PoolClient, "query">, request: FastifyRequest, reply: FastifyReply, departmentId: string, id: string, lock = false) {
     const result = await db.query<{ scope: CalendarScope; owner_user_id: string | null }>(`SELECT scope,owner_user_id
-      FROM church_calendar_calendars WHERE department_id=$1 AND id=$2 AND archived_at IS NULL${lock ? " FOR SHARE" : ""}`, [departmentId, id]);
+      FROM church_calendar_calendars calendar WHERE department_id=$1 AND id=$2 AND archived_at IS NULL
+        AND ${calendarOwningGroupVisibleSql("$3")}${lock ? " FOR SHARE" : ""}`, [departmentId, id, request.authenticatedUser!.id]);
     const calendar = result.rows[0];
     if (!calendar || !canManage(request, calendar.scope, calendar.owner_user_id)) {
       reply.code(404).send({ error: "Editable calendar not found." });
@@ -152,8 +154,8 @@ export function registerAppointmentTemplates(app: FastifyInstance, context: Modu
          FROM church_calendar_appointment_template_images image
          JOIN church_calendar_appointment_templates template ON template.id=image.template_id AND template.department_id=image.department_id
          JOIN church_calendar_calendars calendar ON calendar.id=template.calendar_id AND calendar.department_id=template.department_id
-        WHERE template.department_id=$1 AND template.calendar_id=$2 AND template.id=$3 AND calendar.archived_at IS NULL`,
-    [dept, request.params.id, request.params.templateId]);
+        WHERE template.department_id=$1 AND template.calendar_id=$2 AND template.id=$3 AND calendar.archived_at IS NULL
+          AND ${calendarOwningGroupVisibleSql("$4")}`, [dept, request.params.id, request.params.templateId, request.authenticatedUser!.id]);
     if (!file || !canManage(request, file.scope, file.owner_user_id)) {
       return reply.code(404).send({ error: "Appointment template image not found." });
     }

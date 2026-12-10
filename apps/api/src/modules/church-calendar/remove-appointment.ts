@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { calendarOwningGroupVisibleSql } from "./appointment-audience.js";
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { calendarOccurrenceExists, cleanLocalDateTime, type Recurrence } from "../../calendar-occurrences.js";
@@ -82,8 +83,9 @@ export function registerCalendarRemoval(app: FastifyInstance, context: ModuleSer
              JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
              JOIN departments site ON site.id=appointment.department_id
             WHERE appointment.id=$1 AND appointment.department_id=$2 AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
+              AND ${calendarOwningGroupVisibleSql("$3")}
             ${apply ? "FOR UPDATE OF appointment FOR SHARE OF calendar" : ""}`,
-          [id,departmentId],
+          [id, departmentId, actor],
         );
         if (!appointment) return await stop(404, "The appointment was not found.");
         if (!canManageCalendar(request, appointment.scope, appointment.owner_user_id)) return await stop(403, "You do not have permission to remove this appointment.");
@@ -158,7 +160,7 @@ export function registerCalendarRemoval(app: FastifyInstance, context: ModuleSer
         await client.query("COMMIT");
         const released = release ? eligible.length : 0;
         if (released) context.realtime.publish("module:resource-scheduler:changed", departmentId, {});
-        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-removed", appointmentId: id, scope });
+        context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-removed" });
         return { deleted: true, released };
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }

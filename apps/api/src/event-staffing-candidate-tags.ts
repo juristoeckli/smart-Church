@@ -55,9 +55,10 @@ export async function roleCandidateTagCoverage(db: Database, departmentId: strin
       JOIN church_groups group_record ON group_record.id=link.group_id AND group_record.department_id=$1 AND group_record.status='active'
       JOIN group_members member ON member.group_id=link.group_id AND member.status='active'
       JOIN contacts person ON person.id=member.contact_id AND person.department_id=$1 AND person.archived_at IS NULL
-     WHERE link.department_id=$1 AND link.staffing_role_id=ANY($2::uuid[])
+     WHERE link.department_id=$1 AND link.staffing_role_id=ANY($2::uuid[]) AND $3::uuid IS NOT NULL
+       AND smart_church_group_visible(link.group_id,link.department_id,$3)
        AND ${tagMatch("link.staffing_role_id", "member.contact_id")}
-     ORDER BY role_id,member.contact_id`, [departmentId, [...coverage.keys()]]);
+     ORDER BY role_id,member.contact_id`, [departmentId, [...coverage.keys()], request.authenticatedUser?.id ?? null]);
   for (const row of rows) coverage.get(row.role_id)?.add(row.contact_id);
   return coverage;
 }
@@ -87,7 +88,8 @@ async function readTags(db: Database, departmentId: string, id: string) {
 const activeCandidateGroup = `SELECT 1 FROM service_staffing_role_candidate_groups link
   JOIN church_groups group_record ON group_record.department_id=link.department_id AND group_record.id=link.group_id
     AND group_record.status='active'
- WHERE link.department_id=$1 AND link.staffing_role_id=$2`;
+ WHERE link.department_id=$1 AND link.staffing_role_id=$2 AND $3::uuid IS NOT NULL
+   AND smart_church_group_visible(link.group_id,link.department_id,$3)`;
 
 export function registerStaffingCandidateTagRoutes(app: FastifyInstance, deps: Dependencies) {
   const { pool } = deps;
@@ -116,7 +118,7 @@ export function registerStaffingCandidateTagRoutes(app: FastifyInstance, deps: D
     const { rowCount } = await pool!.query("SELECT 1 FROM service_staffing_roles WHERE department_id=$1 AND id=$2", [departmentId, id]);
     if (!rowCount) return reply.code(404).send({ error: "Staffing role not found." });
     const tagIds = await readTags(pool!, departmentId, id);
-    const groupConfigured = Boolean((await pool!.query(activeCandidateGroup + " LIMIT 1", [departmentId, id])).rowCount);
+    const groupConfigured = Boolean((await pool!.query(activeCandidateGroup + " LIMIT 1", [departmentId, id, request.authenticatedUser?.id ?? null])).rowCount);
     const availableTags = await canUseStaffingPeopleTags(pool!, departmentId, request)
       ? (await pool!.query<TagRow>(`SELECT tag.id,tag.label FROM people_record_fields tag
         WHERE ${eligiblePeopleTagFields} ORDER BY lower(tag.label),tag.id`, [departmentId])).rows : [];
@@ -153,7 +155,7 @@ export function registerStaffingCandidateTagRoutes(app: FastifyInstance, deps: D
         return reply.code(409).send({ error: "The candidate tag filter changed. Reload before saving." });
       }
       if (tagIds.length) {
-        const group = await client.query(activeCandidateGroup + " LIMIT 1 FOR SHARE OF group_record", [departmentId, id]);
+        const group = await client.query(activeCandidateGroup + " LIMIT 1 FOR SHARE OF group_record", [departmentId, id, request.authenticatedUser?.id ?? null]);
         if (!group.rowCount) {
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "Link an active candidate group before selecting tags." });

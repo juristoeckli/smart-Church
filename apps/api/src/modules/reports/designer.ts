@@ -27,10 +27,10 @@ const datasetDefinitions: DataSet[] = [
   ], sql: `SELECT first_name AS "firstName",last_name AS "lastName",COALESCE(email,'') AS email,COALESCE(phone,'') AS phone,status,created_at::date::text AS "createdDate" FROM contacts c WHERE c.department_id=$1 ORDER BY c.last_name,c.first_name LIMIT ${MAX_ROWS}` },
   { key: "groups", title: "Groups", permission: "groups", description: "Group directory fields.", fields: [
     { key: "groupName", label: "Group name", type: "text" }, { key: "createdDate", label: "Created date", type: "date" },
-  ], sql: `SELECT name AS "groupName",created_at::date::text AS "createdDate" FROM church_groups WHERE department_id=$1 ORDER BY name LIMIT ${MAX_ROWS}` },
+  ], sql: `SELECT name AS "groupName",created_at::date::text AS "createdDate" FROM church_groups WHERE department_id=$1 AND smart_church_group_visible(id,department_id,$2) ORDER BY name LIMIT ${MAX_ROWS}` },
   { key: "memberships", title: "Group memberships", permission: "groups", description: "Members and roles. Contact fields require private People access.", fields: [
     { key: "groupName", label: "Group", type: "text" }, { key: "firstName", label: "First name", type: "text" }, { key: "lastName", label: "Last name", type: "text" }, { key: "role", label: "Role", type: "text" }, { key: "membershipStatus", label: "Membership status", type: "text" }, { key: "joinedOn", label: "Joined on", type: "date" }, { key: "email", label: "Email", type: "text" },
-  ], sql: `SELECT g.name AS "groupName",c.first_name AS "firstName",c.last_name AS "lastName",m.role,m.status AS "membershipStatus",m.joined_on::text AS "joinedOn",COALESCE(c.email,'') AS email FROM group_members m JOIN church_groups g ON g.id=m.group_id JOIN contacts c ON c.id=m.contact_id AND c.department_id=g.department_id WHERE g.department_id=$1 ORDER BY g.name,c.last_name,c.first_name LIMIT ${MAX_ROWS}` },
+  ], sql: `SELECT g.name AS "groupName",c.first_name AS "firstName",c.last_name AS "lastName",m.role,m.status AS "membershipStatus",m.joined_on::text AS "joinedOn",COALESCE(c.email,'') AS email FROM group_members m JOIN church_groups g ON g.id=m.group_id JOIN contacts c ON c.id=m.contact_id AND c.department_id=g.department_id WHERE g.department_id=$1 AND smart_church_group_visible(g.id,g.department_id,$2) ORDER BY g.name,c.last_name,c.first_name LIMIT ${MAX_ROWS}` },
   { key: "events", title: "Events and attendance", permission: "events", description: "Service dates, attendance totals, and check-in counts.", fields: [
     { key: "eventDate", label: "Date", type: "date" }, { key: "title", label: "Title", type: "text" }, { key: "kind", label: "Type", type: "text" }, { key: "location", label: "Location", type: "text" }, { key: "adults", label: "Adults", type: "number" }, { key: "children", label: "Children", type: "number" }, { key: "checkIns", label: "Check-ins", type: "number" }, { key: "firstTimeVisitors", label: "First-time visitors", type: "number" },
   ], sql: `SELECT event.event_date::text AS "eventDate",event.title,event.kind,event.location,event.attendance_adults AS adults,event.attendance_children AS children,COUNT(checkin.contact_id)::int AS "checkIns",COUNT(checkin.contact_id) FILTER(WHERE checkin.first_time_visitor)::int AS "firstTimeVisitors" FROM service_events event LEFT JOIN event_attendance_checkins checkin ON checkin.event_id=event.id LEFT JOIN contacts contact ON contact.id=checkin.contact_id AND contact.department_id=event.department_id WHERE event.department_id=$1 AND (checkin.contact_id IS NULL OR contact.id IS NOT NULL) GROUP BY event.id ORDER BY event.event_date DESC,event.start_time DESC LIMIT ${MAX_ROWS}` },
@@ -281,7 +281,8 @@ function applyDefinition(inputRows: Array<Record<string, unknown>>, definition: 
   return { columns, rows: filtered.slice(0, maxOutputRows).map((row) => Object.fromEntries(definition.columns.map((key) => [key, row[key] as string | number | boolean | null]))), totalRows: filtered.length, capped: inputRows.length === MAX_ROWS };
 }
 
-async function queryDataset(database: Pool | PoolClient, departmentId: string, dataset: DataSet) {
+async function queryDataset(database: Pool | PoolClient, departmentId: string, dataset: DataSet, viewerId: string) {
+  if (dataset.permission === "groups") return (await database.query<Record<string, unknown>>(dataset.sql, [departmentId, viewerId])).rows;
   if (dataset.key !== "eventFacts") return (await database.query<Record<string, unknown>>(dataset.sql, [departmentId])).rows;
   const calendar = isServerModuleEnabled("church-calendar") ? (await database.query<{ appointments: boolean; generations: boolean }>(
     `${eventCommunityCalendarTablesSql} WHERE EXISTS (
@@ -321,9 +322,9 @@ export function registerReportDesigner(app: FastifyInstance, context: ModuleServ
           ORDER BY field.position,field.label LIMIT 40`, [departmentId, canManageFields],
       )
       : { rows: [] };
-    const membershipCustomKeys = permitted(request, "people") && present?.memberships
+    const membershipCustomKeys = permitted(request, "groups") && permitted(request, "people") && present?.memberships
       ? await database.query<{ key: string }>(
-        "SELECT DISTINCT jsonb_object_keys(custom_fields) AS key FROM group_membership_custom_fields WHERE department_id=$1 ORDER BY key LIMIT 40", [departmentId],
+        "SELECT DISTINCT jsonb_object_keys(custom_fields) AS key FROM group_membership_custom_fields WHERE department_id=$1 AND smart_church_group_visible(group_id,department_id,$2) ORDER BY key LIMIT 40", [departmentId, viewerId],
       )
       : { rows: [] };
     const eventFactFields = permitted(request, "events") && present?.eventFacts
@@ -374,7 +375,7 @@ export function registerReportDesigner(app: FastifyInstance, context: ModuleServ
     if (!dataset) return null;
     const definition = cleanDefinition(input, dataset.fields);
     if (typeof definition === "string") return null;
-    const rows = await queryDataset(database, departmentId, dataset);
+    const rows = await queryDataset(database, departmentId, dataset, ownerId);
     return { dataset: dataset.key, title: `${dataset.title} report`, generatedAt: new Date().toISOString(), ...applyDefinition(rows, definition, dataset, MAX_ROWS) };
   }
   app.get("/api/modules/reports/designer/catalog", async (request, reply) => {
@@ -391,7 +392,7 @@ export function registerReportDesigner(app: FastifyInstance, context: ModuleServ
     const definition = cleanDefinition(input, dataset.fields);
     if (typeof definition === "string") return reply.code(400).send({ error: definition });
     try {
-      const rows = await queryDataset(pool!, departmentId, dataset);
+      const rows = await queryDataset(pool!, departmentId, dataset, request.authenticatedUser!.id);
       const result = applyDefinition(rows, definition, dataset);
       if (dataset.key === "eventFacts") reply.header("Cache-Control", "private, no-store");
       const report = { dataset: dataset.key, title: `${dataset.title} report`, generatedAt: new Date().toISOString(), ...result };

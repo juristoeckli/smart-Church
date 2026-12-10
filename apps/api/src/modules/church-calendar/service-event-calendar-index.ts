@@ -1,6 +1,8 @@
 import type { Pool } from "pg";
 import { calendarOccurrenceExists, type Recurrence } from "../../calendar-occurrences.js";
 
+import { calendarAppointmentAudienceSql } from "./appointment-audience.js";
+
 type ServiceEventCalendarLink = {
   eventId: string;
   calendarId: string;
@@ -43,13 +45,14 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
            to_char(candidate.occurrence_start,'YYYY-MM-DD"T"HH24:MI:SS') AS "originalStartAt",
            to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,appointment.recurrence,
            exception.overrides->>'startsAt' AS "overrideStart",extra.starts_at IS NOT NULL AS extra,
-           CASE WHEN $5 AND signup_group.id IS NOT NULL
+           CASE WHEN $5 AND smart_church_group_visible(signup_group.id,signup_group.department_id,$3)
              THEN jsonb_build_object('id',signup_group.id,'name',signup_group.name) END AS "signupGroup",
            CASE WHEN signup_group.status='active' AND signup_group.source_system IS NULL
                   AND signup_group.public_signup_enabled AND signup_group.public_signup_token IS NOT NULL
                   AND event.cancelled_at IS NULL AND calendar.scope<>'personal'
                   AND NOT appointment.internal_only AND COALESCE(exception.overrides->'internalOnly','false'::jsonb)<>'true'::jsonb
-             THEN jsonb_build_object('name',signup_group.name,'token',signup_group.public_signup_token) END AS "publicSignup"
+             THEN jsonb_build_object('name',CASE WHEN smart_church_group_visible(signup_group.id,signup_group.department_id,$3)
+                     THEN signup_group.name ELSE 'Registration' END,'token',signup_group.public_signup_token) END AS "publicSignup"
       FROM candidates candidate
       JOIN service_events event ON event.department_id=$1 AND event.id=candidate.event_id
         AND ($2::uuid IS NULL OR event.id=$2)
@@ -67,10 +70,7 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
        AND (CASE WHEN exception.overrides ? 'linkedEventId' THEN lower(exception.overrides->>'linkedEventId')
                  ELSE appointment.linked_event_id::text END)=event.id::text
        AND NOT COALESCE(exception.cancelled,false)
-       AND (calendar.scope='community' OR calendar.owner_user_id=$3 OR (calendar.scope='group' AND ($4 OR EXISTS (
-         SELECT 1 FROM department_memberships membership JOIN group_members member ON member.contact_id=membership.contact_id
-          WHERE membership.user_id=$3 AND membership.department_id=$1 AND member.group_id=calendar.group_id AND member.status='active'
-       ))))
+       AND ${calendarAppointmentAudienceSql("$1", "$3", "$4")}
      ORDER BY candidate.occurrence_start,appointment.id`, [
     departmentId, eventId, userId, canViewGroupCalendars, canManageSignupGroups,
     exportFilter?.calendarIds ?? null, exportFilter?.from ?? null, exportFilter?.to ?? null,

@@ -5,6 +5,8 @@ import { appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
 import { applyScheduledEventChat } from "../chat/event-chat.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 
+import { calendarOwningGroupVisibleSql } from "./appointment-audience.js";
+
 type Settings = { calendarIds: string[]; activateDaysBefore: number; deactivateDaysAfter: number };
 type Candidate = {
   event_id: string; original_start: string; starts_at: string; recurrence: Recurrence | null;
@@ -42,7 +44,13 @@ export function registerCalendarEventChatSchedule(
     if (!await chatAvailable(context.pool, departmentId)) return reply.code(409).send({ error: "Chat is unavailable at this location." });
     const { rows } = await context.pool.query<Settings>(`SELECT ${settingsColumns}
       FROM church_calendar_event_chat_settings WHERE department_id=$1`, [departmentId]);
-    return rows[0] ?? emptySettings;
+    const settings = rows[0];
+    if (!settings?.calendarIds.length) return settings ?? emptySettings;
+    const { rows: calendars } = await context.pool.query<{ id: string }>(`SELECT calendar.id FROM church_calendar_calendars calendar
+      WHERE calendar.department_id=$1 AND calendar.id=ANY($2::uuid[]) AND ${calendarOwningGroupVisibleSql("$3")}`,
+    [departmentId, settings.calendarIds, request.authenticatedUser!.id]);
+    const visible = new Set(calendars.map(calendar => calendar.id));
+    return { ...settings, calendarIds: settings.calendarIds.filter(id => visible.has(id)) };
   });
 
   app.put<{ Body: Settings }>(path, { schema: { body: settingsSchema } }, async (request, reply) => {
@@ -64,9 +72,9 @@ export function registerCalendarEventChatSchedule(
       if (!await chatAvailable(client, departmentId)) return await stop(409, "Chat is unavailable at this location.");
       const actor = request.authenticatedUser!.id;
       if (!await authorizedManager(client, departmentId, actor)) return await stop(403, "Calendar and event management access is required.");
-      const calendars = await client.query(`SELECT id FROM church_calendar_calendars
+      const calendars = await client.query(`SELECT id FROM church_calendar_calendars calendar
         WHERE department_id=$1 AND id=ANY($2::uuid[]) AND scope IN ('community','group') AND archived_at IS NULL
-        FOR SHARE`, [departmentId, calendarIds]);
+          AND ${calendarOwningGroupVisibleSql("$3")} FOR SHARE`, [departmentId, calendarIds, actor]);
       if (calendars.rowCount !== calendarIds.length) return await stop(400, "Choose active shared calendars from this location.");
       await client.query(`
         INSERT INTO church_calendar_event_chat_settings(department_id,calendar_ids,activate_days_before,deactivate_days_after,updated_by)
@@ -101,7 +109,7 @@ export function activeCalendarOccurrence(row: Candidate, locationZone: string, n
     && today <= localDateTime(addDays(day, settings.deactivateDaysAfter)).slice(0, 10);
 }
 
-async function activeEventIds(client: PoolClient, departmentId: string, settings: Settings, locationZone: string, now: number) {
+async function activeEventIds(client: PoolClient, departmentId: string, settings: Settings, locationZone: string, now: number, actor: string) {
   if (!settings.calendarIds.length) return new Set<string>();
   // Candidate identity follows Calendar's reverse links. The effective exception can remove or replace the inherited link.
   const { rows } = await client.query<Candidate>(`
@@ -109,7 +117,7 @@ async function activeEventIds(client: PoolClient, departmentId: string, settings
       SELECT appointment.* FROM church_calendar_appointments appointment
       JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
       WHERE appointment.department_id=$1 AND calendar.id=ANY($2::uuid[]) AND calendar.scope IN ('community','group')
-        AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL
+        AND appointment.archived_at IS NULL AND calendar.archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$5")}
     ), candidates AS (
       SELECT id AS appointment_id,starts_at AS occurrence_start FROM selected WHERE linked_event_id IS NOT NULL
       UNION SELECT generation.appointment_id,generation.occurrence_start FROM church_calendar_event_generations generation
@@ -131,7 +139,7 @@ async function activeEventIds(client: PoolClient, departmentId: string, settings
       AND COALESCE(exception.overrides->>'startsAt',to_char(candidate.occurrence_start,${wallFormat})) < $4`,
   [departmentId, settings.calendarIds,
     localDateTime(addDays(new Date(now), -settings.deactivateDaysAfter - 2)).slice(0, 10),
-    localDateTime(addDays(new Date(now), settings.activateDaysBefore + 3)).slice(0, 10)]);
+    localDateTime(addDays(new Date(now), settings.activateDaysBefore + 3)).slice(0, 10), actor]);
   return new Set(rows.filter(row => activeCalendarOccurrence(row, locationZone, now, settings)).map(row => row.event_id));
 }
 
@@ -158,7 +166,7 @@ export async function runCalendarEventChatSchedule(context: ModuleServerContext,
         continue;
       }
       const canActivate = await authorizedManager(client, departmentId, settings.actor);
-      const desired = canActivate ? await activeEventIds(client, departmentId, settings, settings.zone, now) : new Set<string>();
+      const desired = canActivate && settings.actor ? await activeEventIds(client, departmentId, settings, settings.zone, now, settings.actor) : new Set<string>();
       const { rows: active } = await client.query<{ event_id: string }>(`SELECT event_id FROM module_chat_event_links
         WHERE department_id=$1 AND managed_by_schedule AND active`, [departmentId]);
       const existing = new Set(active.map(row => row.event_id));

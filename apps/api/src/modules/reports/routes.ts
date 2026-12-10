@@ -263,12 +263,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       rows = result.rows;
     } else if (reportKey === "group-summary") {
       columns = [{ key: "groupName", label: "Group" }, { key: "memberCount", label: "Members" }, { key: "activeCount", label: "Active" }, { key: "pausedCount", label: "Paused" }, { key: "waitlistCount", label: "Waitlist" }];
-      const result = await db.query("SELECT church_group.name AS \"groupName\",count(group_member.contact_id) FILTER (WHERE contact.id IS NOT NULL)::int AS \"memberCount\",count(group_member.contact_id) FILTER (WHERE contact.id IS NOT NULL AND group_member.status='active')::int AS \"activeCount\",count(group_member.contact_id) FILTER (WHERE contact.id IS NOT NULL AND group_member.status='paused')::int AS \"pausedCount\",count(group_member.contact_id) FILTER (WHERE contact.id IS NOT NULL AND group_member.status='waitlist')::int AS \"waitlistCount\" FROM church_groups church_group LEFT JOIN group_members group_member ON group_member.group_id=church_group.id LEFT JOIN contacts contact ON contact.id=group_member.contact_id AND contact.department_id=church_group.department_id WHERE church_group.department_id=$1 GROUP BY church_group.id,church_group.name ORDER BY church_group.name LIMIT 2000", [departmentId]);
+      const result = await db.query("SELECT church_group.name AS \"groupName\",count(group_member.contact_id) FILTER (WHERE contact.id IS NOT NULL)::int AS \"memberCount\",count(group_member.contact_id) FILTER (WHERE contact.id IS NOT NULL AND group_member.status='active')::int AS \"activeCount\",count(group_member.contact_id) FILTER (WHERE contact.id IS NOT NULL AND group_member.status='paused')::int AS \"pausedCount\",count(group_member.contact_id) FILTER (WHERE contact.id IS NOT NULL AND group_member.status='waitlist')::int AS \"waitlistCount\" FROM church_groups church_group LEFT JOIN group_members group_member ON group_member.group_id=church_group.id LEFT JOIN contacts contact ON contact.id=group_member.contact_id AND contact.department_id=church_group.department_id WHERE church_group.department_id=$1 AND smart_church_group_visible(church_group.id,church_group.department_id,$2) GROUP BY church_group.id,church_group.name ORDER BY church_group.name LIMIT 2000", [departmentId, actorId]);
       rows = result.rows;
     } else if (reportKey === "group-roster") {
       if (!filters.groupId) throw new Error("Choose a group to run this report.");
       columns = [{ key: "firstName", label: "First name" }, { key: "lastName", label: "Last name" }, { key: "role", label: "Role" }, { key: "status", label: "Membership status" }, { key: "joinedOn", label: "Joined on" }, { key: "email", label: "Email" }, { key: "phone", label: "Phone" }];
-      const result = await db.query("SELECT contact.first_name AS \"firstName\",contact.last_name AS \"lastName\",group_member.role,group_member.status,group_member.joined_on::text AS \"joinedOn\",COALESCE(contact.email,'') AS email,COALESCE(contact.phone,'') AS phone FROM group_members group_member JOIN contacts contact ON contact.id=group_member.contact_id JOIN church_groups church_group ON church_group.id=group_member.group_id WHERE church_group.department_id=$1 AND church_group.id=$2 AND contact.department_id=$1 ORDER BY contact.last_name,contact.first_name LIMIT 5000", [departmentId, filters.groupId]);
+      const result = await db.query("SELECT contact.first_name AS \"firstName\",contact.last_name AS \"lastName\",group_member.role,group_member.status,group_member.joined_on::text AS \"joinedOn\",COALESCE(contact.email,'') AS email,COALESCE(contact.phone,'') AS phone FROM group_members group_member JOIN contacts contact ON contact.id=group_member.contact_id JOIN church_groups church_group ON church_group.id=group_member.group_id WHERE church_group.department_id=$1 AND church_group.id=$2 AND contact.department_id=$1 AND smart_church_group_visible(church_group.id,church_group.department_id,$3) ORDER BY contact.last_name,contact.first_name LIMIT 5000", [departmentId, filters.groupId, actorId]);
       rows = result.rows;
     } else if (reportKey === "group-leaders") {
       columns = [{ key: "groupName", label: "Group" }, { key: "firstName", label: "First name" }, { key: "lastName", label: "Last name" }, { key: "role", label: "Role" }, { key: "joinedOn", label: "Membership start" }];
@@ -279,10 +279,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            JOIN contacts contact ON contact.id=group_member.contact_id AND contact.department_id=church_group.department_id
           WHERE church_group.department_id=$1 AND church_group.status='active'
             AND ($2::uuid IS NULL OR church_group.id=$2)
+            AND smart_church_group_visible(church_group.id,church_group.department_id,$3)
             AND regexp_replace(lower(group_member.role),'[^a-z]','','g') IN ('leader','coleader','groupowner','groupmanager')
           ORDER BY church_group.name,regexp_replace(lower(group_member.role),'[^a-z]','','g'),contact.last_name,contact.first_name
           LIMIT 5000`,
-        [departmentId, filters.groupId ?? null],
+        [departmentId, filters.groupId ?? null, actorId],
       );
       rows = result.rows;
     } else if (reportKey === "group-hierarchy") {
@@ -293,12 +294,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 church_group.status,church_group.starts_on::text AS "startsOn",church_group.ends_on::text AS "endsOn"
            FROM church_groups church_group
            LEFT JOIN church_groups parent ON parent.id=church_group.parent_group_id AND parent.department_id=church_group.department_id
+             AND smart_church_group_visible(parent.id,parent.department_id,$3)
            LEFT JOIN church_groups child ON child.parent_group_id=church_group.id AND child.department_id=church_group.department_id AND child.status='active'
+             AND smart_church_group_visible(child.id,child.department_id,$3)
           WHERE church_group.department_id=$1 AND church_group.status='active'
             AND ($2::uuid IS NULL OR church_group.id=$2)
+            AND smart_church_group_visible(church_group.id,church_group.department_id,$3)
           GROUP BY church_group.id,parent.name
           ORDER BY church_group.name LIMIT 5000`,
-        [departmentId, filters.groupId ?? null],
+        [departmentId, filters.groupId ?? null, actorId],
       );
       rows = result.rows;
     } else if (reportKey === "group-growth") {
@@ -309,7 +313,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         { key: "periodStart", label: "Period starts" }, { key: "groupName", label: "Group" }, { key: "groupType", label: "Current group type" },
         { key: "gains", label: "Active gains" }, { key: "losses", label: "Active losses" }, { key: "net", label: "Net change" },
       ];
-      const result = await db.query(groupGrowthSql, [departmentId, filters.groupId ?? null, filters.from, filters.to, filters.period ?? "month", timeZone]);
+      const result = await db.query(groupGrowthSql, [departmentId, filters.groupId ?? null, filters.from, filters.to, filters.period ?? "month", timeZone, actorId]);
       rows = result.rows;
     } else if (reportKey === "group-type-development") {
       if (!validGroupGrowthRange(filters.from, filters.to)) throw new Error("Choose a valid date range of up to 731 calendar days.");
@@ -320,7 +324,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         { key: "typeStatus", label: "Type evidence" }, { key: "gains", label: "Active gains" },
         { key: "losses", label: "Active losses" }, { key: "net", label: "Net change" },
       ];
-      const result = await db.query(groupTypeDevelopmentSql,[departmentId,filters.from,filters.to,filters.period ?? "month",timeZone,filters.groupType ?? null]);
+      const result = await db.query(groupTypeDevelopmentSql,[departmentId,filters.from,filters.to,filters.period ?? "month",timeZone,filters.groupType ?? null,actorId]);
       if (result.rows.length > 5000) throw new Error("Choose a narrower date range or one group type to report at most 5,000 rows.");
       rows = result.rows;
     } else if (reportKey === "group-meeting-attendance") {
@@ -334,9 +338,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            LEFT JOIN group_meeting_attendance attendance ON attendance.meeting_id=meeting.id
            LEFT JOIN contacts contact ON contact.id=attendance.contact_id AND contact.department_id=meeting.department_id
           WHERE meeting.department_id=$1 AND ($2::date IS NULL OR meeting.meeting_date >= $2::date) AND ($3::date IS NULL OR meeting.meeting_date <= $3::date)
-            AND ($4::uuid IS NULL OR meeting.group_id=$4) AND (attendance.contact_id IS NULL OR contact.id IS NOT NULL)
+            AND ($4::uuid IS NULL OR meeting.group_id=$4) AND smart_church_group_visible(meeting.group_id,meeting.department_id,$5)
+            AND (attendance.contact_id IS NULL OR contact.id IS NOT NULL)
           GROUP BY meeting.id,church_group.name ORDER BY meeting.meeting_date DESC,church_group.name LIMIT 5000`,
-        [departmentId, filters.from ?? null, filters.to ?? null, filters.groupId ?? null],
+        [departmentId, filters.from ?? null, filters.to ?? null, filters.groupId ?? null, actorId],
       );
       rows = result.rows;
     } else if (reportKey === "group-attendance-by-role") {
@@ -345,7 +350,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const timeZone = canonicalTimeZone(location.rows[0]?.time_zone) ?? "UTC";
       columns = [{ key: "month", label: "Month" }, { key: "role", label: "Role" }, { key: "present", label: "Present" },
         { key: "absent", label: "Absent" }, { key: "excused", label: "Excused" }];
-      const result = await db.query(groupAttendanceByRoleSql,[departmentId, filters.groupId ?? null, filters.from, filters.to, timeZone]);
+      const result = await db.query(groupAttendanceByRoleSql,[departmentId, filters.groupId ?? null, filters.from, filters.to, timeZone, actorId]);
       rows = result.rows;
     } else if (reportKey === "group-meeting-feedback") {
       columns = [{ key: "meetingDate", label: "Meeting date" }, { key: "groupName", label: "Group" }, { key: "meetingTitle", label: "Meeting" }, { key: "formTitle", label: "Feedback form" }, { key: "responseType", label: "Response type" }, { key: "question", label: "Question" }, { key: "answer", label: "Answer" }, { key: "submittedAt", label: "Submitted" }];
@@ -372,9 +377,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               WHERE question.value->>'id'=answer.question_id LIMIT 1
            ) prompt ON TRUE
           WHERE feedback.department_id=$1 AND ($2::date IS NULL OR meeting.meeting_date >= $2::date) AND ($3::date IS NULL OR meeting.meeting_date <= $3::date)
-            AND ($4::uuid IS NULL OR feedback.group_id=$4)
+            AND ($4::uuid IS NULL OR feedback.group_id=$4) AND smart_church_group_visible(feedback.group_id,feedback.department_id,$5)
           ORDER BY meeting.meeting_date DESC,church_group.name,meeting.created_at DESC,prompt.question_order,feedback.response_type LIMIT 10000`,
-        [departmentId, filters.from ?? null, filters.to ?? null, filters.groupId ?? null],
+        [departmentId, filters.from ?? null, filters.to ?? null, filters.groupId ?? null, actorId],
       );
       rows = result.rows;
     } else if (reportKey === "group-lifecycle") {
@@ -387,10 +392,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 history.before_data->>'parent_group_id' AS "beforeParentId",history.after_data->>'parent_group_id' AS "afterParentId",
                 COALESCE(actor.display_name,'System or imported update') AS actor
            FROM group_hierarchy_history history LEFT JOIN app_users actor ON actor.id=history.actor_user_id
+           LEFT JOIN church_groups current_group ON current_group.id=history.group_id AND current_group.department_id=history.department_id
           WHERE history.department_id=$1 AND history.entity_kind='group'
+            AND (current_group.id IS NULL OR smart_church_group_visible(current_group.id,current_group.department_id,$4))
             AND ($2::date IS NULL OR history.created_at::date >= $2::date) AND ($3::date IS NULL OR history.created_at::date <= $3::date)
           ORDER BY history.created_at DESC,history.id DESC LIMIT 5000`,
-        [departmentId, filters.from ?? null, filters.to ?? null],
+        [departmentId, filters.from ?? null, filters.to ?? null, actorId],
       );
       rows = result.rows;
     } else if (reportKey === "event-attendance") {
@@ -605,13 +612,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;
     if (!hasPermission(request, "groups")) return denied(reply);
-    return (await pool!.query("SELECT id,name FROM church_groups WHERE department_id=$1 ORDER BY name LIMIT 2000", [departmentId])).rows;
+    return (await pool!.query("SELECT id,name FROM church_groups WHERE department_id=$1 AND smart_church_group_visible(id,department_id,$2) ORDER BY name LIMIT 2000", [departmentId, request.authenticatedUser!.id])).rows;
   });
   app.get("/api/modules/reports/historical-group-types", async (request, reply) => {
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;
     if (!(await installedReports(departmentId,request)).some(item => item.key==="group-type-development")) return denied(reply);
-    const result = await pool!.query<{ label: string }>(historicalGroupTypeOptionsSql,[departmentId]);
+    const result = await pool!.query<{ label: string }>(historicalGroupTypeOptionsSql,[departmentId, request.authenticatedUser!.id]);
     return reply.header("Cache-Control","private, no-store").send(result.rows.map(row => row.label));
   });
   app.get<{ Querystring: ExportFormatQuery & ReportFilters & { reportKey?: ReportKey } }>("/api/modules/reports/run", {

@@ -16,10 +16,11 @@ function exactIds(ids: readonly string[]) {
   return [...new Set(ids.filter(id => uuid.test(id)).map(id => id.toLowerCase()))];
 }
 
-async function loadWikiLabels(client: PoolClient, departmentId: string, ids: string[], scope: RecipientScope) {
+async function loadWikiLabels(client: PoolClient, departmentId: string, ids: string[], scope: RecipientScope, userId: string) {
   const { rows } = await client.query<Label>(
     `SELECT page.id,page.title FROM wiki_pages page
       WHERE page.department_id=$1 AND page.id=ANY($2::uuid[]) AND page.status='active'
+        AND (page.audience<>'group' OR smart_church_group_visible(page.audience_group_id,page.department_id,$5))
         AND ($3::boolean OR page.audience='location' OR (page.audience='group' AND EXISTS (
           SELECT 1 FROM church_groups audience_group
           JOIN group_members member ON member.group_id=audience_group.id AND member.status='active'
@@ -28,7 +29,7 @@ async function loadWikiLabels(client: PoolClient, departmentId: string, ids: str
             AND COALESCE(to_jsonb(audience_group)->>'status','active')='active' AND person.id=$4
           FOR SHARE OF audience_group,member,person
         )))
-      ORDER BY page.id FOR SHARE OF page`, [departmentId, ids, scope.wikiManager, scope.contactId],
+      ORDER BY page.id FOR SHARE OF page`, [departmentId, ids, scope.wikiManager, scope.contactId, userId],
   );
   return rows;
 }
@@ -87,7 +88,7 @@ export async function loadCalendarEmailWikiSongLabels(client: PoolClient, {
   );
   if (!scope) return labels;
   if (scope.wikiReady) {
-    for (const { id, title } of await loadWikiLabels(client, departmentId, pages, scope)) labels.set("wiki:" + id, title);
+    for (const { id, title } of await loadWikiLabels(client, departmentId, pages, scope, userId)) labels.set("wiki:" + id, title);
   }
   if (scope.songsReady) {
     for (const { id, title } of await loadSongLabels(client, departmentId, userId, songs, scope.contactId)) labels.set("song:" + id, title);

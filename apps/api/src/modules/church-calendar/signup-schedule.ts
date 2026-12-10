@@ -299,7 +299,7 @@ export async function runScheduledCalendarSignupGroups(context: ModuleServerCont
       const created = appointment && schedule ? await generate(client, appointment, schedule, now) : 0;
       await client.query("COMMIT");
       if (created) {
-        context.realtime.publish("module:church-calendar:changed", department_id, { action: "registration-groups-scheduled", appointmentId: id, created });
+        context.realtime.publish("module:church-calendar:changed", department_id, { action: "registration-groups-scheduled" });
         context.realtime.publish("core:groups:changed", department_id, { action: "registration-groups-scheduled" });
       }
     } catch (error) {

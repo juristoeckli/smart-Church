@@ -748,7 +748,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       context.pool!.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [departmentId]),
       context.pool!.query(`SELECT resource.id,resource.name,resource.category,resource.location,resource.active,resource.requires_approval,resource.calendar_required AS "calendarRequired",resource.manager_booking_only AS "managerBookingOnly",resource.intake_only AS "intakeOnly",
           CASE WHEN $2 THEN resource.responsible_user_id END AS "responsibleUserId",
-          CASE WHEN $2 THEN resource.visibility_group_id END AS "visibilityGroupId",
+          CASE WHEN $2 AND smart_church_group_visible(resource.visibility_group_id,resource.department_id,$3)
+            THEN resource.visibility_group_id END AS "visibilityGroupId",
+          ($2 AND resource.visibility_group_id IS NOT NULL AND NOT smart_church_group_visible(resource.visibility_group_id,resource.department_id,$3))
+            AS "visibilityGroupRestricted",
           ($4::text='' OR (strpos(lower(resource.name),lower($4))>0 OR strpos(lower(resource.category),lower($4))>0 OR strpos(lower(resource.location),lower($4))>0)) AS "matchesSearch",
           EXISTS (SELECT 1 FROM resource_scheduler_marks mark WHERE mark.department_id=resource.department_id AND mark.resource_id=resource.id AND mark.user_id=$3) AS marked,
           COALESCE(settings.total_units,1) AS "totalUnits",COALESCE(settings.default_lead_in_minutes,0) AS "defaultLeadInMinutes",COALESCE(settings.default_cleanup_minutes,0) AS "defaultCleanupMinutes"
@@ -788,10 +791,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ORDER BY booking.starts_at,resource.name,booking.id LIMIT 2000`, [departmentId, from, to, request.query.status && request.query.status !== "all" ? request.query.status : null, request.query.resourceId ?? null, request.authenticatedUser!.id, isManager(request), request.query.markedOnly === "true", search, category, canBookForOthers(request), ...(calendarLinksAvailable ? [sharedCalendarLinkAccess(request).group] : [])]),
       canManage ? resourceBookingReviewers(context.pool!, departmentId) : Promise.resolve([]),
       canManage ? context.pool!.query<{ id: string; name: string }>(
-        "SELECT id,name FROM church_groups groups WHERE department_id=$1 AND (to_jsonb(groups)->>'status')='active' ORDER BY lower(name),id", [departmentId],
+        `SELECT id,name FROM church_groups groups WHERE department_id=$1 AND (to_jsonb(groups)->>'status')='active'
+           AND smart_church_group_visible(id,department_id,$2) ORDER BY lower(name),id`, [departmentId, request.authenticatedUser!.id],
       ).then((result) => result.rows) : Promise.resolve([]),
     ]);
-    return { resources: resources.rows, bookings: bookings.rows, canManage, responsiblePeople, visibilityGroups, timeZone: department.rows[0]?.time_zone ?? "UTC", from, to, canBookForOthers: canBookForOthers(request), canRequestIntake: canRequestResourceIntake(request) };
+    return reply.header("Cache-Control", "private, no-store").send({
+      resources: resources.rows, bookings: bookings.rows, canManage, responsiblePeople, visibilityGroups,
+      timeZone: department.rows[0]?.time_zone ?? "UTC", from, to,
+      canBookForOthers: canBookForOthers(request), canRequestIntake: canRequestResourceIntake(request),
+    });
   });
 
   type BookedDayQuery = { from: string; through: string; resourceId?: string; markedOnly?: boolean; category?: string };
@@ -879,7 +887,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   app.put<{ Params: { resourceId: string }; Body: { totalUnits: number; defaultLeadInMinutes: number; defaultCleanupMinutes: number; calendarRequired?: boolean; responsibleUserId?: string | null; managerBookingOnly?: boolean; intakeOnly?: boolean; visibilityGroupId?: string | null } }>("/api/modules/resource-scheduler/resources/:resourceId/settings", {
-    schema: { params: { type: "object", required: ["resourceId"], properties: { resourceId: { type: "string", format: "uuid" } } }, body: { type: "object", additionalProperties: false, required: ["totalUnits", "defaultLeadInMinutes", "defaultCleanupMinutes"], properties: { totalUnits: { type: "integer", minimum: 1, maximum: 10000 }, defaultLeadInMinutes: { type: "integer", minimum: 0, maximum: 10080 }, defaultCleanupMinutes: { type: "integer", minimum: 0, maximum: 10080 }, calendarRequired: { type: "boolean" }, managerBookingOnly: { type: "boolean" }, intakeOnly: { type: "boolean" }, visibilityGroupId: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] }, responsibleUserId: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] } } } },
+    schema: { params: { type: "object", required: ["resourceId"], properties: { resourceId: { type: "string", format: "uuid" } } }, body: { type: "object", additionalProperties: false, required: ["totalUnits", "defaultLeadInMinutes", "defaultCleanupMinutes"], properties: { totalUnits: { type: "integer", minimum: 1, maximum: 10000 }, defaultLeadInMinutes: { type: "integer", minimum: 0, maximum: 10080 }, defaultCleanupMinutes: { type: "integer", minimum: 0, maximum: 10080 }, calendarRequired: { type: "boolean" }, managerBookingOnly: { type: "boolean" }, intakeOnly: { type: "boolean" }, visibilityGroupId: { type: ["string", "null"], format: "uuid" }, responsibleUserId: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] } } } },
   }, async (request, reply) => {
     const departmentId = await location(request, reply, true);
     if (!departmentId) return reply;
@@ -928,13 +936,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const managerBookingOnly = request.body.managerBookingOnly ?? resource.manager_booking_only;
       const visibilityGroupId = request.body.visibilityGroupId === undefined
         ? resource.visibility_group_id : request.body.visibilityGroupId?.toLowerCase() ?? null;
-      if (visibilityGroupId && visibilityGroupId !== resource.visibility_group_id) {
-        const group = await client.query("SELECT id FROM church_groups groups WHERE id=$1 AND department_id=$2 AND (to_jsonb(groups)->>'status')='active' FOR SHARE",
-          [visibilityGroupId, departmentId]);
-        if (!group.rowCount) {
-          await client.query("ROLLBACK");
-          return reply.code(400).send({ error: "Choose an active group in this location." });
-        }
+      const visibleGroup = visibilityGroupId ? await client.query(
+        `SELECT id FROM church_groups groups WHERE id=$1 AND department_id=$2
+           AND (id=$4 OR (to_jsonb(groups)->>'status')='active')
+           AND smart_church_group_visible(id,department_id,$3) FOR SHARE`,
+        [visibilityGroupId, departmentId, request.authenticatedUser!.id, resource.visibility_group_id],
+      ) : null;
+      const visibilityGroupRestricted = Boolean(visibilityGroupId && !visibleGroup?.rowCount);
+      if (visibilityGroupRestricted && request.body.visibilityGroupId !== undefined) {
+        await client.query("ROLLBACK");
+        return reply.code(400).send({ error: "Choose an available group in this location." });
       }
       if (calendarRequired !== resource.calendar_required || responsibleUserId !== resource.responsible_user_id
           || managerBookingOnly !== resource.manager_booking_only || visibilityGroupId !== resource.visibility_group_id || intakeOnly !== resource.intake_only) {
@@ -943,7 +954,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       await client.query("COMMIT");
       context.realtime.publish("module:resource-scheduler:changed", departmentId, {});
-      return { ...result.rows[0], calendarRequired, responsibleUserId, managerBookingOnly, visibilityGroupId, intakeOnly };
+      return { ...result.rows[0], calendarRequired, responsibleUserId, managerBookingOnly, intakeOnly,
+        visibilityGroupId: visibilityGroupRestricted ? null : visibilityGroupId, visibilityGroupRestricted };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

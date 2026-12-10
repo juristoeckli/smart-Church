@@ -35,9 +35,10 @@ export async function canSelfClaimStaffingRole(db: Query, departmentId: string, 
   return Boolean(eligible.rowCount);
 }
 
-export function staffingGroupMembershipSql(department: string, role: string, contact: string) {
+export function staffingGroupMembershipSql(department: string, role: string, contact: string, viewer?: string) {
+  const visibility = viewer ? ` AND smart_church_group_visible(link.group_id,link.department_id,${viewer})` : "";
   return `EXISTS (SELECT 1 ${groupMembershipJoins}
-    WHERE link.department_id=${department} AND link.staffing_role_id=${role} AND membership.contact_id=${contact})`;
+    WHERE link.department_id=${department} AND link.staffing_role_id=${role} AND membership.contact_id=${contact}${visibility})`;
 }
 
 function assignmentKey(position: Position) {
@@ -132,9 +133,10 @@ export function registerStaffingRoleCandidateLookup(app: FastifyInstance, deps: 
       `SELECT role.id AS "roleId",ARRAY(
         SELECT DISTINCT membership.contact_id ${groupMembershipJoins}
         JOIN contacts person ON person.id=membership.contact_id AND person.department_id=link.department_id AND person.archived_at IS NULL
-        WHERE link.department_id=role.department_id AND link.staffing_role_id=role.id ORDER BY membership.contact_id
+        WHERE link.department_id=role.department_id AND link.staffing_role_id=role.id
+          AND smart_church_group_visible(link.group_id,link.department_id,$3) ORDER BY membership.contact_id
       ) AS "eligibleContactIds" FROM service_staffing_roles role
-      WHERE role.department_id=$1 AND role.id=ANY($2::uuid[]) AND role.only_assign_from_groups ORDER BY role.id`, [departmentId, roleIds],
+      WHERE role.department_id=$1 AND role.id=ANY($2::uuid[]) AND role.only_assign_from_groups ORDER BY role.id`, [departmentId, roleIds, request.authenticatedUser.id],
     );
     return { roles: rows };
   });

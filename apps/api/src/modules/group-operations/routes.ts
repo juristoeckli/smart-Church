@@ -9,7 +9,7 @@ import { registerGroupOperationsReplication } from "./replication.js";
 const uuid = { type: "string", format: "uuid" };
 const date = { type: "string", format: "date" };
 function followUpAudience(manager: string, userId: string) {
-  return `(${manager} OR (
+  return `smart_church_group_visible(task.group_id,task.department_id,${userId}) AND (${manager} OR (
     group_row.status IN ('active','ended')
     AND group_row.source_system IS DISTINCT FROM 'churchtools' AND group_row.source_system IS DISTINCT FROM 'elvanto'
     AND EXISTS (
@@ -21,7 +21,7 @@ function followUpAudience(manager: string, userId: string) {
 }
 
 function certificateIssueAudience(isManager: string, userId: string) {
-  return `(${isManager} OR EXISTS (
+  return `smart_church_group_visible(issue.group_id,issue.department_id,${userId}) AND (${isManager} OR EXISTS (
     SELECT 1 FROM department_memberships membership
      WHERE membership.department_id=issue.department_id AND membership.user_id=${userId} AND membership.contact_id=issue.contact_id
   ))`;
@@ -54,21 +54,29 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (write && !canManage(request)) { reply.code(403).send({ error: "Group management access is required." }); return null; }
     return id;
   }
-  async function existsInLocation(table: "church_groups" | "contacts", id: string, departmentId: string) {
-    const db = pool as NonNullable<typeof pool>;
-    if (!db) return false;
-    const result = await db!.query(`SELECT id FROM ${table} WHERE id=$1 AND department_id=$2`, [id, departmentId]);
-    return (result?.rowCount ?? 0) > 0;
+  async function contactExists(id: string, departmentId: string) {
+    const result = await pool!.query("SELECT id FROM contacts WHERE id=$1 AND department_id=$2", [id, departmentId]);
+    return Boolean(result.rowCount);
+  }
+  async function groupVisibleTo(request: FastifyRequest, groupId: string, departmentId: string) {
+    const result = await pool!.query(
+      "SELECT 1 FROM church_groups WHERE id=$1 AND department_id=$2 AND smart_church_group_visible(id,department_id,$3)",
+      [groupId, departmentId, request.authenticatedUser?.id ?? null],
+    );
+    return Boolean(result.rowCount);
   }
   async function canManageGroup(request: FastifyRequest, groupId: string, departmentId: string) {
-    if (canManage(request)) return true;
     const result = await pool!.query(
-      `SELECT 1 FROM group_members member
-         JOIN department_memberships account ON account.contact_id=member.contact_id
-         JOIN church_groups church_group ON church_group.id=member.group_id AND church_group.department_id=$2
-        WHERE member.group_id=$1 AND account.department_id=$2 AND account.user_id=$3 AND member.status='active'
-          AND regexp_replace(lower(member.role),'[^a-z]','','g') IN ('leader','coleader','groupowner','groupmanager') LIMIT 1`,
-      [groupId, departmentId, request.authenticatedUser?.id],
+      `SELECT 1 FROM church_groups church_group
+        WHERE church_group.id=$1 AND church_group.department_id=$2
+          AND smart_church_group_visible(church_group.id,church_group.department_id,$3)
+          AND ($4::boolean OR EXISTS (
+            SELECT 1 FROM group_members member
+            JOIN department_memberships account ON account.contact_id=member.contact_id
+            WHERE member.group_id=church_group.id AND account.department_id=$2 AND account.user_id=$3 AND member.status='active'
+              AND regexp_replace(lower(member.role),'[^a-z]','','g') IN ('leader','coleader','groupowner','groupmanager')
+          ))`,
+      [groupId, departmentId, request.authenticatedUser?.id ?? null, canManage(request)],
     );
     return Boolean(result.rowCount);
   }
@@ -78,29 +86,32 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          FROM group_members member
          JOIN department_memberships account ON account.contact_id=member.contact_id AND account.department_id=$2 AND account.user_id=$3
          JOIN church_groups group_row ON group_row.id=member.group_id AND group_row.department_id=$2
-        WHERE member.group_id=$1 AND member.status='active' LIMIT 1`,
+        WHERE member.group_id=$1 AND member.status='active'
+          AND smart_church_group_visible(group_row.id,group_row.department_id,$3) LIMIT 1`,
       [groupId, departmentId, request.authenticatedUser?.id],
     );
     return result.rows[0]?.contactId ?? null;
   }
   async function recordAudit(departmentId: string, groupId: string, request: FastifyRequest, action: string, recordId: string | null, details: object = {}) {
     await pool!.query("INSERT INTO group_operations_audit(id,department_id,group_id,actor_user_id,action,record_id,details) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)", [randomUUID(), departmentId, groupId, request.authenticatedUser?.id ?? null, action, recordId, JSON.stringify(details)]);
-    realtime.publish("module:group-operations:changed", departmentId, { action, groupId, recordId });
+    realtime.publish("module:group-operations:changed", departmentId, { action });
   }
 
   registerAutomaticGroupRoutines(app, context, canManageGroup);
 
   app.get("/api/modules/group-operations/bootstrap", async (request, reply) => {
     const departmentId = await department(request, reply); if (!departmentId) return reply;
-    const groups = await pool!.query("SELECT id,name,description FROM church_groups WHERE department_id=$1 ORDER BY lower(name),id LIMIT 2000", [departmentId]);
+    const groups = await pool!.query("SELECT id,name,description FROM church_groups WHERE department_id=$1 AND smart_church_group_visible(id,department_id,$2) ORDER BY lower(name),id LIMIT 2000", [departmentId, request.authenticatedUser?.id ?? null]);
     return { groups: groups.rows, canManage: canManage(request) };
   });
-  app.get<{ Querystring: { groupId?: string } }>("/api/modules/group-operations/members", async (request, reply) => {
+  app.get<{ Querystring: { groupId?: string } }>("/api/modules/group-operations/members", {
+    schema: { querystring: { type: "object", properties: { groupId: uuid } } },
+  }, async (request, reply) => {
     const departmentId = await department(request, reply); if (!departmentId) return reply;
-    if (!request.query.groupId || !(await existsInLocation("church_groups", request.query.groupId, departmentId))) return reply.code(400).send({ error: "Choose a group from this location." });
+    if (!request.query.groupId || !(await groupVisibleTo(request, request.query.groupId, departmentId))) return reply.code(400).send({ error: "Choose a group from this location." });
     return (await pool!.query(`SELECT person.id,person.first_name AS "firstName",person.last_name AS "lastName",person.email,member.role
       FROM group_members member JOIN contacts person ON person.id=member.contact_id AND person.department_id=$1
-      WHERE member.group_id=$2 AND member.status='active' ORDER BY person.last_name,person.first_name LIMIT 2000`, [departmentId, request.query.groupId])).rows;
+      WHERE member.group_id=$2 AND member.status='active' AND smart_church_group_visible(member.group_id,person.department_id,$3) ORDER BY person.last_name,person.first_name LIMIT 2000`, [departmentId, request.query.groupId, request.authenticatedUser?.id ?? null])).rows;
   });
 
   app.get<{ Querystring: { groupId: string; meetingId?: string } }>("/api/modules/group-operations/meeting-feedback", {
@@ -136,7 +147,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     schema: { querystring: { type: "object", additionalProperties: false, required: ["groupId"], properties: { groupId: uuid } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply); if (!departmentId) return reply;
-    if (!(await existsInLocation("church_groups", request.query.groupId, departmentId))) return reply.code(404).send({ error: "Group not found in this location." });
+    if (!(await groupVisibleTo(request, request.query.groupId, departmentId))) return reply.code(404).send({ error: "Group not found in this location." });
     return { canSubmitFeedback: Boolean(await activeGroupContact(request, request.query.groupId, departmentId)), canManageFeedback: await canManageGroup(request, request.query.groupId, departmentId) };
   });
 
@@ -189,7 +200,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         `SELECT member.contact_id FROM group_members member
          JOIN department_memberships account ON account.contact_id=member.contact_id AND account.department_id=$2 AND account.user_id=$3
          JOIN church_groups group_row ON group_row.id=member.group_id AND group_row.department_id=$2
-         WHERE member.group_id=$1 AND member.status='active' FOR SHARE OF member,account`,
+         WHERE member.group_id=$1 AND member.status='active'
+           AND smart_church_group_visible(group_row.id,group_row.department_id,$3) FOR SHARE OF member,account,group_row`,
         [request.body.groupId, departmentId, request.authenticatedUser?.id],
       );
       if (!membership.rowCount) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "An active group membership and linked location account are required." }); }
@@ -234,7 +246,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     finally { client.release(); }
     if (anonymousResponse) {
       await pool!.query("INSERT INTO group_operations_audit(id,department_id,group_id,actor_user_id,action,record_id,details) VALUES($1,$2,$3,NULL,'attendee_meeting_feedback_saved',$4,$5::jsonb)", [randomUUID(), departmentId, request.body.groupId, request.body.meetingId, JSON.stringify({ anonymous: true, answerCount })]);
-      realtime.publish("module:group-operations:changed", departmentId, { action: "attendee_meeting_feedback_saved", groupId: request.body.groupId, recordId: request.body.meetingId });
+      realtime.publish("module:group-operations:changed", departmentId, { action: "attendee_meeting_feedback_saved" });
     } else {
       await recordAudit(departmentId, request.body.groupId, request, "attendee_meeting_feedback_saved", request.body.meetingId, { contactId, answerCount });
     }
@@ -346,7 +358,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         return reply.code(failure.status).send({ error: failure.error });
       }
       await client.query("COMMIT");
-      realtime.publish("module:group-operations:changed", departmentId, { action: "meeting_feedback_saved", groupId, recordId: meetingId });
+      realtime.publish("module:group-operations:changed", departmentId, { action: "meeting_feedback_saved" });
       return { saved: true };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
@@ -356,7 +368,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await department(request, reply); if (!departmentId) return reply;
     const result = await pool!.query(`SELECT routine.id,routine.group_id AS "groupId",g.name AS "groupName",routine.name,routine.description,routine.cadence,routine.active,routine.updated_at AS "updatedAt"
       FROM group_routine_definitions routine JOIN church_groups g ON g.id=routine.group_id AND g.department_id=routine.department_id
-      WHERE routine.department_id=$1 AND ($2::uuid IS NULL OR routine.group_id=$2) ORDER BY lower(g.name),lower(routine.name) LIMIT 2000`, [departmentId, request.query.groupId ?? null]);
+      WHERE routine.department_id=$1 AND ($2::uuid IS NULL OR routine.group_id=$2)
+        AND smart_church_group_visible(routine.group_id,routine.department_id,$3) ORDER BY lower(g.name),lower(routine.name) LIMIT 2000`, [departmentId, request.query.groupId ?? null, request.authenticatedUser?.id ?? null]);
     return result.rows;
   });
   app.post<{ Body: { groupId: string; name: string; description?: string; cadence?: string } }>("/api/modules/group-operations/routines", {
@@ -364,7 +377,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply;
     if (!validateMutation(request, reply)) return reply;
-    if (!(await existsInLocation("church_groups", request.body.groupId, departmentId))) return reply.code(404).send({ error: "Group not found in this location." });
+    if (!(await groupVisibleTo(request, request.body.groupId, departmentId))) return reply.code(404).send({ error: "Group not found in this location." });
     const name = request.body.name.trim(); if (!name) return reply.code(400).send({ error: "Enter a routine name." });
     const id = randomUUID();
     try { await pool!.query("INSERT INTO group_routine_definitions(id,department_id,group_id,name,description,cadence,created_by) VALUES($1,$2,$3,$4,$5,$6,$7)", [id, departmentId, request.body.groupId, name, request.body.description?.trim() ?? "", request.body.cadence ?? "manual", request.authenticatedUser?.id ?? null]); }
@@ -375,7 +388,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     schema: { params: { type: "object", required: ["id"], properties: { id: uuid } }, body: { type: "object", additionalProperties: false, required: ["name", "description", "cadence", "active"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, cadence: { type: "string", enum: ["manual", "weekly", "monthly", "quarterly", "annually"] }, active: { type: "boolean" } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply; if (!validateMutation(request, reply)) return reply;
-    const result = await pool!.query("UPDATE group_routine_definitions SET name=$3,description=$4,cadence=$5,active=$6,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING group_id AS \"groupId\"", [request.params.id, departmentId, request.body.name.trim(), request.body.description.trim(), request.body.cadence, request.body.active]);
+    const result = await pool!.query("UPDATE group_routine_definitions SET name=$3,description=$4,cadence=$5,active=$6,updated_at=now() WHERE id=$1 AND department_id=$2 AND smart_church_group_visible(group_id,department_id,$7) RETURNING group_id AS \"groupId\"", [request.params.id, departmentId, request.body.name.trim(), request.body.description.trim(), request.body.cadence, request.body.active, request.authenticatedUser?.id ?? null]);
     if (!result.rowCount) return reply.code(404).send({ error: "Routine not found." });
     await recordAudit(departmentId, result.rows[0].groupId, request, "routine_updated", request.params.id); return { updated: true };
   });
@@ -385,14 +398,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       run.assigned_contact_id AS "assignedContactId",concat_ws(' ',person.first_name,person.last_name) AS "assignedName",run.completed_at AS "completedAt"
       FROM group_routine_runs run JOIN group_routine_definitions routine ON routine.id=run.routine_id AND routine.department_id=run.department_id
       LEFT JOIN contacts person ON person.id=run.assigned_contact_id AND person.department_id=run.department_id
-      WHERE run.department_id=$1 AND ($2::uuid IS NULL OR routine.group_id=$2) ORDER BY run.run_date DESC,run.created_at DESC LIMIT 1000`, [departmentId, request.query.groupId ?? null]);
+      WHERE run.department_id=$1 AND ($2::uuid IS NULL OR routine.group_id=$2)
+        AND smart_church_group_visible(routine.group_id,routine.department_id,$3) ORDER BY run.run_date DESC,run.created_at DESC LIMIT 1000`, [departmentId, request.query.groupId ?? null, request.authenticatedUser?.id ?? null]);
     return result.rows;
   });
   app.post<{ Body: { routineId: string; runDate: string; assignedContactId?: string | null; notes?: string } }>("/api/modules/group-operations/routine-runs", {
     schema: { body: { type: "object", additionalProperties: false, required: ["routineId", "runDate"], properties: { routineId: uuid, runDate: date, assignedContactId: { anyOf: [uuid, { type: "null" }] }, notes: { type: "string", maxLength: 2000 } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply; if (!validateMutation(request, reply)) return reply;
-    const routine = await pool!.query("SELECT group_id AS \"groupId\" FROM group_routine_definitions WHERE id=$1 AND department_id=$2 AND active=true", [request.body.routineId, departmentId]);
+    const routine = await pool!.query("SELECT group_id AS \"groupId\" FROM group_routine_definitions WHERE id=$1 AND department_id=$2 AND active=true AND smart_church_group_visible(group_id,department_id,$3)", [request.body.routineId, departmentId, request.authenticatedUser?.id ?? null]);
     if (!routine.rowCount) return reply.code(404).send({ error: "Active routine not found." });
     const groupId = routine.rows[0].groupId;
     if (request.body.assignedContactId) {
@@ -408,8 +422,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     schema: { params: { type: "object", required: ["id"], properties: { id: uuid } }, body: { type: "object", additionalProperties: false, required: ["status", "notes"], properties: { status: { type: "string", enum: ["open", "completed"] }, notes: { type: "string", maxLength: 2000 } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply; if (!validateMutation(request, reply)) return reply;
-    const result = await pool!.query(`UPDATE group_routine_runs run SET status=$3,notes=$4,completed_by=CASE WHEN $3='completed' THEN $5 ELSE NULL END,completed_at=CASE WHEN $3='completed' THEN COALESCE(run.completed_at,now()) ELSE NULL END
-      FROM group_routine_definitions routine WHERE run.id=$1 AND run.department_id=$2 AND routine.id=run.routine_id RETURNING routine.group_id AS "groupId"`, [request.params.id, departmentId, request.body.status, request.body.notes.trim(), request.authenticatedUser?.id ?? null]);
+    const result = await pool!.query(`UPDATE group_routine_runs run SET status=$3::varchar,notes=$4,completed_by=CASE WHEN $3::varchar='completed' THEN $5::uuid ELSE NULL END,completed_at=CASE WHEN $3::varchar='completed' THEN COALESCE(run.completed_at,now()) ELSE NULL END
+      FROM group_routine_definitions routine WHERE run.id=$1 AND run.department_id=$2 AND routine.id=run.routine_id AND routine.department_id=run.department_id
+        AND smart_church_group_visible(routine.group_id,routine.department_id,$5) RETURNING routine.group_id AS "groupId"`, [request.params.id, departmentId, request.body.status, request.body.notes.trim(), request.authenticatedUser?.id ?? null]);
     if (!result.rowCount) return reply.code(404).send({ error: "Routine run not found." });
     await recordAudit(departmentId, result.rows[0].groupId, request, request.body.status === "completed" ? "routine_run_completed" : "routine_run_reopened", request.params.id); return { updated: true };
   });
@@ -419,8 +434,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   }, async (request, reply) => {
     const departmentId = await department(request, reply); if (!departmentId) return reply;
     const manager = canManage(request);
-    if (request.query.groupId && !(await existsInLocation("church_groups", request.query.groupId, departmentId))) return reply.code(400).send({ error: "Choose a group from this location." });
-    if (manager && request.query.assignedContactId && !(await existsInLocation("contacts", request.query.assignedContactId, departmentId))) return reply.code(400).send({ error: "Choose an assignee from this location." });
+    if (request.query.groupId && !(await groupVisibleTo(request, request.query.groupId, departmentId))) return reply.code(400).send({ error: "Choose a group from this location." });
+    if (manager && request.query.assignedContactId && !(await contactExists(request.query.assignedContactId, departmentId))) return reply.code(400).send({ error: "Choose an assignee from this location." });
     const result = await pool!.query(`SELECT task.id,task.group_id AS "groupId",group_row.name AS "groupName",task.contact_id AS "contactId",
         concat_ws(' ',person.first_name,person.last_name) AS "personName",task.assigned_contact_id AS "assignedContactId",
         concat_ws(' ',assignee.first_name,assignee.last_name) AS "assignedName",task.subject,CASE WHEN $5 THEN task.note ELSE '' END AS note,task.due_date::text AS "dueDate",
@@ -451,7 +466,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const client = await pool!.connect(); const id = randomUUID();
     try {
       await client.query("BEGIN");
-      const group = await client.query<{ source_system: string | null }>("SELECT source_system FROM church_groups WHERE id=$1 AND department_id=$2 FOR SHARE", [request.body.groupId, departmentId]);
+      const group = await client.query<{ source_system: string | null }>("SELECT source_system FROM church_groups WHERE id=$1 AND department_id=$2 AND smart_church_group_visible(id,department_id,$3) FOR SHARE", [request.body.groupId, departmentId, request.authenticatedUser?.id ?? null]);
       if (!group.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Group not found in this location." }); }
       if (group.rows[0].source_system === "churchtools" || group.rows[0].source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Follow-ups cannot be created for externally managed groups." }); }
       const memberIds = [...new Set([request.body.contactId, ...(request.body.assignedContactId ? [request.body.assignedContactId] : [])])];
@@ -461,7 +476,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("INSERT INTO group_operations_audit(id,department_id,group_id,actor_user_id,action,record_id,details) VALUES($1,$2,$3,$4,'follow_up_created',$5,$6::jsonb)", [randomUUID(), departmentId, request.body.groupId, request.authenticatedUser?.id ?? null, id, JSON.stringify({ contactId: request.body.contactId, assignedContactId: request.body.assignedContactId ?? null, subject, dueDate: request.body.dueDate })]);
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
-    realtime.publish("module:group-operations:changed", departmentId, { action: "follow_up_created", groupId: request.body.groupId, recordId: id });
+    realtime.publish("module:group-operations:changed", departmentId, { action: "follow_up_created" });
     return reply.code(201).send({ id });
   });
 
@@ -480,7 +495,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const { status, note, dueDate, expectedDueDate } = request.body;
     if (!manager && note !== undefined) return reply.code(403).send({ error: "Only a group manager can edit private follow-up notes." });
     const client = await pool!.connect();
-    let transition: { groupId: string; action: string } | undefined;
+    let transition: string | undefined;
     try {
       await client.query("BEGIN");
       const result = await client.query<{ group_id: string; status: "open" | "completed"; note: string; due_date: string }>(
@@ -520,11 +535,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           "INSERT INTO group_operations_audit(id,department_id,group_id,actor_user_id,action,record_id,details) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
           [randomUUID(), departmentId, before.group_id, actor, action, request.params.id, JSON.stringify(details)],
         );
-        transition = { groupId: before.group_id, action };
+        transition = action;
       }
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
-    if (transition) realtime.publish("module:group-operations:changed", departmentId, { ...transition, recordId: request.params.id });
+    if (transition) realtime.publish("module:group-operations:changed", departmentId, { action: transition });
     return { updated: true };
   });
 
@@ -533,7 +548,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await department(request, reply); if (!departmentId) return reply;
     const manager = canManage(request);
     const [definitions, issues] = await Promise.all([
-      manager ? pool!.query(`SELECT cert.id,cert.group_id AS "groupId",g.name AS "groupName",cert.name,cert.description,cert.active FROM group_certificate_definitions cert JOIN church_groups g ON g.id=cert.group_id AND g.department_id=cert.department_id WHERE cert.department_id=$1 ORDER BY lower(g.name),lower(cert.name) LIMIT 2000`, [departmentId]) : Promise.resolve({ rows: [] }),
+      manager ? pool!.query(`SELECT cert.id,cert.group_id AS "groupId",g.name AS "groupName",cert.name,cert.description,cert.active FROM group_certificate_definitions cert JOIN church_groups g ON g.id=cert.group_id AND g.department_id=cert.department_id WHERE cert.department_id=$1 AND smart_church_group_visible(cert.group_id,cert.department_id,$2) ORDER BY lower(g.name),lower(cert.name) LIMIT 2000`, [departmentId, request.authenticatedUser?.id ?? null]) : Promise.resolve({ rows: [] }),
       pool!.query(`SELECT issue.id,issue.certificate_id AS "certificateId",issue.group_id AS "groupId",issue.contact_id AS "contactId",cert.name AS "certificateName",g.name AS "groupName",concat_ws(' ',person.first_name,person.last_name) AS "personName",issue.issued_at::text AS "issuedAt",issue.valid_until::text AS "validUntil",CASE WHEN $2 THEN issue.notes ELSE '' END AS notes,issue.revoked_at AS "revokedAt",CASE WHEN $2 THEN issue.revoke_reason ELSE '' END AS "revokeReason" FROM group_certificate_issues issue JOIN group_certificate_definitions cert ON cert.id=issue.certificate_id AND cert.department_id=issue.department_id JOIN church_groups g ON g.id=issue.group_id AND g.department_id=issue.department_id JOIN contacts person ON person.id=issue.contact_id AND person.department_id=issue.department_id WHERE issue.department_id=$1 AND ${certificateIssueAudience("$2", "$3")} ORDER BY issue.issued_at DESC,person.last_name LIMIT 3000`, [departmentId, manager, request.authenticatedUser?.id ?? null]),
     ]);
     reply.header("cache-control", "private, no-store");
@@ -581,7 +596,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const { rows: [template] } = await pool!.query<{ name: string; description: string; documentText: string }>(
       `SELECT cert.name,cert.description,cert.document_text AS "documentText"
          FROM group_certificate_definitions cert JOIN church_groups g ON g.id=cert.group_id AND g.department_id=cert.department_id
-        WHERE cert.department_id=$1 AND cert.id=$2`, [departmentId, request.params.id]);
+        WHERE cert.department_id=$1 AND cert.id=$2 AND smart_church_group_visible(cert.group_id,cert.department_id,$3)`, [departmentId, request.params.id, request.authenticatedUser?.id ?? null]);
     reply.header("cache-control", "private, no-store").header("x-content-type-options", "nosniff");
     if (!template) return reply.code(404).send({ error: "Certificate template not found in this location." });
     return reply.header("content-disposition", 'attachment; filename="group-certificate-template.json"')
@@ -614,7 +629,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     schema: { body: { type: "object", additionalProperties: false, required: ["groupId", "name"], properties: { groupId: uuid, name: { type: "string", minLength: 1, maxLength: 120 }, description: { type: "string", maxLength: 1000 }, documentText: { type: "string", maxLength: 1000 } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply; if (!validateMutation(request, reply)) return reply;
-    if (!(await existsInLocation("church_groups", request.body.groupId, departmentId))) return reply.code(404).send({ error: "Group not found in this location." });
+    if (!(await groupVisibleTo(request, request.body.groupId, departmentId))) return reply.code(404).send({ error: "Group not found in this location." });
     const documentText = request.body.documentText?.trim() ?? "";
     if (!validCertificateTemplate(documentText)) return reply.code(400).send({ error: "Use a supported placeholder in the certificate document text." });
     if (!request.body.name.trim()) return reply.code(400).send({ error: "Enter a certificate name." });
@@ -627,7 +642,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     schema: { body: { type: "object", additionalProperties: false, required: ["certificateId", "contactId"], properties: { certificateId: uuid, contactId: uuid, issuedAt: date, validUntil: { anyOf: [date, { type: "null" }] }, notes: { type: "string", maxLength: 1000 } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply; if (!validateMutation(request, reply)) return reply;
-    const cert = await pool!.query("SELECT group_id AS \"groupId\" FROM group_certificate_definitions WHERE id=$1 AND department_id=$2 AND active=true", [request.body.certificateId, departmentId]);
+    const cert = await pool!.query("SELECT group_id AS \"groupId\" FROM group_certificate_definitions WHERE id=$1 AND department_id=$2 AND active=true AND smart_church_group_visible(group_id,department_id,$3)", [request.body.certificateId, departmentId, request.authenticatedUser?.id ?? null]);
     if (!cert.rowCount) return reply.code(404).send({ error: "Active certificate definition not found." });
     const member = await pool!.query("SELECT 1 FROM group_members member JOIN contacts person ON person.id=member.contact_id AND person.department_id=$3 WHERE member.group_id=$1 AND member.contact_id=$2 AND member.status='active'", [cert.rows[0].groupId, request.body.contactId, departmentId]);
     if (!member.rowCount) return reply.code(400).send({ error: "Certificates can only be issued to active members of their group." });
@@ -641,7 +656,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     schema: { params: { type: "object", required: ["id"], properties: { id: uuid } }, body: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string", minLength: 1, maxLength: 500 } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply; if (!validateMutation(request, reply)) return reply;
-    const result = await pool!.query("UPDATE group_certificate_issues SET revoked_at=now(),revoked_by=$3,revoke_reason=$4 WHERE id=$1 AND department_id=$2 AND revoked_at IS NULL RETURNING group_id AS \"groupId\"", [request.params.id, departmentId, request.authenticatedUser?.id ?? null, request.body.reason.trim()]);
+    const result = await pool!.query("UPDATE group_certificate_issues SET revoked_at=now(),revoked_by=$3,revoke_reason=$4 WHERE id=$1 AND department_id=$2 AND revoked_at IS NULL AND smart_church_group_visible(group_id,department_id,$3) RETURNING group_id AS \"groupId\"", [request.params.id, departmentId, request.authenticatedUser?.id ?? null, request.body.reason.trim()]);
     if (!result.rowCount) return reply.code(404).send({ error: "Active certificate issue not found." });
     await recordAudit(departmentId, result.rows[0].groupId, request, "certificate_revoked", request.params.id, { reason: request.body.reason.trim() }); return { revoked: true };
   });
@@ -649,13 +664,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   app.get("/api/modules/group-operations/membership-rules", async (request, reply) => {
     const departmentId = await department(request, reply); if (!departmentId) return reply;
     return (await pool!.query(`SELECT rule.id,rule.group_id AS "groupId",g.name AS "groupName",rule.name,rule.contact_status AS "contactStatus",rule.enabled,rule.updated_at AS "updatedAt"
-      FROM group_membership_rule_sets rule JOIN church_groups g ON g.id=rule.group_id AND g.department_id=rule.department_id WHERE rule.department_id=$1 ORDER BY lower(g.name),lower(rule.name) LIMIT 2000`, [departmentId])).rows;
+      FROM group_membership_rule_sets rule JOIN church_groups g ON g.id=rule.group_id AND g.department_id=rule.department_id WHERE rule.department_id=$1 AND smart_church_group_visible(rule.group_id,rule.department_id,$2) ORDER BY lower(g.name),lower(rule.name) LIMIT 2000`, [departmentId, request.authenticatedUser?.id ?? null])).rows;
   });
   app.post<{ Body: { groupId: string; name: string; contactStatus: "member" | "visitor" } }>("/api/modules/group-operations/membership-rules", {
     schema: { body: { type: "object", additionalProperties: false, required: ["groupId", "name", "contactStatus"], properties: { groupId: uuid, name: { type: "string", minLength: 1, maxLength: 120 }, contactStatus: { type: "string", enum: ["member", "visitor"] } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply; if (!validateMutation(request, reply)) return reply;
-    if (!(await existsInLocation("church_groups", request.body.groupId, departmentId))) return reply.code(404).send({ error: "Group not found in this location." });
+    if (!(await groupVisibleTo(request, request.body.groupId, departmentId))) return reply.code(404).send({ error: "Group not found in this location." });
     const id = randomUUID();
     try { await pool!.query("INSERT INTO group_membership_rule_sets(id,department_id,group_id,name,contact_status,created_by) VALUES($1,$2,$3,$4,$5,$6)", [id, departmentId, request.body.groupId, request.body.name.trim(), request.body.contactStatus, request.authenticatedUser?.id ?? null]); }
     catch { return reply.code(409).send({ error: "Could not save the membership rule." }); }
@@ -665,13 +680,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     schema: { params: { type: "object", required: ["id"], properties: { id: uuid } }, body: { type: "object", additionalProperties: false, required: ["enabled"], properties: { enabled: { type: "boolean" } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true); if (!departmentId) return reply; if (!validateMutation(request, reply)) return reply;
-    const result = await pool!.query("UPDATE group_membership_rule_sets SET enabled=$3,updated_at=now() WHERE id=$1 AND department_id=$2 RETURNING group_id AS \"groupId\"", [request.params.id, departmentId, request.body.enabled]);
+    const result = await pool!.query("UPDATE group_membership_rule_sets SET enabled=$3,updated_at=now() WHERE id=$1 AND department_id=$2 AND smart_church_group_visible(group_id,department_id,$4) RETURNING group_id AS \"groupId\"", [request.params.id, departmentId, request.body.enabled, request.authenticatedUser?.id ?? null]);
     if (!result.rowCount) return reply.code(404).send({ error: "Membership rule not found." });
     await recordAudit(departmentId, result.rows[0].groupId, request, "membership_rule_updated", request.params.id, { enabled: request.body.enabled }); return { updated: true };
   });
   app.get<{ Params: { id: string } }>("/api/modules/group-operations/membership-rules/:id/preview", { schema: { params: { type: "object", required: ["id"], properties: { id: uuid } } } }, async (request, reply) => {
     const departmentId = await department(request, reply); if (!departmentId) return reply;
-    const rule = await pool!.query("SELECT group_id AS \"groupId\",contact_status AS \"contactStatus\",name,enabled FROM group_membership_rule_sets WHERE id=$1 AND department_id=$2", [request.params.id, departmentId]);
+    const rule = await pool!.query("SELECT group_id AS \"groupId\",contact_status AS \"contactStatus\",name,enabled FROM group_membership_rule_sets WHERE id=$1 AND department_id=$2 AND smart_church_group_visible(group_id,department_id,$3)", [request.params.id, departmentId, request.authenticatedUser?.id ?? null]);
     if (!rule.rowCount) return reply.code(404).send({ error: "Membership rule not found." });
     const group = await pool!.query("SELECT source_system FROM church_groups WHERE id=$1 AND department_id=$2", [rule.rows[0].groupId, departmentId]);
     if (group.rows[0]?.source_system === "churchtools" || group.rows[0]?.source_system === "elvanto") return reply.code(409).send({ error: "Membership rules cannot be applied to an externally managed group." });
@@ -685,7 +700,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const client = await pool!.connect();
     try {
       await client.query("BEGIN");
-      const rule = await client.query("SELECT group_id,contact_status,name,enabled FROM group_membership_rule_sets WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, departmentId]);
+      const rule = await client.query("SELECT group_id,contact_status,name,enabled FROM group_membership_rule_sets WHERE id=$1 AND department_id=$2 AND smart_church_group_visible(group_id,department_id,$3) FOR UPDATE", [request.params.id, departmentId, request.authenticatedUser?.id ?? null]);
       if (!rule.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Membership rule not found." }); }
       if (!rule.rows[0].enabled) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "Enable this rule before applying it." }); }
       const group = await client.query("SELECT source_system FROM church_groups WHERE id=$1 AND department_id=$2 FOR UPDATE", [rule.rows[0].group_id, departmentId]);
@@ -701,7 +716,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           ON CONFLICT(group_id,contact_id) DO NOTHING RETURNING contact_id`, [departmentId, rule.rows[0].contact_status, rule.rows[0].group_id]);
       await client.query("INSERT INTO group_operations_audit(id,department_id,group_id,actor_user_id,action,record_id,details) VALUES($1,$2,$3,$4,'membership_rule_applied',$5,$6::jsonb)", [randomUUID(), departmentId, rule.rows[0].group_id, request.authenticatedUser!.id, request.params.id, JSON.stringify({ added: inserted.rowCount, name: rule.rows[0].name })]);
       await client.query("COMMIT");
-      realtime.publish("module:group-operations:changed", departmentId, { action: "membership_rule_applied", groupId: rule.rows[0].group_id, recordId: request.params.id });
+      realtime.publish("module:group-operations:changed", departmentId, { action: "membership_rule_applied" });
       return { added: inserted.rowCount, limit: 500, truncatedPossible: inserted.rowCount === 500, removed: 0 };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
