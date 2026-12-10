@@ -294,7 +294,7 @@ function LocationWebsiteNewsSettings({ departmentId, csrfToken, t, sourceGenerat
           <button className="button button-primary" type="submit" disabled={busy || conflict || !dirty || !valid}>
             {t(operation === "save" ? "Saving…" : "Save News page settings")}
           </button>
-          {!conflict && settings.pageId && settings.enabled && settings.sourceEnabled && <a className="button button-secondary"
+          {!conflict && settings.pageId && settings.enabled && <a className="button button-secondary"
             target="_blank" rel="noopener noreferrer"
             href={`${publicRoute}/${encodeURIComponent(settings.pageId)}`}>{t("Open News page")}</a>}
         </div>

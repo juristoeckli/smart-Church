@@ -5,6 +5,7 @@ import { WebsiteFeedSettings } from "./WebsiteFeedSettings";
 import { WebsitePostImportSettings } from "./WebsitePostImportSettings";
 import { WebsiteNewsSettings } from "./WebsiteNewsSettings";
 import { WebsiteNewsTagSettings } from "./WebsiteNewsTagSettings";
+import { WebsiteManualNews } from "./WebsiteManualNews";
 import { FeedDiscoverySettings } from "./FeedDiscoverySettings";
 import "./community-feed-details.css";
 
@@ -103,5 +104,6 @@ export function FeedAuthorEditSettings({ departmentId, csrfToken, language }: Mo
       sourceGeneration={sourceGeneration} onImportChange={() => setImportGeneration(current => current + 1)} />
     <WebsiteNewsTagSettings key={"website-news-tags:" + departmentId} departmentId={departmentId} csrfToken={csrfToken} t={t}
       importGeneration={sourceGeneration + importGeneration} />
+    <WebsiteManualNews departmentId={departmentId} csrfToken={csrfToken} t={t} />
   </>;
 }
