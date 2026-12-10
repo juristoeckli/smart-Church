@@ -30,18 +30,20 @@ function cleanObject(value: unknown): Record<string, string | number | boolean |
 export function registerModuleRoutes(app: FastifyInstance, context: ModuleServerContext) {
   const { pool, isDatabaseReady, resolveDepartmentId, validateMutation, realtime } = context;
   const unavailable = (reply: FastifyReply) => reply.code(503).send({ error: "Group administration is unavailable." });
-  const managerGrant = (request: FastifyRequest) => request.activeDepartmentRole === "site_admin"
-    || (request.activeDepartmentPermissions ?? []).includes("groups_manage")
+  const locationGroupManager = (request: FastifyRequest) => request.activeDepartmentRole === "site_admin"
+    || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
+  const managerGrant = (request: FastifyRequest) => locationGroupManager(request)
     || (request.activeDepartmentModulePermissions?.["group-hierarchy"] ?? []).includes("manage");
 
   async function canManageGroup(request: FastifyRequest, groupId: string, departmentId: string, db: Pick<PoolClient, "query"> = pool!) {
-    if (managerGrant(request)) return true;
+    if (locationGroupManager(request)) return true;
     const result = await db.query(
-      `SELECT 1 FROM department_memberships account
-       JOIN group_members member ON member.contact_id=account.contact_id AND member.group_id=$1
-       WHERE account.user_id=$2 AND account.department_id=$3 AND member.status='active'
-         AND ${groupLeaderRoleSql} LIMIT 1`,
-      [groupId, request.authenticatedUser!.id, departmentId],
+      `SELECT 1 WHERE smart_church_group_visible($1, $3, $2) AND ($4::boolean OR EXISTS (
+        SELECT 1 FROM department_memberships account
+          JOIN group_members member ON member.contact_id=account.contact_id AND member.group_id=$1
+         WHERE account.user_id=$2 AND account.department_id=$3 AND member.status='active' AND ${groupLeaderRoleSql}
+      ))`,
+      [groupId, request.authenticatedUser!.id, departmentId, managerGrant(request)],
     );
     return Boolean(result.rowCount);
   }
@@ -64,11 +66,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          JOIN church_groups group_row ON group_row.id=member.group_id AND group_row.department_id=$1
          JOIN contacts person ON person.id=member.contact_id AND person.department_id=$1
          LEFT JOIN church_groups parent ON parent.id=group_row.parent_group_id AND parent.department_id=$1
-        WHERE member.status='active'
+           AND smart_church_group_visible(parent.id, parent.department_id, $3)
+        WHERE smart_church_group_visible(group_row.id, group_row.department_id, $3) AND member.status='active'
           AND regexp_replace(lower(member.role),'[^a-z]','','g') IN ('leader','coleader','groupowner','groupmanager')
         ORDER BY lower(group_row.name),lower(member.role),lower(person.last_name),lower(person.first_name),person.id
         LIMIT 5000`,
-      [departmentId, canSeePrivatePeople],
+      [departmentId, canSeePrivatePeople, request.authenticatedUser!.id],
     );
     return result.rows;
   });
@@ -83,17 +86,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
     const result = await pool.query<TreeRow>(
-      `SELECT g.id,g.name,g.description,g.parent_group_id AS "parentId",
+      `SELECT g.id,g.name,g.description,parent.id AS "parentId",
               count(member.contact_id)::int AS "memberCount",
               count(member.contact_id) FILTER (WHERE member.status='active')::int AS "activeCount",
-              (SELECT count(*)::int FROM church_groups child WHERE child.parent_group_id=g.id AND child.department_id=g.department_id) AS "subgroupCount",
+              (SELECT count(*)::int FROM church_groups child WHERE child.parent_group_id=g.id AND child.department_id=g.department_id
+                AND smart_church_group_visible(child.id, child.department_id, $2)) AS "subgroupCount",
               COALESCE(to_jsonb(g)->>'status','active') AS status,
               (g.source_system IN ('churchtools','elvanto')) AS imported
          FROM church_groups g LEFT JOIN group_members member ON member.group_id=g.id
-        WHERE g.department_id=$1 GROUP BY g.id ORDER BY g.parent_group_id NULLS FIRST,lower(g.name),g.id`,
-      [departmentId],
+         LEFT JOIN church_groups parent ON parent.id=g.parent_group_id AND parent.department_id=g.department_id
+           AND smart_church_group_visible(parent.id, parent.department_id, $2)
+        WHERE g.department_id=$1 AND smart_church_group_visible(g.id, g.department_id, $2)
+        GROUP BY g.id,parent.id ORDER BY parent.id NULLS FIRST,lower(g.name),g.id`,
+      [departmentId, request.authenticatedUser!.id],
     );
-    return result.rows;
+    return reply.header("Cache-Control", "private, no-store").send(result.rows);
   });
 
   app.put<{ Params: { id: string }; Body: { parentId: string | null } }>("/api/modules/group-hierarchy/groups/:id/parent", {
@@ -113,15 +120,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "This location is read-only." });
       }
-      if (!managerGrant(request) && !(await canManageGroup(request, request.params.id, departmentId, client))) {
+      if (!await canManageGroup(request, request.params.id, departmentId, client)) {
         await client.query("ROLLBACK");
         return reply.code(403).send({ error: "Group management access is required." });
       }
       const id = request.params.id.toLowerCase();
       const parentId = request.body.parentId?.toLowerCase() ?? null;
       const groups = await client.query<{ id: string; source_system: string | null }>(
-        "SELECT id,source_system FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE",
-        [departmentId, parentId ? [id, parentId] : [id]],
+        `SELECT id,source_system FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[])
+          AND smart_church_group_visible(id, department_id, $3) ORDER BY id FOR UPDATE`,
+        [departmentId, parentId ? [id, parentId] : [id], request.authenticatedUser!.id],
       );
       const group = groups.rows.find((candidate) => candidate.id === id);
       const parent = parentId ? groups.rows.find((candidate) => candidate.id === parentId) : null;
@@ -143,7 +151,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
-    realtime.publish("core:groups:changed", departmentId, { groupId: request.params.id, parentId: request.body.parentId, action: "hierarchy-updated" });
+    realtime.publish("core:groups:changed", departmentId, { action: "hierarchy-updated" });
     return { updated: true, parentId: request.body.parentId };
   });
 
@@ -156,17 +164,28 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!pool || !isDatabaseReady()) return unavailable(reply);
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const group = await pool.query("SELECT id FROM church_groups WHERE id=$1 AND department_id=$2", [request.params.id, departmentId]);
+    const group = await pool.query("SELECT 1 WHERE smart_church_group_visible($1, $2, $3)",
+      [request.params.id, departmentId, request.authenticatedUser!.id]);
     if (!group.rowCount) return reply.code(404).send({ error: "Group not found." });
     const result = await pool.query(
       `SELECT history.id,history.entity_kind AS "entityKind",history.entity_id AS "entityId",history.action,
-              history.before_data AS "beforeData",history.after_data AS "afterData",history.created_at AS "createdAt",
+              CASE WHEN history.entity_kind='group' THEN
+                (CASE WHEN $5::boolean THEN history.before_data ELSE history.before_data - 'public_signup_token' END)
+                  - CASE WHEN smart_church_group_visible((history.before_data->>'parent_group_id')::uuid,$1,$4)
+                    THEN ARRAY[]::text[] ELSE ARRAY['parent_group_id'] END
+                ELSE history.before_data END AS "beforeData",
+              CASE WHEN history.entity_kind='group' THEN
+                (CASE WHEN $5::boolean THEN history.after_data ELSE history.after_data - 'public_signup_token' END)
+                  - CASE WHEN smart_church_group_visible((history.after_data->>'parent_group_id')::uuid,$1,$4)
+                    THEN ARRAY[]::text[] ELSE ARRAY['parent_group_id'] END
+                ELSE history.after_data END AS "afterData",history.created_at AS "createdAt",
               COALESCE(actor.display_name,'System or imported update') AS "actorName"
          FROM group_hierarchy_history history LEFT JOIN app_users actor ON actor.id=history.actor_user_id
         WHERE history.department_id=$1 AND history.group_id=$2
+          AND smart_church_group_visible(history.group_id, history.department_id, $4)
           AND ($3::text IS NULL OR history.entity_kind=$3)
         ORDER BY history.created_at DESC,history.id DESC LIMIT 200`,
-      [departmentId, request.params.id, request.query.entityKind ?? null],
+      [departmentId, request.params.id, request.query.entityKind ?? null, request.authenticatedUser!.id, locationGroupManager(request)],
     );
     reply.header("Cache-Control", "private, no-store");
     return result.rows;
@@ -209,6 +228,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                WHERE account.user_id=$3 AND account.department_id=group_row.department_id AND member.status='active'
             ) membership ON true
            WHERE group_row.department_id=$1 AND group_row.id=$2
+             AND smart_church_group_visible(group_row.id, group_row.department_id, $3)
          )
          SELECT viewer.can_manage AS "canManage",viewer.can_view_members AS "canViewMembers",to_jsonb(detail) AS note
            FROM viewer LEFT JOIN LATERAL (
@@ -386,17 +406,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!pool || !isDatabaseReady()) return unavailable(reply);
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const group = await pool.query("SELECT id FROM church_groups WHERE id=$1 AND department_id=$2", [request.params.id, departmentId]);
+    const group = await pool.query("SELECT 1 WHERE smart_church_group_visible($1, $2, $3)",
+      [request.params.id, departmentId, request.authenticatedUser!.id]);
     if (!group.rowCount) return reply.code(404).send({ error: "Group not found." });
     const result = await pool.query(
       `SELECT person.id AS "contactId",person.first_name AS "firstName",person.last_name AS "lastName",person.email,
               member.role,member.status,member.joined_on AS "joinedOn",COALESCE(custom.custom_fields,'{}'::jsonb) AS "customFields"
          FROM group_members member JOIN contacts person ON person.id=member.contact_id AND person.department_id=$1
          LEFT JOIN group_membership_custom_fields custom ON custom.group_id=member.group_id AND custom.contact_id=member.contact_id AND custom.department_id=$1
-        WHERE member.group_id=$2 ORDER BY lower(person.last_name),lower(person.first_name),person.id`,
-      [departmentId, request.params.id],
+        WHERE member.group_id=$2 AND smart_church_group_visible(member.group_id, $1, $3)
+        ORDER BY lower(person.last_name),lower(person.first_name),person.id`,
+      [departmentId, request.params.id, request.authenticatedUser!.id],
     );
-    return result.rows;
+    return reply.header("Cache-Control", "private, no-store").send(result.rows);
   });
 
   app.put<{ Params: { groupId: string; contactId: string }; Body: { role: string; status: "active" | "paused" | "waitlist"; joinedOn?: string | null; customFields?: Record<string, unknown> } }>("/api/modules/group-hierarchy/groups/:groupId/members/:contactId", {
@@ -409,7 +431,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!validateMutation(request, reply)) return reply;
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    if (!managerGrant(request) && !(await canManageGroup(request, request.params.groupId, departmentId))) return reply.code(403).send({ error: "Group management access is required." });
+    if (!await canManageGroup(request, request.params.groupId, departmentId)) return reply.code(403).send({ error: "Group management access is required." });
     const group = await pool.query<{ source_system: string | null }>("SELECT source_system FROM church_groups WHERE id=$1 AND department_id=$2", [request.params.groupId, departmentId]);
     if (!group.rowCount) return reply.code(404).send({ error: "Group not found." });
     if (group.rows[0].source_system === "churchtools" || group.rows[0].source_system === "elvanto") return reply.code(403).send({ error: "This membership is managed by an external sync." });
@@ -448,7 +470,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
-    realtime.publish("core:groups:changed", departmentId, { groupId: request.params.groupId, contactId: request.params.contactId, action: "membership-updated" });
+    realtime.publish("core:groups:changed", departmentId, { action: "membership-updated" });
     return { ...result.rows[0], customFields: fields };
   });
 
@@ -514,7 +536,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
-    if (updated) realtime.publish("core:groups:changed", departmentId, { groupId, action: "membership-bulk-updated" });
+    if (updated) realtime.publish("core:groups:changed", departmentId, { action: "membership-bulk-updated" });
     return { updated };
   });
 
@@ -528,7 +550,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!validateMutation(request, reply)) return reply;
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    if (!managerGrant(request) && !(await canManageGroup(request, request.params.id, departmentId))) return reply.code(403).send({ error: "Group management access is required." });
+    if (!await canManageGroup(request, request.params.id, departmentId)) return reply.code(403).send({ error: "Group management access is required." });
     if (new Set(request.body.rules.map((rule) => rule.contactStatus)).size !== request.body.rules.length) return reply.code(400).send({ error: "Only one rule per person status is allowed." });
     const group = await pool.query<{ source_system: string | null }>("SELECT source_system FROM church_groups WHERE id=$1 AND department_id=$2", [request.params.id, departmentId]);
     if (!group.rowCount) return reply.code(404).send({ error: "Group not found." });
@@ -555,7 +577,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
-    realtime.publish("core:groups:changed", departmentId, { groupId: request.params.id, action: "membership-rules-updated" });
+    realtime.publish("core:groups:changed", departmentId, { action: "membership-rules-updated" });
     return { rules: request.body.rules };
   });
 
@@ -565,10 +587,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!pool || !isDatabaseReady()) return unavailable(reply);
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const group = await pool.query("SELECT id FROM church_groups WHERE id=$1 AND department_id=$2", [request.params.id, departmentId]);
+    const group = await pool.query("SELECT 1 WHERE smart_church_group_visible($1, $2, $3)",
+      [request.params.id, departmentId, request.authenticatedUser!.id]);
     if (!group.rowCount) return reply.code(404).send({ error: "Group not found." });
-    const result = await pool.query("SELECT contact_status AS \"contactStatus\",enabled FROM group_membership_rules WHERE department_id=$1 AND group_id=$2 ORDER BY contact_status", [departmentId, request.params.id]);
-    return result.rows;
+    const result = await pool.query(`SELECT contact_status AS "contactStatus",enabled FROM group_membership_rules
+      WHERE department_id=$1 AND group_id=$2 AND smart_church_group_visible(group_id, department_id, $3) ORDER BY contact_status`,
+      [departmentId, request.params.id, request.authenticatedUser!.id]);
+    return reply.header("Cache-Control", "private, no-store").send(result.rows);
   });
 
   app.get<{ Params: { groupId: string } }>("/api/modules/group-hierarchy/groups/:groupId/invitations", {
@@ -577,10 +602,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!pool || !isDatabaseReady()) return unavailable(reply);
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    const canManageInvitations = managerGrant(request) || await canManageGroup(request, request.params.groupId, departmentId);
-    if (!canManageInvitations) return { invitations: [], canManage: false };
-    const group = await pool.query("SELECT 1 FROM church_groups WHERE id=$1 AND department_id=$2", [request.params.groupId, departmentId]);
+    const group = await pool.query("SELECT 1 WHERE smart_church_group_visible($1, $2, $3)",
+      [request.params.groupId, departmentId, request.authenticatedUser!.id]);
     if (!group.rowCount) return reply.code(404).send({ error: "Group not found." });
+    if (!await canManageGroup(request, request.params.groupId, departmentId)) return { invitations: [], canManage: false };
     const result = await pool.query(
       `SELECT invitation.id,invitation.contact_id AS "contactId",
               person.first_name AS "firstName",person.last_name AS "lastName",
@@ -592,10 +617,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          FROM group_hierarchy_invitations invitation
          JOIN contacts person ON person.id=invitation.contact_id AND person.department_id=invitation.department_id
         WHERE invitation.department_id=$1 AND invitation.group_id=$2
+          AND smart_church_group_visible(invitation.group_id, invitation.department_id, $3)
         ORDER BY invitation.created_at DESC,invitation.id DESC LIMIT 200`,
-      [departmentId, request.params.groupId],
+      [departmentId, request.params.groupId, request.authenticatedUser!.id],
     );
-    return { invitations: result.rows, canManage: true };
+    return reply.header("Cache-Control", "private, no-store").send({ invitations: result.rows, canManage: true });
   });
 
   app.post<{ Params: { groupId: string }; Body: { contactId: string } }>("/api/modules/group-hierarchy/groups/:groupId/invitations", {
@@ -608,7 +634,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!validateMutation(request, reply)) return reply;
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    if (!managerGrant(request) && !(await canManageGroup(request, request.params.groupId, departmentId))) return reply.code(403).send({ error: "Group management access is required." });
+    if (!await canManageGroup(request, request.params.groupId, departmentId)) return reply.code(403).send({ error: "Group management access is required." });
     const candidate = await pool.query("SELECT person.id FROM contacts person JOIN church_groups g ON g.department_id=person.department_id WHERE person.id=$1 AND person.department_id=$2 AND g.id=$3", [request.body.contactId, departmentId, request.params.groupId]);
     if (!candidate.rowCount) return reply.code(404).send({ error: "Choose a person in this location and group." });
     const token = randomUUID();
@@ -642,7 +668,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("INSERT INTO group_members(group_id,contact_id,role,status,joined_on) VALUES($1,$2,'Member','active',CURRENT_DATE) ON CONFLICT(group_id,contact_id) DO NOTHING", [invitation.rows[0].group_id, invitation.rows[0].contact_id]);
       await client.query("UPDATE group_hierarchy_invitations SET accepted_at=now() WHERE id=$1", [invitation.rows[0].id]);
       await client.query("COMMIT");
-      realtime.publish("core:groups:changed", departmentId, { groupId: invitation.rows[0].group_id, contactId: invitation.rows[0].contact_id, action: "invitation-accepted" });
+      realtime.publish("core:groups:changed", departmentId, { action: "invitation-accepted" });
       return { accepted: true, groupId: invitation.rows[0].group_id };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
@@ -655,7 +681,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!validateMutation(request, reply)) return reply;
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
-    if (!managerGrant(request) && !(await canManageGroup(request, request.params.groupId, departmentId))) return reply.code(403).send({ error: "Group management access is required." });
+    if (!await canManageGroup(request, request.params.groupId, departmentId)) return reply.code(403).send({ error: "Group management access is required." });
     const result = await pool.query("UPDATE group_hierarchy_invitations SET revoked_at=now() WHERE id=$1 AND group_id=$2 AND department_id=$3 AND accepted_at IS NULL AND revoked_at IS NULL RETURNING id", [request.params.invitationId, request.params.groupId, departmentId]);
     if (!result.rowCount) return reply.code(404).send({ error: "Pending invitation not found." });
     return { revoked: true };

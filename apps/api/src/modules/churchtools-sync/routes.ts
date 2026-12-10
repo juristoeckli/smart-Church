@@ -2956,7 +2956,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         await client.query("COMMIT");
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
-      deps.realtime.publish("core:groups:changed", dept, { groupId: local?.id, action: "churchtools-structure-imported" });
+      deps.realtime.publish("core:groups:changed", dept, { action: "churchtools-structure-imported" });
       return { updated: true };
     });
 

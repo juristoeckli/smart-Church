@@ -31,7 +31,7 @@ function canAssignInitialGroups(request: FastifyRequest) {
   return hasLocationPermission(request.activeDepartmentRole ?? null, request.activeDepartmentPermissions ?? null, "groups_manage");
 }
 
-async function creationGroupChoices(db: Pool, departmentId: string) {
+async function creationGroupChoices(db: Pool, departmentId: string, actorId: string) {
   if (!await hasGroupTypeRoleStorage(db)) return [];
   const { rows } = await db.query<CreationGroup>(
     `SELECT grp.id,grp.name,type.id AS "typeId",type.name AS "typeName",COALESCE((
@@ -40,8 +40,9 @@ async function creationGroupChoices(db: Pool, departmentId: string) {
           AND role.kind='participation' AND role.is_default AND NOT role.hidden AND role.archived_at IS NULL
      ),'Member') AS "roleName"
      ${creationGroupScope}
+       AND smart_church_group_visible(grp.id,grp.department_id,$2)
      ORDER BY type.position,lower(type.name),type.id,lower(grp.name),grp.id`,
-    [departmentId],
+    [departmentId, actorId],
   );
   return rows;
 }
@@ -60,8 +61,9 @@ async function prepareInitialMemberships(
   await lockGroupDirectoryCatalog(client, departmentId);
   const { rows: groups } = await client.query<{ id: string; name: string }>(
     `SELECT grp.id,grp.name ${creationGroupScope}
-      AND grp.id=ANY($2::uuid[]) ORDER BY grp.id FOR UPDATE OF grp FOR SHARE OF type`,
-    [departmentId, groupIds],
+      AND grp.id=ANY($2::uuid[]) AND smart_church_group_visible(grp.id,grp.department_id,$3)
+      ORDER BY grp.id FOR UPDATE OF grp FOR SHARE OF type`,
+    [departmentId, groupIds, actorId],
   );
   if (groups.length !== groupIds.length) return unavailable;
   const memberships: InitialMembership[] = [];
@@ -101,7 +103,7 @@ export function registerPersonCreation(routes: FastifyInstance, context: ModuleS
     if (!canAssignInitialGroups(request)) {
       return reply.code(403).send({ error: "People and Groups management access is required to set initial memberships." });
     }
-    return reply.header("Cache-Control", "private, no-store").send(await creationGroupChoices(context.pool!, departmentId));
+    return reply.header("Cache-Control", "private, no-store").send(await creationGroupChoices(context.pool!, departmentId, request.authenticatedUser!.id));
   });
 
   routes.post<{ Body: NewPerson }>("/api/people-records/people", {
@@ -190,7 +192,7 @@ export function registerPersonCreation(routes: FastifyInstance, context: ModuleS
     if ("error" in created) return reply.code(created.status ?? 400).send({ error: created.error });
     context.realtime.publish("core:contacts:changed", departmentId, { contactId: created.person.id });
     context.realtime.publish("people-records:changed", departmentId, { contactId: created.person.id });
-    for (const groupId of groupIds) context.realtime.publish("core:groups:changed", departmentId, { groupId, action: "member-added" });
+    if (groupIds.length) context.realtime.publish("core:groups:changed", departmentId, { action: "member-added" });
     return reply.code(201).send(created.person);
   });
 }

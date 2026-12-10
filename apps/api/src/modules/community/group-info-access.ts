@@ -2,12 +2,12 @@ import type { PoolClient } from "pg";
 import type { GroupInfoAudience } from "./group-info-value.js";
 
 type Query = Pick<PoolClient, "query">;
-type GroupInfoAccount = { manager: boolean; peopleManager: boolean; contactId: string | null };
+type GroupInfoAccount = { userId: string; manager: boolean; peopleManager: boolean; contactId: string | null };
 export type GroupInfoAccess = { audiences: readonly GroupInfoAudience[]; canEdit: boolean };
 
 export async function readGroupInfoAccount(db: Query, departmentId: string, userId: string, write = false) {
   const { rows } = await db.query<GroupInfoAccount>(
-    `SELECT (membership.role='site_admin' OR COALESCE('groups_manage'=ANY(membership.permissions),false)) AS manager,
+    `SELECT membership.user_id AS "userId", (membership.role='site_admin' OR COALESCE('groups_manage'=ANY(membership.permissions),false)) AS manager,
             (membership.role='site_admin' OR COALESCE('people_manage'=ANY(membership.permissions),false)) AS "peopleManager",
             membership.contact_id AS "contactId"
        FROM department_memberships membership JOIN app_users actor ON actor.id=membership.user_id
@@ -21,8 +21,9 @@ export async function readGroupInfoAccount(db: Query, departmentId: string, user
 
 export async function readGroupInfoAccess(db: Query, departmentId: string, groupId: string, account: GroupInfoAccount, write = false): Promise<GroupInfoAccess | null> {
   const { rows: [group] } = await db.query<{ status: string }>(
-    `SELECT status FROM church_groups WHERE department_id=$1 AND id=$2 ${write ? "FOR UPDATE" : ""}`,
-    [departmentId, groupId],
+    `SELECT status FROM church_groups WHERE department_id=$1 AND id=$2
+        AND smart_church_group_visible(id, department_id, $3) ${write ? "FOR UPDATE" : ""}`,
+    [departmentId, groupId, account.userId],
   );
   if (!group || (group.status === "archived" && !account.manager)) return null;
   if (account.manager) return { audiences: ["location", "members", "leaders", "managers"], canEdit: group.status !== "archived" };

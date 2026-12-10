@@ -202,7 +202,7 @@ export async function runAutomaticGroupRoutines(context: ModuleServerContext, no
         if (change) {
           context.realtime.publish("module:group-operations:changed", departmentId, { action: "automatic-routine-progress", groupId: change.groupId });
           for (const groupId of change.changedGroupIds) {
-            context.realtime.publish("core:groups:changed", departmentId, { groupId });
+            context.realtime.publish("core:groups:changed", departmentId, { action: "automatic-membership-updated" });
             if (groupId !== change.groupId) context.realtime.publish("module:group-operations:changed", departmentId, { action: "automatic-routine-progress", groupId });
           }
         }

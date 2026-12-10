@@ -43,6 +43,7 @@ export async function lockPostForEditing(
             ${effectivePublicationSql("post")} + settings.author_edit_window_minutes * interval '1 minute' AS deadline
        FROM community_posts post LEFT JOIN community_feed_edit_settings settings ON settings.department_id=post.department_id
       WHERE post.id=$1 AND post.department_id=$2 AND (post.author_user_id=$3 OR $4::boolean)
+        AND (post.group_id IS NULL OR smart_church_group_visible(post.group_id,post.department_id,$3))
       FOR UPDATE OF post`,
     [postId, departmentId, actorId, isAdmin],
   );

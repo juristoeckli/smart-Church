@@ -419,12 +419,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     async function isConversationMember(conversationId: string, departmentId: string, userId: string) {
       const result = await pool!.query(
         `SELECT 1 FROM module_chat_effective_members chat_member
-          WHERE chat_member.conversation_id = $1 AND chat_member.department_id = $2 AND chat_member.user_id = $3
-            AND (NOT EXISTS (SELECT 1 FROM module_chat_group_links link WHERE link.conversation_id=chat_member.conversation_id AND link.department_id=chat_member.department_id)
-              OR EXISTS (SELECT 1 FROM module_chat_group_links link
-                JOIN group_members group_member ON group_member.group_id=link.group_id AND group_member.status='active'
-                JOIN department_memberships membership ON membership.department_id=link.department_id AND membership.contact_id=group_member.contact_id
-                WHERE link.conversation_id=chat_member.conversation_id AND link.department_id=chat_member.department_id AND membership.user_id=chat_member.user_id))`,
+          WHERE chat_member.conversation_id = $1 AND chat_member.department_id = $2 AND chat_member.user_id = $3`,
         [conversationId, departmentId, userId],
       );
       return (result.rowCount ?? 0) > 0;
@@ -438,12 +433,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            LEFT JOIN module_chat_event_links event_link ON event_link.conversation_id=c.id AND event_link.department_id=c.department_id
            JOIN module_chat_effective_members member
              ON member.conversation_id = c.id AND member.department_id = c.department_id
-          WHERE c.id = $1 AND c.department_id = $2 AND member.user_id = $3
-            AND (NOT EXISTS (SELECT 1 FROM module_chat_group_links link WHERE link.conversation_id=c.id AND link.department_id=c.department_id)
-              OR EXISTS (SELECT 1 FROM module_chat_group_links link
-                JOIN group_members group_member ON group_member.group_id=link.group_id AND group_member.status='active'
-                JOIN department_memberships membership ON membership.department_id=link.department_id AND membership.contact_id=group_member.contact_id
-                WHERE link.conversation_id=c.id AND link.department_id=c.department_id AND membership.user_id=member.user_id))`,
+          WHERE c.id = $1 AND c.department_id = $2 AND member.user_id = $3`,
         [conversationId, departmentId, userId],
       );
       return result.rows[0] as { id: string; kind: "direct" | "group"; created_by: string; member_role: "owner" | "admin" | "member"; group_id: string | null; event_id: string | null } | undefined;
@@ -526,6 +516,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           JOIN church_groups church_group ON church_group.id=group_member.group_id AND church_group.department_id=$1 AND church_group.source_system IS NULL
           JOIN department_memberships membership ON membership.department_id=$1 AND membership.user_id=$2 AND membership.contact_id=person.id
          WHERE group_member.status='active'
+           AND smart_church_group_visible(church_group.id,church_group.department_id,$2)
          ORDER BY lower(church_group.name),church_group.id LIMIT 1000`, [departmentId, request.authenticatedUser!.id, canManageChurchGroups(request)]);
       return { groups: result.rows };
     });
@@ -542,7 +533,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       let created = false;
       try {
         await client.query("BEGIN");
-        const group = await client.query<{ id: string; name: string; source_system: string | null }>("SELECT id,name,source_system FROM church_groups WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.groupId, departmentId]);
+        const group = await client.query<{ id: string; name: string; source_system: string | null }>("SELECT id,name,source_system FROM church_groups WHERE id=$1 AND department_id=$2 AND smart_church_group_visible(id,department_id,$3) FOR UPDATE", [request.params.groupId, departmentId, currentUserId]);
         if (!group.rowCount || group.rows[0].source_system) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "A locally managed group was not found." }); }
         const member = await client.query<{ role: string }>(`SELECT group_member.role FROM group_members group_member
           JOIN department_memberships membership ON membership.department_id=$2 AND membership.contact_id=group_member.contact_id AND membership.user_id=$3
@@ -562,7 +553,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("COMMIT");
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
-      realtime.publish("module:chat:changed", departmentId, { action: created ? "group-chat-created" : "group-chat-members-synced", conversationId, groupId: request.params.groupId });
+      realtime.publish("module:chat:changed", departmentId);
       return reply.code(created ? 201 : 200).send({ id: conversationId, created });
     });
 
@@ -1012,7 +1003,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         `DELETE FROM module_chat_conversation_messages
           WHERE id = $1 AND conversation_id = $2 AND department_id = $3
             AND (user_id = $4 OR $5 = true)
-            AND EXISTS (SELECT 1 FROM module_chat_effective_members allowed WHERE allowed.conversation_id=$1::uuid AND allowed.department_id=$2::uuid AND allowed.user_id=$4::uuid)
+            AND EXISTS (SELECT 1 FROM module_chat_effective_members allowed WHERE allowed.conversation_id=$2::uuid AND allowed.department_id=$3::uuid AND allowed.user_id=$4::uuid)
           RETURNING id`,
         [request.params.messageId, request.params.id, departmentId, userId, request.activeDepartmentRole === "site_admin"],
       );

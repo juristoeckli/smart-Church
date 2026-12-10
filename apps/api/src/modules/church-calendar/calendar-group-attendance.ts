@@ -173,7 +173,7 @@ export function registerCalendarGroupAttendance(app: FastifyInstance, context: M
       try { if (!saved) await client.query("ROLLBACK"); }
       finally { client.release(); }
     }
-    realtime.publish("core:groups:changed", departmentId, { groupId, meetingId: saved.meetingId, action: "meeting-attendance-updated" });
+    realtime.publish("core:groups:changed", departmentId, { action: "meeting-attendance-updated" });
     return saved;
   });
 }

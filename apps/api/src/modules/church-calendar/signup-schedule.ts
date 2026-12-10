@@ -256,7 +256,7 @@ async function endExpiredSignupGroups(context: ModuleServerContext, now: Date, o
           WHERE id=$1 AND department_id=$2`, [group_id, department_id],
       );
       await client.query("COMMIT");
-      if (ended) context.realtime.publish("core:groups:changed", department_id, { action: "scheduled-registration-group-ended", groupId: group_id });
+      if (ended) context.realtime.publish("core:groups:changed", department_id, { action: "scheduled-registration-group-ended" });
     } catch (error) {
       await client.query("ROLLBACK");
       onError(error);
@@ -300,7 +300,7 @@ export async function runScheduledCalendarSignupGroups(context: ModuleServerCont
       await client.query("COMMIT");
       if (created) {
         context.realtime.publish("module:church-calendar:changed", department_id, { action: "registration-groups-scheduled", appointmentId: id, created });
-        context.realtime.publish("core:groups:changed", department_id, { action: "registration-groups-scheduled", created });
+        context.realtime.publish("core:groups:changed", department_id, { action: "registration-groups-scheduled" });
       }
     } catch (error) {
       await client.query("ROLLBACK");

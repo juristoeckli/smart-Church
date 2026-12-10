@@ -55,7 +55,7 @@ export function registerPublicGroupWithdrawal(routes: FastifyInstance, context: 
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally { client.release(); }
-    if (changed) realtime.publish("core:groups:changed", changed.department_id, { groupId: changed.group_id, action: "join-withdrawn" });
+    if (changed) realtime.publish("core:groups:changed", changed.department_id, { action: "join-withdrawn" });
     return { status: "withdrawn" };
   });
 }

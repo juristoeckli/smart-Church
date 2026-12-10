@@ -21,12 +21,13 @@ import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
 import { validStaffingColumnPreferenceSnapshot } from "./event-staffing-column-preferences.js";
 import { protectExistingStaffingRoleSubscriptions, staffingRoleSubscriptionsSnapshotQuery, staffingRoleSubscriptionsVersion,
   validStaffingRoleSubscriptionsSnapshot } from "./staffing-role-subscription-snapshot.js";
+import { groupVisibilitySnapshotVersion, protectExistingGroupVisibility, validGroupVisibilitySnapshot } from "./group-visibility-snapshot.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { registerPlatformReplicationAdapter, type ReplicationExportContext, type ReplicationRestoreContext } from "./modules/module-sdk.js";
 
 const snapshotTableNames = [
-  "contacts", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_fact_definitions", "service_event_lifecycle_audit", "church_groups", "group_members", "church_teams", "team_members",
+  "contacts", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_fact_definitions", "service_event_lifecycle_audit", "church_groups", "group_members", "group_visibility_grants", "church_teams", "team_members",
   "church_team_leaders", "bookable_resources", "resource_bookings", "group_meetings",
   "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "worship_songs",
   "worship_song_arrangements", "worship_song_sources", "worship_arrangement_source_links", "worship_song_marks", "worship_song_comments", ...worshipSongCategorySnapshotTables, "service_plan_templates", "service_staffing_categories", "service_staffing_roles", "service_duty_preferences", "service_staffing_role_candidate_groups", "service_staffing_role_candidate_tags", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history",
@@ -138,7 +139,7 @@ function validParticipantUpdateSnapshot(tables: CoreSnapshot["tables"], departme
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > staffingRoleSubscriptionsVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > groupVisibilitySnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -157,6 +158,8 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
   if (snapshot.version >= 55 && !Array.isArray(snapshot.tables.open_duty_digest_subscriptions)) return null;
   if (snapshot.version < 55 && dutyDigestRows.length) return null;
   const memberIds = new Set((tables.department_memberships ?? []).filter(row => row?.department_id === snapshot.sourceDepartmentId).map(row => row.user_id));
+  if (!validGroupVisibilitySnapshot(snapshot.tables.church_groups, snapshot.tables.group_visibility_grants,
+    snapshot.version, snapshot.sourceDepartmentId, memberIds)) return null;
   if (snapshot.version >= 80) {
     if (!validStaffingColumnPreferenceSnapshot(snapshot.tables.service_staffing_column_preferences, snapshot.sourceDepartmentId, memberIds)) return null;
   } else if (tables.service_staffing_column_preferences?.length) return null;
@@ -553,6 +556,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     if (row.ends_on === undefined) row.ends_on = null;
     if (row.check_in_codes_enabled === undefined) row.check_in_codes_enabled = false;
     if (row.check_in_code_roles === undefined) row.check_in_code_roles = [];
+    row.visibility ??= null;
     return row;
   });
   tables.resource_bookings = (tables.resource_bookings ?? []).map((row) => ({
@@ -587,6 +591,7 @@ const exportQueries: Record<SnapshotTable, string> = {
   service_event_lifecycle_audit: "SELECT * FROM service_event_lifecycle_audit WHERE department_id=$1 ORDER BY event_id,created_at,id",
   church_groups: "SELECT * FROM church_groups WHERE department_id=$1 ORDER BY id",
   group_members: "SELECT member.* FROM group_members member JOIN church_groups parent ON parent.id=member.group_id WHERE parent.department_id=$1 ORDER BY member.group_id,member.contact_id",
+  group_visibility_grants: "SELECT department_id,group_id,user_id FROM group_visibility_grants WHERE department_id=$1 ORDER BY group_id,user_id",
   church_teams: "SELECT * FROM church_teams WHERE department_id=$1 ORDER BY id",
   team_members: "SELECT member.* FROM team_members member JOIN church_teams parent ON parent.id=member.team_id WHERE parent.department_id=$1 ORDER BY member.team_id,member.contact_id",
   church_team_leaders: "SELECT leader.* FROM church_team_leaders leader JOIN church_teams parent ON parent.id=leader.team_id WHERE parent.department_id=$1 ORDER BY leader.team_id,leader.user_id",
@@ -677,6 +682,7 @@ const deleteQueries = [
   "DELETE FROM worship_song_comments WHERE department_id=$1",
   "DELETE FROM event_staffing_request_history WHERE department_id=$1",
   "DELETE FROM service_staffing_role_subscriptions WHERE department_id=$1",
+  "DELETE FROM group_visibility_grants WHERE department_id=$1",
   "DELETE FROM department_memberships WHERE department_id=$1",
   "DELETE FROM service_staffing_role_candidate_groups WHERE department_id=$1",
   "DELETE FROM service_staffing_role_candidate_tags WHERE department_id=$1",
@@ -724,7 +730,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     let rows = result.rows as Array<Record<string, unknown>>;
     if (replicatedUserIds) {
       if (table === "app_users") rows = rows.filter((row) => replicatedUserIds.has(String(row.id)));
-      else if (table === "department_memberships" || table === "user_phone_numbers" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks" || table === "personal_duty_calendar_subscriptions" || table === "worship_song_category_member_grants" || table === "service_staffing_column_preferences" || table === "service_staffing_role_subscriptions") rows = rows.filter((row) => replicatedUserIds.has(String(row.user_id)));
+      else if (table === "department_memberships" || table === "user_phone_numbers" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks" || table === "personal_duty_calendar_subscriptions" || table === "worship_song_category_member_grants" || table === "service_staffing_column_preferences" || table === "service_staffing_role_subscriptions" || table === "group_visibility_grants") rows = rows.filter((row) => replicatedUserIds.has(String(row.user_id)));
       else if (table === "user_relationships") rows = rows.filter((row) => replicatedUserIds.has(String(row.user_id)) && replicatedUserIds.has(String(row.related_user_id)));
     }
     if (table === "service_events") {
@@ -737,7 +743,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: staffingRoleSubscriptionsVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: groupVisibilitySnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -829,7 +835,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "85",
+    schemaVersion: "86",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const count = await countRecords(pool, departmentId);
@@ -856,6 +862,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
     },
     async validateRestoreTarget(client, departmentId, input, replication) {
       await protectExistingStaffingRoleSubscriptions(client, departmentId, (input as CoreSnapshot | undefined)?.version ?? 0);
+      await protectExistingGroupVisibility(client, departmentId, (input as CoreSnapshot | undefined)?.version ?? 0);
       const blockers = await dependentSnapshotBlockers(client, departmentId, replication);
       if (blockers.length) throw new Error(blockers.join(" "));
     },
@@ -863,6 +870,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       const snapshot = normalizeSnapshot(input);
       if (!snapshot) throw new Error("The core site snapshot is incomplete or unsupported.");
       await protectExistingStaffingRoleSubscriptions(client, targetDepartmentId, snapshot.version);
+      await protectExistingGroupVisibility(client, targetDepartmentId, snapshot.version);
       const tables = snapshot.tables;
       let recordCount = 0;
       const userIdMap = restoreContext.userIdMap;
@@ -1114,7 +1122,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
            OR user_id=ANY($2::uuid[]) OR related_user_id=ANY($2::uuid[])`, [[...replicatedUserIds], orphanedSiteUsers]);
       await client.query("DELETE FROM user_phone_numbers WHERE user_id=ANY($1::uuid[])", [usersWithReplicatedPhones]);
 
-      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history", "service_event_fact_definitions", "service_staffing_categories", "service_staffing_roles", "service_staffing_role_subscriptions", "service_duty_preferences", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_lifecycle_audit", "church_groups", "service_staffing_role_candidate_groups", "service_staffing_role_candidate_tags", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "worship_song_sources", "worship_arrangement_source_links", "worship_song_marks", "worship_song_comments", ...worshipSongCategorySnapshotTables, "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "event_participant_update_batches", "event_participant_update_deliveries", "open_duty_digest_subscriptions", "personal_duty_calendar_subscriptions"];
+      const insertOrder: SnapshotTable[] = ["contacts", "department_memberships", "user_phone_numbers", "user_relationships", "service_volunteer_qualifications", "contact_service_qualifications", "service_qualification_verification_history", "service_event_fact_definitions", "service_staffing_categories", "service_staffing_roles", "service_staffing_role_subscriptions", "service_duty_preferences", "service_events", "event_staffing_request_history", "service_agenda_group_notes", "service_event_lifecycle_audit", "church_groups", "group_visibility_grants", "service_staffing_role_candidate_groups", "service_staffing_role_candidate_tags", "church_teams", "bookable_resources", "worship_songs", "worship_song_arrangements", "worship_song_sources", "worship_arrangement_source_links", "worship_song_marks", "worship_song_comments", ...worshipSongCategorySnapshotTables, "service_plan_templates", "group_members", "team_members", "church_team_leaders", "group_meetings", "resource_bookings", "group_meeting_attendance", "event_volunteer_absences", "event_position_responses", "event_position_swap_requests", "event_attendance_checkins", "check_in_sessions", "check_in_label_templates", "check_in_pickup_authorizations", "check_in_event_pickups", "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "event_participant_update_batches", "event_participant_update_deliveries", "open_duty_digest_subscriptions", "personal_duty_calendar_subscriptions"];
       insertOrder.push("service_staffing_column_preferences");
       const upsertQueries: Partial<Record<SnapshotTable, string>> = {
         // Worship library rows are soft-deleted and referenced by the
@@ -1141,6 +1149,11 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           const row = { ...objectRecord(raw, table) };
           if ("department_id" in row) row.department_id = targetDepartmentId;
           if (table === "department_memberships" || table === "user_phone_numbers" || table === "event_registration_waitlist_notices" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks" || table === "personal_duty_calendar_subscriptions" || table === "worship_song_category_member_grants" || table === "service_staffing_column_preferences") row.user_id = userIdMap.get(String(row.user_id)) ?? row.user_id;
+          if (table === "group_visibility_grants") {
+            const viewer = userIdMap.get(String(row.user_id));
+            if (!viewer) throw new Error("A group visibility grant viewer could not be mapped in the restored location.");
+            row.user_id = viewer;
+          }
           if (table === "service_staffing_role_subscriptions") {
             const owner = userIdMap.get(String(row.user_id));
             if (!owner) throw new Error("A staffing role subscription owner could not be mapped in the restored location.");
@@ -1212,7 +1225,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         const replicatedUserIds = await standbyReplicatedUserIds(client, departmentId);
         if (replicatedUserIds) {
           if (table === "app_users") actualRows = actualRows.filter((row) => replicatedUserIds.has(String(row.id)));
-          else if (table === "department_memberships" || table === "user_phone_numbers" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks" || table === "service_staffing_column_preferences" || table === "service_staffing_role_subscriptions") actualRows = actualRows.filter((row) => replicatedUserIds.has(String(row.user_id)));
+          else if (table === "department_memberships" || table === "user_phone_numbers" || table === "open_duty_digest_subscriptions" || table === "worship_song_marks" || table === "service_staffing_column_preferences" || table === "service_staffing_role_subscriptions" || table === "group_visibility_grants") actualRows = actualRows.filter((row) => replicatedUserIds.has(String(row.user_id)));
           else if (table === "user_relationships") actualRows = actualRows.filter((row) => replicatedUserIds.has(String(row.user_id)) && replicatedUserIds.has(String(row.related_user_id)));
         }
         if (table === "contacts") {
@@ -1239,6 +1252,9 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         }
         if (table === "service_staffing_role_subscriptions" && context && expectedRows.some(row => !userIdMap.has(String(row.user_id)))) {
           return { ready: false, blockers: ["A staffing role subscription owner could not be mapped in the restored location."] };
+        }
+        if (table === "group_visibility_grants" && context && expectedRows.some(row => !userIdMap.has(String(row.user_id)))) {
+          return { ready: false, blockers: ["A group visibility grant viewer could not be mapped in the restored location."] };
         }
         const expected = expectedRows.map((source) => {
           const row = mapUserFields({ ...source }, userIdMap);

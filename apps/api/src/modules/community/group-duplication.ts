@@ -93,7 +93,7 @@ export function registerGroupDuplication(routes: FastifyInstance, context: Modul
       if ((error as { code?: string }).code === "23505") return reply.code(409).send({ error: "A group with that name already exists at this location." });
       throw error;
     } finally { client.release(); }
-    realtime.publish("core:groups:changed", departmentId, { action: "duplicated", groupId: id });
+    realtime.publish("core:groups:changed", departmentId, { action: "duplicated" });
     return reply.code(201).send({ id, copiedFieldCount });
   });
 }

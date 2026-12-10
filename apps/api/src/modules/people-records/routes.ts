@@ -160,7 +160,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await db.query("INSERT INTO people_record_history(id,department_id,contact_id,actor_user_id,action,subject,before_value,after_value) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb)", [randomUUID(), departmentId, contactId, request.authenticatedUser?.id ?? null, action, subject, before === undefined ? null : JSON.stringify(before), after === undefined ? null : JSON.stringify(after)]);
     }
     const changed = (departmentId: string, contactId?: string) => realtime.publish("people-records:changed", departmentId, { contactId });
-    async function inspectMerge(departmentId: string, keeperId: string, sourceId: string, db: PoolClient | NonNullable<typeof pool> = pool!, canManage = true) {
+    async function inspectMerge(departmentId: string, keeperId: string, sourceId: string, actorId: string, db: PoolClient | NonNullable<typeof pool> = pool!, canManage = true) {
       const found = await db.query<{ id: string; first_name: string; last_name: string; email: string | null; phone: string | null; status: string; sourceSystem:string|null; sourceId:string|null; elvantoSourceId:string|null; postalAddress:PostalAddress }>(
         `SELECT id,first_name,last_name,email,phone,status,to_jsonb(contact)->>'source_system' AS "sourceSystem",to_jsonb(contact)->>'source_id' AS "sourceId",to_jsonb(contact)->>'elvanto_source_id' AS "elvantoSourceId",postal_address AS "postalAddress" FROM contacts contact WHERE department_id=$1 AND id=ANY($2::uuid[]) ORDER BY id`, [departmentId, [keeperId, sourceId]],
       );
@@ -203,6 +203,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 to_regclass('public.team_members') IS NOT NULL AS "teamMembers"`,
       );
       const blockers: string[] = [];
+      let privateGroupConflict = false;
       const attachmentCount = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM people_record_attachments WHERE department_id=$1 AND contact_id=ANY($2::uuid[])", [departmentId, [keeperId, sourceId]]);
       if (attachmentCount.rows[0].count > maxPersonAttachments) blockers.push(`The combined profile would have more than ${maxPersonAttachments} attachments.`);
       const households = await db.query<{ count: number }>("SELECT count(DISTINCT household_id)::int AS count FROM people_record_household_members WHERE department_id=$1 AND contact_id=ANY($2::uuid[])", [departmentId, [keeperId, sourceId]]);
@@ -211,8 +212,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (installed.rows[0]?.groups) {
         const automaticStatusDifference=installed.rows[0]?.groupAutoManaged?",CASE WHEN source.auto_managed IS DISTINCT FROM keeper.auto_managed THEN 'automatic status' END":"";
         const managedRoles = await hasGroupTypeRoleStorage(db);
-        const overlaps = await db.query<{ name: string; differences: string[] }>(
-          `SELECT group_row.name,
+        const overlaps = await db.query<{ name: string | null; differences: string[] }>(
+          `SELECT CASE WHEN smart_church_group_visible(group_row.id,group_row.department_id,$4) THEN group_row.name END AS name,
                   array_remove(ARRAY[
                     CASE WHEN source.role IS DISTINCT FROM keeper.role THEN 'role' END,
                     CASE WHEN source.status IS DISTINCT FROM keeper.status THEN 'status' END,
@@ -225,27 +226,45 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                  AND source_role.group_id=source.group_id AND source_role.contact_id=source.contact_id
                LEFT JOIN group_member_type_roles keeper_role ON keeper_role.department_id=$1
                  AND keeper_role.group_id=keeper.group_id AND keeper_role.contact_id=keeper.contact_id` : ""}
-            WHERE source.contact_id=$3 ORDER BY group_row.name`, [departmentId, keeperId, sourceId],
+            WHERE source.contact_id=$3 ORDER BY name`, [departmentId, keeperId, sourceId, actorId],
         );
-        for (const overlap of overlaps.rows) if (overlap.differences.length) blockers.push(`Both people belong to “${overlap.name}” with different ${overlap.differences.join(", ")}. Resolve this membership before merging.`);
+        for (const overlap of overlaps.rows) {
+          if (!overlap.differences.length) continue;
+          if (overlap.name === null) privateGroupConflict = true;
+          else blockers.push(`Both people belong to “${overlap.name}” with different ${overlap.differences.join(", ")}. Resolve this membership before merging.`);
+        }
       }
       if (installed.rows[0]?.teamMembers) {
         const overlap = await db.query<{ name: string }>(`SELECT team.name FROM team_members source JOIN team_members keeper ON keeper.team_id=source.team_id AND keeper.contact_id=$1 JOIN church_teams team ON team.id=source.team_id WHERE source.contact_id=$2 LIMIT 30`,[keeperId,sourceId]);
         for(const row of overlap.rows)blockers.push(`Both people belong to team “${row.name}”. Resolve the duplicate team membership before merging.`);
       }
       if (installed.rows[0]?.groupCustom) {
-        const overlap = await db.query<{ name: string }>(
-          `SELECT group_row.name FROM group_membership_custom_fields source JOIN group_membership_custom_fields keeper
+        const overlap = await db.query<{ name: string | null }>(
+          `SELECT CASE WHEN smart_church_group_visible(group_row.id,group_row.department_id,$4) THEN group_row.name END AS name
+             FROM group_membership_custom_fields source JOIN group_membership_custom_fields keeper
              ON keeper.group_id=source.group_id AND keeper.contact_id=$2 AND keeper.department_id=source.department_id
-           JOIN church_groups group_row ON group_row.id=source.group_id
-          WHERE source.department_id=$1 AND source.contact_id=$3 AND source.custom_fields IS DISTINCT FROM keeper.custom_fields LIMIT 30`, [departmentId, keeperId, sourceId],
+           JOIN church_groups group_row ON group_row.id=source.group_id AND group_row.department_id=source.department_id
+          WHERE source.department_id=$1 AND source.contact_id=$3 AND source.custom_fields IS DISTINCT FROM keeper.custom_fields LIMIT 30`, [departmentId, keeperId, sourceId, actorId],
         );
-        for (const row of overlap.rows) blockers.push(`Both people have different membership custom fields in “${row.name}”. Resolve these values before merging.`);
+        for (const row of overlap.rows) {
+          if (row.name === null) privateGroupConflict = true;
+          else blockers.push(`Both people have different membership custom fields in “${row.name}”. Resolve these values before merging.`);
+        }
       }
       if (installed.rows[0]?.groupAttendance) {
-        const overlap = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM group_meeting_attendance source JOIN group_meeting_attendance keeper ON keeper.meeting_id=source.meeting_id AND keeper.contact_id=$2 JOIN group_meetings meeting ON meeting.id=source.meeting_id AND meeting.department_id=$1 WHERE source.contact_id=$3", [departmentId, keeperId, sourceId]);
-        if (overlap.rows[0].count) blockers.push("Both people have attendance records for the same group meeting. Resolve those duplicate attendance entries before merging.");
+        const overlap = await db.query<{ visible: boolean | null; private: boolean | null }>(
+          `SELECT bool_or(matches.visible) AS visible,bool_or(NOT matches.visible) AS private FROM (
+             SELECT smart_church_group_visible(meeting.group_id,meeting.department_id,$4) AS visible
+               FROM group_meeting_attendance source
+               JOIN group_meeting_attendance keeper ON keeper.meeting_id=source.meeting_id AND keeper.contact_id=$2
+               JOIN group_meetings meeting ON meeting.id=source.meeting_id AND meeting.department_id=$1
+              WHERE source.contact_id=$3
+           ) matches`, [departmentId, keeperId, sourceId, actorId],
+        );
+        if (overlap.rows[0].visible) blockers.push("Both people have attendance records for the same group meeting. Resolve those duplicate attendance entries before merging.");
+        if (overlap.rows[0].private) privateGroupConflict = true;
       }
+      if (privateGroupConflict) blockers.push("A linked record requires review by a Groups manager before merging.");
       if (installed.rows[0]?.eventCheckins) {
         const overlap = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM event_attendance_checkins source JOIN event_attendance_checkins keeper ON keeper.event_id=source.event_id AND keeper.contact_id=$2 JOIN service_events event ON event.id=source.event_id AND event.department_id=$1 WHERE source.contact_id=$3", [departmentId, keeperId, sourceId]);
         if (overlap.rows[0].count) blockers.push("Both people have check-in records for the same event. Resolve those duplicate check-ins before merging.");
@@ -682,6 +701,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               AND (lower(role.name)=lower(btrim($8)) OR ('role:' || role.id::text)=$8))` : ""})
         AND ($11::date IS NULL OR membership.joined_on >= $11) AND ($12::date IS NULL OR membership.joined_on <= $12)
         AND g.department_id=c.department_id AND ${activeDirectoryGroup}
+        AND smart_church_group_visible(g.id,g.department_id,$15)
     ))`;
 
     const formerGroupMembership = (filter: string | null) => filter ? `(
@@ -689,6 +709,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         SELECT h.entity_id FROM group_hierarchy_history h
         WHERE h.department_id=$1 AND h.group_id=$13::uuid AND h.entity_kind='membership'
           AND h.action='deleted' AND h.before_data->>'status'='active'
+          AND smart_church_group_visible(h.group_id,h.department_id,$15)
       ) AND NOT EXISTS (
         SELECT 1 FROM group_members current_member WHERE current_member.group_id=$13::uuid AND current_member.contact_id=c.id
       )
@@ -729,6 +750,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     routes.get("/api/people-records/directory-groups", async (request, reply) => {
       const departmentId = await department(request, reply);
       if (!departmentId) return reply;
+      reply.header("Cache-Control", "private, no-store");
       const mayAssignRoles = request.activeDepartmentRole === "site_admin"
         || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
       const [groups, typeLabels, managedRoles] = await Promise.all([
@@ -736,7 +758,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           `SELECT g.id,g.name,(to_jsonb(g)->>'group_type') AS "groupType",
                   COALESCE(to_jsonb(g)->>'source_system','') NOT IN ('churchtools','elvanto') AS "isLocal",
                   (to_jsonb(g)->>'source_system') IS NULL AS "localType"
-               FROM church_groups g WHERE g.department_id=$1 AND ${activeDirectoryGroup} ORDER BY lower(g.name),g.id`, [departmentId],
+               FROM church_groups g WHERE g.department_id=$1 AND ${activeDirectoryGroup}
+                AND smart_church_group_visible(g.id,g.department_id,$2) ORDER BY lower(g.name),g.id`, [departmentId, request.authenticatedUser!.id],
         ),
         readManagedGroupTypeLabels(pool!, departmentId),
         await hasGroupTypeRoleStorage(pool!) ? pool!.query<{
@@ -795,7 +818,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         }
         const group = await client.query<{ sourceSystem: string | null }>(
           `SELECT to_jsonb(g)->>'source_system' AS "sourceSystem" FROM church_groups g
-            WHERE g.id=$1 AND g.department_id=$2 AND ${activeDirectoryGroup} FOR UPDATE`, [groupId, departmentId],
+            WHERE g.id=$1 AND g.department_id=$2 AND ${activeDirectoryGroup}
+              AND smart_church_group_visible(g.id,g.department_id,$3) FOR UPDATE`, [groupId, departmentId, request.authenticatedUser!.id],
         );
         if (!group.rowCount || ["churchtools", "elvanto"].includes(group.rows[0].sourceSystem ?? "")) {
           await client.query("ROLLBACK");
@@ -868,7 +892,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       if (changedCount) {
         changed(departmentId);
-        realtime.publish("core:groups:changed", departmentId, { groupId, action: operation === "update" ? "membership-bulk-updated" : "membership-bulk-assigned" });
+        realtime.publish("core:groups:changed", departmentId, { action: operation === "update" ? "membership-bulk-updated" : "membership-bulk-assigned" });
       }
       return operation === "update"
         ? { updated: changedCount, unchanged: contactIds.length - changedCount }
@@ -882,7 +906,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         AND ($4::jsonb IS NULL OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements($4::jsonb) requested WHERE NOT EXISTS(SELECT 1 FROM people_record_values v JOIN people_record_fields f ON f.id=v.field_id AND f.department_id=v.department_id WHERE v.department_id=c.department_id AND v.contact_id=c.id AND f.field_key=requested->>'field' AND f.active=true AND ($10::boolean OR f.visibility='private_people') AND CASE WHEN f.field_type IN ('text','multiline') AND requested->>'operator'='contains' THEN (v.value #>> '{}') ILIKE '%'||(requested->>'value')||'%' WHEN f.field_type IN ('date','datetime') AND requested->>'operator'='before' THEN (v.value #>> '{}') < (requested->>'value') WHEN f.field_type IN ('date','datetime') AND requested->>'operator'='after' THEN (v.value #>> '{}') > (requested->>'value') WHEN f.field_type IN ('date','datetime') AND requested->>'operator'='on' THEN (v.value #>> '{}') = (requested->>'value') WHEN f.field_type='date' AND requested->>'operator'='last_7_days' THEN (v.value #>> '{}') >= to_char(CURRENT_DATE-6,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='last_30_days' THEN (v.value #>> '{}') >= to_char(CURRENT_DATE-29,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='last_90_days' THEN (v.value #>> '{}') >= to_char(CURRENT_DATE-89,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='next_7_days' THEN (v.value #>> '{}') > to_char(CURRENT_DATE,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE+7,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='next_30_days' THEN (v.value #>> '{}') > to_char(CURRENT_DATE,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE+30,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='next_90_days' THEN (v.value #>> '{}') > to_char(CURRENT_DATE,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE+90,'YYYY-MM-DD') WHEN f.field_type='multiselect' AND requested->>'operator'='includes' THEN v.value @> jsonb_build_array(requested->'value') ELSE v.value=requested->'value' END))) AND ($5::jsonb IS NULL OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements($5::jsonb) requested WHERE (requested->>'exclude')::boolean=EXISTS(SELECT 1 FROM people_record_relationships relation WHERE relation.department_id=c.department_id AND (relation.person_id=c.id OR relation.related_person_id=c.id) AND ((requested ? 'relationshipTypeId' AND relation.relationship_type_id=(requested->>'relationshipTypeId')::uuid
           AND ($10::boolean OR EXISTS (SELECT 1 FROM people_record_relationship_types kind WHERE kind.department_id=relation.department_id
             AND kind.id=relation.relationship_type_id AND kind.visibility='private_people'))) OR (requested ? 'legacyRelationship' AND relation.relationship_type_id IS NULL AND lower(btrim(relation.relationship))=lower(btrim(requested->>'legacyRelationship'))))))) AND ${activeGroupMembershipFilter(Boolean(request.query.groupRole?.trim()) && await hasGroupTypeRoleStorage(pool!))} AND ${formerGroupMembership(request.query.formerGroupId??null)} AND ${presentMeetingFilter(request.query.attendedMeetingId)}`;
-      const values = [d,q,status??null,fieldJson,relationshipJson,request.query.groupId??null,request.query.groupType??null,request.query.groupRole?.trim()||null,request.query.archived??false,canManagePeopleFields(request),request.query.groupJoinedFrom??null,request.query.groupJoinedThrough??null,request.query.formerGroupId??null,request.query.attendedMeetingId??null];
+      reply.header("Cache-Control", "private, no-store");
+      const values = [d,q,status??null,fieldJson,relationshipJson,request.query.groupId??null,request.query.groupType??null,request.query.groupRole?.trim()||null,request.query.archived??false,canManagePeopleFields(request),request.query.groupJoinedFrom??null,request.query.groupJoinedThrough??null,request.query.formerGroupId??null,request.query.attendedMeetingId??null,request.authenticatedUser!.id];
       const selection = `SELECT c.id,c.first_name AS "firstName",c.last_name AS "lastName",c.email,c.phone,c.status,c.postal_address AS "postalAddress",c.archived_at AS "archivedAt",
         COALESCE((SELECT jsonb_object_agg(f.field_key,v.value) FROM people_record_values v JOIN people_record_fields f ON f.id=v.field_id AND f.department_id=v.department_id WHERE v.department_id=c.department_id AND v.contact_id=c.id AND f.active AND ($10::boolean OR f.visibility='private_people')), '{}'::jsonb) AS fields`;
       const order = directoryOrder(request.query.sort);
@@ -894,7 +919,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const outputOrder = order.replaceAll("c.first_name", 'people."firstName"').replaceAll("c.last_name", 'people."lastName"').replaceAll("c.", "people.");
         const result = await pool!.query(`WITH matched AS (SELECT c.* FROM contacts c WHERE ${match})
           SELECT (SELECT COALESCE(jsonb_agg(to_jsonb(people) ORDER BY ${outputOrder}), '[]'::jsonb)
-                  FROM (${selection} FROM matched c ORDER BY ${order} LIMIT $15 OFFSET $16) people) AS people,
+                  FROM (${selection} FROM matched c ORDER BY ${order} LIMIT $16 OFFSET $17) people) AS people,
                  (SELECT jsonb_build_object('total',count(*),
                     'members',count(*) FILTER (WHERE status='member'),
                     'visitors',count(*) FILTER (WHERE status='visitor'),
@@ -903,7 +928,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                   FROM matched) AS statistics`, pageValues);
         return result.rows[0];
       }
-      const result = await pool!.query(`${selection} FROM contacts c WHERE ${match} ORDER BY ${order} LIMIT $15 OFFSET $16`, pageValues);
+      const result = await pool!.query(`${selection} FROM contacts c WHERE ${match} ORDER BY ${order} LIMIT $16 OFFSET $17`, pageValues);
       return result.rows;
     });
     async function updateArchiveState(departmentId: string, contactIds: string[], archived: boolean, actorId: string | null) {
@@ -1009,9 +1034,18 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(criteria->'relationshipFilters')='array'
                        THEN criteria->'relationshipFilters' ELSE '[]'::jsonb END) filter
                      WHERE lower(filter->>'relationshipTypeId')=kind.id::text)
-    ))`;
+    )) AND NOT EXISTS (
+      SELECT 1 FROM church_groups g WHERE g.department_id=people_record_saved_views.department_id
+        AND g.id::text IN (lower(criteria->>'groupId'),lower(criteria->>'formerGroupId'))
+        AND NOT smart_church_group_visible(g.id,g.department_id,people_record_saved_views.user_id)
+    ) AND NOT EXISTS (
+      SELECT 1 FROM group_meetings meeting WHERE meeting.department_id=people_record_saved_views.department_id
+        AND meeting.id::text=lower(criteria->>'attendedMeetingId')
+        AND NOT smart_church_group_visible(meeting.group_id,meeting.department_id,people_record_saved_views.user_id)
+    )`;
     routes.get("/api/people-records/saved-views", async (request, reply) => {
       const d=await department(request,reply); if(!d)return reply;
+      reply.header("Cache-Control", "private, no-store");
       const rows=await pool!.query(`SELECT id,name,criteria->>'q' AS q,criteria->>'status' AS status,criteria->>'field' AS field,criteria->>'value' AS value,criteria->'filters' AS filters,criteria->'relationshipFilters' AS "relationshipFilters",criteria->>'groupId' AS "groupId",criteria->>'groupType' AS "groupType",criteria->>'groupRole' AS "groupRole",criteria->>'groupJoinedFrom' AS "groupJoinedFrom",criteria->>'groupJoinedThrough' AS "groupJoinedThrough",criteria->>'formerGroupId' AS "formerGroupId",criteria->>'attendedMeetingId' AS "attendedMeetingId",criteria->>'sort' AS sort,COALESCE(criteria->>'layout','cards') AS layout,COALESCE(criteria->'pageSize','100'::jsonb) AS "pageSize",criteria->'columns' AS columns,created_at AS "createdAt",updated_at AS "updatedAt"
         FROM people_record_saved_views WHERE department_id=$1 AND user_id=$2 AND ${savedViewAllowed("$3")} ORDER BY lower(name),id`,[d,request.authenticatedUser!.id,canManagePeopleFields(request)]);
       return rows.rows;
@@ -1039,7 +1073,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             const relationshipFilters=await validateRelationshipFilters(d,body.relationshipFilters??[],canManagePeopleFields(request));
             const columns=await validateDirectoryColumns(d,body.columns,canManagePeopleFields(request));
             if(body.groupId){
-              const group=await pool!.query("SELECT id FROM church_groups g WHERE g.department_id=$1 AND g.id=$2 AND "+activeDirectoryGroup,[d,body.groupId]);
+              const group=await client.query(`SELECT id FROM church_groups g WHERE g.department_id=$1 AND g.id=$2 AND ${activeDirectoryGroup}
+                 AND smart_church_group_visible(g.id,g.department_id,$3)`,[d,body.groupId,request.authenticatedUser!.id]);
               if(!group.rowCount)throw new Error("Choose an active group at this location.");
             }
             criteria=JSON.stringify({
@@ -1242,13 +1277,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }catch(error){return reply.code(400).send({error:error instanceof Error?error.message:"Choose valid export columns."})}
       const r=await pool!.query(`SELECT c.id,c.first_name,c.last_name,c.email,c.phone,c.status,c.postal_address,COALESCE((SELECT jsonb_object_agg(f.field_key,v.value) FROM people_record_values v JOIN people_record_fields f ON f.id=v.field_id AND f.department_id=v.department_id WHERE v.department_id=c.department_id AND v.contact_id=c.id AND f.active AND ($10::boolean OR f.visibility='private_people')),'{}'::jsonb) fields FROM contacts c WHERE c.department_id=$1 AND (c.archived_at IS NOT NULL)=$9::boolean AND ${directoryTextMatch} AND ($3::text IS NULL OR c.status=$3) AND ($4::jsonb IS NULL OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements($4::jsonb) requested WHERE NOT EXISTS(SELECT 1 FROM people_record_values v JOIN people_record_fields f ON f.id=v.field_id AND f.department_id=v.department_id WHERE v.department_id=c.department_id AND v.contact_id=c.id AND f.field_key=requested->>'field' AND f.active=true AND ($10::boolean OR f.visibility='private_people') AND CASE WHEN f.field_type IN ('text','multiline') AND requested->>'operator'='contains' THEN (v.value #>> '{}') ILIKE '%'||(requested->>'value')||'%' WHEN f.field_type IN ('date','datetime') AND requested->>'operator'='before' THEN (v.value #>> '{}') < (requested->>'value') WHEN f.field_type IN ('date','datetime') AND requested->>'operator'='after' THEN (v.value #>> '{}') > (requested->>'value') WHEN f.field_type IN ('date','datetime') AND requested->>'operator'='on' THEN (v.value #>> '{}') = (requested->>'value') WHEN f.field_type='date' AND requested->>'operator'='last_7_days' THEN (v.value #>> '{}') >= to_char(CURRENT_DATE-6,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='last_30_days' THEN (v.value #>> '{}') >= to_char(CURRENT_DATE-29,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='last_90_days' THEN (v.value #>> '{}') >= to_char(CURRENT_DATE-89,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='next_7_days' THEN (v.value #>> '{}') > to_char(CURRENT_DATE,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE+7,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='next_30_days' THEN (v.value #>> '{}') > to_char(CURRENT_DATE,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE+30,'YYYY-MM-DD') WHEN f.field_type='date' AND requested->>'operator'='next_90_days' THEN (v.value #>> '{}') > to_char(CURRENT_DATE,'YYYY-MM-DD') AND (v.value #>> '{}') <= to_char(CURRENT_DATE+90,'YYYY-MM-DD') WHEN f.field_type='multiselect' AND requested->>'operator'='includes' THEN v.value @> jsonb_build_array(requested->'value') ELSE v.value=requested->'value' END))) AND ($5::jsonb IS NULL OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements($5::jsonb) requested WHERE (requested->>'exclude')::boolean=EXISTS(SELECT 1 FROM people_record_relationships relation WHERE relation.department_id=c.department_id AND (relation.person_id=c.id OR relation.related_person_id=c.id) AND ((requested ? 'relationshipTypeId' AND relation.relationship_type_id=(requested->>'relationshipTypeId')::uuid
           AND ($10::boolean OR EXISTS (SELECT 1 FROM people_record_relationship_types kind WHERE kind.department_id=relation.department_id
-            AND kind.id=relation.relationship_type_id AND kind.visibility='private_people'))) OR (requested ? 'legacyRelationship' AND relation.relationship_type_id IS NULL AND lower(btrim(relation.relationship))=lower(btrim(requested->>'legacyRelationship'))))))) AND ${activeGroupMembershipFilter(Boolean(request.query.groupRole?.trim()) && await hasGroupTypeRoleStorage(pool!))} AND ${formerGroupMembership(request.query.formerGroupId??null)} AND ${presentMeetingFilter(request.query.attendedMeetingId)} ORDER BY ${directoryOrder(request.query.sort)} LIMIT 5000`,[d,q,status??null,fieldJson,relationshipJson,request.query.groupId??null,request.query.groupType??null,request.query.groupRole?.trim()||null,request.query.archived??false,canManagePeopleFields(request),request.query.groupJoinedFrom??null,request.query.groupJoinedThrough??null,request.query.formerGroupId??null,request.query.attendedMeetingId??null]);
+            AND kind.id=relation.relationship_type_id AND kind.visibility='private_people'))) OR (requested ? 'legacyRelationship' AND relation.relationship_type_id IS NULL AND lower(btrim(relation.relationship))=lower(btrim(requested->>'legacyRelationship'))))))) AND ${activeGroupMembershipFilter(Boolean(request.query.groupRole?.trim()) && await hasGroupTypeRoleStorage(pool!))} AND ${formerGroupMembership(request.query.formerGroupId??null)} AND ${presentMeetingFilter(request.query.attendedMeetingId)} ORDER BY ${directoryOrder(request.query.sort)} LIMIT 5000`,[d,q,status??null,fieldJson,relationshipJson,request.query.groupId??null,request.query.groupType??null,request.query.groupRole?.trim()||null,request.query.archived??false,canManagePeopleFields(request),request.query.groupJoinedFrom??null,request.query.groupJoinedThrough??null,request.query.formerGroupId??null,request.query.attendedMeetingId??null,request.authenticatedUser!.id]);
       const customKeys=columns.filter(column=>column.startsWith("custom:")).map(column=>column.slice(7));
       const customLabels=customKeys.length?await pool!.query<{field_key:string;label:string}>("SELECT field_key,label FROM people_record_fields WHERE department_id=$1 AND field_key=ANY($2::text[]) AND active=true AND ($3::boolean OR visibility='private_people')",[d,customKeys,canManagePeopleFields(request)]):{rows:[] as Array<{field_key:string;label:string}>};
       const labels=new Map(customLabels.rows.map(row=>[`custom:${row.field_key}`,row.label]));
       const headers=columns.map(column=>labels.get(column)??({id:"id",firstName:"first_name",lastName:"last_name",email:"email",phone:"phone",status:"status"} as Record<string,string>)[column]??column);
       const valueFor=(row:any,column:string)=>column.startsWith("custom:")?row.fields?.[column.slice(7)]:column.startsWith("address:")?row.postal_address?.[column.slice(8)]:row[({firstName:"first_name",lastName:"last_name"} as Record<string,string>)[column]??column];
-      const cell=(v:unknown)=>{let s=String(typeof v==="object"&&v!==null?JSON.stringify(v):v??"");if(typeof v!=="number"&&/^(?:\s*[=+\-@]|[\t\r])/.test(s))s="'"+s;return `"${s.replaceAll('"','""')}"`}; const csv=[headers.map(cell).join(","),...r.rows.map(row=>columns.map(column=>cell(valueFor(row,column))).join(","))].join("\r\n"); return reply.header("content-type","text/csv; charset=utf-8").header("content-disposition","attachment; filename=people-directory.csv").send("\uFEFF"+csv);
+      const cell=(v:unknown)=>{let s=String(typeof v==="object"&&v!==null?JSON.stringify(v):v??"");if(typeof v!=="number"&&/^(?:\s*[=+\-@]|[\t\r])/.test(s))s="'"+s;return `"${s.replaceAll('"','""')}"`}; const csv=[headers.map(cell).join(","),...r.rows.map(row=>columns.map(column=>cell(valueFor(row,column))).join(","))].join("\r\n"); return reply.header("Cache-Control", "private, no-store").header("content-type","text/csv; charset=utf-8").header("content-disposition","attachment; filename=people-directory.csv").send("\uFEFF"+csv);
     });
     routes.put<{ Params:{contactId:string;fieldId:string}; Body:{value:unknown} }>("/api/people-records/:contactId/fields/:fieldId",{schema:{params:{type:"object",required:["contactId","fieldId"],properties:{contactId:uuid,fieldId:uuid}},body:{type:"object",required:["value"],properties:{value:{}}}}},async(request,reply)=>{
       const d = await department(request, reply, true);
@@ -1503,7 +1538,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     routes.get<{Params:{contactId:string}}>("/api/people-records/:contactId/dates",{schema:{params:{type:"object",required:["contactId"],properties:{contactId:uuid}}}},async(request,reply)=>{const d=await department(request,reply);if(!d)return reply;const r=await pool!.query("SELECT date_kind AS kind,date_value::text AS value FROM people_record_person_dates WHERE department_id=$1 AND contact_id=$2",[d,request.params.contactId]);return{birthDate:r.rows.find(x=>x.kind==="birth_date")?.value??null,weddingAnniversary:r.rows.find(x=>x.kind==="wedding_anniversary")?.value??null};});
     routes.put<{Params:{contactId:string};Body:{birthDate?:string|null;weddingAnniversary?:string|null}}>("/api/people-records/:contactId/dates",{schema:{params:{type:"object",required:["contactId"],properties:{contactId:uuid}},body:{type:"object",additionalProperties:false,properties:{birthDate:{type:["string","null"],format:"date"},weddingAnniversary:{type:["string","null"],format:"date"}}}}},async(request,reply)=>{const d=await department(request,reply,true);if(!d)return reply;if(!validateMutation(request,reply))return reply;const exists=await pool!.query("SELECT id FROM contacts WHERE department_id=$1 AND id=$2",[d,request.params.contactId]);if(!exists.rowCount)return reply.code(404).send({error:"Person not found at this location."});for(const [key,value] of Object.entries(request.body)){if(value!==undefined){const kind=key==="birthDate"?"birth_date":"wedding_anniversary",before=await pool!.query("SELECT date_value::text value FROM people_record_person_dates WHERE department_id=$1 AND contact_id=$2 AND date_kind=$3",[d,request.params.contactId,kind]);if(value===null)await pool!.query("DELETE FROM people_record_person_dates WHERE department_id=$1 AND contact_id=$2 AND date_kind=$3",[d,request.params.contactId,kind]);else await pool!.query("INSERT INTO people_record_person_dates(department_id,contact_id,date_kind,date_value,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(department_id,contact_id,date_kind) DO UPDATE SET date_value=excluded.date_value,updated_by=excluded.updated_by,updated_at=now()",[d,request.params.contactId,kind,value,request.authenticatedUser?.id??null]);await history(d,request.params.contactId,request,"date_updated",kind,before.rows[0]?.value,value);}}changed(d,request.params.contactId);return{ok:true};});
     routes.get("/api/people-records/duplicates",async(request,reply)=>{const d=await department(request,reply);if(!d)return reply;const r=await pool!.query(`SELECT a.id AS "personId",a.first_name AS "firstName",a.last_name AS "lastName",a.email,b.id AS "matchId",b.first_name AS "matchFirstName",b.last_name AS "matchLastName",b.email AS "matchEmail",CASE WHEN a.email IS NOT NULL AND lower(a.email)=lower(b.email) THEN 'email' ELSE 'name' END AS reason FROM contacts a JOIN contacts b ON b.department_id=a.department_id AND b.id>a.id AND ((a.email IS NOT NULL AND lower(a.email)=lower(b.email)) OR (lower(a.first_name)=lower(b.first_name) AND lower(a.last_name)=lower(b.last_name))) WHERE a.department_id=$1 ORDER BY reason,a.last_name LIMIT 500`,[d]);return{candidates:r.rows};});
-    routes.post<{Body:{keeperId:string;sourceId:string}}>("/api/people-records/merge-preview",{schema:{body:{type:"object",additionalProperties:false,required:["keeperId","sourceId"],properties:{keeperId:uuid,sourceId:uuid}}}},async(request,reply)=>{const d=await department(request,reply);if(!d)return reply;const {keeperId,sourceId}=request.body;if(keeperId===sourceId)return reply.code(400).send({error:"Choose two different people."});const preview=await inspectMerge(d,keeperId,sourceId,pool!,canManagePeopleFields(request));if(!preview)return reply.code(404).send({error:"Both people must exist at the active location."});return preview;});
+    routes.post<{Body:{keeperId:string;sourceId:string}}>("/api/people-records/merge-preview",{schema:{body:{type:"object",additionalProperties:false,required:["keeperId","sourceId"],properties:{keeperId:uuid,sourceId:uuid}}}},async(request,reply)=>{const d=await department(request,reply);if(!d)return reply;const {keeperId,sourceId}=request.body;if(keeperId===sourceId)return reply.code(400).send({error:"Choose two different people."});const preview=await inspectMerge(d,keeperId,sourceId,request.authenticatedUser!.id,pool!,canManagePeopleFields(request));if(!preview)return reply.code(404).send({error:"Both people must exist at the active location."});return preview;});
     routes.post<{Body:{keeperId:string;sourceId:string;confirmProfileConflicts:boolean}}>("/api/people-records/merge",{schema:{body:{type:"object",additionalProperties:false,required:["keeperId","sourceId","confirmProfileConflicts"],properties:{keeperId:uuid,sourceId:uuid,confirmProfileConflicts:{type:"boolean"}}}}},async(request,reply)=>{
       const d=await department(request,reply,true);if(!d)return reply;if(!validateMutation(request,reply))return reply;
       const {keeperId,sourceId,confirmProfileConflicts}=request.body;if(keeperId===sourceId)return reply.code(400).send({error:"Choose two different people."});
@@ -1512,7 +1547,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("BEGIN");
         const locked=await client.query<Record<string,unknown>>("SELECT * FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE",[d,[keeperId,sourceId]]);
         if(locked.rowCount!==2){await client.query("ROLLBACK");return reply.code(404).send({error:"Both people must exist at the active location."});}
-        const preview=await inspectMerge(d,keeperId,sourceId,client);if(!preview){await client.query("ROLLBACK");return reply.code(404).send({error:"Both people must exist at the active location."});}
+        const preview=await inspectMerge(d,keeperId,sourceId,request.authenticatedUser!.id,client);if(!preview){await client.query("ROLLBACK");return reply.code(404).send({error:"Both people must exist at the active location."});}
         if(preview.blockers.length){await client.query("ROLLBACK");return reply.code(409).send({error:"Resolve the listed conflicting linked records before merging.",preview});}
         if(preview.customFieldConflicts.length||preview.dateConflicts.length){await client.query("ROLLBACK");return reply.code(409).send({error:"Custom field and date conflicts must be resolved before merging.",preview});}
         if(preview.profileConflicts.length&&!confirmProfileConflicts){await client.query("ROLLBACK");return reply.code(409).send({error:"Confirm that the keeper's values will be retained for conflicting profile fields.",preview});}

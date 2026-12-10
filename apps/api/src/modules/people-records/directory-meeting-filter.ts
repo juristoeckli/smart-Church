@@ -9,6 +9,7 @@ export function presentMeetingFilter(meetingId?: string | null) {
   return meetingId ? `EXISTS (
     SELECT 1 FROM group_meeting_attendance attendance JOIN group_meetings meeting ON meeting.id=attendance.meeting_id
      WHERE meeting.department_id=$1 AND meeting.id=$14::uuid AND attendance.contact_id=c.id AND attendance.status='present'
+       AND smart_church_group_visible(meeting.group_id,meeting.department_id,$15)
   )` : "$14::uuid IS NULL";
 }
 

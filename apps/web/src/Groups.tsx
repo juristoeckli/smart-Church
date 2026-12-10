@@ -28,6 +28,7 @@ import { GroupAttendanceReport } from "./GroupAttendanceReport";
 import type { CalendarAppointmentTarget, DirectorySearchNavigation } from "./module-registry";
 import { getActiveLanguage, translate } from "./i18n";
 import { subscribeRealtime } from "./realtime";
+import { isGroupAccessChange } from "./group-access-realtime";
 import { translateModuleMessage } from "./modules/translations";
 
 type GroupMeeting = { id: string; date: string; title: string; attendeeCount: number; presentCount: number; completedAt?: string | null };
@@ -214,7 +215,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   const [selectedSavedViewId, setSelectedSavedViewId] = useState("");
   const [savedViewName, setSavedViewName] = useState("");
   const [selectedId, setSelectedId] = useState("");
-  const [detailsGroup, setDetailsGroup] = useState<ChurchGroup | null>(null);
+  const [detailsGroupId, setDetailsGroupId] = useState("");
   const [groupNoteTarget, setGroupNoteTarget] = useState<{ departmentId: string; groupId: string; noteId: string; requestId: number } | null>(null);
   const [unavailableNoteDepartment, setUnavailableNoteDepartment] = useState("");
   const loadingDirectNote = Boolean(navigationTarget?.noteId && navigationTarget.requestId !== groupNoteTarget?.requestId);
@@ -333,7 +334,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     && !memberDraft.some(id => isActiveGroupLeader(memberDetailsDraft[id]));
   const rosterRevision = JSON.stringify(selected?.memberDetails ?? []);
   const roleOptionsPending = managedTypes.busy || Boolean(selected?.groupTypeId && !managedTypes.settled);
-  const currentDetailGroup = groups.find(group => group.id === detailsGroup?.id);
+  const detailsGroup = loadedDepartmentId === departmentId ? groups.find(group => group.id === detailsGroupId) : undefined;
   const groupClassificationsBusy = groupTags.busy || groupCategories.busy || groupAudiences.busy || managedTypes.busy;
   const groupAudienceFeedback = <>
     {groupAudiences.error && <p role="alert">{groupAudiences.error}</p>}
@@ -442,7 +443,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
 
   function closeGroupDetails(dismissNoteLink = true) {
     if (dismissNoteLink && groupNoteTarget?.departmentId === departmentId) onDismissGroupNoteLink?.(groupNoteTarget);
-    setDetailsGroup(null);
+    setDetailsGroupId("");
     setNewGroupCategoryId("");
     setNewGroupAudience(emptyAudienceValues);
     setGroupNoteTarget(null);
@@ -452,7 +453,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   function openGroupDetails(group: ChurchGroup, dismissNoteLink = true) {
     closeGroupDetails(dismissNoteLink);
     setSelectedId(group.id);
-    setDetailsGroup(group);
+    setDetailsGroupId(group.id);
   }
 
   function dismissDirectoryLink() {
@@ -479,7 +480,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   currentGroupDepartment.current = departmentId;
   const groupsRequest = useRef(0);
   const savedViewsRequest = useRef(0);
-  async function loadGroups(signal?: AbortSignal) {
+  async function loadGroups(signal?: AbortSignal, clearWhenUnavailable = false) {
     if (!departmentId || signal?.aborted || currentGroupDepartment.current !== departmentId) return;
     const request = ++groupsRequest.current;
     const isCurrent = () => !signal?.aborted && request === groupsRequest.current && currentGroupDepartment.current === departmentId;
@@ -495,8 +496,15 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       setGroups(result);
       setLoadedDepartmentId(departmentId);
       setSelectedId((current) => result.some((group) => group.id === current) ? current : result[0]?.id ?? "");
-    } catch (reason) { if (isCurrent()) setError(reason instanceof Error ? reason.message : "Could not load groups."); }
-    finally { if (isCurrent()) setLoading(false); }
+    } catch (reason) {
+      if (isCurrent()) {
+        if (clearWhenUnavailable) {
+          setGroups([]);
+          setSelectedId("");
+        }
+        setError(reason instanceof Error ? reason.message : "Could not load groups.");
+      }
+    } finally { if (isCurrent()) setLoading(false); }
   }
 
   async function loadSavedViews(signal: AbortSignal) {
@@ -531,14 +539,28 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   useEffect(() => {
     if (!departmentId) return;
     const controller = new AbortController();
+    let refreshTimer: number | undefined;
+    let accessChanged = false;
     const unsubscribe = subscribeRealtime("core:groups:changed", event => {
       const action = (event.payload as { action?: string } | undefined)?.action;
-      if (event.departmentId === departmentId && (action === "group-signup-updated" || action === "group-signup-form-updated")) {
-        void loadGroups(controller.signal);
-      }
+      const recheckAccess = isGroupAccessChange(event.payload);
+      if (event.departmentId !== departmentId ||
+        (!recheckAccess && action !== "group-signup-updated" && action !== "group-signup-form-updated")) return;
+      accessChanged ||= recheckAccess;
+      if (refreshTimer !== undefined) return;
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = undefined;
+        const clearWhenUnavailable = accessChanged;
+        accessChanged = false;
+        void loadGroups(controller.signal, clearWhenUnavailable);
+      }, 50);
     });
-    return () => { unsubscribe(); controller.abort(); };
+    return () => { unsubscribe(); window.clearTimeout(refreshTimer); controller.abort(); };
   }, [departmentId]);
+
+  useEffect(() => {
+    if (detailsGroupId && !detailsGroup && loadedDepartmentId === departmentId) closeGroupDetails();
+  }, [detailsGroupId, detailsGroup, loadedDepartmentId, departmentId]);
 
   useEffect(() => {
     if (signupRefreshAt === null || loadedDepartmentId !== departmentId) return;
@@ -560,7 +582,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
     dismissDirectoryLink();
     if (noteId && (!group || !groupNotesEnabled)) {
       setGroupNoteTarget({ departmentId, groupId: navigationTarget.id, noteId, requestId: navigationTarget.requestId });
-      setDetailsGroup(null);
+      setDetailsGroupId("");
       setUnavailableNoteDepartment(departmentId);
     } else if (group) {
       setDirectorySearch("");
@@ -1320,11 +1342,11 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       <p role="status">{groupNoteUnavailableMessage(getActiveLanguage())}</p>
       <button className="button button-secondary" type="button" onClick={() => closeGroupDetails()}>{translate("events.close")}</button>
     </div>}
-    {!pendingDirectoryLink && !unavailableDirectoryLink && !loadingDirectNote && loadedDepartmentId === departmentId && detailsGroup && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeGroupDetails()}><section className="modal item-details-modal" role="dialog" aria-modal="true" aria-labelledby="group-details-title"><div className="modal-heading"><div><span className="eyebrow">{translate("groups.eyebrow")}</span><h2 id="group-details-title">{detailsGroup.name}</h2><p>{groupTypeLabel(currentDetailGroup ?? detailsGroup) ? `${groupTypeLabel(currentDetailGroup ?? detailsGroup)} · ` : ""}{detailsGroup.importedFrom ? translate("groups.importedReadOnly") : translate("groups.personCount").replace("{count}", String(detailsGroup.memberCount))}</p></div><div className="community-inline-actions">{favoriteGroupControl(detailsGroup)}
+    {!pendingDirectoryLink && !unavailableDirectoryLink && !loadingDirectNote && loadedDepartmentId === departmentId && detailsGroup && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeGroupDetails()}><section className="modal item-details-modal" role="dialog" aria-modal="true" aria-labelledby="group-details-title"><div className="modal-heading"><div><span className="eyebrow">{translate("groups.eyebrow")}</span><h2 id="group-details-title">{detailsGroup.name}</h2><p>{groupTypeLabel(detailsGroup) ? `${groupTypeLabel(detailsGroup)} · ` : ""}{detailsGroup.importedFrom ? translate("groups.importedReadOnly") : translate("groups.personCount").replace("{count}", String(detailsGroup.memberCount))}</p></div><div className="community-inline-actions">{favoriteGroupControl(detailsGroup)}
         {onOpenGroupPosts && <button className="button button-secondary" type="button"
           onClick={() => { closeGroupDetails(); onOpenGroupPosts(detailsGroup.id); }}>Posts</button>}
         <button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => closeGroupDetails()}>×</button>
-      </div></div><dl className="event-details-grid"><div><dt>Group type</dt><dd>{groupTypeLabel(currentDetailGroup ?? detailsGroup) || "Not set"}</dd></div><div><dt>{translate("groups.members")}</dt><dd>{detailsGroup.memberCount}</dd></div><div><dt>{translate("groups.description")}</dt><dd>{detailsGroup.description || translate("groups.descriptionFallback")}</dd></div></dl>{loadedDepartmentId === departmentId && selected?.id === detailsGroup.id && selected.meetingPlace
+      </div></div><dl className="event-details-grid"><div><dt>Group type</dt><dd>{groupTypeLabel(detailsGroup) || "Not set"}</dd></div><div><dt>{translate("groups.members")}</dt><dd>{detailsGroup.memberCount}</dd></div><div><dt>{translate("groups.description")}</dt><dd>{detailsGroup.description || translate("groups.descriptionFallback")}</dd></div></dl>{loadedDepartmentId === departmentId && selected?.id === detailsGroup.id && selected.meetingPlace
       && <GroupMeetingPlaceDetails place={selected.meetingPlace} />}{loadedDepartmentId === departmentId && selected?.id === detailsGroup.id && onOpenCalendarAppointment &&
       <GroupSignupAppointments key={departmentId + ":" + detailsGroup.id} departmentId={departmentId} groupId={detailsGroup.id}
         onOpen={(target) => { closeGroupDetails(); onOpenCalendarAppointment(target); }} />}
@@ -1332,24 +1354,24 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
       {onOpenGroupPosts &&
         <GroupPostPolicySettings key={`posts:${detailsGroup.id}`} departmentId={departmentId}
           scope="group" targetId={detailsGroup.id} csrfToken={csrfToken} />}
-      {groupAudiences.ready && currentDetailGroup && <>
-        <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(currentDetailGroup)} details />
+      {groupAudiences.ready && <>
+        <GroupAudienceLabels labels={audienceNames} {...groupAudienceValues(detailsGroup)} details />
         {canManage && <GroupAudienceOverview key={detailsGroup.id + ":audiences"} {...groupAudiences}
-          value={groupAudienceValues(currentDetailGroup)} groupId={detailsGroup.id} busy={classificationControlsDisabled} />}
+          value={groupAudienceValues(detailsGroup)} groupId={detailsGroup.id} busy={classificationControlsDisabled} />}
       </>}
-      {groupCategories.ready && currentDetailGroup && <GroupCategoryOverview key={`category:${detailsGroup.id}`} {...groupCategories} busy={classificationControlsDisabled}
-        groupId={detailsGroup.id} categoryId={currentDetailGroup.categoryId ?? null} canManage={canManage} />}
+      {groupCategories.ready && <GroupCategoryOverview key={`category:${detailsGroup.id}`} {...groupCategories} busy={classificationControlsDisabled}
+        groupId={detailsGroup.id} categoryId={detailsGroup.categoryId ?? null} canManage={canManage} />}
       {groupTags.ready && <GroupTagOverview key={detailsGroup.id} {...groupTags} busy={classificationControlsDisabled} groupId={detailsGroup.id}
-        tagIds={currentDetailGroup?.tagIds} canManage={canManage} />}
+        tagIds={detailsGroup.tagIds} canManage={canManage} />}
       {groupTagFeedback}{groupCategoryFeedback}{groupAudienceFeedback}
-      {currentDetailGroup && <p>{groupSignupStateLabels[publicSignupState(currentDetailGroup)]}</p>}
-      {currentDetailGroup && <GroupInfoPanel departmentId={departmentId} accountId={accountId} groupId={detailsGroup.id}
-        csrfToken={csrfToken} catalogRevision={groupInfoCatalogRevision} />}
+      <p>{groupSignupStateLabels[publicSignupState(detailsGroup)]}</p>
+      <GroupInfoPanel departmentId={departmentId} accountId={accountId} groupId={detailsGroup.id}
+        csrfToken={csrfToken} catalogRevision={groupInfoCatalogRevision} />
       {groupNotesEnabled && <GroupNotesPanel key={groupNoteTarget?.requestId ?? 0} departmentId={departmentId}
         groupId={detailsGroup.id} csrfToken={csrfToken} language={getActiveLanguage()}
         targetNoteId={groupNoteTarget?.departmentId === departmentId && groupNoteTarget.groupId === detailsGroup.id ? groupNoteTarget.noteId : undefined} />}
-      {currentDetailGroup && <GroupMemberRoleOverview group={currentDetailGroup} contacts={contacts} label={translate("groups.members")}
-        memberLabel={translate("groups.member")} visitorLabel={translate("groups.visitor")} />}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => closeGroupDetails()}>{translate("events.close")}</button><button className="button button-primary" type="button" onClick={() => { setSelectedId(detailsGroup.id); closeGroupDetails(); }}>{translate("groups.edit")}</button></div></section></div>}
+      <GroupMemberRoleOverview group={detailsGroup} contacts={contacts} label={translate("groups.members")}
+        memberLabel={translate("groups.member")} visitorLabel={translate("groups.visitor")} /><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => closeGroupDetails()}>{translate("events.close")}</button><button className="button button-primary" type="button" onClick={() => { setSelectedId(detailsGroup.id); closeGroupDetails(); }}>{translate("groups.edit")}</button></div></section></div>}
     <footer className="page-footer"><span>{translate("groups.footer")}</span><span>© 2026 Smart Church</span></footer>
   </>;
 }

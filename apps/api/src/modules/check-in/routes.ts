@@ -7,6 +7,27 @@ import { completedCheckInError, isCheckInComplete, lockCheckInEvent } from "../.
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+function visibleSelectionSql(department: number, selection: number, viewer: number, includeChildren: boolean) {
+  return `WITH RECURSIVE selected_groups(id) AS (
+    SELECT root.id FROM church_groups root
+     WHERE root.department_id=$${department} AND root.id=ANY($${selection}::uuid[]) AND root.status='active'
+       AND smart_church_group_visible(root.id,root.department_id,$${viewer})
+    ${includeChildren ? `UNION
+      SELECT child.id FROM church_groups child JOIN selected_groups parent ON child.parent_group_id=parent.id
+       WHERE child.department_id=$${department} AND child.status='active'
+         AND smart_church_group_visible(child.id,child.department_id,$${viewer})` : ""}
+  )`;
+}
+
+function visibleAttendeeSql(department: string, attendee: string, viewer: number) {
+  return `COALESCE((
+    SELECT bool_or(smart_church_group_visible(g.id,g.department_id,$${viewer}))
+    FROM group_members member
+    JOIN church_groups g ON g.id=member.group_id AND g.department_id=${department} AND g.status='active'
+    WHERE member.contact_id=${attendee} AND member.status='active'
+  ),true)`;
+}
+
 export function registerModuleRoutes(app: FastifyInstance, context: ModuleServerContext) {
   const { pool, isDatabaseReady, resolveDepartmentId, validateMutation, realtime } = context;
   registerGroupAttendanceCodes(app, context);
@@ -31,9 +52,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       pool!.query(`SELECT event.id,event.title,event.kind,event.event_date AS "eventDate",event.start_time AS "startTime",event.end_time AS "endTime",event.location,session.completed_at AS "completedAt"
         FROM service_events event LEFT JOIN check_in_sessions session ON session.event_id=event.id AND session.department_id=event.department_id
         WHERE event.department_id=$1 AND event.event_date >= current_date - 30 ORDER BY event.event_date DESC,event.start_time DESC LIMIT 200`, [departmentId]),
-      hierarchyAvailable
-        ? pool!.query(`SELECT g.id,g.name,g.description,g.parent_group_id AS "parentGroupId",COUNT(m.contact_id)::int AS "memberCount" FROM church_groups g LEFT JOIN group_members m ON m.group_id=g.id AND m.status='active' WHERE g.department_id=$1 AND g.status='active' GROUP BY g.id ORDER BY g.name`, [departmentId])
-        : pool!.query(`SELECT g.id,g.name,g.description,NULL::uuid AS "parentGroupId",COUNT(m.contact_id)::int AS "memberCount" FROM church_groups g LEFT JOIN group_members m ON m.group_id=g.id AND m.status='active' WHERE g.department_id=$1 AND g.status='active' GROUP BY g.id ORDER BY g.name`, [departmentId]),
+      pool!.query(`SELECT g.id,g.name,g.description,
+             ${hierarchyAvailable ? "CASE WHEN smart_church_group_visible(g.parent_group_id,g.department_id,$2) THEN g.parent_group_id END" : "NULL::uuid"} AS "parentGroupId",
+             COUNT(m.contact_id)::int AS "memberCount"
+        FROM church_groups g LEFT JOIN group_members m ON m.group_id=g.id AND m.status='active'
+        WHERE g.department_id=$1 AND g.status='active' AND smart_church_group_visible(g.id,g.department_id,$2)
+        GROUP BY g.id ORDER BY g.name`, [departmentId, request.authenticatedUser!.id]),
     ]);
     const permissions = request.activeDepartmentPermissions ?? [];
     const canAddVisitor = (request.activeDepartmentRole === "site_admin" || permissions.includes("events_manage") || (request.activeDepartmentModulePermissions?.["check-in"] ?? []).includes("manage"))
@@ -73,38 +97,32 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!event.rowCount) return reply.code(404).send({ error: "Meeting not found in this location." });
     const rawGroupIds = (request.query.groups ?? "").split(",").filter(Boolean);
     if (rawGroupIds.some((id) => !UUID_PATTERN.test(id))) return reply.code(400).send({ error: "One or more selected groups are invalid." });
-    const groupIds = [...new Set(rawGroupIds)];
+    const groupIds = [...new Set(rawGroupIds.map(id => id.toLowerCase()))];
+    const viewerId = request.authenticatedUser!.id;
     if (!groupIds.length) return { attendees: [] };
-    const groups = await pool!.query("SELECT id FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) AND status='active'", [departmentId, groupIds]);
-    if (groups.rowCount !== groupIds.length) return reply.code(403).send({ error: "One or more groups are outside this location." });
+    const groups = await pool!.query("SELECT id FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) AND status='active' AND smart_church_group_visible(id,department_id,$3)", [departmentId, groupIds, viewerId]);
+    if (groups.rowCount !== groupIds.length) return reply.code(403).send({ error: "One or more groups are unavailable in this location." });
     const hierarchyAvailable = (await pool!.query<{ present: boolean }>("SELECT to_regclass('public.group_hierarchy_history') IS NOT NULL AS present")).rows[0]?.present ?? false;
     const includeChildren = Boolean(request.query.includeChildGroups && hierarchyAvailable);
     const canViewPrivatePeople = canReadPrivateContactDetails(request.activeDepartmentRole ?? null, request.activeDepartmentPermissions ?? null);
-    const roster = await pool!.query(includeChildren ? `WITH RECURSIVE selected_groups(id) AS (
-      SELECT g.id FROM church_groups g WHERE g.department_id=$1 AND g.id=ANY($3::uuid[]) AND g.status='active'
-      UNION
-      SELECT child.id FROM church_groups child JOIN selected_groups parent ON child.parent_group_id=parent.id WHERE child.department_id=$1 AND child.status='active'
-    ) SELECT DISTINCT c.id,c.first_name AS "firstName",c.last_name AS "lastName",CASE WHEN $4::boolean THEN c.email ELSE NULL END AS email,CASE WHEN $4::boolean THEN c.phone ELSE NULL END AS phone,
-      COALESCE(ch.first_time_visitor,false) AS "firstTimeVisitor",ch.checked_in_at AS "checkedInAt",
-      array_agg(DISTINCT g.name ORDER BY g.name) AS groups
+    const roster = await pool!.query(`${visibleSelectionSql(1, 3, 5, includeChildren)}
+      SELECT DISTINCT c.id,c.first_name AS "firstName",c.last_name AS "lastName",
+        CASE WHEN $4::boolean THEN c.email ELSE NULL END AS email,CASE WHEN $4::boolean THEN c.phone ELSE NULL END AS phone,
+        COALESCE(ch.first_time_visitor,false) AS "firstTimeVisitor",ch.checked_in_at AS "checkedInAt",
+        array_agg(DISTINCT g.name ORDER BY g.name) AS groups
       FROM group_members gm JOIN church_groups g ON g.id=gm.group_id AND g.department_id=$1 AND g.status='active'
       JOIN contacts c ON c.id=gm.contact_id AND c.department_id=$1 AND c.status='member'
       LEFT JOIN event_attendance_checkins ch ON ch.event_id=$2 AND ch.contact_id=c.id
       WHERE gm.group_id IN (SELECT id FROM selected_groups) AND gm.status='active'
-      GROUP BY c.id,ch.first_time_visitor,ch.checked_in_at ORDER BY c.last_name,c.first_name` : `SELECT DISTINCT c.id,c.first_name AS "firstName",c.last_name AS "lastName",CASE WHEN $4::boolean THEN c.email ELSE NULL END AS email,CASE WHEN $4::boolean THEN c.phone ELSE NULL END AS phone,
-      COALESCE(ch.first_time_visitor,false) AS "firstTimeVisitor",ch.checked_in_at AS "checkedInAt",
-      array_agg(DISTINCT g.name ORDER BY g.name) AS groups
-      FROM group_members gm JOIN church_groups g ON g.id=gm.group_id AND g.department_id=$1 AND g.status='active'
-      JOIN contacts c ON c.id=gm.contact_id AND c.department_id=$1 AND c.status='member'
-      LEFT JOIN event_attendance_checkins ch ON ch.event_id=$2 AND ch.contact_id=c.id
-      WHERE gm.group_id=ANY($3::uuid[]) AND gm.status='active'
-      GROUP BY c.id,ch.first_time_visitor,ch.checked_in_at ORDER BY c.last_name,c.first_name`, [departmentId, request.params.eventId, groupIds, canViewPrivatePeople]);
+      GROUP BY c.id,ch.first_time_visitor,ch.checked_in_at ORDER BY c.last_name,c.first_name`,
+      [departmentId, request.params.eventId, groupIds, canViewPrivatePeople, viewerId]);
     const visitors = await pool!.query(`SELECT contact.id,contact.first_name AS "firstName",contact.last_name AS "lastName",
         CASE WHEN $3::boolean THEN contact.email ELSE NULL END AS email,CASE WHEN $3::boolean THEN contact.phone ELSE NULL END AS phone,
         checkin.first_time_visitor AS "firstTimeVisitor",checkin.checked_in_at AS "checkedInAt",ARRAY['Visitor']::text[] AS groups,true AS "isVisitor"
       FROM event_attendance_checkins checkin JOIN contacts contact ON contact.id=checkin.contact_id AND contact.department_id=$1
       WHERE checkin.event_id=$2 AND contact.status='visitor'
-      ORDER BY contact.last_name,contact.first_name`, [departmentId, request.params.eventId, canViewPrivatePeople]);
+        AND ${visibleAttendeeSql("contact.department_id", "contact.id", 4)}
+      ORDER BY contact.last_name,contact.first_name`, [departmentId, request.params.eventId, canViewPrivatePeople, viewerId]);
     const attendees = [...roster.rows, ...visitors.rows] as Array<Record<string, unknown> & { id: string }>;
     if (canManage(request) && attendees.length) {
       const pickupCoverage = await pickupPrintCoverage(pool!, departmentId, attendees.map(attendee => attendee.id), canViewPrivatePeople);
@@ -145,36 +163,31 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!validateMutation(request, reply)) return reply;
     if (![request.params.eventId, request.params.contactId].every((id) => UUID_PATTERN.test(id))) return reply.code(400).send({ error: "Invalid meeting or attendee." });
     if (!request.body.guardianConfirmed) return reply.code(400).send({ error: "Confirm that a parent or guardian authorized these pickup contacts." });
-    const selectedGroups = await pool!.query("SELECT id FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) AND status='active'", [departmentId, request.body.groupIds]);
-    if (selectedGroups.rowCount !== request.body.groupIds.length) return reply.code(403).send({ error: "One or more selected groups are outside this location." });
+    const viewerId = request.authenticatedUser!.id;
+    const selectedGroups = await pool!.query(
+      "SELECT id FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) AND status='active' AND smart_church_group_visible(id,department_id,$3)",
+      [departmentId, request.body.groupIds, viewerId],
+    );
+    if (selectedGroups.rowCount !== request.body.groupIds.length) return reply.code(403).send({ error: "One or more selected groups are unavailable in this location." });
     const hierarchyAvailable = Boolean(request.body.includeChildGroups && (await pool!.query<{ present: boolean }>("SELECT to_regclass('public.group_hierarchy_history') IS NOT NULL AS present")).rows[0]?.present);
-    const membership = await pool!.query(hierarchyAvailable ? `WITH RECURSIVE selected_groups(id) AS (
-        SELECT id FROM church_groups WHERE department_id=$2 AND id=ANY($4::uuid[]) AND status='active'
-        UNION SELECT child.id FROM church_groups child JOIN selected_groups parent ON child.parent_group_id=parent.id WHERE child.department_id=$2 AND child.status='active'
-      ) SELECT 1 FROM service_events event JOIN contacts child ON child.id=$3 AND child.department_id=event.department_id AND child.status='member' AND child.archived_at IS NULL
+    const membership = await pool!.query(`${visibleSelectionSql(2, 4, 5, hierarchyAvailable)}
+      SELECT 1 FROM service_events event JOIN contacts child ON child.id=$3 AND child.department_id=event.department_id AND child.status='member' AND child.archived_at IS NULL
         JOIN group_members member ON member.contact_id=child.id AND member.status='active' AND member.group_id IN (SELECT id FROM selected_groups)
-       WHERE event.id=$1 AND event.department_id=$2 LIMIT 1` : `SELECT 1 FROM service_events event JOIN contacts child ON child.id=$3 AND child.department_id=event.department_id AND child.status='member' AND child.archived_at IS NULL
-       JOIN group_members member ON member.contact_id=child.id AND member.status='active' AND member.group_id=ANY($4::uuid[])
-       JOIN church_groups group_row ON group_row.id=member.group_id AND group_row.department_id=event.department_id AND group_row.status='active'
-       WHERE event.id=$1 AND event.department_id=$2 LIMIT 1`,
-      [request.params.eventId, departmentId, request.params.contactId, request.body.groupIds],
+      WHERE event.id=$1 AND event.department_id=$2 LIMIT 1`,
+      [request.params.eventId, departmentId, request.params.contactId, request.body.groupIds, viewerId],
     );
     if (!membership.rowCount) return reply.code(404).send({ error: "Meeting attendee not found in this location." });
     if (request.body.authorizedContactIds.some((id) => id.toLowerCase() === request.params.contactId.toLowerCase())) return reply.code(400).send({ error: "A child cannot be their own authorized pickup contact." });
     const validContacts = request.body.authorizedContactIds.length ? await pool!.query(
       "SELECT id FROM contacts WHERE department_id=$1 AND status='member' AND archived_at IS NULL AND id=ANY($2::uuid[])", [departmentId, request.body.authorizedContactIds],
     ) : { rowCount: 0, rows: [] };
-    if (validContacts.rowCount !== request.body.authorizedContactIds.length) return reply.code(400).send({ error: "One or more pickup contacts are outside this location." });
+    if (validContacts.rowCount !== request.body.authorizedContactIds.length) return reply.code(400).send({ error: "One or more pickup contacts are unavailable in this location." });
     if (request.body.authorizedContactIds.length) {
-      const eligible = await pool!.query(hierarchyAvailable ? `WITH RECURSIVE selected_groups(id) AS (
-          SELECT id FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) AND status='active'
-          UNION SELECT child.id FROM church_groups child JOIN selected_groups parent ON child.parent_group_id=parent.id WHERE child.department_id=$1 AND child.status='active'
-        ) SELECT count(DISTINCT member.contact_id)::int AS count FROM group_members member JOIN contacts contact ON contact.id=member.contact_id AND contact.department_id=$1 AND contact.status='member'
-         WHERE member.status='active' AND member.group_id IN (SELECT id FROM selected_groups) AND member.contact_id=ANY($3::uuid[])` : `SELECT count(DISTINCT member.contact_id)::int AS count FROM group_members member
-          JOIN church_groups group_row ON group_row.id=member.group_id AND group_row.department_id=$1 AND group_row.status='active'
-          JOIN contacts contact ON contact.id=member.contact_id AND contact.department_id=$1 AND contact.status='member'
-         WHERE member.status='active' AND member.group_id=ANY($2::uuid[]) AND member.contact_id=ANY($3::uuid[])`,
-        [departmentId, request.body.groupIds, request.body.authorizedContactIds],
+      const eligible = await pool!.query(`${visibleSelectionSql(1, 2, 4, hierarchyAvailable)}
+        SELECT count(DISTINCT member.contact_id)::int AS count FROM group_members member
+        JOIN contacts contact ON contact.id=member.contact_id AND contact.department_id=$1 AND contact.status='member'
+        WHERE member.status='active' AND member.group_id IN (SELECT id FROM selected_groups) AND member.contact_id=ANY($3::uuid[])`,
+        [departmentId, request.body.groupIds, request.body.authorizedContactIds, viewerId],
       );
       if (Number(eligible.rows[0]?.count ?? 0) !== request.body.authorizedContactIds.length) return reply.code(400).send({ error: "Choose pickup contacts from the selected active-member roster." });
     }
@@ -196,7 +209,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
-    realtime.publish("module:check-in:changed", departmentId, { eventId: request.params.eventId, contactId: request.params.contactId, action: "pickup-authorizations" });
+    realtime.publish("module:check-in:changed", departmentId, { eventId: request.params.eventId });
     return { saved: true };
   });
   app.put<{
@@ -219,6 +232,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (!event.rowCount) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Meeting not found in this location." });
+      }
+      const { rows: [visibility] } = await client.query<{ visible: boolean }>(
+        `SELECT ${visibleAttendeeSql("$1", "$2", 3)} AS visible`,
+        [departmentId, contactId, request.authenticatedUser!.id],
+      );
+      if (!visibility.visible) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Meeting attendee not found in this location." });
       }
       const existing = await client.query<{ authorized_contact_id: string | null; released_at: Date }>(
         "SELECT authorized_contact_id,released_at FROM check_in_event_pickups WHERE department_id=$1 AND event_id=$2 AND child_contact_id=$3 AND released_at IS NOT NULL",
@@ -251,7 +272,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         return reply.code(403).send({ error: "This contact is not authorized for this meeting." });
       }
       await client.query("COMMIT");
-      realtime.publish("module:check-in:changed", departmentId, { eventId, contactId, action: "pickup-release" });
+      realtime.publish("module:check-in:changed", departmentId, { eventId });
       return { releasedAt: released.rows[0].released_at };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -266,18 +287,18 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await scope(request, reply, true); if (!departmentId) return reply;
     if (!validateMutation(request, reply)) return reply;
     const hierarchyAvailable = Boolean(request.body.includeChildGroups && (await pool!.query<{ present: boolean }>("SELECT to_regclass('public.group_hierarchy_history') IS NOT NULL AS present")).rows[0]?.present);
-    const selectedGroups = await pool!.query("SELECT id FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) AND status='active'", [departmentId, request.body.groupIds]);
-    if (selectedGroups.rowCount !== request.body.groupIds.length) return reply.code(403).send({ error: "One or more selected groups are outside this location." });
-    const valid = await pool!.query<{ status: "member" | "visitor" }>(hierarchyAvailable ? `WITH RECURSIVE selected_groups(id) AS (
-      SELECT g.id FROM church_groups g WHERE g.department_id=$2 AND g.id=ANY($4::uuid[]) AND g.status='active'
-      UNION
-      SELECT child.id FROM church_groups child JOIN selected_groups parent ON child.parent_group_id=parent.id WHERE child.department_id=$2 AND child.status='active'
-    ) SELECT c.status FROM service_events e JOIN contacts c ON c.department_id=e.department_id
-      WHERE e.id=$1 AND e.department_id=$2 AND c.id=$3 AND (c.status='visitor' OR EXISTS (
-        SELECT 1 FROM group_members gm WHERE gm.contact_id=c.id AND gm.status='active' AND gm.group_id IN (SELECT id FROM selected_groups)))` : `SELECT c.status FROM service_events e JOIN contacts c ON c.department_id=e.department_id
-      WHERE e.id=$1 AND e.department_id=$2 AND c.id=$3 AND (c.status='visitor' OR EXISTS (
-        SELECT 1 FROM group_members gm JOIN church_groups g ON g.id=gm.group_id AND g.department_id=e.department_id AND g.status='active'
-        WHERE gm.contact_id=c.id AND gm.status='active' AND gm.group_id=ANY($4::uuid[])))`, [request.params.eventId, departmentId, request.params.contactId, request.body.groupIds]);
+    const viewerId = request.authenticatedUser!.id;
+    const selectedGroups = await pool!.query(
+      "SELECT id FROM church_groups WHERE department_id=$1 AND id=ANY($2::uuid[]) AND status='active' AND smart_church_group_visible(id,department_id,$3)",
+      [departmentId, request.body.groupIds, viewerId],
+    );
+    if (selectedGroups.rowCount !== request.body.groupIds.length) return reply.code(403).send({ error: "One or more selected groups are unavailable in this location." });
+    const valid = await pool!.query<{ status: "member" | "visitor" }>(`${visibleSelectionSql(2, 4, 5, hierarchyAvailable)}
+      SELECT c.status FROM service_events e JOIN contacts c ON c.department_id=e.department_id
+      WHERE e.id=$1 AND e.department_id=$2 AND c.id=$3
+        AND ((c.status='visitor' AND ${visibleAttendeeSql("c.department_id", "c.id", 5)}) OR EXISTS (
+          SELECT 1 FROM group_members gm WHERE gm.contact_id=c.id AND gm.status='active' AND gm.group_id IN (SELECT id FROM selected_groups)))`,
+      [request.params.eventId, departmentId, request.params.contactId, request.body.groupIds, viewerId]);
     if (!valid.rowCount) return reply.code(404).send({ error: "Meeting or attendee not found in this location." });
     if (request.body.present && request.body.undoRevision) return reply.code(400).send({ error: "An undo revision can only reset attendance." });
     const revisionSql = `to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
@@ -330,7 +351,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } finally {
       client.release();
     }
-    realtime.publish("module:check-in:changed", departmentId, { eventId: request.params.eventId, contactId: request.params.contactId, present: request.body.present });
+    realtime.publish("module:check-in:changed", departmentId, { eventId: request.params.eventId });
     return { present: request.body.present, ...(undoRevision ? { undoRevision } : {}) };
   });
 }

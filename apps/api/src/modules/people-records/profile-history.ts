@@ -25,7 +25,9 @@ export function canManageMembershipHistory(request: FastifyRequest) {
 
 export function accessiblePeopleGroups(managerParameter: number, accountParameter: number) {
   return `SELECT g.id,g.name,COALESCE(to_jsonb(g)->>'status','active') AS status
-    FROM church_groups g WHERE g.department_id=$1 AND ($${managerParameter}::boolean OR EXISTS (
+    FROM church_groups g WHERE g.department_id=$1
+      AND smart_church_group_visible(g.id,g.department_id,$${accountParameter})
+      AND ($${managerParameter}::boolean OR EXISTS (
       SELECT 1 FROM department_memberships account
       JOIN group_members own ON own.contact_id=account.contact_id AND own.group_id=g.id
       WHERE account.department_id=g.department_id AND account.user_id=$${accountParameter} AND own.status='active'

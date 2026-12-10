@@ -8,7 +8,8 @@ export function registerGroupFavorites(routes: FastifyInstance, context: ModuleS
     if (!departmentId) return reply;
     const { rows } = await context.pool!.query<{ group_id: string }>(
       `SELECT group_id FROM group_directory_favorites
-       WHERE department_id=$1 AND user_id=$2 ORDER BY created_at DESC,group_id`,
+       WHERE department_id=$1 AND user_id=$2 AND smart_church_group_visible(group_id, department_id, $2)
+       ORDER BY created_at DESC,group_id`,
       [departmentId, request.authenticatedUser!.id],
     );
     return reply.header("Cache-Control", "private, no-store").send({ groupIds: rows.map(row => row.group_id) });
@@ -46,7 +47,8 @@ export function registerGroupFavorites(routes: FastifyInstance, context: ModuleS
         return reply.code(403).send({ error: "You do not have access to this location." });
       }
       const group = await client.query(
-        "SELECT 1 FROM church_groups WHERE department_id=$1 AND id=$2 FOR KEY SHARE", [departmentId, groupId],
+        "SELECT 1 FROM church_groups WHERE department_id=$1 AND id=$2 AND smart_church_group_visible(id, department_id, $3) FOR KEY SHARE",
+        [departmentId, groupId, userId],
       );
       if (!group.rowCount) {
         await client.query("ROLLBACK");

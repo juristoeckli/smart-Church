@@ -22,6 +22,12 @@ Groups managers can create, rename, recolor, describe, and delete tags for the s
 
 Signed-in location members see assigned tags in the Groups directory. They can filter the list to groups matching any selected tag and save that selection with other view preferences. The Community standby snapshot carries tag definitions and assignments with their stable IDs.
 
+## Group visibility
+
+Core stores native group visibility and location-scoped viewer grants. Existing records with no configured mode keep their signed-in location audience. Public groups can qualify for an anonymous projection while active. Restricted visibility recognizes active membership, Groups managers, and individual viewer grants. Hidden visibility recognizes Groups managers and individual viewer grants. Drafts with public or internal visibility are restricted until activation. Existing public signup links continue to use their own controls.
+
+The shared visibility predicate is being integrated into reads. Group settings and public group pages remain pending while the remaining linked-module access paths are covered.
+
 ## Managed group types
 
 Groups managers can define a location's types with singular and plural labels, a short code, color, description and display order. A manager can adopt an existing native label so its groups retain their type and existing filters keep matching. Managed types have separate stable IDs and display labels. Renaming a catalog entry preserves its group assignments and the underlying label used by existing integrations.

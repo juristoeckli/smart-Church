@@ -32,6 +32,7 @@ export async function queueDueCommunityDigests(client: PoolClient, departmentId:
          AND ${effectivePublicationSql("post")}<=now()
          AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now())
          AND NOT EXISTS (SELECT 1 FROM community_post_hidden hidden WHERE hidden.post_id=post.id AND hidden.user_id=advanced.user_id)
+         AND (post.group_id IS NULL OR smart_church_group_visible(post.group_id,post.department_id,advanced.user_id))
          AND (post.group_id IS NULL OR post.visibility='location' OR membership.role='site_admin' OR EXISTS (
            SELECT 1 FROM group_members member WHERE member.group_id=post.group_id
              AND member.contact_id=membership.contact_id AND member.status='active'

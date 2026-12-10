@@ -206,7 +206,7 @@ export function registerGroupAttendanceCodes(app: FastifyInstance, context: Modu
       return { departmentId, changed: Boolean(updated.rowCount) };
     });
     if (!result) return reply;
-    if (result.changed) realtime.publish("core:groups:changed", result.departmentId, { groupId, meetingId, action: "meeting-attendance-updated" });
+    if (result.changed) realtime.publish("core:groups:changed", result.departmentId);
     return { recorded: true, alreadyPresent: !result.changed };
   });
 }

@@ -11,6 +11,7 @@ type SearchResult = { id: string; title: string; detail?: string } & (
   { type: "person" | "group" | "wiki" | "song" | "event" | "resource" | "booking" }
   | { type: "appointment"; appointmentPath: string }
 );
+const groupVisibleForSearch = "smart_church_group_visible(group_row.id,group_row.department_id,$3)";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function canSearchPeople(request: FastifyRequest) {
@@ -117,11 +118,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       SELECT 1 FROM churchtools_migration_wiki_pages source
       WHERE source.department_id=page.department_id AND source.page_id=page.id AND source.source_guid=$2
     ))` : "page.id=$2";
-    const wikiAudienceCondition = `($3::boolean OR page.audience='location' OR (page.audience='group' AND EXISTS (
-      SELECT 1 FROM group_members audience_member
-      JOIN department_memberships audience_user ON audience_user.contact_id=audience_member.contact_id AND audience_user.department_id=page.department_id
-      WHERE audience_member.group_id=page.audience_group_id AND audience_member.status='active' AND audience_user.user_id=$4
-    )))`;
+    const wikiAudienceCondition = `($3::boolean OR page.audience='location' OR (page.audience='group'
+      AND smart_church_group_visible(page.audience_group_id,page.department_id,$4)
+      AND EXISTS (
+        SELECT 1 FROM group_members audience_member
+        JOIN department_memberships audience_user ON audience_user.contact_id=audience_member.contact_id AND audience_user.department_id=page.department_id
+        JOIN contacts audience_contact ON audience_contact.id=audience_member.contact_id
+          AND audience_contact.department_id=page.department_id AND audience_contact.archived_at IS NULL
+        WHERE audience_member.group_id=page.audience_group_id AND audience_member.status='active' AND audience_user.user_id=$4
+      )))`;
 
     const [peopleRows, groupRows, wikiRows, songRows, eventRows, resourceRows, bookingRows, appointmentRows] = await Promise.all([
       canViewPrivatePeople ? pool.query<{ id: string; title: string }>(
@@ -133,16 +138,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         localUuidQuery || !validIdQuery ? values : [departmentId, id],
       ).then((result) => result.rows) : Promise.resolve([]),
       pool.query<{ id: string; title: string; detail: string }>(
-        localUuidQuery
-          ? `SELECT group_row.id,group_row.name AS title,${groupTypeLabel} AS detail FROM church_groups group_row ${groupTypeJoin} WHERE group_row.department_id=$1 AND group_row.status='active' AND group_row.id=$2`
-          : validIdQuery
-            ? externalGroupLookupSql(state.groupSourceReady, state.migrationLinksReady)
-            : `SELECT group_row.id,group_row.name AS title,${groupTypeLabel} AS detail
+        validIdQuery
+          ? groupIdLookupSql(state.groupSourceReady, state.migrationLinksReady, localUuidQuery
+            ? `SELECT group_row.id,group_row.name AS title,${groupTypeLabel} AS detail
+                FROM church_groups group_row ${groupTypeJoin}
+               WHERE group_row.department_id=$1 AND group_row.status='active' AND group_row.id=$2::text::uuid
+                 AND ${groupVisibleForSearch}`
+            : undefined)
+          : `SELECT group_row.id,group_row.name AS title,${groupTypeLabel} AS detail
               FROM church_groups group_row ${groupTypeJoin}
-              WHERE group_row.department_id=$1 AND group_row.status='active'
+              WHERE group_row.department_id=$1 AND group_row.status='active' AND ${groupVisibleForSearch}
                 AND (group_row.name ILIKE $2 OR ${groupTypeLabel} ILIKE $2 OR ${legacyGroupType} ILIKE $2)
               ORDER BY (group_row.name ILIKE $2) DESC,lower(group_row.name),group_row.id LIMIT 6`,
-        localUuidQuery || !validIdQuery ? values : [departmentId, id],
+        [departmentId, validIdQuery ? id : pattern, request.authenticatedUser!.id],
       ).then((result) => result.rows),
       state.wikiEnabled && state.wikiReady && (!validIdQuery || localUuidQuery) ? pool.query<{ id: string; title: string; detail: string }>(
         localUuidQuery
@@ -224,16 +232,17 @@ function externalPersonLookupSql(sourceColumnsReady: boolean, migrationLinksRead
     : `SELECT id,concat_ws(' ',first_name,last_name) AS title FROM contacts WHERE department_id=$1 AND $2::text IS NOT NULL AND false`;
 }
 
-function externalGroupLookupSql(sourceColumnsReady: boolean, migrationLinksReady: boolean) {
-  const selectors: string[] = [];
+function groupIdLookupSql(sourceColumnsReady: boolean, migrationLinksReady: boolean, localSelector?: string) {
+  const selectors: string[] = localSelector ? [localSelector] : [];
   if (sourceColumnsReady) selectors.push(`SELECT group_row.id,group_row.name AS title,COALESCE(to_jsonb(group_row)->>'group_type','') AS detail
     FROM church_groups group_row WHERE group_row.department_id=$1 AND group_row.status='active'
-      AND group_row.source_system='churchtools' AND group_row.source_id=$2`);
+      AND group_row.source_system='churchtools' AND group_row.source_id=$2 AND ${groupVisibleForSearch}`);
   if (migrationLinksReady) selectors.push(`SELECT group_row.id,group_row.name AS title,COALESCE(to_jsonb(group_row)->>'group_type','') AS detail
     FROM churchtools_migration_links link JOIN church_groups group_row
       ON group_row.id=link.local_record_id AND group_row.department_id=link.department_id
-    WHERE link.department_id=$1 AND link.area='group' AND link.source_id=$2 AND group_row.status='active'`);
+    WHERE link.department_id=$1 AND link.area='group' AND link.source_id=$2 AND group_row.status='active' AND ${groupVisibleForSearch}`);
   return selectors.length
-    ? `SELECT DISTINCT id,title,detail FROM (${selectors.join(" UNION ALL ")}) imported_group LIMIT 6`
-    : `SELECT id,name AS title,COALESCE(to_jsonb(group_row)->>'group_type','') AS detail FROM church_groups group_row WHERE department_id=$1 AND $2::text IS NOT NULL AND false`;
+    ? `SELECT id,title,detail FROM (SELECT DISTINCT id,title,detail FROM (${selectors.join(" UNION ALL ")}) matches) results
+        ORDER BY (id::text=lower($2::text)) DESC,lower(title),id LIMIT 6`
+    : `SELECT id,name AS title,COALESCE(to_jsonb(group_row)->>'group_type','') AS detail FROM church_groups group_row WHERE department_id=$1 AND $2::text IS NOT NULL AND ${groupVisibleForSearch} AND false`;
 }

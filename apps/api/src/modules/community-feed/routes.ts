@@ -220,12 +220,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerFeedEditSettings(app, context);
 
   const unavailable = (reply: { code: (status: number) => { send: (body: object) => unknown } }) => reply.code(503).send({ error: "The community feed is unavailable." });
-  const groupAccess = (postAlias: string, userParameter: number, adminParameter: number) => `(${postAlias}.group_id IS NULL OR ${postAlias}.visibility='location' OR ${postAlias}.author_user_id=$${userParameter} OR $${adminParameter} OR EXISTS (
+  const groupAccess = (postAlias: string, userParameter: number, adminParameter: number) => `(${postAlias}.group_id IS NULL OR (
+    smart_church_group_visible(${postAlias}.group_id,${postAlias}.department_id,$${userParameter}) AND
+    (${postAlias}.visibility='location' OR ${postAlias}.author_user_id=$${userParameter} OR $${adminParameter} OR EXISTS (
     SELECT 1 FROM department_memberships access_membership
     JOIN group_members access_group_member ON access_group_member.contact_id=access_membership.contact_id
     WHERE access_membership.user_id=$${userParameter} AND access_membership.department_id=${postAlias}.department_id
       AND access_group_member.group_id=${postAlias}.group_id AND access_group_member.status='active'
-  ))`;
+  ))))`;
 
   type PostForEditing = Extract<Awaited<ReturnType<typeof lockPostForEditing>>, { post: object }>["post"];
   type AudienceLimit = { groupId: string; canPost: boolean; maximumVisibility: "location" | "members" };
@@ -308,7 +310,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            ON preference.department_id=post.department_id AND preference.user_id=recipients.user_id
          LEFT JOIN module_notification_preferences email_preference
            ON email_preference.department_id=post.department_id AND email_preference.user_id=recipients.user_id
-        WHERE recipients.user_id<>$3 AND (
+        WHERE recipients.user_id<>$3
+          AND (post.group_id IS NULL OR smart_church_group_visible(post.group_id,post.department_id,recipients.user_id))
+          AND (
           CASE $4 WHEN 'post' THEN COALESCE(preference.notify_posts,true) WHEN 'reaction' THEN COALESCE(preference.notify_reactions,true) WHEN 'comment' THEN COALESCE(preference.notify_comments,true) ELSE false END
           OR (COALESCE(email_preference.email_notifications_enabled,false) AND CASE $4 WHEN 'post' THEN COALESCE(preference.notify_email_posts,true) WHEN 'reaction' THEN COALESCE(preference.notify_email_reactions,true) WHEN 'comment' THEN COALESCE(preference.notify_email_comments,true) ELSE false END)
         )
@@ -359,9 +363,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            JOIN contacts contact ON contact.id=mentioned.contact_id AND contact.department_id=$2 AND contact.status='member'
            JOIN department_memberships membership ON membership.contact_id=contact.id AND membership.department_id=$2
            JOIN post ON TRUE
-          WHERE post.group_id IS NULL OR post.visibility='location' OR EXISTS (
-            SELECT 1 FROM group_members group_member
-             WHERE group_member.group_id=post.group_id AND group_member.contact_id=contact.id AND group_member.status='active'
+          WHERE post.group_id IS NULL OR (
+            smart_church_group_visible(post.group_id,post.department_id,membership.user_id)
+            AND (post.visibility='location' OR EXISTS (
+              SELECT 1 FROM group_members group_member
+               WHERE group_member.group_id=post.group_id AND group_member.contact_id=contact.id AND group_member.status='active'
+            ))
           )
        )
        INSERT INTO community_post_notifications(id,department_id,post_id,recipient_user_id,actor_user_id,kind,in_app_enabled,email_enabled)
@@ -399,6 +406,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          FROM post JOIN mentioned ON TRUE
          JOIN department_memberships membership ON membership.department_id=post.department_id AND membership.contact_id=mentioned.contact_id
         WHERE membership.user_id<>$5
+          AND (post.group_id IS NULL OR smart_church_group_visible(post.group_id,post.department_id,membership.user_id))
           AND (post.visibility<>'members' OR EXISTS (
             SELECT 1 FROM group_members group_member
              WHERE group_member.group_id=post.group_id AND group_member.contact_id=mentioned.contact_id AND group_member.status='active'
@@ -444,7 +452,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             await createMentionNotifications(post.id, post.department_id, post.author_user_id, mentions.rows.map((mention) => mention.contact_id), client);
             await client.query("UPDATE community_posts SET mentions_notified_at=now() WHERE id=$1 AND department_id=$2", [post.id, post.department_id]);
             await client.query("COMMIT");
-            realtime.publish("module:community-feed:changed", post.department_id, { postId: post.id, action: "published" });
+            realtime.publish("module:community-feed:changed", post.department_id, { action: "published" });
           } catch (error) {
             await client.query("ROLLBACK").catch(() => undefined);
             app.log.error({ err: error, postId: candidate.id }, "Could not deliver scheduled Community Feed mention notifications.");
@@ -496,7 +504,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             );
             await client.query("COMMIT");
             expiredCount += 1;
-            realtime.publish("module:community-feed:changed", candidate.department_id, { postId: candidate.id, action: "expired" });
+            realtime.publish("module:community-feed:changed", candidate.department_id, { action: "expired" });
           } catch (error) {
             await client.query("ROLLBACK").catch(() => undefined);
             app.log.error({ err: error, postId: candidate.id }, "Could not expire a Community Feed post.");
@@ -663,7 +671,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ORDER BY notification.created_at DESC LIMIT 50`,
       [departmentId, userId, request.activeDepartmentRole === "site_admin"],
     );
-    return { items: result.rows, unreadCount: result.rows.filter((row) => !row.readAt).length };
+    return reply.header("Cache-Control", "private, no-store").send({
+      items: result.rows, unreadCount: result.rows.filter((row) => !row.readAt).length,
+    });
   });
 
   app.post<{ Params: { id: string } }>("/api/modules/community-feed/notifications/:id/read", {
@@ -697,10 +707,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          LEFT JOIN group_members group_access ON group_access.group_id=church_group.id AND group_access.contact_id=member_access.contact_id AND group_access.status='active'
          LEFT JOIN community_post_subscriptions subscription ON subscription.group_id=church_group.id AND subscription.department_id=church_group.department_id AND subscription.user_id=$2
         WHERE church_group.department_id=$1 AND church_group.status='active' AND ($3 OR group_access.group_id IS NOT NULL)
+          AND smart_church_group_visible(church_group.id,church_group.department_id,$2)
         ORDER BY church_group.name`,
       [departmentId, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin"],
     );
     const capabilities = await readGroupPostCapabilities(pool, departmentId, request.authenticatedUser!.id, result.rows.map(group => group.id));
+    reply.header("Cache-Control", "private, no-store");
     return result.rows.map(group => {
       const capability = capabilities.get(group.id);
       const policy = capability?.policy;
@@ -726,7 +738,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
     const membership = await pool.query(
-      `SELECT 1 FROM church_groups church_group WHERE church_group.id=$1 AND church_group.department_id=$2 AND church_group.status='active' AND ($4 OR EXISTS (
+      `SELECT 1 FROM church_groups church_group WHERE church_group.id=$1 AND church_group.department_id=$2 AND church_group.status='active'
+        AND smart_church_group_visible(church_group.id,church_group.department_id,$3) AND ($4 OR EXISTS (
         SELECT 1 FROM department_memberships member_access JOIN group_members group_access ON group_access.contact_id=member_access.contact_id
          WHERE member_access.department_id=$2 AND member_access.user_id=$3 AND group_access.group_id=church_group.id AND group_access.status='active'
       ))`,
@@ -782,18 +795,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       SELECT 1 FROM worship_songs song WHERE song.id=link.entity_id AND song.active
         AND ${worshipSongCategoryAccessSql("song", "post.department_id", "$2", "view")}
     ))`;
+    const visibleGroupLink = "(link.link_type<>'group' OR smart_church_group_visible(link.entity_id,post.department_id,$2))";
     const visibleLinks = wikiSchema.rows[0]?.present
       ? `COALESCE((SELECT json_agg(json_build_object('type',link.link_type,'id',link.entity_id,'label',link.label) ORDER BY link.created_at,link.link_type)
           FROM community_post_links link LEFT JOIN wiki_pages wiki_page
             ON link.link_type='wiki' AND wiki_page.id=link.entity_id AND wiki_page.department_id=post.department_id
-         WHERE link.post_id=post.id AND link.department_id=post.department_id AND ${visibleSongLink}
+         WHERE link.post_id=post.id AND link.department_id=post.department_id AND ${visibleSongLink} AND ${visibleGroupLink}
            AND (link.link_type<>'wiki' OR (wiki_page.id IS NOT NULL AND wiki_page.status='active' AND (
-             $8::boolean OR wiki_page.audience='location' OR (wiki_page.audience='group' AND EXISTS (
+             $8::boolean OR wiki_page.audience='location' OR (wiki_page.audience='group'
+               AND smart_church_group_visible(wiki_page.audience_group_id,wiki_page.department_id,$2) AND EXISTS (
                SELECT 1 FROM group_members wiki_member JOIN department_memberships wiki_membership ON wiki_membership.contact_id=wiki_member.contact_id AND wiki_membership.department_id=post.department_id
                 WHERE wiki_member.group_id=wiki_page.audience_group_id AND wiki_member.status='active' AND wiki_membership.user_id=$2
              ))
            )))), '[]'::json)`
-      : `COALESCE((SELECT json_agg(json_build_object('type',link.link_type,'id',link.entity_id,'label',link.label) ORDER BY link.created_at,link.link_type) FROM community_post_links link WHERE link.post_id=post.id AND link.department_id=post.department_id AND link.link_type<>'wiki' AND ${visibleSongLink}), '[]'::json)`;
+      : `COALESCE((SELECT json_agg(json_build_object('type',link.link_type,'id',link.entity_id,'label',link.label) ORDER BY link.created_at,link.link_type) FROM community_post_links link WHERE link.post_id=post.id AND link.department_id=post.department_id AND link.link_type<>'wiki' AND ${visibleSongLink} AND ${visibleGroupLink}), '[]'::json)`;
     const result = await pool.query<{ id: string; groupId: string | null; canEdit: boolean }>(
       `SELECT post.id,post.title,post.body,post.body_format AS "bodyFormat",post.created_at AS "createdAt",post.author_user_id AS "authorId",author.display_name AS "authorName",
               CASE WHEN ${effectivePublicationSql("post")}<=now() THEN ${effectivePublicationSql("post")} END AS "publishedAt",
@@ -838,6 +853,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     );
     const editableGroups = [...new Set(result.rows.flatMap(post => post.canEdit && post.groupId ? [post.groupId] : []))];
     const capabilities = await readGroupPostCapabilities(pool, departmentId, currentUserId, editableGroups);
+    reply.header("Cache-Control", "private, no-store");
     return result.rows.map(post => {
       const capability = post.groupId ? capabilities.get(post.groupId) : undefined;
       return {
@@ -855,6 +871,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!pool || !isDatabaseReady()) return unavailable(reply);
     const departmentId = await resolveDepartmentId(request, reply);
     if (!departmentId) return reply;
+    reply.header("Cache-Control", "private, no-store");
     const term = `%${(request.query.q ?? "").trim().replace(/[%_\\]/g, "\\$&")}%`;
     const peoplePermissions = request.activeDepartmentPermissions ?? [];
     if (request.query.type === "person" && request.activeDepartmentRole !== "site_admin" && !peoplePermissions.includes("people_view_private") && !peoplePermissions.includes("people_manage")) return reply.code(403).send({ error: "Private People access is required to search people for Community Feed mentions." });
@@ -864,7 +881,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         return (await pool.query(
           `SELECT page.id,page.title AS label FROM wiki_pages page
             WHERE page.department_id=$1 AND page.status='active' AND page.title ILIKE $2
-              AND ($3::boolean OR page.audience='location' OR (page.audience='group' AND EXISTS (
+              AND ($3::boolean OR page.audience='location' OR (page.audience='group'
+                AND smart_church_group_visible(page.audience_group_id,page.department_id,$4) AND EXISTS (
                 SELECT 1 FROM group_members member JOIN department_memberships membership ON membership.contact_id=member.contact_id AND membership.department_id=page.department_id
                  WHERE member.group_id=page.audience_group_id AND member.status='active' AND membership.user_id=$4
               )))
@@ -874,10 +892,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
     const queries = {
       person: `SELECT id, trim(first_name||' '||last_name) AS label FROM contacts WHERE department_id=$1 AND status='member' AND (first_name ILIKE $2 OR last_name ILIKE $2) ORDER BY last_name,first_name LIMIT 12`,
-      group: `SELECT id,name AS label FROM church_groups WHERE department_id=$1 AND status='active' AND name ILIKE $2 ORDER BY name LIMIT 12`,
+      group: `SELECT id,name AS label FROM church_groups
+        WHERE department_id=$1 AND status='active' AND name ILIKE $2
+          AND smart_church_group_visible(id,department_id,$3) ORDER BY name LIMIT 12`,
       song: `SELECT song.id,song.title AS label FROM worship_songs song WHERE song.active AND song.title ILIKE $2 AND ${worshipSongCategoryAccessSql("song", "$1", "$3", "view")} ORDER BY song.title LIMIT 12`,
     };
-    const bindings = request.query.type === "song" ? [departmentId, term, request.authenticatedUser!.id] : [departmentId, term];
+    const bindings = request.query.type === "person" ? [departmentId, term] : [departmentId, term, request.authenticatedUser!.id];
     try { return (await pool.query(queries[request.query.type], bindings)).rows; }
     catch (error) {
       if (request.query.type === "song") return [];
@@ -894,20 +914,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const lookups = {
       person: "SELECT trim(first_name||' '||last_name) AS label FROM contacts WHERE id=$1 AND department_id=$2 AND status='member'",
-      group: "SELECT name AS label FROM church_groups WHERE id=$1 AND department_id=$2 AND status='active'",
+      group: "SELECT name AS label FROM church_groups WHERE id=$1 AND department_id=$2 AND status='active' AND smart_church_group_visible(id,department_id,$3)",
       song: `SELECT song.title AS label FROM worship_songs song WHERE song.id=$1 AND song.active AND ${worshipSongCategoryAccessSql("song", "$2", "$3", "view")}`,
     };
     const isWikiManager = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentModulePermissions?.wiki ?? []).includes("manage");
     const lookup = request.body.type === "wiki"
       ? `SELECT page.title AS label FROM wiki_pages page WHERE page.id=$1 AND page.department_id=$2 AND page.status='active'
-          AND ($3::boolean OR page.audience='location' OR (page.audience='group' AND EXISTS (
+          AND ($3::boolean OR page.audience='location' OR (page.audience='group'
+            AND smart_church_group_visible(page.audience_group_id,page.department_id,$4) AND EXISTS (
             SELECT 1 FROM group_members member JOIN department_memberships membership ON membership.contact_id=member.contact_id AND membership.department_id=page.department_id
              WHERE member.group_id=page.audience_group_id AND member.status='active' AND membership.user_id=$4
           )))`
       : lookups[request.body.type as "person" | "group" | "song"];
     const lookupParams: Array<string | boolean> = [request.body.entityId, departmentId];
     if (request.body.type === "wiki") lookupParams.push(isWikiManager, request.authenticatedUser!.id);
-    if (request.body.type === "song") lookupParams.push(request.authenticatedUser!.id);
+    if (request.body.type === "song" || request.body.type === "group") lookupParams.push(request.authenticatedUser!.id);
     const entity = await pool.query<{ label: string }>(lookup, lookupParams);
     if (!entity.rowCount) return reply.code(404).send({ error: "Choose an active item from this location." });
     return withPostEdit(request, reply, departmentId, request.params.postId, async client => {
@@ -1037,7 +1058,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       [randomUUID(), request.params.postId, request.authenticatedUser!.id, departmentId, request.body.reason, request.body.details?.trim() ?? "", request.activeDepartmentRole === "site_admin"],
     );
     if (!result.rowCount) return reply.code(409).send({ error: "This post cannot be reported again." });
-    realtime.publish("module:community-feed:changed", departmentId, { postId: request.params.postId, action: "reported" });
+    realtime.publish("module:community-feed:changed", departmentId, { action: "reported" });
     return reply.code(201).send({ submitted: true });
   });
 
@@ -1059,7 +1080,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ORDER BY (report.status='open') DESC,report.created_at DESC LIMIT 300`,
       [departmentId, request.query.status ?? null, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin"],
     );
-    return result.rows;
+    return reply.header("Cache-Control", "private, no-store").send(result.rows);
   });
 
   app.patch<{ Params: { reportId: string }; Body: { status: "dismissed" | "actioned" } }>("/api/modules/community-feed/reports/:reportId", {
@@ -1082,7 +1103,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       [request.params.reportId, departmentId, request.body.status, request.authenticatedUser!.id, request.authenticatedUser!.id, request.activeDepartmentRole === "site_admin"],
     );
     if (!result.rowCount) return reply.code(404).send({ error: "Post report not found." });
-    realtime.publish("module:community-feed:changed", departmentId, { postId: result.rows[0].post_id, action: "report-reviewed" });
+    realtime.publish("module:community-feed:changed", departmentId, { action: "report-reviewed" });
     return { reviewed: true, status: request.body.status };
   });
 
@@ -1169,7 +1190,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (publishAt && mentionIds.length) await pool.query("UPDATE community_posts SET mentions_notified_at=now() WHERE id=$1 AND department_id=$2", [post.id, departmentId]);
       await createFeedNotifications(String(post.id), departmentId, request.authenticatedUser!.id, "post");
     }
-    realtime.publish("module:community-feed:changed", departmentId, { postId: post.id, action: "created" });
+    realtime.publish("module:community-feed:changed", departmentId, { action: "created" });
     return reply.code(201).send(post);
   });
 
@@ -1207,7 +1228,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       return { expiresAt: next };
     });
     if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
-      postId: request.params.postId, action: "expiry-updated",
+      action: "expiry-updated",
     });
     return response;
   });
@@ -1239,7 +1260,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       return { published: true, publishedAt: published.published_at };
     });
     if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
-      postId: request.params.postId, action: "published",
+      action: "published",
     });
     return response;
   });
@@ -1267,7 +1288,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       return { updated: true };
     });
     if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
-      postId: request.params.postId, action: "edited",
+      action: "edited",
     });
     return response;
   });
@@ -1310,7 +1331,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         return { visibility, editedAt: updated.edited_at };
       }, visibility === "location");
       if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
-        postId, action: "visibility-updated",
+        action: "visibility-updated",
       });
       return response;
     },
@@ -1335,7 +1356,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       return { commentsEnabled: request.body.commentsEnabled };
     });
     if (reply.statusCode < 400) realtime.publish("module:community-feed:changed", departmentId, {
-      postId: request.params.postId, action: "edited",
+      action: "edited",
     });
     return response;
   });
@@ -1437,7 +1458,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const author = await pool.query("SELECT display_name FROM app_users WHERE id=$1", [request.authenticatedUser!.id]);
     const comment = { ...result.rows[0], authorName: author.rows[0].display_name };
     await createFeedNotifications(request.params.postId, departmentId, request.authenticatedUser!.id, "comment", String(comment.id));
-    realtime.publish("module:community-feed:changed", departmentId, { postId: request.params.postId, action: "commented" });
+    realtime.publish("module:community-feed:changed", departmentId, { action: "commented" });
     return reply.code(201).send(comment);
   });
 
@@ -1450,11 +1471,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const canModerate = request.activeDepartmentRole === "site_admin";
     const result = await pool.query(
-      "DELETE FROM community_posts WHERE id=$1 AND department_id=$2 AND ($3 OR author_user_id=$4) RETURNING id",
+      `DELETE FROM community_posts WHERE id=$1 AND department_id=$2 AND ($3 OR author_user_id=$4)
+        AND (group_id IS NULL OR smart_church_group_visible(group_id,department_id,$4)) RETURNING id`,
       [request.params.postId, departmentId, canModerate, request.authenticatedUser!.id],
     );
     if (!result.rowCount) return reply.code(404).send({ error: "This post could not be found or you cannot remove it." });
-    realtime.publish("module:community-feed:changed", departmentId, { postId: request.params.postId, action: "deleted" });
+    realtime.publish("module:community-feed:changed", departmentId, { action: "deleted" });
     return { deleted: true };
   });
 }

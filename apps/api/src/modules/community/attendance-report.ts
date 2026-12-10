@@ -36,10 +36,11 @@ const columnsByKind = {
   ],
 };
 
-export async function sendGroupAttendanceReport(pool: Pool, reply: FastifyReply, departmentId: string, groupId: string, query: AttendanceReportQuery) {
+export async function sendGroupAttendanceReport(pool: Pool, reply: FastifyReply, departmentId: string, groupId: string, userId: string, query: AttendanceReportQuery) {
   if (query.from && query.to && query.from > query.to) return reply.code(400).send({ error: "Choose an end date on or after the start date." });
   const found = await pool.query<{ source_system: string | null }>(
-    "SELECT source_system FROM church_groups WHERE department_id=$1 AND id=$2", [departmentId, groupId],
+    "SELECT source_system FROM church_groups WHERE department_id=$1 AND id=$2 AND smart_church_group_visible(id, department_id, $3)",
+    [departmentId, groupId, userId],
   );
   const group = found.rows[0];
   if (!group) return reply.code(404).send({ error: "Group not found." });
@@ -71,7 +72,7 @@ export async function sendGroupAttendanceReport(pool: Pool, reply: FastifyReply,
               ELSE 'open' END AS state
          FROM group_meetings m JOIN departments site ON site.id=m.department_id
          LEFT JOIN pg_timezone_names zone ON zone.name=site.time_zone
-        WHERE m.department_id=$1 AND m.group_id=$2
+        WHERE m.department_id=$1 AND m.group_id=$2 AND smart_church_group_visible(m.group_id, m.department_id, $9)
           AND ($3::date IS NULL OR m.meeting_date >= $3) AND ($4::date IS NULL OR m.meeting_date <= $4)
      ), meetings AS (
        SELECT * FROM scheduled WHERE $5::text IS NULL OR state=$5
@@ -83,7 +84,7 @@ export async function sendGroupAttendanceReport(pool: Pool, reply: FastifyReply,
           AND ($7::uuid IS NULL OR c.id=$7)
      )
      ${selection} LIMIT $8`,
-    [departmentId, groupId, query.from ?? null, query.to ?? null, query.state ?? null, member, query.contactId ?? null, maxRows + 1],
+    [departmentId, groupId, query.from ?? null, query.to ?? null, query.state ?? null, member, query.contactId ?? null, maxRows + 1, userId],
   );
   const columns = columnsByKind[kind];
   const truncated = result.rows.length > maxRows;

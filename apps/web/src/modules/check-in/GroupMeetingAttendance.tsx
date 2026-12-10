@@ -90,8 +90,10 @@ export function GroupMeetingAttendance({ departmentId, csrfToken, onBack, target
   useEffect(() => {
     if (!realtime || !activeMeetingId) return;
     const changed = realtime.subscribe("core:groups:changed", ({ departmentId: changedDepartment, payload }) => {
-      if (changedDepartment !== departmentId || !payload || typeof payload !== "object"
-        || !("meetingId" in payload) || payload.meetingId !== activeMeetingId) return;
+      if (changedDepartment !== departmentId || !payload || typeof payload !== "object") return;
+      if ("meetingId" in payload && payload.meetingId !== activeMeetingId) return;
+      if (!("meetingId" in payload) && (!("action" in payload) ||
+        !["meeting-attendee-added", "meeting-completed", "meeting-reopened", "meeting-attendance-updated", "group-visibility-changed"].includes(String(payload.action)))) return;
       setRemoteMeetingId(activeMeetingId);
     });
     const connected = realtime.subscribe("realtime:connected", ({ departmentId: connectedDepartment }) => {

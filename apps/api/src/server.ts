@@ -628,7 +628,11 @@ app.addHook("onResponse", async (request, reply) => {
     realtime.publish(topic, selectedDepartmentId);
     return;
   }
-  realtime.publish(topic, selectedDepartmentId, { path: pathname, method: request.method.toUpperCase() });
+  const groupRelatedMutation = /^\/api\/(?:groups|group-meetings|modules\/(?:group-hierarchy|group-operations|check-in|community-feed|people-records|church-calendar|churchtools-sync|wiki))(?:\/|$)/u.test(pathname);
+  realtime.publish(topic, selectedDepartmentId, {
+    path: groupRelatedMutation ? route : pathname,
+    method: request.method.toUpperCase(),
+  });
   if (pathname === "/api/events" || pathname.startsWith("/api/events/")) {
     realtime.publish("module:chat:changed", selectedDepartmentId);
   }

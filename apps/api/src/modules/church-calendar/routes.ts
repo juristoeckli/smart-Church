@@ -985,7 +985,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           );
         }
         await client.query("COMMIT");
-        if (created) context.realtime.publish("core:groups:changed", departmentId, { action: "meeting-created", groupId: row.group_id, meetingId: meeting?.id });
+        if (created) context.realtime.publish("core:groups:changed", departmentId, { action: "meeting-created" });
         return reply.code(created ? 201 : 200).send({ meeting });
       } catch (error) {
         await client.query("ROLLBACK");
@@ -1464,7 +1464,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (created) {
         context.realtime.publish("module:church-calendar:changed", departmentId, { action: "registration-groups-generated",
           ...(row.calendar_scope === "personal" ? {} : { appointmentId: row.id }), created });
-        context.realtime.publish("core:groups:changed", departmentId, { action: "registration-group-created", count: created });
+        context.realtime.publish("core:groups:changed", departmentId, { action: "registration-group-created" });
       }
       return { created, alreadyLinked, skippedCancelled, skippedInternal, throughDate };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -2098,7 +2098,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     context.realtime.publish("module:church-calendar:changed", departmentId, { action: "appointment-created",
       ...(calendar.scope === "personal" ? {} : { appointmentId: id }) });
     if (createdSignupGroupIds.length) context.realtime.publish("core:groups:changed", departmentId, {
-      action: "registration-group-created", groupId: signupGroupId, count: createdSignupGroupIds.length,
+      action: "registration-group-created",
     });
     if (bookings?.length) context.realtime.publish("module:resource-scheduler:changed", departmentId, {});
     return reply.code(201).send({ id, ...(normalized.responsibleContactId ? { responsibleNotificationQueued } : {}),

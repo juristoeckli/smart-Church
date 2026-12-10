@@ -29,7 +29,8 @@ export function registerTypedMembershipFields(app: FastifyInstance, context: Mod
   async function checkGroup(request: FastifyRequest, reply: FastifyReply, { departmentId, groupId }: Scope, db: Pick<PoolClient, "query">, write = false) {
     const group = await db.query<{ source_system: string | null }>(
       `SELECT source_system FROM church_groups g WHERE g.department_id=$1 AND g.id=$2
-        AND to_jsonb(g)->>'archived_at' IS NULL ${write ? "FOR UPDATE" : ""}`, [departmentId, groupId],
+        AND to_jsonb(g)->>'archived_at' IS NULL AND smart_church_group_visible(g.id, g.department_id, $3)
+        ${write ? "FOR UPDATE" : ""}`, [departmentId, groupId, request.authenticatedUser!.id],
     );
     if (!group.rowCount) { reply.code(404).send({ error: "Group not found." }); return false; }
     if (!await canManageGroup(request, groupId, departmentId, db)) { reply.code(403).send({ error: "Group management access is required." }); return false; }

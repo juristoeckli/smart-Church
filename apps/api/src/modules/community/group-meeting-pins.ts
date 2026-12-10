@@ -47,7 +47,7 @@ export async function editGroupMeetingLocation(
       return reply.code(failure.status).send({ error: failure.error });
     }
     await client.query("COMMIT");
-    context.realtime.publish("core:groups:changed", department, { groupId, action: `meeting-${kind}-updated` });
+    context.realtime.publish("core:groups:changed", department, { action: `meeting-${kind}-updated` });
     return reply.header("Cache-Control", "private, no-store").send(result);
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);

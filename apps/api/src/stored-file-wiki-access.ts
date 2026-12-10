@@ -27,9 +27,13 @@ export function storedFileWikiAudienceFor(viewerSql: string, managerSql: string)
   OR EXISTS (
     SELECT 1 FROM wiki_page_files attachment JOIN wiki_pages page ON page.id=attachment.page_id AND page.department_id=attachment.department_id
      WHERE attachment.department_id=stored.department_id AND attachment.file_id=stored.id AND NOT attachment.managers_only AND page.status='active'
-       AND (page.audience='location' OR (page.audience='group' AND EXISTS (
-         SELECT 1 FROM group_members member JOIN department_memberships membership ON membership.contact_id=member.contact_id AND membership.department_id=stored.department_id
-          WHERE member.group_id=page.audience_group_id AND member.status='active' AND membership.user_id=${viewerSql}
-       )))
+       AND (page.audience='location' OR (page.audience='group'
+         AND smart_church_group_visible(page.audience_group_id,page.department_id,${viewerSql})
+         AND EXISTS (
+           SELECT 1 FROM group_members member
+           JOIN department_memberships membership ON membership.contact_id=member.contact_id AND membership.department_id=page.department_id
+           JOIN contacts person ON person.id=member.contact_id AND person.department_id=page.department_id AND person.archived_at IS NULL
+            WHERE member.group_id=page.audience_group_id AND member.status='active' AND membership.user_id=${viewerSql}
+         )))
   ))`;
 }

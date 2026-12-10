@@ -54,8 +54,21 @@ export const eventChatSchemaSql = `
   CREATE OR REPLACE VIEW module_chat_effective_members AS
     SELECT member.conversation_id,member.department_id,member.user_id,member.member_role
       FROM module_chat_conversation_members member
+      LEFT JOIN module_chat_group_links group_link ON group_link.conversation_id=member.conversation_id
+        AND group_link.department_id=member.department_id
       WHERE NOT EXISTS (SELECT 1 FROM module_chat_event_links link
         WHERE link.conversation_id=member.conversation_id AND link.department_id=member.department_id)
+        AND (
+          group_link.group_id IS NULL OR (
+            smart_church_group_visible(group_link.group_id,member.department_id,member.user_id)
+            AND EXISTS (
+              SELECT 1 FROM group_members group_member
+              JOIN department_memberships account ON account.department_id=member.department_id
+                AND account.user_id=member.user_id AND account.contact_id=group_member.contact_id
+              WHERE group_member.group_id=group_link.group_id AND group_member.status='active'
+            )
+          )
+        )
     UNION ALL
     SELECT conversation_id,department_id,user_id,'member'::text FROM module_chat_event_members_live;
 `;

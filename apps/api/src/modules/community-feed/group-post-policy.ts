@@ -18,7 +18,7 @@ type Policy = {
 type TypePolicy = Policy & { revision: number; defaultEnabled: boolean };
 type GroupPolicy = { revision: number } & { [K in keyof Policy]: Policy[K] | null };
 type RoleOption = { id: string; name: string; kind: "leadership" | "participation" };
-type Account = { contactId: string | null; siteAdmin: boolean; groupManager: boolean };
+type Account = { userId: string; contactId: string | null; siteAdmin: boolean; groupManager: boolean };
 type GroupContext = {
   id: string;
   status: string;
@@ -78,7 +78,7 @@ function effectivePolicy(type: TypePolicy, group: GroupPolicy): Policy {
 
 async function readAccount(db: Query, departmentId: string, userId: string, lock: boolean) {
   const { rows: [account] } = await db.query<Account>(
-    `SELECT membership.contact_id AS "contactId",membership.role='site_admin' AS "siteAdmin",
+    `SELECT membership.user_id AS "userId",membership.contact_id AS "contactId",membership.role='site_admin' AS "siteAdmin",
             (membership.role='site_admin' OR COALESCE('groups_manage'=ANY(membership.permissions),false)) AS "groupManager"
        FROM department_memberships membership JOIN app_users actor ON actor.id=membership.user_id
       WHERE membership.department_id=$1 AND membership.user_id=$2 AND actor.is_enabled
@@ -125,8 +125,9 @@ async function readGroups(db: Query, departmentId: string, account: Account | nu
           ON assignment.department_id=grp.department_id AND assignment.group_id=grp.id AND assignment.contact_id=member.contact_id
         LEFT JOIN group_type_role_definitions assigned_role ON assigned_role.department_id=grp.department_id
          AND assigned_role.group_type_id=managed_type.id AND assigned_role.id=assignment.group_type_role_id AND assigned_role.archived_at IS NULL` : ""}
-      WHERE grp.department_id=$1 AND grp.id=ANY($2::uuid[])`,
-    [departmentId, groupIds, account?.contactId ?? null],
+      WHERE grp.department_id=$1 AND grp.id=ANY($2::uuid[]) AND $4::uuid IS NOT NULL
+        AND smart_church_group_visible(grp.id,grp.department_id,$4)`,
+    [departmentId, groupIds, account?.contactId ?? null, account?.userId ?? null],
   );
 }
 
@@ -236,7 +237,7 @@ export function registerGroupPostPolicies(app: FastifyInstance, context: ModuleS
       const result = await change(client, departmentId, userId);
       await client.query(reply.statusCode >= 400 ? "ROLLBACK" : "COMMIT");
       if (reply.statusCode < 400) {
-        realtime.publish("module:community-feed:changed", departmentId, { action: "group-post-policy", ...request.params as object });
+        realtime.publish("module:community-feed:changed", departmentId, { action: "group-post-policy" });
       }
       return reply.header("Cache-Control", "private, no-store").send(result);
     } catch (error) {

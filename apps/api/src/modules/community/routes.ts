@@ -126,7 +126,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
            LEFT JOIN group_member_type_roles type_assignment ON type_assignment.department_id=g.department_id AND type_assignment.group_id=g.id
              AND type_assignment.contact_id=gm.contact_id AND g.source_system IS NULL
            LEFT JOIN group_type_role_definitions type_role ON type_role.department_id=type_assignment.department_id AND type_role.id=type_assignment.group_type_role_id
-          WHERE g.department_id = $1 GROUP BY g.id,group_type.id,group_type.name,pin.latitude,pin.longitude,meeting.place,meeting.public_approval_hash,signup.opens_at,signup.closes_at
+          WHERE g.department_id = $1 AND smart_church_group_visible(g.id, g.department_id, $2)
+          GROUP BY g.id,group_type.id,group_type.name,pin.latitude,pin.longitude,meeting.place,meeting.public_approval_hash,signup.opens_at,signup.closes_at
           ORDER BY lower(g.name),g.created_at`,
         [departmentId, request.authenticatedUser!.id, canManageGroups],
       );
@@ -485,7 +486,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         ));
         const assignments = await readGroupMemberTypeRoles(client, departmentId, groupId);
         await client.query("COMMIT");
-        realtime.publish("core:groups:changed", departmentId, { groupId, action: "members-updated" });
+        realtime.publish("core:groups:changed", departmentId, { action: "members-updated" });
         return { memberIds: contactIds, memberDetails: members.map(({ groupTypeRoleId: _id, ...member }) => ({ ...member, ...assignments.get(member.contactId) })) };
       } catch (error) {
         await client.query("ROLLBACK");
@@ -604,7 +605,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         }
         const next = await groupWaitlist(client, departmentId, groupId);
         await client.query("COMMIT");
-        realtime.publish("core:groups:changed", departmentId, { groupId, action: batch ? "waitlist-batch-promoted" : promoteContactId ? "waitlist-member-promoted" : "waitlist-reordered" });
+        realtime.publish("core:groups:changed", departmentId, { action: batch ? "waitlist-batch-promoted" : promoteContactId ? "waitlist-member-promoted" : "waitlist-reordered" });
         return next;
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -635,7 +636,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       if (request.body.enabled && existing.rows[0].status !== "active") return reply.code(400).send({ error: "Public signup can only be enabled for active groups." });
       const result = await setGroupPublicSignup(pool!, departmentId, request.params.id, request.body.enabled);
       if (!result) return reply.code(409).send({ error: "Group signup changed. Reload the group and try again." });
-      realtime.publish("core:groups:changed", departmentId, { groupId: request.params.id, action: "group-signup-updated" });
+      realtime.publish("core:groups:changed", departmentId, { action: "group-signup-updated" });
       return { enabled: result.public_signup_enabled, ...(result.public_signup_token ? { token: result.public_signup_token } : {}) };
     });
 
@@ -720,7 +721,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           );
         } else await client.query("DELETE FROM group_signup_forms WHERE department_id=$1 AND group_id=$2", [departmentId, groupId]);
         await client.query("COMMIT");
-        realtime.publish("core:groups:changed", departmentId, { groupId, action: "group-signup-form-updated" });
+        realtime.publish("core:groups:changed", departmentId, { action: "group-signup-form-updated" });
         return { revision, questions, policy: editableSignupPolicy(policy, group.time_zone) };
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -828,7 +829,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           [request.params.requestId, departmentId, request.body.decision, contactId, request.authenticatedUser!.id],
         );
         await client.query("COMMIT");
-        realtime.publish("core:groups:changed", departmentId, { groupId: request.params.id, requestId: request.params.requestId, action: request.body.decision });
+        realtime.publish("core:groups:changed", departmentId, { action: request.body.decision });
         return { status: request.body.decision, ...(contactId ? { contactId } : {}) };
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -912,7 +913,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         if (error && typeof error === "object" && "code" in error && error.code === "23505") return reply.code(409).send({ error: "A request from this email is already waiting for review." });
         throw error;
       } finally { client.release(); }
-      realtime.publish("core:groups:changed", groupDepartmentId, { groupId, action: "join-requested" });
+      realtime.publish("core:groups:changed", groupDepartmentId, { action: "join-requested" });
       return reply.header("Cache-Control", "private, no-store").code(201).send({ status: "pending" as const, withdrawalToken: receipt.secret });
     });
 
@@ -1012,7 +1013,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           [randomUUID(), group.department_id, group.id, person.first_name, person.last_name, person.email, person.id, JSON.stringify(captured.saved)],
         );
         await client.query("COMMIT");
-        realtime.publish("core:groups:changed", group.department_id, { groupId: group.id, action: "connected-member-admitted" });
+        realtime.publish("core:groups:changed", group.department_id, { action: "connected-member-admitted" });
         return reply.code(201).send({ status: "approved" });
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -1029,9 +1030,11 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
            FROM group_meetings m LEFT JOIN group_meeting_attendance a ON a.meeting_id=m.id
            JOIN church_groups g ON g.id=m.group_id
           WHERE m.group_id=$1 AND m.department_id=$2 AND g.department_id=$2
+            AND smart_church_group_visible(g.id, g.department_id, $3)
           GROUP BY m.id ORDER BY m.meeting_date DESC, m.created_at DESC`,
-        [request.params.id, departmentId],
+        [request.params.id, departmentId, request.authenticatedUser!.id],
       );
+      reply.header("Cache-Control", "private, no-store");
       return result.rows.map((row) => ({ id: row.id, date: String(row.meeting_date).slice(0, 10), title: row.title, attendeeCount: Number(row.attendee_count), presentCount: Number(row.present_count), completedAt: row.attendance_completed_at }));
     });
 
@@ -1078,7 +1081,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     }, async (request, reply) => {
       const departmentId = await department(request, reply, "groups_manage");
       if (!departmentId) return reply;
-      return sendGroupAttendanceReport(pool!, reply, departmentId, request.params.id, request.query);
+      return sendGroupAttendanceReport(pool!, reply, departmentId, request.params.id, request.authenticatedUser!.id, request.query);
     });
 
     const meetingParams = { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } as const;
@@ -1100,8 +1103,9 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
            LEFT JOIN (group_meeting_attendance a JOIN contacts c ON c.id=a.contact_id AND c.department_id=$2)
              ON a.meeting_id=m.id
            LEFT JOIN group_members member ON member.group_id=m.group_id AND member.contact_id=a.contact_id
-          WHERE m.id=$1 AND m.department_id=$2 ORDER BY lower(c.last_name),lower(c.first_name)`,
-        [request.params.id, departmentId],
+          WHERE m.id=$1 AND m.department_id=$2 AND smart_church_group_visible(g.id, g.department_id, $3)
+          ORDER BY lower(c.last_name),lower(c.first_name)`,
+        [request.params.id, departmentId, request.authenticatedUser!.id],
       );
       reply.header("Cache-Control", "private, no-store");
       const attendance = result.rows.filter((row) => row.contact_id).map((row) => ({
@@ -1292,7 +1296,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         }
         await client.query("COMMIT");
         if (newVisitor) realtime.publish("core:contacts:changed", departmentId, { contactId, action: "meeting-visitor-created" });
-        realtime.publish("core:groups:changed", departmentId, { groupId: group.id, meetingId: id, action: "meeting-attendee-added" });
+        realtime.publish("core:groups:changed", departmentId, { action: "meeting-attendee-added" });
         return reply.code(201).send({ added: true, joinedGroup });
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -1366,10 +1370,10 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         );
         await client.query("COMMIT");
         realtime.publish("core:groups:changed", departmentId, {
-          groupId: meeting.group_id, meetingId: request.params.id, action: request.body.completed ? "meeting-completed" : "meeting-reopened",
+          action: request.body.completed ? "meeting-completed" : "meeting-reopened",
         });
         if (feedback) realtime.publish("module:group-operations:changed", departmentId, {
-          groupId: meeting.group_id, recordId: request.params.id, action: "meeting_feedback_saved",
+          action: "meeting_feedback_saved",
         });
         return { completedAt: updated.rows[0].attendance_completed_at };
       } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -1416,7 +1420,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           }
         }
         await client.query("COMMIT");
-        if (contactIds.length) realtime.publish("core:groups:changed", departmentId, { groupId: meeting.group_id, meetingId: request.params.id, action: "meeting-attendance-updated" });
+        if (contactIds.length) realtime.publish("core:groups:changed", departmentId, { action: "meeting-attendance-updated" });
         return { saved: true };
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }

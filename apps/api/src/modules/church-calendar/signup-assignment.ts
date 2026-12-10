@@ -127,7 +127,7 @@ export function registerSignupAssignment(app: FastifyInstance, context: ModuleSe
         await saveLink(client, target, groupId, actorId);
         await client.query("COMMIT");
         context.realtime.publish("module:church-calendar:changed", departmentId, { action: "registration-group-assigned", appointmentId: target.id });
-        context.realtime.publish("core:groups:changed", departmentId, { action: "registration-group-assigned", groupId });
+        context.realtime.publish("core:groups:changed", departmentId, { action: "registration-group-assigned" });
         return reply.send({ groupId, appointment: { appointmentId: target.id, originalStartAt: target.original } });
       } catch (error) {
         await client.query("ROLLBACK");

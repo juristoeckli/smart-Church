@@ -131,8 +131,15 @@ export function CalendarGroupAttendance({ departmentId, csrfToken, timeZone, par
   useEffect(() => {
     if (!realtime || !groupKey || !path) return;
     return realtime.subscribe("core:groups:changed", event => {
-      if (event.departmentId !== departmentId || !event.payload || typeof event.payload !== "object" || !("groupId" in event.payload)) return;
-      if (groupKey.split(",").includes(String(event.payload.groupId))) setRevision(value => value + 1);
+      const { payload } = event;
+      if (event.departmentId !== departmentId || !payload || typeof payload !== "object") return;
+      if ("groupId" in payload && !groupKey.split(",").includes(String(payload.groupId))) return;
+      if (!("groupId" in payload) && (!("action" in payload) || ![
+        "meeting-attendee-added", "meeting-completed", "meeting-reopened", "meeting-attendance-updated",
+        "members-updated", "membership-updated", "membership-bulk-updated", "membership-rules-updated",
+        "hierarchy-updated", "lifecycle-updated", "group-visibility-changed",
+      ].includes(String(payload.action)))) return;
+      setRevision(value => value + 1);
     });
   }, [departmentId, realtime, groupKey, path]);
 

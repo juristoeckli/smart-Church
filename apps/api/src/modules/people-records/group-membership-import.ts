@@ -25,8 +25,9 @@ export function registerGroupMembershipImport(routes: FastifyInstance, context: 
     const { groupId, rows } = request.body;
     const group = await context.pool!.query(
       `SELECT 1 FROM church_groups g WHERE g.id=$1 AND g.department_id=$2 AND ${activeGroupPredicate}
-        AND COALESCE(to_jsonb(g)->>'source_system','') NOT IN ('churchtools','elvanto')`,
-      [groupId, departmentId],
+        AND COALESCE(to_jsonb(g)->>'source_system','') NOT IN ('churchtools','elvanto')
+        AND smart_church_group_visible(g.id,g.department_id,$3)`,
+      [groupId, departmentId, request.authenticatedUser!.id],
     );
     if (!group.rowCount) return reply.code(409).send({ error: "Choose an active local group." });
     const normalized = rows.map(row => {

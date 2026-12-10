@@ -58,9 +58,10 @@ export function registerGrowthTrajectory(routes: FastifyInstance, context: Modul
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('id',g.id,'name',g.name,'type',
                   lower(btrim(COALESCE(to_jsonb(g)->>'group_type',''))),'localTypeKey',
                   CASE WHEN (to_jsonb(g)->>'source_system') IS NULL THEN (to_jsonb(g)->>'group_type') END) ORDER BY lower(g.name),g.id)
-                   FROM church_groups g WHERE g.department_id=location.id),'[]') AS groups
+                   FROM church_groups g WHERE g.department_id=location.id
+                     AND smart_church_group_visible(g.id,g.department_id,$2)),'[]') AS groups
            FROM departments location LEFT JOIN people_growth_config config ON config.department_id=location.id
-          WHERE location.id=$1`, [id],
+          WHERE location.id=$1`, [id, request.authenticatedUser!.id],
       ),
       readManagedGroupTypeLabels(pool!, id),
     ]);
@@ -170,10 +171,11 @@ export function registerGrowthTrajectory(routes: FastifyInstance, context: Modul
                      ON assignment.department_id=g.department_id AND assignment.group_id=g.id AND assignment.contact_id=m.contact_id
                    LEFT JOIN group_type_role_definitions managed_role
                      ON managed_role.department_id=assignment.department_id AND managed_role.id=assignment.group_type_role_id` : ""}
-                WHERE m.contact_id=c.id AND m.status='active' AND COALESCE(to_jsonb(g)->>'status','active')='active'),'[]') AS memberships
+                WHERE m.contact_id=c.id AND m.status='active' AND COALESCE(to_jsonb(g)->>'status','active')='active'
+                  AND smart_church_group_visible(g.id,g.department_id,$4)),'[]') AS memberships
          FROM contacts c LEFT JOIN people_growth_config config ON config.department_id=c.department_id
         WHERE c.department_id=$1 AND c.id=$2 AND c.archived_at IS NULL
-          AND ($3::boolean OR config.visibility='private_people')`, [id, request.params.contactId, manager],
+          AND ($3::boolean OR config.visibility='private_people')`, [id, request.params.contactId, manager, request.authenticatedUser!.id],
     );
     if (!rows[0]) return manager
       ? reply.code(404).send({ error: "Active person not found at this location." })
