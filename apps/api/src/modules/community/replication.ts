@@ -9,6 +9,8 @@ import { communityGroupTypeSettingsVersion, groupTypesFromSnapshot, hasGroupType
 import { assertGroupTypeRoleGrowthSnapshot, clearGroupTypeRoles, communityGroupTypeRolesVersion,
   groupTypeRoleGrowthStepsAvailable, groupTypeRolesFromSnapshot, loadGroupTypeRoles, missingGroupTypeRoleGrowthSteps,
   protectExistingGroupTypeRoles, restoreGroupTypeRoles, type GroupTypeRoles } from "./group-type-roles-replication.js";
+import { communityWebsiteGroupsVersion, hasWebsiteGroups, loadWebsiteGroups, protectExistingWebsiteGroups,
+  restoreWebsiteGroups, websiteGroupsFromSnapshot, type WebsiteGroupsSnapshot } from "./website-groups-replication.js";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 
@@ -24,7 +26,7 @@ type GroupAudienceKind = "target" | "age";
 type GroupAudienceDefinition = { id: string; kind: GroupAudienceKind; name: string; sort_order: number };
 type GroupAudienceAssignment = { group_id: string; definition_id: string; kind: GroupAudienceKind };
 type GroupAudiences = { audienceDefinitions: GroupAudienceDefinition[]; audienceAssignments: GroupAudienceAssignment[] };
-type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | typeof communityGroupTypeRolesVersion | typeof communityGroupTypeSettingsVersion; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>>; groupFavorites?: GroupFavorite[]; groupTypeDefinitions?: GroupTypeDefinition[] } & Partial<GroupTags & GroupCategories & GroupAudiences & GroupInfo & GroupTypeRoles>;
+type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | typeof communityGroupTypeRolesVersion | typeof communityGroupTypeSettingsVersion | typeof communityWebsiteGroupsVersion; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>>; groupFavorites?: GroupFavorite[]; groupTypeDefinitions?: GroupTypeDefinition[] } & Partial<GroupTags & GroupCategories & GroupAudiences & GroupInfo & GroupTypeRoles & WebsiteGroupsSnapshot>;
 const requestColumns = "id,department_id,group_id,first_name,last_name,email,status,contact_id,created_at,reviewed_at,reviewed_by,answer_snapshot,withdrawal_hash,withdrawn_at";
 async function loadForms(client: PoolClient, departmentId: string) {
   return (await client.query<FormRow>(
@@ -35,7 +37,7 @@ const maxSnapshotBytes = 50 * 1024 * 1024;
 const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function supportedCommunitySnapshotVersion(version: unknown) {
-  return typeof version === "number" && Number.isInteger(version) && version >= 2 && version <= communityGroupTypeSettingsVersion;
+  return typeof version === "number" && Number.isInteger(version) && version >= 2 && version <= communityWebsiteGroupsVersion;
 }
 
 function canonical(value: unknown): string {
@@ -293,8 +295,9 @@ async function restoreGroupAudiences(client: PoolClient, departmentId: string, a
 export function registerCommunityReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: String(communityGroupTypeSettingsVersion),
-    requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady() && await hasGroupTypes(pool, departmentId)),
+    schemaVersion: String(communityWebsiteGroupsVersion),
+    requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady()
+      && (await hasGroupTypes(pool, departmentId) || await hasWebsiteGroups(pool, departmentId))),
     inspect: async (departmentId, replication) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Community database is unavailable."], recordCount: 0 };
       try {
@@ -318,6 +321,10 @@ export function registerCommunityReplication(context: ModuleServerContext) {
             UNION ALL SELECT to_jsonb(group_type) FROM group_type_definitions group_type WHERE group_type.department_id=$1
             UNION ALL SELECT to_jsonb(type_role) FROM group_type_role_definitions type_role WHERE type_role.department_id=$1
             UNION ALL SELECT to_jsonb(role_assignment) FROM group_member_type_roles role_assignment WHERE role_assignment.department_id=$1
+            UNION ALL SELECT to_jsonb(website) FROM community_website_groups_settings website WHERE website.department_id=$1
+            UNION ALL SELECT to_jsonb(cached) FROM community_website_group_ids cached
+              JOIN church_groups group_row ON group_row.department_id=cached.department_id AND group_row.id=cached.group_id
+              WHERE cached.department_id=$1
           ) data`, [departmentId]);
         const row = result.rows[0];
         const blockers = Number(row.bytes) > maxSnapshotBytes ? ["Community data exceeds the 50 MiB snapshot limit."] : [];
@@ -330,12 +337,13 @@ export function registerCommunityReplication(context: ModuleServerContext) {
     exportSnapshot: async (client: PoolClient, departmentId, replication) => {
       const result = await client.query(`SELECT ${requestColumns}
         FROM group_join_requests WHERE department_id=$1 ORDER BY created_at,id`, [departmentId]);
-      const snapshot: Snapshot = { version: communityGroupTypeSettingsVersion, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
+      const snapshot: Snapshot = { version: communityWebsiteGroupsVersion, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
         meetingPins: await loadGroupMeetingPins(client, departmentId), meetingPlaces: await loadGroupMeetingPlaces(client, departmentId),
         ...await loadGroupTags(client, departmentId), ...await loadGroupCategories(client, departmentId),
         ...await loadGroupAudiences(client, departmentId), groupFavorites: await loadGroupFavorites(client, departmentId),
         ...await loadGroupInfo(client, departmentId), groupTypeDefinitions: await loadGroupTypes(client, departmentId),
-        ...await loadGroupTypeRoles(client, departmentId) };
+        ...await loadGroupTypeRoles(client, departmentId), ...await loadWebsiteGroups(client, departmentId) };
+      websiteGroupsFromSnapshot(snapshot);
       groupAudiencesFromSnapshot(snapshot);
       groupFavoritesFromSnapshot(snapshot);
       groupInfoFromSnapshot(snapshot);
@@ -364,7 +372,11 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       if (version < 18) await protectExistingGroupTypes(client, departmentId);
       if (version < communityGroupTypeRolesVersion) await protectExistingGroupTypeRoles(client, departmentId);
       if (version >= 18 && version < communityGroupTypeSettingsVersion) await protectExistingGroupTypeSettings(client, departmentId);
-      if (input) groupTypeRolesFromSnapshot(input as Snapshot, groupTypesFromSnapshot(input as Snapshot));
+      if (version < communityWebsiteGroupsVersion) await protectExistingWebsiteGroups(client, departmentId);
+      if (input) {
+        websiteGroupsFromSnapshot(input as Snapshot);
+        groupTypeRolesFromSnapshot(input as Snapshot, groupTypesFromSnapshot(input as Snapshot));
+      }
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as Snapshot;
@@ -383,6 +395,8 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       const info = groupInfoFromSnapshot(snapshot);
       const types = groupTypesFromSnapshot(snapshot);
       const typeRoles = groupTypeRolesFromSnapshot(snapshot, types);
+      const websiteGroups = websiteGroupsFromSnapshot(snapshot);
+      if (snapshot.version < communityWebsiteGroupsVersion) await protectExistingWebsiteGroups(client, departmentId);
       if (snapshot.version < 12) await protectExistingGroupTags(client, departmentId);
       if (snapshot.version < 13) await protectExistingGroupCategories(client, departmentId);
       if (snapshot.version < 14) await protectExistingGroupAudiences(client, departmentId);
@@ -400,6 +414,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       if (snapshot.version >= communityGroupTypeRolesVersion) await clearGroupTypeRoles(client, departmentId);
       if (snapshot.version >= 18) await restoreGroupTypes(client, departmentId, types);
       if (snapshot.version >= communityGroupTypeRolesVersion) await restoreGroupTypeRoles(client, departmentId, typeRoles);
+      if (snapshot.version >= communityWebsiteGroupsVersion) await restoreWebsiteGroups(client, departmentId, websiteGroups);
       await restoreGroupMeetingPins(client, departmentId, snapshot.version >= 9 ? snapshot.meetingPins ?? [] : []);
       await restoreGroupMeetingPlaces(client, departmentId, snapshot.version >= 10 ? snapshot.meetingPlaces ?? [] : [], snapshot.version >= 11);
       await client.query("DELETE FROM group_signup_forms WHERE department_id=$1", [departmentId]);
@@ -424,7 +439,8 @@ export function registerCommunityReplication(context: ModuleServerContext) {
         + categories.categoryDefinitions.length + categories.categoryAssignments.length
         + audiences.audienceDefinitions.length + audiences.audienceAssignments.length + favorites.length
         + info.groupInfoDefinitions.length + info.groupInfoValueSets.length + types.length
-        + typeRoles.groupTypeRoleDefinitions.length + typeRoles.groupMemberTypeRoles.length };
+        + typeRoles.groupTypeRoleDefinitions.length + typeRoles.groupMemberTypeRoles.length
+        + (websiteGroups.websiteGroups ? 1 : 0) + websiteGroups.websiteGroupIds.length };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as Snapshot;
@@ -526,6 +542,16 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       }
       if (!await groupTypeRoleGrowthStepsAvailable(client, departmentId, expectedTypeRoles)) {
         return { ready: false, blockers: [missingGroupTypeRoleGrowthSteps] };
+      }
+      let expectedWebsiteGroups: WebsiteGroupsSnapshot;
+      try {
+        expectedWebsiteGroups = websiteGroupsFromSnapshot(snapshot);
+      } catch {
+        return { ready: false, blockers: ["The Website Groups snapshot is invalid."] };
+      }
+      const actualWebsiteGroups = await loadWebsiteGroups(client, departmentId, true);
+      if (canonical(expectedWebsiteGroups) !== canonical(actualWebsiteGroups)) {
+        return { ready: false, blockers: ["Website Groups settings or cached groups differ from the source snapshot after restore."] };
       }
       const matches = expectedRows.length === actualRows.length && expectedRows.every((row, index) => row === actualRows[index]);
       return matches ? { ready: true, blockers: [] } : { ready: false, blockers: ["Community group-join requests differ from the source snapshot after restore."] };

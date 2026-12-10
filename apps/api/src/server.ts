@@ -524,6 +524,7 @@ const publicCalendarEmbedPath = /^\/api\/public\/church-calendar\/(?:embed|agend
 const publicWebsiteFeedEmbedPath = /^\/api\/public\/community-feed\/embed\/[^/]+$/;
 const publicWebsiteNewsPath = /^\/api\/public\/community-feed\/website-news\/[^/]+$/;
 const publicWebsiteCalendarPath = /^\/api\/public\/church-calendar\/website-calendar\/[^/]+(?:\/images\/[^/]+)?$/;
+const publicWebsiteGroupsPath = /^\/api\/public\/community\/website-groups\/[^/]+$/;
 const publicExternalFeedPath = /^\/api\/public\/community-feed\/external\/groups(?:\/[^/]+\/posts)?$/;
 
 app.addHook("onSend", async (request, reply, payload) => {
@@ -581,6 +582,7 @@ app.addHook("preHandler", async (request, reply) => {
       || publicWebsiteFeedEmbedPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteNewsPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteCalendarPath.test(new URL(request.url, "http://localhost").pathname)
+      || publicWebsiteGroupsPath.test(new URL(request.url, "http://localhost").pathname)
       || publicExternalFeedPath.test(new URL(request.url, "http://localhost").pathname)
       || new URL(request.url, "http://localhost").pathname === "/api/public/community-feed/website-import");
   if (publicShareRequest || publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || demoModeEnabled && request.url === "/api/demo/login" || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;

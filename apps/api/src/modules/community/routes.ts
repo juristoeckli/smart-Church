@@ -1,5 +1,7 @@
 import { registerGroupVisibilitySettings } from "./group-visibility-settings.js";
 import { registerPublicGroup } from "./public-group.js";
+import { registerPublicWebsiteGroups } from "./website-groups-public.js";
+import { registerWebsiteGroupsSettings, runDueWebsiteGroupsImports } from "./website-groups.js";
 import { registerGroupMeetingPlaces } from "./group-meeting-places.js";
 import { registerGroupMeetingPins } from "./group-meeting-pins.js";
 import { canReadPrivateContactDetails, hasLocationPermission } from "../../location-grants.js";
@@ -72,9 +74,30 @@ function mapBooking(row: BookingRow): ResourceBooking {
   return { id: row.id, resourceId: row.resource_id, resourceName: row.resource_name, requestedBy: row.requested_by, requesterName: row.requester_name, purpose: row.purpose, startsAt: new Date(row.starts_at).toISOString(), endsAt: new Date(row.ends_at).toISOString(), status: row.status, isIntakeRequest: row.is_intake_request === true, createdAt: new Date(row.created_at).toISOString() };
 }
 
+function startWebsiteGroupsWorker(app: FastifyInstance, context: ModuleServerContext) {
+  let timer: NodeJS.Timeout | undefined;
+  let running: Promise<void> | undefined;
+  app.addHook("onReady", async () => {
+    const onError = (error: unknown, departmentId?: string) =>
+      app.log.error({ err: error, departmentId }, "Could not refresh Website Groups imports.");
+    timer = setInterval(() => {
+      if (running) return;
+      running = runDueWebsiteGroupsImports(context, onError).catch(onError).finally(() => { running = undefined; });
+    }, 60_000);
+    timer.unref();
+  });
+  app.addHook("onClose", async () => {
+    clearInterval(timer);
+    await running;
+  });
+}
+
 export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleServerContext) {
   const { pool, isDatabaseReady, resolveDepartmentId, validateMutation, realtime } = dependencies;
   registerCommunityReplication(dependencies);
+  registerWebsiteGroupsSettings(app, dependencies);
+  registerPublicWebsiteGroups(app, dependencies);
+  startWebsiteGroupsWorker(app, dependencies);
   app.register(async (routes) => {
     async function department(request: FastifyRequest, reply: FastifyReply, permission?: LocationPermission) {
       if (!isDatabaseReady() || !pool) {

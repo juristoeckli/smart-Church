@@ -1,6 +1,7 @@
 import { GroupSignupAppointments } from "./GroupSignupAppointments";
 import { GroupFavoriteButton, GroupFavoritesShelf, useGroupFavorites } from "./GroupFavorites";
 import { GroupInfoPanel } from "./GroupInfoPanel";
+import { WebsiteGroupsSettings } from "./WebsiteGroupsSettings";
 import { GroupVisibilitySettings } from "./GroupVisibilitySettings";
 import { GroupInfoSettings } from "./GroupInfoSettings";
 import { GroupDirectoryLinks } from "./GroupDirectoryLinks";
@@ -145,7 +146,7 @@ function GroupTypeHistory({ departmentId, groupId, groupType }: { departmentId: 
   </details>;
 }
 
-export function Groups({ departmentId, accountId, contacts, canManage, csrfToken, navigationTarget, directorySearch: directorySearchNavigation, createRequestId = 0, onNavigationHandled, onOpenGroupPeople, onOpenGroupPosts, onOpenCalendarAppointment, canAssignCalendarSignup = false, groupNotesEnabled = false, onDismissGroupNoteLink, groupDirectoryNavigation, onDismissGroupDirectoryLink }: { departmentId: string; accountId?: string; contacts: Contact[]; canManage: boolean; csrfToken: string; navigationTarget?: { id: string; requestId: number; noteId?: string } | null; directorySearch?: DirectorySearchNavigation; createRequestId?: number; onNavigationHandled?: (requestId: number) => void; onOpenGroupPeople?: (groupId: string) => void; onOpenGroupPosts?: (groupId: string) => void; onOpenCalendarAppointment?: (target: CalendarAppointmentTarget) => void; canAssignCalendarSignup?: boolean; groupNotesEnabled?: boolean; onDismissGroupNoteLink?: (target: { groupId: string; noteId: string }) => void; groupDirectoryNavigation?: DirectoryLinkNavigation; onDismissGroupDirectoryLink?: () => void }) {
+export function Groups({ departmentId, accountId, contacts, canManage, canManageSite = false, csrfToken, navigationTarget, directorySearch: directorySearchNavigation, createRequestId = 0, onNavigationHandled, onOpenGroupPeople, onOpenGroupPosts, onOpenCalendarAppointment, canAssignCalendarSignup = false, groupNotesEnabled = false, onDismissGroupNoteLink, groupDirectoryNavigation, onDismissGroupDirectoryLink }: { departmentId: string; accountId?: string; contacts: Contact[]; canManage: boolean; canManageSite?: boolean; csrfToken: string; navigationTarget?: { id: string; requestId: number; noteId?: string } | null; directorySearch?: DirectorySearchNavigation; createRequestId?: number; onNavigationHandled?: (requestId: number) => void; onOpenGroupPeople?: (groupId: string) => void; onOpenGroupPosts?: (groupId: string) => void; onOpenCalendarAppointment?: (target: CalendarAppointmentTarget) => void; canAssignCalendarSignup?: boolean; groupNotesEnabled?: boolean; onDismissGroupNoteLink?: (target: { groupId: string; noteId: string }) => void; groupDirectoryNavigation?: DirectoryLinkNavigation; onDismissGroupDirectoryLink?: () => void }) {
   const [groups, setGroups] = useState<(ChurchGroup & { isMyGroup?: boolean })[]>([]);
   const [loadedDepartmentId, setLoadedDepartmentId] = useState("");
   const groupFavorites = useGroupFavorites(departmentId, accountId, csrfToken);
@@ -1012,6 +1013,7 @@ export function Groups({ departmentId, accountId, contacts, canManage, csrfToken
   return <>
     <div className={`demo-notice ${error ? "demo-notice-error" : ""}`}><span className="demo-dot" />{error ? translateModuleMessage("core-groups", getActiveLanguage(), error) : feedback || translate("groups.notice").replace("{place}", translate(departmentId ? "groups.yourChurch" : "groups.thisSite"))}{error && <button className="event-retry" type="button" onClick={() => void loadGroups()}>{translate("groups.tryAgain")}</button>}</div>
     <section className="page-heading"><div><div className="eyebrow">{translate("groups.eyebrow")}</div><h1>{translate("groups.title")}</h1><p className="page-subtitle">{translate("groups.subtitle")}</p></div>{canManage && !pendingDirectoryLink && !unavailableDirectoryLink && <button className="button button-primary" type="button" onClick={() => startNewGroup(groupTypeIdFilter && managedTypes.types.some(type => type.id === groupTypeIdFilter && !type.archivedAt) ? groupTypeIdFilter : "")}><Plus size={17} />{" "}{translate("groups.new")}</button>}</section>
+    {canManageSite && !pendingDirectoryLink && !unavailableDirectoryLink && <WebsiteGroupsSettings departmentId={departmentId} csrfToken={csrfToken} language={getActiveLanguage()} />}
     {pendingDirectoryLink || unavailableDirectoryLink ? <section className="directory-card">
       <p role="status">{pendingDirectoryLink ? "Loading the group directory filter…" : "This group directory filter is unavailable."}</p>
       <button type="button" className="button button-secondary" onClick={dismissDirectoryLink}>Show group directory</button>

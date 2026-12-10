@@ -1,0 +1,58 @@
+.website-groups-panel {
+  display: grid;
+  gap: .75rem;
+  padding-block: 1rem;
+}
+
+.website-groups-panel p {
+  margin: 0;
+}
+
+.website-groups-panel form,
+.website-groups-panel fieldset,
+.website-groups-panel label {
+  display: grid;
+  gap: .5rem;
+  min-inline-size: 0;
+}
+
+.website-groups-panel fieldset > button {
+  justify-self: start;
+}
+
+.website-groups-panel .website-groups-publish {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.website-groups-panel .website-groups-publish input {
+  width: auto;
+}
+
+.website-groups-panel ul {
+  display: grid;
+  gap: .35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.website-groups-panel li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .7rem;
+  overflow-wrap: anywhere;
+}
+
+.website-groups-panel dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: .35rem .9rem;
+}
+
+.website-groups-panel dd {
+  margin: 0;
+}

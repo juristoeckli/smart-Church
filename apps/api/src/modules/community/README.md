@@ -30,6 +30,12 @@ The Groups directory, Hierarchy, People, Search, Feed, Chat, Wiki and Check-in a
 
 ChurchTools daily sync and guided migration read the source group visibility and lifecycle by verified provider identity. Groups managers can follow the observed source policy or save a local override, including the legacy location audience. Refreshes preserve local overrides and viewer grants. A source-published group page requires active status and a verified anonymous ChurchTools projection. An explicit denial revokes that projection. Core standby preserves policy ownership and the ChurchTools module carries source observations.
 
+## Managed Website Groups
+
+Site administrators can publish a Groups page from **Groups → Website Groups**. The page can use cards or a list, with a configurable number of groups per page. Administrators choose which existing group categories, target groups, and age groups visitors can filter by. Visitors can combine those filters with a text search and open the group's public profile or its currently open public signup form.
+
+The initial import and later refreshes run manually or every 30 minutes while the page is enabled. Only active public groups qualify. The directory reads the live public name and description from an explicit local visibility setting or a verified anonymous ChurchTools result. It immediately drops groups that lose public access. The import stores group IDs and does not copy membership or meeting addresses. Standby replication preserves the page settings and imported IDs for each location.
+
 ## Managed group types
 
 Groups managers can define a location's types with singular and plural labels, a short code, color, description and display order. A manager can adopt an existing native label so its groups retain their type and existing filters keep matching. Managed types have separate stable IDs and display labels. Renaming a catalog entry preserves its group assignments and the underlying label used by existing integrations.

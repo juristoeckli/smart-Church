@@ -1,0 +1,241 @@
+import type { FastifyInstance } from "fastify";
+import type { Pool, PoolClient } from "pg";
+import type { ModuleServerContext } from "../module-sdk.js";
+import { signupState } from "./signup-policy.js";
+import { publicWebsiteGroupSourceCte } from "./website-groups-source.js";
+
+const base = "/api/public/community/website-groups/";
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const copy = {
+  en: { title: "Website groups", unavailable: "This group directory is unavailable.", search: "Search groups", submit: "Search",
+    category: "Category", target: "Target group", age: "Age group", all: "All", clear: "Clear filters", signup: "Sign up",
+    empty: "No groups match this selection.", pagination: "Group directory pages", previous: "Previous page", next: "Next page" },
+  de: { title: "Website-Gruppen", unavailable: "Dieses Gruppenverzeichnis ist nicht verfügbar.", search: "Gruppen suchen", submit: "Suchen",
+    category: "Kategorie", target: "Zielgruppe", age: "Altersgruppe", all: "Alle", clear: "Filter zurücksetzen", signup: "Anmelden",
+    empty: "Für diese Auswahl sind keine Gruppen vorhanden.", pagination: "Seiten des Gruppenverzeichnisses", previous: "Vorherige Seite", next: "Nächste Seite" },
+  fr: { title: "Groupes du site", unavailable: "Cet annuaire des groupes est indisponible.", search: "Rechercher des groupes", submit: "Rechercher",
+    category: "Catégorie", target: "Public cible", age: "Tranche d’âge", all: "Tous", clear: "Effacer les filtres", signup: "S’inscrire",
+    empty: "Aucun groupe ne correspond à cette sélection.", pagination: "Pages de l’annuaire des groupes", previous: "Page précédente", next: "Page suivante" },
+  it: { title: "Gruppi del sito", unavailable: "Questo elenco di gruppi non è disponibile.", search: "Cerca gruppi", submit: "Cerca",
+    category: "Categoria", target: "Gruppo di riferimento", age: "Fascia d’età", all: "Tutti", clear: "Azzera i filtri", signup: "Iscriviti",
+    empty: "Nessun gruppo corrisponde a questa selezione.", pagination: "Pagine dell’elenco dei gruppi", previous: "Pagina precedente", next: "Pagina successiva" },
+};
+type Language = keyof typeof copy;
+const axes = ["category", "target", "age"] as const;
+type Axis = typeof axes[number];
+type Filters = { q: string; page: number } & Partial<Record<Axis, string>>;
+type Choice = { id: string; name: string };
+type Choices = Record<Axis, Choice[]>;
+type Settings = {
+  departmentId: string; title: string; layout: "cards" | "list"; displayLimit: number;
+  categoryIds: string[]; targetGroupIds: string[]; ageGroupIds: string[]; clock: Date;
+};
+type Group = { id: string; name: string; description: string };
+type Directory = { title: string; layout: Settings["layout"]; groups: Group[]; choices: Choices; hasNext: boolean; signupLinks: Map<string, string> };
+
+function visitorLanguage(header: string | undefined): Language {
+  const preferences = header?.split(",").flatMap(preference => {
+    const match = /^\s*([a-z]{2})(?:-[a-z0-9]+)*\s*(?:;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/i.exec(preference);
+    if (!match) return [];
+    const language = match[1]!.toLowerCase();
+    const quality = Number(match[2] ?? 1);
+    return quality > 0 && Object.hasOwn(copy, language) ? [{ language: language as Language, quality }] : [];
+  });
+  return preferences?.sort((left, right) => right.quality - left.quality)[0]?.language ?? "en";
+}
+
+function parseFilters(query: Record<string, unknown>): Filters | null {
+  const { q = "", page = "" } = query;
+  if (typeof q !== "string" || q.length > 120 || /[\x00-\x1f\x7f]/.test(q)
+    || typeof page !== "string" || (page !== "" && !/^[1-9]\d{0,13}$/.test(page))) return null;
+  const filters: Filters = { q: q.trim(), page: Number(page || "1") };
+  for (const axis of axes) {
+    const value = query[axis];
+    if (value === undefined || value === "") continue;
+    if (typeof value !== "string" || !uuid.test(value)) return null;
+    filters[axis] = value.toLowerCase();
+  }
+  return filters;
+}
+
+function escapeHtml(text: string) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function documentHtml(language: Language, title: string, body: string) {
+  return `<!doctype html>
+<html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title>
+<style>
+:root{color-scheme:light dark;--canvas:#f8f4ec;--sheet:#fffdf9;--text:#232520;--subtle:#55554a;--edge:#d7d3c5;--green:#21523b;--focus:#345f9e}
+@media(prefers-color-scheme:dark){:root{--canvas:#19201b;--sheet:#243028;--text:#f1f1e7;--subtle:#c4cdc0;--edge:#536052;--green:#aee1be;--focus:#afccff}}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--text);font:1rem/1.55 system-ui,sans-serif}
+main{width:min(74rem,100% - 2rem);margin:auto;padding-block:clamp(1.5rem,5vw,4rem)}
+header{border-bottom:.24rem solid var(--green);padding:0 0 1.15rem;margin-bottom:1.35rem}
+h1,h2,p{overflow-wrap:anywhere}h1{font-family:Georgia,serif;font-size:clamp(2.1rem,7vw,4rem);font-weight:500;line-height:1.1;margin:0}
+h2{font-size:1.3rem;line-height:1.3;margin:0}.search,.filters,nav{display:flex;flex-wrap:wrap;gap:.7rem;align-items:end;margin:.75rem 0}
+.search label{flex:1;min-width:min(12rem,100%)}label{display:grid;gap:.18rem;color:var(--subtle);min-width:0}
+.filters{margin:0}form{margin-bottom:1.7rem}input,select,button,.button{color:var(--text);background:var(--sheet);border:1px solid var(--edge);border-radius:.35rem;min-height:2.6rem;padding:.35rem .65rem;font:inherit;max-width:100%}
+button{font-weight:700;cursor:pointer}a{color:var(--green);text-underline-offset:.18em}a:focus-visible,input:focus-visible,select:focus-visible,button:focus-visible{outline:.16rem solid var(--focus);outline-offset:.17rem}
+.groups{list-style:none;padding:0;margin:0}.groups.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem}
+.groups li{background:var(--sheet);border:1px solid var(--edge);border-radius:.38rem;padding:clamp(.85rem,2.5vw,1.45rem)}
+.groups.list li{margin-bottom:.55rem}.description{white-space:pre-wrap;margin:.55rem 0 0}.signup{margin:.75rem 0 0}.empty{color:var(--subtle)}
+nav{justify-content:space-between;margin-top:1.5rem}nav a,.clear{padding:.35rem .15rem}.button{display:inline-flex;align-items:center}
+</style></head><body><main><header><h1>${escapeHtml(title)}</h1></header>${body}</main></body></html>`;
+}
+
+function directoryLink(pageId: string, filters: Filters, page: number) {
+  const params = new URLSearchParams();
+  if (filters.q) params.set("q", filters.q);
+  for (const axis of axes) if (filters[axis]) params.set(axis, filters[axis]);
+  if (page > 1) params.set("page", String(page));
+  return escapeHtml(base + pageId + (params.size ? "?" + params : ""));
+}
+
+function renderDirectory(language: Language, pageId: string, filters: Filters, directory: Directory) {
+  const languageCopy = copy[language];
+  const route = base + pageId;
+  const facets = axes.map(axis => {
+    const choices = directory.choices[axis];
+    if (!choices.length) return "";
+    const options = choices.map(({ id, name }) => `<option value="${id}"${id === filters[axis] ? " selected" : ""}>${escapeHtml(name)}</option>`).join("");
+    return `<label>${escapeHtml(languageCopy[axis])}<select name="${axis}"><option value="">${escapeHtml(languageCopy.all)}</option>${options}</select></label>`;
+  }).join("");
+  const form = `<form method="get" action="${route}"><div class="search"><label>${escapeHtml(languageCopy.search)}
+    <input type="search" name="q" maxlength="120" value="${escapeHtml(filters.q)}"></label><button type="submit">${escapeHtml(languageCopy.submit)}</button>
+    <a href="${route}" class="clear">${escapeHtml(languageCopy.clear)}</a></div>${facets ? `<div class="filters">${facets}</div>` : ""}</form>`;
+  const groups = directory.groups.map(group => {
+    const signup = directory.signupLinks.get(group.id);
+    return `<li><article><h2><a href="/group/${group.id}">${escapeHtml(group.name)}</a></h2>
+      ${group.description ? `<p class="description">${escapeHtml(group.description)}</p>` : ""}
+      ${signup ? `<p class="signup"><a class="button" href="${escapeHtml(signup)}">${escapeHtml(languageCopy.signup)}</a></p>` : ""}</article></li>`;
+  }).join("");
+  const results = groups ? `<ul class="groups ${directory.layout}">${groups}</ul>`
+    : `<p class="empty">${escapeHtml(languageCopy.empty)}</p>`;
+  const pageFilters = { ...filters };
+  for (const axis of axes) {
+    if (!directory.choices[axis].some(choice => choice.id === filters[axis])) delete pageFilters[axis];
+  }
+  const previous = filters.page > 1
+    ? `<a rel="prev" href="${directoryLink(pageId, pageFilters, filters.page - 1)}">${escapeHtml(languageCopy.previous)}</a>` : "";
+  const next = directory.hasNext
+    ? `<a rel="next" href="${directoryLink(pageId, pageFilters, filters.page + 1)}">${escapeHtml(languageCopy.next)}</a>` : "";
+  const pages = previous || next
+    ? `<nav aria-label="${escapeHtml(languageCopy.pagination)}">${previous}${next}</nav>` : "";
+  return documentHtml(language, directory.title, form + results + pages);
+}
+
+async function readOpenSignupLinks(client: PoolClient, settings: Settings, groups: Group[]) {
+  const signupLinks = new Map<string, string>();
+  if (!groups.length) return signupLinks;
+  const { rows } = await client.query<{ id: string; token: string; opensAt: Date | null; closesAt: Date | null }>(
+    `SELECT grp.id,grp.public_signup_token AS token,form.opens_at AS "opensAt",form.closes_at AS "closesAt"
+      FROM church_groups grp LEFT JOIN group_signup_forms form ON form.department_id=grp.department_id AND form.group_id=grp.id
+     WHERE grp.department_id=$1 AND grp.id=ANY($2::uuid[]) AND grp.source_system IS NULL AND grp.status='active'
+       AND grp.visibility='public' AND grp.public_signup_enabled AND grp.public_signup_token IS NOT NULL`,
+    [settings.departmentId, groups.map(group => group.id)],
+  );
+  for (const { id, token, opensAt, closesAt } of rows) {
+    if (uuid.test(token) && signupState(opensAt, closesAt, settings.clock.getTime()) === "open") signupLinks.set(id, "/join-group/" + token);
+  }
+  return signupLinks;
+}
+
+async function readGroupRows(client: PoolClient, settings: Settings, filters: Filters) {
+  const { rows: [result] } = await client.query<{ groups: Group[]; choices: Choices }>(
+    `${await publicWebsiteGroupSourceCte(client)}, eligible AS MATERIALIZED (
+      SELECT source.id,source.name,source.description FROM public_website_groups source
+      JOIN community_website_group_ids cached ON cached.department_id=$1 AND cached.group_id=source.id
+    ), categories AS MATERIALIZED (
+      SELECT definition.id,definition.name,assignment.group_id
+        FROM group_category_definitions definition JOIN group_category_assignments assignment
+          ON assignment.department_id=definition.department_id AND assignment.category_id=definition.id
+        JOIN eligible ON eligible.id=assignment.group_id
+       WHERE definition.department_id=$1 AND definition.id=ANY($7::uuid[])
+    ), audiences AS MATERIALIZED (
+      SELECT definition.id,definition.kind,definition.name,assignment.group_id
+        FROM group_audience_definitions definition JOIN group_audience_assignments assignment
+          ON assignment.department_id=definition.department_id AND assignment.definition_id=definition.id AND assignment.kind=definition.kind
+        JOIN eligible ON eligible.id=assignment.group_id
+       WHERE definition.department_id=$1 AND (
+         (definition.kind='target' AND definition.id=ANY($8::uuid[])) OR (definition.kind='age' AND definition.id=ANY($9::uuid[]))
+       )
+    ), matched AS (
+      SELECT eligible.* FROM eligible
+      WHERE ($3='' OR strpos(lower(eligible.name),lower($3))>0 OR strpos(lower(eligible.description),lower($3))>0)
+        AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM categories item WHERE item.group_id=eligible.id AND item.id=$4))
+        AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM audiences item WHERE item.group_id=eligible.id AND item.kind='target' AND item.id=$5))
+        AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM audiences item WHERE item.group_id=eligible.id AND item.kind='age' AND item.id=$6))
+      ORDER BY lower(eligible.name),eligible.id LIMIT $10 OFFSET $11
+    )
+    SELECT COALESCE((SELECT jsonb_agg(to_jsonb(matched) ORDER BY lower(matched.name),matched.id) FROM matched),'[]'::jsonb) AS groups,
+      jsonb_build_object(
+        'category',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name) ORDER BY array_position($7::uuid[],id))
+          FROM (SELECT DISTINCT id,name FROM categories) choices),'[]'::jsonb),
+        'target',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name) ORDER BY array_position($8::uuid[],id))
+          FROM (SELECT DISTINCT id,name FROM audiences WHERE kind='target') choices),'[]'::jsonb),
+        'age',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name) ORDER BY array_position($9::uuid[],id))
+          FROM (SELECT DISTINCT id,name FROM audiences WHERE kind='age') choices),'[]'::jsonb)
+      ) AS choices`,
+    [settings.departmentId, null, filters.q, filters.category ?? null, filters.target ?? null, filters.age ?? null,
+      settings.categoryIds, settings.targetGroupIds, settings.ageGroupIds, settings.displayLimit + 1, (filters.page - 1) * settings.displayLimit],
+  );
+  return result!;
+}
+
+async function readDirectory(pool: Pool, pageId: string, filters: Filters): Promise<Directory | null> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const { rows: [settings] } = await client.query<Settings>(
+      `SELECT department_id AS "departmentId",title,layout,display_limit AS "displayLimit",category_ids AS "categoryIds",
+              target_group_ids AS "targetGroupIds",age_group_ids AS "ageGroupIds",now() AS clock
+         FROM community_website_groups_settings WHERE page_id=$1 AND enabled`,
+      [pageId],
+    );
+    if (!settings) {
+      await client.query("COMMIT");
+      return null;
+    }
+    const { groups: matched, choices } = await readGroupRows(client, settings, filters);
+    const groups = matched.slice(0, settings.displayLimit);
+    const signupLinks = await readOpenSignupLinks(client, settings, groups);
+    await client.query("COMMIT");
+    return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function registerPublicWebsiteGroups(
+  app: FastifyInstance, context: Pick<ModuleServerContext, "pool" | "isDatabaseReady" | "activation">,
+) {
+  app.get<{ Params: { pageId: string }; Querystring: Record<string, unknown> }>(base + ":pageId", async (request, reply) => {
+    reply.type("text/html; charset=utf-8")
+      .header("Content-Security-Policy", contentPolicy)
+      .header("Cache-Control", "no-store")
+      .header("Referrer-Policy", "no-referrer")
+      .header("X-Content-Type-Options", "nosniff")
+      .header("Vary", "Accept-Language");
+    const { pool, activation, isDatabaseReady } = context;
+    const { pageId } = request.params;
+    const language = visitorLanguage(request.headers["accept-language"]);
+    const messages = copy[language];
+    const unavailable = () => reply.code(404).send(documentHtml(language, messages.title, `<p class="empty">${escapeHtml(messages.unavailable)}</p>`));
+    const filters = parseFilters(request.query);
+    if (!pool || !isDatabaseReady() || !activation.isEnabled() || !uuid.test(pageId) || !filters) return unavailable();
+    try {
+      const id = pageId.toLowerCase();
+      const directory = await readDirectory(pool, id, filters);
+      return directory ? reply.send(renderDirectory(language, id, filters, directory)) : unavailable();
+    } catch (error) {
+      request.log.error({ err: error }, "Could not read the public Website Groups directory.");
+      return unavailable();
+    }
+  });
+}
