@@ -47,6 +47,7 @@ a{color:var(--accent);text-underline-offset:.18em}a:focus-visible{outline:.16rem
 nav ul{list-style:none;margin:.55rem 0 0;padding:0;display:flex;flex-wrap:wrap;gap:.25rem .75rem}nav ul ul{margin-left:.65rem}
 nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight:700}
 .content{margin:clamp(1.2rem,4vw,3rem) 0}.content.standard{max-width:48rem}.content.portal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem}
+.people-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:1rem;padding:0;list-style:none}.people-cards figure{margin:0}.people-cards img{width:100%;max-width:15rem;height:auto;border-radius:.4rem}.people-cards p{white-space:pre-wrap}.people-block{grid-column:1/-1}
 .block{white-space:pre-wrap;overflow-wrap:anywhere}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem}
 </style></head><body>${content}</body></html>`;
 }
@@ -75,6 +76,10 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     : `<span class="site">${escapeHtml(view.siteTitle)}</span>`;
   const blocks = page.blocks.map(block => {
     if (block.type === "text") return `<p class="block">${escapeHtml(block.text)}</p>`;
+    if (block.type === "people") return `<section class="people-block"><h2>${escapeHtml(block.title)}</h2><ul class="people-cards">${block.cards.map(card => `<li><article>
+      ${card.portrait ? `<figure><img src="${escapeHtml(card.portrait.href)}" alt="${escapeHtml(card.portrait.altText)}" loading="lazy">${card.portrait.credit ? `<figcaption>${escapeHtml(card.portrait.credit)}</figcaption>` : ""}</figure>` : ""}
+      <h3>${escapeHtml(card.firstName)} ${escapeHtml(card.lastName)}</h3>
+      ${[card.roleTitle, card.description, card.email, card.phone].filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("")}</article></li>`).join("")}</ul></section>`;
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");
@@ -102,7 +107,7 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
   async function visit(request: FastifyRequest<{ Params: Params }>, reply: FastifyReply) {
     reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store")
       .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff").header("Vary", "Accept-Language")
-      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     const language = parseLanguage(request.headers["accept-language"]);
     const copy = messages[language];
     const unavailable = () => reply.code(404).send(document(language, copy.site, `<main><h1>${escapeHtml(copy.unavailable)}</h1></main>`));

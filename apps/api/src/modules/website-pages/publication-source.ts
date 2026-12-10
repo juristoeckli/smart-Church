@@ -4,10 +4,13 @@ import {
   type WebsitePageBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav,
 } from "./model.js";
 
+import { readWebsitePagePeopleContent, type WebsitePagePeopleContent } from "./people-content.js";
+
 type Db = Pick<PoolClient, "query">;
 type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
-type PublicBlock = Exclude<WebsitePageBlock,{ type: "page" }>;
+type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" }>
+  | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] };
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[] };
@@ -83,8 +86,15 @@ export async function readPublishedWebsitePage(
   const content = normalizeWebsitePageContent(page?.published);
   if (!content) return null;
   const blocks: PublicBlock[] = [];
+  const peopleSections = new Map<string, WebsitePagePeopleContent | null>();
   for (const item of content.blocks) {
-    if (item.type !== "page") blocks.push(item);
+    if (item.type === "people") {
+      if (!peopleSections.has(item.sectionId)) {
+        peopleSections.set(item.sectionId, await readWebsitePagePeopleContent(client, site.departmentId, item.sectionId));
+      }
+      const people = peopleSections.get(item.sectionId);
+      if (people?.cards.length) blocks.push({ type: "people", title: item.label || people.title, cards: people.cards });
+    } else if (item.type !== "page") blocks.push(item);
     else {
       const href = graph.paths.get(item.pageId)?.path;
       if (href) blocks.push({ type: "link", label: item.label, href });

@@ -12,7 +12,8 @@ const credentialQuery = /^(?:auth|authorization|authcode|authorizationcode|code|
 export type WebsitePageBlock =
   | { type: "text"; text: string }
   | { type: "link"; label: string; href: string }
-  | { type: "page"; label: string; pageId: string };
+  | { type: "page"; label: string; pageId: string }
+  | { type: "people"; label: string; sectionId: string };
 
 export type WebsitePageContent = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
@@ -73,7 +74,11 @@ function block(value: unknown): WebsitePageBlock | null {
     return text ? { type: "text", text } : null;
   }
   if (Object.keys(value).length !== 3) return null;
-  const label = websitePageLine(value.label, 120, true);
+  const label = websitePageLine(value.label, 120, value.type !== "people");
+  if (value.type === "people") {
+    const sectionId = normalizeWebsitePageId(value.sectionId);
+    return sectionId && label !== null ? { type: "people", label, sectionId } : null;
+  }
   if (!label) return null;
   if (value.type === "link") {
     const href = publicLink(value.href);

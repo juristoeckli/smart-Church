@@ -15,10 +15,12 @@ type Page = {
   id: string; slug: string; revision: number; draft: WebsitePageContent;
   published: WebsitePageContent | null; published_at: string | null;
 };
-type Snapshot = { version: 1; sourceDepartmentId: string; settings: Settings | null; pages: Page[] };
+type Snapshot = { version: 1 | 2; sourceDepartmentId: string; settings: Settings | null; pages: Page[] };
 
 const invalid = "The Website Pages snapshot is invalid.";
 const foreign = "The Website Pages snapshot references a website page at another location.";
+const foreignPeople = "The Website Pages snapshot references a People section at another location.";
+const olderPeopleOmission = "The incoming standby snapshot omits existing Website Pages People blocks.";
 const missing = "The incoming standby snapshot omits existing Website Pages data.";
 const overLimit = "Website Pages data exceeds the supported standby snapshot limit.";
 const protectedSnapshot = "The Website Pages snapshot must be protected for this standby.";
@@ -83,16 +85,17 @@ function validateParentGraphs(pages: Map<string, Page>) {
 
 function readSnapshot(input: unknown): Snapshot {
   if (!hasFields(input, ["version", "sourceDepartmentId", "settings", "pages"])
-      || input.version !== 1 || !isPageId(input.sourceDepartmentId)
+      || (input.version !== 1 && input.version !== 2) || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
       || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
-  const { settings, sourceDepartmentId, pages } = input;
+  const { version, settings, sourceDepartmentId, pages } = input;
   const graph = new Map(pages.map(page => [page.id, page]));
   if ((!settings && pages.length > 0) || graph.size !== pages.length
       || new Set(pages.map(page => page.slug)).size !== pages.length
-      || (settings?.home_page_id && !graph.has(settings.home_page_id))) throw new Error(invalid);
+      || (settings?.home_page_id && !graph.has(settings.home_page_id))
+      || (version === 1 && blockTargets(pages).people.size > 0)) throw new Error(invalid);
   validateParentGraphs(graph);
-  return { version: 1, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)) };
+  return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)) };
 }
 
 function snapshotBytes(snapshot: Snapshot) {
@@ -101,28 +104,49 @@ function snapshotBytes(snapshot: Snapshot) {
   return bytes;
 }
 
-function missingBlockTargets(pages: Page[]) {
+function blockTargets(pages: Page[]) {
   const ids = new Set(pages.map(page => page.id));
-  const missingTargets = new Set<string>();
-  // Deleting a linked page leaves the internal link dormant in both drafts and published copies.
+  const missingPages = new Set<string>(), people = new Set<string>();
+  // Deleted targets remain dormant in both draft and published copies.
   for (const { draft, published } of pages) {
     for (const content of [draft, published]) {
       for (const block of content?.blocks ?? []) {
-        if (block.type === "page" && !ids.has(block.pageId)) missingTargets.add(block.pageId);
+        if (block.type === "page" && !ids.has(block.pageId)) missingPages.add(block.pageId);
+        if (block.type === "people") people.add(block.sectionId);
       }
     }
   }
-  return [...missingTargets];
+  return { missingPages, people };
+}
+
+async function protectPeopleBlocks(db: Db, departmentId: string, snapshot: Snapshot) {
+  if (snapshot.version !== 1) return;
+  const { rowCount } = await db.query(`
+    SELECT 1 FROM website_pages WHERE department_id=$1 AND
+      (draft @? '$.blocks[*] ? (@.type == "people")' OR published @? '$.blocks[*] ? (@.type == "people")')
+    LIMIT 1`, [departmentId]);
+  if (rowCount) throw new Error(olderPeopleOmission);
 }
 
 async function checkReferenceScope(db: Db, departmentId: string, snapshot: Snapshot) {
   if (!snapshot.settings) return;
+  const { missingPages, people } = blockTargets(snapshot.pages);
   const { rows: [scope] } = await db.query<{ site_collision: boolean; foreign_page: boolean }>(`
     SELECT EXISTS (SELECT 1 FROM website_page_settings WHERE department_id<>$1 AND site_id=$2) AS site_collision,
            EXISTS (SELECT 1 FROM website_pages WHERE department_id<>$1 AND id=ANY($3::uuid[])) AS foreign_page`,
-  [departmentId, snapshot.settings.site_id, missingBlockTargets(snapshot.pages)]);
+  [departmentId, snapshot.settings.site_id, [...missingPages]]);
   if (scope?.site_collision) throw new Error("The public Website Pages site ID belongs to another location.");
   if (scope?.foreign_page) throw new Error(foreign);
+  if (!people.size) return;
+  const { rows: [schema] } = await db.query<{ available: boolean }>(
+    "SELECT to_regclass('public.people_website_sections') IS NOT NULL AS available",
+  );
+  if (!schema?.available) return;
+  const { rowCount } = await db.query(
+    "SELECT 1 FROM people_website_sections WHERE department_id<>$1 AND id=ANY($2::uuid[]) LIMIT 1",
+    [departmentId, [...people]],
+  );
+  if (rowCount) throw new Error(foreignPeople);
 }
 
 async function collect(db: Db, departmentId: string) {
@@ -131,7 +155,7 @@ async function collect(db: Db, departmentId: string) {
   const pages = await db.query<Page>(`
     SELECT id,slug,revision,draft,published,to_char(published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at
       FROM website_pages WHERE department_id=$1 ORDER BY id`, [departmentId]);
-  const snapshot = readSnapshot({ version: 1, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows });
+  const snapshot = readSnapshot({ version: 2, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows });
   await checkReferenceScope(db, departmentId, snapshot);
   return snapshot;
 }
@@ -161,7 +185,7 @@ function openEnvelope(input: unknown, open: (value: string) => string) {
 export function registerWebsitePagesReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: "1",
+    schemaVersion: "2",
     requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady() && await hasSite(pool, departmentId)),
     async inspect(departmentId) {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["The Website Pages database is unavailable."], recordCount: 0 };
@@ -192,12 +216,20 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       return openEnvelope(input, open);
     },
     restoreDependencies: {
-      moduleIds: ["core-site"],
+      moduleIds: ["core-site", "people-records"],
       validate(input, dependencies) {
         const snapshot = readSnapshot(input);
         const core = dependencies.get("core-site");
         if (!record(core) || core.sourceDepartmentId !== snapshot.sourceDepartmentId) {
           throw new Error("The Website Pages snapshot belongs to a different source location than the Core snapshot.");
+        }
+        const peopleTargets = blockTargets(snapshot.pages).people;
+        const people = dependencies.get("people-records");
+        if (peopleTargets.size && record(people)) {
+          if (people.sourceDepartmentId !== snapshot.sourceDepartmentId) throw new Error(foreignPeople);
+          const sections = Array.isArray(people.websitePeopleSections) ? people.websitePeopleSections : [];
+          if (sections.some(section => record(section) && isPageId(section.id) && peopleTargets.has(section.id)
+            && section.department_id !== snapshot.sourceDepartmentId)) throw new Error(foreignPeople);
         }
       },
     },
@@ -206,10 +238,13 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
         if (await hasSite(client, departmentId)) throw new Error(missing);
         return;
       }
-      await checkReferenceScope(client, departmentId, readSnapshot(input));
+      const snapshot = readSnapshot(input);
+      await protectPeopleBlocks(client, departmentId, snapshot);
+      await checkReferenceScope(client, departmentId, snapshot);
     },
     async restoreSnapshot(client, departmentId, input) {
       const snapshot = readSnapshot(input);
+      await protectPeopleBlocks(client, departmentId, snapshot);
       await checkReferenceScope(client, departmentId, snapshot);
       await client.query("DELETE FROM website_page_settings WHERE department_id=$1", [departmentId]);
       if (!snapshot.settings) return { recordCount: 0 };
@@ -227,7 +262,7 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
     async verifySnapshot(client, departmentId, input) {
       const expected = readSnapshot(input);
       const actual = await collect(client, departmentId);
-      const match = isDeepStrictEqual({ ...expected, sourceDepartmentId: departmentId }, actual);
+      const match = isDeepStrictEqual({ ...expected, version: actual.version, sourceDepartmentId: departmentId }, actual);
       return match ? { ready: true, blockers: [] } : { ready: false, blockers: ["Website Pages differ from the signed snapshot."] };
     },
   });

@@ -9,6 +9,7 @@ import {
 } from "./model.js";
 import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./publication-source.js";
 import { registerPublicWebsitePages } from "./public-page.js";
+import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
 
 const base = "/api/modules/website-pages";
@@ -119,6 +120,23 @@ async function presented(client: PoolClient, departmentId: string, entry: PageRo
 async function pageLinksAreScoped(
   client: PoolClient, departmentId: string, graph: Graph, content: WebsitePageContent, previous?: WebsitePageContent,
 ) {
+  const people = [...new Set(content.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []))];
+  if (people.length) {
+    const retainedPeople = new Set(previous?.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []));
+    const { rows: [schema] } = await client.query<{ installed: boolean }>(
+      "SELECT to_regclass('public.people_website_sections') IS NOT NULL AS installed",
+    );
+    if (schema?.installed) {
+      const foreign = await client.query(
+        "SELECT 1 FROM people_website_sections WHERE department_id<>$1 AND id=ANY($2::uuid[]) LIMIT 1",
+        [departmentId, people],
+      );
+      if (foreign.rowCount) return false;
+    }
+    for (const id of people) {
+      if (!retainedPeople.has(id) && !await isWebsitePagePeopleSectionSelectable(client, departmentId, id)) return false;
+    }
+  }
   const retained = new Set(previous?.blocks.flatMap(item => item.type === "page" ? [item.pageId] : []));
   const missingLinks = [...new Set(content.blocks.flatMap(item => item.type === "page" && !graph.has(item.pageId) ? [item.pageId] : []))];
   if (missingLinks.some(id => !retained.has(id))) return false;
@@ -236,6 +254,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const id = normalizeWebsitePageId(request.params.id);
     return id ? operate(request, reply, write, run(id)) : reply.code(404).send(missing);
   }
+
+  app.get<{ Querystring: { q?: string } }>(base + "/people-sections", {
+    schema: { querystring: { type: "object", additionalProperties: false, properties: { q: { type: "string", maxLength: 120 } } } },
+  }, (request, reply) => operate(request, reply, false, async (client, departmentId) =>
+    result({ sections: await listWebsitePagePeopleSections(client, departmentId, { q: request.query.q }) })));
+
+  app.get<Target>(base + "/people-sections/:id", (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
+    result(await readWebsitePagePeopleContent(client, departmentId, id))));
 
   app.get(base + "/settings", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readSiteSettings(client, departmentId))));

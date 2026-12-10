@@ -4,7 +4,9 @@ import { translationsForModule } from "../translations";
 import "./website-pages.css";
 
 type Block = { type: "text"; text: string } | { type: "link"; label: string; href: string }
-  | { type: "page"; label: string; pageId: string };
+  | { type: "page"; label: string; pageId: string }
+  | { type: "people"; label: string; sectionId: string };
+type SectionChoice = { id: string; title: string };
 type Content = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
   showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: Block[];
@@ -28,6 +30,7 @@ const newEditor: Editor = { page: null, slug: "", content: initialContent };
 const emptyText: Block = { type: "text", text: "" };
 const emptyLink: Block = { type: "link", label: "", href: "" };
 const emptyPage: Block = { type: "page", label: "", pageId: "" };
+const emptyPeople: Block = { type: "people", label: "", sectionId: "" };
 
 async function call<Result>(scope: Context, path: string, signal: AbortSignal, mutation?: Mutation) {
   const result = await fetch(base + path, {
@@ -55,9 +58,11 @@ function freezeLink(href: string) {
   }
 }
 
-function BlocksEditor({ values, choices, onChange, t }: {
-  values: Block[]; choices: Summary[]; onChange: (value: Block[]) => void; t: Translate;
+function BlocksEditor({ values, choices, people, onPeopleSearch, onChange, t }: {
+  values: Block[]; choices: Summary[]; people: SectionChoice[]; onPeopleSearch: (query: string) => void;
+  onChange: (value: Block[]) => void; t: Translate;
 }) {
+  const [peopleQuery, setPeopleQuery] = useState("");
   function update(index: number, value: Block) {
     onChange(values.map((block, position) => position === index ? value : block));
   }
@@ -68,14 +73,25 @@ function BlocksEditor({ values, choices, onChange, t }: {
   }
   return <section className="website-pages-block-form">
     <h3>{t("Page content")}</h3>
+    {values.some(block => block.type === "people") && <div className="website-page-actions">
+      <label>{t("Search People sections")}<input type="search" maxLength={120} value={peopleQuery}
+        onChange={event => setPeopleQuery(event.target.value)} /></label>
+      <button type="button" onClick={() => onPeopleSearch(peopleQuery.trim())}>{t("Search")}</button>
+    </div>}
     {values.map((block, index) => <fieldset key={index}>
-      <legend>{t(block.type === "text" ? "Text block" : block.type === "link" ? "Link block" : "Page link block")}</legend>
+      <legend>{t(block.type === "text" ? "Text block" : block.type === "link" ? "Link block" : block.type === "people" ? "People section block" : "Page link block")}</legend>
       {block.type === "text" ? <label>{t("Text")}
         <textarea rows={4} value={block.text} maxLength={4000} onChange={event => update(index, { ...block, text: event.target.value })} />
       </label> : <>
-        <label>{t("Link label")}<input maxLength={120} value={block.label} onChange={event => update(index, { ...block, label: event.target.value })} /></label>
+        <label>{t(block.type === "people" ? "Section heading" : "Link label")}<input maxLength={120} value={block.label} onChange={event => update(index, { ...block, label: event.target.value })} /></label>
         {block.type === "link" ? <label>{t("HTTPS link address")}<input maxLength={2000} value={block.href}
           onChange={event => update(index, { ...block, href: event.target.value })} /></label>
+          : block.type === "people" ? <label>{t("Published People section")}
+            <select value={block.sectionId} onChange={event => update(index, { ...block, sectionId: event.target.value })}>
+              <option value="">{t("Choose a People section")}</option>
+              {block.sectionId && !people.some(section => section.id === block.sectionId) && <option value={block.sectionId}>{t("Unavailable People section")}</option>}
+              {people.map(section => <option key={section.id} value={section.id} data-no-translate>{section.title}</option>)}
+            </select></label>
           : <label>{t("Destination page")}<select value={block.pageId} onChange={event => update(index, { ...block, pageId: event.target.value })}>
             <option value="">{t("Choose a page")}</option>
             {block.pageId && !choices.some(page => page.id === block.pageId) && <option value={block.pageId}>{t("Selected page")}</option>}
@@ -92,11 +108,34 @@ function BlocksEditor({ values, choices, onChange, t }: {
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyText])}>{t("Add text")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyLink])}>{t("Add link")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyPage])}>{t("Link to a page")}</button>
+      <button type="button" disabled={values.length >= 60 || !people.length} onClick={() => onChange([...values, emptyPeople])}>{t("Add People section")}</button>
     </div>
   </section>;
 }
 
-function Preview({ content, t }: { content: Content; t: Translate }) {
+type PeoplePreview = { title: string; cards: Array<{ firstName: string; lastName: string; roleTitle: string; description: string;
+  email: string | null; phone: string | null; portrait: { href: string; altText: string; credit: string } | null }> };
+function PeopleBlockPreview({ sectionId, label, scope, t }: { sectionId: string; label: string; scope: Context; t: Translate }) {
+  const [preview, setPreview] = useState<PeoplePreview | null>(null);
+  const { departmentId, csrfToken, language } = scope;
+  useEffect(() => {
+    const controller = new AbortController();
+    setPreview(null);
+    if (sectionId) void call<PeoplePreview | null>({ departmentId, csrfToken, language }, "/people-sections/" + sectionId, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setPreview(data); }).catch(() => {});
+    return () => controller.abort();
+  }, [departmentId, csrfToken, language, sectionId]);
+  return <section className="block">
+    <h3 data-no-translate>{label || preview?.title || t("People section block")}</h3>
+    {preview?.cards.map((card, index) => <article key={index} data-no-translate>
+      {card.portrait && <img src={card.portrait.href} alt={card.portrait.altText} width={96} />}
+      <strong>{card.firstName} {card.lastName}</strong>
+      {[card.roleTitle, card.description, card.email, card.phone].filter(Boolean).map((line, i) => <p key={i}>{line}</p>)}
+    </article>)}
+  </section>;
+}
+
+function Preview({ content, scope, t }: { content: Content; scope: Context; t: Translate }) {
   const [viewport, setViewport] = useState("desktop");
   return <section className="website-pages-preview" aria-label={t("Live draft preview")}>
     <header><h3>{t("Live draft preview")}</h3><label>{t("Preview width")}
@@ -110,6 +149,7 @@ function Preview({ content, t }: { content: Content; t: Translate }) {
       <div className={"website-page-blocks " + content.layout}>
         {content.blocks.map((block, index) => {
           if (block.type === "text") return <p key={index} data-no-translate>{block.text}</p>;
+          if (block.type === "people") return <PeopleBlockPreview key={index} sectionId={block.sectionId} label={block.label} scope={scope} t={t} />;
           const href = block.type === "link" ? freezeLink(block.href) : null;
           return href ? <a key={index} href={href} target="_blank" rel="noopener noreferrer" data-no-translate>{block.label}</a>
             : <span key={index} data-no-translate>{block.label}</span>;
@@ -125,6 +165,8 @@ function WebsitePagesLocation(scope: Context) {
   const [site, setSite] = useState<Site | null>(null);
   const [settings, setSettings] = useState<Site | null>(null);
   const [pages, setPages] = useState<List | null>(null);
+  const [people, setPeople] = useState<SectionChoice[]>([]);
+  const [peopleQuery, setPeopleQuery] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [copySlug, setCopySlug] = useState<string | null>(null);
@@ -162,6 +204,13 @@ function WebsitePagesLocation(scope: Context) {
       .catch(() => { if (!controller.signal.aborted) setError("Could not load website pages."); });
     return () => controller.abort();
   }, [departmentId, csrfToken, language, search, reload]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void call<{ sections: SectionChoice[] }>({ departmentId, csrfToken, language }, "/people-sections?" + new URLSearchParams({ q: peopleQuery }), controller.signal)
+      .then(data => { if (!controller.signal.aborted) setPeople(data.sections); }).catch(() => {});
+    return () => controller.abort();
+  }, [departmentId, csrfToken, language, reload, peopleQuery]);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -295,7 +344,7 @@ function WebsitePagesLocation(scope: Context) {
             <label>{t("Navigation label")}<input maxLength={100} value={current.navigationLabel} onChange={event => edit({ navigationLabel: event.target.value })} /></label>
             <label>{t("Navigation order")}<input type="number" min={0} max={10_000} value={current.sortOrder}
               onChange={event => edit({ sortOrder: Number(event.target.value) })} /></label>
-            <BlocksEditor values={current.blocks} choices={pagesForLinks} onChange={blocks => edit({ blocks })} t={t} />
+            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
             <button className="button button-primary" type="submit" disabled={!dirty}>{t("Save page draft")}</button>
           </fieldset>
         </form>
@@ -312,7 +361,7 @@ function WebsitePagesLocation(scope: Context) {
           {deleting && <div><button type="button" disabled={busy} onClick={() => publish("delete")}>{t("Confirm page deletion")}</button>
             <button type="button" onClick={() => setDeleting(false)}>{t("Cancel")}</button></div>}
         </section>}
-        <Preview content={current} t={t} />
+        <Preview content={current} scope={scope} t={t} />
       </section>}
     </div>
   </main>;
