@@ -11,6 +11,7 @@ import { readWebsitePageNewsContent } from "./news-content.js";
 import { readWebsitePageImageMetadata, type WebsitePageImageMetadata } from "./image-library.js";
 import { websitePageImageHref } from "./public-image.js";
 import { readPublicWebsiteSiteIdentity, type WebsiteSiteIdentity } from "./site-identity.js";
+import { readPublicWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site-appearance.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaSource } from "./media-source.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
@@ -26,7 +27,7 @@ type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calend
   | { type: "images"; title: string; gallery: boolean; images: PublicImage[] }
   | { type: "media"; title: string; source: WebsiteMediaSource };
 export type PublicWebsitePage = {
-  siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null;
+  siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null; appearance: WebsiteSiteAppearance | null;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[];
     seo: { title: string; description: string; image: PublicImage | null } };
   navigation: WebsitePageNav[];
@@ -157,7 +158,8 @@ export async function readPublishedWebsitePage(
     }
   }
   const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
-  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity,
+  const appearance = await readPublicWebsiteSiteAppearance(client, site.departmentId);
+  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance,
     page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, seo },
     navigation: graph.navigation };
 }

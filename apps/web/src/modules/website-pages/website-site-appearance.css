@@ -1,0 +1,12 @@
+.website-design-settings > form fieldset{display:grid;gap:.8rem}
+.website-design-settings label{display:grid;gap:.3rem}
+.website-design-colors{grid-template-columns:repeat(auto-fit,minmax(8rem,1fr))}
+.website-design-colors input{width:100%;min-height:2rem}
+.website-design-preview{background:var(--design-canvas);color:var(--design-ink);border:1px solid var(--design-line);font-family:var(--design-body-font);margin-top:.8rem;padding:1rem}
+.website-design-preview h3{font-family:var(--design-heading-font);margin:0 0 .6rem;font-size:1.7rem}
+.website-design-preview > div{background:var(--design-panel);border:1px solid var(--design-line);padding:.65rem;border-radius:.45rem}
+.website-design-preview p{color:var(--design-muted);margin:0 0 .35rem}
+.website-design-preview span{color:var(--design-accent);text-decoration:underline}
+.website-design-preview[data-theme=modern] h3{font-weight:800}
+.website-design-preview[data-theme=modern] > div{border-radius:.85rem}
+.website-design-preview[data-theme=classic] > div{border-radius:0}

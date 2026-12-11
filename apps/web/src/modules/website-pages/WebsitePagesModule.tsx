@@ -3,6 +3,7 @@ import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
 import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
+import { WebsiteSiteAppearance } from "./WebsiteSiteAppearance";
 import { WebsitePageRedirects } from "./WebsitePageRedirects";
 import { WebsitePageSeoFields, defaultWebsitePageSeo, type WebsitePageSeo } from "./WebsitePageSeoFields";
 import { WebsitePageSeoReport } from "./WebsitePageSeoReport";
@@ -570,6 +571,7 @@ function WebsitePagesLocation(scope: Context) {
       </form>
     </details>}
     <WebsiteSiteIdentity {...scope} t={t} publicEnabled={site?.enabled} />
+    <WebsiteSiteAppearance {...scope} t={t} publicEnabled={site?.enabled} />
     <WebsitePageRedirects departmentId={departmentId} csrfToken={csrfToken} t={t} />
     <WebsitePageSeoReport departmentId={departmentId} publicEnabled={site?.enabled} t={t} />
     <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />

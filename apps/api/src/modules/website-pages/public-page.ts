@@ -1,8 +1,10 @@
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts } from "@smart-church/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
 import type { WebsitePageCalendarOccurrence } from "./calendar-content.js";
 import type { WebsiteSiteIdentity } from "./site-identity.js";
+import { defaultWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site-appearance.js";
 import { websiteRedirectRequestPath } from "./redirect-path.js";
 import { readWebsitePageRedirect } from "./redirects.js";
 import { websiteMediaConsentScript, websiteMediaPolicy } from "./media-consent.js";
@@ -60,30 +62,42 @@ function escapeHtml(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-function document(language: Language, title: string, content: string, head = "") {
+function appearanceStyles(appearance: WebsiteSiteAppearance) {
+  const colors = websiteAppearanceColors(appearance);
+  const typography = websiteAppearanceFonts(appearance.typography);
+  const { radius, weight, leading } = {
+    default: { radius: ".5rem", weight: 500, leading: 1.65 },
+    modern: { radius: ".85rem", weight: 750, leading: 1.55 },
+    classic: { radius: "0", weight: 500, leading: 1.7 },
+  }[appearance.theme];
+  const palette = (mode: "light" | "dark") => websiteAppearanceColorKeys.map(key => `--${key}:${colors[mode][key]}`).join(";");
+  return `:root{color-scheme:light dark;--body-font:${typography.body};--heading-font:${typography.heading};--section-font:${appearance.typography === "default" ? typography.body : typography.heading};--card-radius:${radius};--heading-weight:${weight};--body-leading:${leading};${palette("light")}}
+@media(prefers-color-scheme:dark){:root{${palette("dark")}}}`;
+}
+
+function document(language: Language, title: string, content: string, head = "", appearance = defaultWebsiteSiteAppearance) {
   return `<!doctype html>
 <html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title>
 ${head}
 <style>
-:root{color-scheme:light dark;--canvas:#f8f6f0;--panel:#fffdf8;--ink:#24261e;--line:#dedacd;--accent:#42685b;--muted:#51594b}
-@media(prefers-color-scheme:dark){:root{--canvas:#18211d;--panel:#222c25;--ink:#edf3e8;--line:#4c5b51;--accent:#a6d4b9;--muted:#c6d0c3}}
-*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:1rem/1.65 system-ui,sans-serif}
+${appearanceStyles(appearance)}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:1rem/var(--body-leading) var(--body-font)}
 header,main,footer{width:min(100% - 2rem,76rem);margin:auto}
 footer{padding:1.75rem 0 2.5rem;border-top:1px solid var(--line);overflow-wrap:anywhere}footer h2{margin:0 0 .65rem}footer address{font-style:normal}footer p{margin:.35rem 0}footer ul{list-style:none;margin:.35rem 0;padding:0}footer .public-social{display:flex;flex-wrap:wrap;gap:.3rem 1rem}
 header{padding:1.75rem 0;border-bottom:1px solid var(--line)}main{padding:clamp(2rem,7vw,6rem) 0}
-.site{font-weight:700;letter-spacing:.01em}h1,h2,p{overflow-wrap:anywhere}h1{font:500 clamp(2.25rem,8vw,5.2rem)/1.08 Georgia,serif;margin:0}
+.site{font-weight:700;letter-spacing:.01em}h1,h2,p{overflow-wrap:anywhere}h2,h3{font-family:var(--section-font)}h1{font-family:var(--heading-font);font-weight:var(--heading-weight);font-size:clamp(2.25rem,8vw,5.2rem);line-height:1.08;margin:0}
 .subtitle{color:var(--muted);font-size:1.2rem;margin:.65rem 0 1.5rem}
 a{color:var(--accent);text-underline-offset:.18em}a:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 nav ul{list-style:none;margin:.55rem 0 0;padding:0;display:flex;flex-wrap:wrap;gap:.25rem .75rem}nav ul ul{margin-left:.65rem}
 nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight:700}
 .content{margin:clamp(1.2rem,4vw,3rem) 0}.content.standard{max-width:48rem}.content.portal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem}
 .people-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:1rem;padding:0;list-style:none}.people-cards figure{margin:0}.people-cards img{width:100%;max-width:15rem;height:auto;border-radius:.4rem}.people-cards p{white-space:pre-wrap}.people-block{grid-column:1/-1}
-.source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
+.source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
 .page-images{grid-column:1/-1}.page-images figure{margin:0}.page-images figure img{border-radius:.45rem;display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.page-images figcaption{color:var(--muted);margin-top:.4rem;overflow-wrap:anywhere}.page-image-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:1rem;list-style:none;padding:0;margin:0}
 .external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 .disclosure{margin:.75rem 0;overflow-wrap:anywhere}.disclosure summary{cursor:pointer;font-weight:700}.disclosure summary:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}.disclosure p{white-space:pre-wrap}
-.block{white-space:pre-wrap;overflow-wrap:anywhere}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem}
+.block{white-space:pre-wrap;overflow-wrap:anywhere}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}
 </style></head><body>${content}</body></html>`;
 }
 
@@ -312,7 +326,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     <main><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
     ${renderSiteIdentity(language, view.identity)}
-    ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}`, pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle));
+    ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}`, pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle), view.appearance ?? defaultWebsiteSiteAppearance);
 }
 
 async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null) {

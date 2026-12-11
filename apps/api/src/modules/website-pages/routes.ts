@@ -12,6 +12,7 @@ import { registerPublicWebsitePages } from "./public-page.js";
 import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from "./image-library.js";
 import { registerPublicWebsitePageImages } from "./public-image.js";
 import { readWebsiteSiteIdentity, saveWebsiteSiteIdentity } from "./site-identity.js";
+import { readWebsiteSiteAppearance, saveWebsiteSiteAppearance } from "./site-appearance.js";
 import { registerWebsitePageRedirects } from "./redirects.js";
 import { maxWebsiteSeoReportLimit, maxWebsiteSeoReportOffset, readWebsiteSeoReport } from "./seo-report.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
@@ -364,6 +365,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } } },
   }, (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
     result(await readWebsitePageNewsContent(client, departmentId, id, request.query))));
+
+  app.get(base + "/site-appearance", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
+    result(await readWebsiteSiteAppearance(client, departmentId))));
+  app.put(base + "/site-appearance", { config }, (request, reply) =>
+    operate(request, reply, true, (client, departmentId) => saveWebsiteSiteAppearance(client, departmentId, request.body)));
 
   app.get(base + "/site-identity", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readWebsiteSiteIdentity(client, departmentId))));
