@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import {
-  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageContentImageIds, websitePagesModuleId,
+  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
   type WebsitePageBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav,
 } from "./model.js";
 
@@ -12,6 +12,7 @@ import { readWebsitePageImageMetadata, type WebsitePageImageMetadata } from "./i
 import { websitePageImageHref } from "./public-image.js";
 import { readPublicWebsiteSiteIdentity, type WebsiteSiteIdentity } from "./site-identity.js";
 import { readPublicWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site-appearance.js";
+import { readPublicWebsiteSiteBranding, type PublicWebsiteSiteBranding } from "./site-branding.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaSource } from "./media-source.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
@@ -28,6 +29,7 @@ type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calend
   | { type: "media"; title: string; source: WebsiteMediaSource };
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null; appearance: WebsiteSiteAppearance | null;
+  branding: PublicWebsiteSiteBranding | null;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[];
     seo: { title: string; description: string; image: PublicImage | null } };
   navigation: WebsitePageNav[];
@@ -109,7 +111,7 @@ export async function readPublishedWebsitePage(
   const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageContentImageIds(content));
   const seoAssetId = content.seo?.imageId;
   const seoAsset = seoAssetId ? media.get(seoAssetId) : null;
-  const seo = { title: content.seo?.title || content.title, description: content.seo?.description || content.subtitle,
+  const seo = { title: content.seo?.title || content.title, description: websitePageSearchDescription(content.seo, content.subtitle),
     image: seoAsset && seoAssetId ? { ...seoAsset, href: websitePageImageHref(siteId, id, seoAssetId) } : null };
   for (const item of content.blocks) {
     if (item.type === "people") {
@@ -159,7 +161,8 @@ export async function readPublishedWebsitePage(
   }
   const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
   const appearance = await readPublicWebsiteSiteAppearance(client, site.departmentId);
-  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance,
+  const branding = await readPublicWebsiteSiteBranding(client, site.departmentId);
+  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding,
     page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, seo },
     navigation: graph.navigation };
 }

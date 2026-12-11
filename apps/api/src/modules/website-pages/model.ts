@@ -28,7 +28,8 @@ export type WebsitePageBlock =
   | { type: "gallery"; label: string; imageIds: string[] }
   | WebsitePageMediaBlock;
 
-export type WebsitePageSeo = { title: string; description: string; imageId: string | null };
+export type WebsitePageSeoDescriptionMode = "inherit" | "custom" | "disabled";
+export type WebsitePageSeo = { title: string; description: string; imageId: string | null; descriptionMode?: WebsitePageSeoDescriptionMode };
 
 export type WebsitePageContent = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
@@ -171,13 +172,23 @@ function block(value: unknown): WebsitePageBlock | null {
   return null;
 }
 
-function normalizePageSeo(value: unknown): WebsitePageSeo | null {
-  if (!record(value) || Object.keys(value).length !== 3) return null;
+export function normalizePageSeo(value: unknown): WebsitePageSeo | null {
+  if (!record(value)) return null;
+  const mode = value.descriptionMode;
+  const declaredMode = Object.hasOwn(value, "descriptionMode");
+  if (Object.keys(value).length !== (declaredMode ? 4 : 3)
+    || (declaredMode && mode !== "inherit" && mode !== "custom" && mode !== "disabled")) return null;
   const title = websitePageLine(value.title, 160);
   const description = websitePageLine(typeof value.description === "string" ? value.description.replace(/\s+/gu, " ") : value.description, 320);
   const imageId = normalizeWebsitePageId(value.imageId);
-  if (title === null || description === null || (value.imageId !== null && !imageId)) return null;
-  return { title, description, imageId };
+  if (title === null || description === null || (mode === "custom" && !description)
+    || (value.imageId !== null && !imageId)) return null;
+  return { title, description, imageId, ...((mode === "inherit" || mode === "custom" || mode === "disabled") && { descriptionMode: mode }) };
+}
+
+export function websitePageSearchDescription(seo: WebsitePageSeo | null | undefined, subtitle: string) {
+  if (seo?.descriptionMode === "disabled") return "";
+  return seo?.descriptionMode === "inherit" ? subtitle : seo?.description || subtitle;
 }
 
 export function websitePageContentImageIds(content: WebsitePageContent) {
@@ -204,7 +215,7 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
     blocks.push(cleaned);
   }
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
-    navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId) && { seo }) };
+    navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }) };
 }
 
 export function websitePageRevision(value: unknown): value is number {

@@ -13,6 +13,7 @@ import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from ".
 import { registerPublicWebsitePageImages } from "./public-image.js";
 import { readWebsiteSiteIdentity, saveWebsiteSiteIdentity } from "./site-identity.js";
 import { readWebsiteSiteAppearance, saveWebsiteSiteAppearance } from "./site-appearance.js";
+import { readWebsiteSiteBranding, saveWebsiteSiteBranding } from "./site-branding.js";
 import { registerWebsitePageRedirects } from "./redirects.js";
 import { maxWebsiteSeoReportLimit, maxWebsiteSeoReportOffset, readWebsiteSeoReport } from "./seo-report.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
@@ -233,7 +234,14 @@ function hasPageWriteFields(body: unknown, extra: "expectedRevision" | "slug"): 
 async function writePage(client: PoolClient, departmentId: string, body: unknown, previous?: PageRow, loadedGraph?: Graph) {
   const field = previous ? "expectedRevision" : "slug";
   if (!hasPageWriteFields(body, field)) return result(invalid, 400);
-  const input = previous?.draft.seo && !Object.hasOwn(body, "seo") ? { ...body, seo: previous.draft.seo } : body;
+  const existingSeo = previous?.draft.seo;
+  let input = body;
+  if (existingSeo && !Object.hasOwn(body, "seo")) input = { ...body, seo: existingSeo };
+  else if (existingSeo?.descriptionMode && hasFields(body.seo, ["title", "description", "imageId"])) {
+    const descriptionMode = existingSeo.descriptionMode === "custom" && typeof body.seo.description === "string" && !body.seo.description.trim()
+      ? "inherit" : existingSeo.descriptionMode;
+    input = { ...body, seo: { ...body.seo, descriptionMode } };
+  }
   const draft = normalizeWebsitePageContent(input);
   if (!draft || (!previous && !isWebsitePageSlug(body.slug))) return result(invalid, 400);
   const id = previous?.id ?? randomUUID();
@@ -365,6 +373,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } } },
   }, (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
     result(await readWebsitePageNewsContent(client, departmentId, id, request.query))));
+
+  app.get(base + "/site-branding", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
+    result(await readWebsiteSiteBranding(client, departmentId))));
+  app.put(base + "/site-branding", { config }, (request, reply) =>
+    operate(request, reply, true, (client, departmentId) => saveWebsiteSiteBranding(client, departmentId, request.body)));
 
   app.get(base + "/site-appearance", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readWebsiteSiteAppearance(client, departmentId))));

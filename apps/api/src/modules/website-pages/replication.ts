@@ -17,6 +17,9 @@ import {
   normalizeWebsiteSiteAppearanceSnapshot, readWebsiteSiteAppearanceSnapshot, type WebsiteSiteAppearanceSnapshot,
 } from "./site-appearance.js";
 import {
+  normalizeWebsiteSiteBrandingSnapshot, readWebsiteSiteBrandingSnapshot, websiteBrandingImageIds, type WebsiteSiteBrandingSnapshot,
+} from "./site-branding.js";
+import {
   checkWebsitePageRedirectScope, insertWebsitePageRedirects, loadWebsitePageRedirects, maxWebsitePageRedirectSnapshotRecords,
   protectWebsitePageRedirects, websitePageRedirectsFromSnapshot, type WebsitePageRedirectSnapshot,
 } from "./redirect-replication.js";
@@ -35,13 +38,15 @@ const redirectVersion = 7 as const;
 const seoVersion = 8 as const;
 const mediaVersion = 9 as const;
 const expandableVersion = 10 as const;
-const currentVersion = 11 as const;
+const appearanceVersion = 11 as const;
+const currentVersion = 12 as const;
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
+  branding?: WebsiteSiteBrandingSnapshot | null;
 };
 
 const invalid = "The Website Pages snapshot is invalid.";
@@ -50,6 +55,8 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderBrandingOmission = "The incoming standby snapshot omits existing Website Pages site branding.";
+const olderDescriptionModeOmission = "The incoming standby snapshot omits existing Website Pages SEO description modes.";
 const olderAppearanceOmission = "The incoming standby snapshot omits existing Website Pages site appearance.";
 const olderExpandableOmission = "The incoming standby snapshot omits existing Website Pages expandable blocks.";
 const olderMediaOmission = "The incoming standby snapshot omits existing Website Pages audio or video blocks.";
@@ -126,18 +133,21 @@ function readSnapshot(input: unknown): Snapshot {
   const version = input.version;
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
-      && version !== expandableVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== expandableVersion && version !== appearanceVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
   if (version >= redirectVersion) fields.push("redirects");
-  if (version >= currentVersion) fields.push("appearance");
+  if (version >= appearanceVersion) fields.push("appearance");
+  if (version >= currentVersion) fields.push("branding");
   if (!hasFields(input, fields)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
       || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
   const { settings, sourceDepartmentId, pages } = input;
   if (version < seoVersion && pages.some(page => page.draft.seo !== undefined || page.published?.seo !== undefined)) throw new Error(invalid);
+  if (version < currentVersion && pages.some(page => [page.draft, page.published]
+    .some(content => content?.seo && Object.hasOwn(content.seo, "descriptionMode")))) throw new Error(invalid);
   if (version < expandableVersion && pages.some(page => [page.draft, page.published]
     .some(content => content?.blocks.some(block => block.type === "expandable"
       || (version < mediaVersion && (block.type === "audio" || block.type === "video")))))) throw new Error(invalid);
@@ -148,9 +158,12 @@ function readSnapshot(input: unknown): Snapshot {
     ? normalizeWebsiteSiteIdentitySnapshot(input.identity, sourceDepartmentId) : null;
   const redirects = version >= redirectVersion ? websitePageRedirectsFromSnapshot(input.redirects, sourceDepartmentId) : undefined;
   if (version >= identityVersion && !isDeepStrictEqual(input.identity, identity)) throw new Error(invalid);
-  const appearance = version >= currentVersion && input.appearance !== null
+  const appearance = version >= appearanceVersion && input.appearance !== null
     ? normalizeWebsiteSiteAppearanceSnapshot(input.appearance, sourceDepartmentId) : null;
-  if (version >= currentVersion && !isDeepStrictEqual(input.appearance, appearance)) throw new Error(invalid);
+  if (version >= appearanceVersion && !isDeepStrictEqual(input.appearance, appearance)) throw new Error(invalid);
+  const branding = version >= currentVersion && input.branding !== null
+    ? normalizeWebsiteSiteBrandingSnapshot(input.branding, sourceDepartmentId) : null;
+  if (version >= currentVersion && !isDeepStrictEqual(input.branding, branding)) throw new Error(invalid);
   if ((!settings && (pages.length > 0 || redirects?.length)) || graph.size !== pages.length
       || new Set(pages.map(page => page.slug)).size !== pages.length
       || (settings?.home_page_id && !graph.has(settings.home_page_id))
@@ -160,7 +173,7 @@ function readSnapshot(input: unknown): Snapshot {
   validateParentGraphs(graph);
   return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)),
     ...(images && { images }), ...(version >= identityVersion && { identity }), ...(redirects && { redirects }),
-    ...(version >= currentVersion && { appearance }) };
+    ...(version >= appearanceVersion && { appearance }), ...(version >= currentVersion && { branding }) };
 }
 
 function snapshotBytes(snapshot: Snapshot) {
@@ -207,6 +220,13 @@ function blockTargets(pages: Page[]) {
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  const { rows: [latest] } = await db.query<{ branding: boolean; description_mode: boolean }>(`
+    SELECT EXISTS(SELECT 1 FROM website_site_branding WHERE department_id=$1) AS branding,
+      EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND
+        (draft->'seo' ? 'descriptionMode' OR published->'seo' ? 'descriptionMode')) AS description_mode`, [departmentId]);
+  if (latest?.branding) throw new Error(olderBrandingOmission);
+  if (latest?.description_mode) throw new Error(olderDescriptionModeOmission);
+  if (snapshot.version >= appearanceVersion) return;
   if (await hasSiteAppearance(db, departmentId)) throw new Error(olderAppearanceOmission);
   if (snapshot.version >= expandableVersion) return;
   const { rows: [modern] } = await db.query<{ media: boolean; seo: boolean; expandable: boolean }>(`
@@ -292,7 +312,8 @@ function assertNativeDependencyScope(
 
 async function checkReferenceScope(db: Db, departmentId: string, snapshot: Snapshot) {
   const targets = blockTargets(snapshot.pages);
-  await checkWebsitePageImageScope(db, departmentId, snapshot.images ?? [], [...targets.images]);
+  const brandingImages = snapshot.branding ? websiteBrandingImageIds(snapshot.branding.branding) : [];
+  await checkWebsitePageImageScope(db, departmentId, snapshot.images ?? [], [...targets.images, ...brandingImages]);
   if (!snapshot.settings) return;
   const { rows: [scope] } = await db.query<{ site_collision: boolean; foreign_page: boolean }>(`
     SELECT EXISTS (SELECT 1 FROM website_page_settings WHERE department_id<>$1 AND site_id=$2) AS site_collision,
@@ -313,9 +334,11 @@ async function collect(db: Db, departmentId: string) {
   const images = await loadWebsitePageImages(db, departmentId);
   const identity = await readWebsiteSiteIdentitySnapshot(db, departmentId);
   const appearance = await readWebsiteSiteAppearanceSnapshot(db, departmentId);
+  const branding = await readWebsiteSiteBrandingSnapshot(db, departmentId);
   const redirects = await loadWebsitePageRedirects(db, departmentId);
   const snapshot = readSnapshot({
-    version: currentVersion, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows, images, identity, redirects, appearance,
+    version: currentVersion, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows, images, identity, redirects,
+    appearance, branding,
   });
   await checkReferenceScope(db, departmentId, snapshot);
   return snapshot;
@@ -336,9 +359,14 @@ async function hasSiteAppearance(db: Db, departmentId: string) {
   return result.rowCount === 1;
 }
 
+async function hasSiteBranding(db: Db, departmentId: string) {
+  const result = await db.query("SELECT 1 FROM website_site_branding WHERE department_id=$1", [departmentId]);
+  return result.rowCount === 1;
+}
+
 async function hasWebsiteData(db: Db, departmentId: string) {
   return await hasSite(db, departmentId) || await hasWebsitePageImages(db, departmentId)
-    || await hasSiteIdentity(db, departmentId) || await hasSiteAppearance(db, departmentId);
+    || await hasSiteIdentity(db, departmentId) || await hasSiteAppearance(db, departmentId) || await hasSiteBranding(db, departmentId);
 }
 
 async function restoreSiteIdentity(db: Db, departmentId: string, identity: WebsiteSiteIdentitySnapshot | null) {
@@ -360,6 +388,17 @@ async function restoreSiteAppearance(db: Db, departmentId: string, appearance: W
     [departmentId, appearance.revision, JSON.stringify(appearance.appearance)]);
   } else {
     await db.query("DELETE FROM website_site_appearance WHERE department_id=$1", [departmentId]);
+  }
+}
+
+async function restoreSiteBranding(db: Db, departmentId: string, branding: WebsiteSiteBrandingSnapshot | null) {
+  if (branding) {
+    await db.query(`
+      INSERT INTO website_site_branding(department_id,revision,branding) VALUES($1,$2,$3::jsonb)
+      ON CONFLICT (department_id) DO UPDATE SET revision=EXCLUDED.revision,branding=EXCLUDED.branding`,
+    [departmentId, branding.revision, JSON.stringify(branding.branding)]);
+  } else {
+    await db.query("DELETE FROM website_site_branding WHERE department_id=$1", [departmentId]);
   }
 }
 
@@ -387,22 +426,26 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
     requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady() && await hasWebsiteData(pool, departmentId)),
     async inspect(departmentId) {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["The Website Pages database is unavailable."], recordCount: 0 };
-      const { rows: [counts] } = await pool.query<{ pages: number; settings: number; identity: number; redirects: number; appearance: number; bytes: string }>(`
+      const { rows: [counts] } = await pool.query<{ pages: number; settings: number; identity: number; redirects: number; appearance: number; branding: number; bytes: string }>(`
         SELECT count(*)::int AS pages,
           (SELECT count(*)::int FROM website_page_settings WHERE department_id=$1) AS settings,
           (SELECT count(*)::int FROM website_site_identity WHERE department_id=$1) AS identity,
           (SELECT count(*)::int FROM website_page_redirects WHERE department_id=$1) AS redirects,
           (SELECT count(*)::int FROM website_site_appearance WHERE department_id=$1) AS appearance,
+          (SELECT count(*)::int FROM website_site_branding WHERE department_id=$1) AS branding,
           (COALESCE(sum(octet_length(to_jsonb(page)::text)),0) + COALESCE((
             SELECT octet_length(to_jsonb(details)::text) FROM website_site_identity details WHERE department_id=$1
           ),0) + COALESCE((
             SELECT sum(octet_length(to_jsonb(rule)::text)) FROM website_page_redirects rule WHERE department_id=$1
           ),0) + COALESCE((
             SELECT octet_length(to_jsonb(style)::text) FROM website_site_appearance style WHERE department_id=$1
+          ),0) + COALESCE((
+            SELECT octet_length(to_jsonb(brand)::text) FROM website_site_branding brand WHERE department_id=$1
           ),0))::text AS bytes
           FROM website_pages page WHERE department_id=$1`, [departmentId]);
       const images = await inspectWebsitePageImages(pool, departmentId);
-      const recordCount = counts!.pages + counts!.settings + counts!.identity + counts!.redirects + counts!.appearance + images.recordCount;
+      const recordCount = counts!.pages + counts!.settings + counts!.identity + counts!.redirects
+        + counts!.appearance + counts!.branding + images.recordCount;
       const blockers = counts!.pages > maxPages || images.recordCount > maxWebsitePageImageSnapshotRecords
         || counts!.redirects > maxWebsitePageRedirectSnapshotRecords
         || Number(counts!.bytes) + images.base64Bytes > maxSnapshotBytes ? [overLimit] : [];
@@ -478,8 +521,10 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       const images = snapshot.images ?? [], redirects = snapshot.redirects ?? [];
       await restoreWebsitePageImages(client, departmentId, images);
       if (snapshot.version >= identityVersion) await restoreSiteIdentity(client, departmentId, snapshot.identity ?? null);
-      if (snapshot.version >= currentVersion) await restoreSiteAppearance(client, departmentId, snapshot.appearance ?? null);
-      const recordCount = images.length + Number(Boolean(snapshot.identity)) + redirects.length + Number(Boolean(snapshot.appearance));
+      if (snapshot.version >= appearanceVersion) await restoreSiteAppearance(client, departmentId, snapshot.appearance ?? null);
+      if (snapshot.version >= currentVersion) await restoreSiteBranding(client, departmentId, snapshot.branding ?? null);
+      const recordCount = images.length + Number(Boolean(snapshot.identity)) + redirects.length
+        + Number(Boolean(snapshot.appearance)) + Number(Boolean(snapshot.branding));
       await client.query("DELETE FROM website_page_settings WHERE department_id=$1", [departmentId]);
       if (!snapshot.settings) return { recordCount };
       const settings = snapshot.settings;
@@ -501,8 +546,9 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       const identity = expected.identity ? { ...expected.identity, department_id: departmentId } : null;
       const redirects = (expected.redirects ?? []).map(redirect => ({ ...redirect, department_id: departmentId }));
       const appearance = expected.appearance ? { ...expected.appearance, department_id: departmentId } : null;
+      const branding = expected.branding ? { ...expected.branding, department_id: departmentId } : null;
       const match = isDeepStrictEqual({
-        ...expected, version: actual.version, sourceDepartmentId: departmentId, images, identity, redirects, appearance,
+        ...expected, version: actual.version, sourceDepartmentId: departmentId, images, identity, redirects, appearance, branding,
       }, actual);
       return match ? { ready: true, blockers: [] } : { ready: false, blockers: ["Website Pages differ from the signed snapshot."] };
     },

@@ -1,0 +1,43 @@
+.website-branding-settings > form > fieldset {
+  display: grid;
+  gap: .85rem;
+}
+
+.website-branding-slots {
+  display: grid;
+  gap: .8rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+
+.website-branding-slot {
+  min-width: 0;
+}
+
+.website-branding-preview {
+  border: 1px solid var(--line, currentColor);
+  border-radius: .4rem;
+  margin-bottom: .5rem;
+  padding: .45rem;
+}
+
+.website-branding-preview[data-branding-style="light"] {
+  background: #f7f6f2;
+  color: #24261e;
+}
+
+.website-branding-preview[data-branding-style="dark"] {
+  background: #18211d;
+  color: #edf3e8;
+}
+
+.website-branding-preview .website-image-block-figure img {
+  aspect-ratio: auto;
+  height: clamp(3rem, 12vw, 5.5rem);
+  object-fit: contain;
+  object-position: center !important;
+}
+
+.website-branding-preview[data-branding-style="icon"] .website-image-block-figure img {
+  height: 3rem;
+  width: 3rem;
+}

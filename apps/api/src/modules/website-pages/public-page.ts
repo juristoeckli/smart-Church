@@ -8,6 +8,7 @@ import { defaultWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site
 import { websiteRedirectRequestPath } from "./redirect-path.js";
 import { readWebsitePageRedirect } from "./redirects.js";
 import { websiteMediaConsentScript, websiteMediaPolicy } from "./media-consent.js";
+import { websiteBrandingImageHref } from "./public-image.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readPublishedWebsitePage, type PublicWebsitePage } from "./publication-source.js";
 
@@ -86,7 +87,7 @@ ${appearanceStyles(appearance)}
 header,main,footer{width:min(100% - 2rem,76rem);margin:auto}
 footer{padding:1.75rem 0 2.5rem;border-top:1px solid var(--line);overflow-wrap:anywhere}footer h2{margin:0 0 .65rem}footer address{font-style:normal}footer p{margin:.35rem 0}footer ul{list-style:none;margin:.35rem 0;padding:0}footer .public-social{display:flex;flex-wrap:wrap;gap:.3rem 1rem}
 header{padding:1.75rem 0;border-bottom:1px solid var(--line)}main{padding:clamp(2rem,7vw,6rem) 0}
-.site{font-weight:700;letter-spacing:.01em}h1,h2,p{overflow-wrap:anywhere}h2,h3{font-family:var(--section-font)}h1{font-family:var(--heading-font);font-weight:var(--heading-weight);font-size:clamp(2.25rem,8vw,5.2rem);line-height:1.08;margin:0}
+.site{font-weight:700;letter-spacing:.01em}.site.branded{display:inline-flex;align-items:center;gap:.65rem}.site.branded img{display:block;width:auto;max-width:min(32vw,8rem);max-height:3rem;object-fit:contain}h1,h2,p{overflow-wrap:anywhere}h2,h3{font-family:var(--section-font)}h1{font-family:var(--heading-font);font-weight:var(--heading-weight);font-size:clamp(2.25rem,8vw,5.2rem);line-height:1.08;margin:0}
 .subtitle{color:var(--muted);font-size:1.2rem;margin:.65rem 0 1.5rem}
 a{color:var(--accent);text-underline-offset:.18em}a:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 nav ul{list-style:none;margin:.55rem 0 0;padding:0;display:flex;flex-wrap:wrap;gap:.25rem .75rem}nav ul ul{margin-left:.65rem}
@@ -302,12 +303,33 @@ function renderMedia(language: Language, block: Extract<PageBlock, { type: "medi
     <div id="${playerId}" data-media-player hidden></div></section>`;
 }
 
+function renderSiteBrand(view: PublicWebsitePage, sitePath: string) {
+  const light = view.branding?.lightLogo;
+  const dark = view.branding?.darkLogo;
+  const logo = light ?? dark;
+  const href = (id: string) => escapeHtml(websiteBrandingImageHref(view.siteId, id));
+  const picture = logo ? `<picture>${
+    light && dark && light.id !== dark.id ? `<source media="(prefers-color-scheme: dark)" srcset="${href(dark.id)}">` : ""
+  }<img src="${href(logo.id)}" alt=""></picture>` : "";
+  const label = picture + escapeHtml(view.siteTitle);
+  const css = logo ? "site branded" : "site";
+  return view.homePath
+    ? `<a class="${css}" href="${escapeHtml(sitePath + view.homePath)}">${label}</a>`
+    : `<span class="${css}">${label}</span>`;
+}
+
+function siteBrandingHead(view: PublicWebsitePage) {
+  const icon = view.branding?.favicon;
+  const touch = view.branding?.appleTouchIcon;
+  const href = (id: string) => escapeHtml(websiteBrandingImageHref(view.siteId, id));
+  return (icon ? `<link rel="icon" href="${href(icon.id)}">` : "")
+    + (touch ? `<link rel="apple-touch-icon" href="${href(touch.id)}">` : "");
+}
+
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
-  const siteHeader = view.homePath
-    ? `<a class="site" href="${escapeHtml(sitePath + view.homePath)}">${escapeHtml(view.siteTitle)}</a>`
-    : `<span class="site">${escapeHtml(view.siteTitle)}</span>`;
+  const siteHeader = renderSiteBrand(view, sitePath);
   const blocks = page.blocks.map((block, index) => {
     if (block.type === "text") return `<p class="block">${escapeHtml(block.text)}</p>`;
     if (block.type === "expandable") return `<details class="block disclosure"${block.open ? " open" : ""}><summary>${escapeHtml(block.label)}</summary><p>${escapeHtml(block.text)}</p></details>`;
@@ -326,7 +348,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     <main><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
     ${renderSiteIdentity(language, view.identity)}
-    ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}`, pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle), view.appearance ?? defaultWebsiteSiteAppearance);
+    ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}`, siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle), view.appearance ?? defaultWebsiteSiteAppearance);
 }
 
 async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null) {

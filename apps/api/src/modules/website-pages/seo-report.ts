@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { readWebsitePageImageMetadata } from "./image-library.js";
-import { normalizeWebsitePageId, websitePageLine, websitePagesModuleId, type WebsitePageMetadata } from "./model.js";
+import { normalizePageSeo, normalizeWebsitePageId, websitePageSearchDescription, websitePagesModuleId, type WebsitePageMetadata } from "./model.js";
 import { projectPublishedWebsitePageGraph } from "./publication-source.js";
 
 type Db = Pick<PoolClient, "query">;
@@ -28,11 +28,11 @@ export const maxWebsiteSeoReportOffset = 100_000;
 function effectiveMetadata(page: PublishedRecord["published"]) {
   const raw = page.seo;
   const seo = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  const searchTitle = websitePageLine(seo.title, 160) || page.title;
-  const description = websitePageLine(typeof seo.description === "string" ? seo.description.replace(/\s+/gu, " ") : seo.description, 320)
-    || page.subtitle;
+  const normalized = normalizePageSeo(raw);
+  const searchTitle = normalized?.title || page.title;
+  const description = websitePageSearchDescription(normalized, page.subtitle);
   const imageId = normalizeWebsitePageId(seo.imageId);
-  return { searchTitle, description, imageId, imageConfigured: Boolean(seo.imageId) };
+  return { searchTitle, description, descriptionDisabled: normalized?.descriptionMode === "disabled", imageId, imageConfigured: Boolean(seo.imageId) };
 }
 
 function titleKey(title: string) {
@@ -86,11 +86,11 @@ export async function readWebsiteSeoReport(client: Db, departmentId: string, opt
   let totalWithIssues = 0;
   let matching = 0;
   for (const page of visible) {
-    const { searchTitle, description, imageId, imageConfigured } = page.seo;
+    const { searchTitle, description, descriptionDisabled, imageId, imageConfigured } = page.seo;
     const socialImage = imageId !== null && media.has(imageId);
     const staleLinkCount = page.linkedPageIds.filter(link => !link || !paths.has(link)).length;
     const issues: WebsiteSeoIssue[] = [];
-    if (!description) issues.push("missing-description");
+    if (!description && !descriptionDisabled) issues.push("missing-description");
     if (!socialImage) issues.push(imageConfigured ? "unavailable-social-image" : "missing-social-image");
     if (staleLinkCount) issues.push("stale-page-link");
     if ((titleCounts.get(titleKey(searchTitle)) ?? 0) > 1) issues.push("duplicate-search-title");
