@@ -11,6 +11,8 @@ import { readWebsitePageNewsContent } from "./news-content.js";
 import { readWebsitePageImageMetadata, type WebsitePageImageMetadata } from "./image-library.js";
 import { readWebsitePageAssetMetadata, type WebsitePageAssetKind } from "./asset-library.js";
 import { websitePageAssetHref } from "./public-asset.js";
+import { websitePageHeaderVideoIds, type WebsitePageHeader } from "./header-slides.js";
+import type { PublicWebsitePageHeader, PublicWebsitePageHeaderImage, PublicWebsitePageHeaderSlide } from "./page-header-presentation.js";
 import { websitePageImageHref } from "./public-image.js";
 import { readPublicWebsiteSiteIdentity, type WebsiteSiteIdentity } from "./site-identity.js";
 import { readPublicWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site-appearance.js";
@@ -40,7 +42,8 @@ export type PublicWebsitePage = {
   branding: PublicWebsiteSiteBranding | null;
   siteLayout: PublicWebsiteSiteLayout;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[];
-    seo: { title: string; description: string; image: PublicImage | null }; tones?: WebsitePageTones };
+    seo: { title: string; description: string; image: PublicImage | null }; tones?: WebsitePageTones;
+    header: (PublicWebsitePageHeader & Pick<WebsitePageHeader, "placement">) | null };
   navigation: WebsitePageNav[];
 };
 
@@ -118,7 +121,40 @@ export async function readPublishedWebsitePage(
   const groupSources = new Map<string, WebsitePageGroupsContent | null>();
   const newsSources = new Map<string, NewsContent | null>();
   const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageContentImageIds(content));
-  const assets = await readWebsitePageAssetMetadata(client, site.departmentId, websitePageAssetIds(content.blocks));
+  const assets = await readWebsitePageAssetMetadata(client, site.departmentId,
+    [...websitePageAssetIds(content.blocks), ...websitePageHeaderVideoIds(content.header)]);
+  const resolveImage = (idValue: string | null) => {
+    const image = idValue ? media.get(idValue) : null;
+    return image && idValue ? { src: websitePageImageHref(siteId, id, idValue),
+      focalX: image.focalX, focalY: image.focalY, credit: image.credit } satisfies PublicWebsitePageHeaderImage : null;
+  };
+  const resolveVideo = (idValue: string | null) => idValue && assets.get(idValue)?.kind === "video"
+    ? websitePageAssetHref(siteId, id, idValue) : null;
+  const slides = content.header?.slides.flatMap((slide): PublicWebsitePageHeaderSlide[] => {
+    const pageLink = slide.link?.type === "page" ? graph.paths.get(slide.link.pageId)?.path : null;
+    const href = slide.link?.type === "external" ? slide.link.href : pageLink ? "/api/public/website-pages/" + siteId + pageLink : null;
+    const { label } = slide;
+    if (slide.type === "image") {
+      const primary = resolveImage(slide.imageId);
+      const mobileImage = resolveImage(slide.mobileImageId);
+      const image = primary ?? mobileImage;
+      const libraryAlt = media.get(slide.imageId)?.altText ?? (slide.mobileImageId ? media.get(slide.mobileImageId)?.altText : "");
+      return image ? [{ type: "image", image, mobileImage: primary ? mobileImage : null, alt: slide.alt || libraryAlt || "", label, href }] : [];
+    }
+    const primary = resolveVideo(slide.assetId);
+    const mobile = resolveVideo(slide.mobileAssetId);
+    const poster = resolveImage(slide.posterImageId);
+    const mobilePoster = resolveImage(slide.mobilePosterImageId);
+    const posterAlt = (slide.posterImageId ? media.get(slide.posterImageId)?.altText : "")
+      || (slide.mobilePosterImageId ? media.get(slide.mobilePosterImageId)?.altText : "");
+    const alt = slide.alt || posterAlt || "";
+    const src = primary ?? mobile;
+    if (src) return [{ type: "video", src, mobileSrc: primary ? mobile : null, poster, mobilePoster, alt, label, href }];
+    const image = poster ?? mobilePoster;
+    return image ? [{ type: "image", image, mobileImage: poster ? mobilePoster : null, alt, label, href }] : [];
+  });
+  const header = content.header && slides?.length ? { placement: content.header.placement, width: content.header.width,
+    height: content.header.height, autoplaySeconds: content.header.autoplaySeconds, slides } : null;
   const seoAssetId = content.seo?.imageId;
   const seoAsset = seoAssetId ? media.get(seoAssetId) : null;
   const seo = { title: content.seo?.title || content.title, description: websitePageSearchDescription(content.seo, content.subtitle),
@@ -184,6 +220,6 @@ export async function readPublishedWebsitePage(
   });
   const siteLayout = { ...layout, headerActions: resolveLinks(layout.headerActions), footerLinks: resolveLinks(layout.footerLinks) };
   return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout,
-    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, seo, tones: content.tones },
+    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, seo, tones: content.tones, header },
     navigation: graph.navigation };
 }

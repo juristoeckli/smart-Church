@@ -6,6 +6,7 @@ import {
   isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId,
   websitePageAssetIds, websitePageContentImageIds, websitePageLine, websitePageRevision, type WebsitePageContent,
 } from "./model.js";
+import { websitePageHeaderLinkIds, websitePageHeaderVideoIds } from "./header-slides.js";
 import {
   checkWebsitePageImageScope, hasWebsitePageImages, inspectWebsitePageImages, loadWebsitePageImages, maxWebsitePageImageSnapshotRecords,
   protectWebsitePageImages, restoreWebsitePageImages, websitePageImagesFromSnapshot, type WebsitePageImageSnapshot,
@@ -51,10 +52,11 @@ const appearanceVersion = 11 as const;
 const brandingVersion = 12 as const;
 const layoutVersion = 13 as const;
 const tonesVersion = 14 as const;
-const currentVersion = 15 as const;
+const libraryVersion = 15 as const;
+const currentVersion = 16 as const;
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
@@ -67,6 +69,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderHeaderOmission = "The incoming standby snapshot omits existing Website Pages header slides.";
 const olderTonesOmission = "The incoming standby snapshot omits existing Website Pages page color styles.";
 const olderLayoutOmission = "The incoming standby snapshot omits existing Website Pages header and footer settings.";
 const olderBrandingOmission = "The incoming standby snapshot omits existing Website Pages site branding.";
@@ -148,7 +151,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== layoutVersion && version !== tonesVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -156,12 +159,13 @@ function readSnapshot(input: unknown): Snapshot {
   if (version >= appearanceVersion) fields.push("appearance");
   if (version >= brandingVersion) fields.push("branding");
   if (version >= layoutVersion) fields.push("layout");
-  if (version >= currentVersion) fields.push("assets");
+  if (version >= libraryVersion) fields.push("assets");
   if (!hasFields(input, fields)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
       || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
   const { settings, sourceDepartmentId, pages } = input;
+  if (version < currentVersion && pages.some(page => page.draft.header !== undefined || page.published?.header !== undefined)) throw new Error(invalid);
   if (version < tonesVersion && pages.some(page => page.draft.tones !== undefined || page.published?.tones !== undefined)) throw new Error(invalid);
   if (version < seoVersion && pages.some(page => page.draft.seo !== undefined || page.published?.seo !== undefined)) throw new Error(invalid);
   if (version < brandingVersion && pages.some(page => [page.draft, page.published]
@@ -172,9 +176,12 @@ function readSnapshot(input: unknown): Snapshot {
   const graph = new Map(pages.map(page => [page.id, page]));
   const targets = blockTargets(pages);
   const previous = version < imageVersion ? targets : null;
-  if (version < currentVersion && targets.assets.size) throw new Error(invalid);
-  const assets = version >= currentVersion ? websitePageAssetsFromSnapshot(input.assets, sourceDepartmentId) : undefined;
-  if (assets) checkWebsitePageAssetReferences(assets, [...targets.assets]);
+  if (version < libraryVersion && targets.assets.size) throw new Error(invalid);
+  const assets = version >= libraryVersion ? websitePageAssetsFromSnapshot(input.assets, sourceDepartmentId) : undefined;
+  if (assets) {
+    checkWebsitePageAssetReferences(assets, [...targets.assets]);
+    if (assets.some(asset => targets.headerVideos.has(asset.id) && asset.kind !== "video")) throw new Error(invalid);
+  }
   const images = version >= imageVersion ? websitePageImagesFromSnapshot(input.images, sourceDepartmentId) : undefined;
   const identity = version >= identityVersion && input.identity !== null
     ? normalizeWebsiteSiteIdentitySnapshot(input.identity, sourceDepartmentId) : null;
@@ -214,13 +221,15 @@ function blockTargets(pages: Page[]) {
   const calendarPages = new Set<string>(), calendars = new Set<string>();
   const directories = new Set<string>(), categories = new Set<string>(), audiences = new Set<string>();
   const newsPages = new Set<string>(), newsGroups = new Set<string>(), newsTopics = new Set<string>();
-  const images = new Set<string>(), assets = new Set<string>();
+  const images = new Set<string>(), assets = new Set<string>(), headerVideos = new Set<string>();
   // Deleted targets remain dormant in both draft and published copies.
   for (const { draft, published } of pages) {
     for (const content of [draft, published]) {
       if (!content) continue;
       for (const id of websitePageContentImageIds(content)) images.add(id);
       for (const id of websitePageAssetIds(content.blocks)) assets.add(id);
+      for (const id of websitePageHeaderVideoIds(content.header)) { assets.add(id); headerVideos.add(id); }
+      for (const id of websitePageHeaderLinkIds(content.header)) if (!ids.has(id)) missingPages.add(id);
       for (const block of content.blocks) {
         if (block.type === "page" && !ids.has(block.pageId)) missingPages.add(block.pageId);
         if (block.type === "people") people.add(block.sectionId);
@@ -242,11 +251,16 @@ function blockTargets(pages: Page[]) {
       }
     }
   }
-  return { missingPages, people, calendarPages, calendars, directories, categories, audiences, newsPages, newsGroups, newsTopics, images, assets };
+  return { missingPages, people, calendarPages, calendars, directories, categories, audiences, newsPages, newsGroups, newsTopics, images, assets, headerVideos };
 }
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  const { rowCount: authoredHeader } = await db.query(
+    "SELECT 1 FROM website_pages WHERE department_id=$1 AND (draft ? 'header' OR published ? 'header') LIMIT 1", [departmentId],
+  );
+  if (authoredHeader) throw new Error(olderHeaderOmission);
+  if (snapshot.version >= libraryVersion) return;
   await protectWebsitePageAssets(db, departmentId);
   if (snapshot.version >= tonesVersion) return;
   const { rowCount: authoredTones } = await db.query(

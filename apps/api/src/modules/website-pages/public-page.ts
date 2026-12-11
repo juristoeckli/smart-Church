@@ -8,6 +8,8 @@ import { defaultWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site
 import { websiteRedirectRequestPath } from "./redirect-path.js";
 import { readWebsitePageRedirect } from "./redirects.js";
 import { websiteMediaConsentScript, websiteMediaPolicy } from "./media-consent.js";
+import { renderWebsitePageHeader, websitePageHeaderNeedsScript, websitePageHeaderScript,
+  websitePageHeaderScriptHash, websitePageHeaderStyles } from "./page-header-presentation.js";
 import { websiteBrandingImageHref } from "./public-image.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readPublishedWebsitePage, type PublicWebsitePage, type ResolvedWebsiteSiteLink } from "./publication-source.js";
@@ -76,13 +78,14 @@ function appearanceStyles(appearance: WebsiteSiteAppearance) {
 @media(prefers-color-scheme:dark){:root{${palette("dark")}}}`;
 }
 
-function document(language: Language, title: string, content: string, head = "", appearance = defaultWebsiteSiteAppearance) {
+function document(language: Language, title: string, content: string, head = "", appearance = defaultWebsiteSiteAppearance, pageStyles = "") {
   return `<!doctype html>
 <html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title>
 ${head}
 <style>
 ${appearanceStyles(appearance)}
+${pageStyles}
 *{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:1rem/var(--body-leading) var(--body-font)}
 header,main,footer{width:min(100% - 2rem,76rem);margin:auto}
 footer{padding:1.75rem 0 2.5rem;border-top:1px solid var(--line);overflow-wrap:anywhere}footer h2{margin:0 0 .65rem}footer address{font-style:normal}footer p{margin:.35rem 0}footer ul{list-style:none;margin:.35rem 0;padding:0}footer .public-social{display:flex;flex-wrap:wrap;gap:.3rem 1rem}
@@ -383,6 +386,16 @@ function siteBrandingHead(view: PublicWebsitePage) {
     + (touch ? `<link rel="apple-touch-icon" href="${href(touch.id)}">` : "");
 }
 
+const overlappingHeaderStyles = `
+body:has(>.over-page-header){display:grid;grid-template-columns:minmax(0,1fr)}
+body>.over-page-header,body>.over-page-header+.page-header-slides{grid-area:1/1}
+body>.over-page-header{align-self:start;margin-block:0;z-index:2;position:relative;background:var(--canvas);padding-inline:1rem}
+body>.over-page-header.is-sticky{position:sticky}
+body>.over-page-header[data-tone=canvas]{background:color-mix(in srgb,var(--canvas) 88%,transparent)}
+body>.over-page-header[data-tone=panel]{background:color-mix(in srgb,var(--panel) 88%,transparent)}
+body>.over-page-header[data-tone=accent]{background:color-mix(in srgb,var(--accent) 92%,transparent)}
+`;
+
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
@@ -405,13 +418,20 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");
-  return document(language, page.seo.title, `<header class="site-header${settings.stickyHeader ? " is-sticky" : ""}" data-layout="${settings.headerLayout}" data-tone="${headerTone}">
+  const headerSlide = page.header ? renderWebsitePageHeader(language, page.header) : "";
+  const overlapping = page.header?.placement === "behind";
+  return document(language, page.seo.title, `<header class="site-header${overlapping ? " over-page-header" : ""}${settings.stickyHeader ? " is-sticky" : ""}" data-layout="${settings.headerLayout}" data-tone="${headerTone}">
     ${siteHeader}${renderNavigation(language, sitePath, view)}${renderSiteLinks(settings.headerActions, "header-actions")}</header>
+    ${headerSlide}
     <main${contentTone ? ` data-tone="${contentTone}"` : ""}><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
     ${renderSiteFooter(language, view, sitePath)}
     ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
-    ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}`, siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle), view.appearance ?? defaultWebsiteSiteAppearance);
+    ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}
+    ${page.header && websitePageHeaderNeedsScript(page.header) ? `<script>${websitePageHeaderScript}</script>` : ""}`,
+    siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle),
+    view.appearance ?? defaultWebsiteSiteAppearance, page.header ? websitePageHeaderStyles + overlappingHeaderStyles : "");
+
 }
 
 async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null) {
@@ -451,9 +471,11 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
     try {
       const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath);
       if (page) {
-        const { blocks } = page.page;
+        const { blocks, header } = page.page;
+        const localVideo = header?.slides.some(slide => slide.type === "video");
+        const hash = header && websitePageHeaderNeedsScript(header) ? [websitePageHeaderScriptHash] : [];
         const media = websiteMediaPolicy(blocks.flatMap(block => block.type === "media" ? [block.source] : []),
-          blocks.some(block => block.type === "asset" && block.kind !== "download"));
+          localVideo || blocks.some(block => block.type === "asset" && block.kind !== "download"), hash);
         if (media) reply.header("Content-Security-Policy", pagePolicy + "; " + media).header("X-DNS-Prefetch-Control", "off");
         return reply.send(renderPage(language, page));
       }

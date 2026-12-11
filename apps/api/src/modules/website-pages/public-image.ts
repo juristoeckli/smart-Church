@@ -46,9 +46,15 @@ export async function readPublishedWebsiteMediaDepartment(
         FROM site JOIN website_pages page USING(department_id)
        WHERE page.id=$2 AND page.published_at<=transaction_timestamp()
          AND (($6='asset' AND page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','asset','assetId',$3::text)))
+           OR ($6='asset' AND (page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','video','assetId',$3::text))
+                OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','video','mobileAssetId',$3::text))))
            OR ($6='image' AND (page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
            OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','gallery','imageIds',jsonb_build_array($3::text)))
-           OR page.published->'seo'->>'imageId'=$3::text)))
+           OR page.published->'seo'->>'imageId'=$3::text
+           OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
+           OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','image','mobileImageId',$3::text))
+           OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','video','posterImageId',$3::text))
+           OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','video','mobilePosterImageId',$3::text)))))
       UNION ALL
       SELECT parent.department_id,parent.published->>'parentId',ancestry.depth + 1
         FROM ancestry JOIN website_pages parent ON parent.department_id=ancestry.department_id AND parent.id=ancestry.parent::uuid

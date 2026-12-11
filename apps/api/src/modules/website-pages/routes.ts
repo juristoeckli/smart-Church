@@ -11,6 +11,7 @@ import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./public
 import { registerPublicWebsitePages } from "./public-page.js";
 import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from "./image-library.js";
 import { readWebsitePageAssetMetadata, registerWebsitePageAssetLibrary } from "./asset-library.js";
+import { websitePageHeaderLinkIds, websitePageHeaderVideoIds } from "./header-slides.js";
 import { registerPublicWebsitePageAssets } from "./public-asset.js";
 import { registerPublicWebsitePageImages } from "./public-image.js";
 import { readWebsiteSiteIdentity, saveWebsiteSiteIdentity } from "./site-identity.js";
@@ -193,15 +194,21 @@ async function pageLinksAreScoped(
     const added = images.filter(id => !retained.has(id));
     if ((await readWebsitePageImageMetadata(client, departmentId, added)).size !== added.length) return false;
   }
-  const assets = websitePageAssetIds(content.blocks);
+  const videos = websitePageHeaderVideoIds(content.header);
+  const assets = [...new Set([...websitePageAssetIds(content.blocks), ...videos])];
   if (assets.length) {
     const { rowCount: foreignAsset } = await client.query(
       "SELECT 1 FROM website_page_assets WHERE department_id<>$1 AND id=ANY($2::uuid[]) LIMIT 1", [departmentId, assets],
     );
     if (foreignAsset) return false;
-    const retained = new Set(websitePageAssetIds(previous?.blocks ?? []));
+    const retainedVideos = new Set(websitePageHeaderVideoIds(previous?.header));
+    const retained = new Set([...websitePageAssetIds(previous?.blocks ?? []), ...retainedVideos]);
     const added = assets.filter(id => !retained.has(id));
-    if ((await readWebsitePageAssetMetadata(client, departmentId, added)).size !== added.length) return false;
+    const metadata = await readWebsitePageAssetMetadata(client, departmentId, [...new Set([...added, ...videos])]);
+    if (added.some(id => !metadata.has(id)) || videos.some(id => {
+      const asset = metadata.get(id);
+      return asset ? asset.kind !== "video" : !retainedVideos.has(id);
+    })) return false;
   }
   const people = [...new Set(content.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []))];
   if (people.length) {
@@ -220,8 +227,12 @@ async function pageLinksAreScoped(
       if (!retainedPeople.has(id) && !await isWebsitePagePeopleSectionSelectable(client, departmentId, id)) return false;
     }
   }
-  const retained = new Set(previous?.blocks.flatMap(item => item.type === "page" ? [item.pageId] : []));
-  const missingLinks = [...new Set(content.blocks.flatMap(item => item.type === "page" && !graph.has(item.pageId) ? [item.pageId] : []))];
+  const pageTargets = (entry?: WebsitePageContent) => [
+    ...(entry?.blocks.flatMap(item => item.type === "page" ? [item.pageId] : []) ?? []),
+    ...websitePageHeaderLinkIds(entry?.header),
+  ];
+  const retained = new Set(pageTargets(previous));
+  const missingLinks = [...new Set(pageTargets(content).filter(id => !graph.has(id)))];
   if (missingLinks.some(id => !retained.has(id))) return false;
   if (!missingLinks.length) return true;
   const { rowCount } = await client.query(
@@ -242,7 +253,7 @@ async function createPage(client: PoolClient, departmentId: string, slug: string
 
 function hasPageWriteFields(body: unknown, extra: "expectedRevision" | "slug"): body is Record<string, unknown> {
   if (body === null || typeof body !== "object") return false;
-  const optional = ["seo", "tones"].filter(key => Object.hasOwn(body, key));
+  const optional = ["seo", "tones", "header"].filter(key => Object.hasOwn(body, key));
   return hasFields(body, [...contentFields, extra, ...optional]);
 }
 
@@ -258,6 +269,7 @@ async function writePage(client: PoolClient, departmentId: string, body: unknown
     input = { ...body, seo: { ...body.seo, descriptionMode } };
   }
   if (previous?.draft.tones && !Object.hasOwn(body, "tones")) input = { ...input, tones: previous.draft.tones };
+  if (previous?.draft.header && !Object.hasOwn(body, "header")) input = { ...input, header: previous.draft.header };
   const draft = normalizeWebsitePageContent(input);
   if (!draft || (!previous && !isWebsitePageSlug(body.slug))) return result(invalid, 400);
   const id = previous?.id ?? randomUUID();

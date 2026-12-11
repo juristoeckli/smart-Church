@@ -1,6 +1,7 @@
 import { safeEventDescriptionLink } from "@smart-church/contracts";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
+import { normalizeWebsitePageHeader, websitePageHeaderImageIds, type WebsitePageHeader } from "./header-slides.js";
 
 export const websitePagesModuleId = "website-pages";
 export const maxWebsitePageDepth = 16;
@@ -38,6 +39,7 @@ export type WebsitePageTones = { header: WebsitePageTone; content: WebsitePageTo
 export type WebsitePageContent = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
   showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: WebsitePageBlock[]; seo?: WebsitePageSeo; tones?: WebsitePageTones;
+  header?: WebsitePageHeader;
 };
 
 export type WebsitePageMetadata = Omit<WebsitePageContent, "blocks">;
@@ -206,9 +208,9 @@ export function websitePageSearchDescription(seo: WebsitePageSeo | null | undefi
 }
 
 export function websitePageContentImageIds(content: WebsitePageContent) {
-  const images = websitePageImageIds(content.blocks);
-  const featured = content.seo?.imageId;
-  return featured && !images.includes(featured) ? [...images, featured] : images;
+  const ids = new Set([...websitePageImageIds(content.blocks), ...websitePageHeaderImageIds(content.header)]);
+  if (content.seo?.imageId) ids.add(content.seo.imageId);
+  return [...ids];
 }
 
 function normalizePageTones(value: unknown): WebsitePageTones | null {
@@ -229,8 +231,9 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
   const navigationLabel = websitePageLine(value.navigationLabel, 100);
   const seo = value.seo === undefined ? null : normalizePageSeo(value.seo);
   const tones = value.tones === undefined ? null : normalizePageTones(value.tones);
+  const header = value.header == null ? null : normalizeWebsitePageHeader(value.header);
   if (!title || subtitle === null || (value.parentId !== null && !parentId) || navigationLabel === null
-    || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones)) return null;
+    || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones) || (value.header != null && !header)) return null;
   const blocks: WebsitePageBlock[] = [];
   for (const entry of value.blocks) {
     const cleaned = block(entry);
@@ -239,7 +242,7 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
   }
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
     navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }),
-    ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }) };
+    ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }), ...(header && { header }) };
 }
 
 export function websitePageRevision(value: unknown): value is number {

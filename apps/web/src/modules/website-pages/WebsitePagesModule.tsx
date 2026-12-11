@@ -10,6 +10,7 @@ import { WebsiteSiteAppearance } from "./WebsiteSiteAppearance";
 import { WebsiteSiteBranding } from "./WebsiteSiteBranding";
 import { WebsiteSiteLayout } from "./WebsiteSiteLayout";
 import { WebsitePageToneFields, defaultWebsitePageTones, type WebsitePageTones } from "./WebsitePageToneFields";
+import { WebsitePageHeaderFields, WebsitePageHeaderPreview, websitePageHeaderDraftComplete, type WebsitePageHeader } from "./WebsitePageHeaderFields";
 import { WebsitePageRedirects } from "./WebsitePageRedirects";
 import { WebsitePageSeoFields, defaultWebsitePageSeo, type WebsitePageSeo } from "./WebsitePageSeoFields";
 import { WebsitePageSeoReport } from "./WebsitePageSeoReport";
@@ -35,6 +36,7 @@ type ContentSources = {
 type Content = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
   showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: Block[]; seo?: WebsitePageSeo; tones?: WebsitePageTones;
+  header?: WebsitePageHeader | null;
 };
 type Page = { id: string; slug: string; revision: number; draft: Content; published: Content | null;
   publishedAt: string | null; publishedPath: string | null };
@@ -397,7 +399,7 @@ type PreviewDesign = { departmentId: string; appearance: SiteAppearance; headerT
 function Preview({ content, scope, imageRefresh, assetRefresh, designRefresh, siteTitle, t }: {
   content: Content; scope: Context; imageRefresh: number; assetRefresh: number; designRefresh: number; siteTitle?: string; t: Translate;
 }) {
-  const [viewport, setViewport] = useState("desktop");
+  const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [design, setDesign] = useState<PreviewDesign | null>(null);
   const { departmentId, csrfToken, language } = scope;
   const tones = content.tones;
@@ -424,14 +426,18 @@ function Preview({ content, scope, imageRefresh, assetRefresh, designRefresh, si
   const footer = tones?.footer === "inherit" ? activeDesign?.footerTone ?? "canvas" : tones?.footer;
   return <section className="website-pages-preview" aria-label={t("Live draft preview")}>
     <header><h3>{t("Live draft preview")}</h3><label>{t("Preview width")}
-      <select value={viewport} onChange={event => setViewport(event.target.value)}>
+      <select value={viewport} onChange={event => setViewport(event.target.value as typeof viewport)}>
         <option value="desktop">{t("Desktop")}</option><option value="tablet">{t("Tablet")}</option><option value="mobile">{t("Mobile")}</option>
       </select>
     </label></header>
     <article className={"website-pages-preview-frame " + viewport + (styled ? " has-preview-tones" : "")} style={variables}>
-      {styled && <header className="website-tone-region" data-tone={header} aria-label={t("Header color style")}>
-        <strong data-no-translate>{siteTitle || t("Website title")}</strong>
-      </header>}
+      {(styled || content.header) && <div className="website-preview-header-region" data-placement={content.header?.placement}>
+        <header className="website-tone-region website-preview-slide-brand" data-tone={header} aria-label={t("Header color style")}>
+          <strong data-no-translate>{siteTitle || t("Website title")}</strong>
+        </header>
+        {content.header && <WebsitePageHeaderPreview value={content.header} scope={scope} imageRefresh={imageRefresh}
+          assetRefresh={assetRefresh} viewport={viewport} t={t} />}
+      </div>}
       <div className={styled ? "website-tone-region" : undefined} data-tone={styled && tones?.content !== "inherit" ? tones?.content : undefined}>
       <h2 data-no-translate>{content.title || t("Untitled page")}</h2>
       {content.subtitle && <p data-no-translate>{content.subtitle}</p>}
@@ -555,7 +561,7 @@ function WebsitePagesLocation(scope: Context) {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editor) return;
+    if (!editor || !websitePageHeaderDraftComplete(editor.content.header)) return;
     const { page, content, slug } = editor;
     const draft = { ...content, title: content.title.trim(), subtitle: content.subtitle.trim(), navigationLabel: content.navigationLabel.trim() };
     void operate<Page>(page ? "/pages/" + page.id : "/pages", {
@@ -667,8 +673,10 @@ function WebsitePagesLocation(scope: Context) {
             <WebsitePageSeoFields value={current.seo ?? defaultWebsitePageSeo} pageTitle={current.title} pageSubtitle={current.subtitle}
               scope={scope} refresh={imageRefresh} t={t} onChange={seo => edit({ seo })} />
             <WebsitePageToneFields value={current.tones ?? defaultWebsitePageTones} t={t} onChange={tones => edit({ tones })} />
+            <WebsitePageHeaderFields value={current.header ?? null} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh}
+              t={t} onChange={header => edit({ header })} />
             <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
-            <button className="button button-primary" type="submit" disabled={!dirty}>{t("Save page draft")}</button>
+            <button className="button button-primary" type="submit" disabled={!dirty || !websitePageHeaderDraftComplete(current.header)}>{t("Save page draft")}</button>
           </fieldset>
         </form>
         {page && <section className="module-card website-page-actions">

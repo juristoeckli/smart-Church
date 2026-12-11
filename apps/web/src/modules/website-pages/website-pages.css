@@ -19,6 +19,21 @@
   overflow-wrap: anywhere;
 }
 
+.website-preview-header-region[data-placement="behind"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.website-preview-header-region[data-placement="behind"] > * {
+  grid-area: 1 / 1;
+}
+.website-preview-header-region[data-placement="behind"] > .website-preview-slide-brand {
+  position: relative;
+  z-index: 1;
+  align-self: start;
+  background: color-mix(in srgb, var(--preview-slide-nav, var(--preview-canvas, Canvas)) 88%, transparent);
+}
+.website-preview-slide-brand[data-tone="panel"] { --preview-slide-nav: var(--preview-panel); }
+.website-preview-slide-brand[data-tone="accent"] { --preview-slide-nav: var(--preview-accent); }
 .website-page-actions {
   display: flex;
   gap: .55rem;
