@@ -8,6 +8,7 @@ import { defaultWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site
 import { websiteRedirectRequestPath } from "./redirect-path.js";
 import { readWebsitePageRedirect } from "./redirects.js";
 import { websiteMediaConsentScript, websiteMediaPolicy } from "./media-consent.js";
+import { renderWebsiteEditorialBlock, websiteEditorialNeedsScript, websiteEditorialStyles } from "./editorial-presentation.js";
 import { renderWebsitePageHeader, websitePageHeaderNeedsScript, websitePageHeaderScript,
   websitePageHeaderScriptHash, websitePageHeaderStyles } from "./page-header-presentation.js";
 import { websiteBrandingImageHref } from "./public-image.js";
@@ -422,6 +423,11 @@ body>.over-page-header[data-tone=panel]{background:color-mix(in srgb,var(--panel
 body>.over-page-header[data-tone=accent]{background:color-mix(in srgb,var(--accent) 92%,transparent)}
 `;
 
+function websitePageHasSlideControls(page: PublicWebsitePage["page"]) {
+  return !!page.header && websitePageHeaderNeedsScript(page.header)
+    || page.blocks.some(block => block.type === "slider" && websiteEditorialNeedsScript(block));
+}
+
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
@@ -442,6 +448,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "media") return renderMedia(language, block, index);
     if (block.type === "asset") return renderHostedAsset(block);
     if (block.type === "contact-form") return renderContactForm(language, block);
+    if (block.type === "button" || block.type === "teaser" || block.type === "slider") return renderWebsiteEditorialBlock(language, block);
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");
@@ -456,9 +463,10 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     ${renderSiteFooter(language, view, sitePath)}
     ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
     ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}
-    ${page.header && websitePageHeaderNeedsScript(page.header) ? `<script>${websitePageHeaderScript}</script>` : ""}`,
+    ${websitePageHasSlideControls(page) ? `<script>${websitePageHeaderScript}</script>` : ""}`,
     siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle),
-    view.appearance ?? defaultWebsiteSiteAppearance, page.header ? websitePageHeaderStyles + overlappingHeaderStyles : "");
+    view.appearance ?? defaultWebsiteSiteAppearance, (page.header ? websitePageHeaderStyles + overlappingHeaderStyles : "")
+      + (page.blocks.some(block => block.type === "button" || block.type === "teaser" || block.type === "slider") ? websiteEditorialStyles : ""));
 
 }
 
@@ -501,7 +509,7 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
       if (page) {
         const { blocks, header } = page.page;
         const localVideo = header?.slides.some(slide => slide.type === "video");
-        const hash = header && websitePageHeaderNeedsScript(header) ? [websitePageHeaderScriptHash] : [];
+        const hash = websitePageHasSlideControls(page.page) ? [websitePageHeaderScriptHash] : [];
         const media = websiteMediaPolicy(blocks.flatMap(block => block.type === "media" ? [block.source] : []),
           localVideo || blocks.some(block => block.type === "asset" && block.kind !== "download"), hash);
         const formPolicy = blocks.some(block => block.type === "contact-form") ? pagePolicy.replace("form-action 'none'", "form-action 'self'") : pagePolicy;

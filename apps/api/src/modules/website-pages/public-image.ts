@@ -51,6 +51,8 @@ export async function readPublishedWebsiteMediaDepartment(
            OR ($6='image' AND (page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
            OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','gallery','imageIds',jsonb_build_array($3::text)))
            OR page.published->'seo'->>'imageId'=$3::text
+           OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','teaser','cards',jsonb_build_array(jsonb_build_object('imageId',$3::text))))
+           OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','slider','slides',jsonb_build_array(jsonb_build_object('imageId',$3::text))))
            OR EXISTS (
              SELECT 1 FROM jsonb_array_elements(page.published->'blocks') AS block
              JOIN website_contact_forms form ON form.department_id=page.department_id AND form.id::text=block->>'formId'

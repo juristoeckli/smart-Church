@@ -19,6 +19,8 @@ import { WebsitePageRedirects } from "./WebsitePageRedirects";
 import { WebsitePageSeoFields, defaultWebsitePageSeo, type WebsitePageSeo } from "./WebsitePageSeoFields";
 import { WebsitePageSeoReport } from "./WebsitePageSeoReport";
 import { WebsiteMediaBlockFields, WebsiteMediaBlockPreview, type WebsiteMediaBlock } from "./WebsiteMediaBlock";
+import { WebsiteEditorialBlockFields, WebsiteEditorialBlockPreview, emptyWebsiteButtonBlock, emptyWebsiteTeaserBlock,
+  emptyWebsiteSliderBlock, websiteEditorialBlockReady, type WebsiteEditorialBlock } from "./WebsiteEditorialBlocks";
 import { WebsiteExpandableBlockFields, WebsiteExpandableBlockPreview, type WebsiteExpandableBlock } from "./WebsiteExpandableBlock";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview, type GalleryBlock, type ImageBlock } from "./WebsitePageImageBlocks";
 import "./website-pages.css";
@@ -29,7 +31,7 @@ type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: numbe
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
 type Block = { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock;
+  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock | WebsiteEditorialBlock;
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
 type ContentSources = {
@@ -160,7 +162,7 @@ function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; so
 
 const blockTitles = { text: "Text block", link: "Link block", page: "Page link block", people: "People section block",
   calendar: "Calendar section block", groups: "Groups section block", news: "News section block",
-  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", expandable: "Expandable content", asset: "Hosted media or download", "contact-form": "Contact form block" } as const;
+  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", expandable: "Expandable content", asset: "Hosted media or download", "contact-form": "Contact form block", button: "Button block", teaser: "Teaser card row", slider: "Content slider" } as const;
 
 function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, assetRefresh, contactRefresh, onPeopleSearch, onChange, t }: {
   values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources; scope: Context; imageRefresh: number; assetRefresh: number; contactRefresh: number;
@@ -185,7 +187,9 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, a
     </div>}
     {values.map((block, index) => <fieldset key={index}>
       <legend>{t(blockTitles[block.type])}</legend>
-      {block.type === "contact-form" ? <WebsiteContactFormBlockFields block={block} scope={scope} t={t}
+      {block.type === "button" || block.type === "teaser" || block.type === "slider"
+        ? <WebsiteEditorialBlockFields block={block} scope={scope} imageRefresh={imageRefresh} t={t} onChange={value => update(index, value)} />
+      : block.type === "contact-form" ? <WebsiteContactFormBlockFields block={block} scope={scope} t={t}
         refresh={contactRefresh} imageRefresh={imageRefresh} onChange={value => update(index, value)} />
       : block.type === "expandable" ? <WebsiteExpandableBlockFields block={block} t={t} onChange={value => update(index, value)} />
       : block.type === "text" ? <label>{t("Text")}
@@ -233,6 +237,9 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, a
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAudio])}>{t("Add audio")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyVideo])}>{t("Add video")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAsset])}>{t("Add hosted media or download")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyWebsiteButtonBlock])}>{t("Add button")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyWebsiteTeaserBlock])}>{t("Add teaser card row")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyWebsiteSliderBlock])}>{t("Add content slider")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyWebsiteContactFormBlock])}>{t("Add contact form")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyExpandable])}>{t("Add expandable content")}</button>
     </div>
@@ -318,7 +325,10 @@ function safeLocalHref(value: string | null | undefined) {
 
 function pageDraftComplete(content: Content) {
   return websitePageHeaderDraftComplete(content.header)
-    && content.blocks.every(block => block.type !== "contact-form" || websiteContactFormBlockReady(block));
+    && content.blocks.every(block => {
+      if (block.type === "contact-form") return websiteContactFormBlockReady(block);
+      return block.type !== "button" && block.type !== "teaser" && block.type !== "slider" || websiteEditorialBlockReady(block);
+    });
 }
 
 function PreviewLink({ href, label, external = false }: { href: string | null | undefined; label: string; external?: boolean }) {
@@ -461,6 +471,8 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
           if (block.type === "image" || block.type === "gallery") {
             return <WebsitePageImageBlockPreview key={index} block={block} scope={scope} t={t} refresh={imageRefresh} />;
           }
+          if (block.type === "button" || block.type === "teaser" || block.type === "slider")
+            return <WebsiteEditorialBlockPreview key={index} block={block} scope={scope} imageRefresh={imageRefresh} t={t} />;
           if (block.type === "contact-form") return <WebsiteContactFormBlockPreview key={index} block={block} scope={scope}
             t={t} refresh={contactRefresh} imageRefresh={imageRefresh} />;
           if (block.type === "asset") return <WebsitePageAssetBlockPreview key={index} block={block} scope={scope} t={t} refresh={assetRefresh} />;

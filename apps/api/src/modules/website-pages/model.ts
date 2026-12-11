@@ -3,6 +3,7 @@ import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-cal
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
 import { normalizeWebsitePageHeader, websitePageHeaderImageIds, type WebsitePageHeader } from "./header-slides.js";
 import { normalizeWebsiteContactFormBlock, type WebsiteContactFormBlock } from "./contact-form-block.js";
+import { normalizeWebsiteEditorialBlock, websiteEditorialBlockImageIds, websiteEditorialBlockPageIds, type WebsiteEditorialBlock } from "./editorial-blocks.js";
 
 export const websitePagesModuleId = "website-pages";
 export const maxWebsitePageDepth = 16;
@@ -29,7 +30,7 @@ export type WebsitePageBlock =
   | { type: "image"; label: string; imageId: string }
   | { type: "gallery"; label: string; imageIds: string[] }
   | { type: "asset"; label: string; assetId: string }
-  | WebsitePageMediaBlock | WebsiteContactFormBlock;
+  | WebsitePageMediaBlock | WebsiteContactFormBlock | WebsiteEditorialBlock;
 
 export type WebsitePageSeoDescriptionMode = "inherit" | "custom" | "disabled";
 export type WebsitePageSeo = { title: string; description: string; imageId: string | null; descriptionMode?: WebsitePageSeoDescriptionMode };
@@ -143,6 +144,7 @@ function normalizeGalleryIds(value: unknown) {
 
 function block(value: unknown): WebsitePageBlock | null {
   if (!record(value)) return null;
+  if (value.type === "button" || value.type === "teaser" || value.type === "slider") return normalizeWebsiteEditorialBlock(value);
   if (value.type === "text" && Object.keys(value).length === 2) {
     const text = plainText(value.text);
     return text ? { type: "text", text } : null;
@@ -211,9 +213,17 @@ export function websitePageSearchDescription(seo: WebsitePageSeo | null | undefi
 
 export function websitePageContentImageIds(content: WebsitePageContent) {
   const ids = new Set([...websitePageImageIds(content.blocks), ...websitePageHeaderImageIds(content.header)]);
-  for (const item of content.blocks) if (item.type === "contact-form" && item.imageId) ids.add(item.imageId);
+  for (const item of content.blocks) {
+    if (item.type === "contact-form" && item.imageId) ids.add(item.imageId);
+    if (item.type === "teaser" || item.type === "slider") for (const id of websiteEditorialBlockImageIds(item)) ids.add(id);
+  }
   if (content.seo?.imageId) ids.add(content.seo.imageId);
   return [...ids];
+}
+
+export function websitePageBlockLinkIds(block: WebsitePageBlock) {
+  if (block.type === "page") return [block.pageId];
+  return block.type === "button" || block.type === "teaser" || block.type === "slider" ? websiteEditorialBlockPageIds(block) : [];
 }
 
 function normalizePageTones(value: unknown): WebsitePageTones | null {

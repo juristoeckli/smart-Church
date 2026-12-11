@@ -4,7 +4,7 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import {
   isValidWebsitePageParent, isWebsitePageSlug, maxRevision, normalizeWebsitePageContent, normalizeWebsitePageId,
-  websitePageAssetIds, websitePageContentImageIds, websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
+  websitePageAssetIds, websitePageBlockLinkIds, websitePageContentImageIds, websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
   type WebsitePageMetadata,
 } from "./model.js";
 import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./publication-source.js";
@@ -241,7 +241,7 @@ async function pageLinksAreScoped(
     }
   }
   const pageTargets = (entry?: WebsitePageContent) => [
-    ...(entry?.blocks.flatMap(item => item.type === "page" ? [item.pageId] : []) ?? []),
+    ...(entry?.blocks.flatMap(websitePageBlockLinkIds) ?? []),
     ...websitePageHeaderLinkIds(entry?.header),
   ];
   const retained = new Set(pageTargets(previous));

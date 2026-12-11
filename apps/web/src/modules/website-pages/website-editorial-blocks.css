@@ -1,0 +1,98 @@
+.website-editorial-fields,
+.website-editorial-card-fields,
+.website-editorial-destination {
+  display: grid;
+  min-width: 0;
+  gap: .5rem;
+}
+
+.website-editorial-card-fields details,
+.website-editorial-destination details {
+  padding: .5rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .45rem;
+}
+
+.website-editorial-fields summary { cursor: pointer; }
+
+.website-editorial-fields .website-editorial-toggle {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+}
+
+.website-editorial-card-order,
+.website-editorial-destination-list {
+  display: grid;
+  gap: .45rem;
+  list-style: none;
+  padding: 0;
+  margin-block: .45rem;
+}
+
+.website-editorial-destination-list {
+  max-height: 14rem;
+  overflow: auto;
+  padding: .2rem;
+}
+
+.website-editorial-destination-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: .4rem;
+  text-align: start;
+  width: 100%;
+}
+
+.website-editorial-card-order > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+}
+
+.website-editorial-card-order > li > button { text-align: start; }
+
+.website-editorial-card-order .website-page-actions { margin-top: 0; }
+
+.website-editorial-card-order [aria-pressed="true"] {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+}
+
+.website-editorial-teaser-preview,
+.website-editorial-slider-preview { grid-column: 1 / -1; }
+
+.website-editorial-teaser-cards,
+.website-editorial-card-preview[data-columns="split"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: .65rem;
+  align-items: stretch;
+}
+
+.website-editorial-card-preview {
+  min-width: 0;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .45rem;
+  padding: .55rem;
+  overflow-wrap: anywhere;
+}
+
+.website-editorial-card-preview .website-image-block-figure img { aspect-ratio: 16 / 9; }
+
+.website-editorial-card-copy p { white-space: pre-wrap; }
+
+.website-editorial-button-preview {
+  display: inline-block;
+  padding: .35rem .65rem;
+  max-width: 100%;
+  border: 1px solid var(--preview-accent, var(--accent, currentColor));
+  border-radius: .35rem;
+  overflow-wrap: anywhere;
+}
+
+.website-editorial-button-preview[data-style="filled"] {
+  background: var(--preview-accent, var(--accent, CanvasText));
+  color: var(--preview-canvas, Canvas);
+}
