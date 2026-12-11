@@ -1,0 +1,72 @@
+import { createHash } from "node:crypto";
+
+type MediaDirectiveSource = { origin: string; transport: "iframe" | "file" };
+
+export const websiteMediaConsentScript = `document.addEventListener("click", event => {
+  if (!(event.target instanceof Element)) return;
+  const button = event.target.closest("button[data-media-toggle]");
+  const block = button?.closest("[data-website-media]");
+  const player = block?.querySelector("[data-media-player]");
+  if (!button || !block || !player) return;
+
+  if (button.getAttribute("aria-expanded") === "true") {
+    const previous = player.firstElementChild;
+    if (previous instanceof HTMLMediaElement) {
+      previous.pause();
+      previous.removeAttribute("src");
+      previous.load();
+    }
+    player.replaceChildren();
+    player.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    button.textContent = button.dataset.loadLabel;
+    return;
+  }
+
+  const { mediaKind, mediaUrl, mediaTitle } = block.dataset;
+  if (!mediaUrl || !mediaUrl.startsWith("https://")) return;
+  if (mediaKind === "iframe") {
+    const frame = document.createElement("iframe");
+    frame.title = mediaTitle;
+    frame.referrerPolicy = block.dataset.mediaProvider === "youtube" ? "strict-origin-when-cross-origin" : "no-referrer";
+    frame.sandbox.add("allow-scripts", "allow-same-origin", "allow-presentation");
+    frame.allow = "fullscreen; encrypted-media; picture-in-picture";
+    frame.src = mediaUrl;
+    player.replaceChildren(frame);
+  } else if (mediaKind === "audio" || mediaKind === "video") {
+    const media = document.createElement(mediaKind);
+    media.controls = true;
+    media.preload = "none";
+    if (mediaTitle) media.setAttribute("aria-label", mediaTitle);
+    if (media instanceof HTMLVideoElement) media.playsInline = true;
+    media.src = mediaUrl;
+    player.replaceChildren(media);
+  } else {
+    return;
+  }
+  player.hidden = false;
+  button.setAttribute("aria-expanded", "true");
+  button.textContent = button.dataset.hideLabel;
+});`;
+
+const consentHash = createHash("sha256").update(websiteMediaConsentScript, "utf8").digest("base64");
+
+export function websiteMediaPolicy(sources: readonly MediaDirectiveSource[]) {
+  const frames = new Set<string>();
+  const files = new Set<string>();
+  for (const { origin, transport } of sources) {
+    try {
+      const url = new URL(origin);
+      if (url.protocol !== "https:" || url.origin !== origin) continue;
+      (transport === "iframe" ? frames : files).add(origin);
+    } catch {
+      continue;
+    }
+  }
+  if (!frames.size && !files.size) return "";
+  return [
+    `script-src 'sha256-${consentHash}'`,
+    ...(frames.size ? ["frame-src " + [...frames].sort().join(" ")] : []),
+    ...(files.size ? ["media-src " + [...files].sort().join(" ")] : []),
+  ].join("; ");
+}

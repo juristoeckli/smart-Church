@@ -1,5 +1,6 @@
 import { safeEventDescriptionLink } from "@smart-church/contracts";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
+import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
 
 export const websitePagesModuleId = "website-pages";
 export const maxWebsitePageDepth = 16;
@@ -9,6 +10,9 @@ const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const singleLineControls = /\p{Cc}/u;
 const multilineControls = /[^\P{Cc}\t\n]/u;
 const credentialQuery = /^(?:auth|authorization|authcode|authorizationcode|code|credential|credentials|key|apikey|accesskey|privatekey|clientsecret|password|passwd|pwd|secret|session|sessionid|sig|signature|token|jwt|bearer|samlresponse)$|(?:token|secret|password|signature)$/;
+
+type WebsitePageMediaBlock = { label: string; provider: WebsiteMediaProvider; url: string }
+  & ({ type: "audio" } | { type: "video" });
 
 export type WebsitePageBlock =
   | { type: "text"; text: string }
@@ -20,7 +24,8 @@ export type WebsitePageBlock =
       targetGroupId: string | null; ageGroupId: string | null }
   | { type: "news"; label: string; newsPageId: string; limit: number; groupId: string | null; topicId: string | null }
   | { type: "image"; label: string; imageId: string }
-  | { type: "gallery"; label: string; imageIds: string[] };
+  | { type: "gallery"; label: string; imageIds: string[] }
+  | WebsitePageMediaBlock;
 
 export type WebsitePageSeo = { title: string; description: string; imageId: string | null };
 
@@ -128,6 +133,12 @@ function block(value: unknown): WebsitePageBlock | null {
     return text ? { type: "text", text } : null;
   }
   if (value.type === "calendar" || value.type === "groups" || value.type === "news") return liveBlock(value);
+  if ((value.type === "audio" || value.type === "video") && Object.keys(value).length === 4) {
+    const media = normalizeWebsiteMediaSource(value.url);
+    const label = websitePageLine(value.label, 120);
+    if (label === null || !media || media.mediaType !== value.type || media.provider !== value.provider) return null;
+    return { type: value.type, label, provider: media.provider, url: media.sourceUrl };
+  }
   if (Object.keys(value).length !== 3) return null;
   const label = websitePageLine(value.label, 120, value.type === "link" || value.type === "page");
   if (value.type === "people") {

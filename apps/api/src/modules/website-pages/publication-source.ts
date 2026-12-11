@@ -11,18 +11,20 @@ import { readWebsitePageNewsContent } from "./news-content.js";
 import { readWebsitePageImageMetadata, type WebsitePageImageMetadata } from "./image-library.js";
 import { websitePageImageHref } from "./public-image.js";
 import { readPublicWebsiteSiteIdentity, type WebsiteSiteIdentity } from "./site-identity.js";
+import { normalizeWebsiteMediaSource, type WebsiteMediaSource } from "./media-source.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
 type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
 type PublicImage = WebsitePageImageMetadata & { href: string };
-type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" }>
+type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" }>
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
   | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] }
   | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] }
-  | { type: "images"; title: string; gallery: boolean; images: PublicImage[] };
+  | { type: "images"; title: string; gallery: boolean; images: PublicImage[] }
+  | { type: "media"; title: string; source: WebsiteMediaSource };
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[];
@@ -145,6 +147,9 @@ export async function readPublishedWebsitePage(
         return entry ? [{ ...entry, href: websitePageImageHref(siteId, id, imageId) }] : [];
       });
       if (images.length) blocks.push({ type: "images", title: item.label, gallery: item.type === "gallery", images });
+    } else if (item.type === "audio" || item.type === "video") {
+      const source = normalizeWebsiteMediaSource(item.url);
+      if (source) blocks.push({ type: "media", title: item.label, source });
     } else if (item.type !== "page") blocks.push(item);
     else {
       const href = graph.paths.get(item.pageId)?.path;

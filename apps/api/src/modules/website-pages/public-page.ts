@@ -5,10 +5,12 @@ import type { WebsitePageCalendarOccurrence } from "./calendar-content.js";
 import type { WebsiteSiteIdentity } from "./site-identity.js";
 import { websiteRedirectRequestPath } from "./redirect-path.js";
 import { readWebsitePageRedirect } from "./redirects.js";
+import { websiteMediaConsentScript, websiteMediaPolicy } from "./media-consent.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readPublishedWebsitePage, type PublicWebsitePage } from "./publication-source.js";
 
 const base = "/api/public/website-pages/";
+const pagePolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const messages = {
@@ -79,6 +81,7 @@ nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight
 .people-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:1rem;padding:0;list-style:none}.people-cards figure{margin:0}.people-cards img{width:100%;max-width:15rem;height:auto;border-radius:.4rem}.people-cards p{white-space:pre-wrap}.people-block{grid-column:1/-1}
 .source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
 .page-images{grid-column:1/-1}.page-images figure{margin:0}.page-images figure img{border-radius:.45rem;display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.page-images figcaption{color:var(--muted);margin-top:.4rem;overflow-wrap:anywhere}.page-image-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:1rem;list-style:none;padding:0;margin:0}
+.external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 .block{white-space:pre-wrap;overflow-wrap:anywhere}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem}
 </style></head><body>${content}</body></html>`;
 }
@@ -259,13 +262,38 @@ function pageSeoHead(view: PublicWebsitePage) {
   return metadata.join("\n");
 }
 
+const mediaCopy = {
+  en: { load: "Load player", hide: "Hide player", original: "Open original media", connect: "Loading this player connects to " },
+  de: { load: "Player laden", hide: "Player ausblenden", original: "Originalmedium öffnen", connect: "Beim Laden des Players wird eine Verbindung hergestellt zu " },
+  fr: { load: "Charger le lecteur", hide: "Masquer le lecteur", original: "Ouvrir le média original", connect: "Charger ce lecteur établit une connexion avec " },
+  it: { load: "Carica il lettore", hide: "Nascondi il lettore", original: "Apri il contenuto originale", connect: "Caricare il lettore stabilisce una connessione con " },
+};
+const providers = { youtube: "YouTube", vimeo: "Vimeo", spotify: "Spotify", "apple-podcasts": "Apple Podcasts",
+  soundcloud: "SoundCloud", podbean: "Podbean", podigee: "Podigee" };
+
+function renderMedia(language: Language, block: Extract<PageBlock, { type: "media" }>, index: number) {
+  const { source } = block;
+  const provider = source.provider === "direct" ? new URL(source.origin).hostname : providers[source.provider];
+  const title = block.title || provider;
+  const copy = mediaCopy[language];
+  const playerId = "website-media-" + index;
+  const kind = source.transport === "iframe" ? "iframe" : source.mediaType;
+  return `<section class="source-block external-media" data-website-media data-format="${source.mediaType}" data-media-provider="${source.provider}"
+    data-media-kind="${kind}" data-media-url="${escapeHtml(source.embedUrl)}" data-media-title="${escapeHtml(title)}">
+    <h2>${escapeHtml(title)}</h2><p>${escapeHtml(copy.connect + provider)}.</p>
+    <div class="source-links"><button type="button" aria-expanded="false" aria-controls="${playerId}" data-media-toggle
+      data-load-label="${copy.load}" data-hide-label="${copy.hide}">${copy.load}</button>
+    ${sourceLink(source.sourceUrl, copy.original)}</div>
+    <div id="${playerId}" data-media-player hidden></div></section>`;
+}
+
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
   const siteHeader = view.homePath
     ? `<a class="site" href="${escapeHtml(sitePath + view.homePath)}">${escapeHtml(view.siteTitle)}</a>`
     : `<span class="site">${escapeHtml(view.siteTitle)}</span>`;
-  const blocks = page.blocks.map(block => {
+  const blocks = page.blocks.map((block, index) => {
     if (block.type === "text") return `<p class="block">${escapeHtml(block.text)}</p>`;
     if (block.type === "people") return `<section class="people-block"><h2>${escapeHtml(block.title)}</h2><ul class="people-cards">${block.cards.map(card => `<li><article>
       ${card.portrait ? `<figure><img src="${escapeHtml(card.portrait.href)}" alt="${escapeHtml(card.portrait.altText)}" loading="lazy">${card.portrait.credit ? `<figcaption>${escapeHtml(card.portrait.credit)}</figcaption>` : ""}</figure>` : ""}
@@ -274,13 +302,15 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "calendar" || block.type === "groups") return renderSource(language, block);
     if (block.type === "news") return renderNews(language, block);
     if (block.type === "images") return renderImages(block);
+    if (block.type === "media") return renderMedia(language, block, index);
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");
   return document(language, page.seo.title, `<header>${siteHeader}${renderNavigation(language, sitePath, view)}</header>
     <main><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
-    ${renderSiteIdentity(language, view.identity)}`, pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle));
+    ${renderSiteIdentity(language, view.identity)}
+    ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}`, pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle));
 }
 
 async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null) {
@@ -303,7 +333,7 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
   async function visit(request: FastifyRequest<{ Params: Params }>, reply: FastifyReply) {
     reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store")
       .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff").header("Vary", "Accept-Language")
-      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+      .header("Content-Security-Policy", pagePolicy);
     const language = parseLanguage(request.headers["accept-language"]);
     const copy = messages[language];
     const unavailable = () => reply.code(404).send(document(language, copy.site, `<main><h1>${escapeHtml(copy.unavailable)}</h1></main>`));
@@ -319,7 +349,11 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
     if (!canonical && !redirectPath) return unavailable();
     try {
       const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath);
-      if (page) return reply.send(renderPage(language, page));
+      if (page) {
+        const media = websiteMediaPolicy(page.page.blocks.flatMap(block => block.type === "media" ? [block.source] : []));
+        if (media) reply.header("Content-Security-Policy", pagePolicy + "; " + media).header("X-DNS-Prefetch-Control", "off");
+        return reply.send(renderPage(language, page));
+      }
       if (redirect) return reply.redirect(redirect.location, redirect.status);
       return unavailable();
     } catch (error) {

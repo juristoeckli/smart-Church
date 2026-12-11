@@ -6,6 +6,7 @@ import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
 import { WebsitePageRedirects } from "./WebsitePageRedirects";
 import { WebsitePageSeoFields, defaultWebsitePageSeo, type WebsitePageSeo } from "./WebsitePageSeoFields";
 import { WebsitePageSeoReport } from "./WebsitePageSeoReport";
+import { WebsiteMediaBlockFields, WebsiteMediaBlockPreview, type WebsiteMediaBlock } from "./WebsiteMediaBlock";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview, type GalleryBlock, type ImageBlock } from "./WebsitePageImageBlocks";
 import "./website-pages.css";
 
@@ -15,7 +16,7 @@ type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: numbe
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
 type Block = { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock;
+  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock;
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
 type ContentSources = {
@@ -52,6 +53,8 @@ const emptyGroups: GroupsBlock = { type: "groups", label: "", directoryId: "", l
 const emptyNews: NewsBlock = { type: "news", label: "", newsPageId: "", limit: 6, groupId: null, topicId: null };
 const emptyImage: ImageBlock = { type: "image", label: "", imageId: "" };
 const emptyGallery: GalleryBlock = { type: "gallery", label: "", imageIds: [] };
+const emptyAudio: WebsiteMediaBlock = { type: "audio", label: "", provider: "spotify", url: "" };
+const emptyVideo: WebsiteMediaBlock = { type: "video", label: "", provider: "youtube", url: "" };
 const emptySources: ContentSources = { calendars: [], groups: [], news: [] };
 
 async function call<Result>(scope: Context, path: string, signal: AbortSignal, mutation?: Mutation) {
@@ -141,7 +144,7 @@ function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; so
 
 const blockTitles = { text: "Text block", link: "Link block", page: "Page link block", people: "People section block",
   calendar: "Calendar section block", groups: "Groups section block", news: "News section block",
-  image: "Image block", gallery: "Image gallery block" } as const;
+  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block" } as const;
 
 function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, onPeopleSearch, onChange, t }: {
   values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources; scope: Context; imageRefresh: number;
@@ -182,7 +185,9 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, o
             ? <LiveBlockFields block={block} sources={sources} onChange={value => update(index, value)} t={t} />
             : block.type === "image" || block.type === "gallery"
               ? <WebsitePageImageBlockFields block={block} scope={scope} t={t} refresh={imageRefresh} onChange={value => update(index, value)} />
-              : <label>{t("Destination page")}<select value={block.pageId} onChange={event => update(index, { ...block, pageId: event.target.value })}>
+              : block.type === "audio" || block.type === "video"
+                ? <WebsiteMediaBlockFields block={block} t={t} onChange={value => update(index, value)} />
+                : <label>{t("Destination page")}<select value={block.pageId} onChange={event => update(index, { ...block, pageId: event.target.value })}>
             <option value="">{t("Choose a page")}</option>
             {block.pageId && !choices.some(page => page.id === block.pageId) && <option value={block.pageId}>{t("Selected page")}</option>}
             {choices.map(page => <option key={page.id} value={page.id} data-no-translate>{page.draft.title}</option>)}
@@ -204,6 +209,8 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, o
       <button type="button" disabled={values.length >= 60 || !sources.news.length} onClick={() => onChange([...values, emptyNews])}>{t("Add News section")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyImage])}>{t("Add image")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyGallery])}>{t("Add image gallery")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAudio])}>{t("Add audio")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyVideo])}>{t("Add video")}</button>
     </div>
   </section>;
 }
@@ -387,6 +394,9 @@ function Preview({ content, scope, imageRefresh, t }: { content: Content; scope:
           if (block.type === "calendar" || block.type === "groups" || block.type === "news") return <LiveBlockPreview key={index} block={block} scope={scope} t={t} />;
           if (block.type === "image" || block.type === "gallery") {
             return <WebsitePageImageBlockPreview key={index} block={block} scope={scope} t={t} refresh={imageRefresh} />;
+          }
+          if (block.type === "audio" || block.type === "video") {
+            return <WebsiteMediaBlockPreview key={index} block={block} t={t} />;
           }
           const href = block.type === "link" ? freezeLink(block.href) : null;
           return href ? <a key={index} href={href} target="_blank" rel="noopener noreferrer" data-no-translate>{block.label}</a>
