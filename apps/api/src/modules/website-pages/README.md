@@ -16,6 +16,8 @@ A page can have its own search title, description and social preview image. Thes
 
 Audio and video blocks accept supported public media URLs. Supported player families include YouTube, Vimeo, Spotify, Apple Podcasts, SoundCloud, Podbean, Podigee and direct HTTPS MP3 or MP4. The visitor sees a local placeholder and chooses whether to load each player. The page then connects to that player origin. Hiding it stops playback and removes it. Changes to blocks take effect on publication.
 
+Use an expandable content block to add a heading and multiline text that visitors can show or hide with the keyboard or mouse. Blocks start collapsed unless the editor sets them to open by default. The published setting changes when the draft is published.
+
 Every page has a stable link suffix. Administrators can make pages children of other pages, choose whether they appear in navigation, set their navigation labels and order, and select a published homepage. Saving a draft leaves the previous public page and navigation in place. Publishing replaces the public version. Withdrawing an ancestor immediately makes its public descendant paths unavailable until their ancestry is published again. Duplicating a page creates a draft with a new suffix.
 
 Public pages use location-scoped publication data. The website starts disabled and can be enabled independently of drafting pages. Website Pages standby encrypts draft and published content for the receiving peer and restores public site and page identities together with navigation, homepage settings, image library records, explicitly entered site identity and redirect rules. The encrypted standby envelope contains a maximum of 50 MiB before encryption, including page content and Base64-encoded image bytes.

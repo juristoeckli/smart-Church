@@ -30,9 +30,10 @@ const imageVersion = 5 as const;
 const identityVersion = 6 as const;
 const redirectVersion = 7 as const;
 const seoVersion = 8 as const;
-const currentVersion = 9 as const;
+const mediaVersion = 9 as const;
+const currentVersion = 10 as const;
 type Snapshot = {
-  version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof currentVersion;
+  version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[];
@@ -44,6 +45,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderExpandableOmission = "The incoming standby snapshot omits existing Website Pages expandable blocks.";
 const olderMediaOmission = "The incoming standby snapshot omits existing Website Pages audio or video blocks.";
 const olderSeoOmission = "The incoming standby snapshot omits existing Website Pages SEO settings.";
 const olderIdentityOmission = "The incoming standby snapshot omits existing Website Pages site identity.";
@@ -117,7 +119,8 @@ function readSnapshot(input: unknown): Snapshot {
   if (!record(input)) throw new Error(invalid);
   const version = input.version;
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
-      && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
+      && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -129,7 +132,8 @@ function readSnapshot(input: unknown): Snapshot {
   const { settings, sourceDepartmentId, pages } = input;
   if (version < seoVersion && pages.some(page => page.draft.seo !== undefined || page.published?.seo !== undefined)) throw new Error(invalid);
   if (version < currentVersion && pages.some(page => [page.draft, page.published]
-    .some(content => content?.blocks.some(block => block.type === "audio" || block.type === "video")))) throw new Error(invalid);
+    .some(content => content?.blocks.some(block => block.type === "expandable"
+      || (version < mediaVersion && (block.type === "audio" || block.type === "video")))))) throw new Error(invalid);
   const graph = new Map(pages.map(page => [page.id, page]));
   const previous = version < imageVersion ? blockTargets(pages) : null;
   const images = version >= imageVersion ? websitePageImagesFromSnapshot(input.images, sourceDepartmentId) : undefined;
@@ -192,16 +196,19 @@ function blockTargets(pages: Page[]) {
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
-  const { rows: [modern] } = await db.query<{ media: boolean; seo: boolean }>(`
-    SELECT EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND
+  const { rows: [modern] } = await db.query<{ media: boolean; seo: boolean; expandable: boolean }>(`
+    SELECT $3 AND EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND
       (draft @? '$.blocks[*] ? (@.type == "audio" || @.type == "video")'
         OR published @? '$.blocks[*] ? (@.type == "audio" || @.type == "video")')) AS media,
-      $2 AND EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND (draft ? 'seo' OR published ? 'seo')) AS seo`,
-  [departmentId, snapshot.version < seoVersion]);
+      $2 AND EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND (draft ? 'seo' OR published ? 'seo')) AS seo,
+      EXISTS(SELECT 1 FROM website_pages WHERE department_id=$1 AND
+      (draft @? '$.blocks[*] ? (@.type == "expandable")'
+        OR published @? '$.blocks[*] ? (@.type == "expandable")')) AS expandable`,
+  [departmentId, snapshot.version < seoVersion, snapshot.version < mediaVersion]);
+  if (modern?.expandable) throw new Error(olderExpandableOmission);
   if (modern?.media) throw new Error(olderMediaOmission);
   if (modern?.seo) throw new Error(olderSeoOmission);
-  if (snapshot.version === seoVersion) return;
-  if (snapshot.version === redirectVersion) return;
+  if (snapshot.version >= redirectVersion) return;
   await protectWebsitePageRedirects(db, departmentId);
   if (snapshot.version === identityVersion) return;
   if (await hasSiteIdentity(db, departmentId)) throw new Error(olderIdentityOmission);

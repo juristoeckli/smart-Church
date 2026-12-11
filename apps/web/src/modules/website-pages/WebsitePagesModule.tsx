@@ -7,6 +7,7 @@ import { WebsitePageRedirects } from "./WebsitePageRedirects";
 import { WebsitePageSeoFields, defaultWebsitePageSeo, type WebsitePageSeo } from "./WebsitePageSeoFields";
 import { WebsitePageSeoReport } from "./WebsitePageSeoReport";
 import { WebsiteMediaBlockFields, WebsiteMediaBlockPreview, type WebsiteMediaBlock } from "./WebsiteMediaBlock";
+import { WebsiteExpandableBlockFields, WebsiteExpandableBlockPreview, type WebsiteExpandableBlock } from "./WebsiteExpandableBlock";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview, type GalleryBlock, type ImageBlock } from "./WebsitePageImageBlocks";
 import "./website-pages.css";
 
@@ -16,7 +17,7 @@ type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: numbe
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
 type Block = { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock;
+  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock;
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
 type ContentSources = {
@@ -55,6 +56,7 @@ const emptyImage: ImageBlock = { type: "image", label: "", imageId: "" };
 const emptyGallery: GalleryBlock = { type: "gallery", label: "", imageIds: [] };
 const emptyAudio: WebsiteMediaBlock = { type: "audio", label: "", provider: "spotify", url: "" };
 const emptyVideo: WebsiteMediaBlock = { type: "video", label: "", provider: "youtube", url: "" };
+const emptyExpandable: WebsiteExpandableBlock = { type: "expandable", label: "", text: "", open: false };
 const emptySources: ContentSources = { calendars: [], groups: [], news: [] };
 
 async function call<Result>(scope: Context, path: string, signal: AbortSignal, mutation?: Mutation) {
@@ -144,7 +146,7 @@ function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; so
 
 const blockTitles = { text: "Text block", link: "Link block", page: "Page link block", people: "People section block",
   calendar: "Calendar section block", groups: "Groups section block", news: "News section block",
-  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block" } as const;
+  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", expandable: "Expandable content" } as const;
 
 function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, onPeopleSearch, onChange, t }: {
   values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources; scope: Context; imageRefresh: number;
@@ -169,7 +171,8 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, o
     </div>}
     {values.map((block, index) => <fieldset key={index}>
       <legend>{t(blockTitles[block.type])}</legend>
-      {block.type === "text" ? <label>{t("Text")}
+      {block.type === "expandable" ? <WebsiteExpandableBlockFields block={block} t={t} onChange={value => update(index, value)} />
+      : block.type === "text" ? <label>{t("Text")}
         <textarea rows={4} value={block.text} maxLength={4000} onChange={event => update(index, { ...block, text: event.target.value })} />
       </label> : <>
         <label>{t(block.type !== "page" && block.type !== "link" ? "Section heading" : "Link label")}<input maxLength={120} value={block.label} onChange={event => update(index, { ...block, label: event.target.value })} /></label>
@@ -211,6 +214,7 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, o
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyGallery])}>{t("Add image gallery")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAudio])}>{t("Add audio")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyVideo])}>{t("Add video")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyExpandable])}>{t("Add expandable content")}</button>
     </div>
   </section>;
 }
@@ -398,6 +402,7 @@ function Preview({ content, scope, imageRefresh, t }: { content: Content; scope:
           if (block.type === "audio" || block.type === "video") {
             return <WebsiteMediaBlockPreview key={index} block={block} t={t} />;
           }
+          if (block.type === "expandable") return <WebsiteExpandableBlockPreview key={index} block={block} t={t} />;
           const href = block.type === "link" ? freezeLink(block.href) : null;
           return href ? <a key={index} href={href} target="_blank" rel="noopener noreferrer" data-no-translate>{block.label}</a>
             : <span key={index} data-no-translate>{block.label}</span>;

@@ -16,6 +16,7 @@ type WebsitePageMediaBlock = { label: string; provider: WebsiteMediaProvider; ur
 
 export type WebsitePageBlock =
   | { type: "text"; text: string }
+  | { type: "expandable"; label: string; text: string; open: boolean }
   | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
   | { type: "people"; label: string; sectionId: string }
@@ -131,6 +132,11 @@ function block(value: unknown): WebsitePageBlock | null {
   if (value.type === "text" && Object.keys(value).length === 2) {
     const text = plainText(value.text);
     return text ? { type: "text", text } : null;
+  }
+  if (value.type === "expandable" && Object.keys(value).length === 4) {
+    const label = websitePageLine(value.label, 120, true);
+    const text = plainText(value.text);
+    return label && text && typeof value.open === "boolean" ? { type: "expandable", label, text, open: value.open } : null;
   }
   if (value.type === "calendar" || value.type === "groups" || value.type === "news") return liveBlock(value);
   if ((value.type === "audio" || value.type === "video") && Object.keys(value).length === 4) {
