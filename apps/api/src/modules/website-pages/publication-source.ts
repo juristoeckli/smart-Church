@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import {
   isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
-  type WebsitePageBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav,
+  type WebsitePageBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav, type WebsitePageTones,
 } from "./model.js";
 
 import { readWebsitePagePeopleContent, type WebsitePagePeopleContent } from "./people-content.js";
@@ -37,7 +37,7 @@ export type PublicWebsitePage = {
   branding: PublicWebsiteSiteBranding | null;
   siteLayout: PublicWebsiteSiteLayout;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[];
-    seo: { title: string; description: string; image: PublicImage | null } };
+    seo: { title: string; description: string; image: PublicImage | null }; tones?: WebsitePageTones };
   navigation: WebsitePageNav[];
 };
 
@@ -176,6 +176,6 @@ export async function readPublishedWebsitePage(
   });
   const siteLayout = { ...layout, headerActions: resolveLinks(layout.headerActions), footerLinks: resolveLinks(layout.footerLinks) };
   return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout,
-    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, seo },
+    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, seo, tones: content.tones },
     navigation: graph.navigation };
 }

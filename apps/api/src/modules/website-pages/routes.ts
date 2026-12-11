@@ -229,7 +229,9 @@ async function createPage(client: PoolClient, departmentId: string, slug: string
 }
 
 function hasPageWriteFields(body: unknown, extra: "expectedRevision" | "slug"): body is Record<string, unknown> {
-  return hasFields(body, [...contentFields, extra]) || hasFields(body, [...contentFields, extra, "seo"]);
+  if (body === null || typeof body !== "object") return false;
+  const optional = ["seo", "tones"].filter(key => Object.hasOwn(body, key));
+  return hasFields(body, [...contentFields, extra, ...optional]);
 }
 
 async function writePage(client: PoolClient, departmentId: string, body: unknown, previous?: PageRow, loadedGraph?: Graph) {
@@ -243,6 +245,7 @@ async function writePage(client: PoolClient, departmentId: string, body: unknown
       ? "inherit" : existingSeo.descriptionMode;
     input = { ...body, seo: { ...body.seo, descriptionMode } };
   }
+  if (previous?.draft.tones && !Object.hasOwn(body, "tones")) input = { ...input, tones: previous.draft.tones };
   const draft = normalizeWebsitePageContent(input);
   if (!draft || (!previous && !isWebsitePageSlug(body.slug))) return result(invalid, 400);
   const id = previous?.id ?? randomUUID();

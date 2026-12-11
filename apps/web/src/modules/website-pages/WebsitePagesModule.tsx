@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance } from "@smart-church/contracts";
 import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
@@ -6,6 +7,7 @@ import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
 import { WebsiteSiteAppearance } from "./WebsiteSiteAppearance";
 import { WebsiteSiteBranding } from "./WebsiteSiteBranding";
 import { WebsiteSiteLayout } from "./WebsiteSiteLayout";
+import { WebsitePageToneFields, defaultWebsitePageTones, type WebsitePageTones } from "./WebsitePageToneFields";
 import { WebsitePageRedirects } from "./WebsitePageRedirects";
 import { WebsitePageSeoFields, defaultWebsitePageSeo, type WebsitePageSeo } from "./WebsitePageSeoFields";
 import { WebsitePageSeoReport } from "./WebsitePageSeoReport";
@@ -30,7 +32,7 @@ type ContentSources = {
 };
 type Content = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
-  showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: Block[]; seo?: WebsitePageSeo;
+  showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: Block[]; seo?: WebsitePageSeo; tones?: WebsitePageTones;
 };
 type Page = { id: string; slug: string; revision: number; draft: Content; published: Content | null;
   publishedAt: string | null; publishedPath: string | null };
@@ -383,15 +385,48 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
   </section>;
 }
 
-function Preview({ content, scope, imageRefresh, t }: { content: Content; scope: Context; imageRefresh: number; t: Translate }) {
+type Tone = Exclude<WebsitePageTones["header"], "inherit">;
+type PreviewDesign = { departmentId: string; appearance: SiteAppearance; headerTone: Tone; footerTone: Tone };
+
+function Preview({ content, scope, imageRefresh, designRefresh, siteTitle, t }: {
+  content: Content; scope: Context; imageRefresh: number; designRefresh: number; siteTitle?: string; t: Translate;
+}) {
   const [viewport, setViewport] = useState("desktop");
+  const [design, setDesign] = useState<PreviewDesign | null>(null);
+  const { departmentId, csrfToken, language } = scope;
+  const tones = content.tones;
+  const styled = Boolean(tones && Object.values(tones).some(tone => tone !== "inherit"));
+  useEffect(() => {
+    if (!styled) return;
+    const controller = new AbortController();
+    const activeScope = { departmentId, csrfToken, language };
+    void Promise.all([
+      call<SiteAppearance>(activeScope, "/site-appearance", controller.signal),
+      call<{ headerTone: Tone; footerTone: Tone }>(activeScope, "/site-layout", controller.signal),
+    ]).then(([appearance, { headerTone, footerTone }]) => {
+      if (!controller.signal.aborted) setDesign({ departmentId, appearance, headerTone, footerTone });
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [departmentId, csrfToken, language, styled, designRefresh]);
+  const activeDesign = design?.departmentId === departmentId ? design : null;
+  const palette = activeDesign ? websiteAppearanceColors(activeDesign.appearance) : websiteAppearancePalettes.default;
+  const variables = styled ? Object.fromEntries(["light", "dark"].flatMap(raw => {
+    const mode = raw as "light" | "dark";
+    return websiteAppearanceColorKeys.map(key => [`--preview-${mode}-${key}`, palette[mode][key]]);
+  })) as CSSProperties : undefined;
+  const header = tones?.header === "inherit" ? activeDesign?.headerTone ?? "canvas" : tones?.header;
+  const footer = tones?.footer === "inherit" ? activeDesign?.footerTone ?? "canvas" : tones?.footer;
   return <section className="website-pages-preview" aria-label={t("Live draft preview")}>
     <header><h3>{t("Live draft preview")}</h3><label>{t("Preview width")}
       <select value={viewport} onChange={event => setViewport(event.target.value)}>
         <option value="desktop">{t("Desktop")}</option><option value="tablet">{t("Tablet")}</option><option value="mobile">{t("Mobile")}</option>
       </select>
     </label></header>
-    <article className={"website-pages-preview-frame " + viewport}>
+    <article className={"website-pages-preview-frame " + viewport + (styled ? " has-preview-tones" : "")} style={variables}>
+      {styled && <header className="website-tone-region" data-tone={header} aria-label={t("Header color style")}>
+        <strong data-no-translate>{siteTitle || t("Website title")}</strong>
+      </header>}
+      <div className={styled ? "website-tone-region" : undefined} data-tone={styled && tones?.content !== "inherit" ? tones?.content : undefined}>
       <h2 data-no-translate>{content.title || t("Untitled page")}</h2>
       {content.subtitle && <p data-no-translate>{content.subtitle}</p>}
       <div className={"website-page-blocks " + content.layout}>
@@ -411,6 +446,8 @@ function Preview({ content, scope, imageRefresh, t }: { content: Content; scope:
             : <span key={index} data-no-translate>{block.label}</span>;
         })}
       </div>
+      </div>
+      {styled && <footer className="website-tone-region" data-tone={footer}>{t("Footer color style")}</footer>}
     </article>
   </section>;
 }
@@ -431,6 +468,7 @@ function WebsitePagesLocation(scope: Context) {
   const [query, setQuery] = useState("");
   const [reload, setReload] = useState(0);
   const [imageRefresh, setImageRefresh] = useState(0);
+  const [designRefresh, setDesignRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -573,9 +611,9 @@ function WebsitePagesLocation(scope: Context) {
       </form>
     </details>}
     <WebsiteSiteIdentity {...scope} t={t} publicEnabled={site?.enabled} />
-    <WebsiteSiteAppearance {...scope} t={t} publicEnabled={site?.enabled} />
+    <WebsiteSiteAppearance {...scope} t={t} publicEnabled={site?.enabled} onChanged={() => setDesignRefresh(value => value + 1)} />
     <WebsiteSiteBranding {...scope} refresh={imageRefresh} publicEnabled={site?.enabled} t={t} />
-    <WebsiteSiteLayout {...scope} publicEnabled={site?.enabled} t={t} />
+    <WebsiteSiteLayout {...scope} publicEnabled={site?.enabled} t={t} onChanged={() => setDesignRefresh(value => value + 1)} />
     <WebsitePageRedirects departmentId={departmentId} csrfToken={csrfToken} t={t} />
     <WebsitePageSeoReport departmentId={departmentId} publicEnabled={site?.enabled} t={t} />
     <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />
@@ -619,6 +657,7 @@ function WebsitePagesLocation(scope: Context) {
               onChange={event => edit({ sortOrder: Number(event.target.value) })} /></label>
             <WebsitePageSeoFields value={current.seo ?? defaultWebsitePageSeo} pageTitle={current.title} pageSubtitle={current.subtitle}
               scope={scope} refresh={imageRefresh} t={t} onChange={seo => edit({ seo })} />
+            <WebsitePageToneFields value={current.tones ?? defaultWebsitePageTones} t={t} onChange={tones => edit({ tones })} />
             <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
             <button className="button button-primary" type="submit" disabled={!dirty}>{t("Save page draft")}</button>
           </fieldset>
@@ -636,7 +675,7 @@ function WebsitePagesLocation(scope: Context) {
           {deleting && <div><button type="button" disabled={busy} onClick={() => publish("delete")}>{t("Confirm page deletion")}</button>
             <button type="button" onClick={() => setDeleting(false)}>{t("Cancel")}</button></div>}
         </section>}
-        <Preview content={current} scope={scope} imageRefresh={imageRefresh} t={t} />
+        <Preview content={current} scope={scope} imageRefresh={imageRefresh} designRefresh={designRefresh} siteTitle={site?.title} t={t} />
       </section>}
     </div>
   </main>;

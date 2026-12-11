@@ -43,10 +43,11 @@ const mediaVersion = 9 as const;
 const expandableVersion = 10 as const;
 const appearanceVersion = 11 as const;
 const brandingVersion = 12 as const;
-const currentVersion = 13 as const;
+const layoutVersion = 13 as const;
+const currentVersion = 14 as const;
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
@@ -59,6 +60,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderTonesOmission = "The incoming standby snapshot omits existing Website Pages page color styles.";
 const olderLayoutOmission = "The incoming standby snapshot omits existing Website Pages header and footer settings.";
 const olderBrandingOmission = "The incoming standby snapshot omits existing Website Pages site branding.";
 const olderDescriptionModeOmission = "The incoming standby snapshot omits existing Website Pages SEO description modes.";
@@ -139,19 +141,20 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
   if (version >= redirectVersion) fields.push("redirects");
   if (version >= appearanceVersion) fields.push("appearance");
   if (version >= brandingVersion) fields.push("branding");
-  if (version >= currentVersion) fields.push("layout");
+  if (version >= layoutVersion) fields.push("layout");
   if (!hasFields(input, fields)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
       || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
   const { settings, sourceDepartmentId, pages } = input;
+  if (version < currentVersion && pages.some(page => page.draft.tones !== undefined || page.published?.tones !== undefined)) throw new Error(invalid);
   if (version < seoVersion && pages.some(page => page.draft.seo !== undefined || page.published?.seo !== undefined)) throw new Error(invalid);
   if (version < brandingVersion && pages.some(page => [page.draft, page.published]
     .some(content => content?.seo && Object.hasOwn(content.seo, "descriptionMode")))) throw new Error(invalid);
@@ -171,9 +174,9 @@ function readSnapshot(input: unknown): Snapshot {
   const branding = version >= brandingVersion && input.branding !== null
     ? normalizeWebsiteSiteBrandingSnapshot(input.branding, sourceDepartmentId) : null;
   if (version >= brandingVersion && !isDeepStrictEqual(input.branding, branding)) throw new Error(invalid);
-  const layout = version >= currentVersion && input.layout !== null
+  const layout = version >= layoutVersion && input.layout !== null
     ? normalizeWebsiteSiteLayoutSnapshot(input.layout, sourceDepartmentId) : null;
-  if (version >= currentVersion && !isDeepStrictEqual(input.layout, layout)) throw new Error(invalid);
+  if (version >= layoutVersion && !isDeepStrictEqual(input.layout, layout)) throw new Error(invalid);
   if ((!settings && (pages.length > 0 || redirects?.length)) || graph.size !== pages.length
       || new Set(pages.map(page => page.slug)).size !== pages.length
       || (settings?.home_page_id && !graph.has(settings.home_page_id))
@@ -184,7 +187,7 @@ function readSnapshot(input: unknown): Snapshot {
   return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)),
     ...(images && { images }), ...(version >= identityVersion && { identity }), ...(redirects && { redirects }),
     ...(version >= appearanceVersion && { appearance }), ...(version >= brandingVersion && { branding }),
-    ...(version >= currentVersion && { layout }) };
+    ...(version >= layoutVersion && { layout }) };
 }
 
 function snapshotBytes(snapshot: Snapshot) {
@@ -231,6 +234,11 @@ function blockTargets(pages: Page[]) {
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  const { rowCount: authoredTones } = await db.query(
+    "SELECT 1 FROM website_pages WHERE department_id=$1 AND (draft ? 'tones' OR published ? 'tones') LIMIT 1", [departmentId],
+  );
+  if (authoredTones) throw new Error(olderTonesOmission);
+  if (snapshot.version >= layoutVersion) return;
   if (await hasSiteLayout(db, departmentId)) throw new Error(olderLayoutOmission);
   if (snapshot.version >= brandingVersion) return;
   const { rows: [latest] } = await db.query<{ branding: boolean; description_mode: boolean }>(`
@@ -564,7 +572,7 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       if (snapshot.version >= identityVersion) await restoreSiteIdentity(client, departmentId, snapshot.identity ?? null);
       if (snapshot.version >= appearanceVersion) await restoreSiteAppearance(client, departmentId, snapshot.appearance ?? null);
       if (snapshot.version >= brandingVersion) await restoreSiteBranding(client, departmentId, snapshot.branding ?? null);
-      if (snapshot.version >= currentVersion) await restoreSiteLayout(client, departmentId, snapshot.layout ?? null);
+      if (snapshot.version >= layoutVersion) await restoreSiteLayout(client, departmentId, snapshot.layout ?? null);
       const recordCount = images.length + Number(Boolean(snapshot.identity)) + redirects.length
         + Number(Boolean(snapshot.appearance)) + Number(Boolean(snapshot.branding)) + Number(Boolean(snapshot.layout));
       await client.query("DELETE FROM website_page_settings WHERE department_id=$1", [departmentId]);

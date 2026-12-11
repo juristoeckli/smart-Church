@@ -13,7 +13,7 @@ type SiteLayout = {
 };
 type Pages = { pages: { id: string; draft: { title: string }; published: { title: string } | null }[]; nextOffset: number | null };
 type Translate = (value: string) => string;
-type Props = { departmentId: string; csrfToken: string; publicEnabled?: boolean; t: Translate };
+type Props = { departmentId: string; csrfToken: string; publicEnabled?: boolean; t: Translate; onChanged?: () => void };
 
 const base = "/api/modules/website-pages";
 const failedLoad = "Could not load website layout settings.";
@@ -73,7 +73,7 @@ function LinkEditor({ link, choices, update, t }: {
   </>;
 }
 
-export function WebsiteSiteLayout({ departmentId, csrfToken, publicEnabled, t }: Props) {
+export function WebsiteSiteLayout({ departmentId, csrfToken, publicEnabled, t, onChanged }: Props) {
   const [started, setStarted] = useState(false);
   const [reload, setReload] = useState(0);
   const [saved, setSaved] = useState<SiteLayout | null>(null);
@@ -124,7 +124,7 @@ export function WebsiteSiteLayout({ departmentId, csrfToken, publicEnabled, t }:
     setBusy(true); setError(""); setNotice("");
     try {
       const value = await call<SiteLayout>(departmentId, "/site-layout", controller.signal, failedSave, { csrfToken, value: draft });
-      if (!controller.signal.aborted) { setSaved(value); setDraft(value); setNotice("Website layout saved."); }
+      if (!controller.signal.aborted) { setSaved(value); setDraft(value); setNotice("Website layout saved."); onChanged?.(); }
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : failedSave);
     } finally {

@@ -31,9 +31,12 @@ export type WebsitePageBlock =
 export type WebsitePageSeoDescriptionMode = "inherit" | "custom" | "disabled";
 export type WebsitePageSeo = { title: string; description: string; imageId: string | null; descriptionMode?: WebsitePageSeoDescriptionMode };
 
+export type WebsitePageTone = "inherit" | "canvas" | "panel" | "accent";
+export type WebsitePageTones = { header: WebsitePageTone; content: WebsitePageTone; footer: WebsitePageTone };
+
 export type WebsitePageContent = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
-  showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: WebsitePageBlock[]; seo?: WebsitePageSeo;
+  showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: WebsitePageBlock[]; seo?: WebsitePageSeo; tones?: WebsitePageTones;
 };
 
 export type WebsitePageMetadata = Omit<WebsitePageContent, "blocks">;
@@ -199,6 +202,14 @@ export function websitePageContentImageIds(content: WebsitePageContent) {
   return featured && !images.includes(featured) ? [...images, featured] : images;
 }
 
+function normalizePageTones(value: unknown): WebsitePageTones | null {
+  if (!record(value) || Object.keys(value).length !== 3) return null;
+  const tone = (entry: unknown): entry is WebsitePageTone =>
+    entry === "inherit" || entry === "canvas" || entry === "panel" || entry === "accent";
+  const { header, content, footer } = value;
+  return tone(header) && tone(content) && tone(footer) ? { header, content, footer } : null;
+}
+
 export function normalizeWebsitePageContent(value: unknown): WebsitePageContent | null {
   if (!record(value) || !Array.isArray(value.blocks) || value.blocks.length > 60
     || (value.layout !== "standard" && value.layout !== "portal") || typeof value.showInNavigation !== "boolean"
@@ -208,8 +219,9 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
   const parentId = normalizeWebsitePageId(value.parentId);
   const navigationLabel = websitePageLine(value.navigationLabel, 100);
   const seo = value.seo === undefined ? null : normalizePageSeo(value.seo);
+  const tones = value.tones === undefined ? null : normalizePageTones(value.tones);
   if (!title || subtitle === null || (value.parentId !== null && !parentId) || navigationLabel === null
-    || (value.seo !== undefined && !seo)) return null;
+    || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones)) return null;
   const blocks: WebsitePageBlock[] = [];
   for (const entry of value.blocks) {
     const cleaned = block(entry);
@@ -217,7 +229,8 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
     blocks.push(cleaned);
   }
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
-    navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }) };
+    navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }),
+    ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }) };
 }
 
 export function websitePageRevision(value: unknown): value is number {

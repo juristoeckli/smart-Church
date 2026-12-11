@@ -7,7 +7,7 @@ import "./website-site-appearance.css";
 
 type Translate = (value: string) => string;
 type Settings = WebsiteSiteAppearance & { revision: number };
-type Props = { departmentId: string; csrfToken: string; publicEnabled?: boolean; t: Translate };
+type Props = { departmentId: string; csrfToken: string; publicEnabled?: boolean; t: Translate; onChanged?: () => void };
 type Edit = { saved: Settings; draft: Settings };
 
 const api = "/api/modules/website-pages/site-appearance";
@@ -37,7 +37,7 @@ async function requestDesign(departmentId: string, signal: AbortSignal, mutation
   return data;
 }
 
-export function WebsiteSiteAppearance({ departmentId, csrfToken, publicEnabled, t }: Props) {
+export function WebsiteSiteAppearance({ departmentId, csrfToken, publicEnabled, t, onChanged }: Props) {
   const [started, setStarted] = useState(false);
   const [reload, setReload] = useState(0);
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -74,7 +74,7 @@ export function WebsiteSiteAppearance({ departmentId, csrfToken, publicEnabled, 
     setSaved(false); setError(""); setBusy(true);
     try {
       const result = await requestDesign(departmentId, controller.signal, { csrfToken, draft: edit.draft });
-      if (!controller.signal.aborted) { setEdit({ saved: result, draft: result }); setSaved(true); }
+      if (!controller.signal.aborted) { setEdit({ saved: result, draft: result }); setSaved(true); onChanged?.(); }
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : couldNotSave);
     } finally {

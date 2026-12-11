@@ -91,8 +91,12 @@ header{padding:1.75rem 0;border-bottom:1px solid var(--line)}main{padding:clamp(
 .site-header[data-layout=inline]{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem}
 .site-header[data-layout=centered]{text-align:center}.site-header[data-layout=centered] nav ul,.site-header[data-layout=centered] .header-actions{justify-content:center}
 .site-header[data-layout=inline] nav ul{margin-top:0}
-.site-header[data-tone=panel],footer[data-tone=panel]{background:var(--panel);padding-inline:1rem}
-.site-header[data-tone=accent],footer[data-tone=accent]{background:var(--accent);color:var(--canvas);padding-inline:1rem}
+.site-header[data-tone=panel],main[data-tone=panel],footer[data-tone=panel]{background:var(--panel);padding-inline:1rem}
+.site-header[data-tone=accent],main[data-tone=accent],footer[data-tone=accent]{background:var(--accent);color:var(--canvas);padding-inline:1rem}
+main[data-tone=accent] .subtitle,main[data-tone=accent] .page-images figcaption,main[data-tone=accent] a{color:var(--canvas)}
+main[data-tone=accent] a:focus-visible,main[data-tone=accent] .disclosure summary:focus-visible{outline-color:currentColor}
+main[data-tone=accent] .source-items article,main[data-tone=accent] .portal .block{color:var(--ink)}
+main[data-tone=accent] .source-items article a,main[data-tone=accent] .portal .block a,main[data-tone=accent] .portal a.block{color:var(--accent)}
 .site-header[data-tone=accent] a,footer[data-tone=accent] a{color:inherit}
 .site-header[data-tone=accent] a:focus-visible,footer[data-tone=accent] a:focus-visible{outline-color:var(--canvas)}
 .header-actions,.footer-links{display:flex;flex-wrap:wrap;align-items:center;list-style:none;margin:.6rem 0 0;padding:0;gap:.5rem .85rem}
@@ -355,7 +359,9 @@ function renderSiteFooter(language: Language, view: PublicWebsitePage, sitePath:
   const text = settings.footerDisplay === "expanded" && settings.footerText
     ? `<p class="footer-note">${escapeHtml(settings.footerText)}</p>` : "";
   const links = renderSiteLinks(settings.footerLinks, "footer-links");
-  return brand || identity || text || links ? `<footer data-tone="${settings.footerTone}">${brand}${identity}${text}${links}</footer>` : "";
+  const override = view.page.tones?.footer;
+  const tone = override && override !== "inherit" ? override : settings.footerTone;
+  return brand || identity || text || links ? `<footer data-tone="${tone}">${brand}${identity}${text}${links}</footer>` : "";
 }
 
 function siteBrandingHead(view: PublicWebsitePage) {
@@ -371,6 +377,8 @@ function renderPage(language: Language, view: PublicWebsitePage) {
   const sitePath = base + view.siteId;
   const settings = view.siteLayout;
   const siteHeader = renderSiteBrand(view, sitePath, settings.showHeaderLogo);
+  const headerTone = page.tones?.header && page.tones.header !== "inherit" ? page.tones.header : settings.headerTone;
+  const contentTone = page.tones?.content && page.tones.content !== "inherit" ? page.tones.content : null;
   const blocks = page.blocks.map((block, index) => {
     if (block.type === "text") return `<p class="block">${escapeHtml(block.text)}</p>`;
     if (block.type === "expandable") return `<details class="block disclosure"${block.open ? " open" : ""}><summary>${escapeHtml(block.label)}</summary><p>${escapeHtml(block.text)}</p></details>`;
@@ -385,9 +393,9 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");
-  return document(language, page.seo.title, `<header class="site-header${settings.stickyHeader ? " is-sticky" : ""}" data-layout="${settings.headerLayout}" data-tone="${settings.headerTone}">
+  return document(language, page.seo.title, `<header class="site-header${settings.stickyHeader ? " is-sticky" : ""}" data-layout="${settings.headerLayout}" data-tone="${headerTone}">
     ${siteHeader}${renderNavigation(language, sitePath, view)}${renderSiteLinks(settings.headerActions, "header-actions")}</header>
-    <main><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
+    <main${contentTone ? ` data-tone="${contentTone}"` : ""}><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
     ${renderSiteFooter(language, view, sitePath)}
     ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
