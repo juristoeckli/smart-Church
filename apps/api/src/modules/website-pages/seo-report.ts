@@ -60,9 +60,9 @@ export async function readWebsiteSeoReport(client: Db, departmentId: string, opt
 
   const { rows } = await client.query<PublishedRecord>(`
     SELECT page.id,page.slug,page.published-'blocks' AS published,
-      ARRAY(SELECT block->>'pageId' FROM jsonb_array_elements(
-        CASE WHEN jsonb_typeof(page.published->'blocks')='array' THEN page.published->'blocks' ELSE '[]'::jsonb END
-      ) AS block WHERE block->>'type'='page') AS "linkedPageIds"
+      ARRAY(SELECT target->>'pageId' FROM jsonb_path_query(
+        page.published->'blocks', 'strict $.** ? (@.type == "page")', '{}'::jsonb, true
+      ) AS target) AS "linkedPageIds"
     FROM website_pages page
     WHERE page.department_id=$1 AND page.published IS NOT NULL AND page.published_at<=transaction_timestamp()`, [scope]);
   const { paths } = projectPublishedWebsitePageGraph(rows);

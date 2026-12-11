@@ -70,7 +70,7 @@ export const websitePageHeaderScript = `document.querySelectorAll("[data-page-he
   }
 
   function canAnimate() {
-    return !paused && !reduced.matches && !document.hidden;
+    return !paused && !reduced.matches && !document.hidden && !root.closest("[hidden], details:not([open])");
   }
 
   function release(video) {
@@ -191,6 +191,12 @@ export const websitePageHeaderScript = `document.querySelectorAll("[data-page-he
   });
   reduced.addEventListener("change", syncMotion);
   document.addEventListener("visibilitychange", syncMotion);
+  const containerVisibility = new MutationObserver(syncMotion);
+  for (let parent = root.parentElement; parent; parent = parent.parentElement) {
+    if (parent.matches("details, [data-website-tab-panel]")) {
+      containerVisibility.observe(parent, { attributes: true, attributeFilter: ["hidden", "open"] });
+    }
+  }
   show(0, false);
 });`;
 

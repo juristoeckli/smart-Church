@@ -2,7 +2,12 @@ import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readWebsitePageImageBytes } from "./image-library.js";
-import { maxWebsitePageDepth, normalizeWebsitePageId, websitePagesModuleId } from "./model.js";
+import { normalizeWebsitePageId, websitePageAssetIds, websitePageContentImageIds } from "./model.js";
+import { websitePageHeaderVideoIds } from "./header-slides.js";
+import { flattenWebsitePageBlocks } from "./page-containers.js";
+import { isWebsiteContactFormBlockOpen } from "./contact-form-block.js";
+import { isWebsiteContactFormAccepting, readWebsiteContactForm } from "./contact-forms.js";
+import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from "./published-page-reference.js";
 import { readWebsiteSiteBrandingSnapshot, websiteBrandingImageIds } from "./site-branding.js";
 
 const base = "/api/public/website-pages-media/";
@@ -37,54 +42,26 @@ async function readImageSnapshot(pool: Pool, load: (client: PoolClient) => Promi
 export async function readPublishedWebsiteMediaDepartment(
   client: PoolClient, siteId: string, pageId: string, mediaId: string, kind: "image" | "asset",
 ) {
-  const { rows: [owner] } = await client.query<{ department_id: string }>(`
-    WITH RECURSIVE site AS (
-      SELECT settings.department_id FROM website_page_settings settings JOIN departments department ON department.id=settings.department_id
-       WHERE settings.site_id=$1 AND settings.enabled AND $5=ANY(department.enabled_modules)
-    ), ancestry AS (
-      SELECT page.department_id,page.published->>'parentId' AS parent,1 AS depth
-        FROM site JOIN website_pages page USING(department_id)
-       WHERE page.id=$2 AND page.published_at<=transaction_timestamp()
-         AND (($6='asset' AND page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','asset','assetId',$3::text)))
-           OR ($6='asset' AND (page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','video','assetId',$3::text))
-                OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','video','mobileAssetId',$3::text))))
-           OR ($6='image' AND (page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
-           OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','gallery','imageIds',jsonb_build_array($3::text)))
-           OR page.published->'seo'->>'imageId'=$3::text
-           OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','teaser','cards',jsonb_build_array(jsonb_build_object('imageId',$3::text))))
-           OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','slider','slides',jsonb_build_array(jsonb_build_object('imageId',$3::text))))
-           OR EXISTS (
-             SELECT 1 FROM jsonb_array_elements(page.published->'blocks') AS block
-             JOIN website_contact_forms form ON form.department_id=page.department_id AND form.id::text=block->>'formId'
-             WHERE block->>'type'='contact-form' AND block->>'imageId'=$3::text AND form.archived_at IS NULL
-               AND (form.store_inbox OR cardinality(form.email_recipients)>0)
-               AND (block->>'opensAt' IS NULL OR (block->>'opensAt')::timestamptz<=transaction_timestamp())
-               AND (block->>'closesAt' IS NULL OR (block->>'closesAt')::timestamptz>transaction_timestamp())
-           )
-           OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
-           OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','image','mobileImageId',$3::text))
-           OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','video','posterImageId',$3::text))
-           OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','video','mobilePosterImageId',$3::text)))))
-      UNION ALL
-      SELECT parent.department_id,parent.published->>'parentId',ancestry.depth + 1
-        FROM ancestry JOIN website_pages parent ON parent.department_id=ancestry.department_id AND parent.id=ancestry.parent::uuid
-       WHERE ancestry.depth<$4 AND parent.published_at<=transaction_timestamp()
-    )
-    SELECT department_id FROM ancestry WHERE parent IS NULL`,
-  [siteId, pageId, mediaId, maxWebsitePageDepth, websitePagesModuleId, kind]);
-  return owner?.department_id ?? null;
+  const page = await readPublishedWebsitePageReference(client, siteId, pageId);
+  if (!page) return null;
+  const { content, departmentId, now } = page;
+  if (kind === "asset") {
+    const referenced = websitePageAssetIds(content.blocks).includes(mediaId) || websitePageHeaderVideoIds(content.header).includes(mediaId);
+    return referenced ? departmentId : null;
+  }
+  if (websitePageContentImageIds(content, false).includes(mediaId)) return departmentId;
+  const forms = new Set(flattenWebsitePageBlocks(content.blocks).flatMap(block =>
+    block.type === "contact-form" && block.imageId === mediaId && isWebsiteContactFormBlockOpen(block, now) ? [block.formId] : []));
+  for (const id of forms) if (isWebsiteContactFormAccepting(await readWebsiteContactForm(client, departmentId, id))) return departmentId;
+  return null;
 }
 
 async function readBrandingImage(client: PoolClient, siteId: string, imageId: string) {
-  const { rows: [owner] } = await client.query<{ department_id: string }>(`
-    SELECT settings.department_id FROM website_page_settings settings
-    JOIN departments department ON department.id=settings.department_id
-    WHERE settings.site_id=$1 AND settings.enabled AND $2=ANY(department.enabled_modules)`,
-  [siteId, websitePagesModuleId]);
-  if (!owner) return null;
-  const setting = await readWebsiteSiteBrandingSnapshot(client, owner.department_id);
+  const department = await readEnabledWebsiteDepartment(client, siteId);
+  if (!department) return null;
+  const setting = await readWebsiteSiteBrandingSnapshot(client, department);
   if (!setting || !websiteBrandingImageIds(setting.branding).includes(imageId)) return null;
-  return readWebsitePageImageBytes(client, owner.department_id, imageId);
+  return readWebsitePageImageBytes(client, department, imageId);
 }
 
 export function registerPublicWebsitePageImages(app: FastifyInstance, context: Context) {

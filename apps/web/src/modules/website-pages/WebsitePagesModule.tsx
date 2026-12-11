@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance } from "@smart-church/contracts";
 import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
@@ -23,13 +23,19 @@ import { WebsiteEditorialBlockFields, WebsiteEditorialBlockPreview, emptyWebsite
   emptyWebsiteSliderBlock, websiteEditorialBlockReady, type WebsiteEditorialBlock } from "./WebsiteEditorialBlocks";
 import { WebsiteExpandableBlockFields, WebsiteExpandableBlockPreview, type WebsiteExpandableBlock } from "./WebsiteExpandableBlock";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview, type GalleryBlock, type ImageBlock } from "./WebsitePageImageBlocks";
+import {
+  emptyWebsiteDisclosureBlock, emptyWebsiteSectionBlock, emptyWebsiteTabsBlock, maxWebsiteContainerDepth,
+  WebsitePageContainerFields, WebsitePageContainerPreview, websitePageContainerFieldsReady,
+  type WebsitePageContainerPath, type WebsitePageDisclosureBlock, type WebsitePageSectionBlock, type WebsitePageTabsBlock,
+} from "./WebsitePageContainers";
 import "./website-pages.css";
 
 type CalendarBlock = { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null };
 type GroupsBlock = { type: "groups"; label: string; directoryId: string; limit: number; categoryId: string | null; targetGroupId: string | null; ageGroupId: string | null };
 type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: number; groupId: string | null; topicId: string | null };
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
-type Block = { type: "text"; text: string } | { type: "link"; label: string; href: string }
+type Block = WebsitePageDisclosureBlock<Block> | WebsitePageSectionBlock<Block> | WebsitePageTabsBlock<Block>
+  | { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
   | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock | WebsiteEditorialBlock;
 type SectionChoice = { id: string; title: string };
@@ -162,13 +168,23 @@ function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; so
 
 const blockTitles = { text: "Text block", link: "Link block", page: "Page link block", people: "People section block",
   calendar: "Calendar section block", groups: "Groups section block", news: "News section block",
-  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", expandable: "Expandable content", asset: "Hosted media or download", "contact-form": "Contact form block", button: "Button block", teaser: "Teaser card row", slider: "Content slider" } as const;
+  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", expandable: "Expandable content", asset: "Hosted media or download", "contact-form": "Contact form block", button: "Button block", teaser: "Teaser card row", slider: "Content slider", disclosure: "Expandable section", section: "Coloured section", tabs: "Tabbed content" } as const;
 
-function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, assetRefresh, contactRefresh, onPeopleSearch, onChange, t }: {
+const maxPageBlocks = 60;
+
+function walkDraftBlocks(blocks: readonly Block[]): Block[] {
+  return blocks.flatMap(block => [block, ...(block.type === "tabs" ? block.tabs.flatMap(tab => walkDraftBlocks(tab.blocks))
+    : block.type === "section" || block.type === "disclosure" ? walkDraftBlocks(block.blocks) : [])]);
+}
+
+function BlocksEditor(props: {
   values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources; scope: Context; imageRefresh: number; assetRefresh: number; contactRefresh: number;
   onPeopleSearch: (query: string) => void;
-  onChange: (value: Block[]) => void; t: Translate;
+  onChange: (value: Block[]) => void; t: Translate; totalBlocks: number; depth?: number; path?: WebsitePageContainerPath;
 }) {
+  const { values, choices, people, sources, scope, imageRefresh, assetRefresh, contactRefresh, onPeopleSearch, onChange, t,
+    totalBlocks, depth = 0, path = [] } = props;
+  const full = totalBlocks >= maxPageBlocks;
   const [peopleQuery, setPeopleQuery] = useState("");
   function update(index: number, value: Block) {
     onChange(values.map((block, position) => position === index ? value : block));
@@ -179,15 +195,19 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, a
     onChange(next);
   }
   return <section className="website-pages-block-form">
-    <h3>{t("Page content")}</h3>
-    {values.some(block => block.type === "people") && <div className="website-page-actions">
+    {depth === 0 && <h3>{t("Page content")}</h3>}
+    {depth === 0 && walkDraftBlocks(values).some(block => block.type === "people") && <div className="website-page-actions">
       <label>{t("Search People sections")}<input type="search" maxLength={120} value={peopleQuery}
         onChange={event => setPeopleQuery(event.target.value)} /></label>
       <button type="button" onClick={() => onPeopleSearch(peopleQuery.trim())}>{t("Search")}</button>
     </div>}
     {values.map((block, index) => <fieldset key={index}>
       <legend>{t(blockTitles[block.type])}</legend>
-      {block.type === "button" || block.type === "teaser" || block.type === "slider"
+      {block.type === "disclosure" || block.type === "section" || block.type === "tabs"
+        ? <WebsitePageContainerFields<Block> block={block} t={t} path={[...path, index]} depth={depth + 1}
+            onChange={value => update(index, value)} renderBlocks={(blocks, change, childPath, childDepth) =>
+              <BlocksEditor {...props} values={blocks} onChange={change} path={childPath} depth={childDepth - 1} />} />
+      : block.type === "button" || block.type === "teaser" || block.type === "slider"
         ? <WebsiteEditorialBlockFields block={block} scope={scope} imageRefresh={imageRefresh} t={t} onChange={value => update(index, value)} />
       : block.type === "contact-form" ? <WebsiteContactFormBlockFields block={block} scope={scope} t={t}
         refresh={contactRefresh} imageRefresh={imageRefresh} onChange={value => update(index, value)} />
@@ -225,23 +245,26 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, a
       </div>
     </fieldset>)}
     <div className="website-page-actions">
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyText])}>{t("Add text")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyLink])}>{t("Add link")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyPage])}>{t("Link to a page")}</button>
-      <button type="button" disabled={values.length >= 60 || !people.length} onClick={() => onChange([...values, emptyPeople])}>{t("Add People section")}</button>
-      <button type="button" disabled={values.length >= 60 || !sources.calendars.length} onClick={() => onChange([...values, emptyCalendar])}>{t("Add Calendar section")}</button>
-      <button type="button" disabled={values.length >= 60 || !sources.groups.length} onClick={() => onChange([...values, emptyGroups])}>{t("Add Groups section")}</button>
-      <button type="button" disabled={values.length >= 60 || !sources.news.length} onClick={() => onChange([...values, emptyNews])}>{t("Add News section")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyImage])}>{t("Add image")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyGallery])}>{t("Add image gallery")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAudio])}>{t("Add audio")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyVideo])}>{t("Add video")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAsset])}>{t("Add hosted media or download")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyWebsiteButtonBlock])}>{t("Add button")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyWebsiteTeaserBlock])}>{t("Add teaser card row")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyWebsiteSliderBlock])}>{t("Add content slider")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyWebsiteContactFormBlock])}>{t("Add contact form")}</button>
-      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyExpandable])}>{t("Add expandable content")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyText])}>{t("Add text")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyLink])}>{t("Add link")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyPage])}>{t("Link to a page")}</button>
+      <button type="button" disabled={full || !people.length} onClick={() => onChange([...values, emptyPeople])}>{t("Add People section")}</button>
+      <button type="button" disabled={full || !sources.calendars.length} onClick={() => onChange([...values, emptyCalendar])}>{t("Add Calendar section")}</button>
+      <button type="button" disabled={full || !sources.groups.length} onClick={() => onChange([...values, emptyGroups])}>{t("Add Groups section")}</button>
+      <button type="button" disabled={full || !sources.news.length} onClick={() => onChange([...values, emptyNews])}>{t("Add News section")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyImage])}>{t("Add image")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyGallery])}>{t("Add image gallery")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyAudio])}>{t("Add audio")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyVideo])}>{t("Add video")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyAsset])}>{t("Add hosted media or download")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyWebsiteButtonBlock])}>{t("Add button")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyWebsiteTeaserBlock])}>{t("Add teaser card row")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyWebsiteSliderBlock])}>{t("Add content slider")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyWebsiteContactFormBlock])}>{t("Add contact form")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyExpandable])}>{t("Add expandable content")}</button>
+      <button type="button" disabled={full || depth >= maxWebsiteContainerDepth} onClick={() => onChange([...values, emptyWebsiteDisclosureBlock])}>{t("Add expandable section")}</button>
+      <button type="button" disabled={full || depth >= maxWebsiteContainerDepth} onClick={() => onChange([...values, emptyWebsiteSectionBlock])}>{t("Add coloured section")}</button>
+      <button type="button" disabled={full || depth >= maxWebsiteContainerDepth} onClick={() => onChange([...values, emptyWebsiteTabsBlock])}>{t("Add tabbed content")}</button>
     </div>
   </section>;
 }
@@ -325,7 +348,8 @@ function safeLocalHref(value: string | null | undefined) {
 
 function pageDraftComplete(content: Content) {
   return websitePageHeaderDraftComplete(content.header)
-    && content.blocks.every(block => {
+    && walkDraftBlocks(content.blocks).every(block => {
+      if (block.type === "disclosure" || block.type === "section" || block.type === "tabs") return websitePageContainerFieldsReady(block);
       if (block.type === "contact-form") return websiteContactFormBlockReady(block);
       return block.type !== "button" && block.type !== "teaser" && block.type !== "slider" || websiteEditorialBlockReady(block);
     });
@@ -426,8 +450,9 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
   const { departmentId, csrfToken, language } = scope;
   const tones = content.tones;
   const styled = Boolean(tones && Object.values(tones).some(tone => tone !== "inherit"));
+  const usePalette = styled || walkDraftBlocks(content.blocks).some(block => block.type === "section");
   useEffect(() => {
-    if (!styled) return;
+    if (!usePalette) return;
     const controller = new AbortController();
     const activeScope = { departmentId, csrfToken, language };
     void Promise.all([
@@ -437,22 +462,46 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
       if (!controller.signal.aborted) setDesign({ departmentId, appearance, headerTone, footerTone });
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [departmentId, csrfToken, language, styled, designRefresh]);
+  }, [departmentId, csrfToken, language, usePalette, designRefresh]);
   const activeDesign = design?.departmentId === departmentId ? design : null;
   const palette = activeDesign ? websiteAppearanceColors(activeDesign.appearance) : websiteAppearancePalettes.default;
-  const variables = styled ? Object.fromEntries(["light", "dark"].flatMap(raw => {
+  const variables = usePalette ? Object.fromEntries(["light", "dark"].flatMap(raw => {
     const mode = raw as "light" | "dark";
     return websiteAppearanceColorKeys.map(key => [`--preview-${mode}-${key}`, palette[mode][key]]);
   })) as CSSProperties : undefined;
   const header = tones?.header === "inherit" ? activeDesign?.headerTone ?? "canvas" : tones?.header;
   const footer = tones?.footer === "inherit" ? activeDesign?.footerTone ?? "canvas" : tones?.footer;
+  function renderBlocks(blocks: Block[], blockPath: WebsitePageContainerPath = [], depth = 1): ReactNode {
+    return blocks.map((block, index) => {
+      if (block.type === "disclosure" || block.type === "section" || block.type === "tabs")
+        return <WebsitePageContainerPreview<Block> key={index} block={block} t={t} path={[...blockPath, index]} depth={depth} renderBlocks={renderBlocks} />;
+      if (block.type === "text") return <p key={index} data-no-translate>{block.text}</p>;
+      if (block.type === "people") return <PeopleBlockPreview key={index} sectionId={block.sectionId} label={block.label} scope={scope} t={t} />;
+      if (block.type === "calendar" || block.type === "groups" || block.type === "news") return <LiveBlockPreview key={index} block={block} scope={scope} t={t} />;
+      if (block.type === "image" || block.type === "gallery") {
+        return <WebsitePageImageBlockPreview key={index} block={block} scope={scope} t={t} refresh={imageRefresh} />;
+      }
+      if (block.type === "button" || block.type === "teaser" || block.type === "slider")
+        return <WebsiteEditorialBlockPreview key={index} block={block} scope={scope} imageRefresh={imageRefresh} t={t} />;
+      if (block.type === "contact-form") return <WebsiteContactFormBlockPreview key={index} block={block} scope={scope}
+        t={t} refresh={contactRefresh} imageRefresh={imageRefresh} />;
+      if (block.type === "asset") return <WebsitePageAssetBlockPreview key={index} block={block} scope={scope} t={t} refresh={assetRefresh} />;
+      if (block.type === "audio" || block.type === "video") {
+        return <WebsiteMediaBlockPreview key={index} block={block} t={t} />;
+      }
+      if (block.type === "expandable") return <WebsiteExpandableBlockPreview key={index} block={block} t={t} />;
+      const href = block.type === "link" ? freezeLink(block.href) : null;
+      return href ? <a key={index} href={href} target="_blank" rel="noopener noreferrer" data-no-translate>{block.label}</a>
+        : <span key={index} data-no-translate>{block.label}</span>;
+    });
+  }
   return <section className="website-pages-preview" aria-label={t("Live draft preview")}>
     <header><h3>{t("Live draft preview")}</h3><label>{t("Preview width")}
       <select value={viewport} onChange={event => setViewport(event.target.value as typeof viewport)}>
         <option value="desktop">{t("Desktop")}</option><option value="tablet">{t("Tablet")}</option><option value="mobile">{t("Mobile")}</option>
       </select>
     </label></header>
-    <article className={"website-pages-preview-frame " + viewport + (styled ? " has-preview-tones" : "")} style={variables}>
+    <article className={"website-pages-preview-frame " + viewport + (usePalette ? " has-preview-tones" : "")} style={variables}>
       {(styled || content.header) && <div className="website-preview-header-region" data-placement={content.header?.placement}>
         <header className="website-tone-region website-preview-slide-brand" data-tone={header} aria-label={t("Header color style")}>
           <strong data-no-translate>{siteTitle || t("Website title")}</strong>
@@ -464,26 +513,7 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
       <h2 data-no-translate>{content.title || t("Untitled page")}</h2>
       {content.subtitle && <p data-no-translate>{content.subtitle}</p>}
       <div className={"website-page-blocks " + content.layout}>
-        {content.blocks.map((block, index) => {
-          if (block.type === "text") return <p key={index} data-no-translate>{block.text}</p>;
-          if (block.type === "people") return <PeopleBlockPreview key={index} sectionId={block.sectionId} label={block.label} scope={scope} t={t} />;
-          if (block.type === "calendar" || block.type === "groups" || block.type === "news") return <LiveBlockPreview key={index} block={block} scope={scope} t={t} />;
-          if (block.type === "image" || block.type === "gallery") {
-            return <WebsitePageImageBlockPreview key={index} block={block} scope={scope} t={t} refresh={imageRefresh} />;
-          }
-          if (block.type === "button" || block.type === "teaser" || block.type === "slider")
-            return <WebsiteEditorialBlockPreview key={index} block={block} scope={scope} imageRefresh={imageRefresh} t={t} />;
-          if (block.type === "contact-form") return <WebsiteContactFormBlockPreview key={index} block={block} scope={scope}
-            t={t} refresh={contactRefresh} imageRefresh={imageRefresh} />;
-          if (block.type === "asset") return <WebsitePageAssetBlockPreview key={index} block={block} scope={scope} t={t} refresh={assetRefresh} />;
-          if (block.type === "audio" || block.type === "video") {
-            return <WebsiteMediaBlockPreview key={index} block={block} t={t} />;
-          }
-          if (block.type === "expandable") return <WebsiteExpandableBlockPreview key={index} block={block} t={t} />;
-          const href = block.type === "link" ? freezeLink(block.href) : null;
-          return href ? <a key={index} href={href} target="_blank" rel="noopener noreferrer" data-no-translate>{block.label}</a>
-            : <span key={index} data-no-translate>{block.label}</span>;
-        })}
+        {renderBlocks(content.blocks)}
       </div>
       </div>
       {styled && <footer className="website-tone-region" data-tone={footer}>{t("Footer color style")}</footer>}
@@ -708,7 +738,7 @@ function WebsitePagesLocation(scope: Context) {
             <WebsitePageToneFields value={current.tones ?? defaultWebsitePageTones} t={t} onChange={tones => edit({ tones })} />
             <WebsitePageHeaderFields value={current.header ?? null} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh}
               t={t} onChange={header => edit({ header })} />
-            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
+            <BlocksEditor values={current.blocks} totalBlocks={walkDraftBlocks(current.blocks).length} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
             <button className="button button-primary" type="submit" disabled={!dirty || !pageDraftComplete(current)}>{t("Save page draft")}</button>
           </fieldset>
         </form>

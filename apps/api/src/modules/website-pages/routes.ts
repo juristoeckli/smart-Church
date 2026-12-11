@@ -12,6 +12,7 @@ import { registerPublicWebsitePages } from "./public-page.js";
 import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from "./image-library.js";
 import { readWebsitePageAssetMetadata, registerWebsitePageAssetLibrary } from "./asset-library.js";
 import { websitePageHeaderLinkIds, websitePageHeaderVideoIds } from "./header-slides.js";
+import { flattenWebsitePageBlocks } from "./page-containers.js";
 import { readWebsiteContactForm, registerWebsiteContactForms } from "./contact-forms.js";
 import { startWebsiteContactFormDeliveryWorker } from "./contact-form-deliveries.js";
 import { registerWebsiteContactFormInbox } from "./contact-form-inbox.js";
@@ -187,7 +188,9 @@ async function liveSourcesAreScoped(client: PoolClient, departmentId: string, bl
 async function pageLinksAreScoped(
   client: PoolClient, departmentId: string, graph: Graph, content: WebsitePageContent, previous?: WebsitePageContent,
 ) {
-  if (!await liveSourcesAreScoped(client, departmentId, content.blocks, previous?.blocks ?? [])) return false;
+  const currentBlocks = flattenWebsitePageBlocks(content.blocks);
+  const previousBlocks = flattenWebsitePageBlocks(previous?.blocks ?? []);
+  if (!await liveSourcesAreScoped(client, departmentId, currentBlocks, previousBlocks)) return false;
   const images = websitePageContentImageIds(content);
   if (images.length) {
     const { rowCount: foreignImage } = await client.query(
@@ -214,18 +217,18 @@ async function pageLinksAreScoped(
       return asset ? asset.kind !== "video" : !retainedVideos.has(id);
     })) return false;
   }
-  const forms = [...new Set(content.blocks.flatMap(item => item.type === "contact-form" ? [item.formId] : []))];
+  const forms = [...new Set(currentBlocks.flatMap(item => item.type === "contact-form" ? [item.formId] : []))];
   if (forms.length) {
     const { rowCount: foreignForm } = await client.query(
       "SELECT 1 FROM website_contact_forms WHERE department_id<>$1 AND id=ANY($2::uuid[]) LIMIT 1", [departmentId, forms],
     );
     if (foreignForm) return false;
-    const retained = new Set(previous?.blocks.flatMap(item => item.type === "contact-form" ? [item.formId] : []));
+    const retained = new Set(previousBlocks.flatMap(item => item.type === "contact-form" ? [item.formId] : []));
     for (const id of forms) if (!retained.has(id) && !await readWebsiteContactForm(client, departmentId, id)) return false;
   }
-  const people = [...new Set(content.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []))];
+  const people = [...new Set(currentBlocks.flatMap(item => item.type === "people" ? [item.sectionId] : []))];
   if (people.length) {
-    const retainedPeople = new Set(previous?.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []));
+    const retainedPeople = new Set(previousBlocks.flatMap(item => item.type === "people" ? [item.sectionId] : []));
     const { rows: [schema] } = await client.query<{ installed: boolean }>(
       "SELECT to_regclass('public.people_website_sections') IS NOT NULL AS installed",
     );
@@ -241,7 +244,7 @@ async function pageLinksAreScoped(
     }
   }
   const pageTargets = (entry?: WebsitePageContent) => [
-    ...(entry?.blocks.flatMap(websitePageBlockLinkIds) ?? []),
+    ...(flattenWebsitePageBlocks(entry?.blocks ?? []).flatMap(websitePageBlockLinkIds)),
     ...websitePageHeaderLinkIds(entry?.header),
   ];
   const retained = new Set(pageTargets(previous));

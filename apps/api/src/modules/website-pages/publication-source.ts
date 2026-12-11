@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import {
   isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
-  type WebsitePageBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav, type WebsitePageTones,
+  type WebsitePageBlock, type WebsitePageLeafBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav, type WebsitePageTones,
 } from "./model.js";
 
 import { readWebsitePagePeopleContent, type WebsitePagePeopleContent } from "./people-content.js";
@@ -14,6 +14,7 @@ import { isWebsiteContactFormBlockOpen, type WebsiteContactFormBlock } from "./c
 import { isWebsiteContactFormAccepting, readWebsiteContactForm, type WebsiteContactForm } from "./contact-forms.js";
 import { websiteContactFormAction } from "./contact-submissions.js";
 import type { PublicWebsiteEditorialBlock, PublicWebsiteEditorialCard } from "./editorial-presentation.js";
+import type { WebsitePageBlockTree } from "./page-containers.js";
 import type { WebsiteEditorialCard } from "./editorial-blocks.js";
 import { websitePageAssetHref } from "./public-asset.js";
 import { websitePageHeaderVideoIds, type WebsitePageHeader } from "./header-slides.js";
@@ -30,7 +31,8 @@ type Db = Pick<PoolClient, "query">;
 type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
 type PublicImage = WebsitePageImageMetadata & { href: string };
-type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" }>
+type PublicBlock = WebsitePageBlockTree<PublicLeafBlock>;
+type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" }>
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
   | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] }
@@ -100,29 +102,30 @@ export function projectPublishedWebsitePageGraph(nodes: Iterable<PublishedNode>)
 export async function readPublishedWebsitePage(
   client: PoolClient, requestedSiteId: string, segments: readonly string[],
 ): Promise<PublicWebsitePage | null> {
-  const siteId = normalizeWebsitePageId(requestedSiteId);
-  if (!siteId || segments.length > maxWebsitePageDepth || !segments.every(isWebsitePageSlug)) return null;
+  const requestedSite = normalizeWebsitePageId(requestedSiteId);
+  if (!requestedSite || segments.length > maxWebsitePageDepth || !segments.every(isWebsitePageSlug)) return null;
   const { rows: [site] } = await client.query<PublicSettings>(`
     SELECT settings.department_id AS "departmentId",settings.site_id AS "siteId",settings.title,settings.home_page_id AS "homePageId"
       FROM website_page_settings settings JOIN departments site ON site.id=settings.department_id
-     WHERE settings.site_id=$1 AND settings.enabled AND $2=ANY(site.enabled_modules)`, [siteId, websitePagesModuleId]);
+     WHERE settings.site_id=$1 AND settings.enabled AND $2=ANY(site.enabled_modules)`, [requestedSite, websitePagesModuleId]);
   if (!site) return null;
+  const { siteId } = site;
 
   const { rows } = await client.query<PublishedNode>(`
     SELECT id,slug,published-'blocks' AS published FROM website_pages
      WHERE department_id=$1 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [site.departmentId]);
   const graph = projectPublishedWebsitePageGraph(rows);
   const home = site.homePageId && graph.paths.has(site.homePageId) ? site.homePageId : graph.defaultHomePageId;
-  const id = segments.length ? graph.pageIds.get("/" + segments.join("/")) : home;
-  const path = id ? graph.paths.get(id)?.path : null;
-  if (!id || !path) return null;
+  const candidateId = segments.length ? graph.pageIds.get("/" + segments.join("/")) : home;
+  const path = candidateId ? graph.paths.get(candidateId)?.path : null;
+  if (!candidateId || !path) return null;
+  const id: string = candidateId;
 
   const { rows: [page] } = await client.query<{ published: unknown; now: Date }>(`
     SELECT published,transaction_timestamp() AS now FROM website_pages
      WHERE department_id=$1 AND id=$2 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [site.departmentId, id]);
   const content = normalizeWebsitePageContent(page?.published);
   if (!page || !content) return null;
-  const blocks: PublicBlock[] = [];
   const peopleSections = new Map<string, WebsitePagePeopleContent | null>();
   const calendarSources = new Map<string, WebsitePageCalendarContent | null>();
   const groupSources = new Map<string, WebsitePageGroupsContent | null>();
@@ -180,73 +183,92 @@ export async function readPublishedWebsitePage(
   const seoAsset = seoAssetId ? media.get(seoAssetId) : null;
   const seo = { title: content.seo?.title || content.title, description: websitePageSearchDescription(content.seo, content.subtitle),
     image: seoAsset && seoAssetId ? { ...seoAsset, href: websitePageImageHref(siteId, id, seoAssetId) } : null };
-  for (const item of content.blocks) {
-    if (item.type === "people") {
-      if (!peopleSections.has(item.sectionId)) {
-        peopleSections.set(item.sectionId, await readWebsitePagePeopleContent(client, site.departmentId, item.sectionId));
+  async function project(sourceBlocks: WebsitePageBlock[]): Promise<PublicBlock[]> {
+    const blocks: PublicBlock[] = [];
+    for (const item of sourceBlocks) {
+      if (item.type === "disclosure" || item.type === "section") {
+        const children = await project(item.blocks);
+        if (children.length) blocks.push({ ...item, blocks: children });
+        continue;
       }
-      const people = peopleSections.get(item.sectionId);
-      if (people?.cards.length) blocks.push({ type: "people", title: item.label || people.title, cards: people.cards });
-    } else if (item.type === "calendar") {
-      const { label, calendarPageId, ...options } = item;
-      const key = JSON.stringify([calendarPageId, options.calendarId, options.topicKey, options.limit]);
-      if (!calendarSources.has(key)) {
-        calendarSources.set(key, await readWebsitePageCalendarContent(client, site.departmentId, calendarPageId, options));
+      if (item.type === "tabs") {
+        const tabs: { label: string; blocks: PublicBlock[] }[] = [];
+        for (const tab of item.tabs) {
+          const children = await project(tab.blocks);
+          if (children.length) tabs.push({ label: tab.label, blocks: children });
+        }
+        if (tabs.length) blocks.push({ ...item, tabs });
+        continue;
       }
-      const source = calendarSources.get(key);
-      if (source) blocks.push({ type: "calendar", title: label || source.title, agendaHref: source.agendaHref, occurrences: source.occurrences });
-    } else if (item.type === "groups") {
-      const { label, directoryId, ...options } = item;
-      const key = JSON.stringify([directoryId, options.categoryId, options.targetGroupId, options.ageGroupId, options.limit]);
-      if (!groupSources.has(key)) {
-        groupSources.set(key, await readWebsitePageGroupsContent(client, site.departmentId, directoryId, options));
+      if (item.type === "people") {
+        if (!peopleSections.has(item.sectionId)) {
+          peopleSections.set(item.sectionId, await readWebsitePagePeopleContent(client, site.departmentId, item.sectionId));
+        }
+        const people = peopleSections.get(item.sectionId);
+        if (people?.cards.length) blocks.push({ type: "people", title: item.label || people.title, cards: people.cards });
+      } else if (item.type === "calendar") {
+        const { label, calendarPageId, ...options } = item;
+        const key = JSON.stringify([calendarPageId, options.calendarId, options.topicKey, options.limit]);
+        if (!calendarSources.has(key)) {
+          calendarSources.set(key, await readWebsitePageCalendarContent(client, site.departmentId, calendarPageId, options));
+        }
+        const source = calendarSources.get(key);
+        if (source) blocks.push({ type: "calendar", title: label || source.title, agendaHref: source.agendaHref, occurrences: source.occurrences });
+      } else if (item.type === "groups") {
+        const { label, directoryId, ...options } = item;
+        const key = JSON.stringify([directoryId, options.categoryId, options.targetGroupId, options.ageGroupId, options.limit]);
+        if (!groupSources.has(key)) {
+          groupSources.set(key, await readWebsitePageGroupsContent(client, site.departmentId, directoryId, options));
+        }
+        const source = groupSources.get(key);
+        if (source) blocks.push({ type: "groups", title: label || source.title, directoryHref: source.directoryHref, groups: source.groups });
+      } else if (item.type === "news") {
+        const { label, newsPageId, ...options } = item;
+        const key = JSON.stringify([newsPageId, options.groupId, options.topicId, options.limit]);
+        if (!newsSources.has(key)) {
+          newsSources.set(key, await readWebsitePageNewsContent(client, site.departmentId, newsPageId, options));
+        }
+        const source = newsSources.get(key);
+        if (source) blocks.push({ type: "news", title: label || source.title, newsHref: source.newsHref, articles: source.articles });
+      } else if (item.type === "image" || item.type === "gallery") {
+        const images = (item.type === "image" ? [item.imageId] : item.imageIds).flatMap(imageId => {
+          const entry = media.get(imageId);
+          return entry ? [{ ...entry, href: websitePageImageHref(siteId, id, imageId) }] : [];
+        });
+        if (images.length) blocks.push({ type: "images", title: item.label, gallery: item.type === "gallery", images });
+      } else if (item.type === "button") {
+        const href = resolveEditorialHref(item.link);
+        if (href) blocks.push({ type: "button", label: item.label, href, style: item.style });
+      } else if (item.type === "teaser") {
+        blocks.push({ ...item, cards: item.cards.map(projectEditorialCard) });
+      } else if (item.type === "slider") {
+        const slides = item.slides.map(projectEditorialCard);
+        if (slides.some(slide => slide.title || slide.text || slide.image)) blocks.push({ ...item, slides });
+      } else if (item.type === "contact-form") {
+        if (!isWebsiteContactFormBlockOpen(item, page.now)) continue;
+        if (!forms.has(item.formId)) forms.set(item.formId, await readWebsiteContactForm(client, site.departmentId, item.formId));
+        const form = forms.get(item.formId);
+        if (!form || !isWebsiteContactFormAccepting(form)) continue;
+        const image = item.imageId ? media.get(item.imageId) : null;
+        blocks.push({ type: "contact-form", title: item.label || form.title, description: item.description, layout: item.layout,
+          action: websiteContactFormAction(siteId, id, form.id), image: image && item.imageId
+            ? { ...image, href: websitePageImageHref(siteId, id, item.imageId) } : null });
+      } else if (item.type === "asset") {
+        const asset = assets.get(item.assetId);
+        if (asset) blocks.push({ type: "asset", title: item.label || asset.title,
+          href: websitePageAssetHref(siteId, id, item.assetId), kind: asset.kind });
+      } else if (item.type === "audio" || item.type === "video") {
+        const source = normalizeWebsiteMediaSource(item.url);
+        if (source) blocks.push({ type: "media", title: item.label, source });
+      } else if (item.type !== "page") blocks.push(item);
+      else {
+        const href = graph.paths.get(item.pageId)?.path;
+        if (href) blocks.push({ type: "link", label: item.label, href });
       }
-      const source = groupSources.get(key);
-      if (source) blocks.push({ type: "groups", title: label || source.title, directoryHref: source.directoryHref, groups: source.groups });
-    } else if (item.type === "news") {
-      const { label, newsPageId, ...options } = item;
-      const key = JSON.stringify([newsPageId, options.groupId, options.topicId, options.limit]);
-      if (!newsSources.has(key)) {
-        newsSources.set(key, await readWebsitePageNewsContent(client, site.departmentId, newsPageId, options));
-      }
-      const source = newsSources.get(key);
-      if (source) blocks.push({ type: "news", title: label || source.title, newsHref: source.newsHref, articles: source.articles });
-    } else if (item.type === "image" || item.type === "gallery") {
-      const images = (item.type === "image" ? [item.imageId] : item.imageIds).flatMap(imageId => {
-        const entry = media.get(imageId);
-        return entry ? [{ ...entry, href: websitePageImageHref(siteId, id, imageId) }] : [];
-      });
-      if (images.length) blocks.push({ type: "images", title: item.label, gallery: item.type === "gallery", images });
-    } else if (item.type === "button") {
-      const href = resolveEditorialHref(item.link);
-      if (href) blocks.push({ type: "button", label: item.label, href, style: item.style });
-    } else if (item.type === "teaser") {
-      blocks.push({ ...item, cards: item.cards.map(projectEditorialCard) });
-    } else if (item.type === "slider") {
-      const slides = item.slides.map(projectEditorialCard);
-      if (slides.some(slide => slide.title || slide.text || slide.image)) blocks.push({ ...item, slides });
-    } else if (item.type === "contact-form") {
-      if (!isWebsiteContactFormBlockOpen(item, page.now)) continue;
-      if (!forms.has(item.formId)) forms.set(item.formId, await readWebsiteContactForm(client, site.departmentId, item.formId));
-      const form = forms.get(item.formId);
-      if (!form || !isWebsiteContactFormAccepting(form)) continue;
-      const image = item.imageId ? media.get(item.imageId) : null;
-      blocks.push({ type: "contact-form", title: item.label || form.title, description: item.description, layout: item.layout,
-        action: websiteContactFormAction(siteId, id, form.id), image: image && item.imageId
-          ? { ...image, href: websitePageImageHref(siteId, id, item.imageId) } : null });
-    } else if (item.type === "asset") {
-      const asset = assets.get(item.assetId);
-      if (asset) blocks.push({ type: "asset", title: item.label || asset.title,
-        href: websitePageAssetHref(siteId, id, item.assetId), kind: asset.kind });
-    } else if (item.type === "audio" || item.type === "video") {
-      const source = normalizeWebsiteMediaSource(item.url);
-      if (source) blocks.push({ type: "media", title: item.label, source });
-    } else if (item.type !== "page") blocks.push(item);
-    else {
-      const href = graph.paths.get(item.pageId)?.path;
-      if (href) blocks.push({ type: "link", label: item.label, href });
     }
+    return blocks;
   }
+  const blocks = await project(content.blocks);
   const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
   const appearance = await readPublicWebsiteSiteAppearance(client, site.departmentId);
   const branding = await readPublicWebsiteSiteBranding(client, site.departmentId);

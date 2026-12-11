@@ -8,6 +8,9 @@ import { defaultWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site
 import { websiteRedirectRequestPath } from "./redirect-path.js";
 import { readWebsitePageRedirect } from "./redirects.js";
 import { websiteMediaConsentScript, websiteMediaPolicy } from "./media-consent.js";
+import { flattenWebsitePageBlocks, isWebsitePageContainerType, walkWebsitePageBlocks } from "./page-containers.js";
+import { renderWebsitePageContainer, websitePageContainerStyles, websitePageContainerNeedsScript,
+  websitePageTabsScript, websitePageTabsScriptHash } from "./page-container-presentation.js";
 import { renderWebsiteEditorialBlock, websiteEditorialNeedsScript, websiteEditorialStyles } from "./editorial-presentation.js";
 import { renderWebsitePageHeader, websitePageHeaderNeedsScript, websitePageHeaderScript,
   websitePageHeaderScriptHash, websitePageHeaderStyles } from "./page-header-presentation.js";
@@ -319,7 +322,7 @@ const mediaCopy = {
 const providers = { youtube: "YouTube", vimeo: "Vimeo", spotify: "Spotify", "apple-podcasts": "Apple Podcasts",
   soundcloud: "SoundCloud", podbean: "Podbean", podigee: "Podigee" };
 
-function renderMedia(language: Language, block: Extract<PageBlock, { type: "media" }>, index: number) {
+function renderMedia(language: Language, block: Extract<PageBlock, { type: "media" }>, index: string) {
   const { source } = block;
   const provider = source.provider === "direct" ? new URL(source.origin).hostname : providers[source.provider];
   const title = block.title || provider;
@@ -425,7 +428,11 @@ body>.over-page-header[data-tone=accent]{background:color-mix(in srgb,var(--acce
 
 function websitePageHasSlideControls(page: PublicWebsitePage["page"]) {
   return !!page.header && websitePageHeaderNeedsScript(page.header)
-    || page.blocks.some(block => block.type === "slider" && websiteEditorialNeedsScript(block));
+    || flattenWebsitePageBlocks(page.blocks).some(block => block.type === "slider" && websiteEditorialNeedsScript(block));
+}
+
+function pageHasTabs(page: PublicWebsitePage["page"]) {
+  return [...walkWebsitePageBlocks(page.blocks)].some(block => block.type === "tabs" && websitePageContainerNeedsScript(block));
 }
 
 function renderPage(language: Language, view: PublicWebsitePage) {
@@ -435,7 +442,10 @@ function renderPage(language: Language, view: PublicWebsitePage) {
   const siteHeader = renderSiteBrand(view, sitePath, settings.showHeaderLogo);
   const headerTone = page.tones?.header && page.tones.header !== "inherit" ? page.tones.header : settings.headerTone;
   const contentTone = page.tones?.content && page.tones.content !== "inherit" ? page.tones.content : null;
-  const blocks = page.blocks.map((block, index) => {
+  const leaves = flattenWebsitePageBlocks(page.blocks);
+  function renderBlock(block: PageBlock, path: readonly number[]): string {
+    if (block.type === "disclosure" || block.type === "section" || block.type === "tabs")
+      return renderWebsitePageContainer(language, block, path, renderBlock);
     if (block.type === "text") return `<p class="block">${escapeHtml(block.text)}</p>`;
     if (block.type === "expandable") return `<details class="block disclosure"${block.open ? " open" : ""}><summary>${escapeHtml(block.label)}</summary><p>${escapeHtml(block.text)}</p></details>`;
     if (block.type === "people") return `<section class="people-block"><h2>${escapeHtml(block.title)}</h2><ul class="people-cards">${block.cards.map(card => `<li><article>
@@ -445,28 +455,31 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "calendar" || block.type === "groups") return renderSource(language, block);
     if (block.type === "news") return renderNews(language, block);
     if (block.type === "images") return renderImages(block);
-    if (block.type === "media") return renderMedia(language, block, index);
+    if (block.type === "media") return renderMedia(language, block, path.join("-"));
     if (block.type === "asset") return renderHostedAsset(block);
     if (block.type === "contact-form") return renderContactForm(language, block);
     if (block.type === "button" || block.type === "teaser" || block.type === "slider") return renderWebsiteEditorialBlock(language, block);
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
-  }).join("");
+  }
+  const blocks = page.blocks.map((block, index) => renderBlock(block, [index])).join("");
   const headerSlide = page.header ? renderWebsitePageHeader(language, page.header) : "";
   const overlapping = page.header?.placement === "behind";
   return document(language, page.seo.title, `<header class="site-header${overlapping ? " over-page-header" : ""}${settings.stickyHeader ? " is-sticky" : ""}" data-layout="${settings.headerLayout}" data-tone="${headerTone}">
     ${siteHeader}${renderNavigation(language, sitePath, view)}${renderSiteLinks(settings.headerActions, "header-actions")}</header>
     ${headerSlide}
     <main${contentTone ? ` data-tone="${contentTone}"` : ""}><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
-      ${page.blocks.some(block => block.type === "contact-form") ? `<p class="website-contact-receipt" id="website-contact-sent" role="status">${contactCopy[language].sent}</p>` : ""}
+      ${leaves.some(block => block.type === "contact-form") ? `<p class="website-contact-receipt" id="website-contact-sent" role="status">${contactCopy[language].sent}</p>` : ""}
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
     ${renderSiteFooter(language, view, sitePath)}
     ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
-    ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}
-    ${websitePageHasSlideControls(page) ? `<script>${websitePageHeaderScript}</script>` : ""}`,
+    ${leaves.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}
+    ${websitePageHasSlideControls(page) ? `<script>${websitePageHeaderScript}</script>` : ""}
+    ${pageHasTabs(page) ? `<script>${websitePageTabsScript}</script>` : ""}`,
     siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle),
     view.appearance ?? defaultWebsiteSiteAppearance, (page.header ? websitePageHeaderStyles + overlappingHeaderStyles : "")
-      + (page.blocks.some(block => block.type === "button" || block.type === "teaser" || block.type === "slider") ? websiteEditorialStyles : ""));
+      + (leaves.some(block => block.type === "button" || block.type === "teaser" || block.type === "slider") ? websiteEditorialStyles : "")
+      + (page.blocks.some(block => isWebsitePageContainerType(block.type)) ? websitePageContainerStyles : ""));
 
 }
 
@@ -507,9 +520,13 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
     try {
       const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath);
       if (page) {
-        const { blocks, header } = page.page;
+        const { header } = page.page;
+        const blocks = flattenWebsitePageBlocks(page.page.blocks);
         const localVideo = header?.slides.some(slide => slide.type === "video");
-        const hash = websitePageHasSlideControls(page.page) ? [websitePageHeaderScriptHash] : [];
+        const hash = [
+          ...(websitePageHasSlideControls(page.page) ? [websitePageHeaderScriptHash] : []),
+          ...(pageHasTabs(page.page) ? [websitePageTabsScriptHash] : []),
+        ];
         const media = websiteMediaPolicy(blocks.flatMap(block => block.type === "media" ? [block.source] : []),
           localVideo || blocks.some(block => block.type === "asset" && block.kind !== "download"), hash);
         const formPolicy = blocks.some(block => block.type === "contact-form") ? pagePolicy.replace("form-action 'none'", "form-action 'self'") : pagePolicy;

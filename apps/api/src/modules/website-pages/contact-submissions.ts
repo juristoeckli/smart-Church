@@ -4,7 +4,9 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { isWebsiteContactFormBlockOpen } from "./contact-form-block.js";
 import { isWebsiteContactFormAccepting, normalizeWebsiteContactEmail, readWebsiteContactForm } from "./contact-forms.js";
-import { isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageLine, websitePagesModuleId } from "./model.js";
+import { normalizeWebsitePageId, websitePageLine } from "./model.js";
+import { flattenWebsitePageBlocks } from "./page-containers.js";
+import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from "./published-page-reference.js";
 
 const base = "/api/public/website-contact-forms";
 const publicPages = "/api/public/website-pages/";
@@ -50,37 +52,11 @@ export function parseWebsiteContactFormSubmission(raw: string): Submission | nul
   }
 }
 
-async function formSite(client: PoolClient, siteId: string) {
-  const { rows: [site] } = await client.query<{ department_id: string }>(`
-    SELECT settings.department_id FROM website_page_settings settings
-      JOIN departments site ON site.id=settings.department_id
-     WHERE settings.site_id=$1 AND settings.enabled AND $2=ANY(site.enabled_modules)`,
-  [siteId, websitePagesModuleId]);
-  return site?.department_id ?? null;
-}
-
 async function publishedForm(client: PoolClient, departmentId: string, siteId: string, pageId: string, formId: string) {
-  const { rows: [result] } = await client.query<{ path: string[]; published: unknown; now: Date }>(`
-    WITH RECURSIVE current_page AS (
-      SELECT p.slug,p.published FROM website_pages p
-      JOIN website_page_settings s USING(department_id) JOIN departments d ON d.id=s.department_id
-      WHERE p.department_id=$1 AND p.id=$2 AND p.published_at<=statement_timestamp()
-        AND s.site_id=$3 AND s.enabled AND $4=ANY(d.enabled_modules)
-    ), ancestry AS (
-      SELECT ARRAY[slug] AS path,published->>'parentId' AS parent,1 AS depth FROM current_page
-      UNION ALL
-      SELECT ARRAY[p.slug] || ancestry.path,p.published->>'parentId',ancestry.depth+1
-      FROM ancestry JOIN website_pages p ON p.id=ancestry.parent::uuid AND p.department_id=$1
-      WHERE ancestry.depth<$5 AND p.published_at<=statement_timestamp()
-    )
-    SELECT path,current_page.published,statement_timestamp() AS now
-    FROM ancestry CROSS JOIN current_page WHERE parent IS NULL`,
-  [departmentId, pageId, siteId, websitePagesModuleId, maxWebsitePageDepth]);
-  if (!result || !result.path.every(isWebsitePageSlug)) return null;
-  const content = normalizeWebsitePageContent(result.published);
-  if (!content?.blocks.some(block => block.type === "contact-form" && block.formId === formId
-    && isWebsiteContactFormBlockOpen(block, result.now))) return null;
-  return { path: result.path, now: result.now };
+  const page = await readPublishedWebsitePageReference(client, siteId, pageId, "statement");
+  if (!page || page.departmentId !== departmentId) return null;
+  return flattenWebsitePageBlocks(page.content.blocks).some(block => block.type === "contact-form"
+    && block.formId === formId && isWebsiteContactFormBlockOpen(block, page.now)) ? page : null;
 }
 
 async function reserveContactFormSubmission(client: PoolClient, dept: string, form: string, ip: string, now: Date) {
@@ -122,7 +98,7 @@ export function registerPublicWebsiteContactSubmissions(app: FastifyInstance, co
       if (!client) return reply.code(503).send();
       try {
         await client.query("BEGIN");
-        const department = await formSite(client, siteId);
+        const department = await readEnabledWebsiteDepartment(client, siteId);
         if (!department || !await lockDepartmentForWrite(client, department)) {
           await client.query("ROLLBACK");
           return reply.code(department ? 423 : 404).send();
@@ -134,7 +110,7 @@ export function registerPublicWebsiteContactSubmissions(app: FastifyInstance, co
           await client.query("ROLLBACK");
           return reply.code(404).send();
         }
-        const destination = publicPages + siteId + "/" + visible.path.join("/") + receiptAnchor;
+        const destination = publicPages + siteId + visible.path + receiptAnchor;
         if (!data.website) {
           if (!await reserveContactFormSubmission(client, department, formId, request.ip, visible.now)) {
             await client.query("ROLLBACK");

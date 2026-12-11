@@ -1,6 +1,7 @@
 import { safeEventDescriptionLink } from "@smart-church/contracts";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
+import { flattenWebsitePageBlocks, normalizeWebsitePageBlockList, type WebsitePageBlockTree } from "./page-containers.js";
 import { normalizeWebsitePageHeader, websitePageHeaderImageIds, type WebsitePageHeader } from "./header-slides.js";
 import { normalizeWebsiteContactFormBlock, type WebsiteContactFormBlock } from "./contact-form-block.js";
 import { normalizeWebsiteEditorialBlock, websiteEditorialBlockImageIds, websiteEditorialBlockPageIds, type WebsiteEditorialBlock } from "./editorial-blocks.js";
@@ -17,7 +18,8 @@ const credentialQuery = /^(?:auth|authorization|authcode|authorizationcode|code|
 type WebsitePageMediaBlock = { label: string; provider: WebsiteMediaProvider; url: string }
   & ({ type: "audio" } | { type: "video" });
 
-export type WebsitePageBlock =
+export type WebsitePageBlock = WebsitePageBlockTree<WebsitePageLeafBlock>;
+export type WebsitePageLeafBlock =
   | { type: "text"; text: string }
   | { type: "expandable"; label: string; text: string; open: boolean }
   | { type: "link"; label: string; href: string }
@@ -97,7 +99,7 @@ export function websitePageBlockLimit(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 12;
 }
 
-function liveBlock(value: Record<string, unknown>): WebsitePageBlock | null {
+function liveBlock(value: Record<string, unknown>): WebsitePageLeafBlock | null {
   const label = websitePageLine(value.label, 120);
   const { limit } = value;
   if (label === null || !websitePageBlockLimit(limit)) return null;
@@ -128,12 +130,12 @@ function liveBlock(value: Record<string, unknown>): WebsitePageBlock | null {
 }
 
 export function websitePageImageIds(blocks: readonly WebsitePageBlock[]) {
-  return [...new Set(blocks.flatMap(item => item.type === "image" ? [item.imageId]
+  return [...new Set(flattenWebsitePageBlocks(blocks).flatMap(item => item.type === "image" ? [item.imageId]
     : item.type === "gallery" ? item.imageIds : []))];
 }
 
 export function websitePageAssetIds(blocks: readonly WebsitePageBlock[]) {
-  return [...new Set(blocks.flatMap(item => item.type === "asset" ? [item.assetId] : []))];
+  return [...new Set(flattenWebsitePageBlocks(blocks).flatMap(item => item.type === "asset" ? [item.assetId] : []))];
 }
 
 function normalizeGalleryIds(value: unknown) {
@@ -142,7 +144,7 @@ function normalizeGalleryIds(value: unknown) {
   return ids.every(id => id !== null) && new Set(ids).size === ids.length ? ids : null;
 }
 
-function block(value: unknown): WebsitePageBlock | null {
+function block(value: unknown): WebsitePageLeafBlock | null {
   if (!record(value)) return null;
   if (value.type === "button" || value.type === "teaser" || value.type === "slider") return normalizeWebsiteEditorialBlock(value);
   if (value.type === "text" && Object.keys(value).length === 2) {
@@ -211,10 +213,10 @@ export function websitePageSearchDescription(seo: WebsitePageSeo | null | undefi
   return seo?.descriptionMode === "inherit" ? subtitle : seo?.description || subtitle;
 }
 
-export function websitePageContentImageIds(content: WebsitePageContent) {
+export function websitePageContentImageIds(content: WebsitePageContent, includeContactImages = true) {
   const ids = new Set([...websitePageImageIds(content.blocks), ...websitePageHeaderImageIds(content.header)]);
-  for (const item of content.blocks) {
-    if (item.type === "contact-form" && item.imageId) ids.add(item.imageId);
+  for (const item of flattenWebsitePageBlocks(content.blocks)) {
+    if (includeContactImages && item.type === "contact-form" && item.imageId) ids.add(item.imageId);
     if (item.type === "teaser" || item.type === "slider") for (const id of websiteEditorialBlockImageIds(item)) ids.add(id);
   }
   if (content.seo?.imageId) ids.add(content.seo.imageId);
@@ -235,7 +237,7 @@ function normalizePageTones(value: unknown): WebsitePageTones | null {
 }
 
 export function normalizeWebsitePageContent(value: unknown): WebsitePageContent | null {
-  if (!record(value) || !Array.isArray(value.blocks) || value.blocks.length > 60
+  if (!record(value)
     || (value.layout !== "standard" && value.layout !== "portal") || typeof value.showInNavigation !== "boolean"
     || typeof value.sortOrder !== "number" || !Number.isInteger(value.sortOrder) || value.sortOrder < 0 || value.sortOrder > 10_000) return null;
   const title = websitePageLine(value.title, 160, true);
@@ -247,12 +249,8 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
   const header = value.header == null ? null : normalizeWebsitePageHeader(value.header);
   if (!title || subtitle === null || (value.parentId !== null && !parentId) || navigationLabel === null
     || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones) || (value.header != null && !header)) return null;
-  const blocks: WebsitePageBlock[] = [];
-  for (const entry of value.blocks) {
-    const cleaned = block(entry);
-    if (!cleaned) return null;
-    blocks.push(cleaned);
-  }
+  const blocks = normalizeWebsitePageBlockList(value.blocks, block, websitePageLine);
+  if (!blocks) return null;
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
     navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }),
     ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }), ...(header && { header }) };
