@@ -4,6 +4,10 @@ import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
 import { WebsitePageAssetLibrary } from "./WebsitePageAssetLibrary";
+import { WebsiteContactFormLibrary, type WebsiteContactForm } from "./WebsiteContactFormLibrary";
+import { WebsiteContactFormInbox } from "./WebsiteContactFormInbox";
+import { WebsiteContactFormBlockFields, WebsiteContactFormBlockPreview, emptyWebsiteContactFormBlock,
+  websiteContactFormBlockReady, type WebsiteContactFormBlock } from "./WebsiteContactFormBlock";
 import { WebsitePageAssetBlockFields, WebsitePageAssetBlockPreview, type WebsitePageAssetBlock } from "./WebsitePageAssetBlock";
 import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
 import { WebsiteSiteAppearance } from "./WebsiteSiteAppearance";
@@ -25,7 +29,7 @@ type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: numbe
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
 type Block = { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock;
+  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock;
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
 type ContentSources = {
@@ -156,10 +160,10 @@ function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; so
 
 const blockTitles = { text: "Text block", link: "Link block", page: "Page link block", people: "People section block",
   calendar: "Calendar section block", groups: "Groups section block", news: "News section block",
-  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", expandable: "Expandable content", asset: "Hosted media or download" } as const;
+  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", expandable: "Expandable content", asset: "Hosted media or download", "contact-form": "Contact form block" } as const;
 
-function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, assetRefresh, onPeopleSearch, onChange, t }: {
-  values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources; scope: Context; imageRefresh: number; assetRefresh: number;
+function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, assetRefresh, contactRefresh, onPeopleSearch, onChange, t }: {
+  values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources; scope: Context; imageRefresh: number; assetRefresh: number; contactRefresh: number;
   onPeopleSearch: (query: string) => void;
   onChange: (value: Block[]) => void; t: Translate;
 }) {
@@ -181,7 +185,9 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, a
     </div>}
     {values.map((block, index) => <fieldset key={index}>
       <legend>{t(blockTitles[block.type])}</legend>
-      {block.type === "expandable" ? <WebsiteExpandableBlockFields block={block} t={t} onChange={value => update(index, value)} />
+      {block.type === "contact-form" ? <WebsiteContactFormBlockFields block={block} scope={scope} t={t}
+        refresh={contactRefresh} imageRefresh={imageRefresh} onChange={value => update(index, value)} />
+      : block.type === "expandable" ? <WebsiteExpandableBlockFields block={block} t={t} onChange={value => update(index, value)} />
       : block.type === "text" ? <label>{t("Text")}
         <textarea rows={4} value={block.text} maxLength={4000} onChange={event => update(index, { ...block, text: event.target.value })} />
       </label> : <>
@@ -227,6 +233,7 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, a
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAudio])}>{t("Add audio")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyVideo])}>{t("Add video")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAsset])}>{t("Add hosted media or download")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyWebsiteContactFormBlock])}>{t("Add contact form")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyExpandable])}>{t("Add expandable content")}</button>
     </div>
   </section>;
@@ -307,6 +314,11 @@ function formatAppointmentTime(entry: CalendarPreview["occurrences"][number], la
 
 function safeLocalHref(value: string | null | undefined) {
   return value?.startsWith("/") && !value.startsWith("//") && !/[\\\x00-\x20]/.test(value) ? value : null;
+}
+
+function pageDraftComplete(content: Content) {
+  return websitePageHeaderDraftComplete(content.header)
+    && content.blocks.every(block => block.type !== "contact-form" || websiteContactFormBlockReady(block));
 }
 
 function PreviewLink({ href, label, external = false }: { href: string | null | undefined; label: string; external?: boolean }) {
@@ -396,8 +408,8 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
 type Tone = Exclude<WebsitePageTones["header"], "inherit">;
 type PreviewDesign = { departmentId: string; appearance: SiteAppearance; headerTone: Tone; footerTone: Tone };
 
-function Preview({ content, scope, imageRefresh, assetRefresh, designRefresh, siteTitle, t }: {
-  content: Content; scope: Context; imageRefresh: number; assetRefresh: number; designRefresh: number; siteTitle?: string; t: Translate;
+function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, designRefresh, siteTitle, t }: {
+  content: Content; scope: Context; imageRefresh: number; assetRefresh: number; contactRefresh: number; designRefresh: number; siteTitle?: string; t: Translate;
 }) {
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [design, setDesign] = useState<PreviewDesign | null>(null);
@@ -449,6 +461,8 @@ function Preview({ content, scope, imageRefresh, assetRefresh, designRefresh, si
           if (block.type === "image" || block.type === "gallery") {
             return <WebsitePageImageBlockPreview key={index} block={block} scope={scope} t={t} refresh={imageRefresh} />;
           }
+          if (block.type === "contact-form") return <WebsiteContactFormBlockPreview key={index} block={block} scope={scope}
+            t={t} refresh={contactRefresh} imageRefresh={imageRefresh} />;
           if (block.type === "asset") return <WebsitePageAssetBlockPreview key={index} block={block} scope={scope} t={t} refresh={assetRefresh} />;
           if (block.type === "audio" || block.type === "video") {
             return <WebsiteMediaBlockPreview key={index} block={block} t={t} />;
@@ -482,6 +496,9 @@ function WebsitePagesLocation(scope: Context) {
   const [reload, setReload] = useState(0);
   const [imageRefresh, setImageRefresh] = useState(0);
   const [assetRefresh, setAssetRefresh] = useState(0);
+  const [contactRefresh, setContactRefresh] = useState(0);
+  const [inboxForm, setInboxForm] = useState<WebsiteContactForm | null>(null);
+  const [inboxOpen, setInboxOpen] = useState(0);
   const [designRefresh, setDesignRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -561,7 +578,7 @@ function WebsitePagesLocation(scope: Context) {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editor || !websitePageHeaderDraftComplete(editor.content.header)) return;
+    if (!editor || !pageDraftComplete(editor.content)) return;
     const { page, content, slug } = editor;
     const draft = { ...content, title: content.title.trim(), subtitle: content.subtitle.trim(), navigationLabel: content.navigationLabel.trim() };
     void operate<Page>(page ? "/pages/" + page.id : "/pages", {
@@ -632,6 +649,10 @@ function WebsitePagesLocation(scope: Context) {
     <WebsitePageSeoReport departmentId={departmentId} publicEnabled={site?.enabled} t={t} />
     <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />
     <WebsitePageAssetLibrary {...scope} t={t} onChanged={() => setAssetRefresh(value => value + 1)} />
+    <WebsiteContactFormLibrary {...scope} t={t} refresh={contactRefresh} onChanged={() => setContactRefresh(value => value + 1)}
+      onOpenInbox={form => { setInboxForm(form); setInboxOpen(value => value + 1); }} />
+    <WebsiteContactFormInbox {...scope} t={t} form={inboxForm} openSignal={inboxOpen} refresh={contactRefresh}
+      onClearForm={() => setInboxForm(null)} onChanged={() => setContactRefresh(value => value + 1)} />
     <div className="website-pages-workspace">
       <aside className="module-card">
         <h2>{t("Pages")}</h2>
@@ -675,8 +696,8 @@ function WebsitePagesLocation(scope: Context) {
             <WebsitePageToneFields value={current.tones ?? defaultWebsitePageTones} t={t} onChange={tones => edit({ tones })} />
             <WebsitePageHeaderFields value={current.header ?? null} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh}
               t={t} onChange={header => edit({ header })} />
-            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
-            <button className="button button-primary" type="submit" disabled={!dirty || !websitePageHeaderDraftComplete(current.header)}>{t("Save page draft")}</button>
+            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
+            <button className="button button-primary" type="submit" disabled={!dirty || !pageDraftComplete(current)}>{t("Save page draft")}</button>
           </fieldset>
         </form>
         {page && <section className="module-card website-page-actions">
@@ -692,7 +713,7 @@ function WebsitePagesLocation(scope: Context) {
           {deleting && <div><button type="button" disabled={busy} onClick={() => publish("delete")}>{t("Confirm page deletion")}</button>
             <button type="button" onClick={() => setDeleting(false)}>{t("Cancel")}</button></div>}
         </section>}
-        <Preview content={current} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} designRefresh={designRefresh} siteTitle={site?.title} t={t} />
+        <Preview content={current} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} siteTitle={site?.title} t={t} />
       </section>}
     </div>
   </main>;

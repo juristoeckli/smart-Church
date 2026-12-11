@@ -12,6 +12,10 @@ import { registerPublicWebsitePages } from "./public-page.js";
 import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from "./image-library.js";
 import { readWebsitePageAssetMetadata, registerWebsitePageAssetLibrary } from "./asset-library.js";
 import { websitePageHeaderLinkIds, websitePageHeaderVideoIds } from "./header-slides.js";
+import { readWebsiteContactForm, registerWebsiteContactForms } from "./contact-forms.js";
+import { startWebsiteContactFormDeliveryWorker } from "./contact-form-deliveries.js";
+import { registerWebsiteContactFormInbox } from "./contact-form-inbox.js";
+import { registerPublicWebsiteContactSubmissions } from "./contact-submissions.js";
 import { registerPublicWebsitePageAssets } from "./public-asset.js";
 import { registerPublicWebsitePageImages } from "./public-image.js";
 import { readWebsiteSiteIdentity, saveWebsiteSiteIdentity } from "./site-identity.js";
@@ -210,6 +214,15 @@ async function pageLinksAreScoped(
       return asset ? asset.kind !== "video" : !retainedVideos.has(id);
     })) return false;
   }
+  const forms = [...new Set(content.blocks.flatMap(item => item.type === "contact-form" ? [item.formId] : []))];
+  if (forms.length) {
+    const { rowCount: foreignForm } = await client.query(
+      "SELECT 1 FROM website_contact_forms WHERE department_id<>$1 AND id=ANY($2::uuid[]) LIMIT 1", [departmentId, forms],
+    );
+    if (foreignForm) return false;
+    const retained = new Set(previous?.blocks.flatMap(item => item.type === "contact-form" ? [item.formId] : []));
+    for (const id of forms) if (!retained.has(id) && !await readWebsiteContactForm(client, departmentId, id)) return false;
+  }
   const people = [...new Set(content.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []))];
   if (people.length) {
     const retainedPeople = new Set(previous?.blocks.flatMap(item => item.type === "people" ? [item.sectionId] : []));
@@ -328,6 +341,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerPublicWebsitePages(app, context);
   registerPublicWebsitePageImages(app, context);
   registerPublicWebsitePageAssets(app, context);
+  registerPublicWebsiteContactSubmissions(app, context);
   registerWebsitePagesReplication(context);
   async function operate(request: FastifyRequest, reply: FastifyReply, write: boolean, run: Operation) {
     reply.header("Cache-Control", "private, no-store");
@@ -364,6 +378,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   registerWebsitePageImageLibrary(app, operate);
   registerWebsitePageAssetLibrary(app, operate);
+  registerWebsiteContactForms(app, operate);
+  registerWebsiteContactFormInbox(app, operate);
+  startWebsiteContactFormDeliveryWorker(app, context);
   registerWebsitePageRedirects(app, operate);
 
   function target(request: FastifyRequest<Target>, reply: FastifyReply, write: boolean, run: (id: string) => Operation) {

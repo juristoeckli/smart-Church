@@ -115,6 +115,7 @@ nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight
 .people-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:1rem;padding:0;list-style:none}.people-cards figure{margin:0}.people-cards img{width:100%;max-width:15rem;height:auto;border-radius:.4rem}.people-cards p{white-space:pre-wrap}.people-block{grid-column:1/-1}
 .source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
 .page-images{grid-column:1/-1}.page-images figure{margin:0}.page-images figure img{border-radius:.45rem;display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.page-images figcaption{color:var(--muted);margin-top:.4rem;overflow-wrap:anywhere}.page-image-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:1rem;list-style:none;padding:0;margin:0}
+.website-contact-form{grid-column:1/-1}.website-contact-form .contact-fields{display:grid;gap:.65rem}.website-contact-form label{display:grid;gap:.2rem}.website-contact-form :is(input,textarea,button){font:inherit;padding:.4rem .6rem;border:1px solid var(--line);border-radius:.25rem;color:var(--ink);background:var(--panel)}.website-contact-form textarea{resize:vertical}.website-contact-form button{justify-self:start;cursor:pointer}.website-contact-form p{white-space:pre-wrap}.website-contact-form img{width:100%;border-radius:var(--card-radius)}.website-contact-form .contact-trap,.website-contact-receipt:not(:target){display:none}.website-contact-receipt{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:.6rem 1rem}.website-contact-form[data-layout=split] .contact-body{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr))}
 .hosted-media video,.hosted-media audio,.external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.hosted-media video{display:block;max-height:75vh;background:#000}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 .disclosure{margin:.75rem 0;overflow-wrap:anywhere}.disclosure summary{cursor:pointer;font-weight:700}.disclosure summary:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}.disclosure p{white-space:pre-wrap}
 .block{white-space:pre-wrap;overflow-wrap:anywhere}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}
@@ -333,6 +334,31 @@ function renderMedia(language: Language, block: Extract<PageBlock, { type: "medi
     <div id="${playerId}" data-media-player hidden></div></section>`;
 }
 
+const contactCopy = {
+  en: { first: "First name", last: "Last name", email: "Email", message: "Message", send: "Send message", sent: "Thank you. Your message was received." },
+  de: { first: "Vorname", last: "Nachname", email: "E-Mail", message: "Nachricht", send: "Nachricht senden", sent: "Vielen Dank. Ihre Nachricht ist eingegangen." },
+  fr: { first: "Prénom", last: "Nom", email: "E-mail", message: "Message", send: "Envoyer le message", sent: "Merci. Votre message a été reçu." },
+  it: { first: "Nome", last: "Cognome", email: "E-mail", message: "Messaggio", send: "Invia messaggio", sent: "Grazie. Il messaggio è stato ricevuto." },
+};
+
+function renderContactForm(language: Language, block: Extract<PageBlock, { type: "contact-form" }>) {
+  const copy = contactCopy[language];
+  const image = block.image;
+  const description = (block.description ? `<p>${escapeHtml(block.description)}</p>` : "")
+    + (image ? `<figure><img src="${escapeHtml(image.href)}" alt="${escapeHtml(image.altText)}" loading="lazy" decoding="async">
+      ${image.credit ? `<figcaption>${escapeHtml(image.credit)}</figcaption>` : ""}</figure>` : "");
+  return `<section class="block website-contact-form" data-layout="${block.layout}">
+    <h2>${escapeHtml(block.title)}</h2><div class="contact-body">${description ? `<div>${description}</div>` : ""}
+    <form class="contact-fields" method="post" action="${escapeHtml(block.action)}">
+      <label>${copy.first}<input type="text" name="firstName" autocomplete="given-name" maxlength="80" required></label>
+      <label>${copy.last}<input type="text" name="lastName" autocomplete="family-name" maxlength="80" required></label>
+      <label>${copy.email}<input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+      <label>${copy.message}<textarea name="message" maxlength="4000" rows="6" required></textarea></label>
+      <label class="contact-trap" aria-hidden="true">Website<input type="text" name="website" autocomplete="off" tabindex="-1" maxlength="254"></label>
+      <button type="submit">${copy.send}</button>
+    </form></div></section>`;
+}
+
 function renderHostedAsset(block: Extract<PageBlock, { type: "asset" }>) {
   const { kind } = block;
   const title = escapeHtml(block.title);
@@ -415,6 +441,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "images") return renderImages(block);
     if (block.type === "media") return renderMedia(language, block, index);
     if (block.type === "asset") return renderHostedAsset(block);
+    if (block.type === "contact-form") return renderContactForm(language, block);
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");
@@ -424,6 +451,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     ${siteHeader}${renderNavigation(language, sitePath, view)}${renderSiteLinks(settings.headerActions, "header-actions")}</header>
     ${headerSlide}
     <main${contentTone ? ` data-tone="${contentTone}"` : ""}><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
+      ${page.blocks.some(block => block.type === "contact-form") ? `<p class="website-contact-receipt" id="website-contact-sent" role="status">${contactCopy[language].sent}</p>` : ""}
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
     ${renderSiteFooter(language, view, sitePath)}
     ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
@@ -476,7 +504,9 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
         const hash = header && websitePageHeaderNeedsScript(header) ? [websitePageHeaderScriptHash] : [];
         const media = websiteMediaPolicy(blocks.flatMap(block => block.type === "media" ? [block.source] : []),
           localVideo || blocks.some(block => block.type === "asset" && block.kind !== "download"), hash);
-        if (media) reply.header("Content-Security-Policy", pagePolicy + "; " + media).header("X-DNS-Prefetch-Control", "off");
+        const formPolicy = blocks.some(block => block.type === "contact-form") ? pagePolicy.replace("form-action 'none'", "form-action 'self'") : pagePolicy;
+        reply.header("Content-Security-Policy", media ? formPolicy + "; " + media : formPolicy);
+        if (media) reply.header("X-DNS-Prefetch-Control", "off");
         return reply.send(renderPage(language, page));
       }
       if (redirect) return reply.redirect(redirect.location, redirect.status);

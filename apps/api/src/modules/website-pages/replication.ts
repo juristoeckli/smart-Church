@@ -8,6 +8,11 @@ import {
 } from "./model.js";
 import { websitePageHeaderLinkIds, websitePageHeaderVideoIds } from "./header-slides.js";
 import {
+  checkWebsiteContactFormScope, hasWebsiteContactForms, inspectWebsiteContactForms, loadWebsiteContactForms,
+  maxWebsiteContactFormSnapshotRecords, protectWebsiteContactForms, restoreWebsiteContactForms,
+  scopeWebsiteContactFormsForRestore, websiteContactFormsFromSnapshot, type WebsiteContactFormSnapshot,
+} from "./contact-form-replication.js";
+import {
   checkWebsitePageImageScope, hasWebsitePageImages, inspectWebsitePageImages, loadWebsitePageImages, maxWebsitePageImageSnapshotRecords,
   protectWebsitePageImages, restoreWebsitePageImages, websitePageImagesFromSnapshot, type WebsitePageImageSnapshot,
 } from "./image-library-replication.js";
@@ -53,14 +58,17 @@ const brandingVersion = 12 as const;
 const layoutVersion = 13 as const;
 const tonesVersion = 14 as const;
 const libraryVersion = 15 as const;
-const currentVersion = 16 as const;
+const headerVersion = 16 as const;
+const currentVersion = 17 as const;
+const emptyContactForms: WebsiteContactFormSnapshot = { definitions: [], submissions: [], deliveries: [] };
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
   branding?: WebsiteSiteBrandingSnapshot | null; layout?: WebsiteSiteLayoutSnapshot | null; assets?: WebsitePageAssetSnapshot[];
+  contactForms?: WebsiteContactFormSnapshot;
 };
 
 const invalid = "The Website Pages snapshot is invalid.";
@@ -151,7 +159,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -160,12 +168,13 @@ function readSnapshot(input: unknown): Snapshot {
   if (version >= brandingVersion) fields.push("branding");
   if (version >= layoutVersion) fields.push("layout");
   if (version >= libraryVersion) fields.push("assets");
+  if (version >= currentVersion) fields.push("contactForms");
   if (!hasFields(input, fields)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
       || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
   const { settings, sourceDepartmentId, pages } = input;
-  if (version < currentVersion && pages.some(page => page.draft.header !== undefined || page.published?.header !== undefined)) throw new Error(invalid);
+  if (version < headerVersion && pages.some(page => page.draft.header !== undefined || page.published?.header !== undefined)) throw new Error(invalid);
   if (version < tonesVersion && pages.some(page => page.draft.tones !== undefined || page.published?.tones !== undefined)) throw new Error(invalid);
   if (version < seoVersion && pages.some(page => page.draft.seo !== undefined || page.published?.seo !== undefined)) throw new Error(invalid);
   if (version < brandingVersion && pages.some(page => [page.draft, page.published]
@@ -176,7 +185,8 @@ function readSnapshot(input: unknown): Snapshot {
   const graph = new Map(pages.map(page => [page.id, page]));
   const targets = blockTargets(pages);
   const previous = version < imageVersion ? targets : null;
-  if (version < libraryVersion && targets.assets.size) throw new Error(invalid);
+  if (version < libraryVersion && targets.assets.size || version < currentVersion && targets.forms.size) throw new Error(invalid);
+  const contactForms = version >= currentVersion ? websiteContactFormsFromSnapshot(input.contactForms, sourceDepartmentId, [...targets.forms]) : undefined;
   const assets = version >= libraryVersion ? websitePageAssetsFromSnapshot(input.assets, sourceDepartmentId) : undefined;
   if (assets) {
     checkWebsitePageAssetReferences(assets, [...targets.assets]);
@@ -206,7 +216,7 @@ function readSnapshot(input: unknown): Snapshot {
   return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)),
     ...(images && { images }), ...(version >= identityVersion && { identity }), ...(redirects && { redirects }),
     ...(version >= appearanceVersion && { appearance }), ...(version >= brandingVersion && { branding }),
-    ...(version >= layoutVersion && { layout }), ...(assets && { assets }) };
+    ...(version >= layoutVersion && { layout }), ...(assets && { assets }), ...(contactForms && { contactForms }) };
 }
 
 function snapshotBytes(snapshot: Snapshot) {
@@ -221,7 +231,7 @@ function blockTargets(pages: Page[]) {
   const calendarPages = new Set<string>(), calendars = new Set<string>();
   const directories = new Set<string>(), categories = new Set<string>(), audiences = new Set<string>();
   const newsPages = new Set<string>(), newsGroups = new Set<string>(), newsTopics = new Set<string>();
-  const images = new Set<string>(), assets = new Set<string>(), headerVideos = new Set<string>();
+  const images = new Set<string>(), assets = new Set<string>(), headerVideos = new Set<string>(), forms = new Set<string>();
   // Deleted targets remain dormant in both draft and published copies.
   for (const { draft, published } of pages) {
     for (const content of [draft, published]) {
@@ -233,6 +243,7 @@ function blockTargets(pages: Page[]) {
       for (const block of content.blocks) {
         if (block.type === "page" && !ids.has(block.pageId)) missingPages.add(block.pageId);
         if (block.type === "people") people.add(block.sectionId);
+        if (block.type === "contact-form") forms.add(block.formId);
         if (block.type === "calendar") {
           calendarPages.add(block.calendarPageId);
           if (block.calendarId) calendars.add(block.calendarId);
@@ -251,11 +262,13 @@ function blockTargets(pages: Page[]) {
       }
     }
   }
-  return { missingPages, people, calendarPages, calendars, directories, categories, audiences, newsPages, newsGroups, newsTopics, images, assets, headerVideos };
+  return { missingPages, people, calendarPages, calendars, directories, categories, audiences, newsPages, newsGroups, newsTopics, images, assets, headerVideos, forms };
 }
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  await protectWebsiteContactForms(db, departmentId);
+  if (snapshot.version >= headerVersion) return;
   const { rowCount: authoredHeader } = await db.query(
     "SELECT 1 FROM website_pages WHERE department_id=$1 AND (draft ? 'header' OR published ? 'header') LIMIT 1", [departmentId],
   );
@@ -365,6 +378,7 @@ async function checkReferenceScope(db: Db, departmentId: string, snapshot: Snaps
   const brandingImages = snapshot.branding ? websiteBrandingImageIds(snapshot.branding.branding) : [];
   await checkWebsitePageImageScope(db, departmentId, snapshot.images ?? [], [...targets.images, ...brandingImages]);
   await checkWebsitePageAssetScope(db, departmentId, snapshot.assets ?? [], [...targets.assets]);
+  if (snapshot.contactForms) await checkWebsiteContactFormScope(db, departmentId, snapshot.contactForms, [...targets.forms]);
   const localPages = new Set(snapshot.pages.map(page => page.id));
   if (snapshot.layout) {
     for (const id of websiteLayoutPageIds(snapshot.layout.layout)) {
@@ -390,7 +404,9 @@ async function collect(db: Db, departmentId: string) {
     SELECT id,slug,revision,draft,published,to_char(published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at
       FROM website_pages WHERE department_id=$1 ORDER BY id`, [departmentId]);
   const assetSize = await inspectWebsitePageAssets(db, departmentId);
-  if (assetSize.recordCount > maxWebsitePageAssetSnapshotRecords || assetSize.base64Bytes + assetSize.metadataBytes > maxSnapshotBytes) throw new Error(overLimit);
+  const contactSize = await inspectWebsiteContactForms(db, departmentId);
+  if (assetSize.recordCount > maxWebsitePageAssetSnapshotRecords || contactSize.recordCount > maxWebsiteContactFormSnapshotRecords
+    || assetSize.base64Bytes + assetSize.metadataBytes + contactSize.metadataBytes > maxSnapshotBytes) throw new Error(overLimit);
   const images = await loadWebsitePageImages(db, departmentId);
   const assets = await loadWebsitePageAssets(db, departmentId);
   const identity = await readWebsiteSiteIdentitySnapshot(db, departmentId);
@@ -400,7 +416,7 @@ async function collect(db: Db, departmentId: string) {
   const redirects = await loadWebsitePageRedirects(db, departmentId);
   const snapshot = readSnapshot({
     version: currentVersion, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows, images, identity, redirects,
-    appearance, branding, layout, assets,
+    appearance, branding, layout, assets, contactForms: await loadWebsiteContactForms(db, departmentId),
   });
   await checkReferenceScope(db, departmentId, snapshot);
   return snapshot;
@@ -434,7 +450,8 @@ async function hasSiteLayout(db: Db, departmentId: string) {
 async function hasWebsiteData(db: Db, departmentId: string) {
   return await hasSite(db, departmentId) || await hasWebsitePageImages(db, departmentId)
     || await hasSiteIdentity(db, departmentId) || await hasSiteAppearance(db, departmentId)
-    || await hasSiteBranding(db, departmentId) || await hasSiteLayout(db, departmentId) || await hasWebsitePageAssets(db, departmentId);
+    || await hasSiteBranding(db, departmentId) || await hasSiteLayout(db, departmentId) || await hasWebsitePageAssets(db, departmentId)
+    || await hasWebsiteContactForms(db, departmentId);
 }
 
 async function restoreSiteIdentity(db: Db, departmentId: string, identity: WebsiteSiteIdentitySnapshot | null) {
@@ -527,11 +544,13 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
           FROM website_pages page WHERE department_id=$1`, [departmentId]);
       const images = await inspectWebsitePageImages(pool, departmentId);
       const assets = await inspectWebsitePageAssets(pool, departmentId);
+      const forms = await inspectWebsiteContactForms(pool, departmentId);
       const recordCount = counts!.pages + counts!.settings + counts!.identity + counts!.redirects
-        + counts!.appearance + counts!.branding + counts!.layout + images.recordCount + assets.recordCount;
+        + counts!.appearance + counts!.branding + counts!.layout + images.recordCount + assets.recordCount + forms.recordCount;
       const blockers = counts!.pages > maxPages || images.recordCount > maxWebsitePageImageSnapshotRecords
         || counts!.redirects > maxWebsitePageRedirectSnapshotRecords || assets.recordCount > maxWebsitePageAssetSnapshotRecords
-        || Number(counts!.bytes) + images.base64Bytes + assets.base64Bytes + assets.metadataBytes > maxSnapshotBytes ? [overLimit] : [];
+        || forms.recordCount > maxWebsiteContactFormSnapshotRecords
+        || Number(counts!.bytes) + images.base64Bytes + assets.base64Bytes + assets.metadataBytes + forms.metadataBytes > maxSnapshotBytes ? [overLimit] : [];
       return { ready: blockers.length === 0, blockers, recordCount };
     },
     async exportSnapshot(client, departmentId) {
@@ -603,14 +622,18 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       await checkReferenceScope(client, departmentId, snapshot);
       const images = snapshot.images ?? [], redirects = snapshot.redirects ?? [];
       await restoreWebsitePageImages(client, departmentId, images);
-      if (snapshot.assets) await restoreWebsitePageAssets(client, departmentId, snapshot.assets, [...blockTargets(snapshot.pages).assets]);
+      const targets = blockTargets(snapshot.pages);
+      if (snapshot.assets) await restoreWebsitePageAssets(client, departmentId, snapshot.assets, [...targets.assets]);
+      const contactForms = snapshot.contactForms
+        ? await scopeWebsiteContactFormsForRestore(client, departmentId, snapshot.contactForms) : emptyContactForms;
+      if (snapshot.contactForms) await restoreWebsiteContactForms(client, departmentId, contactForms, [...targets.forms]);
       if (snapshot.version >= identityVersion) await restoreSiteIdentity(client, departmentId, snapshot.identity ?? null);
       if (snapshot.version >= appearanceVersion) await restoreSiteAppearance(client, departmentId, snapshot.appearance ?? null);
       if (snapshot.version >= brandingVersion) await restoreSiteBranding(client, departmentId, snapshot.branding ?? null);
       if (snapshot.version >= layoutVersion) await restoreSiteLayout(client, departmentId, snapshot.layout ?? null);
       const recordCount = images.length + Number(Boolean(snapshot.identity)) + redirects.length
         + Number(Boolean(snapshot.appearance)) + Number(Boolean(snapshot.branding)) + Number(Boolean(snapshot.layout))
-        + (snapshot.assets?.length ?? 0);
+        + (snapshot.assets?.length ?? 0) + contactForms.definitions.length + contactForms.submissions.length + contactForms.deliveries.length;
       await client.query("DELETE FROM website_page_settings WHERE department_id=$1", [departmentId]);
       if (!snapshot.settings) return { recordCount };
       const settings = snapshot.settings;
@@ -635,8 +658,9 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       const appearance = expected.appearance ? { ...expected.appearance, department_id: departmentId } : null;
       const branding = expected.branding ? { ...expected.branding, department_id: departmentId } : null;
       const layout = expected.layout ? { ...expected.layout, department_id: departmentId } : null;
+      const contactForms = await scopeWebsiteContactFormsForRestore(client, departmentId, expected.contactForms ?? emptyContactForms);
       const match = isDeepStrictEqual({
-        ...expected, version: actual.version, sourceDepartmentId: departmentId, images, identity, redirects, appearance, branding, layout, assets,
+        ...expected, version: actual.version, sourceDepartmentId: departmentId, images, identity, redirects, appearance, branding, layout, assets, contactForms,
       }, actual);
       return match ? { ready: true, blockers: [] } : { ready: false, blockers: ["Website Pages differ from the signed snapshot."] };
     },

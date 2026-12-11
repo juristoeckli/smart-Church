@@ -1,0 +1,82 @@
+.website-contact-form-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+  gap: 1rem;
+  margin-block-start: .8rem;
+}
+
+.website-contact-form-library-grid > section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.website-contact-form-library summary {
+  cursor: pointer;
+}
+
+.website-contact-form-library button[aria-pressed="true"] {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 1px;
+}
+
+.website-contact-form-list,
+.website-contact-form-delivery ol,
+.website-contact-form-summary dd ul {
+  display: grid;
+  gap: .45rem;
+  margin: .5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.website-contact-form-list {
+  max-height: 24rem;
+  overflow: auto;
+  padding: .2rem;
+}
+
+.website-contact-form-list button {
+  display: grid;
+  width: 100%;
+  gap: .2rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.website-contact-form-editor h3 {
+  margin-block: 0 .5rem;
+}
+
+.website-contact-form-library .website-contact-form-checkbox {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+
+.website-contact-form-library .website-contact-form-delivery,
+.website-contact-form-archive {
+  min-width: 0;
+  padding: .55rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .45rem;
+}
+
+.website-contact-form-delivery ol li {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.website-contact-form-delivery ol li label {
+  flex: 1 1 11rem;
+}
+
+.website-contact-form-archive {
+  margin-top: .65rem;
+}
+
+.website-contact-form-summary dd {
+  margin: 0 0 .5rem;
+}

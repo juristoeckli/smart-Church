@@ -10,6 +10,9 @@ import { readWebsitePageGroupsContent, type WebsitePageGroupsContent } from "./g
 import { readWebsitePageNewsContent } from "./news-content.js";
 import { readWebsitePageImageMetadata, type WebsitePageImageMetadata } from "./image-library.js";
 import { readWebsitePageAssetMetadata, type WebsitePageAssetKind } from "./asset-library.js";
+import { isWebsiteContactFormBlockOpen, type WebsiteContactFormBlock } from "./contact-form-block.js";
+import { isWebsiteContactFormAccepting, readWebsiteContactForm, type WebsiteContactForm } from "./contact-forms.js";
+import { websiteContactFormAction } from "./contact-submissions.js";
 import { websitePageAssetHref } from "./public-asset.js";
 import { websitePageHeaderVideoIds, type WebsitePageHeader } from "./header-slides.js";
 import type { PublicWebsitePageHeader, PublicWebsitePageHeaderImage, PublicWebsitePageHeaderSlide } from "./page-header-presentation.js";
@@ -25,14 +28,15 @@ type Db = Pick<PoolClient, "query">;
 type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
 type PublicImage = WebsitePageImageMetadata & { href: string };
-type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" }>
+type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" }>
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
   | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] }
   | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] }
   | { type: "images"; title: string; gallery: boolean; images: PublicImage[] }
   | { type: "media"; title: string; source: WebsiteMediaSource }
-  | { type: "asset"; title: string; href: string; kind: WebsitePageAssetKind };
+  | { type: "asset"; title: string; href: string; kind: WebsitePageAssetKind }
+  | { type: "contact-form"; title: string; description: string; layout: WebsiteContactFormBlock["layout"]; action: string; image: PublicImage | null };
 export type ResolvedWebsiteSiteLink = { label: string; href: string; style: WebsiteSiteLayoutLink["style"] };
 type PublicWebsiteSiteLayout = Omit<WebsiteSiteLayout, "headerActions" | "footerLinks">
   & { headerActions: ResolvedWebsiteSiteLink[]; footerLinks: ResolvedWebsiteSiteLink[] };
@@ -110,16 +114,17 @@ export async function readPublishedWebsitePage(
   const path = id ? graph.paths.get(id)?.path : null;
   if (!id || !path) return null;
 
-  const { rows: [page] } = await client.query<{ published: unknown }>(`
-    SELECT published FROM website_pages
+  const { rows: [page] } = await client.query<{ published: unknown; now: Date }>(`
+    SELECT published,transaction_timestamp() AS now FROM website_pages
      WHERE department_id=$1 AND id=$2 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [site.departmentId, id]);
   const content = normalizeWebsitePageContent(page?.published);
-  if (!content) return null;
+  if (!page || !content) return null;
   const blocks: PublicBlock[] = [];
   const peopleSections = new Map<string, WebsitePagePeopleContent | null>();
   const calendarSources = new Map<string, WebsitePageCalendarContent | null>();
   const groupSources = new Map<string, WebsitePageGroupsContent | null>();
   const newsSources = new Map<string, NewsContent | null>();
+  const forms = new Map<string, WebsiteContactForm | undefined>();
   const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageContentImageIds(content));
   const assets = await readWebsitePageAssetMetadata(client, site.departmentId,
     [...websitePageAssetIds(content.blocks), ...websitePageHeaderVideoIds(content.header)]);
@@ -196,6 +201,15 @@ export async function readPublishedWebsitePage(
         return entry ? [{ ...entry, href: websitePageImageHref(siteId, id, imageId) }] : [];
       });
       if (images.length) blocks.push({ type: "images", title: item.label, gallery: item.type === "gallery", images });
+    } else if (item.type === "contact-form") {
+      if (!isWebsiteContactFormBlockOpen(item, page.now)) continue;
+      if (!forms.has(item.formId)) forms.set(item.formId, await readWebsiteContactForm(client, site.departmentId, item.formId));
+      const form = forms.get(item.formId);
+      if (!form || !isWebsiteContactFormAccepting(form)) continue;
+      const image = item.imageId ? media.get(item.imageId) : null;
+      blocks.push({ type: "contact-form", title: item.label || form.title, description: item.description, layout: item.layout,
+        action: websiteContactFormAction(siteId, id, form.id), image: image && item.imageId
+          ? { ...image, href: websitePageImageHref(siteId, id, item.imageId) } : null });
     } else if (item.type === "asset") {
       const asset = assets.get(item.assetId);
       if (asset) blocks.push({ type: "asset", title: item.label || asset.title,

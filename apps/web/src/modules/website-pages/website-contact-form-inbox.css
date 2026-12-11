@@ -1,0 +1,63 @@
+.website-contact-inbox summary {
+  cursor: pointer;
+}
+
+.website-contact-inbox .website-contact-inbox-filters,
+.website-contact-inbox-counts {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+
+.website-contact-inbox-counts dd {
+  margin: 0 1.1rem 0 0;
+  font-weight: 700;
+}
+
+.website-contact-inbox-table {
+  margin-block: .6rem;
+  overflow: auto;
+  max-height: 27rem;
+}
+
+.website-contact-inbox-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.website-contact-inbox-table th,
+.website-contact-inbox-table td {
+  padding: .4rem;
+  border-block-end: 1px solid var(--line, currentColor);
+  text-align: start;
+  vertical-align: top;
+}
+
+.website-contact-inbox-table th:first-child,
+.website-contact-inbox-table td:first-child {
+  min-width: 2rem;
+}
+
+.website-contact-inbox-table small {
+  display: block;
+}
+
+.website-contact-inbox-table button {
+  min-width: 8rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.website-contact-inbox-confirm,
+.website-contact-inbox-detail {
+  margin-block: .65rem;
+  padding: .6rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .45rem;
+  overflow-wrap: anywhere;
+}
+
+.website-contact-inbox-message {
+  white-space: pre-wrap;
+}

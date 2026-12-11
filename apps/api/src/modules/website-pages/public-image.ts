@@ -51,6 +51,14 @@ export async function readPublishedWebsiteMediaDepartment(
            OR ($6='image' AND (page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
            OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','gallery','imageIds',jsonb_build_array($3::text)))
            OR page.published->'seo'->>'imageId'=$3::text
+           OR EXISTS (
+             SELECT 1 FROM jsonb_array_elements(page.published->'blocks') AS block
+             JOIN website_contact_forms form ON form.department_id=page.department_id AND form.id::text=block->>'formId'
+             WHERE block->>'type'='contact-form' AND block->>'imageId'=$3::text AND form.archived_at IS NULL
+               AND (form.store_inbox OR cardinality(form.email_recipients)>0)
+               AND (block->>'opensAt' IS NULL OR (block->>'opensAt')::timestamptz<=transaction_timestamp())
+               AND (block->>'closesAt' IS NULL OR (block->>'closesAt')::timestamptz>transaction_timestamp())
+           )
            OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
            OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','image','mobileImageId',$3::text))
            OR page.published->'header'->'slides' @> jsonb_build_array(jsonb_build_object('type','video','posterImageId',$3::text))

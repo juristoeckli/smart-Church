@@ -1,6 +1,7 @@
 import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { websiteRedirectRequestPath } from "./modules/website-pages/redirect-path.js";
+import { websiteContactFormSubmissionPath } from "./modules/website-pages/contact-submissions.js";
 import { isRequiredGroupLeaderError } from "./modules/community/group-type-leadership.js";
 import { normalizeEventDescription } from "./service-event-description.js";
 import { prepareSignupQuestions, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
@@ -511,7 +512,8 @@ app.addHook("onRequest", async (request, reply) => {
   const method = request.method.toUpperCase();
   if (!new Set(["POST", "PUT", "PATCH", "DELETE"]).has(method)) return;
   const bearerApiRequest = typeof request.headers.authorization === "string" && /^Bearer sc_[A-Za-z0-9_-]{40,60}$/.test(request.headers.authorization);
-  if (bearerApiRequest) return;
+  const publicWebsiteContact = method === "POST" && websiteContactFormSubmissionPath.test(request.url.split("?", 1)[0] ?? "");
+  if (bearerApiRequest && !publicWebsiteContact) return;
   if (process.env.NODE_ENV === "production") {
     const expectedOrigin = process.env.SMART_CHURCH_WEB_ORIGIN;
     const requestOrigin = request.headers.origin;
@@ -557,7 +559,8 @@ app.addHook("preHandler", async (request, reply) => {
   // The signed federation endpoints verify peer identity, request freshness,
   // and replay protection in the Sync module.
   if (request.url.startsWith("/api/modules/sync/federation/v1/")) return;
-  if (new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase()) && pool && databaseReady) {
+  const publicWebsiteContact = request.method === "POST" && websiteContactFormSubmissionPath.test(request.url.split("?", 1)[0] ?? "");
+  if (!publicWebsiteContact && new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase()) && pool && databaseReady) {
     const path = new URL(request.url, "http://localhost").pathname;
     const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/");
     const replicatedAccountWrite = path === "/api/auth/change-password" || path === "/api/auth/preferences";
@@ -597,7 +600,7 @@ app.addHook("preHandler", async (request, reply) => {
       || publicWebsiteGroupsPath.test(new URL(request.url, "http://localhost").pathname)
       || publicExternalFeedPath.test(new URL(request.url, "http://localhost").pathname)
       || new URL(request.url, "http://localhost").pathname === "/api/public/community-feed/website-import");
-  if (publicShareRequest || publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || demoModeEnabled && request.url === "/api/demo/login" || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
+  if (publicWebsiteContact || publicShareRequest || publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || demoModeEnabled && request.url === "/api/demo/login" || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
   if (request.url.startsWith("/api/modules/presenter/public/") || ["/api/public/signage/pair","/api/public/signage/pairing/start","/api/public/signage/pairing/status"].includes(request.url)) return;
   if (!databaseReady) return;
   const authorization = request.headers.authorization;

@@ -2,6 +2,7 @@ import { safeEventDescriptionLink } from "@smart-church/contracts";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
 import { normalizeWebsitePageHeader, websitePageHeaderImageIds, type WebsitePageHeader } from "./header-slides.js";
+import { normalizeWebsiteContactFormBlock, type WebsiteContactFormBlock } from "./contact-form-block.js";
 
 export const websitePagesModuleId = "website-pages";
 export const maxWebsitePageDepth = 16;
@@ -28,7 +29,7 @@ export type WebsitePageBlock =
   | { type: "image"; label: string; imageId: string }
   | { type: "gallery"; label: string; imageIds: string[] }
   | { type: "asset"; label: string; assetId: string }
-  | WebsitePageMediaBlock;
+  | WebsitePageMediaBlock | WebsiteContactFormBlock;
 
 export type WebsitePageSeoDescriptionMode = "inherit" | "custom" | "disabled";
 export type WebsitePageSeo = { title: string; description: string; imageId: string | null; descriptionMode?: WebsitePageSeoDescriptionMode };
@@ -152,6 +153,7 @@ function block(value: unknown): WebsitePageBlock | null {
     return label && text && typeof value.open === "boolean" ? { type: "expandable", label, text, open: value.open } : null;
   }
   if (value.type === "calendar" || value.type === "groups" || value.type === "news") return liveBlock(value);
+  if (value.type === "contact-form") return normalizeWebsiteContactFormBlock(value);
   if ((value.type === "audio" || value.type === "video") && Object.keys(value).length === 4) {
     const media = normalizeWebsiteMediaSource(value.url);
     const label = websitePageLine(value.label, 120);
@@ -209,6 +211,7 @@ export function websitePageSearchDescription(seo: WebsitePageSeo | null | undefi
 
 export function websitePageContentImageIds(content: WebsitePageContent) {
   const ids = new Set([...websitePageImageIds(content.blocks), ...websitePageHeaderImageIds(content.header)]);
+  for (const item of content.blocks) if (item.type === "contact-form" && item.imageId) ids.add(item.imageId);
   if (content.seo?.imageId) ids.add(content.seo.imageId);
   return [...ids];
 }
