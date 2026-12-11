@@ -51,7 +51,7 @@ export const websiteMediaConsentScript = `document.addEventListener("click", eve
 
 const consentHash = createHash("sha256").update(websiteMediaConsentScript, "utf8").digest("base64");
 
-export function websiteMediaPolicy(sources: readonly MediaDirectiveSource[]) {
+export function websiteMediaPolicy(sources: readonly MediaDirectiveSource[], ownMedia = false) {
   const frames = new Set<string>();
   const files = new Set<string>();
   for (const { origin, transport } of sources) {
@@ -63,9 +63,10 @@ export function websiteMediaPolicy(sources: readonly MediaDirectiveSource[]) {
       continue;
     }
   }
-  if (!frames.size && !files.size) return "";
+  const needsConsent = frames.size > 0 || files.size > 0;
+  if (ownMedia) files.add("'self'");
   return [
-    `script-src 'sha256-${consentHash}'`,
+    ...(needsConsent ? [`script-src 'sha256-${consentHash}'`] : []),
     ...(frames.size ? ["frame-src " + [...frames].sort().join(" ")] : []),
     ...(files.size ? ["media-src " + [...files].sort().join(" ")] : []),
   ].join("; ");

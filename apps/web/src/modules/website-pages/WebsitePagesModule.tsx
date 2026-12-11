@@ -3,6 +3,8 @@ import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceP
 import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
+import { WebsitePageAssetLibrary } from "./WebsitePageAssetLibrary";
+import { WebsitePageAssetBlockFields, WebsitePageAssetBlockPreview, type WebsitePageAssetBlock } from "./WebsitePageAssetBlock";
 import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
 import { WebsiteSiteAppearance } from "./WebsiteSiteAppearance";
 import { WebsiteSiteBranding } from "./WebsiteSiteBranding";
@@ -22,7 +24,7 @@ type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: numbe
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
 type Block = { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock;
+  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock;
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
 type ContentSources = {
@@ -57,6 +59,7 @@ const emptyPeople: Block = { type: "people", label: "", sectionId: "" };
 const emptyCalendar: CalendarBlock = { type: "calendar", label: "", calendarPageId: "", limit: 6, calendarId: null, topicKey: null };
 const emptyGroups: GroupsBlock = { type: "groups", label: "", directoryId: "", limit: 6, categoryId: null, targetGroupId: null, ageGroupId: null };
 const emptyNews: NewsBlock = { type: "news", label: "", newsPageId: "", limit: 6, groupId: null, topicId: null };
+const emptyAsset: WebsitePageAssetBlock = { type: "asset", label: "", assetId: "" };
 const emptyImage: ImageBlock = { type: "image", label: "", imageId: "" };
 const emptyGallery: GalleryBlock = { type: "gallery", label: "", imageIds: [] };
 const emptyAudio: WebsiteMediaBlock = { type: "audio", label: "", provider: "spotify", url: "" };
@@ -151,10 +154,10 @@ function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; so
 
 const blockTitles = { text: "Text block", link: "Link block", page: "Page link block", people: "People section block",
   calendar: "Calendar section block", groups: "Groups section block", news: "News section block",
-  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", expandable: "Expandable content" } as const;
+  image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", expandable: "Expandable content", asset: "Hosted media or download" } as const;
 
-function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, onPeopleSearch, onChange, t }: {
-  values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources; scope: Context; imageRefresh: number;
+function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, assetRefresh, onPeopleSearch, onChange, t }: {
+  values: Block[]; choices: Summary[]; people: SectionChoice[]; sources: ContentSources; scope: Context; imageRefresh: number; assetRefresh: number;
   onPeopleSearch: (query: string) => void;
   onChange: (value: Block[]) => void; t: Translate;
 }) {
@@ -193,6 +196,8 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, o
             ? <LiveBlockFields block={block} sources={sources} onChange={value => update(index, value)} t={t} />
             : block.type === "image" || block.type === "gallery"
               ? <WebsitePageImageBlockFields block={block} scope={scope} t={t} refresh={imageRefresh} onChange={value => update(index, value)} />
+              : block.type === "asset"
+                ? <WebsitePageAssetBlockFields block={block} scope={scope} t={t} refresh={assetRefresh} onChange={value => update(index, value)} />
               : block.type === "audio" || block.type === "video"
                 ? <WebsiteMediaBlockFields block={block} t={t} onChange={value => update(index, value)} />
                 : <label>{t("Destination page")}<select value={block.pageId} onChange={event => update(index, { ...block, pageId: event.target.value })}>
@@ -219,6 +224,7 @@ function BlocksEditor({ values, choices, people, sources, scope, imageRefresh, o
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyGallery])}>{t("Add image gallery")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAudio])}>{t("Add audio")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyVideo])}>{t("Add video")}</button>
+      <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyAsset])}>{t("Add hosted media or download")}</button>
       <button type="button" disabled={values.length >= 60} onClick={() => onChange([...values, emptyExpandable])}>{t("Add expandable content")}</button>
     </div>
   </section>;
@@ -388,8 +394,8 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
 type Tone = Exclude<WebsitePageTones["header"], "inherit">;
 type PreviewDesign = { departmentId: string; appearance: SiteAppearance; headerTone: Tone; footerTone: Tone };
 
-function Preview({ content, scope, imageRefresh, designRefresh, siteTitle, t }: {
-  content: Content; scope: Context; imageRefresh: number; designRefresh: number; siteTitle?: string; t: Translate;
+function Preview({ content, scope, imageRefresh, assetRefresh, designRefresh, siteTitle, t }: {
+  content: Content; scope: Context; imageRefresh: number; assetRefresh: number; designRefresh: number; siteTitle?: string; t: Translate;
 }) {
   const [viewport, setViewport] = useState("desktop");
   const [design, setDesign] = useState<PreviewDesign | null>(null);
@@ -437,6 +443,7 @@ function Preview({ content, scope, imageRefresh, designRefresh, siteTitle, t }: 
           if (block.type === "image" || block.type === "gallery") {
             return <WebsitePageImageBlockPreview key={index} block={block} scope={scope} t={t} refresh={imageRefresh} />;
           }
+          if (block.type === "asset") return <WebsitePageAssetBlockPreview key={index} block={block} scope={scope} t={t} refresh={assetRefresh} />;
           if (block.type === "audio" || block.type === "video") {
             return <WebsiteMediaBlockPreview key={index} block={block} t={t} />;
           }
@@ -468,6 +475,7 @@ function WebsitePagesLocation(scope: Context) {
   const [query, setQuery] = useState("");
   const [reload, setReload] = useState(0);
   const [imageRefresh, setImageRefresh] = useState(0);
+  const [assetRefresh, setAssetRefresh] = useState(0);
   const [designRefresh, setDesignRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -617,6 +625,7 @@ function WebsitePagesLocation(scope: Context) {
     <WebsitePageRedirects departmentId={departmentId} csrfToken={csrfToken} t={t} />
     <WebsitePageSeoReport departmentId={departmentId} publicEnabled={site?.enabled} t={t} />
     <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />
+    <WebsitePageAssetLibrary {...scope} t={t} onChanged={() => setAssetRefresh(value => value + 1)} />
     <div className="website-pages-workspace">
       <aside className="module-card">
         <h2>{t("Pages")}</h2>
@@ -658,7 +667,7 @@ function WebsitePagesLocation(scope: Context) {
             <WebsitePageSeoFields value={current.seo ?? defaultWebsitePageSeo} pageTitle={current.title} pageSubtitle={current.subtitle}
               scope={scope} refresh={imageRefresh} t={t} onChange={seo => edit({ seo })} />
             <WebsitePageToneFields value={current.tones ?? defaultWebsitePageTones} t={t} onChange={tones => edit({ tones })} />
-            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
+            <BlocksEditor values={current.blocks} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
             <button className="button button-primary" type="submit" disabled={!dirty}>{t("Save page draft")}</button>
           </fieldset>
         </form>
@@ -675,7 +684,7 @@ function WebsitePagesLocation(scope: Context) {
           {deleting && <div><button type="button" disabled={busy} onClick={() => publish("delete")}>{t("Confirm page deletion")}</button>
             <button type="button" onClick={() => setDeleting(false)}>{t("Cancel")}</button></div>}
         </section>}
-        <Preview content={current} scope={scope} imageRefresh={imageRefresh} designRefresh={designRefresh} siteTitle={site?.title} t={t} />
+        <Preview content={current} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} designRefresh={designRefresh} siteTitle={site?.title} t={t} />
       </section>}
     </div>
   </main>;

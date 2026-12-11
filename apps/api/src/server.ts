@@ -527,6 +527,7 @@ const publicWebsiteNewsPath = /^\/api\/public\/community-feed\/website-news\/[^/
 const publicWebsiteCalendarPath = /^\/api\/public\/church-calendar\/website-calendar\/[^/]+(?:\/images\/[^/]+)?$/;
 const publicWebsitePagesPath = /^\/api\/public\/website-pages\/[^/]+(?:\/[a-z0-9-]+){0,16}\/?$/;
 const publicWebsitePageImagePath = /^\/api\/public\/website-pages-media(?:\/[0-9a-f-]{36}){3}$/i;
+const publicWebsitePageAssetPath = /^\/api\/public\/website-page-assets(?:\/[0-9a-f-]{36}){3}$/i;
 const publicWebsiteBrandingImagePath = /^\/api\/public\/website-branding-media(?:\/[0-9a-f-]{36}){2}$/i;
 const publicWebsitePeoplePath = /^\/api\/public\/people-records\/website-people\/(?:sections\/)?[^/]+(?:\/portraits\/[^/]+)?$/;
 const publicWebsiteGroupsPath = /^\/api\/public\/community\/website-groups\/[^/]+(?:\/groups\/[^/]+)?$/;
@@ -590,6 +591,7 @@ app.addHook("preHandler", async (request, reply) => {
       || publicWebsitePagesPath.test(request.url.split("?", 1)[0] ?? "")
       || websiteRedirectRequestPath(request.url) !== null
       || publicWebsitePageImagePath.test(new URL(request.url, "http://localhost").pathname)
+      || publicWebsitePageAssetPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteBrandingImagePath.test(request.url.split("?", 1)[0] ?? "")
       || publicWebsitePeoplePath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteGroupsPath.test(new URL(request.url, "http://localhost").pathname)

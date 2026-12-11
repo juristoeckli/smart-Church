@@ -34,7 +34,9 @@ async function readImageSnapshot(pool: Pool, load: (client: PoolClient) => Promi
   }
 }
 
-async function readPublishedImage(client: PoolClient, siteId: string, pageId: string, imageId: string) {
+export async function readPublishedWebsiteMediaDepartment(
+  client: PoolClient, siteId: string, pageId: string, mediaId: string, kind: "image" | "asset",
+) {
   const { rows: [owner] } = await client.query<{ department_id: string }>(`
     WITH RECURSIVE site AS (
       SELECT settings.department_id FROM website_page_settings settings JOIN departments department ON department.id=settings.department_id
@@ -43,17 +45,18 @@ async function readPublishedImage(client: PoolClient, siteId: string, pageId: st
       SELECT page.department_id,page.published->>'parentId' AS parent,1 AS depth
         FROM site JOIN website_pages page USING(department_id)
        WHERE page.id=$2 AND page.published_at<=transaction_timestamp()
-         AND (page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
+         AND (($6='asset' AND page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','asset','assetId',$3::text)))
+           OR ($6='image' AND (page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','image','imageId',$3::text))
            OR page.published->'blocks' @> jsonb_build_array(jsonb_build_object('type','gallery','imageIds',jsonb_build_array($3::text)))
-           OR page.published->'seo'->>'imageId'=$3::text)
+           OR page.published->'seo'->>'imageId'=$3::text)))
       UNION ALL
       SELECT parent.department_id,parent.published->>'parentId',ancestry.depth + 1
         FROM ancestry JOIN website_pages parent ON parent.department_id=ancestry.department_id AND parent.id=ancestry.parent::uuid
        WHERE ancestry.depth<$4 AND parent.published_at<=transaction_timestamp()
     )
     SELECT department_id FROM ancestry WHERE parent IS NULL`,
-  [siteId, pageId, imageId, maxWebsitePageDepth, websitePagesModuleId]);
-  return owner ? readWebsitePageImageBytes(client, owner.department_id, imageId) : null;
+  [siteId, pageId, mediaId, maxWebsitePageDepth, websitePagesModuleId, kind]);
+  return owner?.department_id ?? null;
 }
 
 async function readBrandingImage(client: PoolClient, siteId: string, imageId: string) {
@@ -89,7 +92,8 @@ export function registerPublicWebsitePageImages(app: FastifyInstance, context: C
   }
   register(base + ":siteId/:pageId/:imageId", async (client, siteId, imageId, rawPageId) => {
     const pageId = normalizeWebsitePageId(rawPageId);
-    return pageId ? readPublishedImage(client, siteId, pageId, imageId) : null;
+    const department = pageId ? await readPublishedWebsiteMediaDepartment(client, siteId, pageId, imageId, "image") : null;
+    return department ? readWebsitePageImageBytes(client, department, imageId) : null;
   });
   register(brandingBase + ":siteId/:imageId", readBrandingImage);
 }

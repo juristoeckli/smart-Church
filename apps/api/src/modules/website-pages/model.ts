@@ -26,6 +26,7 @@ export type WebsitePageBlock =
   | { type: "news"; label: string; newsPageId: string; limit: number; groupId: string | null; topicId: string | null }
   | { type: "image"; label: string; imageId: string }
   | { type: "gallery"; label: string; imageIds: string[] }
+  | { type: "asset"; label: string; assetId: string }
   | WebsitePageMediaBlock;
 
 export type WebsitePageSeoDescriptionMode = "inherit" | "custom" | "disabled";
@@ -127,6 +128,10 @@ export function websitePageImageIds(blocks: readonly WebsitePageBlock[]) {
     : item.type === "gallery" ? item.imageIds : []))];
 }
 
+export function websitePageAssetIds(blocks: readonly WebsitePageBlock[]) {
+  return [...new Set(blocks.flatMap(item => item.type === "asset" ? [item.assetId] : []))];
+}
+
 function normalizeGalleryIds(value: unknown) {
   if (!Array.isArray(value) || value.length < 1 || value.length > 12) return null;
   const ids = value.map(normalizeWebsitePageId);
@@ -164,6 +169,10 @@ function block(value: unknown): WebsitePageBlock | null {
   if (value.type === "gallery") {
     const imageIds = normalizeGalleryIds(value.imageIds);
     return imageIds && label !== null ? { type: "gallery", label, imageIds } : null;
+  }
+  if (value.type === "asset") {
+    const assetId = normalizeWebsitePageId(value.assetId);
+    return assetId && label !== null ? { type: "asset", label, assetId } : null;
   }
   if (!label) return null;
   if (value.type === "link") {

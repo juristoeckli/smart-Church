@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import {
-  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
+  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
   type WebsitePageBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav, type WebsitePageTones,
 } from "./model.js";
 
@@ -9,6 +9,8 @@ import { readWebsitePageCalendarContent, type WebsitePageCalendarContent } from 
 import { readWebsitePageGroupsContent, type WebsitePageGroupsContent } from "./groups-content.js";
 import { readWebsitePageNewsContent } from "./news-content.js";
 import { readWebsitePageImageMetadata, type WebsitePageImageMetadata } from "./image-library.js";
+import { readWebsitePageAssetMetadata, type WebsitePageAssetKind } from "./asset-library.js";
+import { websitePageAssetHref } from "./public-asset.js";
 import { websitePageImageHref } from "./public-image.js";
 import { readPublicWebsiteSiteIdentity, type WebsiteSiteIdentity } from "./site-identity.js";
 import { readPublicWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site-appearance.js";
@@ -21,13 +23,14 @@ type Db = Pick<PoolClient, "query">;
 type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
 type PublicImage = WebsitePageImageMetadata & { href: string };
-type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" }>
+type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" }>
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
   | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] }
   | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] }
   | { type: "images"; title: string; gallery: boolean; images: PublicImage[] }
-  | { type: "media"; title: string; source: WebsiteMediaSource };
+  | { type: "media"; title: string; source: WebsiteMediaSource }
+  | { type: "asset"; title: string; href: string; kind: WebsitePageAssetKind };
 export type ResolvedWebsiteSiteLink = { label: string; href: string; style: WebsiteSiteLayoutLink["style"] };
 type PublicWebsiteSiteLayout = Omit<WebsiteSiteLayout, "headerActions" | "footerLinks">
   & { headerActions: ResolvedWebsiteSiteLink[]; footerLinks: ResolvedWebsiteSiteLink[] };
@@ -115,6 +118,7 @@ export async function readPublishedWebsitePage(
   const groupSources = new Map<string, WebsitePageGroupsContent | null>();
   const newsSources = new Map<string, NewsContent | null>();
   const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageContentImageIds(content));
+  const assets = await readWebsitePageAssetMetadata(client, site.departmentId, websitePageAssetIds(content.blocks));
   const seoAssetId = content.seo?.imageId;
   const seoAsset = seoAssetId ? media.get(seoAssetId) : null;
   const seo = { title: content.seo?.title || content.title, description: websitePageSearchDescription(content.seo, content.subtitle),
@@ -156,6 +160,10 @@ export async function readPublishedWebsitePage(
         return entry ? [{ ...entry, href: websitePageImageHref(siteId, id, imageId) }] : [];
       });
       if (images.length) blocks.push({ type: "images", title: item.label, gallery: item.type === "gallery", images });
+    } else if (item.type === "asset") {
+      const asset = assets.get(item.assetId);
+      if (asset) blocks.push({ type: "asset", title: item.label || asset.title,
+        href: websitePageAssetHref(siteId, id, item.assetId), kind: asset.kind });
     } else if (item.type === "audio" || item.type === "video") {
       const source = normalizeWebsiteMediaSource(item.url);
       if (source) blocks.push({ type: "media", title: item.label, source });

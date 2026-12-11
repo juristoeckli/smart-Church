@@ -112,7 +112,7 @@ nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight
 .people-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:1rem;padding:0;list-style:none}.people-cards figure{margin:0}.people-cards img{width:100%;max-width:15rem;height:auto;border-radius:.4rem}.people-cards p{white-space:pre-wrap}.people-block{grid-column:1/-1}
 .source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
 .page-images{grid-column:1/-1}.page-images figure{margin:0}.page-images figure img{border-radius:.45rem;display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.page-images figcaption{color:var(--muted);margin-top:.4rem;overflow-wrap:anywhere}.page-image-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:1rem;list-style:none;padding:0;margin:0}
-.external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
+.hosted-media video,.hosted-media audio,.external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.hosted-media video{display:block;max-height:75vh;background:#000}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 .disclosure{margin:.75rem 0;overflow-wrap:anywhere}.disclosure summary{cursor:pointer;font-weight:700}.disclosure summary:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}.disclosure p{white-space:pre-wrap}
 .block{white-space:pre-wrap;overflow-wrap:anywhere}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}
 </style></head><body id="website-top">${content}</body></html>`;
@@ -330,6 +330,17 @@ function renderMedia(language: Language, block: Extract<PageBlock, { type: "medi
     <div id="${playerId}" data-media-player hidden></div></section>`;
 }
 
+function renderHostedAsset(block: Extract<PageBlock, { type: "asset" }>) {
+  const { kind } = block;
+  const title = escapeHtml(block.title);
+  const href = escapeHtml(block.href);
+  if (kind === "download") return `<p class="block"><a href="${href}" download>${title}</a></p>`;
+  const player = kind === "audio"
+    ? `<audio controls preload="none" src="${href}" aria-label="${title}"></audio>`
+    : `<video controls playsinline preload="none" src="${href}" aria-label="${title}"></video>`;
+  return `<section class="block hosted-media"><h2>${title}</h2>${player}</section>`;
+}
+
 function renderSiteBrand(view: PublicWebsitePage, sitePath: string, showLogo: boolean) {
   const light = showLogo ? view.branding?.lightLogo : null;
   const dark = showLogo ? view.branding?.darkLogo : null;
@@ -390,6 +401,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "news") return renderNews(language, block);
     if (block.type === "images") return renderImages(block);
     if (block.type === "media") return renderMedia(language, block, index);
+    if (block.type === "asset") return renderHostedAsset(block);
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");
@@ -439,7 +451,9 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
     try {
       const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath);
       if (page) {
-        const media = websiteMediaPolicy(page.page.blocks.flatMap(block => block.type === "media" ? [block.source] : []));
+        const { blocks } = page.page;
+        const media = websiteMediaPolicy(blocks.flatMap(block => block.type === "media" ? [block.source] : []),
+          blocks.some(block => block.type === "asset" && block.kind !== "download"));
         if (media) reply.header("Content-Security-Policy", pagePolicy + "; " + media).header("X-DNS-Prefetch-Control", "off");
         return reply.send(renderPage(language, page));
       }
