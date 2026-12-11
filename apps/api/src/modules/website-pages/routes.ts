@@ -14,6 +14,7 @@ import { registerPublicWebsitePageImages } from "./public-image.js";
 import { readWebsiteSiteIdentity, saveWebsiteSiteIdentity } from "./site-identity.js";
 import { readWebsiteSiteAppearance, saveWebsiteSiteAppearance } from "./site-appearance.js";
 import { readWebsiteSiteBranding, saveWebsiteSiteBranding } from "./site-branding.js";
+import { readWebsiteSiteLayout, saveWebsiteSiteLayout } from "./site-layout.js";
 import { registerWebsitePageRedirects } from "./redirects.js";
 import { maxWebsiteSeoReportLimit, maxWebsiteSeoReportOffset, readWebsiteSeoReport } from "./seo-report.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
@@ -373,6 +374,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } } },
   }, (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
     result(await readWebsitePageNewsContent(client, departmentId, id, request.query))));
+
+  app.get(base + "/site-layout", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
+    result(await readWebsiteSiteLayout(client, departmentId))));
+  app.put(base + "/site-layout", { config }, (request, reply) =>
+    operate(request, reply, true, (client, departmentId) => saveWebsiteSiteLayout(client, departmentId, request.body)));
 
   app.get(base + "/site-branding", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readWebsiteSiteBranding(client, departmentId))));

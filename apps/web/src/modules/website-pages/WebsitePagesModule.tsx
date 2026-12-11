@@ -5,6 +5,7 @@ import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
 import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
 import { WebsiteSiteAppearance } from "./WebsiteSiteAppearance";
 import { WebsiteSiteBranding } from "./WebsiteSiteBranding";
+import { WebsiteSiteLayout } from "./WebsiteSiteLayout";
 import { WebsitePageRedirects } from "./WebsitePageRedirects";
 import { WebsitePageSeoFields, defaultWebsitePageSeo, type WebsitePageSeo } from "./WebsitePageSeoFields";
 import { WebsitePageSeoReport } from "./WebsitePageSeoReport";
@@ -574,6 +575,7 @@ function WebsitePagesLocation(scope: Context) {
     <WebsiteSiteIdentity {...scope} t={t} publicEnabled={site?.enabled} />
     <WebsiteSiteAppearance {...scope} t={t} publicEnabled={site?.enabled} />
     <WebsiteSiteBranding {...scope} refresh={imageRefresh} publicEnabled={site?.enabled} t={t} />
+    <WebsiteSiteLayout {...scope} publicEnabled={site?.enabled} t={t} />
     <WebsitePageRedirects departmentId={departmentId} csrfToken={csrfToken} t={t} />
     <WebsitePageSeoReport departmentId={departmentId} publicEnabled={site?.enabled} t={t} />
     <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />

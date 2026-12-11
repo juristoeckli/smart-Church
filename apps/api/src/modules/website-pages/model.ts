@@ -79,6 +79,8 @@ function publicLink(value: unknown) {
   return safe;
 }
 
+export { publicLink as normalizeWebsitePublicLink };
+
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

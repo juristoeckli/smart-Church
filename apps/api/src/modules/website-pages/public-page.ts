@@ -10,7 +10,7 @@ import { readWebsitePageRedirect } from "./redirects.js";
 import { websiteMediaConsentScript, websiteMediaPolicy } from "./media-consent.js";
 import { websiteBrandingImageHref } from "./public-image.js";
 import type { ModuleServerContext } from "../module-sdk.js";
-import { readPublishedWebsitePage, type PublicWebsitePage } from "./publication-source.js";
+import { readPublishedWebsitePage, type PublicWebsitePage, type ResolvedWebsiteSiteLink } from "./publication-source.js";
 
 const base = "/api/public/website-pages/";
 const pagePolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -87,6 +87,18 @@ ${appearanceStyles(appearance)}
 header,main,footer{width:min(100% - 2rem,76rem);margin:auto}
 footer{padding:1.75rem 0 2.5rem;border-top:1px solid var(--line);overflow-wrap:anywhere}footer h2{margin:0 0 .65rem}footer address{font-style:normal}footer p{margin:.35rem 0}footer ul{list-style:none;margin:.35rem 0;padding:0}footer .public-social{display:flex;flex-wrap:wrap;gap:.3rem 1rem}
 header{padding:1.75rem 0;border-bottom:1px solid var(--line)}main{padding:clamp(2rem,7vw,6rem) 0}
+.site-header.is-sticky{position:sticky;top:0;z-index:2;background:var(--canvas)}
+.site-header[data-layout=inline]{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem}
+.site-header[data-layout=centered]{text-align:center}.site-header[data-layout=centered] nav ul,.site-header[data-layout=centered] .header-actions{justify-content:center}
+.site-header[data-layout=inline] nav ul{margin-top:0}
+.site-header[data-tone=panel],footer[data-tone=panel]{background:var(--panel);padding-inline:1rem}
+.site-header[data-tone=accent],footer[data-tone=accent]{background:var(--accent);color:var(--canvas);padding-inline:1rem}
+.site-header[data-tone=accent] a,footer[data-tone=accent] a{color:inherit}
+.site-header[data-tone=accent] a:focus-visible,footer[data-tone=accent] a:focus-visible{outline-color:var(--canvas)}
+.header-actions,.footer-links{display:flex;flex-wrap:wrap;align-items:center;list-style:none;margin:.6rem 0 0;padding:0;gap:.5rem .85rem}
+.site-action-button{display:inline-block;border:1px solid currentColor;border-radius:var(--card-radius);padding:.25rem .7rem}
+.footer-brand{margin-bottom:.75rem}.footer-note{white-space:pre-wrap;overflow-wrap:anywhere}
+.back-to-top{position:fixed;z-index:3;right:1rem;bottom:1rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius);padding:.4rem .7rem}
 .site{font-weight:700;letter-spacing:.01em}.site.branded{display:inline-flex;align-items:center;gap:.65rem}.site.branded img{display:block;width:auto;max-width:min(32vw,8rem);max-height:3rem;object-fit:contain}h1,h2,p{overflow-wrap:anywhere}h2,h3{font-family:var(--section-font)}h1{font-family:var(--heading-font);font-weight:var(--heading-weight);font-size:clamp(2.25rem,8vw,5.2rem);line-height:1.08;margin:0}
 .subtitle{color:var(--muted);font-size:1.2rem;margin:.65rem 0 1.5rem}
 a{color:var(--accent);text-underline-offset:.18em}a:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
@@ -99,8 +111,15 @@ nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight
 .external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 .disclosure{margin:.75rem 0;overflow-wrap:anywhere}.disclosure summary{cursor:pointer;font-weight:700}.disclosure summary:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}.disclosure p{white-space:pre-wrap}
 .block{white-space:pre-wrap;overflow-wrap:anywhere}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}
-</style></head><body>${content}</body></html>`;
+</style></head><body id="website-top">${content}</body></html>`;
 }
+
+const navigationCopy = {
+  en: { home: "Home", top: "Back to top" },
+  de: { home: "Startseite", top: "Nach oben" },
+  fr: { home: "Accueil", top: "Retour en haut" },
+  it: { home: "Home", top: "Torna in alto" },
+};
 
 function renderNavigation(language: Language, sitePath: string, view: PublicWebsitePage) {
   const navigation = new Map<string | null, PublicWebsitePage["navigation"]>();
@@ -111,8 +130,12 @@ function renderNavigation(language: Language, sitePath: string, view: PublicWebs
   }
   function render(parent: string | null): string {
     const entries = navigation.get(parent) ?? [];
-    return entries.length ? `<ul>${entries.map(entry => `<li><a href="${escapeHtml(sitePath + entry.path)}"${entry.id === view.page.id ? ' aria-current="page"' : ""}>
-      ${escapeHtml(entry.label)}</a>${render(entry.id)}</li>`).join("")}</ul>` : "";
+    const home = view.siteLayout.showHomeLink ? view.homePath : null;
+    const extraHome = parent === null && home && !view.navigation.some(entry => entry.path === home)
+      ? `<li><a href="${escapeHtml(sitePath + home)}"${view.page.path === home ? ' aria-current="page"' : ""}>${navigationCopy[language].home}</a></li>` : "";
+    if (!entries.length && !extraHome) return "";
+    return `<ul>${extraHome}${entries.map(entry => `<li><a href="${escapeHtml(sitePath + entry.path)}"${entry.id === view.page.id ? ' aria-current="page"' : ""}>
+      ${escapeHtml(entry.path === home ? navigationCopy[language].home : entry.label)}</a>${render(entry.id)}</li>`).join("")}</ul>`;
   }
   const items = render(null);
   return items ? `<nav aria-label="${escapeHtml(messages[language].navigation)}">${items}</nav>` : "";
@@ -241,12 +264,12 @@ function renderSiteIdentity(language: Language, identity: WebsiteSiteIdentity | 
     email ? `<p><a href="mailto:${escapeHtml(email.split("@").map(encodeURIComponent).join("@"))}">${escapeHtml(email)}</a></p>` : "",
     phone ? `<p><a href="tel:${escapeHtml(phone.replace(/[^+0-9]/g, ""))}">${escapeHtml(phone)}</a></p>` : "",
   ].join("");
-  return `<footer><h2>${escapeHtml(organizationName || copy.contact)}</h2>
+  return `<h2>${escapeHtml(organizationName || copy.contact)}</h2>
     ${contacts ? `<address>${contacts}</address>` : ""}
     ${serviceHours.length ? `<h3>${copy.hours}</h3><ul>${serviceHours.map(({ day, opens, closes }) =>
       `<li>${escapeHtml(weekday.format(new Date(Date.UTC(2024, 0, day))))} <time datetime="${opens}">${opens}</time>–<time datetime="${closes}">${closes}</time></li>`,
     ).join("")}</ul>` : ""}
-    ${socialLinks.length ? `<ul class="public-social">${socialLinks.map(({ href, label }) => `<li>${sourceLink(href, label)}</li>`).join("")}</ul>` : ""}</footer>`;
+    ${socialLinks.length ? `<ul class="public-social">${socialLinks.map(({ href, label }) => `<li>${sourceLink(href, label)}</li>`).join("")}</ul>` : ""}`;
 }
 
 function websiteOrigin() {
@@ -303,9 +326,9 @@ function renderMedia(language: Language, block: Extract<PageBlock, { type: "medi
     <div id="${playerId}" data-media-player hidden></div></section>`;
 }
 
-function renderSiteBrand(view: PublicWebsitePage, sitePath: string) {
-  const light = view.branding?.lightLogo;
-  const dark = view.branding?.darkLogo;
+function renderSiteBrand(view: PublicWebsitePage, sitePath: string, showLogo: boolean) {
+  const light = showLogo ? view.branding?.lightLogo : null;
+  const dark = showLogo ? view.branding?.darkLogo : null;
   const logo = light ?? dark;
   const href = (id: string) => escapeHtml(websiteBrandingImageHref(view.siteId, id));
   const picture = logo ? `<picture>${
@@ -316,6 +339,23 @@ function renderSiteBrand(view: PublicWebsitePage, sitePath: string) {
   return view.homePath
     ? `<a class="${css}" href="${escapeHtml(sitePath + view.homePath)}">${label}</a>`
     : `<span class="${css}">${label}</span>`;
+}
+
+function renderSiteLinks(links: ResolvedWebsiteSiteLink[], className: "header-actions" | "footer-links") {
+  if (!links.length) return "";
+  const items = links.map(({ label, href, style }) => `<li><a href="${escapeHtml(href)}" rel="noopener noreferrer"${style === "button" ? ' class="site-action-button"' : ""}>${escapeHtml(label)}</a></li>`);
+  return `<ul class="${className}">${items.join("")}</ul>`;
+}
+
+function renderSiteFooter(language: Language, view: PublicWebsitePage, sitePath: string) {
+  const settings = view.siteLayout;
+  const brand = settings.showFooterLogo && (view.branding?.lightLogo || view.branding?.darkLogo)
+    ? `<div class="footer-brand">${renderSiteBrand(view, sitePath, true)}</div>` : "";
+  const identity = renderSiteIdentity(language, view.identity);
+  const text = settings.footerDisplay === "expanded" && settings.footerText
+    ? `<p class="footer-note">${escapeHtml(settings.footerText)}</p>` : "";
+  const links = renderSiteLinks(settings.footerLinks, "footer-links");
+  return brand || identity || text || links ? `<footer data-tone="${settings.footerTone}">${brand}${identity}${text}${links}</footer>` : "";
 }
 
 function siteBrandingHead(view: PublicWebsitePage) {
@@ -329,7 +369,8 @@ function siteBrandingHead(view: PublicWebsitePage) {
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
   const sitePath = base + view.siteId;
-  const siteHeader = renderSiteBrand(view, sitePath);
+  const settings = view.siteLayout;
+  const siteHeader = renderSiteBrand(view, sitePath, settings.showHeaderLogo);
   const blocks = page.blocks.map((block, index) => {
     if (block.type === "text") return `<p class="block">${escapeHtml(block.text)}</p>`;
     if (block.type === "expandable") return `<details class="block disclosure"${block.open ? " open" : ""}><summary>${escapeHtml(block.label)}</summary><p>${escapeHtml(block.text)}</p></details>`;
@@ -344,10 +385,12 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }).join("");
-  return document(language, page.seo.title, `<header>${siteHeader}${renderNavigation(language, sitePath, view)}</header>
+  return document(language, page.seo.title, `<header class="site-header${settings.stickyHeader ? " is-sticky" : ""}" data-layout="${settings.headerLayout}" data-tone="${settings.headerTone}">
+    ${siteHeader}${renderNavigation(language, sitePath, view)}${renderSiteLinks(settings.headerActions, "header-actions")}</header>
     <main><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
-    ${renderSiteIdentity(language, view.identity)}
+    ${renderSiteFooter(language, view, sitePath)}
+    ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
     ${page.blocks.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}`, siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle), view.appearance ?? defaultWebsiteSiteAppearance);
 }
 

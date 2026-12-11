@@ -13,6 +13,7 @@ import { websitePageImageHref } from "./public-image.js";
 import { readPublicWebsiteSiteIdentity, type WebsiteSiteIdentity } from "./site-identity.js";
 import { readPublicWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site-appearance.js";
 import { readPublicWebsiteSiteBranding, type PublicWebsiteSiteBranding } from "./site-branding.js";
+import { defaultWebsiteSiteLayout, readPublicWebsiteSiteLayout, type WebsiteSiteLayout, type WebsiteSiteLayoutLink } from "./site-layout.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaSource } from "./media-source.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
@@ -27,9 +28,14 @@ type PublicBlock = Exclude<WebsitePageBlock, { type: "page" | "people" | "calend
   | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] }
   | { type: "images"; title: string; gallery: boolean; images: PublicImage[] }
   | { type: "media"; title: string; source: WebsiteMediaSource };
+export type ResolvedWebsiteSiteLink = { label: string; href: string; style: WebsiteSiteLayoutLink["style"] };
+type PublicWebsiteSiteLayout = Omit<WebsiteSiteLayout, "headerActions" | "footerLinks">
+  & { headerActions: ResolvedWebsiteSiteLink[]; footerLinks: ResolvedWebsiteSiteLink[] };
+
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null; appearance: WebsiteSiteAppearance | null;
   branding: PublicWebsiteSiteBranding | null;
+  siteLayout: PublicWebsiteSiteLayout;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[];
     seo: { title: string; description: string; image: PublicImage | null } };
   navigation: WebsitePageNav[];
@@ -162,7 +168,14 @@ export async function readPublishedWebsitePage(
   const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
   const appearance = await readPublicWebsiteSiteAppearance(client, site.departmentId);
   const branding = await readPublicWebsiteSiteBranding(client, site.departmentId);
-  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding,
+  const layout = await readPublicWebsiteSiteLayout(client, site.departmentId) ?? defaultWebsiteSiteLayout;
+  const resolveLinks = (links: WebsiteSiteLayoutLink[]): ResolvedWebsiteSiteLink[] => links.flatMap(link => {
+    const path = link.kind === "page" ? graph.paths.get(link.pageId)?.path : null;
+    const href = link.kind === "external" ? link.href : path ? "/api/public/website-pages/" + siteId + path : null;
+    return href ? [{ label: link.label, href, style: link.style }] : [];
+  });
+  const siteLayout = { ...layout, headerActions: resolveLinks(layout.headerActions), footerLinks: resolveLinks(layout.footerLinks) };
+  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout,
     page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, seo },
     navigation: graph.navigation };
 }
