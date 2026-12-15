@@ -163,27 +163,42 @@ def request(device, timeout=3, output=None, input_=None, expected=None, routes=N
             raise ValueError('A targeted Videohub output is locked; routes were not changed')
         if not changes:
             return public(state)
-        # One routing block, even for a full-matrix recall. Never retry mutations.
-        command = 'VIDEO OUTPUT ROUTING:\n' + ''.join(f'{o} {i}\n' for o, i in changes.items()) + '\n'
-        sock.sendall(command.encode('ascii'))
+        # A single-route change is deliberately reasserted after its first verified
+        # readback. Some Videohubs acknowledge the crosspoint update before the
+        # physical route has latched; selecting that same input again in Videohub
+        # Control is a known recovery, and repeating the idempotent crosspoint set
+        # gives the device the same chance to complete it. Preset recalls remain a
+        # single batch write.
         try:
-            acknowledged = False
-            deadline = time.monotonic() + timeout
-            while not acknowledged:
-                header, lines = wire.block(deadline)
-                if header in ('NAK', 'NACK'):
-                    raise ValueError('Videohub rejected the route change')
-                if header == 'ACK':
-                    acknowledged = True
-                else:
+            def write_and_verify(changed_routes):
+                command = 'VIDEO OUTPUT ROUTING:\n' + ''.join(f'{o} {i}\n' for o, i in changed_routes.items()) + '\n'
+                sock.sendall(command.encode('ascii'))
+                acknowledged = False
+                deadline = time.monotonic() + timeout
+                while not acknowledged:
+                    header, lines = wire.block(deadline)
+                    if header in ('NAK', 'NACK'):
+                        raise ValueError('Videohub rejected the route change')
+                    if header == 'ACK':
+                        acknowledged = True
+                    else:
+                        update(state, header, lines)
+                sock.sendall(b'VIDEO OUTPUT ROUTING:\n\n')
+                deadline = time.monotonic() + timeout
+                while True:
+                    header, lines = wire.block(deadline)
                     update(state, header, lines)
-            sock.sendall(b'VIDEO OUTPUT ROUTING:\n\n')
-            while True:
-                header, lines = wire.block(deadline)
-                update(state, header, lines)
-                if header == 'VIDEO OUTPUT ROUTING' and len(lines) >= state['output_count']:
-                    if any(state['routes'][o] != i for o, i in desired.items()):
-                        raise ValueError('Videohub reports a different route; refresh the matrix')
-                    return public(state)
+                    if header == 'VIDEO OUTPUT ROUTING' and len(lines) >= state['output_count']:
+                        if any(state['routes'][o] != i for o, i in changed_routes.items()):
+                            raise ValueError('Videohub reports a different route; refresh the matrix')
+                        return
+
+            write_and_verify(changes)
+            if output is not None:
+                # Reaffirm single crosspoints because some units acknowledge a set
+                # before the physical route has latched. This repeats the same
+                # idempotent target and never replays a batch preset.
+                write_and_verify({output: input_})
+            return public(state)
         except (OSError, ValueError) as exc:
             raise ValueError('Route change was not confirmed. Check the matrix before retrying. ' + str(exc)) from None

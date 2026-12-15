@@ -98,7 +98,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const [presetName, setPresetName] = useState("");
   const [pendingPresetAction, setPendingPresetAction] = useState<{ kind: "recall" | "delete"; preset: Preset } | null>(null);
   const presetsMenuRef = useRef<HTMLDivElement>(null);
-  const [hoveredCrosspoint, setHoveredCrosspoint] = useState<{ output: number; input: number } | null>(null);
+  const matrixWrapRef = useRef<HTMLDivElement>(null);
   const [selectedEncoder, setSelectedEncoder] = useState("");
   const [xml, setXml] = useState(starterXml);
   const [xmlPreview, setXmlPreview] = useState<{ services?: XmlService[] } | null>(null);
@@ -410,6 +410,59 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const hubs = useMemo(() => sites.flatMap((site) => site.devices.filter((device) => device.type === "videohub").map((device) => ({ ...device, site, key: `${site.id}|${device.id}` }))), [sites]);
   const hub = hubs[0];
   const matrix = snapshot?.status?.videohubs?.[hub?.key ?? ""];
+
+  useEffect(() => {
+    if (tab !== "Routing") return;
+    const wrap = matrixWrapRef.current;
+    if (!wrap) return;
+    let activeRow: HTMLElement | null = null;
+    let activeOutputHeader: HTMLElement | null = null;
+    let activeInputHeader: HTMLElement | null = null;
+    let activeColumnCells: NodeListOf<HTMLElement> | null = null;
+    const clear = () => {
+      activeRow?.classList.remove("video-matrix-hover-row");
+      activeOutputHeader?.classList.remove("video-matrix-axis-highlight");
+      activeInputHeader?.classList.remove("video-matrix-axis-highlight");
+      activeColumnCells?.forEach((cell) => cell.classList.remove("video-matrix-hover-column"));
+      activeRow = activeOutputHeader = activeInputHeader = null;
+      activeColumnCells = null;
+    };
+    const highlight = (target: EventTarget | null) => {
+      const crosspoint = target instanceof Element ? target.closest<HTMLElement>("[data-matrix-output][data-matrix-input]") : null;
+      if (!crosspoint || !wrap.contains(crosspoint)) return;
+      const row = crosspoint.closest<HTMLElement>("tr[data-matrix-output]");
+      const output = crosspoint.dataset.matrixOutput;
+      const input = crosspoint.dataset.matrixInput;
+      if (!row || output === undefined || input === undefined || activeRow === row && activeColumnCells?.[0]?.dataset.matrixInput === input) return;
+      clear();
+      activeRow = row;
+      activeRow.classList.add("video-matrix-hover-row");
+      activeOutputHeader = wrap.querySelector<HTMLElement>(`[data-matrix-output-header="${output}"]`);
+      activeOutputHeader?.classList.add("video-matrix-axis-highlight");
+      activeInputHeader = wrap.querySelector<HTMLElement>(`[data-matrix-input-header="${input}"]`);
+      activeInputHeader?.classList.add("video-matrix-axis-highlight");
+      activeColumnCells = wrap.querySelectorAll<HTMLElement>(`td[data-matrix-input="${input}"]`);
+      activeColumnCells.forEach((cell) => cell.classList.add("video-matrix-hover-column"));
+    };
+    const onPointerOver = (event: PointerEvent) => highlight(event.target);
+    const onFocusIn = (event: FocusEvent) => highlight(event.target);
+    const onPointerLeave = () => clear();
+    const onFocusOut = (event: FocusEvent) => {
+      if (event.relatedTarget instanceof Node && wrap.contains(event.relatedTarget)) return;
+      clear();
+    };
+    wrap.addEventListener("pointerover", onPointerOver);
+    wrap.addEventListener("focusin", onFocusIn);
+    wrap.addEventListener("pointerleave", onPointerLeave);
+    wrap.addEventListener("focusout", onFocusOut);
+    return () => {
+      wrap.removeEventListener("pointerover", onPointerOver);
+      wrap.removeEventListener("focusin", onFocusIn);
+      wrap.removeEventListener("pointerleave", onPointerLeave);
+      wrap.removeEventListener("focusout", onFocusOut);
+      clear();
+    };
+  }, [hub?.key, matrix?.connected, tab]);
   const xmlEncoder = encoders.find((encoder) => encoder.key === selectedEncoder) ?? encoders[0];
   const visualDocument = useMemo(() => parseStreamingXml(xml), [xml]);
   const visualServices = visualDocument ? xmlChildren(visualDocument.documentElement, "service") : [];
@@ -1156,7 +1209,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
             {pendingPresetAction ? <div className="video-preset-confirm" role="alertdialog" aria-labelledby="video-preset-confirm-title"><strong id="video-preset-confirm-title">{pendingPresetAction.kind === "recall" ? "Recall this preset?" : "Delete this preset?"}</strong><p>{pendingPresetAction.kind === "recall" ? <>This will change the current router outputs to <b>{pendingPresetAction.preset.name}</b>.</> : <>This will remove <b>{pendingPresetAction.preset.name}</b>. Current routing will stay unchanged.</>}</p><div><button className="video-small-button" type="button" disabled={busy} onClick={() => setPendingPresetAction(null)}>Cancel</button><button className={`video-small-button ${pendingPresetAction.kind === "delete" ? "video-preset-delete" : ""}`} type="button" autoFocus disabled={busy} onClick={() => void (pendingPresetAction.kind === "recall" ? recallRoutingPreset(pendingPresetAction.preset) : deleteRoutingPreset(pendingPresetAction.preset))}>{pendingPresetAction.kind === "recall" ? <><Play size={12} /> Recall</> : <><Trash2 size={12} /> Delete</>}</button></div></div> : busy && presets.length === 0 ? <p className="video-preset-menu-empty">Loading presets…</p> : presets.length ? presets.map((preset) => <div className="video-preset-row" key={preset.id}><div className="video-preset-actions"><button type="button" className="video-small-button" disabled={busy || !hub || !matrix?.routes || !capabilities.canManageRouting} onClick={() => setPendingPresetAction({ kind: "recall", preset })}><Play size={12} /> Recall</button><button type="button" className="video-small-button video-preset-delete" disabled={busy || !capabilities.canAdminRouting} onClick={() => setPendingPresetAction({ kind: "delete", preset })} aria-label={`Delete preset ${preset.name}`} title={`Delete ${preset.name}`}><Trash2 size={12} /> Delete</button></div><span><strong>{preset.name}</strong><small>Saved routing preset</small></span></div>) : <p className="video-preset-menu-empty">No saved routing presets.</p>}
           </div>}
         </div></>}</div>
-        {matrix?.connected && matrix.inputs && matrix.outputs && matrix.routes ? <div className="video-matrix-wrap" role="region" aria-label="Videohub crosspoint routing matrix" tabIndex={0}><table className="video-matrix"><thead><tr><th className="video-matrix-corner"><span>Inputs →</span><span>Outputs ↓</span></th>{matrix.inputs.map((label, inputIndex) => <th className={hoveredCrosspoint?.input === inputIndex ? "video-matrix-input video-matrix-axis-highlight" : "video-matrix-input"} scope="col" key={`${inputIndex}-${label}`}><div title={label}><span>{label}</span></div><small>{inputIndex + 1}</small></th>)}</tr></thead><tbody>{matrix.outputs.map((label, outputIndex) => { const locked = matrix.locks?.[outputIndex] !== "U"; return <tr key={`${outputIndex}-${label}`}><th className={hoveredCrosspoint?.output === outputIndex ? "video-matrix-output video-matrix-axis-highlight" : "video-matrix-output"} scope="row"><small>{outputIndex + 1}</small><span title={label}>{label}</span>{locked && <LockKeyhole className="video-matrix-lock" size={11} aria-label="Output locked" />}</th>{matrix.inputs?.map((inputLabel, inputIndex) => { const active = matrix.routes?.[outputIndex] === inputIndex; const highlighted = hoveredCrosspoint?.output === outputIndex || hoveredCrosspoint?.input === inputIndex; return <td className={`video-matrix-crosspoint${active ? " video-matrix-crosspoint-active" : ""}${hoveredCrosspoint?.output === outputIndex ? " video-matrix-hover-row" : ""}${hoveredCrosspoint?.input === inputIndex ? " video-matrix-hover-column" : ""}`} key={`${outputIndex}-${inputIndex}`}><button type="button" className={`${active ? "video-crosspoint video-crosspoint-active" : "video-crosspoint"}${highlighted ? " video-crosspoint-highlighted" : ""}`} aria-label={`Route output ${outputIndex + 1}, ${label}, to input ${inputIndex + 1}, ${inputLabel}${active ? "; current route" : ""}${locked ? "; locked" : ""}`} aria-pressed={active} title={`${label} ← ${inputLabel}${active ? " · current route" : ""}${locked ? " · locked" : ""}`} disabled={busy || locked || active || !capabilities.canManageRouting} onMouseEnter={() => setHoveredCrosspoint({ output: outputIndex, input: inputIndex })} onMouseLeave={() => setHoveredCrosspoint(null)} onFocus={() => setHoveredCrosspoint({ output: outputIndex, input: inputIndex })} onBlur={() => setHoveredCrosspoint(null)} onClick={() => void changeRoute(outputIndex, inputIndex)}><span /></button></td>; })}</tr>; })}</tbody></table></div> : <Empty language={language} text={matrix?.error ?? "Waiting for a Videohub connection."} />}
+        {matrix?.connected && matrix.inputs && matrix.outputs && matrix.routes ? <div ref={matrixWrapRef} className="video-matrix-wrap" role="region" aria-label="Videohub crosspoint routing matrix" tabIndex={0}><table className="video-matrix"><thead><tr><th className="video-matrix-corner"><span>Inputs →</span><span>Outputs ↓</span></th>{matrix.inputs.map((label, inputIndex) => <th className="video-matrix-input" data-matrix-input-header={inputIndex} scope="col" key={`${inputIndex}-${label}`}><div title={label}><span>{label}</span></div><small>{inputIndex + 1}</small></th>)}</tr></thead><tbody>{matrix.outputs.map((label, outputIndex) => { const locked = matrix.locks?.[outputIndex] !== "U"; return <tr data-matrix-output={outputIndex} key={`${outputIndex}-${label}`}><th className="video-matrix-output" data-matrix-output-header={outputIndex} scope="row"><small>{outputIndex + 1}</small><span title={label}>{label}</span>{locked && <LockKeyhole className="video-matrix-lock" size={11} aria-label="Output locked" />}</th>{matrix.inputs?.map((inputLabel, inputIndex) => { const active = matrix.routes?.[outputIndex] === inputIndex; return <td className={`video-matrix-crosspoint${active ? " video-matrix-crosspoint-active" : ""}`} data-matrix-input={inputIndex} data-matrix-output={outputIndex} key={`${outputIndex}-${inputIndex}`}><button type="button" className={active ? "video-crosspoint video-crosspoint-active" : "video-crosspoint"} data-matrix-input={inputIndex} data-matrix-output={outputIndex} aria-label={`Route output ${outputIndex + 1}, ${label}, to input ${inputIndex + 1}, ${inputLabel}${active ? "; current route" : ""}${locked ? "; locked" : ""}`} aria-pressed={active} title={`${label} ← ${inputLabel}${active ? " · current route" : ""}${locked ? " · locked" : ""}`} disabled={busy || locked || active || !capabilities.canManageRouting} onClick={() => void changeRoute(outputIndex, inputIndex)}><span /></button></td>; })}</tr>; })}</tbody></table></div> : <Empty language={language} text={matrix?.error ?? "Waiting for a Videohub connection."} />}
       </> : <Empty language={language} text="No Videohub is configured for this location." />}</section>
       <section className="video-panel video-history-panel" aria-label="Routing timeline">
         <div className="video-panel-heading video-timeline-heading">

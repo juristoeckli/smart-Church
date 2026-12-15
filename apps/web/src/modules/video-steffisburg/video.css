@@ -22,6 +22,7 @@
 .video-not-configured p{margin:4px 0 0;line-height:1.5}
 .video-not-configured-error{border-color:#ecc8c4;background:#fff2f0;color:#a33c32}
 .video-notice{justify-content:space-between;align-items:center;border-color:var(--line);background:var(--panel);color:var(--ink)}
+.page-wrap-video .video-notice{position:fixed;top:12px;right:18px;z-index:950;width:min(440px,calc(100vw - 36px));box-shadow:0 10px 30px #0003}
 .video-notice button{border:0;background:transparent;color:var(--green);font-weight:650;font-size:10px}
 .video-tabs{display:flex;gap:5px;padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--panel);width:max-content;max-width:100%;overflow-x:auto}
 .video-tab{display:flex;align-items:center;gap:7px;min-height:34px;padding:0 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font-size:11px;white-space:nowrap}
@@ -125,7 +126,7 @@
 .video-crosspoint>span{width:3px;height:3px;border-radius:50%;background:currentColor;transition:transform .12s,background .12s}
 .video-crosspoint:hover:not(:disabled){background:color-mix(in srgb,var(--green-soft) 75%,transparent)}
 .video-crosspoint:hover:not(:disabled)>span{transform:scale(2.1);background:var(--green)}
-.video-matrix-hover-row,.video-matrix-hover-column{background:color-mix(in srgb,#00a69c 34%,var(--panel))}
+.video-matrix tr.video-matrix-hover-row .video-matrix-crosspoint,.video-matrix-hover-column{background:color-mix(in srgb,#00a69c 34%,var(--panel))}
 .video-matrix .video-matrix-axis-highlight{background:color-mix(in srgb,#00a69c 48%,var(--panel));color:var(--ink)}
 .video-crosspoint-highlighted:not(.video-crosspoint-active)>span{background:#37cfc2;transform:scale(1.7)}
 .video-crosspoint-active{background:#49dc59}
