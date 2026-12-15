@@ -75,6 +75,25 @@ display_version="$current_version"
 if [[ "$display_version" =~ ^[0-9a-f]{40}$ ]]; then display_version="${display_version:0:7}"; fi
 echo "Current version: ${display_version:-unknown} ($update_branch); target: $target_version"
 
+set_bundled_proxy_maintenance() {
+  local mode="$1" caddy_id
+  [[ "$(sed -n 's/^SMART_CHURCH_USE_BUNDLED_PROXY=//p' .env | tail -n 1)" == 1 ]] || return 0
+  local -a compose_args=(-f compose.yaml)
+  [[ -f deploy/compose.direct.yaml ]] && compose_args+=(-f deploy/compose.direct.yaml)
+  caddy_id="$(docker compose "${compose_args[@]}" --profile bundled-proxy ps --quiet caddy)"
+  if [[ -z "$caddy_id" ]] || [[ "$(docker inspect --format '{{.State.Running}}' "$caddy_id" 2>/dev/null || true)" != true ]]; then
+    echo "Bundled Caddy must be running to show the update maintenance page; leaving app services untouched." >&2
+    return 1
+  fi
+  if [[ "$mode" == on ]]; then
+    docker compose "${compose_args[@]}" --profile bundled-proxy exec -T caddy sh -c 'touch /data/smart-church-maintenance'
+    echo "Maintenance page enabled through bundled Caddy."
+  else
+    docker compose "${compose_args[@]}" --profile bundled-proxy exec -T caddy sh -c 'rm -f /data/smart-church-maintenance'
+    echo "Maintenance page disabled; updated site is available."
+  fi
+}
+
 sync_deployment_files() {
   local temp_dir source_url tag file mode local_path
   local files=(
@@ -161,6 +180,7 @@ sync_deployment_files() {
   rm -rf "$temp_dir"
 }
 
+set_bundled_proxy_maintenance on
 sync_deployment_files || exit 1
 
 reload_bundled_proxy() {
@@ -178,7 +198,10 @@ reload_bundled_proxy() {
 }
 
 reload_bundled_proxy
-bash ./deploy/backup.sh
+if ! bash ./deploy/backup.sh; then
+  set_bundled_proxy_maintenance off || true
+  exit 1
+fi
 
 sync_video_module() {
   local module_dir="apps/api/src/modules/video-steffisburg"
@@ -269,11 +292,13 @@ profile_args=()
 if grep -q '^SMART_CHURCH_USE_BUNDLED_PROXY=1' .env; then profile_args+=(--profile bundled-proxy); fi
 if grep -q '^SMART_CHURCH_USE_REMOTE_DESKTOP=1' .env; then profile_args+=(--profile remote-desktop); fi
 pull_services=(db api web)
+health_services=(db api web)
 if grep -q '^SMART_CHURCH_USE_AMX_MODULE=1' .env; then pull_services+=(amx-module); fi
 if grep -q '^SMART_CHURCH_REMOTE_DESKTOP_MODULE_INSTALLED=1' .env; then pull_services+=(remote-desktop-module); fi
 # Keep the always-on front proxy on its existing image during app updates.
 if grep -q '^SMART_CHURCH_USE_REMOTE_DESKTOP=1' .env; then
   pull_services+=(remote-desktop-guacamole)
+  health_services+=(remote-desktop-guacamole remote-desktop-guacd)
   guacd_image="$(sed -n 's/^REMOTE_DESKTOP_GUACD_IMAGE=//p' .env | tail -n 1)"
   if [[ "$guacd_image" == "smart-church/guacd:1.6.0-wave2" ]]; then
     docker image inspect "$guacd_image" >/dev/null 2>&1 || {
@@ -284,6 +309,7 @@ if grep -q '^SMART_CHURCH_USE_REMOTE_DESKTOP=1' .env; then
     pull_services+=(remote-desktop-guacd)
   fi
 fi
+
 docker compose "${compose_files[@]}" "${profile_args[@]}" pull "${pull_services[@]}"
 docker compose "${compose_files[@]}" "${profile_args[@]}" up -d "${pull_services[@]}"
 
@@ -292,7 +318,7 @@ wait_for_services_healthy() {
   local -a containers=()
   while (( elapsed < timeout_seconds )); do
     local all_healthy=true
-    for service in "${pull_services[@]}"; do
+    for service in "${health_services[@]}"; do
       mapfile -t containers < <(docker compose "${compose_files[@]}" "${profile_args[@]}" ps --all --quiet "$service")
       if ((${#containers[@]} == 0)); then
         echo "Waiting for $service container to be created..."
@@ -328,6 +354,7 @@ if grep -q '^SMART_CHURCH_USE_BUNDLED_PROXY=1' .env; then
   docker compose "${compose_files[@]}" "${profile_args[@]}" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   docker compose "${compose_files[@]}" "${profile_args[@]}" exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
 fi
+set_bundled_proxy_maintenance off
 # Remove containers left behind by the pre-Remote-desktop Compose service names.
 project_name="${COMPOSE_PROJECT_NAME:-$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env | tail -n 1)}"
 project_name="${project_name:-$(basename -- "$root")}"
