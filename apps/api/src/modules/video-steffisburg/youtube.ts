@@ -149,7 +149,7 @@ export async function createYoutubeBroadcast(accessToken: string, input: { title
     accessToken,
     "liveBroadcasts?part=snippet,status,contentDetails",
     "POST",
-    { snippet: { title: input.title.slice(0, 100), description: input.description.slice(0, 5000), scheduledStartTime: input.scheduledStartTime }, status: { privacyStatus: input.privacyStatus }, contentDetails: { enableAutoStart: false, enableAutoStop: false, enableDvr: true, recordFromStart: true } },
+    { snippet: { title: input.title.slice(0, 100), description: input.description.slice(0, 5000), scheduledStartTime: input.scheduledStartTime }, status: { privacyStatus: input.privacyStatus, selfDeclaredMadeForKids: false }, contentDetails: { enableAutoStart: false, enableAutoStop: false, enableDvr: true, recordFromStart: true } },
   );
   if (!resource.id) throw new Error("YouTube did not return a broadcast ID.");
   return { id: resource.id, status: resource.status?.lifeCycleStatus ?? "created" };
