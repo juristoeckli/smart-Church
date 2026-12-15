@@ -281,7 +281,9 @@
 .video-equipment-copy{display:grid;gap:3px;min-width:0;flex:1}
 .video-equipment-copy strong{font-size:10px}
 .video-equipment-copy small{color:var(--muted);font-size:8px;overflow-wrap:anywhere}
-.video-encoder-card{display:grid;gap:8px;padding:9px;border:1px solid var(--line);border-radius:9px;background:color-mix(in srgb,var(--panel) 94%,var(--green-soft))}
+.video-encoder-card{position:relative;display:grid;gap:8px;padding:9px;border:1px solid var(--line);border-radius:9px;background:color-mix(in srgb,var(--panel) 94%,var(--green-soft))}
+.video-encoder-command-overlay{position:absolute;z-index:2;inset:0;display:flex;align-items:center;justify-content:center;gap:10px;padding:12px;border-radius:inherit;background:color-mix(in srgb,var(--panel) 78%,transparent);backdrop-filter:blur(2px);color:var(--ink);font-size:12px;text-align:center}
+.video-encoder-command-spinner{width:22px;height:22px;flex:0 0 auto;border:3px solid color-mix(in srgb,var(--green) 28%,transparent);border-top-color:var(--green);border-radius:50%;animation:video-refresh-spin .8s linear infinite}
 .video-encoder-hardware{display:block;width:100%;height:auto;max-height:160px;border-radius:7px}
 .video-onair-lit{filter:drop-shadow(0 0 6px #f51d34cc)}
 .video-onair-flash{animation:video-onair-blink .8s steps(1,end) infinite}

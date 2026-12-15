@@ -86,6 +86,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const [snapshot, setSnapshot] = useState<ApiSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [pendingEncoderCommand, setPendingEncoderCommand] = useState<{ key: string; action: "Start" | "Stop" } | null>(null);
   const [notice, setNotice] = useState("");
   const [history, setHistory] = useState<RouteHistoryEvent[]>([]);
   const [historyLive, setHistoryLive] = useState(true);
@@ -448,6 +449,16 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       return null;
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function sendEncoderCommand(siteId: string, encoderId: string, encoderName: string, action: "Start" | "Stop") {
+    const key = `${siteId}|${encoderId}`;
+    setPendingEncoderCommand({ key, action });
+    try {
+      await send("command", { site_id: siteId, encoder: encoderId, action }, `${encoderName}: ${action.toLowerCase()} accepted; waiting for device status.`);
+    } finally {
+      setPendingEncoderCommand(null);
     }
   }
 
@@ -989,14 +1000,16 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
         const settings = encoder.streaming_settings ?? {};
         const control = encoder.control ?? "Unknown";
         const encoderState = streamState(encoder);
+        const commandInProgress = pendingEncoderCommand?.key === `${site.id}|${encoder.id}` ? pendingEncoderCommand.action : null;
         return <article className="video-encoder-card" key={`${site.id}|${encoder.id}`}>
+          {commandInProgress && <div className="video-encoder-command-overlay" role="status" aria-live="polite"><span className="video-encoder-command-spinner" aria-hidden="true" /><strong>{commandInProgress === "Start" ? "Starting encoder…" : "Stopping encoder…"}</strong></div>}
           <EncoderHardware language={language} encoder={encoder} status={encoderState.label} />
           <div className="video-encoder-details">
             <div className="video-encoder-info"><strong>{encoder.name}</strong><IpAddress language={language} value={encoder.ip} /><span className={`video-state ${control === "Connected" ? "video-state-good" : ""}`}>{control === "Connected" ? "Reachable" : control}</span><span className={`video-state ${encoderState.ready ? "video-state-ready" : ""}`}>{encoderState.label}</span><small>Target: {stringValue(settings.server_name) || stringValue(settings.platform) || "Not reported"}</small><small>{stateMetric(encoder.state, "Duration")} · {stateBitrate(encoder.state)} · Buffer {stateMetric(encoder.state, "Cache Used")}</small><small>Control: {control}</small></div>
             <div className="video-encoder-info"><strong>Streaming profile</strong><small>Profile: {stringValue(settings.platform) || "Not reported"}</small><small>Server name: {stringValue(settings.server_name) || "Not reported"}</small><code>Server address: {stringValue(settings.server) || "Not reported"}</code><small>Key: {stringValue(settings.key_masked) || "Not reported"}</small><small>Quality: {stringValue(settings.quality) || "Not reported"}</small></div>
           </div>
           {!origin && <div className="video-remote-restriction"><Shield size={14} /> Only for streams between the nursing homes</div>}
-          {(capabilities.canOperateStreaming || capabilities.canManageEncoders) && <div className="video-site-actions">{capabilities.canOperateStreaming && <><button type="button" className="video-small-button video-button-primary" disabled={busy || control !== "Connected"} onClick={() => void send("command", { site_id: site.id, encoder: encoder.id, action: "Start" }, `${encoder.name}: start accepted; waiting for device status.`)}><Play size={13} /> Start</button><button type="button" className="video-small-button" disabled={busy || control !== "Connected"} onClick={() => void send("command", { site_id: site.id, encoder: encoder.id, action: "Stop" }, `${encoder.name}: stop accepted; waiting for device status.`)}><Square size={12} /> Stop</button></>}{capabilities.canManageEncoders && <button type="button" className="video-small-button" disabled={busy} onClick={() => { const key = `${site.id}|${encoder.id}`; const target = { ...encoder, site, key }; setSelectedEncoder(key); setSettingsOpen(true); void loadEncoderSettings(target); }}><Settings2 size={13} /> Settings</button>}</div>}
+          {(capabilities.canOperateStreaming || capabilities.canManageEncoders) && <div className="video-site-actions">{capabilities.canOperateStreaming && <><button type="button" className="video-small-button video-button-primary" disabled={busy || control !== "Connected"} onClick={() => void sendEncoderCommand(site.id, encoder.id, encoder.name, "Start")}><Play size={13} /> Start</button><button type="button" className="video-small-button" disabled={busy || control !== "Connected"} onClick={() => void sendEncoderCommand(site.id, encoder.id, encoder.name, "Stop")}><Square size={12} /> Stop</button></>}{capabilities.canManageEncoders && <button type="button" className="video-small-button" disabled={busy} onClick={() => { const key = `${site.id}|${encoder.id}`; const target = { ...encoder, site, key }; setSelectedEncoder(key); setSettingsOpen(true); void loadEncoderSettings(target); }}><Settings2 size={13} /> Settings</button>}</div>}
           {encoder.error && <small className="video-error-text">{encoder.error}</small>}
         </article>;
       })}
