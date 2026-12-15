@@ -49,6 +49,7 @@ type YoutubeStudioSelection = YoutubeStudioBroadcast & {
   likeCount: number | null;
 };
 type YoutubePastStream = { id: string; title: string; startsAt: string | null; endedAt: string | null; thumbnailUrl: string | null; privacyStatus: "private" | "unlisted" | "public"; viewCount: number | null; likeCount: number | null; watchUrl: string; studioUrl: string };
+type YoutubePastStreamsPage = { streams: YoutubePastStream[]; nextPageToken?: string | null };
 type StreamWizard = { step: "choose" | "settings"; service: PlannedEvent; streamId: string | null; title: string; speaker: string; theme: string; startsAt: string; privacyStatus: "private" | "unlisted" | "public"; playlistId: string };
 function eventSourceLabel(source: string) {
   if (!source || source.toLowerCase() === "local") return "Local";
@@ -137,6 +138,8 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const [youtubeStudioNotice, setYoutubeStudioNotice] = useState("");
   const [youtubePastStreams, setYoutubePastStreams] = useState<YoutubePastStream[]>([]);
   const [youtubePastStreamsLoading, setYoutubePastStreamsLoading] = useState(false);
+  const [youtubePastStreamsLoadingMore, setYoutubePastStreamsLoadingMore] = useState(false);
+  const [youtubePastStreamsNextPageToken, setYoutubePastStreamsNextPageToken] = useState<string | null>(null);
   const [youtubePastStreamsError, setYoutubePastStreamsError] = useState("");
   const xmlFileInput = useRef<HTMLInputElement>(null);
 
@@ -264,13 +267,18 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const refreshYoutubePastStreams = useCallback(async () => {
     if (tab !== "Overview" || !plannedStreamsState?.youtube.connected) {
       setYoutubePastStreams([]);
+      setYoutubePastStreamsNextPageToken(null);
       setYoutubePastStreamsError("");
       return;
     }
     setYoutubePastStreamsLoading(true);
     try {
-      const result = await api<{ streams: YoutubePastStream[] }>("/api/video/youtube/past-streams");
-      setYoutubePastStreams(result.streams);
+      const result = await api<YoutubePastStreamsPage>("/api/video/youtube/past-streams");
+      setYoutubePastStreams((current) => {
+        const latestIds = new Set(result.streams.map((stream) => stream.id));
+        return [...result.streams, ...current.filter((stream) => !latestIds.has(stream.id))];
+      });
+      setYoutubePastStreamsNextPageToken(result.nextPageToken ?? null);
       setYoutubePastStreamsError("");
     } catch (error) {
       setYoutubePastStreamsError(error instanceof Error ? error.message : "Could not load past YouTube livestreams.");
@@ -278,6 +286,24 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       setYoutubePastStreamsLoading(false);
     }
   }, [api, plannedStreamsState?.youtube.connected, tab]);
+
+  const loadMoreYoutubePastStreams = useCallback(async () => {
+    if (!youtubePastStreamsNextPageToken || youtubePastStreamsLoadingMore) return;
+    setYoutubePastStreamsLoadingMore(true);
+    try {
+      const result = await api<YoutubePastStreamsPage>(`/api/video/youtube/past-streams?pageToken=${encodeURIComponent(youtubePastStreamsNextPageToken)}`);
+      setYoutubePastStreams((current) => {
+        const existingIds = new Set(current.map((stream) => stream.id));
+        return [...current, ...result.streams.filter((stream) => !existingIds.has(stream.id))];
+      });
+      setYoutubePastStreamsNextPageToken(result.nextPageToken ?? null);
+      setYoutubePastStreamsError("");
+    } catch (error) {
+      setYoutubePastStreamsError(error instanceof Error ? error.message : "Could not load more past YouTube livestreams.");
+    } finally {
+      setYoutubePastStreamsLoadingMore(false);
+    }
+  }, [api, youtubePastStreamsLoadingMore, youtubePastStreamsNextPageToken]);
 
   useEffect(() => {
     void refreshYoutubePastStreams();
@@ -1076,8 +1102,11 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
           </div>
           {youtubeStudioSelection?.streamQuality.issues.length ? <ul className="video-youtube-quality-issues">{youtubeStudioSelection.streamQuality.issues.slice(0, 3).map((issue, index) => <li className={`video-youtube-quality-issue video-youtube-quality-issue-${issue.severity}`} key={`${issue.type}-${index}`} title={issue.description || issue.reason}>{issue.reason}{issue.description ? ` · ${issue.description}` : ""}</li>)}</ul> : null}
           <div className="video-youtube-studio-layout">
-            <div className="video-youtube-preview" aria-label="YouTube stream preview">
-              {youtubeStudioSelection?.previewUrl && youtubeStudioSelection.streamStatus === "active" && ["testing", "testStarting", "live", "liveStarting"].includes(youtubeStudioSelection.status) ? <iframe src={youtubeStudioSelection.previewUrl} title={`YouTube preview: ${youtubeStudioSelection.title}`} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : <div className="video-youtube-preview-placeholder"><Video size={30} /><strong>{youtubeStudioLoading ? "Loading stream preview…" : "Preview unavailable"}</strong><p>{youtubeStudioSelection?.streamStatus !== "active" ? "Start the encoder and wait for YouTube to receive its signal." : youtubeStudioSelection?.status === "ready" ? "The encoder signal is active. Start the private preview before going live." : "YouTube's monitor preview is not available for this broadcast yet."}</p>{youtubeStudioSelection && <a className="video-small-button video-button-primary" href={youtubeStudioSelection.studioUrl} target="_blank" rel="noreferrer"><Video size={13} /> Preview in YouTube Studio</a>}</div>}
+            <div className="video-youtube-preview-column">
+              <div className="video-youtube-preview" aria-label="YouTube stream preview">
+                {youtubeStudioSelection?.previewUrl && youtubeStudioSelection.streamStatus === "active" && ["testing", "testStarting", "live", "liveStarting"].includes(youtubeStudioSelection.status) ? <iframe src={youtubeStudioSelection.previewUrl} title={`YouTube preview: ${youtubeStudioSelection.title}`} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : <div className="video-youtube-preview-placeholder"><Video size={30} /><strong>{youtubeStudioLoading ? "Loading stream preview…" : "Preview unavailable"}</strong><p>{youtubeStudioSelection?.streamStatus !== "active" ? "Start the encoder and wait for YouTube to receive its signal." : youtubeStudioSelection?.status === "ready" ? "The encoder signal is active. Start the private preview before going live." : "YouTube's monitor preview is not available for this broadcast yet."}</p>{youtubeStudioSelection && <a className="video-small-button video-button-primary" href={youtubeStudioSelection.studioUrl} target="_blank" rel="noreferrer"><Video size={13} /> Preview in YouTube Studio</a>}</div>}
+              </div>
+              {youtubeStudioSelection?.previewUrl && <a className="video-youtube-preview-link" href={youtubeStudioSelection.previewUrl} target="_blank" rel="noreferrer">Open monitor preview in a new tab</a>}
             </div>
             <div className="video-youtube-studio-controls">
               <div><strong>{youtubeStudioSelection?.title ?? "Select a YouTube broadcast"}</strong><span>{youtubeStudioSelection?.startsAt ? formatTimestamp(youtubeStudioSelection.startsAt) : ""}</span><span>{youtubeStudioSelection ? `Encoder signal: ${youtubeStudioSelection.streamStatus}` : ""}</span><small>Starting or ending the YouTube broadcast does not start or stop the encoder.</small></div>
@@ -1093,9 +1122,10 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
         {youtubeStudioNotice && <p className="video-youtube-notice" role="status">{youtubeStudioNotice}</p>}
       </section>
       <section className="video-panel video-youtube-past-streams" aria-labelledby="video-youtube-past-title">
-        <div className="video-panel-heading"><div><h2 id="video-youtube-past-title">Last 6 past livestreams</h2><p>Recently completed broadcasts from the connected YouTube channel.</p></div><button type="button" className="video-small-button" disabled={!plannedStreamsState?.youtube.connected || youtubePastStreamsLoading} onClick={() => void refreshYoutubePastStreams()}><RefreshCw size={13} className={youtubePastStreamsLoading ? "video-refresh-spinning" : ""} /> Refresh</button></div>
+        <div className="video-panel-heading"><div><h2 id="video-youtube-past-title">Past livestreams</h2><p>Recently completed broadcasts from the connected YouTube channel.</p></div><button type="button" className="video-small-button" disabled={!plannedStreamsState?.youtube.connected || youtubePastStreamsLoading} onClick={() => void refreshYoutubePastStreams()}><RefreshCw size={13} className={youtubePastStreamsLoading ? "video-refresh-spinning" : ""} /> Refresh</button></div>
         {youtubePastStreamsError && <p className="video-youtube-error" role="alert">{youtubePastStreamsError}</p>}
         {youtubePastStreams.length ? <div className="video-youtube-past-list">{youtubePastStreams.map((stream) => <article className="video-youtube-past-row" key={stream.id}>{stream.thumbnailUrl ? <a className="video-youtube-past-thumbnail" href={stream.watchUrl} target="_blank" rel="noreferrer" aria-label={`Watch ${stream.title}`}><img src={stream.thumbnailUrl} alt="" loading="lazy" /></a> : <div className="video-youtube-past-thumbnail video-youtube-past-thumbnail-empty"><Video size={24} /></div>}<div className="video-youtube-past-content"><div className="video-youtube-past-main"><h3>{stream.title}</h3><p>{stream.endedAt ? `Ended ${formatTimestamp(stream.endedAt)}` : stream.startsAt ? formatTimestamp(stream.startsAt) : "Completed livestream"} · {stream.privacyStatus}</p><div className="video-youtube-past-stats"><span>{stream.viewCount == null ? "Views unavailable" : `${new Intl.NumberFormat().format(stream.viewCount)} views`}</span><span>{stream.likeCount == null ? "Likes unavailable" : `${new Intl.NumberFormat().format(stream.likeCount)} likes`}</span></div></div><div className="video-planned-actions"><a className="video-small-button" href={stream.watchUrl} target="_blank" rel="noreferrer">Watch</a><a className="video-small-button" href={stream.studioUrl} target="_blank" rel="noreferrer">Open in Studio</a></div></div></article>)}</div> : !youtubePastStreamsLoading && <Empty language={language} text={plannedStreamsState?.youtube.connected ? "No completed livestreams were found on this channel." : "Connect YouTube to view past livestreams."} />}
+        {youtubePastStreamsNextPageToken && <div className="video-youtube-load-more"><button type="button" className="video-small-button" disabled={youtubePastStreamsLoadingMore} onClick={() => void loadMoreYoutubePastStreams()}><ChevronDown size={13} className={youtubePastStreamsLoadingMore ? "video-refresh-spinning" : ""} />{youtubePastStreamsLoadingMore ? "Loading…" : "Load more"}</button></div>}
       </section>
     </>}
 

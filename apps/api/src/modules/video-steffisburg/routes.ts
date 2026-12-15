@@ -61,6 +61,8 @@ function youtubeMonitorUrl(embedHtml?: string) {
   try {
     const url = new URL(source, "https://www.youtube.com");
     if (!["www.youtube.com", "youtube.com", "www.youtube-nocookie.com"].includes(url.hostname) || !url.pathname.startsWith("/embed/")) return null;
+    // Keep YouTube's monitor URL intact: it is generated for this broadcast,
+    // and extra player parameters can interfere with its private preview mode.
     return url.toString();
   } catch { return null; }
 }
@@ -580,16 +582,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
   });
 
-  app.get("/api/video/youtube/past-streams", async (request, reply) => {
+  app.get<{ Querystring: { pageToken?: string } }>("/api/video/youtube/past-streams", {
+    schema: { querystring: { type: "object", additionalProperties: false, properties: { pageToken: { type: "string", maxLength: 1024 } } } },
+  }, async (request, reply) => {
     const selectedDepartmentId = await activeVideoDepartment(request, reply);
     if (!selectedDepartmentId) return reply;
-    if (!await youtubeConnection(selectedDepartmentId)) return { streams: [] };
+    if (!await youtubeConnection(selectedDepartmentId)) return { streams: [], nextPageToken: null };
     try {
       const accessToken = await youtubeAccessToken(selectedDepartmentId);
-      const query = new URLSearchParams({ part: "id,snippet,status", broadcastStatus: "completed", broadcastType: "event", maxResults: "50" });
-      const broadcasts = await youtubeApi<{ items?: YoutubeBroadcast[] }>(accessToken, `liveBroadcasts?${query}`);
+      const query = new URLSearchParams({ part: "id,snippet,status", broadcastStatus: "completed", broadcastType: "event", maxResults: "6" });
+      if (request.query.pageToken) query.set("pageToken", request.query.pageToken);
+      const broadcasts = await youtubeApi<{ items?: YoutubeBroadcast[]; nextPageToken?: string }>(accessToken, `liveBroadcasts?${query}`);
       const completed = (broadcasts.items ?? []).filter((broadcast) => broadcast.id && broadcast.snippet?.title);
-      if (!completed.length) return { streams: [] };
+      if (!completed.length) return { streams: [], nextPageToken: broadcasts.nextPageToken ?? null };
       const videoQuery = new URLSearchParams({ part: "snippet,statistics,liveStreamingDetails", id: completed.map((broadcast) => broadcast.id!).join(",") });
       const videos = await youtubeApi<{ items?: Array<{ id?: string; snippet?: { publishedAt?: string; thumbnails?: Record<string, { url?: string }> }; statistics?: { viewCount?: string; likeCount?: string }; liveStreamingDetails?: { actualStartTime?: string; actualEndTime?: string } }> }>(accessToken, `videos?${videoQuery}`);
       const videosById = new Map((videos.items ?? []).flatMap((video) => video.id ? [[video.id, video] as const] : []));
@@ -608,9 +613,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           watchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(broadcast.id!)}`,
           studioUrl: `https://studio.youtube.com/video/${encodeURIComponent(broadcast.id!)}/livestreaming`,
         };
-      }).sort((a, b) => new Date(b.sortTime).getTime() - new Date(a.sortTime).getTime()).slice(0, 6)
+      }).sort((a, b) => new Date(b.sortTime).getTime() - new Date(a.sortTime).getTime())
         .map(({ sortTime: _sortTime, ...stream }) => stream);
-      return { streams };
+      return { streams, nextPageToken: broadcasts.nextPageToken ?? null };
     } catch (error) {
       request.log.error({ err: error }, "Could not load past YouTube livestreams.");
       return reply.code(502).send({ error: error instanceof Error ? `Could not load past YouTube livestreams: ${error.message}` : "Could not load past YouTube livestreams." });

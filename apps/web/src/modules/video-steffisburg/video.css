@@ -402,8 +402,10 @@
 .video-youtube-quality-issue{padding:7px 9px;border:1px solid #d7b75b;border-radius:6px;background:color-mix(in srgb,#d7b75b 12%,var(--panel));color:var(--text);font-size:9px;line-height:1.4}
 .video-youtube-quality-issue-error{border-color:#d66b64;background:color-mix(in srgb,#d66b64 12%,var(--panel))}
 .video-youtube-studio-layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(220px,1fr);gap:12px;align-items:stretch}
+.video-youtube-preview-column{display:grid;align-content:start;gap:5px;min-width:0}
 .video-youtube-preview{min-width:0;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:#090b10}
 .video-youtube-preview iframe{display:block;width:100%;height:100%;border:0}
+.video-youtube-preview-link{justify-self:end;color:var(--muted);font-size:9px;text-decoration:underline}
 .video-youtube-preview-placeholder{display:flex;height:100%;min-height:150px;align-items:center;justify-content:center;flex-direction:column;gap:8px;padding:20px;color:var(--muted);text-align:center}
 .video-youtube-preview-placeholder strong{color:var(--text);font-size:12px}
 .video-youtube-preview-placeholder p{max-width:430px;margin:0;font-size:10px;line-height:1.5}
@@ -414,6 +416,7 @@
 .video-youtube-notice{margin:0;color:var(--green);font-size:10px}
 .video-youtube-past-streams{display:grid;gap:12px}
 .video-youtube-past-streams>.video-panel-heading{margin-bottom:0}
+.video-youtube-load-more{display:flex;justify-content:center;padding-top:2px}
 .video-youtube-past-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .video-youtube-past-row{display:flex;min-width:0;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .video-youtube-past-thumbnail{display:block;aspect-ratio:16/9;overflow:hidden;background:var(--panel-soft,#171a22)}
