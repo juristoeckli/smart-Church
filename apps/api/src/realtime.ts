@@ -64,6 +64,13 @@ export class RealtimeHub {
     }
   }
 
+  publishAll(topic: string, payload?: unknown) {
+    const message = Buffer.from(JSON.stringify({ topic, departmentId: "*", payload }));
+    for (const client of this.clients) {
+      if (!client.socket.destroyed) writeFrame(client.socket, 1, message);
+    }
+  }
+
   onMessage(topic: string, handler: RealtimeMessageHandler) {
     const handlers = this.messageHandlers.get(topic) ?? new Set<RealtimeMessageHandler>();
     handlers.add(handler);

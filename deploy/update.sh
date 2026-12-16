@@ -88,6 +88,9 @@ set_bundled_proxy_maintenance() {
   if [[ "$mode" == on ]]; then
     docker compose "${compose_args[@]}" --profile bundled-proxy exec -T caddy sh -c 'touch /data/smart-church-maintenance'
     echo "Maintenance page enabled through bundled Caddy."
+    if ! docker compose "${compose_args[@]}" --profile bundled-proxy exec -T api node --input-type=module -e 'const response = await fetch("http://127.0.0.1:3001/api/internal/maintenance/starting", { method: "POST" }); if (!response.ok) { console.error("Maintenance signal returned HTTP " + response.status); process.exitCode = 1; }'; then
+      echo "Could not notify connected sessions; the maintenance page will still be served on their next request." >&2
+    fi
   else
     docker compose "${compose_args[@]}" --profile bundled-proxy exec -T caddy sh -c 'rm -f /data/smart-church-maintenance'
     echo "Maintenance page disabled; updated site is available."

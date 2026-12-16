@@ -490,7 +490,14 @@ const realtime = new RealtimeHub(
   (request, origin) => Boolean(origin && isAllowedWebOrigin({ protocol: websocketRequestProtocol(request) } as FastifyRequest, origin)),
 );
 
+function internalMaintenanceSignalRequest(request: FastifyRequest) {
+  const address = request.raw.socket.remoteAddress;
+  const loopback = address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+  return loopback && request.method === "POST" && request.url === "/api/internal/maintenance/starting";
+}
+
 app.addHook("onRequest", async (request, reply) => {
+  if (internalMaintenanceSignalRequest(request)) return;
   const federationRequest = request.url.startsWith("/api/modules/sync/federation/v1/");
   // Federation RPCs dispatched by an already authenticated WebSocket enter
   // through app.inject(), whose request protocol is HTTP even though the
@@ -1593,6 +1600,12 @@ app.get("/api/health", async () => ({
   status: databaseReady ? "ok" : "database_unavailable",
   services: { api: "ok", database: databaseReady ? "ok" : "unavailable" },
 }));
+
+app.post("/api/internal/maintenance/starting", async (request, reply) => {
+  if (!internalMaintenanceSignalRequest(request)) return reply.code(404).send({ error: "Not found." });
+  realtime.publishAll("system:maintenance", { phase: "starting" });
+  return { notified: true };
+});
 
 app.get("/api/public/http-access", async (_request, reply) => {
   reply.header("Cache-Control", "no-store");
