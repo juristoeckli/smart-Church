@@ -86,7 +86,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   const [snapshot, setSnapshot] = useState<ApiSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [pendingEncoderCommand, setPendingEncoderCommand] = useState<{ key: string; action: "Start" | "Stop" } | null>(null);
+  const [pendingEncoderCommands, setPendingEncoderCommands] = useState<Record<string, "Start" | "Stop">>({});
   const [notice, setNotice] = useState("");
   const [history, setHistory] = useState<RouteHistoryEvent[]>([]);
   const [historyLive, setHistoryLive] = useState(true);
@@ -507,11 +507,11 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
 
   async function sendEncoderCommand(siteId: string, encoderId: string, encoderName: string, action: "Start" | "Stop") {
     const key = `${siteId}|${encoderId}`;
-    setPendingEncoderCommand({ key, action });
+    setPendingEncoderCommands((current) => ({ ...current, [key]: action }));
     setNotice("");
     try {
-      const result = await send("command", { site_id: siteId, encoder: encoderId, action }, undefined, false);
-      if (!result) return;
+      await api<unknown>("/api/video/command", { method: "POST", body: JSON.stringify({ site_id: siteId, encoder: encoderId, action }) });
+      await refresh();
       const targetIsLive = action === "Start";
       const deadline = Date.now() + 45_000;
       let confirmed = false;
@@ -532,8 +532,14 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
       setNotice(confirmed
         ? `${encoderName}: ${action === "Start" ? "streaming" : "stopped"} status confirmed.`
         : `${encoderName}: command accepted; the device has not confirmed ${action.toLowerCase()} yet.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : `${encoderName}: command failed.`);
     } finally {
-      setPendingEncoderCommand(null);
+      setPendingEncoderCommands((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
     }
   }
 
@@ -1075,7 +1081,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
         const settings = encoder.streaming_settings ?? {};
         const control = encoder.control ?? "Unknown";
         const encoderState = streamState(encoder);
-        const commandInProgress = pendingEncoderCommand?.key === `${site.id}|${encoder.id}` ? pendingEncoderCommand.action : null;
+        const commandInProgress = pendingEncoderCommands[`${site.id}|${encoder.id}`] ?? null;
         return <article className="video-encoder-card" key={`${site.id}|${encoder.id}`}>
           {commandInProgress && <div className="video-encoder-command-overlay" role="status" aria-live="polite"><span className="video-encoder-command-spinner" aria-hidden="true" /><strong>{commandInProgress === "Start" ? "Starting encoder…" : "Stopping encoder…"}</strong></div>}
           <EncoderHardware language={language} encoder={encoder} status={encoderState.label} />
@@ -1133,7 +1139,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
             const connected = encoder.control === "Connected";
             return (
               <article className="video-overview-encoder" key={encoder.id}>
-                {pendingEncoderCommand?.key === `${steffisburgSite.id}|${encoder.id}` && <div className="video-encoder-command-overlay" role="status" aria-live="polite"><span className="video-encoder-command-spinner" aria-hidden="true" /><strong>{pendingEncoderCommand.action === "Start" ? "Starting encoder…" : "Stopping encoder…"}</strong></div>}
+                {pendingEncoderCommands[`${steffisburgSite.id}|${encoder.id}`] && <div className="video-encoder-command-overlay" role="status" aria-live="polite"><span className="video-encoder-command-spinner" aria-hidden="true" /><strong>{pendingEncoderCommands[`${steffisburgSite.id}|${encoder.id}`] === "Start" ? "Starting encoder…" : "Stopping encoder…"}</strong></div>}
                 <EncoderHardware language={language} encoder={encoder} status={status.label} />
                 <div className="video-overview-encoder-top">
                   <div><h3>{encoder.name}</h3><IpAddress language={language} value={encoder.ip} /></div>
@@ -1141,8 +1147,8 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
                 </div>
                 <p>{connected ? "Control connection available" : encoder.control ?? "Status pending"}</p>
                 <div className="video-overview-actions">
-                  <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canOperateStreaming || busy || pendingEncoderCommand !== null || !connected || status.label === "LIVE"} onClick={() => void sendEncoderCommand(steffisburgSite.id, encoder.id, encoder.name, "Start")}><Play size={13} /> Start</button>
-                  <button type="button" className="video-small-button" disabled={!capabilities.canOperateStreaming || busy || pendingEncoderCommand !== null || !connected || status.label !== "LIVE"} onClick={() => void sendEncoderCommand(steffisburgSite.id, encoder.id, encoder.name, "Stop")}><Square size={12} /> Stop</button>
+                  <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canOperateStreaming || busy || Boolean(pendingEncoderCommands[`${steffisburgSite.id}|${encoder.id}`]) || !connected || status.label === "LIVE"} onClick={() => void sendEncoderCommand(steffisburgSite.id, encoder.id, encoder.name, "Start")}><Play size={13} /> Start</button>
+                  <button type="button" className="video-small-button" disabled={!capabilities.canOperateStreaming || busy || Boolean(pendingEncoderCommands[`${steffisburgSite.id}|${encoder.id}`]) || !connected || status.label !== "LIVE"} onClick={() => void sendEncoderCommand(steffisburgSite.id, encoder.id, encoder.name, "Stop")}><Square size={12} /> Stop</button>
                 </div>
                 {encoder.error && <small className="video-error-text">{encoder.error}</small>}
               </article>
@@ -1193,7 +1199,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
           <div className="video-youtube-studio-layout">
             <div className="video-youtube-preview-column">
               <div className="video-youtube-preview" aria-label="YouTube stream preview">
-                {youtubeStudioSelection?.previewUrl && youtubeStudioSelection.streamStatus === "active" && ["testing", "testStarting", "live", "liveStarting"].includes(youtubeStudioSelection.status) ? <iframe src={youtubeStudioSelection.previewUrl} title={`YouTube preview: ${youtubeStudioSelection.title}`} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : <div className="video-youtube-preview-placeholder"><Video size={30} /><strong>{youtubeStudioLoading ? "Loading stream preview…" : youtubeStudioSelection?.status === "ready" && youtubeStudioSelection.streamStatus === "active" ? "Ready to preview" : "Preview unavailable"}</strong><p>{youtubeStudioSelection?.streamStatus !== "active" ? "Start the encoder and wait for YouTube to receive its signal." : youtubeStudioSelection?.status === "ready" ? "The encoder signal is active. Start the private preview before going live." : "YouTube's monitor preview is not available for this broadcast yet."}</p>{youtubeStudioSelection?.status === "ready" && youtubeStudioSelection.streamStatus === "active" && <button type="button" className="video-small-button video-button-primary video-preview-start-button" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy} onClick={() => void transitionYoutubeStream("testing")}><Play size={14} /> {youtubeStudioActionBusy ? "Starting preview…" : "Start preview"}</button>}{youtubeStudioSelection && <a className="video-small-button video-preview-studio-link" href={youtubeStudioSelection.studioUrl} target="_blank" rel="noopener noreferrer"><Video size={13} /> Preview in YouTube Studio</a>}</div>}
+                {youtubeStudioSelection?.previewUrl && !(youtubeStudioSelection.status === "ready" && youtubeStudioSelection.streamStatus === "active") ? <iframe src={youtubeStudioSelection.previewUrl} title={`YouTube preview: ${youtubeStudioSelection.title}`} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : <div className="video-youtube-preview-placeholder"><Video size={30} /><strong>{youtubeStudioLoading ? "Loading stream preview…" : youtubeStudioSelection?.status === "ready" && youtubeStudioSelection.streamStatus === "active" ? "Ready to preview" : "Preview unavailable"}</strong><p>{youtubeStudioSelection?.streamStatus !== "active" ? "Start the encoder and wait for YouTube to receive its signal." : youtubeStudioSelection?.status === "ready" ? "The encoder signal is active. Start the private preview before going live." : "YouTube's monitor preview is not available for this broadcast yet."}</p>{youtubeStudioSelection?.status === "ready" && youtubeStudioSelection.streamStatus === "active" && <button type="button" className="video-small-button video-button-primary video-preview-start-button" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy} onClick={() => void transitionYoutubeStream("testing")}><Play size={14} /> {youtubeStudioActionBusy ? "Starting preview…" : "Start preview"}</button>}{youtubeStudioSelection && <a className="video-small-button video-preview-studio-link" href={youtubeStudioSelection.studioUrl} target="_blank" rel="noopener noreferrer"><Video size={13} /> Preview in YouTube Studio</a>}</div>}
               </div>
               {youtubeStudioSelection?.previewUrl && <a className="video-youtube-preview-link" href={youtubeStudioSelection.previewUrl} target="_blank" rel="noopener" referrerPolicy="strict-origin-when-cross-origin">Open monitor preview in a new tab</a>}
             </div>
