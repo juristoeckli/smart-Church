@@ -375,6 +375,7 @@
 .video-remote-live-warning p{margin:4px 0 0;color:var(--muted);font-size:10px;line-height:1.5}
 .video-overview-encoder-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .video-overview-encoder,.video-overview-shelly-card{min-width:0;padding:12px;border:1px solid var(--line);border-radius:9px;background:color-mix(in srgb,var(--panel) 94%,var(--green-soft))}
+.video-overview-encoder{position:relative}
 .video-overview-encoder .video-encoder-hardware{max-height:116px;padding:4px;background:color-mix(in srgb,var(--panel) 88%,#0b1118);object-fit:contain}
 .video-overview-encoder-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
 .video-overview-encoder-top>div{display:grid;gap:6px;min-width:0}

@@ -73,7 +73,7 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
   },
   "core-admin": {
     de: {
-      "PREFERENCES & ACCESS": "EINSTELLUNGEN & ZUGRIFF", Server: "Server", Online: "Online", Database: "Datenbank", Mobile: "Mobil", "Release / build": "Release / Build", Build: "Build",
+      "PREFERENCES & ACCESS": "EINSTELLUNGEN & ZUGRIFF", Server: "Server", Online: "Online", Database: "Datenbank", Mobile: "Mobil", "Release / build": "Release / Build", Build: "Build", "Image built": "Image erstellt",
       "Phone number {number} label": "Bezeichnung für Telefonnummer {number}", "Phone number {number}": "Telefonnummer {number}", "Remove phone number {number}": "Telefonnummer {number} entfernen",
       "Related user {name}": "Verknüpfter Benutzer {name}", "Relationship type {type}": "Beziehungstyp {type}", "Remove relationship {name}": "Beziehung zu {name} entfernen",
       "{location} role": "Rolle für {location}", "Person linked to {location}": "Person mit {location} verknüpft", Site: "Standort",
@@ -139,7 +139,7 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
       "Password reset. The user must choose a new password at their next sign-in.": "Passwort zurückgesetzt. Der Benutzer muss sich bei der nächsten Anmeldung ein neues Passwort geben.",
     },
     fr: {
-      "PREFERENCES & ACCESS": "PRÉFÉRENCES ET ACCÈS", Server: "Serveur", Online: "En ligne", Database: "Base de données", Mobile: "Mobile", "Release / build": "Version / build", Build: "Build",
+      "PREFERENCES & ACCESS": "PRÉFÉRENCES ET ACCÈS", Server: "Serveur", Online: "En ligne", Database: "Base de données", Mobile: "Mobile", "Release / build": "Version / build", Build: "Build", "Image built": "Image créée",
       "Phone number {number} label": "Libellé du numéro de téléphone {number}", "Phone number {number}": "Numéro de téléphone {number}", "Remove phone number {number}": "Supprimer le numéro de téléphone {number}",
       "Related user {name}": "Utilisateur associé {name}", "Relationship type {type}": "Type de relation {type}", "Remove relationship {name}": "Supprimer la relation avec {name}",
       "{location} role": "Rôle de {location}", "Person linked to {location}": "Personne associée à {location}", Site: "Site",
@@ -205,7 +205,7 @@ export const moduleUiTranslationOverrides: Record<string, ModuleDictionaries> = 
       "Password reset. The user must choose a new password at their next sign-in.": "Mot de passe réinitialisé. L’utilisateur devra en choisir un nouveau lors de sa prochaine connexion.",
     },
     it: {
-      "PREFERENCES & ACCESS": "PREFERENZE E ACCESSO", Server: "Server", Online: "Online", Database: "Database", Mobile: "Cellulare", "Release / build": "Versione / build", Build: "Build",
+      "PREFERENCES & ACCESS": "PREFERENZE E ACCESSO", Server: "Server", Online: "Online", Database: "Database", Mobile: "Cellulare", "Release / build": "Versione / build", Build: "Build", "Image built": "Immagine creata",
       "Phone number {number} label": "Etichetta del numero di telefono {number}", "Phone number {number}": "Numero di telefono {number}", "Remove phone number {number}": "Rimuovi il numero di telefono {number}",
       "Related user {name}": "Utente collegato {name}", "Relationship type {type}": "Tipo di relazione {type}", "Remove relationship {name}": "Rimuovi la relazione con {name}",
       "{location} role": "Ruolo di {location}", "Person linked to {location}": "Persona collegata a {location}", Site: "Sede",

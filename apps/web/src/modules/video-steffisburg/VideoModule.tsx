@@ -490,12 +490,12 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
     return () => { unsubscribeStatus?.(); unsubscribeChanged?.(); };
   }, [tab, hub?.key, historyLive, realtime]);
 
-  async function send(operation: string, data: Record<string, unknown>, successMessage?: string) {
+  async function send(operation: string, data: Record<string, unknown>, successMessage?: string, showSuccessNotice = true) {
     setBusy(true);
     try {
       const result = await api<unknown>(`/api/video/${operation}`, { method: "POST", body: JSON.stringify(data) });
       await refresh();
-      setNotice(successMessage ?? messageOf(result) ?? "Video operation completed.");
+      if (showSuccessNotice) setNotice(successMessage ?? messageOf(result) ?? "Video operation completed.");
       return result;
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Video operation failed.");
@@ -508,8 +508,30 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
   async function sendEncoderCommand(siteId: string, encoderId: string, encoderName: string, action: "Start" | "Stop") {
     const key = `${siteId}|${encoderId}`;
     setPendingEncoderCommand({ key, action });
+    setNotice("");
     try {
-      await send("command", { site_id: siteId, encoder: encoderId, action }, `${encoderName}: ${action.toLowerCase()} accepted; waiting for device status.`);
+      const result = await send("command", { site_id: siteId, encoder: encoderId, action }, undefined, false);
+      if (!result) return;
+      const targetIsLive = action === "Start";
+      const deadline = Date.now() + 45_000;
+      let confirmed = false;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+        try {
+          const latest = await api<ApiSnapshot>("/api/video/status");
+          setSnapshot(latest);
+          const currentEncoder = latest.status?.sites?.find((site) => site.id === siteId)?.encoders.find((encoder) => encoder.id === encoderId);
+          if (currentEncoder?.control === "Connected" && encoderIsLive(currentEncoder) === targetIsLive) {
+            confirmed = true;
+            break;
+          }
+        } catch {
+          // Keep the encoder covered while a transient status poll fails.
+        }
+      }
+      setNotice(confirmed
+        ? `${encoderName}: ${action === "Start" ? "streaming" : "stopped"} status confirmed.`
+        : `${encoderName}: command accepted; the device has not confirmed ${action.toLowerCase()} yet.`);
     } finally {
       setPendingEncoderCommand(null);
     }
@@ -1062,7 +1084,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
             <div className="video-encoder-info"><strong>Streaming profile</strong><small>Profile: {stringValue(settings.platform) || "Not reported"}</small><small>Server name: {stringValue(settings.server_name) || "Not reported"}</small><code>Server address: {stringValue(settings.server) || "Not reported"}</code><small>Key: {stringValue(settings.key_masked) || "Not reported"}</small><small>Quality: {stringValue(settings.quality) || "Not reported"}</small></div>
           </div>
           {!origin && <div className="video-remote-restriction"><Shield size={14} /> Only for streams between the nursing homes</div>}
-          {(capabilities.canOperateStreaming || capabilities.canManageEncoders) && <div className="video-site-actions">{capabilities.canOperateStreaming && <><button type="button" className="video-small-button video-button-primary" disabled={busy || control !== "Connected"} onClick={() => void sendEncoderCommand(site.id, encoder.id, encoder.name, "Start")}><Play size={13} /> Start</button><button type="button" className="video-small-button" disabled={busy || control !== "Connected"} onClick={() => void sendEncoderCommand(site.id, encoder.id, encoder.name, "Stop")}><Square size={12} /> Stop</button></>}{capabilities.canManageEncoders && <button type="button" className="video-small-button" disabled={busy} onClick={() => { const key = `${site.id}|${encoder.id}`; const target = { ...encoder, site, key }; setSelectedEncoder(key); setSettingsOpen(true); void loadEncoderSettings(target); }}><Settings2 size={13} /> Settings</button>}</div>}
+          {(capabilities.canOperateStreaming || capabilities.canManageEncoders) && <div className="video-site-actions">{capabilities.canOperateStreaming && <><button type="button" className="video-small-button video-button-primary" disabled={busy || commandInProgress !== null || control !== "Connected"} onClick={() => void sendEncoderCommand(site.id, encoder.id, encoder.name, "Start")}><Play size={13} /> Start</button><button type="button" className="video-small-button" disabled={busy || commandInProgress !== null || control !== "Connected"} onClick={() => void sendEncoderCommand(site.id, encoder.id, encoder.name, "Stop")}><Square size={12} /> Stop</button></>}{capabilities.canManageEncoders && <button type="button" className="video-small-button" disabled={busy || commandInProgress !== null} onClick={() => { const key = `${site.id}|${encoder.id}`; const target = { ...encoder, site, key }; setSelectedEncoder(key); setSettingsOpen(true); void loadEncoderSettings(target); }}><Settings2 size={13} /> Settings</button>}</div>}
           {encoder.error && <small className="video-error-text">{encoder.error}</small>}
         </article>;
       })}
@@ -1111,6 +1133,7 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
             const connected = encoder.control === "Connected";
             return (
               <article className="video-overview-encoder" key={encoder.id}>
+                {pendingEncoderCommand?.key === `${steffisburgSite.id}|${encoder.id}` && <div className="video-encoder-command-overlay" role="status" aria-live="polite"><span className="video-encoder-command-spinner" aria-hidden="true" /><strong>{pendingEncoderCommand.action === "Start" ? "Starting encoder…" : "Stopping encoder…"}</strong></div>}
                 <EncoderHardware language={language} encoder={encoder} status={status.label} />
                 <div className="video-overview-encoder-top">
                   <div><h3>{encoder.name}</h3><IpAddress language={language} value={encoder.ip} /></div>
@@ -1118,8 +1141,8 @@ export function VideoModule({ language, departmentId, csrfToken, realtime, capab
                 </div>
                 <p>{connected ? "Control connection available" : encoder.control ?? "Status pending"}</p>
                 <div className="video-overview-actions">
-                  <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canOperateStreaming || busy || !connected || status.label === "LIVE"} onClick={() => void send("command", { site_id: steffisburgSite.id, encoder: encoder.id, action: "Start" }, `${encoder.name}: start requested.`)}><Play size={13} /> Start</button>
-                  <button type="button" className="video-small-button" disabled={!capabilities.canOperateStreaming || busy || !connected || status.label !== "LIVE"} onClick={() => void send("command", { site_id: steffisburgSite.id, encoder: encoder.id, action: "Stop" }, `${encoder.name}: stop requested.`)}><Square size={12} /> Stop</button>
+                  <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canOperateStreaming || busy || pendingEncoderCommand !== null || !connected || status.label === "LIVE"} onClick={() => void sendEncoderCommand(steffisburgSite.id, encoder.id, encoder.name, "Start")}><Play size={13} /> Start</button>
+                  <button type="button" className="video-small-button" disabled={!capabilities.canOperateStreaming || busy || pendingEncoderCommand !== null || !connected || status.label !== "LIVE"} onClick={() => void sendEncoderCommand(steffisburgSite.id, encoder.id, encoder.name, "Stop")}><Square size={12} /> Stop</button>
                 </div>
                 {encoder.error && <small className="video-error-text">{encoder.error}</small>}
               </article>

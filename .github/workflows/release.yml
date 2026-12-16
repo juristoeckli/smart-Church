@@ -15,6 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - id: build-info
+        shell: bash
+        run: echo "image_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
       - uses: pnpm/action-setup@v6
         with:
           version: 11.25.0
@@ -59,6 +63,7 @@ jobs:
           build-args: |
             SMART_CHURCH_VERSION=${{ github.ref_name }}
             SMART_CHURCH_BUILD_NUMBER=${{ github.run_number }}
+            SMART_CHURCH_IMAGE_TIME=${{ steps.build-info.outputs.image_time }}
           tags: ${{ steps.api-meta.outputs.tags }}
           labels: ${{ steps.api-meta.outputs.labels }}
           cache-from: type=gha,scope=api
@@ -122,6 +127,7 @@ jobs:
           build-args: |
             SMART_CHURCH_VERSION=${{ github.ref_name }}
             SMART_CHURCH_BUILD_NUMBER=${{ github.run_number }}
+            SMART_CHURCH_IMAGE_TIME=${{ steps.build-info.outputs.image_time }}
           tags: ${{ steps.web-meta.outputs.tags }}
           labels: ${{ steps.web-meta.outputs.labels }}
           cache-from: type=gha,scope=web
@@ -145,6 +151,7 @@ jobs:
           build-args: |
             SMART_CHURCH_VERSION=${{ github.ref_name }}
             SMART_CHURCH_BUILD_NUMBER=${{ github.run_number }}
+            SMART_CHURCH_IMAGE_TIME=${{ steps.build-info.outputs.image_time }}
           tags: ${{ steps.web-amx-meta.outputs.tags }}
           labels: ${{ steps.web-amx-meta.outputs.labels }}
           cache-from: type=gha,scope=web-amx
