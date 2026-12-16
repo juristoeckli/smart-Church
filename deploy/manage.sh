@@ -109,11 +109,31 @@ manager_service_health() {
   printf '%s' "$health"
 }
 
-manager_health_summary() {
-  printf 'DB %s  |  API %s  |  Web %s' \
-    "$(manager_service_health db)" \
-    "$(manager_service_health api)" \
-    "$(manager_service_health web)"
+manager_status_color() {
+  case "$1" in
+    healthy|running) printf '\033[32m' ;;
+    starting|unknown) printf '\033[33m' ;;
+    *) printf '\033[31m' ;;
+  esac
+}
+
+manager_status_panel() {
+  local database="$1" api="$2" web="$3" color reset
+  reset='\033[0m'
+  printf 'SERVICE HEALTH  ·  LIVE, refreshes every 5 seconds\n'
+  printf '┌──────────────────────┬──────────────────────┬──────────────────────┐\n'
+  printf '│ %-20s │ %-20s │ %-20s │\n' 'DATABASE' 'API' 'WEB APP'
+  if [[ -n "${TERM:-}" && "$TERM" != dumb ]]; then
+    color="$(manager_status_color "$database")"
+    printf '│ %s● %-18s%s │' "$color" "$database" "$reset"
+    color="$(manager_status_color "$api")"
+    printf ' %s● %-18s%s │' "$color" "$api" "$reset"
+    color="$(manager_status_color "$web")"
+    printf ' %s● %-18s%s │\n' "$color" "$web" "$reset"
+  else
+    printf '│ ● %-18s │ ● %-18s │ ● %-18s │\n' "$database" "$api" "$web"
+  fi
+  printf '└──────────────────────┴──────────────────────┴──────────────────────┘\n'
 }
 
 select_backup_path() {
@@ -983,13 +1003,16 @@ module_manager() {
 }
 
 choose_action() {
-  local selection="" status action health
+  local selection="" status action database_health api_health web_health
   while true; do
-    health="$(manager_health_summary)"
+    database_health="$(manager_service_health db)"
+    api_health="$(manager_service_health api)"
+    web_health="$(manager_service_health web)"
     if [[ -n "${TERM:-}" && "$TERM" != dumb ]]; then printf '\033[H\033[2J' >/dev/tty; fi
     {
-      printf 'Smart-Church Manager\n%s\n\n' "$(manager_version_label)"
-      printf 'Live health · refreshes every 5 seconds\n  %s\n\n' "$health"
+      printf 'SMART-CHURCH MANAGER\n%s\n\n' "$(manager_version_label)"
+      manager_status_panel "$database_health" "$api_health" "$web_health"
+      printf '\nOPERATIONS\n'
       printf ' 1) Health details          2) Network settings\n'
       printf ' 3) Select branch           4) Modules\n'
       printf ' 5) Service status          6) Start services\n'
