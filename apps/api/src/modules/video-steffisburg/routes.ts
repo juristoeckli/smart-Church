@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { registerVideoSteffisburgReplication } from "./replication.js";
 import { BmdConverterWorker } from "./bmd-converter-worker.js";
-import { addYoutubeVideoToPlaylist, createYoutubeBroadcast, decryptYoutubeToken, deleteYoutubeBroadcast, encryptYoutubeToken, ensureYoutubeTokenKey, exchangeYoutubeCode, refreshYoutubeAccessToken, setYoutubeVideoUnlisted, transitionYoutubeBroadcast, updateYoutubeBroadcast, youtubeApi, youtubeAuthorizationUrl, youtubeChannel, youtubeOAuthConfigured, youtubePlaylists } from "./youtube.js";
+import { addYoutubeVideoToPlaylist, bindYoutubeBroadcastToStream, createYoutubeBroadcast, decryptYoutubeToken, deleteYoutubeBroadcast, encryptYoutubeToken, ensureYoutubeTokenKey, exchangeYoutubeCode, refreshYoutubeAccessToken, setYoutubeVideoUnlisted, transitionYoutubeBroadcast, updateYoutubeBroadcast, youtubeApi, youtubeAuthorizationUrl, youtubeChannel, youtubeOAuthConfigured, youtubePlaylists } from "./youtube.js";
 
 type VideoPermission = "video_basic" | "streaming_operator" | "stream_admin" | "routing_user" | "routing_admin";
 const videoPostOperations = new Set(["command", "restart-site", "encoder-settings", "videohub-route", "videohub-presets"]);
@@ -379,7 +379,35 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   async function scheduleYoutubeBroadcast(departmentId: string, stream: { title: string; description: string; scheduledStartAt: string; privacyStatus: "private" | "unlisted" | "public" }) {
     const accessToken = await youtubeAccessToken(departmentId);
-    return createYoutubeBroadcast(accessToken, { title: stream.title, description: stream.description, scheduledStartTime: stream.scheduledStartAt, privacyStatus: stream.privacyStatus });
+    const streamKeys: Array<{ id?: string; snippet?: { title?: string } }> = [];
+    let pageToken = "";
+    do {
+      const query = new URLSearchParams({ part: "id,snippet,contentDetails", mine: "true", maxResults: "50", ...(pageToken ? { pageToken } : {}) });
+      const page = await youtubeApi<{ items?: Array<{ id?: string; snippet?: { title?: string } }>; nextPageToken?: string }>(accessToken, `liveStreams?${query}`);
+      streamKeys.push(...(page.items ?? []));
+      pageToken = page.nextPageToken ?? "";
+    } while (pageToken && streamKeys.length < 500);
+
+    const matchingKeys = streamKeys.filter((key) => key.id && key.snippet?.title?.trim() === "BMD Streamingencoder 4K");
+    if (matchingKeys.length !== 1) {
+      throw new Error(matchingKeys.length
+        ? "YouTube has multiple reusable streams named 'BMD Streamingencoder 4K'. Rename or remove duplicates so the correct stream key can be selected."
+        : "The reusable YouTube stream 'BMD Streamingencoder 4K' was not found. Create or restore it in YouTube Studio before scheduling events.");
+    }
+
+    const broadcast = await createYoutubeBroadcast(accessToken, { title: stream.title, description: stream.description, scheduledStartTime: stream.scheduledStartAt, privacyStatus: stream.privacyStatus });
+    try {
+      await bindYoutubeBroadcastToStream(accessToken, broadcast.id, matchingKeys[0].id!);
+      return broadcast;
+    } catch (error) {
+      try { await deleteYoutubeBroadcast(accessToken, broadcast.id); }
+      catch (cleanupError) {
+        const message = error instanceof Error ? error.message : "YouTube could not bind the selected stream key.";
+        const cleanupMessage = cleanupError instanceof Error ? cleanupError.message : "unknown YouTube error";
+        throw new Error(`${message} The unbound broadcast could not be removed: ${cleanupMessage}`);
+      }
+      throw error;
+    }
   }
 
   function youtubeServiceDescription(eventDate: string, eventTime: string) {

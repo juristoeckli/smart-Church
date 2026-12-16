@@ -155,6 +155,15 @@ export async function createYoutubeBroadcast(accessToken: string, input: { title
   return { id: resource.id, status: resource.status?.lifeCycleStatus ?? "created" };
 }
 
+export async function bindYoutubeBroadcastToStream(accessToken: string, broadcastId: string, streamId: string) {
+  const query = new URLSearchParams({ id: broadcastId, part: "id,contentDetails", streamId });
+  const result = await youtubeApi<{ id?: string; contentDetails?: { boundStreamId?: string } }>(accessToken, `liveBroadcasts/bind?${query}`, "POST");
+  if (result.id !== broadcastId || result.contentDetails?.boundStreamId !== streamId) {
+    throw new Error("YouTube did not confirm the broadcast was connected to the selected stream key.");
+  }
+  return { id: result.id, streamId: result.contentDetails.boundStreamId };
+}
+
 export async function transitionYoutubeBroadcast(accessToken: string, broadcastId: string, status: "testing" | "live" | "complete") {
   const query = new URLSearchParams({ broadcastStatus: status, id: broadcastId, part: "id,snippet,status" });
   const result = await youtubeApi<{ id?: string; status?: { lifeCycleStatus?: string } }>(accessToken, `liveBroadcasts/transition?${query}`, "POST");
