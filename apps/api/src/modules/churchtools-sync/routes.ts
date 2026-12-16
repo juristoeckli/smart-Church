@@ -56,7 +56,7 @@ import { isSafeGroupParent, lockGroupHierarchy } from "../../group-hierarchy-par
 import { churchToolsPersonStatus, churchToolsPersonTags } from "./person-classification.js";
 
 type JsonObject = Record<string, any>;
-type Settings = { department_id: string; instance_url: string; encrypted_login_token: string; enabled: boolean };
+type Settings = { department_id: string; instance_url: string; encrypted_login_token: string; enabled: boolean; sync_interval_minutes: number };
 const elvantoAreas = ["people", "peopleFlows", "groups", "services", "songs", "calendar", "financial"] as const;
 type ElvantoArea = typeof elvantoAreas[number];
 type ElvantoDirection = "off" | "bidirectional" | "elvanto_to_smart_church" | "smart_church_to_elvanto";
@@ -80,7 +80,7 @@ const elvantoPeopleFlowsImportRunning = new Set<string>();
 const elvantoSongsImportRunning = new Set<string>();
 const elvantoSongsExportRunning = new Set<string>();
 const elvantoFinancialImportRunning = new Set<string>();
-const syncIntervalMs = 15 * 60 * 1000;
+const syncIntervalMs = 60_000;
 
 function cryptoKey() {
   const source = process.env.SMART_CHURCH_SYNC_ENCRYPTION_KEY || process.env.DATABASE_URL;
@@ -1512,7 +1512,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       return departmentId;
     }
     async function settings(departmentId: string) {
-      const result = await pool!.query<Settings>("SELECT department_id,instance_url,encrypted_login_token,enabled FROM churchtools_sync_settings WHERE department_id=$1", [departmentId]);
+      const result = await pool!.query<Settings>("SELECT department_id,instance_url,encrypted_login_token,enabled,sync_interval_minutes FROM churchtools_sync_settings WHERE department_id=$1", [departmentId]);
       return result.rows[0] ?? null;
     }
     if (integration === "churchtools") registerChurchToolsEventStaffingRoleMappings(routes, deps, async departmentId => {
@@ -1580,6 +1580,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const config = await settings(departmentId);
         if (!config) throw new Error("Configure the ChurchTools connection first.");
         if (!config.enabled) throw new Error("ChurchTools sync is disabled.");
+        await pool.query("UPDATE churchtools_sync_settings SET last_sync_attempt_at=now() WHERE department_id=$1", [departmentId]);
         const token = decrypt(config.encrypted_login_token);
         const from = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
         const to = new Date(Date.now() + 400 * 86400000).toISOString().slice(0, 10);
@@ -3844,11 +3845,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
     });
     routes.get("/api/modules/sync/churchtools", async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
-      const result = await pool!.query("SELECT s.instance_url,s.enabled,s.last_sync_at,s.last_sync_error,(SELECT count(*)::int FROM contacts c WHERE c.department_id=s.department_id AND c.source_system='churchtools') AS people_count,(SELECT count(*)::int FROM church_groups g WHERE g.department_id=s.department_id AND g.source_system='churchtools') AS group_count,(SELECT count(*)::int FROM service_events e WHERE e.department_id=s.department_id AND e.source_system='churchtools') AS service_count,(SELECT count(*)::int FROM bookable_resources r WHERE r.department_id=s.department_id AND r.source_system='churchtools') AS resource_count FROM churchtools_sync_settings s WHERE s.department_id=$1", [dept]);
+      const result = await pool!.query("SELECT s.instance_url,s.enabled,s.sync_interval_minutes,s.last_sync_at,s.last_sync_error,(SELECT count(*)::int FROM contacts c WHERE c.department_id=s.department_id AND c.source_system='churchtools') AS people_count,(SELECT count(*)::int FROM church_groups g WHERE g.department_id=s.department_id AND g.source_system='churchtools') AS group_count,(SELECT count(*)::int FROM service_events e WHERE e.department_id=s.department_id AND e.source_system='churchtools') AS service_count,(SELECT count(*)::int FROM bookable_resources r WHERE r.department_id=s.department_id AND r.source_system='churchtools') AS resource_count FROM churchtools_sync_settings s WHERE s.department_id=$1", [dept]);
       const row = result.rows[0];
       const migrationResult = await pool!.query<{ page: number; total: number; created_count: number; updated_count: number; skipped_count: number; failed_count: number; failed_records: Array<{ area: string; sourceId: string }>; complete: boolean; preview_at: Date | string; start_date: string; end_date: string }>("SELECT page,total,created_count,updated_count,skipped_count,failed_count,failed_records,complete,preview_at,start_date::text,end_date::text FROM churchtools_migration_snapshots WHERE department_id=$1", [dept]);
       const migration = migrationResult.rows[0];
-      return row ? { configured: true, instanceUrl: row.instance_url, enabled: row.enabled, lastSyncAt: row.last_sync_at, lastSyncError: row.last_sync_error, peopleCount: row.people_count, groupCount: row.group_count, serviceCount: row.service_count, resourceCount: row.resource_count, migration: migration ? { page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null } : { configured: false, enabled: false, peopleCount: 0, groupCount: 0, serviceCount: 0, resourceCount: 0, migration: migration ? { page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null };
+      return row ? { configured: true, instanceUrl: row.instance_url, enabled: row.enabled, syncIntervalMinutes: row.sync_interval_minutes, lastSyncAt: row.last_sync_at, lastSyncError: row.last_sync_error, peopleCount: row.people_count, groupCount: row.group_count, serviceCount: row.service_count, resourceCount: row.resource_count, migration: migration ? { page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null } : { configured: false, enabled: false, syncIntervalMinutes: 60, peopleCount: 0, groupCount: 0, serviceCount: 0, resourceCount: 0, migration: migration ? { page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null };
     });
     routes.put<{ Body: { instanceUrl: string; loginToken?: string } }>("/api/modules/sync/churchtools", { schema: { body: { type: "object", additionalProperties: false, required: ["instanceUrl"], properties: { instanceUrl: { type: "string", minLength: 10, maxLength: 255 }, loginToken: { type: "string", maxLength: 2048 } } } } }, async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
@@ -3992,11 +3993,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const dept = await department(request, reply, true); if (!dept) return reply;
       try { return await run(dept); } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Sync failed." }); }
     });
-    routes.patch<{ Body: { enabled: boolean } }>("/api/modules/sync/churchtools", { schema: { body: { type: "object", additionalProperties: false, required: ["enabled"], properties: { enabled: { type: "boolean" } } } } }, async (request, reply) => {
+    routes.patch<{ Body: { enabled?: boolean; syncIntervalMinutes?: number } }>("/api/modules/sync/churchtools", { schema: { body: { type: "object", additionalProperties: false, anyOf: [{ required: ["enabled"] }, { required: ["syncIntervalMinutes"] }], properties: { enabled: { type: "boolean" }, syncIntervalMinutes: { type: "integer", minimum: 15, maximum: 1440 } } } } }, async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
-      const result = await pool!.query("UPDATE churchtools_sync_settings SET enabled=$2,updated_at=now() WHERE department_id=$1 RETURNING enabled", [dept, request.body.enabled]);
+      const result = await pool!.query("UPDATE churchtools_sync_settings SET enabled=COALESCE($2,enabled),sync_interval_minutes=COALESCE($3,sync_interval_minutes),updated_at=now() WHERE department_id=$1 RETURNING enabled,sync_interval_minutes", [dept, request.body.enabled ?? null, request.body.syncIntervalMinutes ?? null]);
       if (!result.rowCount) return reply.code(404).send({ error: "Configure ChurchTools first." });
-      return { enabled: result.rows[0].enabled };
+      return { enabled: result.rows[0].enabled, syncIntervalMinutes: result.rows[0].sync_interval_minutes };
     });
     routes.delete("/api/modules/sync/churchtools", async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
@@ -6247,7 +6248,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       if (timer || !deps.activation.isEnabled()) return;
       timer = setInterval(() => {
       if (!pool || !isDatabaseReady()) return;
-      void pool.query("SELECT department_id FROM churchtools_sync_settings WHERE enabled=true").then(async (result) => {
+      void pool.query("SELECT department_id FROM churchtools_sync_settings WHERE enabled=true AND (last_sync_attempt_at IS NULL OR last_sync_attempt_at <= now() - make_interval(mins => sync_interval_minutes))").then(async (result) => {
         for (const row of result.rows) {
           if (!(await deps.isDepartmentWritable(row.department_id))) continue;
           try { await run(row.department_id); workerError = null; } catch (error) { workerError = error instanceof Error ? error.message : "ChurchTools worker sync failed."; }

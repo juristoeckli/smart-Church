@@ -23,6 +23,7 @@ type SyncStatus = {
   configured: boolean;
   instanceUrl?: string;
   enabled: boolean;
+  syncIntervalMinutes: number;
   lastSyncAt?: string | null;
   lastSyncError?: string | null;
   peopleCount: number;
@@ -47,6 +48,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
   const statusRequest = useRef(0);
   const [instanceUrl, setInstanceUrl] = useState("");
   const [loginToken, setLoginToken] = useState("");
+  const [syncIntervalDraft, setSyncIntervalDraft] = useState("60");
   const [busy, setBusy] = useState(false);
   const [changingConnection, setChangingConnection] = useState<string>();
   const [connectionRevision, setConnectionRevision] = useState(0);
@@ -76,6 +78,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
       if (!response.ok || !("configured" in result)) throw new Error("error" in result ? result.error ?? t("Could not load sync settings.") : t("Could not load sync settings."));
       setLoadedStatus({ departmentId, status: result });
       setInstanceUrl(result.instanceUrl ?? "");
+      setSyncIntervalDraft(String(result.syncIntervalMinutes ?? 60));
       setError("");
     } catch (reason) { if (isCurrent()) setError(reason instanceof Error ? t(reason.message) : t("Could not load sync settings.")); }
   }, [departmentId]);
@@ -144,6 +147,20 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
     finally { setBusy(false); }
   }
 
+  async function saveSyncInterval(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const syncIntervalMinutes = Number(syncIntervalDraft);
+    if (!Number.isInteger(syncIntervalMinutes) || syncIntervalMinutes < 15 || syncIntervalMinutes > 1440) return;
+    setBusy(true); setError(""); setFeedback("");
+    try {
+      await request("/api/modules/sync/churchtools", "PATCH", { syncIntervalMinutes });
+      setFeedback(t("Sync interval saved."));
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? t(reason.message) : t("Could not update sync settings."));
+    } finally { setBusy(false); }
+  }
+
   async function remove() {
     if (!window.confirm(t("Remove ChurchTools sync and permanently delete all people, groups, services, and resources imported by this sync? Bookings attached to imported resources and facts recorded on imported services will also be removed."))) return;
     setBusy(true); setChangingConnection(departmentId); setError(""); setFeedback("");
@@ -159,6 +176,14 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
     <section className="sync-summary-grid" aria-label={t("Imported data summary")}>
       {[ ["People", status?.peopleCount ?? 0], ["Groups", status?.groupCount ?? 0], ["Services & events", status?.serviceCount ?? 0], ["Resources", status?.resourceCount ?? 0] ].map(([label, count]) => <article className="stat-card" key={label}><div className="stat-icon stat-icon-blue"><Database size={18} /></div><div className="stat-content"><span>{t(String(label))}</span><strong>{count}</strong><small>{t("Imported from ChurchTools")}</small></div></article>)}
     </section>
+    {settingsPanel && status?.configured && <section className="directory-card sync-settings-card">
+      <div className="directory-heading"><div><h2>{t("Scheduled sync")}</h2><p>{t("Automatic sync frequency")}</p></div></div>
+      <form className="sync-connection-form" onSubmit={saveSyncInterval}>
+        <label>{t("Refresh interval in minutes")}<input type="number" min={15} max={1440} step={1} required value={syncIntervalDraft} onChange={(event) => setSyncIntervalDraft(event.target.value)} /></label>
+        <small className="sync-help">{t("Choose a value from 15 minutes to 24 hours.")}</small>
+        <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy || Number(syncIntervalDraft) === status.syncIntervalMinutes}><Check size={15} />{busy ? t("Saving…") : t("Save interval")}</button></div>
+      </form>
+    </section>}
     <section className="directory-card sync-settings-card">
       <div className="directory-heading"><div><h2>{t("Connection")}</h2><p>{status?.configured ? `${t("Last sync:")} ${status.lastSyncAt ? formatUserDate(status.lastSyncAt, true) : t("Not yet synced")}` : t("Connect a ChurchTools cloud site using a Login token.")}</p></div><div className="community-inline-actions">{status?.configured && <span className={`event-kind ${status.enabled ? "event-kind-service" : "event-kind-other"}`}>{status.enabled ? t("Enabled") : t("Paused")}</span>}{settingsPanel && status?.configured && <button className="button button-primary" type="button" onClick={() => void syncNow()} disabled={busy || !status.enabled}><RefreshCw size={15} />{busy ? t("Working…") : t("Sync now")}</button>}</div></div>
       <form className="sync-connection-form" onSubmit={save}>
@@ -217,6 +242,6 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
     {settingsPanel && status?.configured && <WikiCopyReview key={`wiki-copy|${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {settingsPanel && status?.configured && <FinancePreview key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} t={t} />}
     {status?.configured && <section className="directory-card sync-controls-card"><div><h2>{t("Module controls")}</h2><p>{t("Pause scheduled sync and keep the imported records, or remove the connection and delete its imported records from this site.")}</p></div><div className="community-inline-actions"><button className="button button-secondary" type="button" onClick={() => void toggle()} disabled={busy}>{status.enabled ? t("Pause sync") : t("Enable sync")}</button><button className="button button-danger" type="button" onClick={() => void remove()} disabled={busy || totalImported === 0 && !status.configured}><Trash2 size={14} />{t("Remove sync and imported data")}</button></div></section>}
-    <footer className="page-footer"><span>{t("Automatically syncs every 15 minutes while enabled.")}</span><span>{t("Only site administrators can manage this connection.")}</span></footer>
+    <footer className="page-footer"><span>{t("Automatically syncs every {minutes} minutes while enabled.").replace("{minutes}", String(status?.syncIntervalMinutes ?? 60))}</span><span>{t("Only site administrators can manage this connection.")}</span></footer>
   </div>;
 }
