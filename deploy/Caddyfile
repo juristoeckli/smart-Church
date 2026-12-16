@@ -36,6 +36,7 @@ HTML 503
 			}
 		}
 		handle @update_in_progress {
+			header X-Smart-Church-Maintenance "1"
 			header Content-Type "text/html; charset=utf-8"
 			header Cache-Control "no-store"
 			header Retry-After "60"
@@ -77,6 +78,7 @@ HTML 503
 			}
 		}
 		handle @update_in_progress {
+			header X-Smart-Church-Maintenance "1"
 			header Content-Type "text/html; charset=utf-8"
 			header Cache-Control "no-store"
 			header Retry-After "60"
