@@ -1,4 +1,4 @@
-import { isWebsiteVisibilityOpen, normalizeWebsiteNativeContentTarget, type WebsiteNativeContentTarget, normalizeWebsiteFormattedText, normalizeWebsitePublicLink as publicLink, type WebsiteFormattedTextBlock, websiteOverviewAxes, websiteOverviewHorizonLimits, websiteOverviewMaxSelections, type WebsiteExternalBlock, type WebsiteOverviewAxis, type WebsiteOverviewFilters, type WebsiteOverviewKind, type WebsiteOverviewSettings, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
+import { isWebsiteVisibilityOpen, normalizeWebsiteNativeContentTarget, type WebsiteNativeContentTarget, normalizeWebsiteFormattedText, websiteFormattedTextDestinations, normalizeWebsitePublicLink as publicLink, type WebsiteFormattedTextBlock, websiteOverviewAxes, websiteOverviewHorizonLimits, websiteOverviewMaxSelections, type WebsiteExternalBlock, type WebsiteOverviewAxis, type WebsiteOverviewFilters, type WebsiteOverviewKind, type WebsiteOverviewSettings, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
 import { normalizeWebsiteExternalSource } from "./external-source.js";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
@@ -263,12 +263,14 @@ export function websitePageContentImageIds(content: Pick<WebsitePageContent, "bl
 
 export function websitePageBlockNativeTargets(block: WebsitePageBlock): WebsiteNativeContentTarget[] {
   if (block.type === "native-link") return [block.target];
+  if (block.type === "formatted-text") return websiteFormattedTextDestinations(block.text).flatMap(destination => destination.type === "native" ? [destination.target] : []);
   if (block.type === "banner") return block.link?.type === "native" ? [block.link.target] : [];
   return block.type === "button" || block.type === "teaser" || block.type === "slider" ? websiteEditorialBlockNativeTargets(block) : [];
 }
 
 export function websitePageBlockLinkIds(block: WebsitePageBlock) {
   if (block.type === "page") return [block.pageId];
+  if (block.type === "formatted-text") return websiteFormattedTextDestinations(block.text).flatMap(destination => destination.type === "page" ? [destination.pageId] : []);
   if (block.type === "banner") return block.link?.type === "page" ? [block.link.pageId] : [];
   return block.type === "button" || block.type === "teaser" || block.type === "slider" ? websiteEditorialBlockPageIds(block) : [];
 }

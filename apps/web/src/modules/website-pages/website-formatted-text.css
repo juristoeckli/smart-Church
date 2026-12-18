@@ -13,6 +13,14 @@
 .website-formatted-link label {
   flex: 1 1 10rem;
 }
+.website-formatted-destination {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.website-formatted-managed-link {
+  color: var(--accent, LinkText);
+  text-decoration: underline;
+}
 .website-formatted-editor textarea {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   resize: vertical;

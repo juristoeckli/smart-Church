@@ -1,20 +1,24 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  normalizeWebsiteFormattedText, normalizeWebsitePublicLink, parseWebsiteFormattedText,
-  type WebsiteFormattedTextBlock, type WebsiteFormattedTextInline,
+  normalizeWebsiteFormattedText, normalizeWebsitePublicLink, parseWebsiteFormattedText, formatWebsiteFormattedTextDestination,
+  type WebsiteFormattedTextBlock, type WebsiteFormattedTextInline, type WebsiteNativeContentTarget,
 } from "@smart-church/contracts";
+import { NativeDestination } from "./NativeDestination";
+import { PageDestination } from "./WebsiteEditorialBlocks";
 import "./website-formatted-text.css";
 
 type Translate = (message: string) => string;
 type Selection = { start: number; end: number };
+type LinkKind = "external" | "page" | "native";
 
 function renderInline(nodes: WebsiteFormattedTextInline[], insideLink = false): ReactNode {
   return nodes.map((node, index) => {
     if (node.type === "text") return <Fragment key={index}>{node.value}</Fragment>;
-    const content = renderInline(node.children, insideLink || node.type === "link");
+    const content = renderInline(node.children, insideLink || node.type === "link" || node.type === "managed-link");
     if (node.type === "strong") return <strong key={index}>{content}</strong>;
     if (node.type === "emphasis") return <em key={index}>{content}</em>;
     if (node.type === "strike") return <s key={index}>{content}</s>;
+    if (node.type === "managed-link" && !insideLink) return <span key={index} className="website-formatted-managed-link">{content}</span>;
     return node.type === "link" && node.href && !insideLink
       ? <a key={index} href={node.href} target="_blank" rel="noopener noreferrer">{content}</a>
       : <Fragment key={index}>{content}</Fragment>;
@@ -45,15 +49,18 @@ export function WebsiteFormattedTextPreview({ block }: { block: WebsiteFormatted
   </div>;
 }
 
-export function WebsiteFormattedTextFields({ block, onChange, t }: {
-  block: WebsiteFormattedTextBlock; onChange: (value: WebsiteFormattedTextBlock) => void; t: Translate;
+export function WebsiteFormattedTextFields({ block, departmentId, onChange, t }: {
+  block: WebsiteFormattedTextBlock; departmentId: string; onChange: (value: WebsiteFormattedTextBlock) => void; t: Translate;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const selection = useRef<Selection>({ start: 0, end: 0 });
   const pendingSelection = useRef<Selection | null>(null);
-  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState<Selection | null>(null);
   const [linkText, setLinkText] = useState("");
   const [linkAddress, setLinkAddress] = useState("");
+  const [linkKind, setLinkKind] = useState<LinkKind>("external");
+  const [pageId, setPageId] = useState("");
+  const [nativeTarget, setNativeTarget] = useState<WebsiteNativeContentTarget | null>(null);
   const [toolbarError, setToolbarError] = useState("");
   useLayoutEffect(() => {
     if (!pendingSelection.current || !field.current) return;
@@ -82,6 +89,7 @@ export function WebsiteFormattedTextFields({ block, onChange, t }: {
     return true;
   }
   function wrap(marker: string) {
+    setLinkOpen(null);
     recordSelection();
     const { start, end } = selection.current;
     const selected = block.text.slice(start, end);
@@ -102,6 +110,7 @@ export function WebsiteFormattedTextFields({ block, onChange, t }: {
     replace(start, end, marker + selected + marker, { start: start + marker.length, end: end + marker.length });
   }
   function prefixLines(prefix: string, numbered = false) {
+    setLinkOpen(null);
     recordSelection();
     const { start, end } = selection.current;
     const from = start === 0 ? 0 : block.text.lastIndexOf("\n", start - 1) + 1;
@@ -123,15 +132,20 @@ export function WebsiteFormattedTextFields({ block, onChange, t }: {
     const { start, end } = selection.current;
     setLinkText(block.text.slice(start, end).replace(/\r?\n/g, " "));
     setLinkAddress("");
-    setLinkOpen(true);
+    setLinkKind("external");
+    setPageId("");
+    setNativeTarget(null);
+    setLinkOpen({ start, end });
   }
-  const href = normalizeWebsitePublicLink(linkAddress);
+  const href = linkKind === "page" ? formatWebsiteFormattedTextDestination({ type: "page", pageId })
+    : linkKind === "native" ? nativeTarget && formatWebsiteFormattedTextDestination({ type: "native", target: nativeTarget })
+      : normalizeWebsitePublicLink(linkAddress);
   const readyLink = Boolean(href && linkText.trim() && !/[\[\]\r\n]/.test(linkText));
   function insertLink() {
-    if (!readyLink || !href) return;
-    const { start, end } = selection.current;
+    if (!readyLink || !href || !linkOpen) return;
+    const { start, end } = linkOpen;
     const markup = "[" + linkText.trim() + "](" + href.replaceAll("(", "%28").replaceAll(")", "%29") + ")";
-    if (replace(start, end, markup, { start, end: start + markup.length })) setLinkOpen(false);
+    if (replace(start, end, markup, { start, end: start + markup.length })) setLinkOpen(null);
   }
   const toolbar = [
     ["Bold", () => wrap("**")], ["Italic", () => wrap("*")], ["Strikethrough", () => wrap("~~")],
@@ -145,14 +159,27 @@ export function WebsiteFormattedTextFields({ block, onChange, t }: {
     </div>
     {linkOpen && <div className="website-formatted-link">
       <label>{t("Link text")}<input value={linkText} maxLength={4000} onChange={event => setLinkText(event.target.value)} /></label>
-      <label>{t("HTTPS link address")}<input value={linkAddress} maxLength={2000} onChange={event => setLinkAddress(event.target.value)} /></label>
-      {linkAddress && !href && <p role="status">{t("Enter a public HTTPS URL.")}</p>}
+      <label>{t("Link type")}<select value={linkKind} onChange={event => setLinkKind(event.target.value as LinkKind)}>
+        <option value="external">{t("HTTPS link address")}</option>
+        <option value="page">{t("Destination page")}</option>
+        <option value="native">{t("Native website content")}</option>
+      </select></label>
+      {linkKind === "external" && <>
+        <label>{t("HTTPS link address")}<input value={linkAddress} maxLength={2000} onChange={event => setLinkAddress(event.target.value)} /></label>
+        {linkAddress && !href && <p role="status">{t("Enter a public HTTPS URL.")}</p>}
+      </>}
+      {linkKind === "page" && <div className="website-formatted-destination">
+        <PageDestination departmentId={departmentId} pageId={pageId} select={setPageId} t={t} />
+      </div>}
+      {linkKind === "native" && <div className="website-formatted-destination">
+        <NativeDestination departmentId={departmentId} target={nativeTarget} select={setNativeTarget} t={t} />
+      </div>}
       <button type="button" disabled={!readyLink} onClick={insertLink}>{t("Apply link")}</button>
-      <button type="button" onClick={() => { setLinkOpen(false); field.current?.focus(); }}>{t("Cancel")}</button>
+      <button type="button" onClick={() => { setLinkOpen(null); field.current?.focus(); }}>{t("Cancel")}</button>
     </div>}
     <label>{t("Formatted text")}
       <textarea ref={field} rows={7} maxLength={4000} value={block.text} onSelect={recordSelection}
-        onChange={event => { recordSelection(); setToolbarError(""); onChange({ ...block, text: event.target.value }); }} />
+        onChange={event => { recordSelection(); setLinkOpen(null); setToolbarError(""); onChange({ ...block, text: event.target.value }); }} />
     </label>
     <p className="website-formatted-help">{t("Select text and use the formatting buttons, or enter Markdown directly. The live preview shows the published formatting.")}</p>
     {toolbarError && <p role="status">{t(toolbarError)}</p>}

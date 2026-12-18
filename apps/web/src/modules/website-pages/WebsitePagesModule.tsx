@@ -275,7 +275,7 @@ function BlocksEditor(props: {
       : block.type === "contact-form" ? <WebsiteContactFormBlockFields block={block} scope={scope} t={t}
         refresh={contactRefresh} imageRefresh={imageRefresh} onChange={value => update(index, value)} />
       : block.type === "expandable" ? <WebsiteExpandableBlockFields block={block} t={t} onChange={value => update(index, value)} />
-      : block.type === "formatted-text" ? <WebsiteFormattedTextFields block={block} t={t} onChange={value => update(index, value)} />
+      : block.type === "formatted-text" ? <WebsiteFormattedTextFields block={block} departmentId={scope.departmentId} t={t} onChange={value => update(index, value)} />
       : block.type === "text" ? <label>{t("Text")}
         <textarea rows={4} value={block.text} maxLength={4000} onChange={event => update(index, { ...block, text: event.target.value })} />
       </label> : <>

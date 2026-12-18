@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { isWebsitePageAccessGranted } from "./public-page-password.js";
-import type { WebsiteOverviewSettings, WebsiteOverviewVisitorQuery, WebsiteShareChannel } from "@smart-church/contracts";
+import { parseWebsiteFormattedText, type WebsiteFormattedTextInline, type WebsiteFormattedTextParagraph, type WebsiteOverviewSettings, type WebsiteOverviewVisitorQuery, type WebsiteShareChannel } from "@smart-church/contracts";
 import {
   isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, visibleWebsitePageContent, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId, websitePageBlockNativeTargets,
   type WebsitePageBlock, type WebsitePageContent, type WebsitePageLeafBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav, type WebsitePageTones,
@@ -41,7 +41,8 @@ type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
 type PublicImage = WebsitePageImageMetadata & { href: string };
 type PublicBlock = WebsitePageBlockTree<PublicLeafBlock>;
-type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "page" | "native-link" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" | "external-service" | "banner" }>
+type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "formatted-text" | "page" | "native-link" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" | "external-service" | "banner" }>
+  | { type: "formatted-text"; paragraphs: WebsiteFormattedTextParagraph[] }
   | { type: "native-link"; label: string; href: string }
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
@@ -207,6 +208,19 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
     const destination = graph.paths.get(link.pageId);
     return destination ? "/api/public/website-pages/" + siteId + destination.path : null;
   }
+  function projectFormattedInline(nodes: WebsiteFormattedTextInline[]): WebsiteFormattedTextInline[] {
+    return nodes.map(node => {
+      if (node.type === "text") return node;
+      const children = projectFormattedInline(node.children);
+      if (node.type === "managed-link") return { type: "link", href: resolveEditorialHref(node.destination), children };
+      return { ...node, children };
+    });
+  }
+  function projectFormattedText(text: string): WebsiteFormattedTextParagraph[] {
+    return parseWebsiteFormattedText(text).map(paragraph => paragraph.type === "list"
+      ? { ...paragraph, items: paragraph.items.map(projectFormattedInline) }
+      : { ...paragraph, lines: paragraph.lines.map(projectFormattedInline) });
+  }
   function projectEditorialCard(card: WebsiteEditorialCard): PublicWebsiteEditorialCard {
     const image = card.imageId ? media.get(card.imageId) : null;
     const imageLink = resolveImage(card.imageId);
@@ -328,6 +342,8 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
       } else if (item.type === "audio" || item.type === "video") {
         const source = normalizeWebsiteMediaSource(item.url);
         if (source) blocks.push({ type: "media", title: item.label, source });
+      } else if (item.type === "formatted-text") {
+        blocks.push({ type: "formatted-text", paragraphs: projectFormattedText(item.text) });
       } else if (item.type === "native-link") {
         const href = nativeHref(item.target);
         if (href) blocks.push({ type: "native-link", label: item.label, href });

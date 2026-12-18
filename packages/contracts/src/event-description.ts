@@ -42,7 +42,7 @@ export function formatEventDescriptionReference(reference: EventDescriptionRefer
   return "[[" + eventDescriptionReferenceKey(reference) + "]]";
 }
 
-function parseInline(source: string, remainingDepth = Number.POSITIVE_INFINITY): EventDescriptionInline[] {
+function parseInline(source: string, remainingDepth = Number.POSITIVE_INFINITY, normalizeLink = safeEventDescriptionLink): EventDescriptionInline[] {
   if (remainingDepth <= 0) return [{ type: "text", value: source }];
   const nodes: EventDescriptionInline[] = [];
   let offset = 0;
@@ -54,14 +54,14 @@ function parseInline(source: string, remainingDepth = Number.POSITIVE_INFINITY):
       nodes.push({ type: "reference", reference: { kind: kind.toLowerCase() as EventDescriptionReference["kind"], id: id.toLowerCase() } });
     } else if (delimiter) {
       const type = delimiter.length === 1 ? "emphasis" : delimiter === "~~" ? "strike" : "strong";
-      const children = parseInline(inside, remainingDepth - 1);
+      const children = parseInline(inside, remainingDepth - 1, normalizeLink);
       nodes.push({ type, children: delimiter.length === 3 ? [{ type: "emphasis", children }] : children });
     } else if (url) {
       const address = url.replace(/[.,;:!?]+$/, "");
       nodes.push({ type: "link", href: safeEventDescriptionLink(address), children: [{ type: "text", value: address }] });
       if (address.length < url.length) nodes.push({ type: "text", value: url.slice(address.length) });
     } else {
-      nodes.push({ type: "link", href: safeEventDescriptionLink(address), children: parseInline(label, remainingDepth - 1) });
+      nodes.push({ type: "link", href: normalizeLink(address), children: parseInline(label, remainingDepth - 1, normalizeLink) });
     }
     offset = index + token[0].length;
   }
@@ -69,8 +69,8 @@ function parseInline(source: string, remainingDepth = Number.POSITIVE_INFINITY):
   return nodes;
 }
 
-export function parseEventDescriptionInline(source: string): EventDescriptionInline[] {
-  return parseInline(source, 12);
+export function parseEventDescriptionInline(source: string, normalizeLink = safeEventDescriptionLink): EventDescriptionInline[] {
+  return parseInline(source, 12, normalizeLink);
 }
 
 export function parseEventDescription(source: string, parseLine = (line: string) => parseInline(line)): EventDescriptionBlock[] {

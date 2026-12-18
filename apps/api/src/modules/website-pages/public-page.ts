@@ -1,4 +1,4 @@
-import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts, websiteExternalServices, websiteOverviewAxes, type WebsiteOverviewVisitorQuery, parseWebsiteFormattedText, type WebsiteFormattedTextInline } from "@smart-church/contracts";
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts, websiteExternalServices, websiteOverviewAxes, type WebsiteOverviewVisitorQuery, type WebsiteFormattedTextParagraph, type WebsiteFormattedTextInline } from "@smart-church/contracts";
 import { normalizeOverviewVisitorQuery } from "./overview-filters.js";
 import { registerPublicWebsitePageUnlock, sendWebsitePagePasswordChallenge } from "./public-page-password.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -175,14 +175,15 @@ function renderFormattedInline(nodes: WebsiteFormattedTextInline[]): string {
     if (node.type === "text") return escapeHtml(node.value);
     const children = renderFormattedInline(node.children);
     if (node.type === "link") return node.href ? `<a href="${escapeHtml(node.href)}" rel="noopener noreferrer">${children}</a>` : children;
+    if (node.type === "managed-link") return children;
     if (node.type === "strong") return `<strong>${children}</strong>`;
     if (node.type === "emphasis") return `<em>${children}</em>`;
     return `<s>${children}</s>`;
   }).join("");
 }
 
-function renderWebsiteFormattedText(text: string) {
-  const blocks = parseWebsiteFormattedText(text).map(block => {
+function renderWebsiteFormattedText(paragraphs: WebsiteFormattedTextParagraph[]) {
+  const blocks = paragraphs.map(block => {
     if (block.type === "list") {
       const tag = block.ordered ? "ol" : "ul";
       const start = block.ordered && block.start !== 1 ? ` start="${block.start}"` : "";
@@ -611,7 +612,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "disclosure" || block.type === "section" || block.type === "tabs")
       return renderWebsitePageContainer(language, block, path, renderBlock);
     if (block.type === "text") return `<p class="block">${escapeHtml(block.text)}</p>`;
-    if (block.type === "formatted-text") return renderWebsiteFormattedText(block.text);
+    if (block.type === "formatted-text") return renderWebsiteFormattedText(block.paragraphs);
     if (block.type === "native-link") return `<p class="block">${sourceLink(block.href, block.label)}</p>`;
     if (block.type === "expandable") return `<details class="block disclosure"${block.open ? " open" : ""}><summary>${escapeHtml(block.label)}</summary><p>${escapeHtml(block.text)}</p></details>`;
     if (block.type === "people") return `<section class="people-block"><h2>${escapeHtml(block.title)}</h2><ul class="people-cards">${block.cards.map(card => `<li><article>
