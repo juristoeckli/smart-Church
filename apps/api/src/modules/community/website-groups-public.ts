@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { signupState } from "./signup-policy.js";
+import { readPublicGroupContactHrefs } from "./public-group-contact.js";
 import { publicWebsiteGroupSourceCte } from "./website-groups-source.js";
 import { websiteManualGroupsCte } from "./website-groups-manual.js";
 
@@ -10,16 +11,16 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const copy = {
   en: { title: "Website groups", unavailable: "This group directory is unavailable.", search: "Search groups", submit: "Search",
-    category: "Category", target: "Target group", age: "Age group", all: "All", clear: "Clear filters", signup: "Sign up",
+    category: "Category", target: "Target group", age: "Age group", all: "All", clear: "Clear filters", signup: "Sign up", contactLeader: "Contact leader",
     meeting: "Meeting", back: "Back to groups", empty: "No groups match this selection.", pagination: "Group directory pages", previous: "Previous page", next: "Next page" },
   de: { title: "Website-Gruppen", unavailable: "Dieses Gruppenverzeichnis ist nicht verfügbar.", search: "Gruppen suchen", submit: "Suchen",
-    category: "Kategorie", target: "Zielgruppe", age: "Altersgruppe", all: "Alle", clear: "Filter zurücksetzen", signup: "Anmelden",
+    category: "Kategorie", target: "Zielgruppe", age: "Altersgruppe", all: "Alle", clear: "Filter zurücksetzen", signup: "Anmelden", contactLeader: "Leitung kontaktieren",
     meeting: "Treffen", back: "Zurück zu den Gruppen", empty: "Für diese Auswahl sind keine Gruppen vorhanden.", pagination: "Seiten des Gruppenverzeichnisses", previous: "Vorherige Seite", next: "Nächste Seite" },
   fr: { title: "Groupes du site", unavailable: "Cet annuaire des groupes est indisponible.", search: "Rechercher des groupes", submit: "Rechercher",
-    category: "Catégorie", target: "Public cible", age: "Tranche d’âge", all: "Tous", clear: "Effacer les filtres", signup: "S’inscrire",
+    category: "Catégorie", target: "Public cible", age: "Tranche d’âge", all: "Tous", clear: "Effacer les filtres", signup: "S’inscrire", contactLeader: "Contacter le responsable",
     meeting: "Rencontre", back: "Retour aux groupes", empty: "Aucun groupe ne correspond à cette sélection.", pagination: "Pages de l’annuaire des groupes", previous: "Page précédente", next: "Page suivante" },
   it: { title: "Gruppi del sito", unavailable: "Questo elenco di gruppi non è disponibile.", search: "Cerca gruppi", submit: "Cerca",
-    category: "Categoria", target: "Gruppo di riferimento", age: "Fascia d’età", all: "Tutti", clear: "Azzera i filtri", signup: "Iscriviti",
+    category: "Categoria", target: "Gruppo di riferimento", age: "Fascia d’età", all: "Tutti", clear: "Azzera i filtri", signup: "Iscriviti", contactLeader: "Contatta il responsabile",
     meeting: "Incontro", back: "Torna ai gruppi", empty: "Nessun gruppo corrisponde a questa selezione.", pagination: "Pagine dell’elenco dei gruppi", previous: "Pagina precedente", next: "Pagina successiva" },
 };
 type Db = Pick<PoolClient, "query">;
@@ -38,7 +39,7 @@ type Group = {
   meetingName: string | null; signupGroupId: string | null;
 };
 type ManualGroup = Group & { meetingAddress: string | null };
-type Directory = { title: string; layout: Settings["layout"]; groups: Group[]; choices: Choices; hasNext: boolean; signupLinks: Map<string, string> };
+type Directory = { title: string; layout: Settings["layout"]; groups: Group[]; choices: Choices; hasNext: boolean; signupLinks: Map<string, string>; contactLinks: Map<string, string> };
 
 function visitorLanguage(header: string | undefined): Language {
   const preferences = header?.split(",").flatMap(preference => {
@@ -126,10 +127,12 @@ function renderDirectory(language: Language, pageId: string, filters: Filters, d
   const groups = directory.groups.map(group => {
     const signup = group.signupGroupId ? directory.signupLinks.get(group.signupGroupId) : undefined;
     const link = groupDetailHref(pageId, group);
+    const contact = group.manual ? undefined : directory.contactLinks.get(group.id);
     return `<li><article><h2><a href="${link}">${escapeHtml(group.name)}</a></h2>
       ${group.description ? `<p class="description">${escapeHtml(group.description)}</p>` : ""}
       ${meetingLine(language, group)}
-      ${signup ? `<p class="signup"><a class="button" href="${escapeHtml(signup)}">${escapeHtml(languageCopy.signup)}</a></p>` : ""}</article></li>`;
+      ${signup ? `<p class="signup"><a class="button" href="${escapeHtml(signup)}">${escapeHtml(languageCopy.signup)}</a></p>` : ""}
+      ${contact ? `<p class="signup"><a class="button" href="${escapeHtml(contact)}">${escapeHtml(languageCopy.contactLeader)}</a></p>` : ""}</article></li>`;
   }).join("");
   const results = groups ? `<ul class="groups ${directory.layout}">${groups}</ul>`
     : `<p class="empty">${escapeHtml(languageCopy.empty)}</p>`;
@@ -248,7 +251,8 @@ async function directoryRows(client: Db, settings: Settings, filters: Filters): 
   const { groups: matched, choices } = await readGroupRows(client, settings, filters);
   const groups = matched.slice(0, settings.displayLimit);
   const signupLinks = await readOpenSignupLinks(client, settings, groups);
-  return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks };
+  const contactLinks = await readPublicGroupContactHrefs(client, settings.departmentId, groups.filter(group => !group.manual).map(group => group.id));
+  return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks, contactLinks };
 }
 
 function readDirectory(pool: Pool, pageId: string, filters: Filters): Promise<Directory | null> {
@@ -269,6 +273,7 @@ export async function readWebsiteGroupsDirectorySlice(
       name: group.name, description: group.description, weekday: group.weekday, startTime: group.startTime, meetingName: group.meetingName,
       detailHref: groupDetailHref(pageId, group),
       signupHref: group.signupGroupId ? directory.signupLinks.get(group.signupGroupId) ?? null : null,
+      contactHref: !group.manual ? directory.contactLinks.get(group.id) ?? null : null,
     })),
   };
 }

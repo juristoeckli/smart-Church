@@ -174,6 +174,13 @@ function occurrenceDate(language: Language, occurrence: WebsitePageCalendarOccur
   return first + " – " + cell(occurrence.endsAtUtc ?? occurrence.endsAt, last);
 }
 
+const privateContactCopy = {
+  en: { person: "Contact", leader: "Contact leader" },
+  de: { person: "Kontaktieren", leader: "Gruppenleitung kontaktieren" },
+  fr: { person: "Contacter", leader: "Contacter la personne responsable" },
+  it: { person: "Contatta", leader: "Contatta il responsabile" },
+};
+
 function renderSource(language: Language, block: SourceBlock) {
   const copy = sourceCopy[language];
   const notes = (values: (string | null)[]) => values.filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("");
@@ -193,7 +200,7 @@ function renderSource(language: Language, block: SourceBlock) {
       .format(new Date(Date.UTC(2024, 0, group.weekday))) : null;
     const meeting = [day, group.startTime, group.meetingName].filter(Boolean).join(" · ");
     return `<li><article><h3>${escapeHtml(group.name)}</h3>${notes([meeting, group.description])}
-      ${links([sourceLink(group.detailHref, copy.view), sourceLink(group.signupHref, copy.groupSignup)])}</article></li>`;
+      ${links([sourceLink(group.detailHref, copy.view), sourceLink(group.signupHref, copy.groupSignup), sourceLink(group.contactHref, privateContactCopy[language].leader)])}</article></li>`;
   });
   return `<section class="source-block"><h2>${escapeHtml(block.title)}</h2>
     ${items.length ? `<ul class="source-items">${items.join("")}</ul>` : `<p>${calendar ? copy.noEvents : copy.noGroups}</p>`}
@@ -451,7 +458,8 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "people") return `<section class="people-block"><h2>${escapeHtml(block.title)}</h2><ul class="people-cards">${block.cards.map(card => `<li><article>
       ${card.portrait ? `<figure><img src="${escapeHtml(card.portrait.href)}" alt="${escapeHtml(card.portrait.altText)}" loading="lazy">${card.portrait.credit ? `<figcaption>${escapeHtml(card.portrait.credit)}</figcaption>` : ""}</figure>` : ""}
       <h3>${escapeHtml(card.firstName)} ${escapeHtml(card.lastName)}</h3>
-      ${[card.roleTitle, card.description, card.email, card.phone].filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("")}</article></li>`).join("")}</ul></section>`;
+      ${[card.roleTitle, card.description, card.email, card.phone].filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("")}
+      ${card.contactHref ? `<p>${sourceLink(card.contactHref, privateContactCopy[language].person)}</p>` : ""}</article></li>`).join("")}</ul></section>`;
     if (block.type === "calendar" || block.type === "groups") return renderSource(language, block);
     if (block.type === "news") return renderNews(language, block);
     if (block.type === "images") return renderImages(block);

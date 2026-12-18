@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { isServerModuleEnabled } from "../module-sdk.js";
 import { readWebsitePeoplePortraitMetadata, type WebsitePeoplePortraitMetadata } from "../people-records/website-people-portraits.js";
+import { websitePersonContactHref } from "../people-records/website-people-public.js";
 import { readWebsitePublicPersonCards, type WebsitePublicPersonCard } from "../people-records/website-people-publication-source.js";
 import { prepareWebsitePeopleSectionSelection, readPublishedWebsitePeopleSection } from "../people-records/website-people-sections.js";
 import { normalizeWebsitePageId } from "./model.js";
@@ -8,7 +9,8 @@ import { normalizeWebsitePageId } from "./model.js";
 type Db = Pick<PoolClient, "query">;
 type SectionChoice = { id: string; title: string };
 type SupportedPeopleContent = { available: boolean; portraits: boolean };
-type ComposedPeopleCard = Omit<WebsitePublicPersonCard, "cardId"> & {
+type ComposedPeopleCard = Omit<WebsitePublicPersonCard, "cardId" | "contactAvailable"> & {
+  contactHref: string | null;
   portrait: (WebsitePeoplePortraitMetadata & { href: string }) | null;
 };
 
@@ -74,7 +76,7 @@ export async function readWebsitePagePeopleContent(
   if (!section || section.departmentId !== scope) return null;
   const selection = await prepareWebsitePeopleSectionSelection(client, scope, section.selection);
   const cards = await readWebsitePublicPersonCards(client, scope, {
-    showEmail: section.showEmail, showPhone: section.showPhone, search: "", limit: section.maxCards, offset: 0,
+    showEmail: section.showEmail, showPhone: section.showPhone, showContact: section.showContact, search: "", limit: section.maxCards, offset: 0,
     visitorTagId: selection.tagId ?? undefined, cardIds: selection.cardIds ?? undefined,
     roleContactIds: selection.roleContactIds ?? undefined,
   });
@@ -82,10 +84,11 @@ export async function readWebsitePagePeopleContent(
     ? await readWebsitePeoplePortraitMetadata(client, scope, cards.map(card => card.cardId))
     : new Map<string, WebsitePeoplePortraitMetadata>();
   return { title: section.title, cards: cards.map(card => {
-    const { cardId, firstName, lastName, roleTitle, description, email, phone } = card;
+    const { cardId, firstName, lastName, roleTitle, description, email, phone, contactAvailable } = card;
     const metadata = portraits.get(cardId);
     const portrait = metadata && normalizeWebsitePageId(cardId)
       ? { href: sectionPortraitBase + id + "/portraits/" + cardId, ...metadata } : null;
-    return { firstName, lastName, roleTitle, description, email, phone, portrait };
+    return { firstName, lastName, roleTitle, description, email, phone, portrait,
+      contactHref: contactAvailable ? websitePersonContactHref("section", id, cardId) : null };
   }) };
 }

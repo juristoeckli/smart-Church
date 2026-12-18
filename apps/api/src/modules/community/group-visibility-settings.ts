@@ -6,7 +6,7 @@ import { readChurchToolsFollowSourceVisibility } from "../churchtools-sync/group
 
 type GroupVisibility = "public" | "internal" | "restricted" | "hidden" | null;
 type Viewer = { userId: string; name: string };
-type Settings = { visibility: GroupVisibility; viewers: Viewer[]; localOverride: boolean; sourceVisibility: GroupVisibility };
+type Settings = { visibility: GroupVisibility; viewers: Viewer[]; localOverride: boolean; sourceVisibility: GroupVisibility; contactLeaderEnabled: boolean };
 type GroupParams = { id: string };
 type SettingsUpdate = {
   visibility: GroupVisibility;
@@ -15,6 +15,8 @@ type SettingsUpdate = {
   expectedViewerIds: string[];
   overrideSource?: boolean;
   expectedLocalOverride?: boolean;
+  contactLeaderEnabled?: boolean;
+  expectedContactLeaderEnabled?: boolean;
 };
 type Queryable = Pick<PoolClient, "query">;
 
@@ -39,7 +41,8 @@ function sameIds(a: string[], b: string[]) {
 
 async function readSettings(db: Queryable, departmentId: string, groupId: string) {
   const { rows: [settings] } = await db.query<Omit<Settings, "sourceVisibility">>(
-    `SELECT grp.visibility, grp.visibility_local_override AS "localOverride", COALESCE((
+    `SELECT grp.visibility, grp.visibility_local_override AS "localOverride",
+      EXISTS(SELECT 1 FROM community_group_public_contact setting WHERE setting.department_id=grp.department_id AND setting.group_id=grp.id) AS "contactLeaderEnabled", COALESCE((
        SELECT jsonb_agg(jsonb_build_object('userId',account.id,'name',${viewerName}) ORDER BY lower(${viewerName}),account.id)
          FROM group_visibility_grants grant_row
          JOIN app_users account ON account.id=grant_row.user_id
@@ -95,6 +98,7 @@ export function registerGroupVisibilitySettings(
         properties: {
           visibility, viewerIds: viewers, expectedVisibility: visibility, expectedViewerIds: viewers,
           overrideSource: { type: "boolean" }, expectedLocalOverride: { type: "boolean" },
+          contactLeaderEnabled: { type: "boolean" }, expectedContactLeaderEnabled: { type: "boolean" },
         },
       },
     },
@@ -103,7 +107,9 @@ export function registerGroupVisibilitySettings(
     if (!departmentId || !context.validateMutation(request, reply)) return reply;
     reply.header("Cache-Control", "private, no-store");
     const groupId = request.params.id;
-    const { visibility: requestedVisibility, expectedVisibility, overrideSource, expectedLocalOverride } = request.body;
+    const { visibility: requestedVisibility, expectedVisibility, overrideSource, expectedLocalOverride,
+      contactLeaderEnabled, expectedContactLeaderEnabled } = request.body;
+    if (contactLeaderEnabled !== undefined && expectedContactLeaderEnabled === undefined) return reply.code(400).send(changed);
     const nextIds = normalizedIds(request.body.viewerIds);
     const expectedIds = normalizedIds(request.body.expectedViewerIds);
     const client = await pool!.connect();
@@ -135,7 +141,8 @@ export function registerGroupVisibilitySettings(
       const current = (await readSettings(client, departmentId, groupId))!;
       const currentIds = normalizedIds(current.viewers.map(viewer => viewer.userId));
       if (current.visibility !== expectedVisibility || !sameIds(currentIds, expectedIds)
-        || (expectedLocalOverride !== undefined && expectedLocalOverride !== current.localOverride)) {
+        || (expectedLocalOverride !== undefined && expectedLocalOverride !== current.localOverride)
+        || (expectedContactLeaderEnabled !== undefined && expectedContactLeaderEnabled !== current.contactLeaderEnabled)) {
         await client.query("ROLLBACK");
         return reply.code(409).send(changed);
       }
@@ -145,7 +152,9 @@ export function registerGroupVisibilitySettings(
       }
       const localOverride = overrideSource ?? (current.localOverride || current.visibility !== requestedVisibility);
       const nextVisibility = overrideSource === false ? current.sourceVisibility : requestedVisibility;
-      if (current.visibility === nextVisibility && current.localOverride === localOverride && sameIds(currentIds, nextIds)) {
+      const nextContactLeader = contactLeaderEnabled ?? current.contactLeaderEnabled;
+      if (current.visibility === nextVisibility && current.localOverride === localOverride && sameIds(currentIds, nextIds)
+        && current.contactLeaderEnabled === nextContactLeader) {
         await client.query("COMMIT");
         return current;
       }
@@ -180,6 +189,10 @@ export function registerGroupVisibilitySettings(
           "UPDATE church_groups SET visibility=$3,visibility_local_override=$4 WHERE department_id=$1 AND id=$2",
           [departmentId, groupId, nextVisibility, localOverride],
         );
+      }
+      if (nextContactLeader !== current.contactLeaderEnabled) {
+        if (nextContactLeader) await client.query("INSERT INTO community_group_public_contact(department_id,group_id) VALUES($1,$2)", [departmentId, groupId]);
+        else await client.query("DELETE FROM community_group_public_contact WHERE department_id=$1 AND group_id=$2", [departmentId, groupId]);
       }
       const result = (await readSettings(client, departmentId, groupId))!;
       await client.query("COMMIT");

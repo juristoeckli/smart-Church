@@ -42,7 +42,7 @@ const selectionFields = {
 } as const;
 const fields = {
   title: { type: "string", minLength: 1, maxLength: 120 }, maxCards: { type: "integer", minimum: 1, maximum: 100 },
-  selection: selectionFields, showEmail: boolean, showPhone: boolean, showPortraits: boolean,
+  selection: selectionFields, showEmail: boolean, showPhone: boolean, showPortraits: boolean, hideContact: boolean,
 } as const;
 
 export type WebsitePeopleSectionSelection =
@@ -51,10 +51,10 @@ export type WebsitePeopleSectionSelection =
   | { mode: "role"; approval: WebsitePeopleSourceApproval };
 type SectionInput = {
   title: string; maxCards: number; selection: WebsitePeopleSectionSelection;
-  showEmail: boolean; showPhone: boolean; showPortraits: boolean;
+  showEmail: boolean; showPhone: boolean; showPortraits: boolean; hideContact?: boolean;
 };
 export type WebsitePeopleSection = SectionInput & { id: string; revision: number; publishedAt: Date | null };
-type PublishedSection = WebsitePeopleSection & { departmentId: string };
+type PublishedSection = WebsitePeopleSection & { departmentId: string; showContact: boolean };
 export type WebsitePeopleSectionScope = { cardIds: string[] | null; tagId: string | null; roleContactIds: string[] | null };
 type Choice = { id: string; firstName: string; lastName: string };
 type Revision = { expectedRevision: number };
@@ -62,7 +62,7 @@ type Result = { status: number; body?: unknown };
 type Action = (client: PoolClient, departmentId: string) => Promise<Result>;
 
 const columns = `id,revision,title,selection,max_cards AS "maxCards",show_email AS "showEmail",
-  show_phone AS "showPhone",show_portraits AS "showPortraits",published_at AS "publishedAt"`;
+  show_phone AS "showPhone",show_portraits AS "showPortraits",hide_contact AS "hideContact",published_at AS "publishedAt"`;
 const stale = { error: "This Website People section changed. Reload before saving." };
 const missing = { error: "Website People section was not found." };
 const invalid = { error: "Choose published cards, an available tag or an active group role from this location." };
@@ -76,7 +76,8 @@ export async function readPublishedWebsitePeopleSection(db: Db, sectionId: strin
               section.max_cards AS "maxCards",section.published_at AS "publishedAt",
               section.show_email AND COALESCE(settings.show_email,false) AS "showEmail",
               section.show_phone AND COALESCE(settings.show_phone,false) AS "showPhone",
-              section.show_portraits AND COALESCE(settings.show_portraits,false) AS "showPortraits"
+              section.show_portraits AND COALESCE(settings.show_portraits,false) AS "showPortraits",
+              NOT section.hide_contact AND COALESCE(settings.show_contact,false) AS "showContact"
          FROM people_website_sections section JOIN departments site ON site.id=section.department_id
          LEFT JOIN people_website_public_settings settings ON settings.department_id=section.department_id
         WHERE section.id=$1 AND section.published_at<=now() AND 'people-records'=ANY(site.enabled_modules)`,
@@ -126,7 +127,7 @@ function normalize(input: SectionInput): SectionInput | null {
       selection = { mode: "role", approval: { groupId, kind: "legacy", roleKey } };
     }
   }
-  return { title, selection, maxCards: input.maxCards, showEmail: input.showEmail, showPhone: input.showPhone, showPortraits: input.showPortraits };
+  return { title, selection, maxCards: input.maxCards, showEmail: input.showEmail, showPhone: input.showPhone, showPortraits: input.showPortraits, hideContact: input.hideContact };
 }
 
 function sameSelection(left: WebsitePeopleSectionSelection, right: WebsitePeopleSectionSelection) {
@@ -176,20 +177,21 @@ async function save(client: PoolClient, departmentId: string, raw: SectionInput,
   const current = target ? await readCurrent(client, departmentId, target.id) : undefined;
   if (target && !current) return { status: 404, body: missing };
   if (current && current.revision !== target?.revision) return { status: 409, body: stale };
+  const hideContact = input.hideContact ?? current?.hideContact ?? false;
   if (current && current.title === input.title && current.maxCards === input.maxCards
-    && current.showEmail === input.showEmail && current.showPhone === input.showPhone && current.showPortraits === input.showPortraits
+    && current.showEmail === input.showEmail && current.showPhone === input.showPhone && current.showPortraits === input.showPortraits && Boolean(current.hideContact) === hideContact
     && sameSelection(current.selection, input.selection)) return { status: 200, body: current };
   if (current && current.revision >= maxRevision) return { status: 409, body: stale };
   if (!await validateSelection(client, departmentId, input.selection, current?.selection)) return { status: 400, body: invalid };
 
   const args = [departmentId, current?.id ?? randomUUID(), input.title, JSON.stringify(input.selection),
-    input.maxCards, input.showEmail, input.showPhone, input.showPortraits];
+    input.maxCards, input.showEmail, input.showPhone, input.showPortraits, hideContact];
   const { rows: [section] } = current ? await client.query<WebsitePeopleSection>(
     `UPDATE people_website_sections SET title=$3,selection=$4::jsonb,max_cards=$5,show_email=$6,show_phone=$7,
-        show_portraits=$8,published_at=NULL,revision=revision+1 WHERE department_id=$1 AND id=$2 RETURNING ${columns}`, args,
+        show_portraits=$8,hide_contact=$9,published_at=NULL,revision=revision+1 WHERE department_id=$1 AND id=$2 RETURNING ${columns}`, args,
   ) : await client.query<WebsitePeopleSection>(
-    `INSERT INTO people_website_sections(department_id,id,revision,title,selection,max_cards,show_email,show_phone,show_portraits)
-      VALUES($1,$2,1,$3,$4::jsonb,$5,$6,$7,$8) RETURNING ${columns}`, args,
+    `INSERT INTO people_website_sections(department_id,id,revision,title,selection,max_cards,show_email,show_phone,show_portraits,hide_contact)
+      VALUES($1,$2,1,$3,$4::jsonb,$5,$6,$7,$8,$9) RETURNING ${columns}`, args,
   );
   return { status: current ? 200 : 201, body: section };
 }
@@ -295,11 +297,11 @@ export function registerWebsitePeopleSections(app: FastifyInstance, context: Mod
   }, (request, reply) => run(request, reply, false,
     (client, departmentId) => readChoices(client, departmentId, request.query.q ?? "", request.query.offset ?? 0, request.query.tagQ ?? "")));
   app.post<{ Body: SectionInput }>(base, {
-    ...options, schema: { body: { type: "object", additionalProperties: false, required: Object.keys(fields), properties: fields } },
+    ...options, schema: { body: { type: "object", additionalProperties: false, required: Object.keys(fields).filter(key => key !== "hideContact"), properties: fields } },
   }, (request, reply) => run(request, reply, true, (client, departmentId) => save(client, departmentId, request.body)));
   app.put<{ Params: { id: string }; Body: SectionInput & Revision }>(base + "/:id", {
     ...options, schema: { params: idParams, body: {
-      ...revisionBody, required: [...revisionBody.required, ...Object.keys(fields)], properties: { ...revisionBody.properties, ...fields },
+      ...revisionBody, required: [...revisionBody.required, ...Object.keys(fields).filter(key => key !== "hideContact")], properties: { ...revisionBody.properties, ...fields },
     } },
   }, (request, reply) => run(request, reply, true,
     (client, departmentId) => save(client, departmentId, request.body, { id: request.params.id, revision: request.body.expectedRevision })));

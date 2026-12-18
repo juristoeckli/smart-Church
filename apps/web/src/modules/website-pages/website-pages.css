@@ -47,6 +47,12 @@
   gap: .3rem;
 }
 
+.website-pages .website-page-people-contact-toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 .website-pages fieldset {
   display: grid;
   gap: .55rem;

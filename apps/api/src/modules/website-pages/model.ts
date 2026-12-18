@@ -24,7 +24,7 @@ export type WebsitePageLeafBlock =
   | { type: "expandable"; label: string; text: string; open: boolean }
   | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string }
+  | { type: "people"; label: string; sectionId: string; hideContact?: boolean }
   | { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null }
   | { type: "groups"; label: string; directoryId: string; limit: number; categoryId: string | null;
       targetGroupId: string | null; ageGroupId: string | null }
@@ -164,12 +164,16 @@ function block(value: unknown): WebsitePageLeafBlock | null {
     if (label === null || !media || media.mediaType !== value.type || media.provider !== value.provider) return null;
     return { type: value.type, label, provider: media.provider, url: media.sourceUrl };
   }
+  if (value.type === "people") {
+    const hasSetting = Object.hasOwn(value, "hideContact");
+    const sectionId = normalizeWebsitePageId(value.sectionId);
+    const label = websitePageLine(value.label, 120);
+    if (!sectionId || label === null || Object.keys(value).length !== (hasSetting ? 4 : 3)
+      || (hasSetting && typeof value.hideContact !== "boolean")) return null;
+    return { type: "people", label, sectionId, ...(value.hideContact === true && { hideContact: true }) };
+  }
   if (Object.keys(value).length !== 3) return null;
   const label = websitePageLine(value.label, 120, value.type === "link" || value.type === "page");
-  if (value.type === "people") {
-    const sectionId = normalizeWebsitePageId(value.sectionId);
-    return sectionId && label !== null ? { type: "people", label, sectionId } : null;
-  }
   if (value.type === "image") {
     const imageId = normalizeWebsitePageId(value.imageId);
     return imageId && label !== null ? { type: "image", label, imageId } : null;

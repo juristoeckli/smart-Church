@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { publicErrorText, publicLanguage, publicText } from "./public-translations";
 
-type GroupDetails = { name: string; description: string; locationName: string };
+type GroupDetails = { name: string; description: string; locationName: string; contactHref?: string };
 type Result = { groupId: string; group: GroupDetails | null };
 
 export function PublicGroup({ groupId }: { groupId: string }) {
@@ -34,6 +34,7 @@ export function PublicGroup({ groupId }: { groupId: string }) {
           <h1>{current.group.name}</h1>
           <p>{current.group.locationName}</p>
           {current.group.description && <p className="public-registration-description">{current.group.description}</p>}
+          {current.group.contactHref && <a className="button button-primary" href={current.group.contactHref}>{publicText(language, "contactLeader")}</a>}
         </> :
           <h1>{publicErrorText(language, "This group link is unavailable.")}</h1>}
       <footer>{publicText(language, "smartChurch")}</footer>

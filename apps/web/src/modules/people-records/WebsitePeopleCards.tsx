@@ -13,7 +13,7 @@ type Props = {
   onOpenContact: (contactId: string) => void;
 };
 type Publication = {
-  revision: number; pageId: string | null; title: string; enabled: boolean; showEmail: boolean; showPhone: boolean; showPortraits: boolean;
+  revision: number; pageId: string | null; title: string; enabled: boolean; showEmail: boolean; showPhone: boolean; showPortraits: boolean; showContact?: boolean;
 };
 type CardFields = {
   contactId: string | null; firstName: string | null; lastName: string | null; roleTitle: string; description: string;
@@ -212,9 +212,9 @@ function PublicationPanel(props: Props) {
   function savePage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!page || !saved) return;
-    const { enabled, showEmail, showPhone, showPortraits } = page;
+    const { enabled, showEmail, showPhone, showPortraits, showContact } = page;
     void change<Publication>("/publication-settings", "PUT",
-      { expectedRevision: saved.revision, title: page.title.trim(), enabled, showEmail, showPhone, showPortraits }, values => {
+      { expectedRevision: saved.revision, title: page.title.trim(), enabled, showEmail, showPhone, showPortraits, showContact }, values => {
         setSaved(values); setPage(values); setStatus("Website People page settings saved.");
       });
   }
@@ -255,7 +255,7 @@ function PublicationPanel(props: Props) {
   }
 
   const pageChanged = Boolean(saved && page && (saved.title !== page.title.trim() || saved.enabled !== page.enabled
-    || saved.showEmail !== page.showEmail || saved.showPhone !== page.showPhone || saved.showPortraits !== page.showPortraits));
+    || saved.showEmail !== page.showEmail || saved.showPhone !== page.showPhone || saved.showPortraits !== page.showPortraits || Boolean(saved.showContact) !== Boolean(page.showContact)));
   const nextOffset = directory?.nextOffset;
 
   return <section aria-label={t("Website People cards")} aria-busy={busy}>
@@ -270,6 +270,7 @@ function PublicationPanel(props: Props) {
         <label><input type="checkbox" checked={page.enabled} onChange={e => setPage({ ...page, enabled: e.target.checked })} /> {t("Publish the People page")}</label>
         <label><input type="checkbox" checked={page.showEmail} onChange={e => setPage({ ...page, showEmail: e.target.checked })} /> {t("Allow email on the People page")}</label>
         <label><input type="checkbox" checked={page.showPhone} onChange={e => setPage({ ...page, showPhone: e.target.checked })} /> {t("Allow phone on the People page")}</label>
+        <label><input type="checkbox" checked={Boolean(page.showContact)} onChange={e => setPage({ ...page, showContact: e.target.checked })} /> {t("Enable private Contact buttons for published people")}</label>
         <label><input type="checkbox" checked={page.showPortraits} onChange={e => setPage({ ...page, showPortraits: e.target.checked })} /> {t("Allow portraits on the People page")}</label>
         <button className="button button-primary" type="submit" disabled={!pageChanged || !page.title.trim()}>{t("Save People page settings")}</button>
       </fieldset>

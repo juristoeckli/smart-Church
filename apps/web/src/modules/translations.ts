@@ -606,6 +606,9 @@ const elvantoPaginationErrorTranslations: ModuleLocales = {
 const local: Record<string, ModuleLocales> = {
   "website-pages": {
     de: {
+      "Hide private contact buttons": "Private Kontakt-Schaltflächen ausblenden",
+      "Contact person": "Person kontaktieren",
+      "Contact leader": "Gruppenleitung kontaktieren",
       "Expandable section": "Aufklappbarer Abschnitt",
       "Add expandable section": "Aufklappbaren Abschnitt hinzufügen",
       "Expandable section label": "Beschriftung des aufklappbaren Abschnitts",
@@ -1260,6 +1263,9 @@ const local: Record<string, ModuleLocales> = {
       "Build and publish location-scoped website pages with managed navigation.": "Website-Seiten für diesen Standort mit eigener Navigation erstellen und veröffentlichen.",
     },
     fr: {
+      "Hide private contact buttons": "Masquer les boutons de contact privé",
+      "Contact person": "Contacter la personne",
+      "Contact leader": "Contacter la personne responsable",
       "Expandable section": "Section dépliable",
       "Add expandable section": "Ajouter une section dépliable",
       "Expandable section label": "Libellé de la section dépliable",
@@ -1914,6 +1920,9 @@ const local: Record<string, ModuleLocales> = {
       "Build and publish location-scoped website pages with managed navigation.": "Créer et publier les pages du site web de ce site et organiser leur navigation.",
     },
     it: {
+      "Hide private contact buttons": "Nascondi i pulsanti di contatto privato",
+      "Contact person": "Contatta la persona",
+      "Contact leader": "Contatta il responsabile",
       "Expandable section": "Sezione espandibile",
       "Add expandable section": "Aggiungi una sezione espandibile",
       "Expandable section label": "Etichetta della sezione espandibile",
@@ -2721,6 +2730,8 @@ const moduleRemainderTranslations: Record<string, ModuleLocales> = {
   },
   "people-records": {
     en: {
+      "Enable private Contact buttons for published people": "Enable private Contact buttons for published people",
+      "Hide Contact buttons in this People section": "Hide Contact buttons in this People section",
       "Website People cards": "Website People cards",
       "Reload to see the current Website People cards and settings.": "Reload to see the current Website People cards and settings.",
       "Website People request failed.": "Website People request failed.",
@@ -2843,6 +2854,8 @@ const moduleRemainderTranslations: Record<string, ModuleLocales> = {
       "Save Website People import settings before importing drafts.": "Save Website People import settings before importing drafts.",
     },
     de: {
+      "Enable private Contact buttons for published people": "Private Kontakt-Schaltflächen für veröffentlichte Personen aktivieren",
+      "Hide Contact buttons in this People section": "Kontakt-Schaltflächen in diesem Personenabschnitt ausblenden",
       "Allow portraits on the People page": "Porträts auf der Personenseite zulassen",
       "Manage website portrait": "Website-Porträt verwalten",
       "Website card portrait": "Porträt der Website-Personenkarte",
@@ -3088,6 +3101,8 @@ const moduleRemainderTranslations: Record<string, ModuleLocales> = {
       "Save Website People import settings before importing drafts.": "Speichere die Einstellungen für den Personenimport, bevor du Entwürfe importierst.",
     },
     fr: {
+      "Enable private Contact buttons for published people": "Activer les boutons de contact privé pour les personnes publiées",
+      "Hide Contact buttons in this People section": "Masquer les boutons de contact dans cette section de personnes",
       "Allow portraits on the People page": "Autoriser les portraits sur la page des personnes",
       "Manage website portrait": "Gérer le portrait du site web",
       "Website card portrait": "Portrait de la fiche du site web",
@@ -3333,6 +3348,8 @@ const moduleRemainderTranslations: Record<string, ModuleLocales> = {
       "Save Website People import settings before importing drafts.": "Enregistrez les paramètres d’importation des personnes avant d’importer les brouillons.",
     },
     it: {
+      "Enable private Contact buttons for published people": "Attiva i pulsanti di contatto privato per le persone pubblicate",
+      "Hide Contact buttons in this People section": "Nascondi i pulsanti di contatto in questa sezione persone",
       "Allow portraits on the People page": "Consenti i ritratti nella pagina delle persone",
       "Manage website portrait": "Gestisci il ritratto per il sito web",
       "Website card portrait": "Ritratto della scheda del sito web",

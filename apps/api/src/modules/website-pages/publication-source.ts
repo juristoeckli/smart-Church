@@ -205,7 +205,8 @@ export async function readPublishedWebsitePage(
           peopleSections.set(item.sectionId, await readWebsitePagePeopleContent(client, site.departmentId, item.sectionId));
         }
         const people = peopleSections.get(item.sectionId);
-        if (people?.cards.length) blocks.push({ type: "people", title: item.label || people.title, cards: people.cards });
+        if (people?.cards.length) blocks.push({ type: "people", title: item.label || people.title,
+          cards: item.hideContact ? people.cards.map(card => ({ ...card, contactHref: null })) : people.cards });
       } else if (item.type === "calendar") {
         const { label, calendarPageId, ...options } = item;
         const key = JSON.stringify([calendarPageId, options.calendarId, options.topicKey, options.limit]);

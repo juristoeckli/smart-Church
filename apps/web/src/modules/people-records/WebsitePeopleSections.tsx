@@ -6,7 +6,7 @@ import { validPeopleSectionSelection, WebsitePeopleSectionChoices, type PeopleSe
 import "./website-people-import.css";
 
 type Props = { departmentId: string; csrfToken: string; language: UserLanguage };
-type Fields = { title: string; maxCards: number; showEmail: boolean; showPhone: boolean; showPortraits: boolean; selection: PeopleSectionSelection };
+type Fields = { title: string; maxCards: number; showEmail: boolean; showPhone: boolean; showPortraits: boolean; hideContact?: boolean; selection: PeopleSectionSelection };
 type Section = Fields & { id: string; revision: number; publishedAt: string | null };
 type Draft = Fields & { id?: string; revision?: number };
 type Change = { method: "POST" | "PUT" | "DELETE"; body: object };
@@ -15,7 +15,7 @@ const endpoint = "/api/modules/people-records/website-people/sections";
 const publicEndpoint = "/api/public/people-records/website-people/sections/";
 const translations = translationsForModule("people-records");
 const newSection: Draft = {
-  title: "", maxCards: 12, showEmail: false, showPhone: false, showPortraits: false, selection: { mode: "cards", cardIds: [] },
+  title: "", maxCards: 12, showEmail: false, showPhone: false, showPortraits: false, hideContact: false, selection: { mode: "cards", cardIds: [] },
 };
 
 async function request<T>({ departmentId, csrfToken }: Props, path: string, signal: AbortSignal, change?: Change) {
@@ -84,8 +84,8 @@ function SectionPanel(props: Props) {
 
   function save() {
     if (!draft || !draft.title.trim() || !validPeopleSectionSelection(draft.selection)) return;
-    const { title, maxCards, showEmail, showPhone, showPortraits, selection, id } = draft;
-    const fields: Fields = { title: title.trim(), maxCards, showEmail, showPhone, showPortraits, selection };
+    const { title, maxCards, showEmail, showPhone, showPortraits, hideContact, selection, id } = draft;
+    const fields: Fields = { title: title.trim(), maxCards, showEmail, showPhone, showPortraits, hideContact, selection };
     void change(id ? "/" + id : "", {
       method: id ? "PUT" : "POST",
       body: id ? { ...fields, expectedRevision: draft.revision } : fields,
@@ -125,6 +125,7 @@ function SectionPanel(props: Props) {
         onChange={selection => setDraft(current => current && ({ ...current, selection }))} t={t} />
       <label><input type="checkbox" checked={draft.showEmail} onChange={event => setDraft({ ...draft, showEmail: event.target.checked })} /> {t("Allow email in this section")}</label>
       <label><input type="checkbox" checked={draft.showPhone} onChange={event => setDraft({ ...draft, showPhone: event.target.checked })} /> {t("Allow phone in this section")}</label>
+      <label><input type="checkbox" checked={Boolean(draft.hideContact)} onChange={event => setDraft({ ...draft, hideContact: event.target.checked })} /> {t("Hide Contact buttons in this People section")}</label>
       <label><input type="checkbox" checked={draft.showPortraits} onChange={event => setDraft({ ...draft, showPortraits: event.target.checked })} /> {t("Allow portraits in this section")}</label>
       <div className="community-inline-actions">
         <button className="button button-primary" type="button" disabled={!canSave} onClick={save}>{t("Save People section")}</button>

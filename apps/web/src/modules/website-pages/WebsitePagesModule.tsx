@@ -37,7 +37,7 @@ type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
 type Block = WebsitePageDisclosureBlock<Block> | WebsitePageSectionBlock<Block> | WebsitePageTabsBlock<Block>
   | { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock | WebsiteEditorialBlock;
+  | { type: "people"; label: string; sectionId: string; hideContact?: boolean } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock | WebsiteEditorialBlock;
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
 type ContentSources = {
@@ -218,12 +218,14 @@ function BlocksEditor(props: {
         <label>{t(block.type !== "page" && block.type !== "link" ? "Section heading" : "Link label")}<input maxLength={120} value={block.label} onChange={event => update(index, { ...block, label: event.target.value })} /></label>
         {block.type === "link" ? <label>{t("HTTPS link address")}<input maxLength={2000} value={block.href}
           onChange={event => update(index, { ...block, href: event.target.value })} /></label>
-          : block.type === "people" ? <label>{t("Published People section")}
+          : block.type === "people" ? <><label>{t("Published People section")}
             <select value={block.sectionId} onChange={event => update(index, { ...block, sectionId: event.target.value })}>
               <option value="">{t("Choose a People section")}</option>
               {block.sectionId && !people.some(section => section.id === block.sectionId) && <option value={block.sectionId}>{t("Unavailable People section")}</option>}
               {people.map(section => <option key={section.id} value={section.id} data-no-translate>{section.title}</option>)}
             </select></label>
+            <label className="website-page-people-contact-toggle"><input type="checkbox" checked={Boolean(block.hideContact)}
+              onChange={event => update(index, { ...block, hideContact: event.target.checked || undefined })} /> {t("Hide private contact buttons")}</label></>
           : block.type === "calendar" || block.type === "groups" || block.type === "news"
             ? <LiveBlockFields block={block} sources={sources} onChange={value => update(index, value)} t={t} />
             : block.type === "image" || block.type === "gallery"
@@ -270,8 +272,8 @@ function BlocksEditor(props: {
 }
 
 type PeoplePreview = { title: string; cards: Array<{ firstName: string; lastName: string; roleTitle: string; description: string;
-  email: string | null; phone: string | null; portrait: { href: string; altText: string; credit: string } | null }> };
-function PeopleBlockPreview({ sectionId, label, scope, t }: { sectionId: string; label: string; scope: Context; t: Translate }) {
+  email: string | null; phone: string | null; contactHref?: string | null; portrait: { href: string; altText: string; credit: string } | null }> };
+function PeopleBlockPreview({ sectionId, label, hideContact, scope, t }: { sectionId: string; label: string; hideContact?: boolean; scope: Context; t: Translate }) {
   const [preview, setPreview] = useState<PeoplePreview | null>(null);
   const { departmentId, csrfToken, language } = scope;
   useEffect(() => {
@@ -287,6 +289,7 @@ function PeopleBlockPreview({ sectionId, label, scope, t }: { sectionId: string;
       {card.portrait && <img src={card.portrait.href} alt={card.portrait.altText} width={96} />}
       <strong>{card.firstName} {card.lastName}</strong>
       {[card.roleTitle, card.description, card.email, card.phone].filter(Boolean).map((line, i) => <p key={i}>{line}</p>)}
+      {!hideContact && <PreviewLink href={card.contactHref} label={t("Contact person")} />}
     </article>)}
   </section>;
 }
@@ -301,7 +304,7 @@ type CalendarPreview = {
 type GroupsPreview = {
   title: string; directoryHref: string; groups: Array<{
     name: string; description: string; weekday: number | null; startTime: string | null; meetingName: string | null;
-    detailHref: string; signupHref: string | null;
+    detailHref: string; signupHref: string | null; contactHref?: string | null;
   }>;
 };
 type NewsPreview = {
@@ -430,6 +433,7 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
           <div className="website-page-actions">
             <PreviewLink href={group.detailHref} label={t("Group details")} />
             <PreviewLink href={group.signupHref} label={t("Sign up")} />
+            <PreviewLink href={group.contactHref} label={t("Contact leader")} />
           </div>
         </article>;
       })}
@@ -476,7 +480,7 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
       if (block.type === "disclosure" || block.type === "section" || block.type === "tabs")
         return <WebsitePageContainerPreview<Block> key={index} block={block} t={t} path={[...blockPath, index]} depth={depth} renderBlocks={renderBlocks} />;
       if (block.type === "text") return <p key={index} data-no-translate>{block.text}</p>;
-      if (block.type === "people") return <PeopleBlockPreview key={index} sectionId={block.sectionId} label={block.label} scope={scope} t={t} />;
+      if (block.type === "people") return <PeopleBlockPreview key={index} sectionId={block.sectionId} label={block.label} hideContact={block.hideContact} scope={scope} t={t} />;
       if (block.type === "calendar" || block.type === "groups" || block.type === "news") return <LiveBlockPreview key={index} block={block} scope={scope} t={t} />;
       if (block.type === "image" || block.type === "gallery") {
         return <WebsitePageImageBlockPreview key={index} block={block} scope={scope} t={t} refresh={imageRefresh} />;

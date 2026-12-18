@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { readPublicGroupContactHrefs } from "./public-group-contact.js";
 import { readChurchToolsPublicGroup } from "../churchtools-sync/group-visibility-import.js";
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -12,7 +13,7 @@ export function registerPublicGroup(routes: FastifyInstance, context: Pick<Modul
       response: {
         200: {
           type: "object", additionalProperties: false, required: ["name", "description", "locationName"],
-          properties: { name: { type: "string" }, description: { type: "string" }, locationName: { type: "string" } },
+          properties: { name: { type: "string" }, description: { type: "string" }, locationName: { type: "string" }, contactHref: { type: "string" } },
         },
       },
     },
@@ -33,6 +34,7 @@ export function registerPublicGroup(routes: FastifyInstance, context: Pick<Modul
     if (!group) return reply.code(404).send(unavailable);
     const details = group.localOverride ? group : await readChurchToolsPublicGroup(pool, group.departmentId, request.params.id);
     if (!details) return reply.code(404).send(unavailable);
-    return { name: details.name, description: details.description, locationName: group.locationName };
+    const contactHref = (await readPublicGroupContactHrefs(pool, group.departmentId, [request.params.id])).get(request.params.id.toLowerCase());
+    return { name: details.name, description: details.description, locationName: group.locationName, ...(contactHref ? { contactHref } : {}) };
   });
 }

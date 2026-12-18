@@ -9,7 +9,7 @@ const modes = [
 ] as const;
 type Visibility = Exclude<(typeof modes)[number][0], ""> | null;
 type Viewer = { userId: string; name: string };
-type Settings = { visibility: Visibility; viewers: Viewer[]; localOverride: boolean; sourceVisibility: Visibility };
+type Settings = { visibility: Visibility; viewers: Viewer[]; localOverride: boolean; sourceVisibility: Visibility; contactLeaderEnabled?: boolean };
 
 export function GroupVisibilitySettings({ groupId, departmentId, csrfToken, status }: {
   groupId: string; departmentId: string; csrfToken: string; status: string;
@@ -27,6 +27,7 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
   const [snapshot, setSnapshot] = useState<Settings | null>(null);
   const [visibility, setVisibility] = useState<Visibility>(null);
   const [localOverride, setLocalOverride] = useState(false);
+  const [contactLeaderEnabled, setContactLeaderEnabled] = useState(false);
   const [viewers, setViewers] = useState<Viewer[]>([]);
   const [search, setSearch] = useState("");
   const [candidates, setCandidates] = useState<Viewer[]>([]);
@@ -42,6 +43,7 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
     setSnapshot(settings);
     setVisibility(settings.visibility);
     setLocalOverride(settings.localOverride);
+    setContactLeaderEnabled(settings.contactLeaderEnabled ?? false);
     setViewers(settings.viewers);
   }
 
@@ -100,6 +102,7 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
 
   const selection = new Set(viewers.map(viewer => viewer.userId));
   const changed = snapshot && (displayedVisibility !== snapshot.visibility || localOverride !== snapshot.localOverride
+    || contactLeaderEnabled !== Boolean(snapshot.contactLeaderEnabled)
     || selection.size !== snapshot.viewers.length
     || snapshot.viewers.some(viewer => !selection.has(viewer.userId)));
   const options = candidates.filter(candidate => !selection.has(candidate.userId));
@@ -118,6 +121,7 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
           visibility: displayedVisibility, viewerIds: [...selection],
           expectedVisibility: snapshot.visibility, expectedViewerIds: snapshot.viewers.map(viewer => viewer.userId),
           expectedLocalOverride: snapshot.localOverride,
+          contactLeaderEnabled, expectedContactLeaderEnabled: snapshot.contactLeaderEnabled ?? false,
           ...(hasSource || localOverride ? { overrideSource: localOverride } : {}),
         }),
       });
@@ -157,6 +161,9 @@ function VisibilityEditor({ groupId, departmentId, csrfToken, status }: {
         </select>
       </label>
       {displayedVisibility === "public" && <p>Anyone with the link can view the name and description while the group is active.</p>}
+      <label><input type="checkbox" checked={contactLeaderEnabled} disabled={busy}
+        onChange={event => setContactLeaderEnabled(event.target.checked)} /> Allow visitors to contact the group leaders</label>
+      {contactLeaderEnabled && <p>The contact button appears on the public group page while the group is active and has a current leader with an email address.</p>}
       {displayedVisibility === "internal" && <p>Signed-in location members can view the group. Drafts are restricted.</p>}
       {displayedVisibility === "restricted" && <p>Active group members, Groups managers, and people granted access can view this group.</p>}
       {displayedVisibility === "hidden" && <p>Groups managers and people granted access can view this group.</p>}

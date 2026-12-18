@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { canonicalTimeZone } from "../../calendar-time.js";
+import { normalizeWebsiteContactEmail } from "../website-pages/contact-forms.js";
 import { prepareWebsitePeopleSourceContacts, type WebsitePeopleSourceApproval } from "./website-people-source.js";
 
 type Db = Pick<PoolClient, "query">;
@@ -47,16 +48,17 @@ export type WebsitePublicPersonCard = {
   description: string;
   email: string | null;
   phone: string | null;
+  contactAvailable?: true;
 };
 
-export async function readWebsitePublicPersonCards(
-  db: Db, departmentId: string, filters: {
-    showEmail: boolean; showPhone: boolean; search: string; limit: number; offset: number;
-    visitorTagId?: string; contentTagIds?: readonly string[]; cardIds?: readonly string[]; roleContactIds?: readonly string[];
-  },
-) {
+type PersonCardFilters = {
+  showEmail: boolean; showPhone: boolean; showContact?: boolean; search: string; limit: number; offset: number;
+  visitorTagId?: string; contentTagIds?: readonly string[]; cardIds?: readonly string[]; roleContactIds?: readonly string[];
+};
+
+async function readPersonCardProjection(db: Db, departmentId: string, filters: PersonCardFilters) {
   const { cte, params } = await prepareWebsitePeoplePublication(db, departmentId);
-  const { rows } = await db.query<WebsitePublicPersonCard>(
+  const { rows } = await db.query<WebsitePublicPersonCard & { contactCandidate: string | null }>(
     `${cte}, cards AS (
       SELECT COALESCE(person.first_name,card.first_name) AS "firstName",
              COALESCE(person.last_name,card.last_name) AS "lastName",
@@ -64,13 +66,14 @@ export async function readWebsitePublicPersonCards(
              card.description,
              CASE WHEN $5 AND card.show_email THEN COALESCE(person.email,card.email) END AS email,
              CASE WHEN $6 AND card.show_phone THEN COALESCE(person.phone,card.phone) END AS phone,
+             CASE WHEN $14::boolean THEN COALESCE(person.email,card.email) END AS "contactCandidate",
              card.id, card.contact_id
         FROM people_website_cards card
         LEFT JOIN website_publication_contacts person ON person.contact_id=card.contact_id
        WHERE card.department_id=$1 AND card.published_at<=now()
          AND (person.contact_id IS NOT NULL OR (card.contact_id IS NULL AND card.manual_consent_at<=now()))
     )
-    SELECT id AS "cardId","firstName","lastName","roleTitle",description,email,phone
+    SELECT id AS "cardId","firstName","lastName","roleTitle",description,email,phone,"contactCandidate"
       FROM cards
      WHERE ($7='' OR strpos(lower(concat_ws(' ',"firstName","lastName","roleTitle",description)),lower($7))>0)
        AND ($10::uuid IS NULL OR EXISTS (
@@ -83,7 +86,19 @@ export async function readWebsitePublicPersonCards(
        AND ($13::uuid[] IS NULL OR cards.contact_id=ANY($13))
      ORDER BY array_position($12::uuid[],id),lower("lastName"),lower("firstName"),id LIMIT $8 OFFSET $9`,
     [...params, filters.showEmail, filters.showPhone, filters.search, filters.limit, filters.offset,
-      filters.visitorTagId ?? null, filters.contentTagIds ?? null, filters.cardIds ?? null, filters.roleContactIds ?? null],
+      filters.visitorTagId ?? null, filters.contentTagIds ?? null, filters.cardIds ?? null, filters.roleContactIds ?? null, filters.showContact === true],
   );
   return rows;
+}
+
+export async function readWebsitePublicPersonCards(db: Db, departmentId: string, filters: PersonCardFilters): Promise<WebsitePublicPersonCard[]> {
+  return (await readPersonCardProjection(db, departmentId, filters)).map(({ contactCandidate, ...card }) =>
+    normalizeWebsiteContactEmail(contactCandidate) ? { ...card, contactAvailable: true } : card);
+}
+
+/** Server-only lookup. Keep the placement's original filter and limit so the requested card must be visible. */
+export async function readWebsitePersonContactInCards(db: Db, departmentId: string, filters: PersonCardFilters, cardId: string) {
+  const card = (await readPersonCardProjection(db, departmentId, filters)).find(row => row.cardId === cardId);
+  const recipientEmail = normalizeWebsiteContactEmail(card?.contactCandidate);
+  return card && recipientEmail ? { recipientEmail, title: [card.firstName, card.lastName].join(" ") } : null;
 }

@@ -2,6 +2,9 @@ import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading,
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { websiteRedirectRequestPath } from "./modules/website-pages/redirect-path.js";
 import { websiteContactFormSubmissionPath } from "./modules/website-pages/contact-submissions.js";
+import { registerWebsitePrivateContact, websitePrivateContactPath } from "./website-private-contact.js";
+import { resolveWebsitePersonContact } from "./modules/people-records/website-people-public.js";
+import { resolvePublicGroupContact } from "./modules/community/public-group-contact.js";
 import { isRequiredGroupLeaderError } from "./modules/community/group-type-leadership.js";
 import { normalizeEventDescription } from "./service-event-description.js";
 import { prepareSignupQuestions, signupQuestionsSchema, type SignupQuestion, type SignupQuestionDraft } from "./modules/community/signup-form.js";
@@ -519,7 +522,8 @@ app.addHook("onRequest", async (request, reply) => {
   const method = request.method.toUpperCase();
   if (!new Set(["POST", "PUT", "PATCH", "DELETE"]).has(method)) return;
   const bearerApiRequest = typeof request.headers.authorization === "string" && /^Bearer sc_[A-Za-z0-9_-]{40,60}$/.test(request.headers.authorization);
-  const publicWebsiteContact = method === "POST" && websiteContactFormSubmissionPath.test(request.url.split("?", 1)[0] ?? "");
+  const requestPath = request.url.split("?", 1)[0] ?? "";
+  const publicWebsiteContact = method === "POST" && (websiteContactFormSubmissionPath.test(requestPath) || websitePrivateContactPath.test(requestPath));
   if (bearerApiRequest && !publicWebsiteContact) return;
   if (process.env.NODE_ENV === "production") {
     const expectedOrigin = process.env.SMART_CHURCH_WEB_ORIGIN;
@@ -566,7 +570,8 @@ app.addHook("preHandler", async (request, reply) => {
   // The signed federation endpoints verify peer identity, request freshness,
   // and replay protection in the Sync module.
   if (request.url.startsWith("/api/modules/sync/federation/v1/")) return;
-  const publicWebsiteContact = request.method === "POST" && websiteContactFormSubmissionPath.test(request.url.split("?", 1)[0] ?? "");
+  const requestPath = request.url.split("?", 1)[0] ?? "";
+  const publicWebsiteContact = request.method === "POST" && (websiteContactFormSubmissionPath.test(requestPath) || websitePrivateContactPath.test(requestPath));
   if (!publicWebsiteContact && new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase()) && pool && databaseReady) {
     const path = new URL(request.url, "http://localhost").pathname;
     const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/");
@@ -598,7 +603,8 @@ app.addHook("preHandler", async (request, reply) => {
       || publicWebsiteFeedEmbedPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteNewsPath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsiteCalendarPath.test(new URL(request.url, "http://localhost").pathname)
-      || publicWebsitePagesPath.test(request.url.split("?", 1)[0] ?? "")
+      || websitePrivateContactPath.test(requestPath)
+      || publicWebsitePagesPath.test(requestPath)
       || websiteRedirectRequestPath(request.url) !== null
       || publicWebsitePageImagePath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsitePageAssetPath.test(new URL(request.url, "http://localhost").pathname)
@@ -1315,6 +1321,23 @@ async function persistServicePlanTemplate(departmentId: string, id: string | nul
     throw error;
   } finally { client.release(); }
 }
+
+registerWebsitePrivateContact(app, {
+  pool: pool ?? null,
+  isDatabaseReady: () => databaseReady,
+  lockDepartmentForWrite,
+  email: emailConnector,
+  async resolvePerson(client, placementKind, placementId, cardId) {
+    const person = await resolveWebsitePersonContact(client, placementKind, placementId, cardId);
+    return person ? { departmentId: person.departmentId, recipientEmails: [person.recipientEmail],
+      title: person.title, returnPath: person.returnPath } : null;
+  },
+  async resolveGroup(client, groupId) {
+    const group = await resolvePublicGroupContact(client, groupId);
+    return group ? { departmentId: group.departmentId, recipientEmails: group.recipientEmails,
+      title: group.name, returnPath: "/group/" + groupId } : null;
+  },
+});
 
 registerWorshipSongSourceRoutes(app, { pool: pool ?? null, available: () => databaseReady,
   resolveScope: activeDepartmentId, validMutation: validModuleMutation, lockDepartmentForWrite,

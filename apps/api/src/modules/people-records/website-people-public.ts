@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
-import { readWebsitePublicPersonCards, type WebsitePublicPersonCard } from "./website-people-publication-source.js";
+import { isServerModuleEnabled } from "../module-sdk.js";
+import { readWebsitePublicPersonCards, readWebsitePersonContactInCards, type WebsitePublicPersonCard } from "./website-people-publication-source.js";
 import { isWebsitePeoplePortrait, maxWebsitePeoplePortraitBytes, readWebsitePeoplePortraitMetadata,
   type WebsitePeoplePortraitMetadata } from "./website-people-portraits.js";
 import { prepareWebsitePeopleSectionSelection, readPublishedWebsitePeopleSection } from "./website-people-sections.js";
@@ -11,6 +12,12 @@ const base = "/api/public/people-records/website-people/";
 const sectionBase = base + "sections/";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const pageSize = 24;
+const contactLabels = { en: "Contact", de: "Kontaktieren", fr: "Contacter", it: "Contatta" } as const;
+type PersonPlacement = "directory" | "section";
+
+export function websitePersonContactHref(kind: PersonPlacement, placementId: string, cardId: string) {
+  return "/api/public/website-contact/person/" + kind + "/" + placementId + "/" + cardId;
+}
 const phrases = {
   en: { title: "Website People", unavailable: "This People page is unavailable.", search: "Search people", submit: "Search", clear: "Clear filters",
     topic: "Topic", allTopics: "All topics", empty: "No people match this search.", email: "Email", phone: "Phone", pages: "People pages", previous: "Previous page", next: "Next page" },
@@ -22,7 +29,7 @@ const phrases = {
     topic: "Argomento", allTopics: "Tutti gli argomenti", empty: "Nessuna persona corrisponde alla ricerca.", email: "Email", phone: "Telefono", pages: "Pagine dell’elenco", previous: "Pagina precedente", next: "Pagina successiva" },
 };
 type Language = keyof typeof phrases;
-type Page = { departmentId: string; title: string; showEmail: boolean; showPhone: boolean; showPortraits: boolean };
+type Page = { departmentId: string; title: string; showEmail: boolean; showPhone: boolean; showPortraits: boolean; showContact: boolean };
 type Filters = { q: string; page: number; tag: string };
 
 function languagePreference(header: string | undefined): Language {
@@ -121,6 +128,7 @@ function renderCards(language: Language, path: string, entries: readonly Website
     ${card.roleTitle ? `<p class="role">${escapeHtml(card.roleTitle)}</p>` : ""}
     ${card.description ? `<p class="bio">${escapeHtml(card.description)}</p>` : ""}
     ${contactLinks(card, language)}
+    ${card.contactAvailable ? `<p><a href="${websitePersonContactHref(path.startsWith(sectionBase) ? "section" : "directory", path.split("/").at(-1)!, card.cardId)}">${contactLabels[language]}</a></p>` : ""}
   </article></li>`;
   });
   return people.length ? `<ul class="people">${people.join("")}</ul>` : `<p>${escapeHtml(phrases[language].empty)}</p>`;
@@ -144,7 +152,7 @@ async function websitePeopleRead<T>(pool: Pool, get: (client: PoolClient) => Pro
 async function readPublicPage(pool: Pool, pageId: string, filters: Filters) {
   return websitePeopleRead(pool, async client => {
     const { rows: [page] } = await client.query<Page>(
-      `SELECT site.id AS "departmentId", settings.title, settings.show_email AS "showEmail", settings.show_phone AS "showPhone",settings.show_portraits AS "showPortraits"
+      `SELECT site.id AS "departmentId", settings.title, settings.show_email AS "showEmail", settings.show_phone AS "showPhone",settings.show_portraits AS "showPortraits",settings.show_contact AS "showContact"
          FROM people_website_public_settings settings
          JOIN departments site ON site.id=settings.department_id AND 'people-records'=ANY(site.enabled_modules)
         WHERE settings.page_id=$1 AND settings.enabled`,
@@ -153,7 +161,7 @@ async function readPublicPage(pool: Pool, pageId: string, filters: Filters) {
     const tags = page ? await readWebsitePeoplePublicTagSelection(client, page.departmentId) : undefined;
     const selectedTag = tags?.visitorTags.find(item => item.slug === filters.tag);
     const cards = page && tags && (!filters.tag || selectedTag) ? await readWebsitePublicPersonCards(client, page.departmentId, {
-      showEmail: page.showEmail, showPhone: page.showPhone, search: filters.q, limit: pageSize + 1, offset: (filters.page - 1) * pageSize,
+      showEmail: page.showEmail, showPhone: page.showPhone, showContact: page.showContact, search: filters.q, limit: pageSize + 1, offset: (filters.page - 1) * pageSize,
       visitorTagId: selectedTag?.id, contentTagIds: tags.contentRestricted ? tags.contentTags.map(item => item.id) : undefined,
     }) : [];
     const portraits = page?.showPortraits
@@ -167,11 +175,42 @@ async function readSectionCards(client: PoolClient, sectionId: string) {
   if (!section) return null;
   const selection = await prepareWebsitePeopleSectionSelection(client, section.departmentId, section.selection);
   const cards = await readWebsitePublicPersonCards(client, section.departmentId, {
-    showEmail: section.showEmail, showPhone: section.showPhone, search: "", limit: section.maxCards, offset: 0,
+    showEmail: section.showEmail, showPhone: section.showPhone, showContact: section.showContact, search: "", limit: section.maxCards, offset: 0,
     visitorTagId: selection.tagId ?? undefined, cardIds: selection.cardIds ?? undefined,
     roleContactIds: selection.roleContactIds ?? undefined,
   });
   return { section, cards };
+}
+
+/** Resolve the exact public placement without putting a recipient address into any public projection. */
+export async function resolveWebsitePersonContact(
+  client: PoolClient, kind: PersonPlacement, rawPlacementId: string, rawCardId: string,
+): Promise<{ departmentId: string; recipientEmail: string; title: string; returnPath: string } | null> {
+  if (!isServerModuleEnabled("people-records") || !uuid.test(rawPlacementId) || !uuid.test(rawCardId)) return null;
+  const placementId = rawPlacementId.toLowerCase(), cardId = rawCardId.toLowerCase();
+  if (kind === "section") {
+    const section = await readPublishedWebsitePeopleSection(client, placementId);
+    if (!section?.showContact) return null;
+    const selection = await prepareWebsitePeopleSectionSelection(client, section.departmentId, section.selection);
+    const result = await readWebsitePersonContactInCards(client, section.departmentId, {
+      showContact: true, showEmail: false, showPhone: false, search: "", limit: section.maxCards, offset: 0,
+      visitorTagId: selection.tagId ?? undefined, cardIds: selection.cardIds ?? undefined,
+      roleContactIds: selection.roleContactIds ?? undefined,
+    }, cardId);
+    return result ? { ...result, departmentId: section.departmentId, returnPath: sectionBase + placementId } : null;
+  }
+  if (kind !== "directory") return null;
+  const { rows: [page] } = await client.query<{ departmentId: string }>(`
+    SELECT site.id AS "departmentId" FROM people_website_public_settings settings
+      JOIN departments site ON site.id=settings.department_id AND 'people-records'=ANY(site.enabled_modules)
+     WHERE settings.page_id=$1 AND settings.enabled AND settings.show_contact`, [placementId]);
+  if (!page) return null;
+  const tags = await readWebsitePeoplePublicTagSelection(client, page.departmentId);
+  const result = await readWebsitePersonContactInCards(client, page.departmentId, {
+    showContact: true, showEmail: false, showPhone: false, search: "", limit: 1, offset: 0, cardIds: [cardId],
+    contentTagIds: tags.contentRestricted ? tags.contentTags.map(item => item.id) : undefined,
+  }, cardId);
+  return result ? { ...result, departmentId: page.departmentId, returnPath: base + placementId } : null;
 }
 
 function websitePeoplePageHeaders(reply: FastifyReply) {
