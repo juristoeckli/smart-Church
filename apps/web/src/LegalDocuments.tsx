@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { LegalMarkdown } from "./LegalMarkdown";
 import "./legal-documents.css";
 
-type LegalPage = "privacy" | "terms";
+type LegalPage = "privacy" | "terms" | "imprint";
+type PublicDocument = { kind: "privacy" | "imprint"; revision: number; mode: "default" | "custom" | "external" | "hidden"; text: string; externalUrl: string; updatedAt: string | null };
 type LegalContact = { name: string; addressLine: string; postalCode: string; city: string; country: string; email: string };
 const blankContact: LegalContact = { name: "", addressLine: "", postalCode: "", city: "", country: "", email: "" };
 
@@ -14,8 +16,14 @@ function LegalContactBlock({ contact }: { contact: LegalContact }) {
 
 export function LegalDocuments({ page }: { page: LegalPage }) {
   const privacy = page === "privacy";
-  const title = privacy ? "Datenschutzerklärung" : "Nutzungsbedingungen";
+  const imprint = page === "imprint";
+  const title = privacy ? "Datenschutzerklärung" : imprint ? "Impressum" : "Nutzungsbedingungen";
   const [contact, setContact] = useState<LegalContact>(blankContact);
+  const [documents, setDocuments] = useState<PublicDocument[] | null>(null);
+  const [documentsError, setDocumentsError] = useState(false);
+  const [reload, setReload] = useState(0);
+  const document = documents?.find(item => item.kind === page);
+  const imprintVisible = documents?.some(item => item.kind === "imprint" && item.mode !== "hidden");
   const operatorLabel = contact.name || "Betreiber dieser Installation";
 
   useEffect(() => {
@@ -28,13 +36,26 @@ export function LegalDocuments({ page }: { page: LegalPage }) {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setDocumentsError(false);
+    void fetch("/api/public/legal-documents", { cache: "no-store", signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error("The legal document settings are unavailable.");
+      const data = await response.json() as { documents: PublicDocument[] };
+      if (!Array.isArray(data.documents)) throw new Error("Invalid legal document settings.");
+      if (!controller.signal.aborted) setDocuments(data.documents);
+    }).catch(() => { if (!controller.signal.aborted) setDocumentsError(true); });
+    return () => controller.abort();
+  }, [reload]);
+
   return <main className="legal-page">
     <article className="legal-document">
       <header className="legal-header">
         <a className="legal-brand" href="/" aria-label="Zur Smart‑Church Anmeldung"><ShieldCheck size={21} /> Smart‑Church</a>
         <nav aria-label="Rechtliche Informationen">
           <a aria-current={privacy ? "page" : undefined} href="/privacy-policy">Datenschutzerklärung</a>
-          <a aria-current={!privacy ? "page" : undefined} href="/terms-of-service">Nutzungsbedingungen</a>
+          <a aria-current={page === "terms" ? "page" : undefined} href="/terms-of-service">Nutzungsbedingungen</a>
+          {imprintVisible && <a aria-current={imprint ? "page" : undefined} href="/imprint">Impressum</a>}
         </nav>
       </header>
 
@@ -42,9 +63,16 @@ export function LegalDocuments({ page }: { page: LegalPage }) {
         <a className="legal-back" href="/"><ArrowLeft size={15} /> Zur Anmeldung</a>
         <p className="legal-eyebrow">Smart‑Church{contact.name ? ` · ${contact.name}` : ""}</p>
         <h1>{title}</h1>
-        <p className="legal-updated">Stand: 30. November 2026</p>
+        {document?.updatedAt && document.mode !== "hidden" ? <p className="legal-updated">Stand: {new Intl.DateTimeFormat("de-CH", { dateStyle: "long" }).format(new Date(document.updatedAt))}</p>
+          : (page === "terms" || (privacy && document?.mode === "default")) ? <p className="legal-updated">Stand: 30. November 2026</p> : null}
 
-        {privacy ? <>
+        {page !== "terms" && !document ? <section aria-live="polite">
+          {documentsError ? <><p>Das Dokument ist derzeit nicht verfügbar.</p><button type="button" onClick={() => setReload(value => value + 1)}>Erneut laden</button></> : <p>Dokument wird geladen…</p>}
+        </section> : document?.mode === "hidden" ? <p>Ein öffentliches Impressum wurde für diese Installation nicht aktiviert.</p>
+          : document?.mode === "custom" ? <LegalMarkdown text={document.text} />
+          : document?.mode === "external" ? <section><p>Dieses Dokument wird auf einer externen Seite bereitgestellt.</p><p><a href={document.externalUrl} rel="noopener noreferrer" target="_blank">{title} öffnen ↗</a></p></section>
+          : imprint ? <section><h2>Verantwortliche Stelle</h2><LegalContactBlock contact={contact} /></section>
+          : privacy ? <>
           <p>Diese Datenschutzerklärung beschreibt, wie {operatorLabel} personenbezogene Daten verarbeitet, wenn Sie Smart‑Church verwenden. Smart‑Church unterstützt teilnehmende Gemeinden bei der Verwaltung von Personen, Gruppen, Gottesdiensten, Veranstaltungen und Livestreams.</p>
           <section><h2>1. Verantwortliche Stelle und Kontakt</h2><LegalContactBlock contact={contact} /></section>
           <section><h2>2. Welche Daten verarbeitet werden</h2><p>Je nach aktivierten Funktionen verarbeitet Smart‑Church insbesondere Konto- und Anmeldedaten, Personen- und Kontaktdaten, Gruppenmitgliedschaften, Gottesdienst- und Veranstaltungsdaten, Aufgaben- und Anwesenheitsangaben, Inhalte und Dateien, technische Geräte- und Konfigurationsdaten sowie Sicherheits- und Zugriffsprotokolle. Welche Gemeindedaten in der Installation verwaltet werden, legt die jeweilige Gemeinde fest.</p></section>
@@ -65,7 +93,7 @@ export function LegalDocuments({ page }: { page: LegalPage }) {
           <section><h2>7. Änderungen und Kontakt</h2><p>Aktualisierte Bedingungen werden an dieser Stelle veröffentlicht. Bei Fragen{contact.email ? <> wenden Sie sich an <a href={`mailto:${contact.email}`}>{contact.email}</a></> : " wenden Sie sich bitte an die Stelle, die Ihnen Ihr Smart‑Church-Konto eingerichtet hat."}</p></section>
         </>}
 
-        <footer className="legal-footer"><span>© {new Date().getFullYear()}{contact.name ? ` ${contact.name}` : " Smart‑Church"}</span><a href="/terms-of-service">Nutzungsbedingungen</a><a href="/privacy-policy">Datenschutzerklärung</a></footer>
+        <footer className="legal-footer"><span>© {new Date().getFullYear()}{contact.name ? ` ${contact.name}` : " Smart‑Church"}</span><a href="/terms-of-service">Nutzungsbedingungen</a><a href="/privacy-policy">Datenschutzerklärung</a>{imprintVisible && <a href="/imprint">Impressum</a>}</footer>
       </div>
     </article>
   </main>;

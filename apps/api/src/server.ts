@@ -71,6 +71,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import QRCode from "qrcode";
 import { beginMfaChallenge, completeMfaChallenge, disableMfa, rotateMfaRecoveryCodes, readMfaStatus, setMfaRequired, resetMfa, verifyMfaForSensitiveAction, purgeExpiredMfaChallenges, type MfaChallengeResult, type MfaFailure, type MfaVerified } from "./auth-mfa.js";
 import { createReadStream } from "node:fs";
+import { legalDocumentKinds, legalDocumentTextLimit, legalDocumentUrlLimit, maxLegalDocumentRevision, normalizeLegalDocument, readInstallationLegalDocuments, type LegalDocumentKind, type LegalDocumentInput } from "./legal-document-settings.js";
 import { readFile, stat, statfs } from "node:fs/promises";
 import { reverse } from "node:dns/promises";
 import { cpus, freemem, totalmem } from "node:os";
@@ -81,6 +82,7 @@ import { createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafe
 import { wikiAttachmentSignInLocation } from "@smart-church/contracts";
 import type { AuthStatus, AuthenticatedUser, Contact, ContactRelationship, CreateAdminAccount, CreateContact, CreateDepartment, CreateServiceEvent, CreateSiteUser, DepartmentProfile, EventRegistration, HttpAccessMode, LocationPermission, LoginCredentials, PublicRegistrationEvent, ServerPermission, ServiceEvent, ServiceEventCheckIn, ServicePlanTemplate, ServicePosition, SiteUser, UpdateDepartmentProfile, UserPhoneNumber, UserRelationshipInput, UserRelationshipKind, VisitorFollowUp, WorshipSong } from "@smart-church/contracts";
 import { closeDatabase, departmentId, departmentName, initializeDatabase, installationId, pool } from "./database.js";
+import { confidentialityRequired, registerConfidentialityRoutes, sendConfidentialityRequired } from "./confidentiality-declaration.js";
 import { VideoWorkerSupervisor } from "./modules/video-steffisburg/worker-supervisor.js";
 import { getRegisteredServerModuleCatalog, getRegisteredServerModuleIds, getRequiredModuleDependencies, getRequiredServerModuleIds, installSiteWriteFenceTriggers, isServerModuleEnabled, onServerModuleActivationChange, registerServerModules, setServerModuleEnabled } from "./modules/module-sdk.js";
 import { registerCoreReplicationAdapter } from "./core-replication.js";
@@ -256,7 +258,7 @@ async function currentUser(token: string | undefined): Promise<SessionUser | nul
         WHERE s.token_hash = $1 AND s.expires_at > now() AND u.id = s.user_id
           AND u.is_enabled AND NOT u.is_service_user AND s.mfa_revision = u.mfa_revision
           AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("u")} AND u.mfa_secret IS NULL))
-        RETURNING u.id, u.email, u.username, u.display_name, u.role, u.server_permissions, u.must_change_password, u.can_change_password, u.date_time_format, u.language, u.language_is_custom, u.menu_preferences, ${mfaPolicyColumns("u")}, s.mfa_revision, s.mfa_verified, s.id AS session_id
+        RETURNING u.id, u.email, u.username, u.display_name, u.role, u.server_permissions, u.must_change_password, u.can_change_password, u.date_time_format, u.language, u.language_is_custom, u.menu_preferences, ${mfaPolicyColumns("u")}, s.mfa_revision, s.mfa_verified, account_confidentiality_required(u.id) AS confidentiality_required, s.id AS session_id
      ), touched_session AS (
        UPDATE auth_sessions s SET last_seen_at=now()
          FROM active_account u
@@ -267,7 +269,7 @@ async function currentUser(token: string | undefined): Promise<SessionUser | nul
     [hashToken(token)],
   );
   const row = result.rows[0];
-  return row ? { id: row.id, ...(row.email ? { email: row.email } : {}), username: row.username, displayName: row.display_name, role: row.role, mustChangePassword: row.must_change_password && row.can_change_password, canChangePassword: row.can_change_password, dateTimeFormat: row.date_time_format, language: row.language, languageIsCustom: row.language_is_custom, menuPreferences: row.menu_preferences, serverPermissions: serverPermissionsForUser(row.role, row.server_permissions), ...mfaPolicyFields(row), mfaRevision: row.mfa_revision, mfaVerified: row.mfa_verified } : null;
+  return row ? { id: row.id, ...(row.email ? { email: row.email } : {}), username: row.username, displayName: row.display_name, role: row.role, mustChangePassword: row.must_change_password && row.can_change_password, canChangePassword: row.can_change_password, dateTimeFormat: row.date_time_format, language: row.language, languageIsCustom: row.language_is_custom, menuPreferences: row.menu_preferences, serverPermissions: serverPermissionsForUser(row.role, row.server_permissions), ...mfaPolicyFields(row), mfaRevision: row.mfa_revision, mfaVerified: row.mfa_verified, confidentialityRequired: row.confidentiality_required } : null;
 }
 
 function newApiKey() {
@@ -287,8 +289,8 @@ async function currentApiKeyUser(token: string | undefined, requestPath: string)
   if (row?.signage_display_account && !/^\/api\/signage\/device\//.test(requestPath)) return null;
   if (!row || !row.is_enabled || (!row.is_service_user && row.role !== "server_admin" && !(row.server_permissions ?? []).includes("server_api"))) return null;
   if (!row.is_service_user && (row.must_change_password || (mfaPolicyFields(row).mfaRequired && !row.mfa_enabled))) return null;
-  const active = await pool.query(
-    `UPDATE app_users SET last_active_at=now() WHERE id=$1 AND api_key_hash=$2 AND is_enabled AND (is_service_user OR (NOT must_change_password AND (NOT ${mfaRequirementSql("app_users")} OR mfa_secret IS NOT NULL)))`,
+  const active = await pool.query<{ confidentiality_required: boolean }>(
+    `UPDATE app_users SET last_active_at=now() WHERE id=$1 AND api_key_hash=$2 AND is_enabled AND (is_service_user OR (NOT must_change_password AND (NOT ${mfaRequirementSql("app_users")} OR mfa_secret IS NOT NULL))) RETURNING account_confidentiality_required(id) AS confidentiality_required`,
     [row.id, hashToken(token)],
   );
   if (!active.rowCount) return null;
@@ -304,11 +306,15 @@ async function currentApiKeyUser(token: string | undefined, requestPath: string)
     languageIsCustom: row.language_is_custom,
     serverPermissions: serverPermissionsForUser(row.role, row.server_permissions),
     isServiceUser: row.is_service_user,
+    confidentialityRequired: active.rows[0]?.confidentiality_required ?? false,
   };
 }
 
 async function authenticateModuleRequest(request: FastifyRequest, reply: FastifyReply) {
-  if (request.authenticatedUser) return true;
+  if (request.authenticatedUser) {
+    if (request.authenticatedUser.confidentialityRequired) { sendConfidentialityRequired(reply); return false; }
+    return true;
+  }
   const authorization = request.headers.authorization;
   const token = typeof authorization === "string" && authorization.startsWith("Bearer ") ? authorization.slice(7) : undefined;
   const user = token?.startsWith("sc_")
@@ -316,6 +322,7 @@ async function authenticateModuleRequest(request: FastifyRequest, reply: Fastify
     : await currentUser(cookieValue(request.headers.cookie, sessionCookieNameFor(request)));
   if (!user) { reply.code(401).send({ error: "Sign in to continue." }); return false; }
   if (user.mustChangePassword && !user.isServiceUser) { reply.code(403).send({ error: "Change your password before continuing." }); return false; }
+  if (user.confidentialityRequired) { sendConfidentialityRequired(reply); return false; }
   request.authenticatedUser = user;
   return true;
 }
@@ -340,6 +347,7 @@ async function validateAccountSecuritySession(request: FastifyRequest, client: P
   const session = await client.query(
     `SELECT s.id FROM auth_sessions s JOIN app_users u ON u.id=s.user_id
        WHERE u.id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision
+         AND NOT account_confidentiality_required(u.id)
          AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("u")} AND u.mfa_secret IS NULL))
        FOR SHARE OF s`,
     [actor.id, hashToken(token)],
@@ -546,7 +554,7 @@ const realtime = new RealtimeHub(
     const cookieName = allowHttpFallback && protocol === "http" ? `${sessionCookieName}_http` : sessionCookieName;
     const token = cookieValue(request.headers.cookie, cookieName);
     const user = await currentUser(token);
-    return user && !user.mustChangePassword && token ? { id: user.id, role: user.role, sessionHash: hashToken(token) } : null;
+    return user && !user.mustChangePassword && !user.confidentialityRequired && token ? { id: user.id, role: user.role, sessionHash: hashToken(token) } : null;
   },
   async (identity, selectedDepartmentId) => {
     if (!pool || !databaseReady) return false;
@@ -557,6 +565,7 @@ const realtime = new RealtimeHub(
        JOIN auth_sessions s ON s.user_id=u.id
        WHERE membership.department_id=$1 AND u.id=$2 AND s.token_hash=$3 AND s.expires_at>now()
          AND u.is_enabled AND NOT u.is_service_user AND NOT (u.must_change_password AND u.can_change_password)
+         AND NOT account_confidentiality_required(u.id)
          AND s.mfa_revision=u.mfa_revision AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("u")} AND u.mfa_secret IS NULL))`,
       [selectedDepartmentId, identity.id, identity.sessionHash],
     );
@@ -592,7 +601,7 @@ app.addHook("onRequest", async (request, reply) => {
   if (process.env.NODE_ENV === "production" && federationRequest && request.protocol !== "https" && !internalFederationDispatch) {
     return reply.code(400).send({ error: "Federation requests require HTTPS." });
   }
-  if (process.env.NODE_ENV === "production" && !directHttpMode && !httpFallbackRequest && request.url !== "/api/health" && request.url !== "/api/public/http-access" && request.url !== "/api/public/legal-contact" && request.protocol !== "https") {
+  if (process.env.NODE_ENV === "production" && !directHttpMode && !httpFallbackRequest && request.url !== "/api/health" && request.url !== "/api/public/http-access" && request.url !== "/api/public/legal-contact" && request.url !== "/api/public/legal-documents" && request.protocol !== "https") {
     return reply.code(400).send({ error: "Use HTTPS to access Smart-Church." });
   }
   // Federation requests authenticate with the Sync module's Ed25519 protocol,
@@ -658,7 +667,7 @@ app.addHook("preHandler", async (request, reply) => {
   const publicWebsiteForm = request.method === "POST" && (websiteContactFormSubmissionPath.test(requestPath) || websitePrivateContactPath.test(requestPath) || websitePageUnlockPath.test(requestPath));
   if (!publicWebsiteForm && new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase()) && pool && databaseReady) {
     const path = new URL(request.url, "http://localhost").pathname;
-    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/");
+    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/") || path === "/api/admin/confidentiality" || path.startsWith("/api/admin/legal-documents");
     const replicatedAccountWrite = path === "/api/auth/change-password" || path === "/api/auth/preferences";
     const redundancyControl = path.startsWith("/api/modules/sync/federation/redundancy/");
     const externalWebhook = path === "/api/webhooks/resend";
@@ -699,7 +708,13 @@ app.addHook("preHandler", async (request, reply) => {
       || publicWebsiteGroupsPath.test(new URL(request.url, "http://localhost").pathname)
       || publicExternalFeedPath.test(new URL(request.url, "http://localhost").pathname)
       || new URL(request.url, "http://localhost").pathname === "/api/public/community-feed/website-import");
-  if (publicWebsiteForm || publicShareRequest || publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || demoModeEnabled && request.url === "/api/demo/login" || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
+  if (requestPath.startsWith("/api/auth/") && databaseReady
+    && !["/api/auth/status","/api/auth/setup","/api/auth/login","/api/auth/logout","/api/auth/change-password","/api/auth/confidentiality"].includes(requestPath)
+    && !requestPath.startsWith("/api/auth/mfa/") && requestPath!=="/api/auth/mfa") {
+    const authUser = await currentUser(cookieValue(request.headers.cookie,sessionCookieNameFor(request)));
+    if (authUser?.confidentialityRequired) return sendConfidentialityRequired(reply);
+  }
+  if (publicWebsiteForm || publicShareRequest || publicCalendarEmbedRequest || calendarSubscriptionRequest || publicCalendarSyncRequest || request.url === "/api/health" || request.url === "/api/webhooks/resend" || request.url.startsWith("/api/auth/") || demoModeEnabled && request.url === "/api/demo/login" || request.url === "/api/public/http-access" || request.url === "/api/public/legal-contact" || requestPath === "/api/public/legal-documents" || request.url.startsWith("/api/public/eventdesk/") || request.url.startsWith("/api/public/event-registrations/") || request.url.startsWith("/api/public/group-signups/") || request.url.startsWith("/api/public/self-signup/")) return;
   if (request.url.startsWith("/api/modules/presenter/public/") || ["/api/public/signage/pair","/api/public/signage/pairing/start","/api/public/signage/pairing/status"].includes(request.url)) return;
   if (!databaseReady) return;
   const authorization = request.headers.authorization;
@@ -715,6 +730,7 @@ app.addHook("preHandler", async (request, reply) => {
   request.authenticatedUser = user;
   reply.header("Cache-Control", "no-store");
   if (user.mustChangePassword && !user.isServiceUser) return reply.code(403).send({ error: "Change your password before continuing." });
+  if (user.confidentialityRequired) return sendConfidentialityRequired(reply);
 });
 
 function realtimeTopicForPath(pathname: string) {
@@ -1775,6 +1791,89 @@ app.put<{ Body: LegalContact }>("/api/admin/legal-contact", {
   return contact;
 });
 
+app.get("/api/public/legal-documents", async (_request, reply) => {
+  reply.header("Cache-Control", "no-store");
+  if (!databaseReady || !pool || !installationId) return reply.code(503).send({ error: "The legal documents are temporarily unavailable." });
+  return { documents: await readInstallationLegalDocuments(pool, installationId, true) };
+});
+
+app.get("/api/admin/legal-documents", async (request, reply) => {
+  reply.header("Cache-Control", "no-store");
+  if (!databaseReady || !pool || !installationId) return reply.code(503).send({ error: "The account database is unavailable." });
+  if (!requireServerPermission(request, reply, "server_manage")) return reply;
+  const user = request.headers.authorization ? null : await currentUser(cookieValue(request.headers.cookie, sessionCookieNameFor(request)));
+  if (!user || !userHasServerPermission(user.role, user.serverPermissions, "server_manage") || user.mustChangePassword || user.confidentialityRequired) {
+    return reply.code(403).send({ error: "A current administrator browser session is required." });
+  }
+  return { documents: await readInstallationLegalDocuments(pool, installationId) };
+});
+
+app.put<{ Params: { kind: LegalDocumentKind }; Body: LegalDocumentInput }>("/api/admin/legal-documents/:kind", {
+  schema: {
+    params: { type: "object", required: ["kind"], properties: { kind: { type: "string", enum: legalDocumentKinds } } },
+    body: { type: "object", additionalProperties: false, required: ["expectedRevision", "mode", "text", "externalUrl"], properties: {
+      expectedRevision: { type: "integer", minimum: 0, maximum: maxLegalDocumentRevision },
+      mode: { type: "string", enum: ["default", "custom", "external", "hidden"] },
+      text: { type: "string", maxLength: legalDocumentTextLimit },
+      externalUrl: { type: "string", maxLength: legalDocumentUrlLimit },
+    } },
+  },
+}, async (request, reply) => {
+  reply.header("Cache-Control", "no-store");
+  if (!databaseReady || !pool || !installationId) return reply.code(503).send({ error: "The account database is unavailable." });
+  if (!requireServerPermission(request, reply, "server_manage") || !validModuleMutation(request, reply)) return reply;
+  const token = cookieValue(request.headers.cookie, sessionCookieNameFor(request));
+  const user = request.headers.authorization ? null : await currentUser(token);
+  if (!token || !user || !userHasServerPermission(user.role, user.serverPermissions, "server_manage") || user.mustChangePassword || user.confidentialityRequired) {
+    return reply.code(403).send({ error: "A current administrator browser session is required." });
+  }
+  const { kind } = request.params;
+  const document = normalizeLegalDocument(kind, request.body);
+  if ("error" in document) return reply.code(400).send({ error: document.error });
+  const currentInstallation = installationId;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Lock the installation first, matching confidentiality publication and
+    // acceptance, then recheck the current actor and exact browser session.
+    await client.query("SELECT id FROM installations WHERE id=$1 AND is_current FOR UPDATE", [currentInstallation]);
+    const account = await client.query("SELECT id FROM app_users WHERE id=$1 AND is_enabled AND NOT is_service_user AND NOT is_demo_account AND NOT (must_change_password AND can_change_password) AND (role='server_admin' OR 'server_manage'=ANY(server_permissions)) FOR SHARE", [user.id]);
+    if (!account.rowCount) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Account management access changed." }); }
+    const session = await client.query(
+      `SELECT s.id FROM auth_sessions s JOIN app_users u ON u.id=s.user_id
+       WHERE s.user_id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision
+         AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("u")} AND u.mfa_secret IS NULL))
+         AND NOT account_confidentiality_required(u.id) FOR SHARE OF s`, [user.id, hashToken(token)],
+    );
+    if (!session.rowCount) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "A current administrator browser session is required." }); }
+    const current = (await readInstallationLegalDocuments(client, currentInstallation)).find(item => item.kind === kind)!;
+    if (request.body.expectedRevision !== current.revision) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "The document changed. Reload it before publishing." });
+    }
+    if (document.mode === current.mode && document.text === current.text && document.externalUrl === current.externalUrl) {
+      await client.query("COMMIT");
+      return current;
+    }
+    if (current.revision >= maxLegalDocumentRevision) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "The document cannot be revised further." });
+    }
+    const updated = await client.query<{ created_at: Date }>(
+      `INSERT INTO installation_legal_document_versions(installation_id,kind,revision,mode,text,external_url,actor_user_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING created_at`,
+      [currentInstallation,kind,current.revision+1,document.mode,document.text,document.externalUrl,user.id],
+    );
+    await client.query("COMMIT");
+    return { kind, revision: current.revision+1, ...document, updatedAt: updated.rows[0].created_at.toISOString() };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+});
+
 async function readContainerMemory() {
   try {
     const [usage, limit] = await Promise.all([
@@ -1906,6 +2005,17 @@ app.post<{ Params: { id: string } }>("/api/admin/workers/:id/restart", { schema:
   }
 });
 
+registerConfidentialityRoutes(app, {
+  getDatabase: () => databaseReady && pool && installationId ? { pool, installationId } : null,
+  currentBrowserUser: request => currentUser(cookieValue(request.headers.cookie,sessionCookieNameFor(request))),
+  browserSessionHash: request => {
+    const token = cookieValue(request.headers.cookie,sessionCookieNameFor(request));
+    return !request.headers.authorization && token && /^[A-Za-z0-9_-]{40,60}$/.test(token) ? hashToken(token) : null;
+  },
+  validateMutation: validModuleMutation,
+  onPolicyChanged: () => realtime.disconnectAll(),
+});
+
 app.get("/api/auth/status", async (request, reply): Promise<AuthStatus | { error: string }> => {
   reply.header("Cache-Control", "no-store");
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The account database is unavailable." });
@@ -1923,6 +2033,7 @@ app.get("/api/auth/status", async (request, reply): Promise<AuthStatus | { error
   return {
     setupRequired: count.rows[0].total === 0,
     authenticated: user !== null,
+    confidentialityRequired: user?.confidentialityRequired ?? false,
     demoMode: demoModeEnabled,
     selfSignupEnabled: selfSignupSites.length > 0,
     selfSignupSites,
@@ -1958,7 +2069,7 @@ app.post<{ Body: { role: DemoRole } }>("/api/demo/login", {
   if (!row || !row.is_enabled || row.is_service_user) return reply.code(503).send({ error: "The demo account is unavailable." });
   const user: AuthenticatedUser = { id: row.id, email: row.email, username: row.username, displayName: row.display_name, role: row.role, mustChangePassword: row.must_change_password && row.can_change_password, canChangePassword: row.can_change_password, dateTimeFormat: row.date_time_format, language: row.language, languageIsCustom: row.language_is_custom, menuPreferences: row.menu_preferences, serverPermissions: serverPermissionsForUser(row.role, row.server_permissions) };
   if (!await createSession(user.id, request, reply, request.protocol === "https", row.password_hash)) return reply.code(503).send({ error: "The demo account is unavailable." });
-  return { user };
+  return { user: { ...user, confidentialityRequired: false } };
 });
 
 app.get("/api/auth/api-key", async (request, reply) => {
@@ -2002,6 +2113,7 @@ app.post("/api/auth/api-key", async (request, reply) => {
     await client.query("SELECT id FROM app_users WHERE id=$1 FOR UPDATE", [user.id]);
     const updated = await client.query(
       `UPDATE app_users SET api_key_hash=$2 WHERE id=$1 AND mfa_revision=$3 AND is_enabled AND NOT is_service_user
+         AND NOT account_confidentiality_required(app_users.id)
          AND NOT (must_change_password AND can_change_password)
          AND (role='server_admin' OR COALESCE('server_api'=ANY(server_permissions),false))
          AND EXISTS (SELECT 1 FROM auth_sessions s WHERE s.user_id=app_users.id AND s.token_hash=$4 AND s.expires_at>clock_timestamp()
@@ -2130,7 +2242,7 @@ app.post<{ Body: CreateAdminAccount }>("/api/auth/setup", {
     client.release();
   }
   await createSession(user.id, request, reply, request.protocol === "https");
-  return reply.code(201).send({ user });
+  return reply.code(201).send({ user: { ...user, confidentialityRequired: await confidentialityRequired(pool,user.id) } });
 });
 
 app.post<{ Body: LoginCredentials }>("/api/auth/login", {
@@ -2188,7 +2300,7 @@ app.post<{ Body: LoginCredentials }>("/api/auth/login", {
   if (!await createSession(user.id, request, reply, request.protocol === "https", challenge.passwordHash, challenge.mfaRevision)) {
     return reply.code(401).send({ error: "Username, email, or password is incorrect." });
   }
-  return { user: { ...user, mfaEnabled: false, mfaRequired: false, mfaDirectRequired: false, mfaGroupRequired: false, mfaPersonRequired: false } };
+  return { user: { ...user, mfaEnabled: false, mfaRequired: false, mfaDirectRequired: false, mfaGroupRequired: false, mfaPersonRequired: false, confidentialityRequired: await confidentialityRequired(pool,user.id) } };
 });
 
 type EnrollmentChallenge = Extract<MfaChallengeResult, { status: "challenge" }>;
@@ -2237,7 +2349,7 @@ async function finishMfaLogin(request: FastifyRequest<{ Body: MfaCompletionBody 
     return sendMfaFailure(reply, { status: "stale" });
   }
   const user: AuthenticatedUser = { id: row.id, ...(row.email ? { email: row.email } : {}), username: row.username, displayName: row.display_name, role: row.role, mustChangePassword: row.must_change_password && row.can_change_password, canChangePassword: row.can_change_password, dateTimeFormat: row.date_time_format, language: row.language, languageIsCustom: row.language_is_custom, menuPreferences: row.menu_preferences, serverPermissions: serverPermissionsForUser(row.role, row.server_permissions), ...mfaPolicyFields(row) };
-  return { user, ...(result.recoveryCodes ? { recoveryCodes: result.recoveryCodes } : {}) };
+  return { user: { ...user, confidentialityRequired: await confidentialityRequired(pool,user.id) }, ...(result.recoveryCodes ? { recoveryCodes: result.recoveryCodes } : {}) };
 }
 
 app.post<{ Body: MfaCompletionBody }>("/api/auth/mfa/complete-login", { schema: mfaCompletionSchema }, (request, reply) => finishMfaLogin(request, reply, "login"));
@@ -2414,7 +2526,7 @@ app.post<{ Body: { password: string } }>("/api/auth/change-password", {
   if (!await createSession(changedUser.id, request, reply, request.protocol === "https", passwordHash, mfaRevision, mfaVerified)) {
     return reply.code(401).send({ error: "Sign in to continue." });
   }
-  return { user: publicUser };
+  return { user: { ...publicUser, confidentialityRequired: await confidentialityRequired(pool,publicUser.id) } };
 });
 
 app.put<{ Body: { dateTimeFormat?: import("@smart-church/contracts").DateTimeFormat; language?: import("@smart-church/contracts").UserLanguage | null; menuPreferences?: import("@smart-church/contracts").UserMenuPreferences } }>("/api/auth/preferences", {

@@ -93,9 +93,13 @@ export class RealtimeHub {
     }
   }
 
+  disconnectAll() {
+    for (const client of this.clients) { this.disconnect(client); client.socket.destroy(); }
+  }
+
   close() {
     this.server.off("upgrade", this.onUpgrade);
-    for (const client of this.clients) { this.disconnect(client); client.socket.destroy(); }
+    this.disconnectAll();
   }
 
   private onUpgrade = (request: IncomingMessage, socket: Socket, head: Buffer) => {

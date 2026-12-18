@@ -606,6 +606,7 @@ export type CreateDepartment = Omit<DepartmentProfile, "id">;
 
 export interface AuthenticatedUser {
   id: string;
+  confidentialityRequired?: boolean;
   mfaEnabled?: boolean;
   mfaRequired?: boolean;
   mfaDirectRequired?: boolean;
@@ -717,6 +718,7 @@ export interface UserRelationshipInput {
 export interface AuthStatus {
   setupRequired: boolean;
   authenticated: boolean;
+  confidentialityRequired?: boolean;
   demoMode?: boolean;
   selfSignupEnabled?: boolean;
   selfSignupSites?: Array<{ id: string; name: string }>;

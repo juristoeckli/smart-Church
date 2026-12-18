@@ -22,8 +22,10 @@ import { validStaffingColumnPreferenceSnapshot } from "./event-staffing-column-p
 import { protectExistingStaffingRoleSubscriptions, staffingRoleSubscriptionsSnapshotQuery, staffingRoleSubscriptionsVersion,
   validStaffingRoleSubscriptionsSnapshot } from "./staffing-role-subscription-snapshot.js";
 import { protectExistingGroupVisibility, validGroupVisibilitySnapshot } from "./group-visibility-snapshot.js";
-import { assertCoreMfaExportAvailable, coreMfaColumns, coreMfaAdapterVersion, coreMfaSnapshotVersion, hasCoreMfaFields, normalizeCoreMfaAccount,
+import { assertCoreMfaExportAvailable, coreMfaColumns, coreMfaSnapshotVersion, hasCoreMfaFields, normalizeCoreMfaAccount,
   protectCoreMfaAccount, protectExistingCoreMfa, restoreExistingCoreMfa, verifyCoreMfaAccount, withoutCoreMfa } from "./core-mfa-replication.js";
+import { collectCoreConfidentiality, coreConfidentialityAdapterVersion, coreConfidentialitySnapshotVersion, normalizeCoreConfidentiality,
+  protectCoreConfidentiality, restoreCoreConfidentiality, validateCoreConfidentialityTarget, verifyCoreConfidentiality, type CoreConfidentialitySnapshot } from "./core-confidentiality-replication.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { registerPlatformReplicationAdapter, type ReplicationExportContext, type ReplicationRestoreContext } from "./modules/module-sdk.js";
@@ -36,7 +38,7 @@ const snapshotTableNames = [
   "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "event_participant_update_batches", "event_participant_update_deliveries", "open_duty_digest_subscriptions", "personal_duty_calendar_subscriptions", "department_memberships", "user_phone_numbers", "user_relationships", "app_users", "check_in_event_pickups", "service_staffing_column_preferences", "service_staffing_role_subscriptions",
 ] as const;
 type SnapshotTable = typeof snapshotTableNames[number];
-type CoreSnapshot = { version: number; sourceDepartmentId: string; department: { name: string; time_zone: string }; tables: Partial<Record<SnapshotTable, Array<Record<string, unknown>>>> };
+type CoreSnapshot = { version: number; sourceDepartmentId: string; department: { name: string; time_zone: string }; tables: Partial<Record<SnapshotTable, Array<Record<string, unknown>>>>; confidentiality?: CoreConfidentialitySnapshot };
 type CoreAccountIdentity = Record<string, unknown> & { id: string; email: string | null; role: string; is_service_user: boolean; is_enabled: boolean };
 
 const coreAccountColumns = [
@@ -141,7 +143,7 @@ function validParticipantUpdateSnapshot(tables: CoreSnapshot["tables"], departme
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > coreMfaSnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > coreConfidentialitySnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -187,6 +189,11 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     if ((tables.app_users ?? []).some(row => row && hasCoreMfaFields(row))) return null;
     tables.app_users = (tables.app_users ?? []).map(row => row ? legacyCoreAccount(row) : row);
   }
+  let confidentiality: CoreConfidentialitySnapshot | undefined;
+  if (snapshot.version >= coreConfidentialitySnapshotVersion) {
+    try { confidentiality = normalizeCoreConfidentiality(snapshot.confidentiality, snapshot.sourceDepartmentId, tables.app_users ?? [], openDutyCalendarHash); }
+    catch { return null; }
+  } else if (Object.hasOwn(snapshot, "confidentiality")) return null;
   const digestUserIds = new Set();
   for (const row of dutyDigestRows) {
     if (!row || row.department_id !== snapshot.sourceDepartmentId || !memberIds.has(row.user_id) || digestUserIds.has(row.user_id)
@@ -573,7 +580,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     requester_actor_id: row.requester_actor_id ?? row.requested_by ?? null,
     requester_actor_name: row.requester_actor_name ?? null,
   }));
-  return { ...snapshot, tables };
+  return { ...snapshot, tables, ...(confidentiality ? { confidentiality } : {}) };
 }
 
 async function standbyReplicatedUserIds(client: Pick<PoolClient, "query">, departmentId: string) {
@@ -752,7 +759,8 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: coreMfaSnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  const confidentiality = await collectCoreConfidentiality(client, departmentId, tables.app_users ?? []);
+  return { version: coreConfidentialitySnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables, confidentiality };
 }
 
 const dependentModuleRecords = [
@@ -838,7 +846,7 @@ async function countRecords(pool: Pool, departmentId: string) {
     await client.query("COMMIT");
     let mfaReady = true;
     try { assertCoreMfaExportAvailable(snapshot.tables.app_users ?? []); } catch { mfaReady = false; }
-    return { count: Object.values(snapshot.tables).reduce((total, rows) => total + (rows?.length ?? 0), 0), mfaReady };
+    return { count: Object.values(snapshot.tables).reduce((total, rows) => total + (rows?.length ?? 0), 0) + (snapshot.confidentiality?.acceptances.length ?? 0), mfaReady };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 }
@@ -846,7 +854,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: coreMfaAdapterVersion,
+    schemaVersion: coreConfidentialityAdapterVersion,
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const { count, mfaReady } = await countRecords(pool, departmentId);
@@ -868,7 +876,8 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (snapshot.version >= coreMfaSnapshotVersion) assertCoreMfaExportAvailable(snapshot.tables.app_users ?? []);
       const accounts = snapshot.version >= coreMfaSnapshotVersion
         ? (snapshot.tables.app_users ?? []).map(row => protectCoreMfaAccount(row, seal)) : snapshot.tables.app_users;
-      return { ...snapshot, tables: { ...snapshot.tables, app_users: accounts, personal_duty_calendar_subscriptions: subscriptions.map(row => ({
+      return { ...snapshot, ...(snapshot.confidentiality ? { confidentiality: protectCoreConfidentiality(snapshot.confidentiality,snapshot.sourceDepartmentId,seal) } : {}),
+        tables: { ...snapshot.tables, app_users: accounts, personal_duty_calendar_subscriptions: subscriptions.map(row => ({
         ...row, token_hash: { sealed: seal(String(row.token_hash)) },
       })) } };
     },
@@ -882,6 +891,11 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       await protectExistingGroupVisibility(client, departmentId, (input as CoreSnapshot | undefined)?.version ?? 0);
       const snapshot = input as CoreSnapshot | undefined;
       await protectExistingCoreMfa(client, departmentId, snapshot?.version ?? 0, snapshot?.tables?.app_users ?? []);
+      let confidentiality: CoreConfidentialitySnapshot | undefined;
+      if ((snapshot?.version ?? 0) >= coreConfidentialitySnapshotVersion && snapshot) {
+        confidentiality = normalizeCoreConfidentiality(snapshot.confidentiality,snapshot.sourceDepartmentId,snapshot.tables?.app_users ?? []);
+      } else if (snapshot && Object.hasOwn(snapshot,"confidentiality")) throw new Error("The older core site snapshot contains unsupported confidentiality state.");
+      await validateCoreConfidentialityTarget(client,departmentId,snapshot?.version ?? 0,confidentiality,true);
       const blockers = await dependentSnapshotBlockers(client, departmentId, replication);
       if (blockers.length) throw new Error(blockers.join(" "));
     },
@@ -892,6 +906,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       await protectExistingGroupVisibility(client, targetDepartmentId, snapshot.version);
       const tables = snapshot.tables;
       await protectExistingCoreMfa(client, targetDepartmentId, snapshot.version, tables.app_users ?? []);
+      await validateCoreConfidentialityTarget(client,targetDepartmentId,snapshot.version,snapshot.confidentiality,true);
       if (snapshot.version >= coreMfaSnapshotVersion) assertCoreMfaExportAvailable(tables.app_users ?? []);
       const priorReplicatedUsers = await standbyReplicatedUserIds(client, targetDepartmentId);
       let recordCount = 0;
@@ -1233,6 +1248,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           [membership.user_id, targetDepartmentId, membership.role, contactId, membership.permissions ?? [], membership.video_permissions ?? [], membership.presenter_permissions ?? [], JSON.stringify(membership.module_permissions ?? {})],
         );
       }
+      recordCount += await restoreCoreConfidentiality(client,targetDepartmentId,snapshot.version,snapshot.confidentiality,userIdMap);
       await client.query("UPDATE sync_site_redundancy SET replicated_user_ids=$2::uuid[] WHERE department_id=$1 AND role='standby'", [targetDepartmentId, [...replicatedUserIds]]);
       return { recordCount };
     },
@@ -1240,6 +1256,13 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       const snapshot = normalizeSnapshot(input);
       if (!snapshot) return { ready: false, blockers: ["No verified core-site snapshot is available."] };
       const userIdMap = context?.userIdMap ?? new Map<string, string>();
+      try {
+        if (!await verifyCoreConfidentiality(client,departmentId,snapshot.version,snapshot.confidentiality,userIdMap)) {
+          return { ready: false, blockers: ["Confidentiality declaration acceptance verification failed."] };
+        }
+      } catch (error) {
+        return { ready: false, blockers: [error instanceof Error ? error.message : "Confidentiality declaration acceptance verification failed."] };
+      }
       let activeContacts: ReadonlySet<string> = new Set<string>();
       let siteContacts: ReadonlySet<string> = new Set<string>();
       for (const table of snapshotTableNames) {

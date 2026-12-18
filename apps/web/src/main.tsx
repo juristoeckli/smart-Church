@@ -15,7 +15,9 @@ createRoot(document.getElementById("root")!).render(
       ? <AccountSetupPage />
       : window.location.pathname === "/privacy-policy" || window.location.pathname === "/privacy-policy/"
         ? <LegalDocuments page="privacy" />
-        : window.location.pathname === "/terms-of-service" || window.location.pathname === "/terms-of-service/"
+        : window.location.pathname === "/imprint" || window.location.pathname === "/imprint/"
+          ? <LegalDocuments page="imprint" />
+          : window.location.pathname === "/terms-of-service" || window.location.pathname === "/terms-of-service/"
           ? <LegalDocuments page="terms" />
           : <App />}
   </React.StrictMode>,

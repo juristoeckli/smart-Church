@@ -5,6 +5,7 @@ import { AuthLanguageSelect, useAuthLanguage } from "./auth-language";
 import { ThemeControl, type ThemePreference } from "./ThemeControl";
 import { MfaCodeField, MfaEnrollmentDetails, MfaRecoveryCodes, mfaFailureKey, type MfaEnrollment } from "./MfaPresentation";
 import { mfaText, type MfaKey } from "./mfa-copy";
+import { privacyText } from "./privacy-copy";
 import "./auth-demo.css";
 
 const smartChurchLogoUrl = "/smart-church-mark.svg";
@@ -115,6 +116,21 @@ export function PasswordChangeRequired({ onChanged, themePreference, onThemeChan
   }
 
   return <main className="auth-page"><AuthBackdrop language={language} /><section className="auth-card" aria-labelledby="password-change-title"><div className="auth-language-row"><ThemeControl preference={themePreference} onChange={onThemeChange} language={language} /><AuthLanguageSelect language={language} onChange={selectLanguage} label={t("language")} /></div><a className="auth-brand" href="#home" aria-label={t("brandHome")}><img src={smartChurchLogoUrl} alt="" /><span className="auth-brand-name"><span>smart</span>-Church</span></a><div className="auth-icon"><LockKeyhole size={20} /></div><div className="auth-heading"><span className="eyebrow">{t("accountSecurity")}</span><h1 id="password-change-title">{t("choosePassword")}</h1><p>{t("choosePasswordHelp")}</p></div>{error && <div className="auth-message auth-message-error" role="alert">{error}</div>}<form className="auth-form" onSubmit={submit}><label>{t("newPassword")}<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" autoFocus /></label><p className="auth-hint">{t("passwordMin")}</p><label>{t("confirmPassword")}<input name="confirmation" type="password" required minLength={12} maxLength={128} autoComplete="new-password" /></label><button className="button button-primary" type="submit" disabled={isSubmitting}>{isSubmitting ? t("updating") : t("setPassword")}<ArrowRight size={16} /></button></form><p className="auth-footer">{t("accountStored")}</p></section></main>;
+}
+
+function AuthLegalLinks({ language }: { language: UserLanguage }) {
+  const labels = privacyText(language);
+  const [showImprint, setShowImprint] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/public/legal-documents", { cache: "no-store", signal: controller.signal }).then(async response => {
+      if (!response.ok) return;
+      const result = await response.json() as { documents: Array<{ kind: string; mode: string }> };
+      if (!controller.signal.aborted) setShowImprint(result.documents.some(document => document.kind === "imprint" && document.mode !== "hidden"));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, []);
+  return <nav className="auth-legal-links" aria-label={labels.legalInfo}><a href="/privacy-policy">{labels.privacy}</a><a href="/terms-of-service">{labels.terms}</a>{showImprint && <a href="/imprint">{labels.imprint}</a>}</nav>;
 }
 
 export function Authentication({
@@ -352,7 +368,7 @@ export function Authentication({
 
         <div className="auth-footnote"><Church size={14} /> {t("accountStored")}</div>
         <p className="auth-public-description">Smart‑Church helps participating churches manage people, groups, services, events, and livestreams.</p>
-        <nav className="auth-legal-links" aria-label="Legal information"><a href="/privacy-policy">Datenschutzerklärung</a><a href="/terms-of-service">Nutzungsbedingungen</a></nav>
+        <AuthLegalLinks language={language} />
       </section>
     </main>
     <DemoResetBanner />

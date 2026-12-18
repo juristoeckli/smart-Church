@@ -1,0 +1,73 @@
+.person-data-sheet {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+  padding: .75rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .65rem;
+}
+
+.person-data-sheet :is(h3, h4, p, dl) {
+  margin-block: 0;
+}
+
+.person-data-sheet > form,
+.person-data-sheet > div {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+}
+
+.person-data-sheet .field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .65rem;
+}
+
+.person-data-sheet label:has(input:not([type="checkbox"]), select) {
+  display: grid;
+  gap: .3rem;
+  min-width: 0;
+}
+
+.person-data-sheet details {
+  border: 1px solid var(--line, currentColor);
+  border-radius: .45rem;
+  padding: .55rem;
+}
+
+.person-data-sheet summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.person-data-sheet details > :not(summary) {
+  margin-top: .55rem;
+}
+
+.person-data-sheet dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+  gap: .5rem;
+  padding-block: .22rem;
+}
+
+.person-data-sheet dl + dl {
+  border-top: 1px solid var(--line, currentColor);
+  padding-top: .45rem;
+}
+
+.person-data-sheet dt {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.person-data-sheet dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.person-data-sheet button + button {
+  margin-inline-start: .5rem;
+}

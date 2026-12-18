@@ -17,6 +17,7 @@ import { registerGroupMembershipImport } from "./group-membership-import.js";
 import { presentMeetingFilter, registerPeopleMeetingFilter } from "./directory-meeting-filter.js";
 import { registerPeopleRecordsReplication } from "./replication.js";
 import { registerPrivatePersonNotes } from "./private-person-notes.js";
+import { canAccessPersonDataSheet, registerPersonDataSheet } from "./person-data-sheet.js";
 import { registerPersonServiceWorkload } from "./person-service-workload.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
@@ -157,6 +158,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     registerPeopleMfaPolicyRoutes(routes, context, department);
     registerPersonAttachments(routes, context, department);
     registerPrivatePersonNotes(routes, context, department);
+    registerPersonDataSheet(routes, context, department);
     const canFilterAttendedMeeting = registerPeopleMeetingFilter(routes, context, department);
     registerPeopleHistoryTimeline(routes, context, department);
     registerPeopleHouseholds(routes, context, department);
@@ -963,7 +965,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                     'withEmail',count(*) FILTER (WHERE NULLIF(btrim(email),'') IS NOT NULL),
                     'withPhone',count(*) FILTER (WHERE NULLIF(btrim(phone),'') IS NOT NULL))
                   FROM matched) AS statistics`, pageValues);
-        return { ...result.rows[0], canManageMfa };
+        return { ...result.rows[0], canManageMfa, canAccessDataSheet: await canAccessPersonDataSheet(pool!,request,d) };
       }
       const result = await pool!.query(`${selection} FROM contacts c ${mfaJoin} WHERE ${match} ORDER BY ${order} LIMIT $16 OFFSET $17`, pageValues);
       return result.rows;
