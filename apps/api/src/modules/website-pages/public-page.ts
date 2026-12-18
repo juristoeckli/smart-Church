@@ -1,4 +1,4 @@
-import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts } from "@smart-church/contracts";
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts, websiteExternalServices } from "@smart-church/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
@@ -7,7 +7,7 @@ import type { WebsiteSiteIdentity } from "./site-identity.js";
 import { defaultWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site-appearance.js";
 import { websiteRedirectRequestPath } from "./redirect-path.js";
 import { readWebsitePageRedirect } from "./redirects.js";
-import { websiteMediaConsentScript, websiteMediaPolicy } from "./media-consent.js";
+import { websiteMediaConsentScript, websiteMediaPolicy, type MediaDirectiveSource } from "./media-consent.js";
 import { flattenWebsitePageBlocks, isWebsitePageContainerType, walkWebsitePageBlocks } from "./page-containers.js";
 import { renderWebsitePageContainer, websitePageContainerStyles, websitePageContainerNeedsScript,
   websitePageTabsScript, websitePageTabsScriptHash } from "./page-container-presentation.js";
@@ -120,7 +120,7 @@ nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight
 .source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
 .page-images{grid-column:1/-1}.page-images figure{margin:0}.page-images figure img{border-radius:.45rem;display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.page-images figcaption{color:var(--muted);margin-top:.4rem;overflow-wrap:anywhere}.page-image-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:1rem;list-style:none;padding:0;margin:0}
 .website-contact-form{grid-column:1/-1}.website-contact-form .contact-fields{display:grid;gap:.65rem}.website-contact-form label{display:grid;gap:.2rem}.website-contact-form :is(input,textarea,button){font:inherit;padding:.4rem .6rem;border:1px solid var(--line);border-radius:.25rem;color:var(--ink);background:var(--panel)}.website-contact-form textarea{resize:vertical}.website-contact-form button{justify-self:start;cursor:pointer}.website-contact-form p{white-space:pre-wrap}.website-contact-form img{width:100%;border-radius:var(--card-radius)}.website-contact-form .contact-trap,.website-contact-receipt:not(:target){display:none}.website-contact-receipt{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:.6rem 1rem}.website-contact-form[data-layout=split] .contact-body{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr))}
-.hosted-media video,.hosted-media audio,.external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.hosted-media video{display:block;max-height:75vh;background:#000}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
+.hosted-media video,.hosted-media audio,.external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.hosted-media video{display:block;max-height:75vh;background:#000}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-service iframe{height:clamp(22rem,65vh,42rem)}.external-service[data-media-category=map] iframe{height:clamp(18rem,50vh,32rem)}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 .disclosure{margin:.75rem 0;overflow-wrap:anywhere}.disclosure summary{cursor:pointer;font-weight:700}.disclosure summary:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}.disclosure p{white-space:pre-wrap}
 .block{white-space:pre-wrap;overflow-wrap:anywhere}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}
 </style></head><body id="website-top">${content}</body></html>`;
@@ -345,6 +345,29 @@ function renderMedia(language: Language, block: Extract<PageBlock, { type: "medi
     <div id="${playerId}" data-media-player hidden></div></section>`;
 }
 
+const externalCopy = {
+  en: { load: "Load service", hide: "Hide service", open: "Open service website", connect: "Loading this service connects to " },
+  de: { load: "Dienst laden", hide: "Dienst ausblenden", open: "Website des Dienstes öffnen", connect: "Beim Laden dieses Dienstes wird eine Verbindung hergestellt zu " },
+  fr: { load: "Charger le service", hide: "Masquer le service", open: "Ouvrir le site du service", connect: "Charger ce service établit une connexion avec " },
+  it: { load: "Carica il servizio", hide: "Nascondi il servizio", open: "Apri il sito del servizio", connect: "Caricare questo servizio stabilisce una connessione con " },
+};
+
+function renderExternalService(language: Language, block: Extract<PageBlock, { type: "external-service" }>, index: string) {
+  const { source } = block;
+  const provider = websiteExternalServices[source.provider].name;
+  const title = block.title || provider;
+  const copy = externalCopy[language];
+  if (!source.embedUrl) return `<section class="source-block external-service"><h2>${escapeHtml(title)}</h2>
+    <p>${sourceLink(source.sourceUrl, copy.open + " · " + provider)}</p></section>`;
+  const playerId = "website-service-" + index;
+  return `<section class="source-block external-media external-service" data-website-media data-media-category="${source.category}"
+    data-media-kind="iframe" data-media-provider="${source.provider}" data-media-url="${escapeHtml(source.embedUrl)}" data-media-title="${escapeHtml(title)}">
+    <h2>${escapeHtml(title)}</h2><p>${escapeHtml(copy.connect + provider)}.</p>
+    <div class="source-links"><button type="button" aria-expanded="false" aria-controls="${playerId}" data-media-toggle
+      data-load-label="${copy.load}" data-hide-label="${copy.hide}">${copy.load}</button>
+    ${sourceLink(source.sourceUrl, copy.open)}</div><div id="${playerId}" data-media-player hidden></div></section>`;
+}
+
 const contactCopy = {
   en: { first: "First name", last: "Last name", email: "Email", message: "Message", send: "Send message", sent: "Thank you. Your message was received." },
   de: { first: "Vorname", last: "Nachname", email: "E-Mail", message: "Nachricht", send: "Nachricht senden", sent: "Vielen Dank. Ihre Nachricht ist eingegangen." },
@@ -464,6 +487,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "news") return renderNews(language, block);
     if (block.type === "images") return renderImages(block);
     if (block.type === "media") return renderMedia(language, block, path.join("-"));
+    if (block.type === "external-service") return renderExternalService(language, block, path.join("-"));
     if (block.type === "asset") return renderHostedAsset(block);
     if (block.type === "contact-form") return renderContactForm(language, block);
     if (block.type === "button" || block.type === "teaser" || block.type === "slider") return renderWebsiteEditorialBlock(language, block);
@@ -481,7 +505,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
       ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
     ${renderSiteFooter(language, view, sitePath)}
     ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
-    ${leaves.some(block => block.type === "media") ? `<script>${websiteMediaConsentScript}</script>` : ""}
+    ${leaves.some(block => block.type === "media" || (block.type === "external-service" && block.source.embedUrl)) ? `<script>${websiteMediaConsentScript}</script>` : ""}
     ${websitePageHasSlideControls(page) ? `<script>${websitePageHeaderScript}</script>` : ""}
     ${pageHasTabs(page) ? `<script>${websitePageTabsScript}</script>` : ""}`,
     siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle),
@@ -535,11 +559,12 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
           ...(websitePageHasSlideControls(page.page) ? [websitePageHeaderScriptHash] : []),
           ...(pageHasTabs(page.page) ? [websitePageTabsScriptHash] : []),
         ];
-        const media = websiteMediaPolicy(blocks.flatMap(block => block.type === "media" ? [block.source] : []),
+        const media = websiteMediaPolicy(blocks.flatMap<MediaDirectiveSource>(block => block.type === "media" ? [block.source]
+          : block.type === "external-service" && block.source.embedUrl ? [{ origin: new URL(block.source.embedUrl).origin, transport: "iframe" }] : []),
           localVideo || blocks.some(block => block.type === "asset" && block.kind !== "download"), hash);
         const formPolicy = blocks.some(block => block.type === "contact-form") ? pagePolicy.replace("form-action 'none'", "form-action 'self'") : pagePolicy;
         reply.header("Content-Security-Policy", media ? formPolicy + "; " + media : formPolicy);
-        if (media) reply.header("X-DNS-Prefetch-Control", "off");
+        if (media || blocks.some(block => block.type === "external-service")) reply.header("X-DNS-Prefetch-Control", "off");
         return reply.send(renderPage(language, page));
       }
       if (redirect) return reply.redirect(redirect.location, redirect.status);

@@ -1,4 +1,5 @@
-import { safeEventDescriptionLink } from "@smart-church/contracts";
+import { safeEventDescriptionLink, type WebsiteExternalBlock } from "@smart-church/contracts";
+import { normalizeWebsiteExternalSource } from "./external-source.js";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
 import { flattenWebsitePageBlocks, normalizeWebsitePageBlockList, type WebsitePageBlockTree } from "./page-containers.js";
@@ -32,7 +33,7 @@ export type WebsitePageLeafBlock =
   | { type: "image"; label: string; imageId: string }
   | { type: "gallery"; label: string; imageIds: string[] }
   | { type: "asset"; label: string; assetId: string }
-  | WebsitePageMediaBlock | WebsiteContactFormBlock | WebsiteEditorialBlock;
+  | WebsitePageMediaBlock | WebsiteContactFormBlock | WebsiteEditorialBlock | WebsiteExternalBlock;
 
 export type WebsitePageSeoDescriptionMode = "inherit" | "custom" | "disabled";
 export type WebsitePageSeo = { title: string; description: string; imageId: string | null; descriptionMode?: WebsitePageSeoDescriptionMode };
@@ -158,6 +159,11 @@ function block(value: unknown): WebsitePageLeafBlock | null {
   }
   if (value.type === "calendar" || value.type === "groups" || value.type === "news") return liveBlock(value);
   if (value.type === "contact-form") return normalizeWebsiteContactFormBlock(value);
+  if (value.type === "external-service" && Object.keys(value).length === 4) {
+    const source = normalizeWebsiteExternalSource(value.provider, value.url);
+    const label = websitePageLine(value.label, 120);
+    return label !== null && source ? { type: "external-service", label, provider: source.provider, url: source.sourceUrl } : null;
+  }
   if ((value.type === "audio" || value.type === "video") && Object.keys(value).length === 4) {
     const media = normalizeWebsiteMediaSource(value.url);
     const label = websitePageLine(value.label, 120);

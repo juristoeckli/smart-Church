@@ -63,11 +63,12 @@ const headerVersion = 16 as const;
 const contactVersion = 17 as const;
 const editorialVersion = 18 as const;
 const containerVersion = 19 as const;
-const currentVersion = 20 as const;
+const privateContactVersion = 20 as const;
+const currentVersion = 21 as const;
 const emptyContactForms: WebsiteContactFormSnapshot = { definitions: [], submissions: [], deliveries: [] };
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
@@ -81,6 +82,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderExternalOmission = "The incoming standby snapshot omits existing Website Pages external services.";
 const olderPrivateContactOmission = "The incoming standby snapshot omits existing Website Pages contact button visibility settings.";
 const olderContainerOmission = "The incoming standby snapshot omits existing Website Pages sections, disclosures, or tabs.";
 const olderEditorialOmission = "The incoming standby snapshot omits existing Website Pages buttons, teasers, or sliders.";
@@ -166,7 +168,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -182,6 +184,8 @@ function readSnapshot(input: unknown): Snapshot {
       || !Array.isArray(input.pages) || input.pages.length > maxPages || !input.pages.every(isPage)) throw new Error(invalid);
   const { settings, sourceDepartmentId, pages } = input;
   if (version < currentVersion && pages.some(page => [page.draft, page.published].some(content =>
+    content && flattenWebsitePageBlocks(content.blocks).some(block => block.type === "external-service")))) throw new Error(invalid);
+  if (version < privateContactVersion && pages.some(page => [page.draft, page.published].some(content =>
     content && flattenWebsitePageBlocks(content.blocks).some(block => block.type === "people" && block.hideContact)))) throw new Error(invalid);
   if (version < containerVersion && pages.some(page => [page.draft, page.published].some(content =>
     content?.blocks.some(block => isWebsitePageContainerType(block.type))))) throw new Error(invalid);
@@ -280,6 +284,13 @@ function blockTargets(pages: Page[]) {
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  const { rowCount: externalService } = await db.query(`
+    SELECT 1 FROM website_pages WHERE department_id=$1 AND
+      (draft @? '$.blocks.** ? (@.type == "external-service")'
+        OR published @? '$.blocks.** ? (@.type == "external-service")') LIMIT 1`, [departmentId],
+  );
+  if (externalService) throw new Error(olderExternalOmission);
+  if (snapshot.version >= privateContactVersion) return;
   const { rowCount: hiddenContact } = await db.query(`
     SELECT 1 FROM website_pages WHERE department_id=$1 AND
       (draft @? '$.blocks.** ? (@.type == "people" && @.hideContact == true)'

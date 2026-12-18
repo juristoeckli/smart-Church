@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-type MediaDirectiveSource = { origin: string; transport: "iframe" | "file" };
+export type MediaDirectiveSource = { origin: string; transport: "iframe" | "file" };
 
 export const websiteMediaConsentScript = `document.addEventListener("click", event => {
   if (!(event.target instanceof Element)) return;
@@ -30,7 +30,9 @@ export const websiteMediaConsentScript = `document.addEventListener("click", eve
     frame.title = mediaTitle;
     frame.referrerPolicy = block.dataset.mediaProvider === "youtube" ? "strict-origin-when-cross-origin" : "no-referrer";
     frame.sandbox.add("allow-scripts", "allow-same-origin", "allow-presentation");
-    frame.allow = "fullscreen; encrypted-media; picture-in-picture";
+    if (["newsletter", "donation", "service"].includes(block.dataset.mediaCategory)) frame.sandbox.add("allow-forms");
+    if (block.dataset.mediaCategory === "donation") frame.sandbox.add("allow-popups", "allow-popups-to-escape-sandbox");
+    frame.allow = block.dataset.mediaCategory === "donation" ? "payment; fullscreen" : "fullscreen; encrypted-media; picture-in-picture";
     frame.src = mediaUrl;
     player.replaceChildren(frame);
   } else if (mediaKind === "audio" || mediaKind === "video") {

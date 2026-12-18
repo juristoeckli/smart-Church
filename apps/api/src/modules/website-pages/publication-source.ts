@@ -25,6 +25,7 @@ import { readPublicWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./s
 import { readPublicWebsiteSiteBranding, type PublicWebsiteSiteBranding } from "./site-branding.js";
 import { defaultWebsiteSiteLayout, readPublicWebsiteSiteLayout, type WebsiteSiteLayout, type WebsiteSiteLayoutLink } from "./site-layout.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaSource } from "./media-source.js";
+import { normalizeWebsiteExternalSource, type WebsiteExternalSource } from "./external-source.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
@@ -32,13 +33,14 @@ type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
 type PublicImage = WebsitePageImageMetadata & { href: string };
 type PublicBlock = WebsitePageBlockTree<PublicLeafBlock>;
-type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" }>
+type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" | "external-service" }>
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
   | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] }
   | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] }
   | { type: "images"; title: string; gallery: boolean; images: PublicImage[] }
   | { type: "media"; title: string; source: WebsiteMediaSource }
+  | { type: "external-service"; title: string; source: WebsiteExternalSource }
   | { type: "asset"; title: string; href: string; kind: WebsitePageAssetKind }
   | PublicWebsiteEditorialBlock
   | { type: "contact-form"; title: string; description: string; layout: WebsiteContactFormBlock["layout"]; action: string; image: PublicImage | null };
@@ -258,6 +260,9 @@ export async function readPublishedWebsitePage(
         const asset = assets.get(item.assetId);
         if (asset) blocks.push({ type: "asset", title: item.label || asset.title,
           href: websitePageAssetHref(siteId, id, item.assetId), kind: asset.kind });
+      } else if (item.type === "external-service") {
+        const source = normalizeWebsiteExternalSource(item.provider, item.url);
+        if (source) blocks.push({ type: "external-service", title: item.label, source });
       } else if (item.type === "audio" || item.type === "video") {
         const source = normalizeWebsiteMediaSource(item.url);
         if (source) blocks.push({ type: "media", title: item.label, source });
