@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance, type WebsiteExternalBlock, type WebsiteSidebarSelection, type WebsiteVisibility, isWebsiteVisibilityOpen } from "@smart-church/contracts";
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance, type WebsiteExternalBlock, type WebsiteSidebarSelection, type WebsiteVisibility, isWebsiteVisibilityOpen, type WebsiteOverviewSettings } from "@smart-church/contracts";
 import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
@@ -31,6 +31,7 @@ import {
 } from "./WebsitePageContainers";
 import { WebsiteSidebarLibrary, WebsitePageSidebarFields, resolveSidebarPreview, type SidebarLibraryData } from "./WebsiteSidebarLibrary";
 import { WebsiteVisibilityFields, websiteVisibilityReady, useWebsitePreviewClock } from "./WebsiteVisibilityFields";
+import { WebsiteOverviewFields, WebsiteOverviewPreview, websiteOverviewDraftComplete, newWebsiteOverview, type OverviewSources } from "./WebsiteOverviewFields";
 import "./website-pages.css";
 
 type CalendarBlock = { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null };
@@ -44,15 +45,11 @@ type Block = (WebsitePageDisclosureBlock<Block> | WebsitePageSectionBlock<Block>
   | { type: "people"; label: string; sectionId: string; hideContact?: boolean } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock | WebsiteEditorialBlock | WebsiteExternalBlock | BannerBlock) & { visibility?: WebsiteVisibility };
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
-type ContentSources = {
-  calendars: Array<SectionChoice & { calendars: FacetChoice[]; topics: { key: string; name: string }[] }>;
-  groups: Array<SectionChoice & { categories: FacetChoice[]; targetGroups: FacetChoice[]; ageGroups: FacetChoice[] }>;
-  news: Array<SectionChoice & { groups: FacetChoice[]; topics: FacetChoice[] }>;
-};
+type ContentSources = OverviewSources;
 type Content = {
-  title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
+  title: string; subtitle: string; layout: "standard" | "portal" | "overview"; parentId: string | null;
   showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: Block[]; seo?: WebsitePageSeo; tones?: WebsitePageTones;
-  header?: WebsitePageHeader | null; sidebar?: WebsiteSidebarSelection;
+  header?: WebsitePageHeader | null; sidebar?: WebsiteSidebarSelection; overview?: WebsiteOverviewSettings;
 };
 type Page = { id: string; slug: string; revision: number; draft: Content; published: Content | null;
   publishedAt: string | null; publishedPath: string | null };
@@ -373,12 +370,12 @@ type CalendarPreview = {
 type GroupsPreview = {
   title: string; directoryHref: string; groups: Array<{
     name: string; description: string; weekday: number | null; startTime: string | null; meetingName: string | null;
-    detailHref: string; signupHref: string | null; contactHref?: string | null;
+    detailHref: string; signupHref: string | null; contactHref?: string | null; image?: { href: string; altText: string } | null;
   }>;
 };
 type NewsPreview = {
   title: string; newsHref: string; articles: Array<{
-    title: string; summary: string; publishedAt: string; groupName: string | null; href: string | null;
+    title: string; summary: string; publishedAt: string; groupName: string | null; href: string | null; image?: { href: string; altText: string } | null;
   }>;
 };
 type PreviewData = CalendarPreview | GroupsPreview | NewsPreview | null;
@@ -419,7 +416,8 @@ function safeLocalHref(value: string | null | undefined) {
 }
 
 function pageDraftComplete(content: Content) {
-  return (content.layout !== "standard" || content.sidebar?.mode !== "custom" || content.sidebar.entries.length > 0)
+  return (content.layout !== "overview" || websiteOverviewDraftComplete(content.overview))
+    && (content.layout !== "standard" || content.sidebar?.mode !== "custom" || content.sidebar.entries.length > 0)
     && websitePageHeaderDraftComplete(content.header)
     && walkDraftBlocks(content.blocks).every(block => {
       if (!websiteVisibilityReady(block.visibility)) return false;
@@ -454,16 +452,53 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
   const header = <h3 data-no-translate>{block.label || preview?.title || t(blockTitles[block.type])}</h3>;
   if (!current) return <section className="block">{header}</section>;
   if (!preview) return <section className="block">{header}<p>{t("This selection is unavailable.")}</p></section>;
+  return <LiveContentPreview preview={preview} header={header} scope={scope} t={t} />;
+}
+
+function LiveContentPreview({ preview, header, scope, t, overview, placeholder, imageRefresh = 0 }: {
+  preview: NonNullable<PreviewData>; header?: ReactNode; scope: Context; t: Translate; overview?: WebsiteOverviewSettings;
+  placeholder?: { id: string; altText: string; credit: string } | null; imageRefresh?: number;
+}) {
+  const { language, departmentId } = scope;
+  const placeholderId = overview?.showImages ? placeholder?.id : undefined;
+  const placeholderKey = departmentId + ":" + placeholderId + ":" + imageRefresh;
+  const [placeholderPreview, setPlaceholderPreview] = useState<{ key: string; href: string } | null>(null);
+  useEffect(() => {
+    if (!placeholderId) return;
+    const controller = new AbortController();
+    let href: string | undefined;
+    void fetch(base + "/images/" + encodeURIComponent(placeholderId) + "/content", {
+      signal: controller.signal, headers: { "x-department-id": departmentId }, cache: "no-store",
+    }).then(response => {
+      if (!response.ok || !["image/jpeg", "image/png", "image/webp"].includes(response.headers.get("content-type")?.split(";")[0] ?? "")) throw Error("Image unavailable");
+      return response.blob();
+    }).then(blob => {
+      if (!controller.signal.aborted) {
+        href = URL.createObjectURL(blob);
+        setPlaceholderPreview({ key: placeholderKey, href });
+      }
+    }).catch(() => {});
+    return () => {controller.abort(); if (href) URL.revokeObjectURL(href);};
+  }, [departmentId, placeholderId, placeholderKey]);
+  function image(entry: { href: string; altText: string } | null | undefined) {
+    if (overview && !overview.showImages) return null;
+    const href = safeLocalHref(entry?.href);
+    if (href) return <img src={href} alt={entry?.altText ?? ""} />;
+    return placeholderId && placeholderPreview?.key === placeholderKey ? <figure>
+      <img src={placeholderPreview.href} alt={placeholder?.altText ?? ""} />
+      {placeholder?.credit && <figcaption data-no-translate>{placeholder.credit}</figcaption>}
+    </figure> : null;
+  }
+  function empty(message: string) { return overview?.emptyText || t(message); }
   if ("occurrences" in preview) return <section className="block">
     {header}
     <div className="website-page-live-preview-items">
       {preview.occurrences.map((entry, index) => {
-        const image = safeLocalHref(entry.image?.href);
         return <article key={index}>
-          {image && <img src={image} alt={entry.image?.altText ?? ""} />}
+          {image(entry.image)}
           <h4 data-no-translate>{entry.title}</h4>
           <time dateTime={entry.startsAtUtc ?? entry.startDate ?? entry.startsAt}>{formatAppointmentTime(entry, language)}</time>
-          {[entry.subtitle, entry.calendarName, entry.place, entry.description].filter(Boolean).map((line, position) => <p data-no-translate key={position}>{line}</p>)}
+          {[entry.subtitle, entry.calendarName, entry.place, (!overview || overview.showExcerpt) && entry.description].filter(Boolean).map((line, position) => <p data-no-translate key={position}>{line}</p>)}
           <div className="website-page-actions">
             <PreviewLink href={entry.url} external label={t("More information")} />
             <PreviewLink href={entry.groupHref} label={t("Group signup")} />
@@ -472,8 +507,8 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
         </article>;
       })}
     </div>
-    {preview.occurrences.length === 0 && <p>{t("No upcoming appointments match this selection.")}</p>}
-    <PreviewLink href={preview.agendaHref} label={t("View calendar")} />
+    {preview.occurrences.length === 0 && <p>{empty("No upcoming appointments match this selection.")}</p>}
+    {!overview && <PreviewLink href={preview.agendaHref} label={t("View calendar")} />}
   </section>;
   if ("articles" in preview) {
     const date = new Intl.DateTimeFormat(language, { timeZone: "UTC", dateStyle: "medium" });
@@ -481,15 +516,16 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
       {header}
       <div className="website-page-live-preview-items">
         {preview.articles.map((item, index) => <article key={index}>
+          {overview && image(item.image)}
           <h4 data-no-translate>{item.title || t("News item")}</h4>
           <time dateTime={item.publishedAt}>{date.format(new Date(item.publishedAt))}</time>
           {item.groupName && <p data-no-translate>{item.groupName}</p>}
-          {item.summary && <p data-no-translate>{item.summary}</p>}
+          {(!overview || overview.showExcerpt) && item.summary && <p data-no-translate>{item.summary}</p>}
           <PreviewLink href={item.href} label={t("Read article")} />
         </article>)}
       </div>
-      {!preview.articles.length && <p>{t("No published news matches this selection.")}</p>}
-      <PreviewLink href={preview.newsHref} label={t("View News")} />
+      {!preview.articles.length && <p>{empty("No published news matches this selection.")}</p>}
+      {!overview && <PreviewLink href={preview.newsHref} label={t("View News")} />}
     </section>;
   }
   return <section className="block">
@@ -500,8 +536,9 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
           .format(new Date(Date.UTC(2024, 0, group.weekday)));
         const meeting = [weekday, group.startTime, group.meetingName].filter(Boolean).join(" · ");
         return <article key={group.detailHref}>
+          {overview && image(group.image)}
           <h4 data-no-translate>{group.name}</h4>
-          {group.description && <p data-no-translate>{group.description}</p>}
+          {(!overview || overview.showExcerpt) && group.description && <p data-no-translate>{group.description}</p>}
           {meeting && <p data-no-translate>{meeting}</p>}
           <div className="website-page-actions">
             <PreviewLink href={group.detailHref} label={t("Group details")} />
@@ -511,8 +548,8 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
         </article>;
       })}
     </div>
-    {preview.groups.length === 0 && <p>{t("No groups match this selection.")}</p>}
-    <PreviewLink href={preview.directoryHref} label={t("View Groups directory")} />
+    {preview.groups.length === 0 && <p>{empty("No groups match this selection.")}</p>}
+    {!overview && <PreviewLink href={preview.directoryHref} label={t("View Groups directory")} />}
   </section>;
 }
 
@@ -605,6 +642,9 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
         <div className={"website-page-blocks " + content.layout}>{renderBlocks(visibleBlocks)}</div>
         {!!sidebarBlocks.length && <aside aria-label={t("Page sidebar")} className="website-page-blocks standard">{renderBlocks(sidebarBlocks, [content.blocks.length])}</aside>}
       </div>
+      {content.layout === "overview" && content.overview && <WebsiteOverviewPreview<NonNullable<PreviewData>>
+        value={content.overview} scope={scope} t={t} request={call} render={result => <LiveContentPreview
+          preview={result.content} scope={scope} t={t} overview={content.overview} placeholder={result.placeholder} imageRefresh={imageRefresh} />} />}
       </div>
       {styled && <footer className="website-tone-region" data-tone={footer}>{t("Footer color style")}</footer>}
     </article>
@@ -713,7 +753,7 @@ function WebsitePagesLocation(scope: Context) {
     event.preventDefault();
     if (!editor || !pageDraftComplete(editor.content)) return;
     const { page, content, slug } = editor;
-    const draft = { ...content, sidebar: content.layout === "standard" ? content.sidebar ?? null : null, title: content.title.trim(), subtitle: content.subtitle.trim(), navigationLabel: content.navigationLabel.trim() };
+    const draft = { ...content, overview: content.layout === "overview" ? content.overview : undefined, sidebar: content.layout === "standard" ? content.sidebar ?? null : null, title: content.title.trim(), subtitle: content.subtitle.trim(), navigationLabel: content.navigationLabel.trim() };
     void operate<Page>(page ? "/pages/" + page.id : "/pages", {
       method: page ? "PUT" : "POST", body: page ? { ...draft, expectedRevision: page.revision } : { ...draft, slug },
     }, record => adopt(record, "Website page draft saved."));
@@ -819,8 +859,12 @@ function WebsitePagesLocation(scope: Context) {
             <label>{t("Page subtitle")}<input value={current.subtitle} maxLength={200} onChange={event => edit({ subtitle: event.target.value })} /></label>
             <label>{t("Page link suffix")}<input value={editor.slug} maxLength={80} required readOnly={Boolean(page)}
               pattern="[a-z0-9]+(-[a-z0-9]+)*" onChange={event => setEditor({ ...editor, slug: event.target.value })} /></label>
-            <label>{t("Page layout")}<select value={current.layout} onChange={event => edit(event.target.value === "portal" ? { layout: "portal", sidebar: undefined } : { layout: "standard" })}>
-              <option value="standard">{t("Standard page")}</option><option value="portal">{t("Portal page")}</option>
+            <label>{t("Page layout")}<select value={current.layout} onChange={event => {
+              const layout = event.target.value as Content["layout"];
+              edit({ layout, sidebar: layout === "standard" ? current.sidebar : undefined,
+                overview: layout === "overview" ? current.overview ?? newWebsiteOverview() : undefined });
+            }}>
+              <option value="standard">{t("Standard page")}</option><option value="portal">{t("Portal page")}</option><option value="overview">{t("Overview page")}</option>
             </select></label>
             <label>{t("Parent page")}<select value={current.parentId ?? ""} onChange={event => edit({ parentId: event.target.value || null })}>
               <option value="">{t("No parent page")}</option>
@@ -837,6 +881,9 @@ function WebsitePagesLocation(scope: Context) {
             <WebsitePageHeaderFields value={current.header ?? null} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh}
               t={t} onChange={header => edit({ header })} />
             {current.layout === "standard" && <WebsitePageSidebarFields data={sidebarLibrary} value={current.sidebar} onChange={sidebar => edit({ sidebar })} t={t} />}
+            {current.layout === "overview" && current.overview && <WebsiteOverviewFields value={current.overview}
+              sources={sources} scope={scope} refresh={imageRefresh} t={t} onChange={overview => edit({ overview })} />}
+            {current.layout === "overview" && <h3>{t("Optional introductory content")}</h3>}
             <BlocksEditor values={current.blocks} totalBlocks={walkDraftBlocks(current.blocks).length} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
             <button className="button button-primary" type="submit" disabled={!dirty || !pageDraftComplete(current)}>{t("Save page draft")}</button>
           </fieldset>

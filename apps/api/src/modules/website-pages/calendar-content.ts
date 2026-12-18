@@ -85,6 +85,11 @@ export async function readWebsitePageCalendarContent(
   });
   if (!page) return null;
 
+  return projectWebsitePageCalendar(page, id, { calendar, topic });
+}
+
+export function projectWebsitePageCalendar(page: NonNullable<Awaited<ReturnType<typeof readWebsiteCalendarAgenda>>>, id: string,
+  { calendar, topic }: { calendar?: string; topic?: string } = {}): WebsitePageCalendarContent {
   const filters = new URLSearchParams();
   if (calendar) filters.set("calendar", calendar);
   if (topic) filters.set("topic", topic);

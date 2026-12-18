@@ -67,11 +67,12 @@ const containerVersion = 19 as const;
 const privateContactVersion = 20 as const;
 const externalVersion = 21 as const;
 const sidebarVersion = 22 as const;
-const currentVersion = 23 as const;
+const visibilityVersion = 23 as const;
+const currentVersion = 24 as const;
 const emptyContactForms: WebsiteContactFormSnapshot = { definitions: [], submissions: [], deliveries: [] };
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
@@ -86,6 +87,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderOverviewOmission = "The incoming standby snapshot omits existing Website Pages overview settings.";
 const olderVisibilityOmission = "The incoming standby snapshot omits existing Website Pages element visibility settings.";
 const olderSidebarOmission = "The incoming standby snapshot omits existing Website Pages sidebar data.";
 const olderExternalOmission = "The incoming standby snapshot omits existing Website Pages external services.";
@@ -180,7 +182,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -198,7 +200,8 @@ function readSnapshot(input: unknown): Snapshot {
   const { settings, sourceDepartmentId, pages } = input;
   if (version < sidebarVersion && pages.some(page => page.draft.sidebar || page.published?.sidebar)) throw new Error(invalid);
   const sidebar = version >= sidebarVersion ? readWebsiteSidebarSnapshot(input.sidebar, pages) : undefined;
-  if (version < currentVersion && (pages.some(page => hasElementVisibility(page.draft) || hasElementVisibility(page.published))
+  if (version < currentVersion && pages.some(page => page.draft.overview || page.published?.overview)) throw new Error(invalid);
+  if (version < visibilityVersion && (pages.some(page => hasElementVisibility(page.draft) || hasElementVisibility(page.published))
     || sidebar?.elements.some(element => hasElementVisibility(element.draft) || hasElementVisibility(element.published)))) throw new Error(invalid);
   if (version < externalVersion && pages.some(page => [page.draft, page.published].some(content =>
     content && flattenWebsitePageBlocks(content.blocks).some(block => block.type === "external-service")))) throw new Error(invalid);
@@ -268,13 +271,26 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot) {
   const images = new Set<string>(), assets = new Set<string>(), headerVideos = new Set<string>(), forms = new Set<string>();
   // Deleted targets remain dormant in both draft and published copies.
   const libraryContents = (sidebar?.elements ?? []).flatMap(row => [row.draft, row.published].flatMap(content => content ? [{ blocks: [content.block] }] : []));
-  const contents: Array<Pick<WebsitePageContent, "blocks" | "header" | "seo"> | null> = [...pages.flatMap(page => [page.draft, page.published]), ...libraryContents];
+  const contents: Array<Pick<WebsitePageContent, "blocks" | "header" | "seo" | "overview"> | null> = [...pages.flatMap(page => [page.draft, page.published]), ...libraryContents];
   for (const content of contents) {
     if (!content) continue;
     for (const id of websitePageContentImageIds(content)) images.add(id);
     for (const id of websitePageAssetIds(content.blocks)) assets.add(id);
     for (const id of websitePageHeaderVideoIds(content.header)) { assets.add(id); headerVideos.add(id); }
     for (const id of websitePageHeaderLinkIds(content.header)) if (!ids.has(id)) missingPages.add(id);
+    if (content.overview) {
+      const { kind, sourceId, preselection, visitorFilters } = content.overview;
+      if (kind === "calendar") calendarPages.add(sourceId);
+      else if (kind === "groups") directories.add(sourceId);
+      else newsPages.add(sourceId);
+      for (const selections of [preselection, visitorFilters]) {
+        for (const id of selections.calendar ?? []) calendars.add(id);
+        for (const id of selections.category ?? []) categories.add(id);
+        for (const id of [...(selections.target ?? []), ...(selections.age ?? [])]) audiences.add(id);
+        for (const id of selections.group ?? []) newsGroups.add(id);
+        if (kind === "news") for (const id of selections.topic ?? []) newsTopics.add(id);
+      }
+    }
     for (const block of flattenWebsitePageBlocks(content.blocks)) {
       for (const id of websitePageBlockLinkIds(block)) if (!ids.has(id)) missingPages.add(id);
       if (block.type === "people") people.add(block.sectionId);
@@ -301,6 +317,9 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot) {
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  const { rowCount: authoredOverview } = await db.query("SELECT 1 FROM website_pages WHERE department_id=$1 AND (draft ? 'overview' OR published ? 'overview') LIMIT 1", [departmentId]);
+  if (authoredOverview) throw new Error(olderOverviewOmission);
+  if (snapshot.version >= visibilityVersion) return;
   const { rowCount: authoredVisibility } = await db.query(`
     SELECT 1 FROM website_pages WHERE department_id=$1 AND
       (draft @? '$.** ? (exists(@.visibility))' OR published @? '$.** ? (exists(@.visibility))')

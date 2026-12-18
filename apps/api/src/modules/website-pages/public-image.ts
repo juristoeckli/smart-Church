@@ -9,6 +9,7 @@ import { isWebsiteContactFormBlockOpen } from "./contact-form-block.js";
 import { isWebsiteContactFormAccepting, readWebsiteContactForm } from "./contact-forms.js";
 import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from "./published-page-reference.js";
 import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
+import { readWebsiteOverview } from "./overview-source.js";
 import { readWebsiteSiteBrandingSnapshot, websiteBrandingImageIds } from "./site-branding.js";
 
 const base = "/api/public/website-pages-media/";
@@ -52,7 +53,11 @@ export async function readPublishedWebsiteMediaDepartment(
     const referenced = websitePageAssetIds(blocks).includes(mediaId) || websitePageHeaderVideoIds(content.header).includes(mediaId);
     return referenced ? departmentId : null;
   }
-  if (websitePageContentImageIds({ ...content, blocks }, false).includes(mediaId)) return departmentId;
+  if (websitePageContentImageIds({ ...content, overview: undefined, blocks }, false).includes(mediaId)) return departmentId;
+  if (content.overview?.showImages && content.overview.placeholderImageId === mediaId) {
+    const overview = await readWebsiteOverview(client, departmentId, content.overview);
+    if (overview?.placeholder?.id === mediaId) return departmentId;
+  }
   const forms = new Set(flattenWebsitePageBlocks(blocks).flatMap(block =>
     block.type === "contact-form" && block.imageId === mediaId && isWebsiteContactFormBlockOpen(block, now) ? [block.formId] : []));
   for (const id of forms) if (isWebsiteContactFormAccepting(await readWebsiteContactForm(client, departmentId, id))) return departmentId;

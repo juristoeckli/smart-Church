@@ -111,7 +111,9 @@ function renderNews(language: NewsLanguage, pageId: string, filters: NewsFilters
   return html(language, page.title, navigation + topicNavigation + (articles || `<p class="empty">${escapeHtml(copy.empty)}</p>`));
 }
 
-async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: string[], filters: NewsFilters, limit = 50) {
+async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: string[], filters: NewsFilters, limit = 50,
+  selected?: { groupIds?: string[]; topicSlugs?: string[] },
+) {
   const { rows: [result] } = await client.query<{ articles: CachedArticle[]; counts: GroupCount[]; topics: NewsTopic[]; total: number; hasManual: boolean }>(
     `WITH ${websiteManualNewsCte}, eligible_imported AS MATERIALIZED (
        SELECT cached.post_id,cached.group_id,cached.published_at
@@ -131,8 +133,8 @@ async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: st
         WHERE saved.department_id=$1 AND saved.publication_id=$2
        UNION ALL SELECT article_id,true,slug,name,sort_order FROM manual_website_news_topics
      ), topic_filtered AS MATERIALIZED (
-       SELECT * FROM eligible WHERE $6::text IS NULL OR EXISTS (
-         SELECT 1 FROM visible_topics topic WHERE topic.post_id=eligible.post_id AND topic.standalone=eligible.standalone AND topic.slug=$6
+       SELECT * FROM eligible WHERE $6::text[] IS NULL OR EXISTS (
+         SELECT 1 FROM visible_topics topic WHERE topic.post_id=eligible.post_id AND topic.standalone=eligible.standalone AND topic.slug=ANY($6)
        )
      )
      SELECT EXISTS(SELECT 1 FROM manual_website_news_articles) AS "hasManual", (SELECT count(*)::int FROM topic_filtered) AS total,
@@ -142,7 +144,7 @@ async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: st
                    'publishedAt',to_char(latest.published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
                    ORDER BY latest.published_at DESC,latest.post_id DESC,latest.standalone)
            FROM (
-             SELECT * FROM topic_filtered WHERE ($4::uuid IS NULL OR group_id=$4)
+             SELECT * FROM topic_filtered WHERE ($4::uuid[] IS NULL OR group_id=ANY($4))
              ORDER BY published_at DESC,post_id DESC,standalone LIMIT $5
            ) latest LEFT JOIN community_website_news_posts article
              ON NOT latest.standalone AND article.department_id=$1 AND article.publication_id=$2 AND article.post_id=latest.post_id
@@ -158,11 +160,12 @@ async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: st
            FROM (
              SELECT topic.slug,topic.name,topic.sort_order,count(*)::int AS count
                FROM visible_topics topic JOIN eligible ON eligible.post_id=topic.post_id AND eligible.standalone=topic.standalone
-              WHERE $4::uuid IS NULL OR eligible.group_id=$4
+              WHERE $4::uuid[] IS NULL OR eligible.group_id=ANY($4)
               GROUP BY topic.slug,topic.name,topic.sort_order
            ) topics
        ),'[]'::jsonb) AS topics`,
-    [page.departmentId, page.publicationId, groupIds, filters.tag ?? null, Math.min(page.displayLimit, limit), filters.topic ?? null],
+    [page.departmentId, page.publicationId, groupIds, selected?.groupIds ?? (filters.tag ? [filters.tag] : null),
+      Math.min(page.displayLimit, limit), selected?.topicSlugs ?? (filters.topic ? [filters.topic] : null)],
   );
   return result!;
 }
@@ -202,7 +205,7 @@ export async function readWebsiteNewsChoices(client: PoolClient, departmentId: s
 
 /** Resolve the current public filter slug and run the same article projection as the native News page. */
 export async function readWebsiteNewsForBlock(client: PoolClient, departmentId: string, pageId: string, options: {
-  groupId?: string; topicId?: string; limit: number;
+  groupId?: string; topicId?: string; limit: number; groupIds?: string[]; topicIds?: string[]; allowEmpty?: boolean;
 }) {
   const source = await readNewsSource(client, pageId, departmentId);
   if (!source) return null;
@@ -211,8 +214,13 @@ export async function readWebsiteNewsForBlock(client: PoolClient, departmentId: 
   const topic = options.topicId ? (await readVisibleTopics(client, departmentId, options.topicId))[0] : undefined;
   if (options.topicId && !topic) return null;
   const filters = { tag: options.groupId, topic: topic?.slug };
-  const result = await readEligibleNews(client, page, groups.map(group => group.id), filters, options.limit);
-  return groups.length || result.hasManual ? { title: page.title, articles: result.articles, filters, groups } : null;
+  const groupIds = options.groupIds;
+  if (groupIds?.some(id => !groups.some(group => group.id === id))) return null;
+  const visibleTopics = options.topicIds === undefined ? undefined : await readVisibleTopics(client, departmentId, null);
+  if (options.topicIds?.some(id => !visibleTopics?.some(topic => topic.id === id))) return null;
+  const topicSlugs = options.topicIds?.map(id => visibleTopics!.find(topic => topic.id === id)!.slug);
+  const result = await readEligibleNews(client, page, groups.map(group => group.id), filters, options.limit, { groupIds, topicSlugs });
+  return options.allowEmpty || groups.length || result.hasManual ? { title: page.title, articles: result.articles, filters, groups } : null;
 }
 
 async function readNewsPage(pool: Pool, pageId: string, filters: NewsFilters): Promise<NewsContent | null> {

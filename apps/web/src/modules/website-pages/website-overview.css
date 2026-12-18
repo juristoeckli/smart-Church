@@ -1,0 +1,13 @@
+.website-overview-fields{display:grid;gap:.6rem;margin-block:1rem}
+.website-overview-fields h3,.website-overview-fields h4,.website-overview-fields p{margin:0}
+.website-overview-choice-fields,.website-overview-placeholder{border:1px solid var(--line,currentColor);border-radius:.4rem;padding:.65rem}
+.website-overview-choice-fields summary{cursor:pointer}
+.website-overview-choice-list{display:grid;gap:.3rem;margin-block:.55rem;max-height:16rem;overflow:auto}
+.website-overview-choice-list label{display:flex;gap:.4rem;align-items:center}
+.website-overview-choice-list input{width:auto;min-width:0}
+.website-overview-period,.website-overview-preview-filters{display:flex;flex-wrap:wrap;gap:.65rem;align-items:flex-end}
+.website-overview-preview{margin-block:1rem;min-width:0}
+.website-overview-preview.cards .website-page-live-preview-items{grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+.website-overview-preview.compact .website-page-live-preview-items article{padding:.35rem .55rem}
+.website-overview-preview.compact .website-page-live-preview-items img{max-height:4rem;max-width:6rem}
+.website-overview-preview.list .website-page-live-preview-items article{min-width:0}

@@ -1,4 +1,4 @@
-import { isWebsiteVisibilityOpen, safeEventDescriptionLink, type WebsiteExternalBlock, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
+import { isWebsiteVisibilityOpen, safeEventDescriptionLink, websiteOverviewAxes, websiteOverviewHorizonLimits, websiteOverviewMaxSelections, type WebsiteExternalBlock, type WebsiteOverviewAxis, type WebsiteOverviewFilters, type WebsiteOverviewKind, type WebsiteOverviewSettings, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
 import { normalizeWebsiteExternalSource } from "./external-source.js";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
@@ -43,10 +43,11 @@ export type WebsitePageTone = "inherit" | "canvas" | "panel" | "accent";
 export type WebsitePageTones = { header: WebsitePageTone; content: WebsitePageTone; footer: WebsitePageTone };
 
 export type WebsitePageContent = {
-  title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
+  title: string; subtitle: string; layout: "standard" | "portal" | "overview"; parentId: string | null;
   showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: WebsitePageBlock[]; seo?: WebsitePageSeo; tones?: WebsitePageTones;
   header?: WebsitePageHeader;
   sidebar?: WebsiteSidebarSelection;
+  overview?: WebsiteOverviewSettings;
 };
 
 export type WebsitePageMetadata = Omit<WebsitePageContent, "blocks">;
@@ -258,13 +259,14 @@ export function websitePageSearchDescription(seo: WebsitePageSeo | null | undefi
   return seo?.descriptionMode === "inherit" ? subtitle : seo?.description || subtitle;
 }
 
-export function websitePageContentImageIds(content: Pick<WebsitePageContent, "blocks" | "header" | "seo">, includeContactImages = true) {
+export function websitePageContentImageIds(content: Pick<WebsitePageContent, "blocks" | "header" | "seo" | "overview">, includeContactImages = true) {
   const ids = new Set([...websitePageImageIds(content.blocks), ...websitePageHeaderImageIds(content.header)]);
   for (const item of flattenWebsitePageBlocks(content.blocks)) {
     if (includeContactImages && item.type === "contact-form" && item.imageId) ids.add(item.imageId);
     if (item.type === "teaser" || item.type === "slider") for (const id of websiteEditorialBlockImageIds(item)) ids.add(id);
   }
   if (content.seo?.imageId) ids.add(content.seo.imageId);
+  if (content.overview?.placeholderImageId) ids.add(content.overview.placeholderImageId);
   return [...ids];
 }
 
@@ -282,9 +284,54 @@ function normalizePageTones(value: unknown): WebsitePageTones | null {
   return tone(header) && tone(content) && tone(footer) ? { header, content, footer } : null;
 }
 
+function normalizeOverviewFilters(value: unknown, kind: WebsiteOverviewKind): WebsiteOverviewFilters | null {
+  if (!record(value)) return null;
+  const axes = websiteOverviewAxes[kind];
+  const filters: WebsiteOverviewFilters = {};
+  for (const [rawAxis, values] of Object.entries(value)) {
+    const axis = rawAxis as WebsiteOverviewAxis;
+    if (!axes.includes(axis) || !Array.isArray(values) || values.length > websiteOverviewMaxSelections) return null;
+    const ids = values.map(value => kind === "calendar" && axis === "topic"
+      ? normalizeWebsiteCalendarTopicKey(value) : normalizeWebsitePageId(value));
+    if (ids.some(id => id === null) || new Set(ids).size !== ids.length) return null;
+    if (ids.length) filters[axis] = ids as string[];
+  }
+  return filters;
+}
+
+export function normalizeWebsiteOverviewSettings(value: unknown): WebsiteOverviewSettings | null {
+  if (!record(value) || Object.keys(value).length !== 12
+    || (value.kind !== "calendar" && value.kind !== "groups" && value.kind !== "news")
+    || (value.presentation !== "cards" && value.presentation !== "list" && value.presentation !== "compact")
+    || typeof value.showImages !== "boolean" || typeof value.showExcerpt !== "boolean"
+    || !Object.keys(value).every(key => ["kind", "sourceId", "heading", "preselection", "visitorFilters", "presentation", "showImages",
+      "showExcerpt", "placeholderImageId", "emptyText", "limit", "horizon"].includes(key))) return null;
+  const kind = value.kind;
+  const sourceId = normalizeWebsitePageId(value.sourceId);
+  const heading = websitePageLine(value.heading, 160);
+  const emptyText = websitePageLine(value.emptyText, 320);
+  const preselection = normalizeOverviewFilters(value.preselection, kind);
+  const visitorFilters = normalizeOverviewFilters(value.visitorFilters, kind);
+  const placeholderImageId = normalizeWebsitePageId(value.placeholderImageId);
+  if (!sourceId || heading === null || emptyText === null || !preselection || !visitorFilters
+    || (value.placeholderImageId !== null && !placeholderImageId) || typeof value.limit !== "number"
+    || !Number.isInteger(value.limit) || value.limit < 1 || value.limit > 100) return null;
+  let horizon: WebsiteOverviewSettings["horizon"] = null;
+  if (value.horizon !== null) {
+    if (kind !== "calendar" || !record(value.horizon) || Object.keys(value.horizon).length !== 2
+      || typeof value.horizon.unit !== "string" || !Object.hasOwn(websiteOverviewHorizonLimits, value.horizon.unit)
+      || typeof value.horizon.amount !== "number" || !Number.isInteger(value.horizon.amount)) return null;
+    const unit = value.horizon.unit as keyof typeof websiteOverviewHorizonLimits;
+    if (value.horizon.amount < 1 || value.horizon.amount > websiteOverviewHorizonLimits[unit]) return null;
+    horizon = { amount: value.horizon.amount, unit };
+  }
+  return { kind, sourceId, heading, preselection, visitorFilters, presentation: value.presentation,
+    showImages: value.showImages, showExcerpt: value.showExcerpt, placeholderImageId, emptyText, limit: value.limit, horizon };
+}
+
 export function normalizeWebsitePageContent(value: unknown): WebsitePageContent | null {
   if (!record(value)
-    || (value.layout !== "standard" && value.layout !== "portal") || typeof value.showInNavigation !== "boolean"
+    || (value.layout !== "standard" && value.layout !== "portal" && value.layout !== "overview") || typeof value.showInNavigation !== "boolean"
     || typeof value.sortOrder !== "number" || !Number.isInteger(value.sortOrder) || value.sortOrder < 0 || value.sortOrder > 10_000) return null;
   const title = websitePageLine(value.title, 160, true);
   const subtitle = websitePageLine(value.subtitle, 200);
@@ -294,13 +341,15 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
   const tones = value.tones === undefined ? null : normalizePageTones(value.tones);
   const header = value.header == null ? null : normalizeWebsitePageHeader(value.header);
   const sidebar = value.sidebar == null ? null : normalizeWebsiteSidebarSelection(value.sidebar);
+  const overview = value.overview == null ? null : normalizeWebsiteOverviewSettings(value.overview);
   if (!title || subtitle === null || (value.parentId !== null && !parentId) || navigationLabel === null
-    || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones) || (value.header != null && !header) || (value.sidebar != null && (!sidebar || value.layout !== "standard"))) return null;
+    || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones) || (value.header != null && !header) || (value.sidebar != null && (!sidebar || value.layout !== "standard"))
+    || (value.layout === "overview" ? !overview : value.overview != null)) return null;
   const blocks = normalizeWebsitePageBlockList(value.blocks, block, websitePageLine);
   if (!blocks) return null;
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
     navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }),
-    ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }), ...(header && { header }), ...(sidebar && { sidebar }) };
+    ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }), ...(header && { header }), ...(sidebar && { sidebar }), ...(overview && { overview }) };
 }
 
 

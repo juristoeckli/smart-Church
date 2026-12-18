@@ -166,7 +166,7 @@ async function readOpenSignupLinks(client: Db, settings: Settings, groups: Group
   return signupLinks;
 }
 
-async function readGroupRows(client: Db, settings: Settings, filters: Filters) {
+async function readGroupRows(client: Db, settings: Settings, filters: Filters, selected?: Partial<Record<Axis, string[]>>) {
   const { rows: [result] } = await client.query<{ groups: Group[]; choices: Choices }>(
     `${await publicWebsiteGroupSourceCte(client)}, ${websiteManualGroupsCte}, eligible AS MATERIALIZED (
       SELECT source.id,COALESCE(preview.preview_title,source.name) AS name,
@@ -198,12 +198,12 @@ async function readGroupRows(client: Db, settings: Settings, filters: Filters) {
     ), matched AS (
       SELECT id,name,description,manual,weekday,"startTime","meetingName","signupGroupId" FROM eligible
       WHERE ($3='' OR strpos(lower(eligible.name),lower($3))>0 OR strpos(lower(eligible.description),lower($3))>0)
-        AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM categories item
-          WHERE item.group_id=eligible.id AND item.manual=eligible.manual AND item.id=$4))
-        AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM audiences item
-          WHERE item.group_id=eligible.id AND item.manual=eligible.manual AND item.kind='target' AND item.id=$5))
-        AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM audiences item
-          WHERE item.group_id=eligible.id AND item.manual=eligible.manual AND item.kind='age' AND item.id=$6))
+        AND ($4::uuid[] IS NULL OR EXISTS (SELECT 1 FROM categories item
+          WHERE item.group_id=eligible.id AND item.manual=eligible.manual AND item.id=ANY($4)))
+        AND ($5::uuid[] IS NULL OR EXISTS (SELECT 1 FROM audiences item
+          WHERE item.group_id=eligible.id AND item.manual=eligible.manual AND item.kind='target' AND item.id=ANY($5)))
+        AND ($6::uuid[] IS NULL OR EXISTS (SELECT 1 FROM audiences item
+          WHERE item.group_id=eligible.id AND item.manual=eligible.manual AND item.kind='age' AND item.id=ANY($6)))
       ORDER BY lower(eligible.name),eligible.id,eligible.manual LIMIT $10 OFFSET $11
     )
     SELECT COALESCE((SELECT jsonb_agg(to_jsonb(matched) ORDER BY lower(matched.name),matched.id,matched.manual) FROM matched),'[]'::jsonb) AS groups,
@@ -215,7 +215,7 @@ async function readGroupRows(client: Db, settings: Settings, filters: Filters) {
         'age',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name) ORDER BY array_position($9::uuid[],id))
           FROM (SELECT DISTINCT id,name FROM audiences WHERE kind='age') choices),'[]'::jsonb)
       ) AS choices`,
-    [settings.departmentId, null, filters.q, filters.category ?? null, filters.target ?? null, filters.age ?? null,
+    [settings.departmentId, null, filters.q, ...axes.map(axis => selected?.[axis] ?? (filters[axis] ? [filters[axis]] : null)),
       settings.categoryIds, settings.targetGroupIds, settings.ageGroupIds, settings.displayLimit + 1, (filters.page - 1) * settings.displayLimit],
   );
   return result!;
@@ -247,8 +247,8 @@ async function websiteGroupsRead<T>(pool: Pool, pageId: string, get: (client: Po
   }
 }
 
-async function directoryRows(client: Db, settings: Settings, filters: Filters): Promise<Directory> {
-  const { groups: matched, choices } = await readGroupRows(client, settings, filters);
+async function directoryRows(client: Db, settings: Settings, filters: Filters, selected?: Partial<Record<Axis, string[]>>): Promise<Directory> {
+  const { groups: matched, choices } = await readGroupRows(client, settings, filters, selected);
   const groups = matched.slice(0, settings.displayLimit);
   const signupLinks = await readOpenSignupLinks(client, settings, groups);
   const contactLinks = await readPublicGroupContactHrefs(client, settings.departmentId, groups.filter(group => !group.manual).map(group => group.id));
@@ -262,11 +262,12 @@ function readDirectory(pool: Pool, pageId: string, filters: Filters): Promise<Di
 /** Read public fields only, under the caller's repeatable-read snapshot and exact location. */
 export async function readWebsiteGroupsDirectorySlice(
   client: Db, departmentId: string, pageId: string, selected: Partial<Record<Axis, string>>, limit: number,
+  preselection?: Partial<Record<Axis, string[]>>,
 ) {
   const settings = await readDirectorySettings(client, pageId, departmentId);
   if (!settings) return null;
   const filters = { ...selected, q: "", page: 1 };
-  const directory = await directoryRows(client, { ...settings, displayLimit: Math.min(settings.displayLimit, limit) }, filters);
+  const directory = await directoryRows(client, { ...settings, displayLimit: Math.min(settings.displayLimit, limit) }, filters, preselection);
   return {
     title: directory.title, directoryHref: directoryHref(pageId, filters, 1),
     groups: directory.groups.map(group => ({

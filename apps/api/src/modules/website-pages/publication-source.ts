@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import type { WebsiteOverviewSettings, WebsiteOverviewVisitorQuery } from "@smart-church/contracts";
 import {
   isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, visibleWebsitePageContent, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
   type WebsitePageBlock, type WebsitePageLeafBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav, type WebsitePageTones,
@@ -27,6 +28,7 @@ import { defaultWebsiteSiteLayout, readPublicWebsiteSiteLayout, type WebsiteSite
 import { normalizeWebsiteMediaSource, type WebsiteMediaSource } from "./media-source.js";
 import { normalizeWebsiteExternalSource, type WebsiteExternalSource } from "./external-source.js";
 import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
+import { readWebsiteOverview, type WebsiteOverviewContent } from "./overview-source.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
@@ -56,7 +58,8 @@ export type PublicWebsitePage = {
   siteLayout: PublicWebsiteSiteLayout;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[]; sidebar: PublicBlock[];
     seo: { title: string; description: string; image: PublicImage | null }; tones?: WebsitePageTones;
-    header: (PublicWebsitePageHeader & Pick<WebsitePageHeader, "placement">) | null };
+    header: (PublicWebsitePageHeader & Pick<WebsitePageHeader, "placement">) | null;
+    overview: { settings: WebsiteOverviewSettings; result: WebsiteOverviewContent | null; filtered: boolean } | null };
   navigation: WebsitePageNav[];
 };
 
@@ -104,7 +107,7 @@ export function projectPublishedWebsitePageGraph(nodes: Iterable<PublishedNode>)
 
 /** The caller owns a single repeatable read transaction across this projection and response. */
 export async function readPublishedWebsitePage(
-  client: PoolClient, requestedSiteId: string, segments: readonly string[],
+  client: PoolClient, requestedSiteId: string, segments: readonly string[], requested: WebsiteOverviewVisitorQuery = {},
 ): Promise<PublicWebsitePage | null> {
   const requestedSite = normalizeWebsitePageId(requestedSiteId);
   if (!requestedSite || segments.length > maxWebsitePageDepth || !segments.every(isWebsitePageSlug)) return null;
@@ -285,6 +288,8 @@ export async function readPublishedWebsitePage(
   }
   const blocks = await project(content.blocks);
   const sidebar = await project(sidebarBlocks);
+  const overview = content.overview ? { settings: content.overview,
+    result: await readWebsiteOverview(client, site.departmentId, content.overview, requested), filtered: Object.keys(requested).length > 0 } : null;
   const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
   const appearance = await readPublicWebsiteSiteAppearance(client, site.departmentId);
   const branding = await readPublicWebsiteSiteBranding(client, site.departmentId);
@@ -296,6 +301,6 @@ export async function readPublishedWebsitePage(
   });
   const siteLayout = { ...layout, headerActions: resolveLinks(layout.headerActions), footerLinks: resolveLinks(layout.footerLinks) };
   return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout,
-    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, sidebar, seo, tones: content.tones, header },
+    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, sidebar, seo, tones: content.tones, header, overview },
     navigation: graph.navigation };
 }

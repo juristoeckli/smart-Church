@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import {
-  isValidWebsitePageParent, isWebsitePageSlug, maxRevision, normalizeWebsitePageContent, normalizeWebsitePageId,
+  isValidWebsitePageParent, isWebsitePageSlug, maxRevision, normalizeWebsitePageContent, normalizeWebsitePageId, normalizeWebsiteOverviewSettings,
   websitePageAssetIds, websitePageBlockLinkIds, websitePageContentImageIds, websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
   type WebsitePageMetadata,
 } from "./model.js";
@@ -28,6 +28,8 @@ import { maxWebsiteSeoReportLimit, maxWebsiteSeoReportOffset, readWebsiteSeoRepo
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
 import { registerWebsiteSidebarLibrary, websiteSidebarSelectionScoped } from "./sidebar-library.js";
+import { normalizeOverviewVisitorQuery } from "./overview-filters.js";
+import { isWebsiteOverviewSelectable, readWebsiteOverview } from "./overview-source.js";
 import { isWebsitePageCalendarSelectable, listWebsitePageCalendars, readWebsitePageCalendarContent } from "./calendar-content.js";
 import { isWebsitePageGroupsDirectorySelectable, listWebsitePageGroupsDirectories, readWebsitePageGroupsContent } from "./groups-content.js";
 import { isWebsitePageNewsSelectable, listWebsitePageNews, readWebsitePageNewsContent } from "./news-content.js";
@@ -186,12 +188,25 @@ async function liveSourcesAreScoped(client: PoolClient, departmentId: string, bl
   return true;
 }
 
-type PageReferences = Pick<WebsitePageContent, "blocks" | "header" | "seo" | "sidebar">;
+type PageReferences = Pick<WebsitePageContent, "blocks" | "header" | "seo" | "sidebar" | "overview">;
 
 async function pageLinksAreScoped(
   client: PoolClient, departmentId: string, graph: Graph, content: PageReferences, previous?: PageReferences,
 ) {
   if (content.sidebar?.mode === "custom" && !await websiteSidebarSelectionScoped(client, departmentId, content.sidebar.entries)) return false;
+  if (content.overview) {
+    const { kind, sourceId, preselection, visitorFilters } = content.overview;
+    const existing = previous?.overview;
+    const retained = existing?.kind === kind && existing.sourceId === sourceId
+      && JSON.stringify(existing.preselection) === JSON.stringify(preselection)
+      && JSON.stringify(existing.visitorFilters) === JSON.stringify(visitorFilters);
+    if (!retained && !await isWebsiteOverviewSelectable(client, departmentId, content.overview)) return false;
+    if (retained) {
+      const table = { calendar: "church_calendar_website_settings", groups: "community_website_groups_settings", news: "community_website_news_settings" }[kind];
+      const { rows: [schema] } = await client.query<{ installed: boolean }>("SELECT to_regclass($1) IS NOT NULL AS installed", ["public." + table]);
+      if (schema?.installed && (await client.query(`SELECT 1 FROM ${table} WHERE department_id<>$1 AND page_id=$2 LIMIT 1`, [departmentId, sourceId])).rowCount) return false;
+    }
+  }
   const currentBlocks = flattenWebsitePageBlocks(content.blocks);
   const previousBlocks = flattenWebsitePageBlocks(previous?.blocks ?? []);
   if (!await liveSourcesAreScoped(client, departmentId, currentBlocks, previousBlocks)) return false;
@@ -273,7 +288,7 @@ async function createPage(client: PoolClient, departmentId: string, slug: string
 
 function hasPageWriteFields(body: unknown, extra: "expectedRevision" | "slug"): body is Record<string, unknown> {
   if (body === null || typeof body !== "object") return false;
-  const optional = ["seo", "tones", "header", "sidebar"].filter(key => Object.hasOwn(body, key));
+  const optional = ["seo", "tones", "header", "sidebar", "overview"].filter(key => Object.hasOwn(body, key));
   return hasFields(body, [...contentFields, extra, ...optional]);
 }
 
@@ -291,6 +306,7 @@ async function writePage(client: PoolClient, departmentId: string, body: unknown
   if (previous?.draft.tones && !Object.hasOwn(body, "tones")) input = { ...input, tones: previous.draft.tones };
   if (previous?.draft.header && !Object.hasOwn(body, "header")) input = { ...input, header: previous.draft.header };
   if (previous?.draft.sidebar && body.layout === "standard" && !Object.hasOwn(body, "sidebar")) input = { ...input, sidebar: previous.draft.sidebar };
+  if (previous?.draft.overview && body.layout === "overview" && !Object.hasOwn(body, "overview")) input = { ...input, overview: previous.draft.overview };
   const draft = normalizeWebsitePageContent(input);
   if (!draft || (!previous && !isWebsitePageSlug(body.slug))) return result(invalid, 400);
   const id = previous?.id ?? randomUUID();
@@ -409,6 +425,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   app.get(base + "/content-sources", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result({ calendars: await listWebsitePageCalendars(client, departmentId),
       groups: await listWebsitePageGroupsDirectories(client, departmentId), news: await listWebsitePageNews(client, departmentId) })));
+
+  app.post(base + "/overview-preview", { config }, (request, reply) => operate(request, reply, false, async (client, departmentId) => {
+    const body = request.body;
+    if (!hasFields(body, ["overview"]) && !hasFields(body, ["overview", "requested"])) return result(invalid, 400);
+    const overview = normalizeWebsiteOverviewSettings(body.overview);
+    const requested = normalizeOverviewVisitorQuery(body.requested ?? {});
+    if (!overview || !requested || !await isWebsiteOverviewSelectable(client, departmentId, overview)) return result(invalidLink, 400);
+    return result(await readWebsiteOverview(client, departmentId, overview, requested));
+  }));
 
   app.get<Target & { Querystring: CalendarQuery }>(base + "/calendar-content/:id", {
     schema: { querystring: { type: "object", additionalProperties: false, properties: {

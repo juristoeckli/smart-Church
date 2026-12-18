@@ -91,10 +91,11 @@ function normalizeInput(input: Input, timeZone: string): Required<Input> | null 
 }
 
 export async function readPublishedWebsiteCalendarManualAppointments(
-  client: PoolClient, departmentId: string, window: WebsiteCalendarWindow, options: { topicKey?: string | null; limit: number },
+  client: PoolClient, departmentId: string, window: WebsiteCalendarWindow, options: { topicKey?: string | null; topicKeys?: readonly string[]; limit: number },
 ): Promise<WebsiteCalendarManualOccurrence[]> {
-  const topic = options.topicKey ?? null;
-  if (!Number.isInteger(options.limit) || options.limit <= 0 || (topic !== null && normalizeWebsiteCalendarTopicKey(topic) !== topic)) return [];
+  const topics = options.topicKeys ?? (options.topicKey == null ? null : [options.topicKey]);
+  if (!Number.isInteger(options.limit) || options.limit <= 0
+    || (topics !== null && topics.some(topic => normalizeWebsiteCalendarTopicKey(topic) !== topic))) return [];
   const { rows } = await client.query<Appointment & {
     active_topics: string[]; active_group: string | null; active_event: string | null;
   }>(`
@@ -116,11 +117,11 @@ export async function readPublishedWebsiteCalendarManualAppointments(
     WHERE manual.department_id=$1 AND settings.enabled AND 'church-calendar'=ANY(site.enabled_modules)
       AND manual.published_at<=transaction_timestamp()
       AND manual.starts_at<$3::date+interval '1 day' AND manual.ends_at>$2::date
-      AND ($4::text IS NULL OR ($4=ANY(manual.topic_keys) AND $4=ANY(settings.website_tag_keys)
-        AND EXISTS (SELECT 1 FROM church_calendar_tag_definitions definition
-                      WHERE definition.department_id=manual.department_id AND definition.tag_key=$4)))
+      AND ($4::text[] IS NULL OR EXISTS (SELECT 1 FROM church_calendar_tag_definitions definition
+        WHERE definition.department_id=manual.department_id AND definition.tag_key=ANY($4::text[])
+          AND definition.tag_key=ANY(manual.topic_keys) AND definition.tag_key=ANY(settings.website_tag_keys)))
     ORDER BY manual.starts_at,manual.id LIMIT $5`,
-  [departmentId, window.from, window.through, topic, Math.min(options.limit, 100)]);
+  [departmentId, window.from, window.through, topics, Math.min(options.limit, 100)]);
   return rows.flatMap(row => {
     const instants = row.allDay ? null : appointmentInstants(row.startsAt, row.endsAt, window.timeZone);
     if (!row.allDay && !instants) return [];

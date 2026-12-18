@@ -186,7 +186,7 @@ function occurrenceKey(occurrence: WebsiteCalendarReference) {
   return occurrence.appointmentId + ":" + occurrence.originalStart;
 }
 
-async function readCachedLiveOccurrences(client: PoolClient, settings: Settings, calendarIds: string[], window: WebsiteCalendarWindow, topic?: string) {
+async function readCachedLiveOccurrences(client: PoolClient, settings: Settings, calendarIds: string[], window: WebsiteCalendarWindow, topics?: readonly string[]) {
   const occurrences: WebsiteCalendarOccurrence[] = [];
   const limit = Math.min(settings.displayLimit, 100);
   let cursor: CachedReference | undefined;
@@ -212,11 +212,11 @@ async function readCachedLiveOccurrences(client: PoolClient, settings: Settings,
     if (!rows.length) break;
     const live = await readWebsiteCalendarOccurrencesForReferences(client, settings.departmentId, calendarIds, window, rows);
     const visible = new Map(live.map(occurrence => [occurrenceKey(occurrence), occurrence]));
-    const topicMatches = topic && await readWebsiteCalendarOccurrenceTopicKeys(client, settings.departmentId, live, [topic]);
+    const topicMatches = topics && await readWebsiteCalendarOccurrenceTopicKeys(client, settings.departmentId, live, topics);
     for (const cached of rows) {
       const occurrence = visible.get(occurrenceKey(cached));
       if (occurrence?.calendarId !== cached.calendarId || occurrence.startsAt !== cached.startsAt
-        || (topic && !(topicMatches && topicMatches.get(occurrenceKey(occurrence))?.includes(topic)))) continue;
+        || (topics && !(topicMatches && topicMatches.get(occurrenceKey(occurrence))?.length))) continue;
       occurrences.push({
         ...occurrence,
         title: cached.previewTitle ?? occurrence.title,
@@ -254,24 +254,58 @@ export async function readWebsiteCalendarAgendaChoices(client: PoolClient, pageI
   return settings ? readAgendaChoices(client, settings) : null;
 }
 
+type AgendaRestrictions = { departmentId?: string; displayLimit?: number; requireApprovedFilters?: boolean;
+  calendarIds?: readonly string[]; topicKeys?: readonly string[];
+  horizon?: { amount: number; unit: "days" | "months" | "years" } | null;
+};
+
+function restrictedWindow(settings: Settings, horizon: AgendaRestrictions["horizon"]): WebsiteCalendarWindow {
+  const window = websiteCalendarWindow(settings.horizonDays, settings.timeZone, settings.clock);
+  if (!horizon) return window;
+  const from = startOfDay(window.from);
+  let exclusive: Date;
+  if (horizon.unit === "days") exclusive = addDays(from, Math.min(horizon.amount, settings.horizonDays));
+  else {
+    const monthOffset = Math.min(horizon.unit === "years" ? horizon.amount * 12 : horizon.amount, 12);
+    exclusive = new Date(from);
+    const day = exclusive.getUTCDate();
+    exclusive.setUTCDate(1);
+    exclusive.setUTCMonth(exclusive.getUTCMonth() + monthOffset);
+    const last = new Date(exclusive);
+    last.setUTCMonth(last.getUTCMonth() + 1, 0);
+    exclusive.setUTCDate(Math.min(day, last.getUTCDate()));
+  }
+  const through = addDays(exclusive, -1).toISOString().slice(0, 10);
+  return { ...window, through: through < window.through ? through : window.through };
+}
+
 /** Share the exact current public agenda with callers that already own a repeatable-read transaction. */
 export async function readWebsiteCalendarAgenda(
   client: PoolClient, pageId: string, filters: CalendarFilters = {},
-  restrictions: { departmentId?: string; displayLimit?: number; requireApprovedFilters?: boolean } = {},
+  restrictions: AgendaRestrictions = {},
 ): Promise<CalendarPage | null> {
   const stored = await readPublishedWebsiteCalendarSettings(client, pageId, restrictions.departmentId);
   if (!stored) return null;
   const settings = restrictions.displayLimit === undefined
     ? stored : { ...stored, displayLimit: Math.min(stored.displayLimit, restrictions.displayLimit) };
   const { title, calendars, topics } = await readAgendaChoices(client, settings);
-  const selected = calendars.filter(calendar => !filters.calendar || calendar.id === filters.calendar).map(calendar => calendar.id);
-  const topicAllowed = !filters.topic || topics.some(topic => topic.key === filters.topic);
-  if (restrictions.requireApprovedFilters && (!topicAllowed || (filters.calendar && !selected.length))) return null;
-  const window = websiteCalendarWindow(settings.horizonDays, settings.timeZone, settings.clock);
-  const imported = topicAllowed ? await readCachedLiveOccurrences(client, settings, selected, window, filters.topic) : [];
-  const standalone = topicAllowed && !filters.calendar
+  const allowedCalendars = new Set(calendars.map(calendar => calendar.id));
+  const allowedTopics = new Set(topics.map(topic => topic.key));
+  const calendarSelection = restrictions.calendarIds;
+  const topicSelection = restrictions.topicKeys;
+  const selected = calendars.filter(calendar => (!filters.calendar || calendar.id === filters.calendar)
+    && (calendarSelection === undefined || calendarSelection.includes(calendar.id))).map(calendar => calendar.id);
+  const requestedTopics = topicSelection === undefined ? (filters.topic ? [filters.topic] : undefined)
+    : topicSelection.filter(topic => !filters.topic || topic === filters.topic);
+  const topicAllowed = (!filters.topic || allowedTopics.has(filters.topic))
+    && (topicSelection === undefined || topicSelection.every(topic => allowedTopics.has(topic)));
+  const calendarsAllowed = calendarSelection === undefined || calendarSelection.every(id => allowedCalendars.has(id));
+  if (!calendarsAllowed || (restrictions.requireApprovedFilters && (!topicAllowed || (filters.calendar && !selected.length)))) return null;
+  const window = restrictedWindow(settings, restrictions.horizon);
+  const imported = topicAllowed ? await readCachedLiveOccurrences(client, settings, selected, window, requestedTopics) : [];
+  const standalone = topicAllowed && !filters.calendar && calendarSelection === undefined
     ? await readPublishedWebsiteCalendarManualAppointments(client, settings.departmentId, window,
-        { topicKey: filters.topic, limit: settings.displayLimit }) : [];
+        { topicKeys: requestedTopics, limit: settings.displayLimit }) : [];
   const occurrences: AgendaEntry[] = [
     ...imported.map(occurrence => ({ kind: "imported" as const, occurrence })),
     ...standalone.map(occurrence => ({ kind: "standalone" as const, occurrence })),

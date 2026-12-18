@@ -69,7 +69,10 @@ export async function readWebsitePageNewsContent(
   const filters = normalizedOptions(options);
   if (!scope || !id || !filters || !await isAvailable(client, scope)) return null;
   const source = await readWebsiteNewsForBlock(client, scope, id, filters);
-  if (!source) return null;
+  return source ? projectWebsitePageNews(id, source) : null;
+}
+
+export function projectWebsitePageNews(id: string, source: NonNullable<Awaited<ReturnType<typeof readWebsiteNewsForBlock>>>): WebsitePageNewsContent {
   const groupNames = new Map(source.groups.map(group => [group.id, group.name]));
   const articles = source.articles.map(({ id: articleId, standalone, title, body, publishedAt, groupId }) => ({
     title,

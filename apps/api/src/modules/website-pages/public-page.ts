@@ -1,4 +1,5 @@
-import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts, websiteExternalServices } from "@smart-church/contracts";
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts, websiteExternalServices, websiteOverviewAxes, type WebsiteOverviewVisitorQuery } from "@smart-church/contracts";
+import { normalizeOverviewVisitorQuery } from "./overview-filters.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
@@ -14,7 +15,7 @@ import { renderWebsitePageContainer, websitePageContainerStyles, websitePageCont
 import { renderWebsiteEditorialBlock, websiteEditorialNeedsScript, websiteEditorialStyles } from "./editorial-presentation.js";
 import { renderWebsitePageHeader, websitePageHeaderNeedsScript, websitePageHeaderScript,
   websitePageHeaderScriptHash, websitePageHeaderStyles } from "./page-header-presentation.js";
-import { websiteBrandingImageHref } from "./public-image.js";
+import { websiteBrandingImageHref, websitePageImageHref } from "./public-image.js";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readPublishedWebsitePage, type PublicWebsitePage, type ResolvedWebsiteSiteLink } from "./publication-source.js";
 
@@ -115,8 +116,8 @@ main[data-tone=accent] .source-items article a,main[data-tone=accent] .portal .b
 a{color:var(--accent);text-underline-offset:.18em}a:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 nav ul{list-style:none;margin:.55rem 0 0;padding:0;display:flex;flex-wrap:wrap;gap:.25rem .75rem}nav ul ul{margin-left:.65rem}
 nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight:700}
-.content{margin:clamp(1.2rem,4vw,3rem) 0}.content.standard{max-width:48rem}.content.portal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem}
-.website-page-columns{display:grid;grid-template-columns:minmax(0,1fr);gap:1.5rem;margin:clamp(1.2rem,4vw,3rem) 0}.website-page-columns>.content{min-width:0;margin:0}.website-page-sidebar{min-width:0;display:grid;align-content:start;gap:1.25rem;overflow-wrap:anywhere}.website-page-sidebar>*{min-width:0;margin:0}.website-page-sidebar figure{max-width:100%}.website-page-sidebar .website-editorial-slide.has-picture-and-copy{display:flex;flex-direction:column}@media(min-width:52rem){.website-page-columns{grid-template-columns:minmax(0,1fr) minmax(15rem,22rem);gap:clamp(1.5rem,4vw,3rem);align-items:start}}
+.content{margin:clamp(1.2rem,4vw,3rem) 0}.content.standard,.content.overview{max-width:48rem}.content.portal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem}
+.website-overview{margin:2rem 0}.website-overview-filters{display:flex;align-items:end;flex-wrap:wrap;gap:.8rem;margin:1rem 0}.website-overview-filters label{display:grid;gap:.3rem}.website-overview-filters select,.website-overview-filters button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:.5rem;border-radius:.3rem}.website-overview-items{list-style:none;padding:0;display:grid;gap:1rem}.website-overview-items[data-presentation=cards]{grid-template-columns:repeat(auto-fit,minmax(min(17rem,100%),1fr))}.website-overview-items article{padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius);min-width:0;height:100%}.website-overview-items h3{margin:0;overflow-wrap:anywhere}.website-overview-items figure{margin:0 0 .65rem}.website-overview-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.website-overview-items[data-presentation=list] article,.website-overview-items[data-presentation=compact] article{display:flex;align-items:start;gap:1rem}.website-overview-items[data-presentation=list] figure,.website-overview-items[data-presentation=compact] figure{flex:0 0 min(26%,12rem);margin:0}.website-overview-items[data-presentation=compact] article{padding:.65rem}.website-overview-items[data-presentation=compact] figure{flex-basis:5rem}.website-overview-items article>div{min-width:0}.website-overview-excerpt{overflow-wrap:anywhere;white-space:pre-wrap}\n.website-page-columns{display:grid;grid-template-columns:minmax(0,1fr);gap:1.5rem;margin:clamp(1.2rem,4vw,3rem) 0}.website-page-columns>.content{min-width:0;margin:0}.website-page-sidebar{min-width:0;display:grid;align-content:start;gap:1.25rem;overflow-wrap:anywhere}.website-page-sidebar>*{min-width:0;margin:0}.website-page-sidebar figure{max-width:100%}.website-page-sidebar .website-editorial-slide.has-picture-and-copy{display:flex;flex-direction:column}@media(min-width:52rem){.website-page-columns{grid-template-columns:minmax(0,1fr) minmax(15rem,22rem);gap:clamp(1.5rem,4vw,3rem);align-items:start}}
 .website-sidebar-banner{margin:0}.website-sidebar-banner img{display:block;width:100%;height:auto;border-radius:var(--card-radius)}.website-sidebar-banner figcaption{font-size:.85em;margin-top:.35rem;color:var(--muted);overflow-wrap:anywhere}main[data-tone=accent] .website-sidebar-banner figcaption{color:var(--canvas)}
 .people-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:1rem;padding:0;list-style:none}.people-cards figure{margin:0}.people-cards img{width:100%;max-width:15rem;height:auto;border-radius:.4rem}.people-cards p{white-space:pre-wrap}.people-block{grid-column:1/-1}
 .source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
@@ -230,6 +231,82 @@ function renderNews(language: Language, block: Extract<PageBlock, { type: "news"
   return `<section class="source-block"><h2>${escapeHtml(block.title)}</h2>
     ${items.length ? `<ul class="source-items">${items.join("")}</ul>` : `<p>${copy.empty}</p>`}
     <p>${sourceLink(block.newsHref, copy.open)}</p></section>`;
+}
+
+const overviewCopy = {
+  en: { filter: "Filter entries", all: "All", apply: "Apply filters", clear: "Clear filters", calendar: "Calendar", topic: "Topic", category: "Category", target: "Target group", age: "Age group", group: "Group" },
+  de: { filter: "Einträge filtern", all: "Alle", apply: "Filter anwenden", clear: "Filter zurücksetzen", calendar: "Kalender", topic: "Thema", category: "Kategorie", target: "Zielgruppe", age: "Altersgruppe", group: "Gruppe" },
+  fr: { filter: "Filtrer les entrées", all: "Tous", apply: "Appliquer les filtres", clear: "Effacer les filtres", calendar: "Calendrier", topic: "Thème", category: "Catégorie", target: "Public cible", age: "Tranche d’âge", group: "Groupe" },
+  it: { filter: "Filtra le voci", all: "Tutti", apply: "Applica i filtri", clear: "Azzera i filtri", calendar: "Calendario", topic: "Argomento", category: "Categoria", target: "Destinatari", age: "Fascia d’età", group: "Gruppo" },
+};
+
+function renderOverview(language: Language, view: PublicWebsitePage) {
+  if (!view.page.overview) return "";
+  const { settings, result, filtered } = view.page.overview;
+  const path = base + view.siteId + view.page.path;
+  const copy = overviewCopy[language], source = sourceCopy[language], news = newsCopy[language];
+  const choices = result?.choices ?? {};
+  const fields = websiteOverviewAxes[settings.kind].flatMap(axis => {
+    const allowed = choices[axis];
+    if (!allowed?.length) return [];
+    const options = allowed.map(option => `<option value="${escapeHtml(option.id)}"${result?.selected[axis] === option.id ? " selected" : ""}>${escapeHtml(option.name)}</option>`).join("");
+    return [`<label>${copy[axis]}<select name="overview-${axis}"><option value="">${copy.all}</option>${options}</select></label>`];
+  });
+  const controls = fields.length ? `<form class="website-overview-filters" method="get" action="${escapeHtml(path)}" aria-label="${copy.filter}">${fields.join("")}
+    <button type="submit">${copy.apply}</button>${sourceLink(path, copy.clear)}</form>`
+    : filtered ? `<p>${sourceLink(path, copy.clear)}</p>` : "";
+
+  const placeholder = result?.placeholder ? { ...result.placeholder,
+    href: websitePageImageHref(view.siteId, view.page.id, result.placeholder.id), aiGenerated: false } : null;
+  const photo = (image: { href: string; altText: string; credit: string; focalX: number; focalY: number; aiGenerated?: boolean } | null = null) => {
+    const imageToShow = settings.showImages ? image ?? placeholder : null;
+    if (!imageToShow) return "";
+    const caption = [imageToShow.credit, imageToShow.aiGenerated ? source.aiImage : ""].filter(Boolean).join(" · ");
+    return `<figure><img src="${escapeHtml(imageToShow.href)}" alt="${escapeHtml(imageToShow.altText)}" loading="lazy" decoding="async"
+      style="object-position:${imageToShow.focalX}% ${imageToShow.focalY}%">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>`;
+  };
+  const excerpt = (value: string | null) => {
+    if (!settings.showExcerpt || !value?.trim()) return "";
+    const chars = Array.from(value.trim());
+    return `<p class="website-overview-excerpt">${escapeHtml(chars.length > 320 ? chars.slice(0, 320).join("") + "…" : chars.join(""))}</p>`;
+  };
+  const notes = (values: (string | null)[]) => values.filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("");
+  const links = (values: string[]) => values.some(Boolean) ? `<p class="source-links">${values.join("")}</p>` : "";
+  const card = (heading: string, image: string, details: string) => `<li><article>${image}<div><h3>${heading}</h3>${details}</div></article></li>`;
+  let items: string[] = [];
+  if (result?.kind === "calendar") {
+    items = result.content.occurrences.map(event => card(escapeHtml(event.title), photo(event.image),
+      `<p>${occurrenceDate(language, event)}</p>` + notes([event.subtitle, event.calendarName, event.place]) + excerpt(event.description)
+      + links([sourceLink(event.url, source.event), sourceLink(event.groupHref, source.groupSignup), sourceLink(event.eventHref, source.eventSignup)])));
+  } else if (result?.kind === "groups") {
+    items = result.content.groups.map(group => {
+      const day = group.weekday ? new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, group.weekday))) : null;
+      const meeting = [day, group.startTime, group.meetingName].filter(Boolean).join(" · ");
+      return card(escapeHtml(group.name), photo(), notes([meeting]) + excerpt(group.description)
+        + links([sourceLink(group.detailHref, source.view), sourceLink(group.signupHref, source.groupSignup), sourceLink(group.contactHref, privateContactCopy[language].leader)]));
+    });
+  } else if (result?.kind === "news") {
+    const format = new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" });
+    items = result.content.articles.map(article => card(article.href ? sourceLink(article.href, article.title || news.article) : escapeHtml(article.title || news.article), photo(),
+      `<p>${article.groupName ? escapeHtml(article.groupName) + " · " : ""}<time datetime="${escapeHtml(article.publishedAt)}">${escapeHtml(format.format(new Date(article.publishedAt)))}</time></p>`
+      + excerpt(article.summary)));
+  }
+  const heading = settings.heading || result?.content.title || view.page.title;
+  const empty = settings.emptyText || (settings.kind === "calendar" ? source.noEvents : settings.kind === "groups" ? source.noGroups : news.empty);
+  return `<section class="website-overview"><h2>${escapeHtml(heading)}</h2>${controls}
+    ${items.length ? `<ul class="website-overview-items" data-presentation="${settings.presentation}">${items.join("")}</ul>` : `<p>${escapeHtml(empty)}</p>`}</section>`;
+}
+
+function overviewRequestFilters(url: string) {
+  const parameters = new URL(url, "http://localhost").searchParams;
+  const selected: Record<string, string> = Object.create(null);
+  for (const [key, value] of parameters) {
+    if (!key.startsWith("overview-")) continue;
+    const axis = key.slice("overview-".length);
+    if (Object.hasOwn(selected, axis)) return null;
+    selected[axis] = value;
+  }
+  return normalizeOverviewVisitorQuery(selected);
 }
 
 function renderImages(block: Extract<PageBlock, { type: "images" }>) {
@@ -528,7 +605,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     ${headerSlide}
     <main${contentTone ? ` data-tone="${contentTone}"` : ""}><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
       ${leaves.some(block => block.type === "contact-form") ? `<p class="website-contact-receipt" id="website-contact-sent" role="status">${contactCopy[language].sent}</p>` : ""}
-      ${columns}</main>
+      ${columns}${renderOverview(language, view)}</main>
     ${renderSiteFooter(language, view, sitePath)}
     ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
     ${leaves.some(block => block.type === "media" || (block.type === "external-service" && block.source.embedUrl)) ? `<script>${websiteMediaConsentScript}</script>` : ""}
@@ -541,11 +618,11 @@ function renderPage(language: Language, view: PublicWebsitePage) {
 
 }
 
-async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null) {
+async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null, requested: WebsiteOverviewVisitorQuery) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const page = segments ? await readPublishedWebsitePage(client, siteId, segments) : null;
+    const page = segments ? await readPublishedWebsitePage(client, siteId, segments, requested) : null;
     const redirect = !page && redirectPath ? await readWebsitePageRedirect(client, siteId, redirectPath) : null;
     await client.query("COMMIT");
     return { page, redirect };
@@ -575,8 +652,10 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
     const redirectPath = legacy?.siteId === normalizedSiteId ? legacy.sourcePath : null;
     const canonical = segments.length <= 16 && segments.every(segment => segment.length <= 80 && slug.test(segment));
     if (!canonical && !redirectPath) return unavailable();
+    const requested = overviewRequestFilters(request.url);
+    if (!requested) return unavailable();
     try {
-      const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath);
+      const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath, requested);
       if (page) {
         const { header } = page.page;
         const blocks = flattenWebsitePageBlocks(allPublicBlocks(page.page));
@@ -588,7 +667,7 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
         const media = websiteMediaPolicy(blocks.flatMap<MediaDirectiveSource>(block => block.type === "media" ? [block.source]
           : block.type === "external-service" && block.source.embedUrl ? [{ origin: new URL(block.source.embedUrl).origin, transport: "iframe" }] : []),
           localVideo || blocks.some(block => block.type === "asset" && block.kind !== "download"), hash);
-        const formPolicy = blocks.some(block => block.type === "contact-form") ? pagePolicy.replace("form-action 'none'", "form-action 'self'") : pagePolicy;
+        const formPolicy = page.page.overview || blocks.some(block => block.type === "contact-form") ? pagePolicy.replace("form-action 'none'", "form-action 'self'") : pagePolicy;
         reply.header("Content-Security-Policy", media ? formPolicy + "; " + media : formPolicy);
         if (media || blocks.some(block => block.type === "external-service")) reply.header("X-DNS-Prefetch-Control", "off");
         return reply.send(renderPage(language, page));
