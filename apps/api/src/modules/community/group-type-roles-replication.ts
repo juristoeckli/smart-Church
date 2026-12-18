@@ -3,6 +3,7 @@ import { readGrowthRoleSteps } from "../people-records/growth-role-steps.js";
 import { validGroupTypeSnapshotTimestamp, type GroupTypeDefinition } from "./group-types-replication.js";
 
 export const communityGroupTypeRolesVersion = 19;
+export const communityGroupTypeRoleMfaVersion = 26;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const control = /[\u0000-\u001f\u007f]/u;
 type Db = Pick<PoolClient, "query">;
@@ -19,6 +20,8 @@ type RoleDefinition = {
   archived_at: string | null;
   revision: number;
   growth_step_id: string | null;
+  mfa_required: boolean;
+  mfa_policy_revision: number;
 };
 
 type RoleAssignment = { group_id: string; contact_id: string; group_type_role_id: string };
@@ -38,8 +41,8 @@ function validText(value: unknown, maximum: number, minimum: number) {
   return length >= minimum && length <= maximum;
 }
 
-function validDefinition(value: unknown): value is RoleDefinition {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 11) return false;
+function validDefinition(value: unknown, hasMfa: boolean): value is RoleDefinition {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== (hasMfa ? 13 : 11)) return false;
   const row = value as Partial<RoleDefinition>;
   return validUuid(row.id) && validUuid(row.group_type_id)
     && validText(row.name, 80, 1) && validText(row.abbreviation, 24, 1)
@@ -49,7 +52,11 @@ function validDefinition(value: unknown): value is RoleDefinition {
     && typeof row.revision === "number" && Number.isInteger(row.revision) && row.revision > 0 && row.revision <= 2_147_483_647
     && validGroupTypeSnapshotTimestamp(row.archived_at)
     && (!row.is_default || (row.kind === "participation" && !row.hidden && row.archived_at === null))
-    && (row.growth_step_id === null || validUuid(row.growth_step_id));
+    && (row.growth_step_id === null || validUuid(row.growth_step_id))
+    && (hasMfa
+      ? typeof row.mfa_required === "boolean" && typeof row.mfa_policy_revision === "number" && Number.isInteger(row.mfa_policy_revision)
+        && row.mfa_policy_revision >= (row.mfa_required ? 1 : 0) && row.mfa_policy_revision <= row.revision
+      : !Object.hasOwn(row, "mfa_required") && !Object.hasOwn(row, "mfa_policy_revision"));
 }
 
 function validAssignment(value: unknown): value is RoleAssignment {
@@ -73,11 +80,12 @@ export function groupTypeRolesFromSnapshot(
     || !Array.isArray(groupMemberTypeRoles) || groupMemberTypeRoles.length > 500_000) {
     throw new Error("The Community group type role snapshot is invalid or exceeds the supported limits.");
   }
+  const hasMfa = snapshot.version >= communityGroupTypeRoleMfaVersion;
   const typeIds = new Set(types.map(type => type.id));
   const roleIds = new Set<string>();
   const defaultTypes = new Set<string>();
   for (const row of groupTypeRoleDefinitions) {
-    if (!validDefinition(row) || roleIds.has(row.id) || !typeIds.has(row.group_type_id)) {
+    if (!validDefinition(row, hasMfa) || roleIds.has(row.id) || !typeIds.has(row.group_type_id)) {
       throw new Error("The Community snapshot contains an invalid or duplicate group type role.");
     }
     roleIds.add(row.id);
@@ -95,7 +103,10 @@ export function groupTypeRolesFromSnapshot(
     if (memberIds.has(key)) throw new Error("The Community snapshot assigns more than one type role to a group member.");
     memberIds.add(key);
   }
-  return { groupTypeRoleDefinitions, groupMemberTypeRoles };
+  return {
+    groupTypeRoleDefinitions: hasMfa ? groupTypeRoleDefinitions : groupTypeRoleDefinitions.map(row => ({ ...row, mfa_required: false, mfa_policy_revision: 0 })),
+    groupMemberTypeRoles,
+  };
 }
 
 export const missingGroupTypeRoleGrowthSteps = "Community group type roles require the corresponding People Records growth steps.";
@@ -128,7 +139,7 @@ export async function groupTypeRoleGrowthStepsAvailable(
 
 export async function loadGroupTypeRoles(client: Db, departmentId: string): Promise<GroupTypeRoles> {
   const { rows: groupTypeRoleDefinitions } = await client.query<RoleDefinition>(
-    `SELECT id,group_type_id,name,abbreviation,kind,hidden,is_default,position,revision,growth_step_id,
+    `SELECT id,group_type_id,name,abbreviation,kind,hidden,is_default,position,revision,growth_step_id,mfa_required,mfa_policy_revision,
             to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at
        FROM group_type_role_definitions WHERE department_id=$1 ORDER BY id`,
     [departmentId],
@@ -146,6 +157,25 @@ export async function protectExistingGroupTypeRoles(client: Db, departmentId: st
   if (rowCount) throw new Error("The incoming Community snapshot omits existing managed group type roles.");
 }
 
+/** Roles are archived rather than removed, so recorded MFA history must remain present and monotonic. */
+export async function protectExistingGroupTypeRoleMfa(client: Db, departmentId: string, incoming?: GroupTypeRoles) {
+  const { rows: existing } = await client.query<Pick<RoleDefinition, "id" | "group_type_id" | "mfa_required" | "mfa_policy_revision" | "archived_at">>(
+    `SELECT id,group_type_id,mfa_required,mfa_policy_revision,archived_at
+       FROM group_type_role_definitions WHERE department_id=$1 AND mfa_policy_revision>0`, [departmentId],
+  );
+  if (!existing.length) return;
+  const byId = new Map(incoming?.groupTypeRoleDefinitions.map(row => [row.id,row]));
+  for (const local of existing) {
+    const remote = byId.get(local.id);
+    if (!remote) throw new Error("The incoming Community snapshot omits existing group type role MFA policy history.");
+    if (remote.group_type_id !== local.group_type_id || remote.mfa_policy_revision < local.mfa_policy_revision
+      || (remote.mfa_policy_revision === local.mfa_policy_revision && (remote.mfa_required !== local.mfa_required
+        || (local.mfa_required && Boolean(remote.archived_at) !== Boolean(local.archived_at))))) {
+      throw new Error("The incoming Community snapshot conflicts with existing group type role MFA policy history.");
+    }
+  }
+}
+
 export async function clearGroupTypeRoles(client: Db, departmentId: string) {
   await client.query("DELETE FROM group_member_type_roles WHERE department_id=$1", [departmentId]);
   await client.query("DELETE FROM group_type_role_definitions WHERE department_id=$1", [departmentId]);
@@ -156,11 +186,11 @@ export async function restoreGroupTypeRoles(client: Db, departmentId: string, ro
     const batch = roles.groupTypeRoleDefinitions.slice(first, first + 500);
     await client.query(
       `INSERT INTO group_type_role_definitions
-         (id,department_id,group_type_id,name,abbreviation,kind,hidden,is_default,position,archived_at,revision,growth_step_id)
+         (id,department_id,group_type_id,name,abbreviation,kind,hidden,is_default,position,archived_at,revision,growth_step_id,mfa_required,mfa_policy_revision)
        SELECT incoming.id,$1,incoming.group_type_id,incoming.name,incoming.abbreviation,incoming.kind,
-              incoming.hidden,incoming.is_default,incoming.position,incoming.archived_at,incoming.revision,incoming.growth_step_id
+              incoming.hidden,incoming.is_default,incoming.position,incoming.archived_at,incoming.revision,incoming.growth_step_id,incoming.mfa_required,incoming.mfa_policy_revision
        FROM jsonb_to_recordset($2::jsonb) incoming(id uuid,group_type_id uuid,name text,abbreviation text,
-         kind text,hidden boolean,is_default boolean,position integer,archived_at timestamptz,revision integer,growth_step_id uuid)`,
+         kind text,hidden boolean,is_default boolean,position integer,archived_at timestamptz,revision integer,growth_step_id uuid,mfa_required boolean,mfa_policy_revision integer)`,
       [departmentId, JSON.stringify(batch)],
     );
   }

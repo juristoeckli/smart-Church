@@ -166,7 +166,7 @@ type Db = Pick<PoolClient,"query">;
 type MfaAccount = {
   id: string; username: string; password_hash: string | null; is_enabled: boolean; is_service_user: boolean; is_demo_account: boolean;
   role: string; server_permissions: string[]; must_change_password: boolean; can_change_password: boolean;
-  mfa_required: boolean; mfa_secret: string | null; mfa_last_used_step: string | null;
+  mfa_required: boolean; mfa_group_required: boolean; mfa_person_required: boolean; mfa_secret: string | null; mfa_last_used_step: string | null;
   mfa_recovery_hashes: unknown; mfa_revision: number; mfa_recovery_generation: number; mfa_failed_attempts: number; mfa_locked_until: Date | null;
 };
 export type MfaChallengeMode = "login" | "required_enrollment" | "settings_enrollment";
@@ -180,20 +180,37 @@ export type MfaChallengeResult = MfaFailure
   | { status: "not_required"; passwordHash: string; mfaRevision: number }
   | { status: "challenge"; mode: MfaChallengeMode; token: string; expiresAt: string; revision: number; secret?: string; otpauthUri?: string };
 type MfaPolicyResult = MfaFailure | { status: "updated"; mfaRevision: number };
-type MfaStatus = { required: boolean; enabled: boolean; revision: number; recoveryCodesRemaining: number; available: boolean };
+type MfaStatus = { required: boolean; directRequired: boolean; groupRequired: boolean; personRequired: boolean; enabled: boolean; revision: number; recoveryCodesRemaining: number; available: boolean };
 const accountColumns = "id,username,password_hash,is_enabled,is_service_user,is_demo_account,role,server_permissions,must_change_password,can_change_password,mfa_required,mfa_secret,mfa_last_used_step,mfa_recovery_hashes,mfa_revision,mfa_recovery_generation,mfa_failed_attempts,mfa_locked_until";
 
+const derivedPolicyColumns = "account_group_mfa_required(id) AS mfa_group_required, account_person_mfa_required(id) AS mfa_person_required";
+function effectiveMfaRequired(user: MfaAccount) {
+  return user.mfa_required || user.mfa_group_required || user.mfa_person_required;
+}
 export async function readMfaStatus(db: Db, userId: string): Promise<MfaStatus | null> {
   if (!uuidPattern.test(userId)) return null;
-  const { rows: [user] } = await db.query<MfaAccount>("SELECT " + accountColumns + " FROM app_users WHERE id=$1",[userId]);
-  return user ? { required: user.mfa_required, enabled: user.mfa_secret !== null, revision: user.mfa_revision,
+  const { rows: [user] } = await db.query<MfaAccount>("SELECT " + accountColumns + "," + derivedPolicyColumns + " FROM app_users WHERE id=$1",[userId]);
+  return user ? { required: effectiveMfaRequired(user), directRequired: user.mfa_required, groupRequired: user.mfa_group_required, personRequired: user.mfa_person_required, enabled: user.mfa_secret !== null, revision: user.mfa_revision,
     recoveryCodesRemaining: validMfaRecoveryHashes(user.mfa_recovery_hashes) ? user.mfa_recovery_hashes.length : 0,
     available: mfaKeyAvailable() && !user.is_demo_account && !user.is_service_user } : null;
 }
 async function lockedAccount(client: PoolClient,userId: string) {
   const { rows: [user] } = await client.query<MfaAccount>("SELECT " + accountColumns + " FROM app_users WHERE id=$1 FOR UPDATE",[userId]);
-  return user;
+  if (!user) return undefined;
+  const { rows: [policy] } = await client.query<Pick<MfaAccount, "mfa_group_required" | "mfa_person_required">>(
+    "SELECT " + derivedPolicyColumns + " FROM app_users WHERE id=$1", [userId],
+  );
+  return { ...user, ...policy };
 }
+async function currentMfaSession(client: PoolClient, user: MfaAccount, sessionHash?: string) {
+  if (sessionHash === undefined) return true;
+  const { rows: [session] } = await client.query<{mfa_verified:boolean}>(
+    "SELECT mfa_verified FROM auth_sessions WHERE user_id=$1 AND token_hash=$2 AND mfa_revision=$3 AND expires_at>clock_timestamp() FOR UPDATE",
+    [user.id,sessionHash,user.mfa_revision],
+  );
+  return Boolean(session && ((session.mfa_verified && user.mfa_secret !== null) || (!user.mfa_secret && !effectiveMfaRequired(user))));
+}
+
 function interactiveAccount(user: MfaAccount | undefined): user is MfaAccount & { password_hash: string } {
   return Boolean(user && user.is_enabled && !user.is_service_user && typeof user.password_hash === "string" && user.password_hash);
 }
@@ -267,16 +284,17 @@ function provisioningUri(username: string,secret: string) {
 }
 
 /** The caller has already verified this password; verify it again against the locked row. */
-export async function beginMfaChallenge(pool: Pool,userId: string,passwordHash: string,purpose: "login" | "settings",expectedRevision?: number): Promise<MfaChallengeResult> {
+export async function beginMfaChallenge(pool: Pool,userId: string,passwordHash: string,purpose: "login" | "settings",expectedRevision?: number,sessionHash?:string): Promise<MfaChallengeResult> {
   if (!uuidPattern.test(userId) || (purpose !== "login" && purpose !== "settings")) return { status: "invalid" };
   return transaction(pool,async client => {
     const user = await lockedAccount(client,userId);
     if (!interactiveAccount(user)) return { status: "invalid" };
     if (!sameString(user.password_hash,passwordHash) || (expectedRevision !== undefined && user.mfa_revision !== expectedRevision)
       || (purpose === "settings" && expectedRevision === undefined)) return { status: "stale" };
-    if (user.is_demo_account && (purpose === "settings" || user.mfa_required || user.mfa_secret)) return { status: "invalid" };
+    if (user.is_demo_account && (purpose === "settings" || effectiveMfaRequired(user) || user.mfa_secret)) return { status: "invalid" };
+    if (purpose === "settings" && !await currentMfaSession(client,user,sessionHash)) return { status: "stale" };
     if (purpose === "settings" && user.mfa_secret) return { status: "already_enabled" };
-    if (purpose === "login" && !user.mfa_required && !user.mfa_secret) return { status: "not_required",passwordHash:user.password_hash,mfaRevision:user.mfa_revision };
+    if (purpose === "login" && !effectiveMfaRequired(user) && !user.mfa_secret) return { status: "not_required",passwordHash:user.password_hash,mfaRevision:user.mfa_revision };
     if (!mfaKeyAvailable()) return { status: "unavailable" };
     const now = Date.now(), locked = lockFailure(user,now);
     if (locked) return locked;
@@ -299,7 +317,7 @@ export async function beginMfaChallenge(pool: Pool,userId: string,passwordHash: 
 }
 
 /** Complete only a challenge of the caller's expected mode. Settings challenges require the authenticated user. */
-export async function completeMfaChallenge(pool: Pool,token: string,code: unknown,mode: MfaChallengeMode,authenticatedUserId?: string): Promise<MfaVerified | MfaFailure> {
+export async function completeMfaChallenge(pool: Pool,token: string,code: unknown,mode: MfaChallengeMode,authenticatedUserId?: string,sessionHash?:string): Promise<MfaVerified | MfaFailure> {
   if (typeof token !== "string" || !tokenPattern.test(token) || !canonicalBase64Url(token,32)
     || (mode === "settings_enrollment" && (!authenticatedUserId || !uuidPattern.test(authenticatedUserId)))
     || (mode !== "settings_enrollment" && authenticatedUserId !== undefined)) return {status:"invalid"};
@@ -310,6 +328,7 @@ export async function completeMfaChallenge(pool: Pool,token: string,code: unknow
     if (!lookup || (authenticatedUserId && lookup.user_id!==authenticatedUserId.toLowerCase())) return {status:"invalid"};
     const user = await lockedAccount(client,lookup.user_id);
     if (!interactiveAccount(user) || user.is_demo_account) return {status:"invalid"};
+    if (mode === "settings_enrollment" && !await currentMfaSession(client,user,sessionHash)) return {status:"stale"};
     const {rows:[pending]}=await client.query<Pending>(`
       SELECT user_id,token_hash,kind,seed_cipher,expected_revision,password_fingerprint,expires_at,attempts
       FROM auth_mfa_pending WHERE user_id=$1 AND token_hash=$2 AND kind=$3 FOR UPDATE`,[user.id,hash,mode]);
@@ -320,7 +339,7 @@ export async function completeMfaChallenge(pool: Pool,token: string,code: unknow
       return {status:"expired"};
     }
     const validState = mode === "login" ? user.mfa_secret !== null
-      : !user.mfa_secret && (mode === "settings_enrollment" || user.mfa_required);
+      : !user.mfa_secret && (mode === "settings_enrollment" || effectiveMfaRequired(user));
     if (!validState || pending.expected_revision!==user.mfa_revision || !sameString(pending.password_fingerprint,passwordFingerprint(user.password_hash))) {
       await client.query("DELETE FROM auth_mfa_pending WHERE user_id=$1 AND token_hash=$2",[user.id,hash]);
       return {status:"stale"};
@@ -351,14 +370,15 @@ export async function completeMfaChallenge(pool: Pool,token: string,code: unknow
   });
 }
 
-async function changeSelfMfa(pool: Pool,userId:string,passwordHash:string,expectedRevision:number,code:unknown,action:"disable"|"rotate"):Promise<MfaVerified | MfaFailure> {
+async function changeSelfMfa(pool: Pool,userId:string,passwordHash:string,expectedRevision:number,code:unknown,action:"disable"|"rotate",sessionHash?:string):Promise<MfaVerified | MfaFailure> {
   if (!uuidPattern.test(userId)) return {status:"invalid"};
   return transaction(pool,async client=>{
     const user=await lockedAccount(client,userId);
     if (!interactiveAccount(user) || user.is_demo_account) return {status:"invalid"};
     if (user.mfa_revision!==expectedRevision || !sameString(user.password_hash,passwordHash) || user.mfa_revision>=maxRevision || user.mfa_recovery_generation>=maxRevision) return {status:"stale"};
+    if (!await currentMfaSession(client,user,sessionHash)) return {status:"stale"};
     if (!user.mfa_secret) return {status:"not_enabled"};
-    if (action==="disable" && user.mfa_required) return {status:"required"};
+    if (action==="disable" && effectiveMfaRequired(user)) return {status:"required"};
     const now=Date.now(),locked=lockFailure(user,now);
     if (locked) return locked;
     const factor=checkFactor(user,code,now);
@@ -379,17 +399,21 @@ async function changeSelfMfa(pool: Pool,userId:string,passwordHash:string,expect
     return verifiedResult(user,revision,recovery.codes);
   });
 }
-export function disableMfa(pool:Pool,userId:string,passwordHash:string,expectedRevision:number,code:unknown) {
-  return changeSelfMfa(pool,userId,passwordHash,expectedRevision,code,"disable");
+export function disableMfa(pool:Pool,userId:string,passwordHash:string,expectedRevision:number,code:unknown,sessionHash?:string) {
+  return changeSelfMfa(pool,userId,passwordHash,expectedRevision,code,"disable",sessionHash);
 }
-export function rotateMfaRecoveryCodes(pool:Pool,userId:string,passwordHash:string,expectedRevision:number,code:unknown) {
-  return changeSelfMfa(pool,userId,passwordHash,expectedRevision,code,"rotate");
+export function rotateMfaRecoveryCodes(pool:Pool,userId:string,passwordHash:string,expectedRevision:number,code:unknown,sessionHash?:string) {
+  return changeSelfMfa(pool,userId,passwordHash,expectedRevision,code,"rotate",sessionHash);
 }
 
 /** Lock actor and target in a stable order before rechecking current administrative authority. */
 async function lockedMfaAdminAccounts(client: PoolClient,userId: string,actorId: string) {
   const {rows}=await client.query<MfaAccount>("SELECT "+accountColumns+" FROM app_users WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",[[userId,actorId]]);
-  const target=rows.find(row=>row.id===userId.toLowerCase()), actor=rows.find(row=>row.id===actorId.toLowerCase());
+  const {rows: policies} = await client.query<Pick<MfaAccount, "id"|"mfa_group_required"|"mfa_person_required">>(
+    "SELECT id,"+derivedPolicyColumns+" FROM app_users WHERE id=ANY($1::uuid[])", [[userId,actorId]],
+  );
+  const accounts = rows.map(row => ({...row,...policies.find(policy => policy.id===row.id)}));
+  const target=accounts.find(row=>row.id===userId.toLowerCase()), actor=accounts.find(row=>row.id===actorId.toLowerCase());
   return {target,actor};
 }
 function mfaAdminAllowed(actor: MfaAccount | undefined,reset: boolean) {
@@ -398,13 +422,14 @@ function mfaAdminAllowed(actor: MfaAccount | undefined,reset: boolean) {
 }
 
 /** The route authenticates the actor; authority and revisions are rechecked under lock. */
-export async function setMfaRequired(pool:Pool,userId:string,required:boolean,expectedRevision:number,actorId:string,actorExpectedRevision?:number):Promise<MfaPolicyResult> {
+export async function setMfaRequired(pool:Pool,userId:string,required:boolean,expectedRevision:number,actorId:string,actorExpectedRevision?:number,sessionHash?:string):Promise<MfaPolicyResult> {
   if (!uuidPattern.test(userId) || !uuidPattern.test(actorId) || typeof required!=="boolean") return {status:"invalid"};
   return transaction(pool,async client=>{
     const {target:user,actor}=await lockedMfaAdminAccounts(client,userId,actorId);
     if (!mfaAdminAllowed(actor,false) || !actor || !user || user.is_service_user || user.is_demo_account
       || (user.role==="server_admin" && actor.role!=="server_admin")) return {status:"invalid"};
     if (user.mfa_revision!==expectedRevision || (actorExpectedRevision!==undefined && actor.mfa_revision!==actorExpectedRevision)) return {status:"stale"};
+    if (!await currentMfaSession(client,actor,sessionHash)) return {status:"stale"};
     if (user.mfa_required===required) return {status:"updated",mfaRevision:user.mfa_revision};
     if (user.mfa_revision>=maxRevision) return {status:"stale"};
     if (required && !mfaKeyAvailable()) return {status:"unavailable"};
@@ -415,7 +440,7 @@ export async function setMfaRequired(pool:Pool,userId:string,required:boolean,ex
     return {status:"updated",mfaRevision:revision};
   });
 }
-export async function resetMfa(pool:Pool,userId:string,expectedRevision:number,actorId:string,actorExpectedRevision?:number,actorExpectedPasswordHash?:string):Promise<MfaPolicyResult> {
+export async function resetMfa(pool:Pool,userId:string,expectedRevision:number,actorId:string,actorExpectedRevision?:number,actorExpectedPasswordHash?:string,sessionHash?:string):Promise<MfaPolicyResult> {
   if (!uuidPattern.test(userId) || !uuidPattern.test(actorId) || userId.toLowerCase()===actorId.toLowerCase()) return {status:"invalid"};
   return transaction(pool,async client=>{
     const {target:user,actor}=await lockedMfaAdminAccounts(client,userId,actorId);
@@ -424,6 +449,7 @@ export async function resetMfa(pool:Pool,userId:string,expectedRevision:number,a
       || (actorExpectedPasswordHash!==undefined && (!actor.password_hash || !sameString(actor.password_hash,actorExpectedPasswordHash)))
       || user.mfa_revision>=maxRevision || user.mfa_recovery_generation>=maxRevision) return {status:"stale"};
     const revision=user.mfa_revision+1;
+    if (!await currentMfaSession(client,actor,sessionHash)) return {status:"stale"};
     // Reset the factor but preserve a mandatory-enrollment policy.
     await client.query(`UPDATE app_users SET mfa_secret=NULL,mfa_last_used_step=NULL,mfa_recovery_hashes='[]'::jsonb,
       mfa_revision=$2,mfa_recovery_generation=mfa_recovery_generation+1,mfa_failed_attempts=0,mfa_locked_until=NULL,api_key_hash=NULL WHERE id=$1`,[user.id,revision]);
@@ -438,13 +464,14 @@ export async function purgeExpiredMfaChallenges(db: Db) {
 }
 
 /** Password-verified sensitive account operation, with a fresh factor if enrolled. */
-export async function verifyMfaForSensitiveAction(pool:Pool,userId:string,passwordHash:string,expectedRevision:number,code:unknown):Promise<MfaVerified | MfaFailure> {
+export async function verifyMfaForSensitiveAction(pool:Pool,userId:string,passwordHash:string,expectedRevision:number,code:unknown,sessionHash?:string):Promise<MfaVerified | MfaFailure> {
   if (!uuidPattern.test(userId)) return {status:"invalid"};
   return transaction(pool,async client=>{
     const user=await lockedAccount(client,userId);
     if (!interactiveAccount(user) || user.is_demo_account) return {status:"invalid"};
     if (user.mfa_revision!==expectedRevision || !sameString(user.password_hash,passwordHash)) return {status:"stale"};
-    if (!user.mfa_secret) return user.mfa_required ? {status:"required"} : verifiedResult(user,user.mfa_revision);
+    if (!await currentMfaSession(client,user,sessionHash)) return {status:"stale"};
+    if (!user.mfa_secret) return effectiveMfaRequired(user) ? {status:"required"} : verifiedResult(user,user.mfa_revision);
     const now=Date.now(),locked=lockFailure(user,now);
     if (locked) return locked;
     const factor=checkFactor(user,code,now);

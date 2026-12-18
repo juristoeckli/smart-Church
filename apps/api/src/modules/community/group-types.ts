@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { mfaKeyAvailable } from "../../auth-mfa.js";
 import { groupCatalogWriter, type GroupCatalogDepartment } from "./group-directory-catalog.js";
 import { readGroupInfoAccount } from "./group-info-access.js";
 import { readGroupTypeRoles } from "./group-type-roles.js";
@@ -195,6 +196,20 @@ export function registerGroupTypes(routes: FastifyInstance, context: ModuleServe
     if (!values) { reply.code(400); return { error: "Enter valid group type details." }; }
     const position = input.position ?? previous.position;
     const archived = input.archived ?? Boolean(previous.archivedAt);
+    if (archived !== Boolean(previous.archivedAt)) {
+      const requiredRoles = await db.query(
+        "SELECT 1 FROM group_type_role_definitions WHERE department_id=$1 AND group_type_id=$2 AND mfa_required LIMIT 1",
+        [departmentId, id],
+      );
+      if (requiredRoles.rowCount && !await context.validateAccountSecuritySession?.(request, db, departmentId, "groups_manage")) {
+        reply.code(403);
+        return { error: "Account security management is required to archive or restore a group type with MFA policies." };
+      }
+      if (requiredRoles.rowCount && !archived && !mfaKeyAvailable()) {
+        reply.code(503);
+        return { error: "Two-factor authentication is unavailable." };
+      }
+    }
     const requiresLeader = input.requiresLeader ?? previous.requiresLeader;
     const showInPersonCreation = input.showInPersonCreation ?? previous.showInPersonCreation;
     if (values.name === previous.name && values.pluralName === previous.pluralName && values.code === previous.code

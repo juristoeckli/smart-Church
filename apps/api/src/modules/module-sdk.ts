@@ -6,6 +6,8 @@ import { IsolatedModuleProcess } from "./isolated-module-process.js";
 
 export type ReplicationExportContext = {
   moduleIds: ReadonlySet<string>;
+  /** Decoded, dependency-validated incoming modules, available during target checks and preparation. */
+  snapshots?: ReadonlyMap<string, unknown>;
 };
 
 export type ModuleReplicationAdapter = {
@@ -59,6 +61,7 @@ export interface ModuleServerContext {
   getDefaultDepartmentId: () => string;
   resolveDepartmentId: (request: FastifyRequest, reply: FastifyReply, requireSiteAdmin?: boolean, allowQueryLocation?: boolean, requiredPermission?: LocationPermission) => Promise<string | null>;
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
+  validateAccountSecuritySession?: (request: FastifyRequest, client: PoolClient, departmentId: string, permission: LocationPermission) => Promise<boolean>;
   getVideoWorker: () => {
     state: { state: string; error: string | null };
     request: (operation: string, data: Record<string, unknown>, departmentId: string, actor: string, timeout: number) => Promise<unknown>;

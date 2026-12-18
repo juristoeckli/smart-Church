@@ -30,8 +30,11 @@ import {
   loadWebsitePeopleImport, protectWebsitePeopleImport, websitePeopleImportFromSnapshot,
   websitePeoplePayloadVersion, type WebsitePeopleImportSnapshot,
 } from "./website-people-import-replication.js";
-import { assertPeopleNoteDependencies, checkPeopleNoteScope, peopleNoteVisibilityAdapterVersion, peopleNoteVisibilityPayloadVersion,
+import { assertPeopleNoteDependencies, checkPeopleNoteScope, peopleNoteVisibilityPayloadVersion,
   peopleNoteWithDefaultVisibility, protectPeopleNoteVisibility, validatePeopleNoteRows } from "./note-visibility-replication.js";
+import { assertPersonMfaDependencies, clearPersonMfaPolicies, loadPersonMfaPolicies, peopleMfaPolicyAdapterVersion,
+  peopleMfaPolicyPayloadVersion, protectExistingPersonMfaPolicies, readPersonMfaPolicies, restorePersonMfaPolicies, scopedPersonMfaContactIds,
+  type PersonMfaPolicy } from "./person-mfa-replication.js";
 
 const tables = {
   fields: { name: "people_record_fields", key: "id", columns: "id label field_key field_type options required active position created_at updated_at visibility tag_color category text_max_length show_on_create" },
@@ -69,10 +72,14 @@ type SectionsSnapshot = Omit<TagsSnapshot, "version"> & {
 type ContactSnapshot = Omit<SectionsSnapshot, "version"> & {
   version: typeof websitePeopleContactPayloadVersion; websitePeopleContact: WebsitePeopleContactSnapshot;
 };
-type CurrentSnapshot = Omit<ContactSnapshot, "version"> & { version: typeof peopleNoteVisibilityPayloadVersion };
-type Snapshot = (({ version: 1 } | ImportSnapshot | PublicationSnapshot | PortraitSnapshot | TagsSnapshot) & Record<Table, Row[]>) | SectionsSnapshot | ContactSnapshot | CurrentSnapshot;
-function hasWebsitePeopleContact(snapshot: Snapshot): snapshot is ContactSnapshot | CurrentSnapshot {
-  return snapshot.version === websitePeopleContactPayloadVersion || snapshot.version === peopleNoteVisibilityPayloadVersion;
+type NotesSnapshot = Omit<ContactSnapshot, "version"> & { version: typeof peopleNoteVisibilityPayloadVersion };
+type CurrentSnapshot = Omit<NotesSnapshot, "version"> & { version: typeof peopleMfaPolicyPayloadVersion; personMfaPolicies: PersonMfaPolicy[] };
+type Snapshot = (({ version: 1 } | ImportSnapshot | PublicationSnapshot | PortraitSnapshot | TagsSnapshot) & Record<Table, Row[]>) | SectionsSnapshot | ContactSnapshot | NotesSnapshot | CurrentSnapshot;
+function hasWebsitePeopleContact(snapshot: Snapshot): snapshot is ContactSnapshot | NotesSnapshot | CurrentSnapshot {
+  return snapshot.version === websitePeopleContactPayloadVersion || snapshot.version === peopleNoteVisibilityPayloadVersion || snapshot.version === peopleMfaPolicyPayloadVersion;
+}
+function personPolicies(snapshot: Snapshot) {
+  return snapshot.version === peopleMfaPolicyPayloadVersion ? snapshot.personMfaPolicies : undefined;
 }
 const keys = Object.keys(tables) as Table[];
 const dateColumns = new Set(["expires_at", "date_value", "due_on"]);
@@ -93,12 +100,13 @@ function readSnapshot(input: unknown): Snapshot {
   if (!record(input) || (input.version !== 1 && input.version !== websitePeoplePayloadVersion
     && input.version !== websitePeoplePublicationPayloadVersion && input.version !== websitePeoplePortraitPayloadVersion
     && input.version !== websitePeopleTagsPayloadVersion && input.version !== websitePeopleSectionsPayloadVersion
-    && input.version !== websitePeopleContactPayloadVersion && input.version !== peopleNoteVisibilityPayloadVersion)) {
+    && input.version !== websitePeopleContactPayloadVersion && input.version !== peopleNoteVisibilityPayloadVersion && input.version !== peopleMfaPolicyPayloadVersion)) {
     throw new Error("The People Records snapshot is invalid.");
   }
-  if (input.version === peopleNoteVisibilityPayloadVersion) {
+  if (input.version >= peopleNoteVisibilityPayloadVersion) {
     const fields = ["version", "sourceDepartmentId", "websitePeopleImport", "websitePeoplePublication", "websitePeoplePortraits",
-      "websitePeopleTags", "websitePeopleSections", "websitePeopleContact", ...keys];
+      "websitePeopleTags", "websitePeopleSections", "websitePeopleContact", ...keys,
+      ...(input.version === peopleMfaPolicyPayloadVersion ? ["personMfaPolicies"] : [])];
     if (Object.keys(input).length !== fields.length || !fields.every(field => Object.hasOwn(input, field))) {
       throw new Error("The People Records snapshot is invalid.");
     }
@@ -108,7 +116,8 @@ function readSnapshot(input: unknown): Snapshot {
     || (input.version < websitePeoplePortraitPayloadVersion && Object.hasOwn(input, "websitePeoplePortraits"))
     || (input.version < websitePeopleTagsPayloadVersion && Object.hasOwn(input, "websitePeopleTags"))
     || (input.version < websitePeopleSectionsPayloadVersion && Object.hasOwn(input, "websitePeopleSections"))
-    || (input.version < websitePeopleContactPayloadVersion && Object.hasOwn(input, "websitePeopleContact"))) {
+    || (input.version < websitePeopleContactPayloadVersion && Object.hasOwn(input, "websitePeopleContact"))
+    || (input.version < peopleMfaPolicyPayloadVersion && Object.hasOwn(input, "personMfaPolicies"))) {
     throw new Error("The People Records snapshot is invalid.");
   }
   const website = input.version !== 1 ? websitePeopleImportFromSnapshot(input.websitePeopleImport, input.sourceDepartmentId) : null;
@@ -130,13 +139,14 @@ function readSnapshot(input: unknown): Snapshot {
     }
   }
   validatePeopleNoteRows(input.notes as Row[], input.version);
+  const personMfaPolicies = input.version === peopleMfaPolicyPayloadVersion ? readPersonMfaPolicies(input.personMfaPolicies) : [];
   if (input.version >= websitePeoplePublicationPayloadVersion && (input.consents as Row[]).some(row =>
     !isWebsitePeoplePublicationTimestamp(row.captured_at) || !isWebsitePeoplePublicationTimestamp(row.created_at))) {
     throw new Error("People Records consent timestamps are invalid.");
   }
   const websiteRecords = (website ? Number(Boolean(website.settings)) + website.drafts.length : 0)
     + (publication ? Number(Boolean(publication.settings)) + publication.cards.length : 0) + (portraits?.portraits.length ?? 0)
-    + (tags ? tags.tags.length + tags.assignments.length : 0) + sections.length;
+    + (tags ? tags.tags.length + tags.assignments.length : 0) + sections.length + personMfaPolicies.length;
   if (keys.reduce((total, key) => total + (input[key] as Row[]).length, websiteRecords) > maxRecords) throw new Error(overLimit);
   if (input.version >= websitePeopleContactPayloadVersion && publication) {
     const contact = websitePeopleContactFromSnapshot(input.websitePeopleContact, publication, sections);
@@ -167,6 +177,8 @@ async function readiness(client: Pick<PoolClient, "query">, departmentId: string
       FROM people_website_card_tags item WHERE department_id=$1
     UNION ALL SELECT count(*),COALESCE(sum(octet_length(row_to_json(item)::text)),0)
       FROM people_website_sections item WHERE department_id=$1
+    UNION ALL SELECT count(*),COALESCE(sum(octet_length(row_to_json(item)::text)),0)
+      FROM person_mfa_policies item WHERE department_id=$1
   ) SELECT sum(records)::text AS count,sum(bytes)::text AS bytes,
     EXISTS(SELECT 1 FROM people_record_saved_views item WHERE item.department_id=$1
       AND NOT EXISTS(SELECT 1 FROM department_memberships member WHERE member.department_id=$1 AND member.user_id=item.user_id))
@@ -180,11 +192,18 @@ async function readiness(client: Pick<PoolClient, "query">, departmentId: string
   return { blockers, recordCount: Number(row.count) };
 }
 
+function incomingMfaContacts(snapshot: Snapshot, core: unknown) {
+  if (snapshot.version !== peopleMfaPolicyPayloadVersion || !record(core) || !record(core.tables)
+    || core.sourceDepartmentId !== snapshot.sourceDepartmentId || !Array.isArray(core.tables.contacts)) return undefined;
+  return scopedPersonMfaContactIds(snapshot.sourceDepartmentId, core.tables.contacts);
+}
+
 function assertDependencies(snapshot: Snapshot, core: unknown, community: unknown) {
   if (!record(core) || !record(core.tables)) throw new Error("People Records standby requires a corresponding Core snapshot.");
   if (snapshot.version !== 1) {
     assertWebsitePeopleImportDependencies(snapshot.websitePeopleImport, snapshot.sourceDepartmentId, core, community);
     assertPeopleNoteDependencies(snapshot.notes, snapshot.sourceDepartmentId, core.tables.contacts);
+    if (snapshot.version === peopleMfaPolicyPayloadVersion) assertPersonMfaDependencies(snapshot.personMfaPolicies, snapshot.sourceDepartmentId, core.tables.contacts);
   }
   if (snapshot.version === websitePeoplePublicationPayloadVersion || snapshot.version === websitePeoplePortraitPayloadVersion
       || snapshot.version === websitePeopleTagsPayloadVersion || (snapshot.version === websitePeopleSectionsPayloadVersion || hasWebsitePeopleContact(snapshot))) {
@@ -229,7 +248,8 @@ function assertDependencies(snapshot: Snapshot, core: unknown, community: unknow
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<CurrentSnapshot> {
   const snapshot = {
-    version: peopleNoteVisibilityPayloadVersion, sourceDepartmentId: departmentId,
+    version: peopleMfaPolicyPayloadVersion, sourceDepartmentId: departmentId,
+    personMfaPolicies: await loadPersonMfaPolicies(client, departmentId),
     websitePeopleImport: await loadWebsitePeopleImport(client, departmentId),
     websitePeoplePublication: await loadWebsitePeoplePublication(client, departmentId),
     websitePeoplePortraits: await loadWebsitePeoplePortraits(client, departmentId),
@@ -291,7 +311,7 @@ function normalizeConsentTimeForComparison(value: unknown) {
 export function registerPeopleRecordsReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: peopleNoteVisibilityAdapterVersion,
+    schemaVersion: peopleMfaPolicyAdapterVersion,
     async requiresSnapshot(departmentId) {
       if (!pool || !isDatabaseReady()) return false;
       return Boolean((await readiness(pool, departmentId)).recordCount);
@@ -306,6 +326,7 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       if (blockers.length) throw new Error(blockers.join(" "));
       const snapshot = await collect(client, departmentId);
       await checkPeopleNoteScope(client, departmentId, snapshot.notes);
+      await protectExistingPersonMfaPolicies(client, departmentId, snapshot.personMfaPolicies);
       await checkWebsitePeopleImportScope(client, departmentId, snapshot.websitePeopleImport);
       await checkWebsitePeoplePublicationScope(client, departmentId, snapshot.websitePeoplePublication);
       await checkWebsitePeopleTagScope(client, departmentId, snapshot.websitePeopleTags);
@@ -344,7 +365,7 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
         assertDependencies(readSnapshot(input), dependencies.get("core-site"), dependencies.get("community"));
       },
     },
-    async validateRestoreTarget(client, departmentId, input) {
+    async validateRestoreTarget(client, departmentId, input, context) {
       if (input === undefined) {
         if ((await readiness(client, departmentId)).recordCount) throw new Error("The incoming standby snapshot omits existing People Records data.");
         return;
@@ -352,6 +373,7 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       const snapshot = readSnapshot(input);
       await protectPeopleNoteVisibility(client, departmentId, snapshot.version);
       await checkPeopleNoteScope(client, departmentId, snapshot.notes);
+      await protectExistingPersonMfaPolicies(client, departmentId, personPolicies(snapshot), incomingMfaContacts(snapshot, context?.snapshots?.get("core-site")));
       if (snapshot.version < websitePeopleContactPayloadVersion) await protectWebsitePeopleContact(client, departmentId);
       if (snapshot.version === 1) await protectWebsitePeopleImport(client, departmentId);
       else await checkWebsitePeopleImportScope(client, departmentId, snapshot.websitePeopleImport);
@@ -365,11 +387,13 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
         await checkWebsitePeopleSectionScope(client, departmentId, snapshot.websitePeopleSections, snapshot.websitePeoplePublication, snapshot.websitePeopleTags);
       } else await protectWebsitePeopleSections(client, departmentId);
     },
-    async prepareRestore(client, departmentId, input) {
+    async prepareRestore(client, departmentId, input, context) {
       if (input === undefined) return;
       const snapshot = readSnapshot(input);
       await protectPeopleNoteVisibility(client, departmentId, snapshot.version);
       await checkPeopleNoteScope(client, departmentId, snapshot.notes);
+      await protectExistingPersonMfaPolicies(client, departmentId, personPolicies(snapshot), incomingMfaContacts(snapshot, context?.snapshots?.get("core-site")));
+      await clearPersonMfaPolicies(client, departmentId);
       if (snapshot.version < websitePeopleContactPayloadVersion) await protectWebsitePeopleContact(client, departmentId);
       if (snapshot.version === 1) await protectWebsitePeopleImport(client, departmentId);
       if (snapshot.version < websitePeoplePortraitPayloadVersion) await protectWebsitePeoplePortraits(client, departmentId);
@@ -388,12 +412,15 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
       const snapshot = readSnapshot(input);
       await protectPeopleNoteVisibility(client, departmentId, snapshot.version);
       await checkPeopleNoteScope(client, departmentId, snapshot.notes);
+      await protectExistingPersonMfaPolicies(client, departmentId, personPolicies(snapshot));
       const owners = [...new Set([...snapshot.views.map((row) => row.user_id), ...snapshot.followups.map((row) => row.owner_user_id)])];
       const mappedOwners = owners.map((id) => restoreContext.userIdMap.get(String(id)));
       if (mappedOwners.some((id) => !id) || new Set(mappedOwners).size !== owners.length) throw new Error(inactiveOwner);
       const memberships = await client.query("SELECT user_id FROM department_memberships WHERE department_id=$1 AND user_id=ANY($2::uuid[])", [departmentId, mappedOwners]);
       if (memberships.rows.length !== owners.length) throw new Error(inactiveOwner);
       for (const key of keys) await insert(client, departmentId, key, snapshot[key], restoreContext);
+      await clearPersonMfaPolicies(client, departmentId);
+      await restorePersonMfaPolicies(client, departmentId, personPolicies(snapshot) ?? []);
       let websiteRecords = 0;
       if (snapshot.version !== 1) {
         await checkWebsitePeopleImportScope(client, departmentId, snapshot.websitePeopleImport);
@@ -421,11 +448,15 @@ export function registerPeopleRecordsReplication(context: ModuleServerContext) {
         websiteRecords += snapshot.websitePeopleSections.length;
       }
       if (hasWebsitePeopleContact(snapshot)) await insertWebsitePeopleContact(client, departmentId, snapshot.websitePeopleContact);
-      return { recordCount: keys.reduce((sum, key) => sum + snapshot[key].length, websiteRecords) };
+      return { recordCount: keys.reduce((sum, key) => sum + snapshot[key].length, websiteRecords) + (personPolicies(snapshot)?.length ?? 0) };
     },
     async verifySnapshot(client, departmentId, input, restoreContext) {
       const snapshot = readSnapshot(input);
       const actual = await collect(client, departmentId);
+      const expectedPolicies = [...(personPolicies(snapshot) ?? [])].sort((a,b) => a.contact_id.localeCompare(b.contact_id));
+      if (JSON.stringify(canonical(expectedPolicies)) !== JSON.stringify(canonical(actual.personMfaPolicies))) {
+        return { ready: false, blockers: ["People Records person MFA policies differ from the signed snapshot."] };
+      }
       for (const key of keys) {
         const sourceRows = key === "notes" ? snapshot.notes.map(peopleNoteWithDefaultVisibility) : snapshot[key];
         const rows = restoreContext ? sourceRows.map((row) => mappedRow(row, restoreContext)) : sourceRows;

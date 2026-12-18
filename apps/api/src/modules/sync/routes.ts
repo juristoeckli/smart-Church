@@ -361,7 +361,7 @@ async function restoreSiteModules(
     }
     await contract.validate(snapshot, dependencies);
   }
-  const exportContext = replicationExportContext(entries);
+  const exportContext = { ...replicationExportContext(entries), snapshots: new Map([...prepared].map(([moduleId, entry]) => [moduleId, entry.snapshot])) };
   // Check existing cross-module relationships while every parent still exists.
   for (const adapter of adapters.values()) {
     await adapter.validateRestoreTarget?.(client, departmentId, prepared.get(adapter.moduleId)?.snapshot, exportContext);

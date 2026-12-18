@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { mfaKeyAvailable } from "../../auth-mfa.js";
 import { canManagePeopleFields } from "../people-records/field-privacy.js";
 import { readGrowthRoleSteps } from "../people-records/growth-role-steps.js";
 import { groupCatalogWriter, type GroupCatalogDepartment } from "./group-directory-catalog.js";
@@ -16,6 +17,7 @@ type RoleFields = {
   hidden: boolean;
   isDefault: boolean;
   growthStepId: string | null;
+  mfaRequired: boolean;
 };
 type NewRole = Pick<RoleFields, "name" | "abbreviation" | "kind"> & Partial<RoleFields>;
 type RoleChanges = Partial<RoleFields> & { expectedRevision: number; archived?: boolean; position?: number };
@@ -35,8 +37,9 @@ const roleFields = {
   hidden: { type: "boolean" },
   isDefault: { type: "boolean" },
   growthStepId: nullableUuid,
+  mfaRequired: { type: "boolean" },
 } as const;
-const roleColumns = 'id,group_type_id AS "groupTypeId",name,abbreviation,kind,hidden,is_default AS "isDefault",growth_step_id AS "growthStepId",position,archived_at AS "archivedAt",revision';
+const roleColumns = 'id,group_type_id AS "groupTypeId",name,abbreviation,kind,hidden,is_default AS "isDefault",growth_step_id AS "growthStepId",mfa_required AS "mfaRequired",position,archived_at AS "archivedAt",revision';
 const maxPosition = 10_000;
 const maxRevision = 2_147_483_647;
 
@@ -109,6 +112,15 @@ export async function readGroupMemberTypeRoles(db: Query, departmentId: string, 
   return new Map(rows.map(({ contactId, ...assignment }) => [contactId, assignment]));
 }
 
+async function canManageRoleMfa(db: Query, userId: string) {
+  const { rows: [actor] } = await db.query<{ allowed: boolean }>(
+    `SELECT (role='server_admin' OR COALESCE('server_manage'=ANY(server_permissions),false)) AS allowed
+       FROM app_users WHERE id=$1 AND is_enabled AND NOT is_service_user AND NOT is_demo_account
+       AND NOT (must_change_password AND can_change_password)`, [userId],
+  );
+  return actor?.allowed === true;
+}
+
 function normalizeRole(input: RoleFields) {
   const name = input.name.trim();
   const abbreviation = input.abbreviation.trim();
@@ -126,7 +138,9 @@ export function registerGroupTypeRoles(routes: FastifyInstance, context: ModuleS
     if (!current.rowCount) return reply.code(404).send({ error: "Group type not found at this location." });
     const manager = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
     const canEditGrowth = manager && canManagePeopleFields(request);
+    const canManageMfa = Boolean(manager && !request.headers.authorization && request.authenticatedUser && await canManageRoleMfa(context.pool!, request.authenticatedUser.id));
     return {
+      canManageMfa,
       roles: await readGroupTypeRoles(context.pool!, departmentId, manager, request.params.id, canEditGrowth),
       ...(canEditGrowth ? { growthSteps: await readGrowthRoleSteps(context.pool!, departmentId) } : {}),
     };
@@ -139,7 +153,7 @@ export function registerGroupTypeRoles(routes: FastifyInstance, context: ModuleS
     const response = await write(request, reply, async (db, departmentId) => {
       const actor = request.authenticatedUser;
       const account = actor && await readGroupInfoAccount(db, departmentId, actor.id, true);
-      if (!account?.manager) {
+      if (!actor || !account?.manager) {
         reply.code(403);
         return { error: "Your permission to manage group type roles changed." };
       }
@@ -149,9 +163,15 @@ export function registerGroupTypeRoles(routes: FastifyInstance, context: ModuleS
       );
       if (!type) { reply.code(404); return { error: "Group type not found at this location." }; }
       if (type.archived_at) { reply.code(409); return { error: "Restore the group type before changing its roles." }; }
-      const values = normalizeRole({ hidden: false, isDefault: false, growthStepId: null, ...request.body });
+      const values = normalizeRole({ hidden: false, isDefault: false, growthStepId: null, mfaRequired: false, ...request.body });
       if (!values || (values.isDefault && (values.kind !== "participation" || values.hidden))) {
         reply.code(400); return { error: "Enter valid role details. A visible participation role can be the default." };
+      }
+      if (values.mfaRequired && !await context.validateAccountSecuritySession?.(request, db, departmentId, "groups_manage")) {
+        reply.code(403); return { error: "Server management access is required to change a role's MFA requirement." };
+      }
+      if (values.mfaRequired && !mfaKeyAvailable()) {
+        reply.code(503); return { error: "Two-factor authentication is unavailable." };
       }
       if (values.growthStepId && !account.peopleManager) {
         reply.code(403); return { error: "People management access is required to set a role's growth step." };
@@ -163,11 +183,11 @@ export function registerGroupTypeRoles(routes: FastifyInstance, context: ModuleS
         reply.code(409); return { error: "The previous default role cannot be revised further." };
       }
       const { rows: [role] } = await db.query<GroupTypeRole>(
-        `INSERT INTO group_type_role_definitions(id,department_id,group_type_id,name,abbreviation,kind,hidden,is_default,growth_step_id,position)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,
+        `INSERT INTO group_type_role_definitions(id,department_id,group_type_id,name,abbreviation,kind,hidden,is_default,growth_step_id,mfa_required,mfa_policy_revision,position)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$11,CASE WHEN $11 THEN 1 ELSE 0 END,
              (SELECT LEAST(COALESCE(MAX(position)+1,0),$10) FROM group_type_role_definitions WHERE department_id=$2 AND group_type_id=$3))
            RETURNING ${roleColumns}`,
-        [randomUUID(), departmentId, id, values.name, values.abbreviation, values.kind, values.hidden, values.isDefault, values.growthStepId, maxPosition],
+        [randomUUID(), departmentId, id, values.name, values.abbreviation, values.kind, values.hidden, values.isDefault, values.growthStepId, maxPosition, values.mfaRequired],
       );
       savedDepartmentId = departmentId;
       reply.code(201);
@@ -186,7 +206,7 @@ export function registerGroupTypeRoles(routes: FastifyInstance, context: ModuleS
     const response = await write(request, reply, async (db, departmentId) => {
       const actor = request.authenticatedUser;
       const account = actor && await readGroupInfoAccount(db, departmentId, actor.id, true);
-      if (!account?.manager) {
+      if (!actor || !account?.manager) {
         reply.code(403); return { error: "Your permission to manage group type roles changed." };
       }
       const { id, roleId } = request.params;
@@ -212,9 +232,18 @@ export function registerGroupTypeRoles(routes: FastifyInstance, context: ModuleS
         name: input.name ?? previous.name, abbreviation: input.abbreviation ?? previous.abbreviation, kind, hidden,
         isDefault: input.isDefault ?? (eligibleDefault && previous.isDefault),
         growthStepId: input.growthStepId === undefined ? previous.growthStepId : input.growthStepId,
+        mfaRequired: input.mfaRequired ?? previous.mfaRequired,
       });
       if (!values || (values.isDefault && !eligibleDefault)) {
         reply.code(400); return { error: "Enter valid role details. A visible, active participation role can be the default." };
+      }
+      const mfaPolicyChanged = values.mfaRequired !== previous.mfaRequired
+        || (previous.mfaRequired && archived !== Boolean(previous.archivedAt));
+      if (mfaPolicyChanged && !await context.validateAccountSecuritySession?.(request, db, departmentId, "groups_manage")) {
+        reply.code(403); return { error: "Server management access is required to change a role's MFA requirement." };
+      }
+      if (mfaPolicyChanged && values.mfaRequired && (!previous.mfaRequired || !archived) && !mfaKeyAvailable()) {
+        reply.code(503); return { error: "Two-factor authentication is unavailable." };
       }
       if (input.growthStepId !== undefined && input.growthStepId !== previous.growthStepId && !account.peopleManager) {
         reply.code(403); return { error: "People management access is required to change a role's growth step." };
@@ -230,7 +259,7 @@ export function registerGroupTypeRoles(routes: FastifyInstance, context: ModuleS
       }
       if (values.name === previous.name && values.abbreviation === previous.abbreviation && kind === previous.kind
         && hidden === previous.hidden && values.isDefault === previous.isDefault && position === previous.position
-        && archived === Boolean(previous.archivedAt) && values.growthStepId === previous.growthStepId) {
+        && archived === Boolean(previous.archivedAt) && values.growthStepId === previous.growthStepId && !mfaPolicyChanged) {
         return { role: { ...previous, growthStepId: account.peopleManager ? previous.growthStepId : null } };
       }
       if (previous.revision === maxRevision) {
@@ -241,9 +270,10 @@ export function registerGroupTypeRoles(routes: FastifyInstance, context: ModuleS
       }
       const { rows: [role] } = await db.query<GroupTypeRole>(
         `UPDATE group_type_role_definitions SET name=$4,abbreviation=$5,kind=$6,hidden=$7,is_default=$8,growth_step_id=$9,position=$10,
-           archived_at=CASE WHEN $11 THEN COALESCE(archived_at,clock_timestamp()) ELSE NULL END,revision=revision+1
+           archived_at=CASE WHEN $11 THEN COALESCE(archived_at,clock_timestamp()) ELSE NULL END,revision=revision+1,
+           mfa_required=$12,mfa_policy_revision=mfa_policy_revision+CASE WHEN $13 THEN 1 ELSE 0 END
          WHERE department_id=$1 AND group_type_id=$2 AND id=$3 RETURNING ${roleColumns}`,
-        [departmentId, id, roleId, values.name, values.abbreviation, kind, hidden, values.isDefault, values.growthStepId, position, archived],
+        [departmentId, id, roleId, values.name, values.abbreviation, kind, hidden, values.isDefault, values.growthStepId, position, archived, values.mfaRequired, mfaPolicyChanged],
       );
       savedDepartmentId = departmentId;
       return { role: { ...role, growthStepId: account.peopleManager ? role.growthStepId : null } };

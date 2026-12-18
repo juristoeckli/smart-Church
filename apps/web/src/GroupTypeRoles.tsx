@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { ChurchGroup, Contact } from "@smart-church/contracts";
+import { getActiveLanguage } from "./i18n";
+import { mfaText } from "./mfa-copy";
 
 export type GroupTypeRole = {
   id: string;
@@ -13,9 +15,10 @@ export type GroupTypeRole = {
   archivedAt: string | null;
   revision: number;
   growthStepId?: string | null;
+  mfaRequired?: boolean;
 };
 
-type RoleFields = Pick<GroupTypeRole, "name" | "abbreviation" | "kind" | "hidden" | "isDefault" | "growthStepId">;
+type RoleFields = Pick<GroupTypeRole, "name" | "abbreviation" | "kind" | "hidden" | "isDefault" | "growthStepId" | "mfaRequired">;
 export type GroupTypeRoleEdit =
   | { kind: "create-role"; typeId: string; fields: RoleFields }
   | { kind: "edit-role"; typeId: string; role: GroupTypeRole;
@@ -24,7 +27,7 @@ export type GroupTypeRoleEdit =
 type RoleDraft = RoleFields & { position: number; original?: GroupTypeRole };
 const newRole: RoleDraft = {
   name: "", abbreviation: "", kind: "participation", hidden: false,
-  isDefault: false, position: 0, growthStepId: null,
+  isDefault: false, position: 0, growthStepId: null, mfaRequired: false,
 };
 
 type RoleGrowthStep = { id: string; name: string };
@@ -35,16 +38,22 @@ export function GroupTypeRoleCatalog({ typeId, typeName, departmentId, roles, bu
   onChange: (action: GroupTypeRoleEdit) => Promise<boolean>;
 }) {
   const [growthSteps, setGrowthSteps] = useState<RoleGrowthStep[]>();
+  const [canManageMfa, setCanManageMfa] = useState(false);
+  const language = getActiveLanguage();
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     setGrowthSteps(undefined);
+    setCanManageMfa(false);
     void fetch(`/api/groups/types/${encodeURIComponent(typeId)}/roles`, {
       headers: { "x-department-id": departmentId }, cache: "no-store", signal,
     }).then(async response => {
       if (!response.ok) return;
-      const result = await response.json() as { growthSteps?: RoleGrowthStep[] };
-      if (!signal.aborted && Array.isArray(result.growthSteps)) setGrowthSteps(result.growthSteps);
+      const result = await response.json() as { growthSteps?: RoleGrowthStep[]; canManageMfa?: boolean };
+      if (!signal.aborted) {
+        if (Array.isArray(result.growthSteps)) setGrowthSteps(result.growthSteps);
+        setCanManageMfa(result.canManageMfa === true);
+      }
     }).catch(() => { /* Role editing is independent of Growth configuration. */ });
     return () => controller.abort();
   }, [departmentId, typeId]);
@@ -65,6 +74,7 @@ export function GroupTypeRoleCatalog({ typeId, typeName, departmentId, roles, bu
       hidden: draft.hidden,
       isDefault: draft.isDefault,
       ...(growthSteps && (draft.growthStepId ?? null) !== (original?.growthStepId ?? null) ? { growthStepId: draft.growthStepId ?? null } : {}),
+      ...(canManageMfa && Boolean(draft.mfaRequired) !== Boolean(original?.mfaRequired) ? { mfaRequired: Boolean(draft.mfaRequired) } : {}),
     };
     if (!fields.name || !fields.abbreviation || typeArchived) return;
     const result = original
@@ -99,6 +109,9 @@ export function GroupTypeRoleCatalog({ typeId, typeName, departmentId, roles, bu
       <label className="group-type-role-check"><input type="checkbox" checked={draft.isDefault}
         disabled={busy || draft.kind !== "participation" || draft.hidden || Boolean(original?.archivedAt)}
         onChange={event => setDraft({ ...draft, isDefault: event.target.checked })} />Default for new members</label>
+      <label className="group-type-role-check"><input type="checkbox" checked={Boolean(draft.mfaRequired)} disabled={busy || typeArchived || !canManageMfa}
+        onChange={event => setDraft({ ...draft, mfaRequired: event.target.checked })} />{mfaText(language, "groupRoleRequire")}</label>
+      <p>{mfaText(language, canManageMfa ? "groupRoleHelp" : "groupRoleRestricted")}</p>
       {stale && <p role="alert">This role changed. Reopen the editor to review the current values.</p>}
       <div className="community-inline-actions">
         <button className="button button-primary" type="submit" disabled={busy || Boolean(stale)}>Save role</button>
@@ -110,11 +123,12 @@ export function GroupTypeRoleCatalog({ typeId, typeName, departmentId, roles, bu
         {roles.map(role => <li key={role.id}>
           <span><strong data-no-translate>{role.name}</strong>{role.abbreviation && <> · <span data-no-translate>{role.abbreviation}</span></>}
             {" · "}{role.kind === "leadership" ? "Leadership" : "Participation"}
-            {role.isDefault && " · Default"}{role.hidden && " · Hidden"}{role.archivedAt && " · Archived"}</span>
+            {role.isDefault && " · Default"}{role.hidden && " · Hidden"}{role.archivedAt && " · Archived"}{role.mfaRequired && <> · {mfaText(language, "groupMfaRequired")}</>}</span>
           <div className="community-inline-actions">
             <button className="button button-secondary" type="button" disabled={busy || typeArchived}
               aria-label={`Edit role ${role.name}`} onClick={() => setDraft({ ...role, original: role })}>Edit</button>
-            <button className="button button-secondary" type="button" disabled={busy || typeArchived}
+            <button className="button button-secondary" type="button" disabled={busy || typeArchived || Boolean(role.mfaRequired && !canManageMfa)}
+              title={role.mfaRequired && !canManageMfa ? mfaText(language, "groupRoleRestricted") : undefined}
               aria-label={`${role.archivedAt ? "Restore" : "Archive"} role ${role.name}`}
               onClick={() => void onChange({ kind: "edit-role", typeId, role, fields: { archived: !role.archivedAt } })}>
               {role.archivedAt ? "Restore" : "Archive"}

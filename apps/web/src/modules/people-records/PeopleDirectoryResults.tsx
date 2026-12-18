@@ -6,6 +6,7 @@ type DirectoryRow = {
   id: string;
   name: string;
   values: string[];
+  mfaLabel?: string;
 };
 
 export function PeopleDirectoryResults({ layout, rows, columns, canManage, selectedIds, onSelect, onOpen }: {
@@ -35,7 +36,7 @@ export function PeopleDirectoryResults({ layout, rows, columns, canManage, selec
       </tr></thead>
       <tbody>{rows.map((row) => <tr key={row.id}>
         {canManage && <td>{selection(row)}</td>}
-        <th scope="row">{open(row)}</th>
+        <th scope="row">{open(row)}{row.mfaLabel && <small className="people-directory-mfa">{row.mfaLabel}</small>}</th>
         {row.values.map((value, index) => <td key={index}>{value || "—"}</td>)}
       </tr>)}</tbody>
     </table>
@@ -43,6 +44,7 @@ export function PeopleDirectoryResults({ layout, rows, columns, canManage, selec
 
   return <div className="people-directory-cards">{rows.map((row) => <article className="people-directory-card" key={row.id}>
     <div className="people-directory-card-heading">{canManage && selection(row)}{open(row)}</div>
+    {row.mfaLabel && <small className="people-directory-mfa">{row.mfaLabel}</small>}
     {columns.length > 0 && <dl>{columns.map((column, index) => <div key={index}>
       <dt>{column}</dt><dd>{row.values[index] || "—"}</dd>
     </div>)}</dl>}

@@ -4,7 +4,7 @@ import type { UserLanguage } from "@smart-church/contracts";
 import { MfaCodeField, MfaEnrollmentDetails, MfaRecoveryCodes, mfaFailureKey, type MfaEnrollment } from "./MfaPresentation";
 import { mfaText, type MfaKey } from "./mfa-copy";
 
-type MfaMetadata = { enabled: boolean; required: boolean; recoveryCodeCount: number; available: boolean };
+type MfaMetadata = { enabled: boolean; required: boolean; directRequired: boolean; groupRequired: boolean; personRequired: boolean; recoveryCodeCount: number; available: boolean };
 type MfaResult = MfaMetadata & { csrfToken?: string; recoveryCodes?: string[] };
 type Action = "setup" | "enable" | "disable" | "recovery-codes";
 type Mode = "setup" | "enrollment" | "disable" | "recovery-codes" | null;
@@ -92,7 +92,7 @@ export function MfaSettings({ language, personalApiAccess, refreshCsrfToken, onS
 
   function applyMetadata(result: MfaResult, nextNotice: MfaKey) {
     if (result.csrfToken) onSessionChanged(result.csrfToken, result);
-    setMetadata({ enabled: result.enabled, required: result.required, recoveryCodeCount: result.recoveryCodeCount, available: result.available });
+    setMetadata({ enabled: result.enabled, required: result.required, directRequired: result.directRequired, groupRequired: result.groupRequired, personRequired: result.personRequired, recoveryCodeCount: result.recoveryCodeCount, available: result.available });
     setEnrollment(null);
     setMode(null);
     setNotice(nextNotice);
@@ -129,6 +129,9 @@ export function MfaSettings({ language, personalApiAccess, refreshCsrfToken, onS
       <h3 id="mfa-settings-title"><ShieldCheck size={16} /> {t("title")}</h3>
       <p>{t("description")}</p>
       {metadata?.required && <p>{t("required")}</p>}
+      {metadata?.directRequired && <p>{t("directRequirement")}</p>}
+      {metadata?.groupRequired && <p>{t("groupRequirement")}</p>}
+      {metadata?.personRequired && <p>{t("personRequirement")}</p>}
       {personalApiAccess && (mode === "setup" || mode === "enrollment") && <p>{t("personalApiKeyRevocation")}</p>}
     </div>
     <div className="mfa-settings-main">

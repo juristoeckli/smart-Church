@@ -608,6 +608,9 @@ export interface AuthenticatedUser {
   id: string;
   mfaEnabled?: boolean;
   mfaRequired?: boolean;
+  mfaDirectRequired?: boolean;
+  mfaGroupRequired?: boolean;
+  mfaPersonRequired?: boolean;
   email?: string;
   username: string;
   displayName: string;
@@ -638,6 +641,9 @@ export interface SiteUser {
   id: string;
   mfaEnabled?: boolean;
   mfaRequired?: boolean;
+  mfaDirectRequired?: boolean;
+  mfaGroupRequired?: boolean;
+  mfaPersonRequired?: boolean;
   mfaRevision?: number;
   lastActiveAt: string | null;
   email?: string;

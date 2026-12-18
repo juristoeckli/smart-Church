@@ -4,7 +4,7 @@ import { mfaFailureKey } from "./MfaPresentation";
 import { mfaText, type MfaKey } from "./mfa-copy";
 
 export type MfaUserFilter = "all" | "enabled" | "required" | "pending";
-export type AdminMfaStatus = { enabled: boolean; required: boolean; recoveryCodeCount: number; available: boolean; revision: number };
+export type AdminMfaStatus = { enabled: boolean; required: boolean; directRequired: boolean; groupRequired: boolean; personRequired: boolean; recoveryCodeCount: number; available: boolean; revision: number };
 
 export function matchesMfaUserFilter(user: SiteUser, filter: MfaUserFilter) {
   if (filter === "all") return true;
@@ -14,10 +14,20 @@ export function matchesMfaUserFilter(user: SiteUser, filter: MfaUserFilter) {
   return user.mfaRequired === true && user.mfaEnabled !== true;
 }
 
+function hasDirectRequirement(user: SiteUser) {
+  return user.mfaDirectRequired ?? Boolean(user.mfaRequired && !user.mfaGroupRequired && !user.mfaPersonRequired);
+}
+
 export function mfaUserStatus(user: SiteUser, language: UserLanguage) {
-  return mfaText(language, user.mfaRequired
+  const status = mfaText(language, user.mfaRequired
     ? user.mfaEnabled ? "adminRequiredEnabled" : "adminPending"
     : user.mfaEnabled ? "enabled" : "disabled");
+  const sources = [
+    hasDirectRequirement(user) ? mfaText(language, "directRequirement") : null,
+    user.mfaGroupRequired ? mfaText(language, "groupRequirement") : null,
+    user.mfaPersonRequired ? mfaText(language, "personRequirement") : null,
+  ].filter(Boolean);
+  return [status, ...sources].join(" · ");
 }
 
 export function MfaAdminSettings({ user, language, actorMfaEnabled, canManageRequirement, canReset, refreshCsrfToken, onChanged }: {
@@ -30,7 +40,7 @@ export function MfaAdminSettings({ user, language, actorMfaEnabled, canManageReq
   onChanged: (status: AdminMfaStatus, action: "requirement" | "reset") => void;
 }) {
   const t = (key: MfaKey) => mfaText(language, key);
-  const [required, setRequired] = useState(Boolean(user.mfaRequired));
+  const [required, setRequired] = useState(hasDirectRequirement(user));
   const [resetOpen, setResetOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<MfaKey | null>(null);
@@ -41,7 +51,7 @@ export function MfaAdminSettings({ user, language, actorMfaEnabled, canManageReq
   const revision = user.mfaRevision;
   const canMutate = typeof revision === "number" && Number.isInteger(revision) && revision >= 0;
 
-  useEffect(() => { setRequired(Boolean(user.mfaRequired)); }, [user.mfaRequired, user.mfaRevision]);
+  useEffect(() => { setRequired(hasDirectRequirement(user)); }, [user.mfaDirectRequired, user.mfaRequired, user.mfaGroupRequired, user.mfaPersonRequired, user.mfaRevision]);
   useEffect(() => () => pending.current?.abort(), []);
 
   async function update(action: "requirement" | "reset", body: object) {
@@ -68,7 +78,7 @@ export function MfaAdminSettings({ user, language, actorMfaEnabled, canManageReq
         setError(response.status === 409 ? "adminStale" : action === "reset" && failure === "codeInvalid" ? "credentialsInvalid" : failure);
         return;
       }
-      setRequired(result.required);
+      setRequired(result.directRequired);
       setResetOpen(false);
       setNotice(action === "reset" ? "adminResetSuccess" : "adminRequirementSaved");
       onChanged(result, action);
@@ -99,10 +109,11 @@ export function MfaAdminSettings({ user, language, actorMfaEnabled, canManageReq
     {notice && <p role="status">{t(notice)}</p>}
     {!canMutate && <p>{t("adminMetadataUnavailable")}</p>}
     {canManageRequirement && canMutate && <fieldset disabled={busy}>
-      <label className="mfa-admin-check"><input type="checkbox" checked={required} onChange={event => { setRequired(event.target.checked); setError(null); setNotice(null); }} />{t("adminRequire")}</label>
+      <label className="mfa-admin-check"><input type="checkbox" checked={required} onChange={event => { setRequired(event.target.checked); setError(null); setNotice(null); }} />{t("adminDirectRequire")}</label>
       <p>{t("adminRequirementHelp")}</p>
-      {required && !user.mfaRequired && user.apiKeyEnabled && <p>{t("adminApiKeyRevocation")}</p>}
-      <button type="button" className="button button-secondary" disabled={busy || required === Boolean(user.mfaRequired)}
+      {(user.mfaGroupRequired || user.mfaPersonRequired) && <p>{t("derivedRequirementHelp")}</p>}
+      {required && !hasDirectRequirement(user) && user.apiKeyEnabled && <p>{t("adminApiKeyRevocation")}</p>}
+      <button type="button" className="button button-secondary" disabled={busy || required === hasDirectRequirement(user)}
         onClick={() => void update("requirement", { required })}>{t("adminSaveRequirement")}</button>
     </fieldset>}
     {canReset && user.mfaEnabled && canMutate && <div>
