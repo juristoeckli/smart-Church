@@ -99,7 +99,7 @@ export function projectWebsitePageCalendar(page: NonNullable<Awaited<ReturnType<
     const { title, description, place, url, allDay, startsAt, endsAt, startsAtUtc, endsAtUtc, startDate, endDateExclusive } = entry.occurrence;
     const time = { allDay, startsAt, endsAt, startsAtUtc, endsAtUtc, startDate, endDateExclusive };
     const target = websiteCalendarNativeTarget(entry);
-    const detailHref = page.siteId ? websiteNativeContentHref(page.siteId, id, target.kind, target.id, target.occurrence) : null;
+    const detailHref = page.siteId ? websiteNativeContentHref(page.siteId, id, target.kind, target.id, target.occurrence, page.slugs.get(target.kind + ":" + target.id)) : null;
     const details = { title, description, place, url, detailHref, ...time };
     if (entry.kind === "standalone") {
       const registration = page.standaloneRegistrationLinks.get(entry.occurrence.id);

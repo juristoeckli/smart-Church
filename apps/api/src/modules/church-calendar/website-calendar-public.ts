@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import { addDays, cleanLocalDateTime, startOfDay, wallDate } from "../../calendar-occurrences.js";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { readWebsiteNativeContentSiteId, websiteNativeContentHref } from "../website-pages/native-content-path.js";
+import { readPublishedNativeSlugs } from "../website-pages/native-content-slugs.js";
 import { websiteCalendarWindow } from "./website-calendar.js";
 import { readWebsiteCalendarDirectRegistrationLinks, readWebsiteCalendarRegistrationLinks, type RegistrationLinks } from "./website-calendar-registration-links.js";
 import { readPublishedWebsiteCalendarManualAppointments, type WebsiteCalendarManualOccurrence } from "./website-calendar-manual.js";
@@ -61,6 +62,7 @@ type CalendarPage = {
   registrationLinks: Map<string, RegistrationLinks>; standaloneRegistrationLinks: Map<string, RegistrationLinks>;
   images: Map<string, WebsiteCalendarImageMetadata>;
   siteId: string | null;
+  slugs: Map<string, string>;
 };
 
 function visitorLanguage(header: string | undefined): Language {
@@ -186,7 +188,7 @@ function renderPage(language: Language, pageId: string, filters: CalendarFilters
     <h2 id="day-${day}"><time datetime="${day}">${escapeHtml(locales[language].date.format(startOfDay(day)))}</time></h2>
     ${entries.map(entry => {
       const target = websiteCalendarNativeTarget(entry);
-      const detailHref = page.siteId ? websiteNativeContentHref(page.siteId, pageId, target.kind, target.id, target.occurrence) : null;
+      const detailHref = page.siteId ? websiteNativeContentHref(page.siteId, pageId, target.kind, target.id, target.occurrence, page.slugs.get(target.kind + ":" + target.id)) : null;
       if (entry.kind === "standalone") return renderOccurrence(language, entry, page.standaloneRegistrationLinks.get(entry.occurrence.id), "", detailHref);
       const occurrence = entry.occurrence;
       return renderOccurrence(language, entry, page.registrationLinks.get(occurrenceKey(occurrence)),
@@ -341,7 +343,8 @@ export async function readWebsiteCalendarAgenda(
     ? await readWebsiteCalendarImageMetadata(client, settings.departmentId, currentImported.map(occurrence => occurrence.appointmentId))
     : new Map<string, WebsiteCalendarImageMetadata>();
   const siteId = await readWebsiteNativeContentSiteId(client, settings.departmentId);
-  return { title, calendars, topics, occurrences: visible, registrationLinks, standaloneRegistrationLinks, images, siteId };
+  const slugs = siteId ? await readPublishedNativeSlugs(client, settings.departmentId, visible.map(websiteCalendarNativeTarget)) : new Map<string, string>();
+  return { title, calendars, topics, occurrences: visible, registrationLinks, standaloneRegistrationLinks, images, siteId, slugs };
 }
 
 

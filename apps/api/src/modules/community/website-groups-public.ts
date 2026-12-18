@@ -5,6 +5,7 @@ import { signupState } from "./signup-policy.js";
 import { readPublicGroupContactHrefs } from "./public-group-contact.js";
 import { publicWebsiteGroupSourceCte } from "./website-groups-source.js";
 import { readWebsiteNativeContentSiteId, websiteNativeContentHref } from "../website-pages/native-content-path.js";
+import { readPublishedNativeSlug, readPublishedNativeSlugs } from "../website-pages/native-content-slugs.js";
 import { websiteManualGroupsCte } from "./website-groups-manual.js";
 import { readPublishedWebsiteGroupImage, readWebsiteGroupImages, websiteGroupImage, websiteGroupImageTarget, type WebsiteGroupImage } from "./website-groups-images.js";
 
@@ -41,7 +42,7 @@ type Group = {
   meetingName: string | null; signupGroupId: string | null;
 };
 type ManualGroup = Group & { meetingAddress: string | null };
-type Directory = { title: string; layout: Settings["layout"]; groups: Group[]; choices: Choices; hasNext: boolean; signupLinks: Map<string, string>; contactLinks: Map<string, string>; images: Map<string, WebsiteGroupImage>; managedSiteId: string | null };
+type Directory = { title: string; layout: Settings["layout"]; groups: Group[]; choices: Choices; hasNext: boolean; signupLinks: Map<string, string>; contactLinks: Map<string, string>; images: Map<string, WebsiteGroupImage>; managedSiteId: string | null; slugs: Map<string, string> };
 type NativeGroupKind = "group-linked" | "group-manual";
 export type WebsiteGroupNativeContentChoice = { kind: NativeGroupKind; id: string; title: string };
 
@@ -105,8 +106,9 @@ function directoryHref(pageId: string, filters: Filters, page: number) {
   return base + pageId + (params.size ? "?" + params : "");
 }
 
-function groupDetailHref(pageId: string, group: Group, managedSiteId: string | null) {
-  return managedSiteId ? websiteNativeContentHref(managedSiteId, pageId, group.manual ? "group-manual" : "group-linked", group.id)
+function groupDetailHref(pageId: string, group: Group, directory: Directory) {
+  const kind = group.manual ? "group-manual" : "group-linked";
+  return directory.managedSiteId ? websiteNativeContentHref(directory.managedSiteId, pageId, kind, group.id, null, directory.slugs.get(kind + ":" + group.id))
     : group.manual ? base + pageId + "/groups/" + group.id : "/group/" + group.id;
 }
 
@@ -143,7 +145,7 @@ function renderDirectory(language: Language, pageId: string, filters: Filters, d
     <a href="${route}" class="clear">${escapeHtml(languageCopy.clear)}</a></div>${facets ? `<div class="filters">${facets}</div>` : ""}</form>`;
   const groups = directory.groups.map(group => {
     const signup = group.signupGroupId ? directory.signupLinks.get(group.signupGroupId) : undefined;
-    const link = groupDetailHref(pageId, group, directory.managedSiteId);
+    const link = groupDetailHref(pageId, group, directory);
     const contact = group.manual ? undefined : directory.contactLinks.get(group.id);
     return `<li><article>${renderGroupImage(language, websiteGroupImage(directory.images, group))}<h2><a href="${link}">${escapeHtml(group.name)}</a></h2>
       ${group.description ? `<p class="description">${escapeHtml(group.description)}</p>` : ""}
@@ -271,7 +273,8 @@ async function directoryRows(client: Db, settings: Settings, filters: Filters, s
   const contactLinks = await readPublicGroupContactHrefs(client, settings.departmentId, groups.filter(group => !group.manual).map(group => group.id));
   const images = await readWebsiteGroupImages(client, settings.departmentId, settings.pageId, groups);
   const managedSiteId = await readWebsiteNativeContentSiteId(client, settings.departmentId);
-  return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks, contactLinks, images, managedSiteId };
+  const slugs = managedSiteId ? await readPublishedNativeSlugs(client, settings.departmentId, groups.map(group => ({ kind: group.manual ? "group-manual" as const : "group-linked" as const, id: group.id }))) : new Map<string, string>();
+  return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks, contactLinks, images, managedSiteId, slugs };
 }
 
 function readDirectory(pool: Pool, pageId: string, filters: Filters): Promise<Directory | null> {
@@ -291,7 +294,7 @@ export async function readWebsiteGroupsDirectorySlice(
     title: directory.title, directoryHref: directoryHref(pageId, filters, 1),
     groups: directory.groups.map(group => ({
       name: group.name, description: group.description, weekday: group.weekday, startTime: group.startTime, meetingName: group.meetingName,
-      detailHref: groupDetailHref(pageId, group, directory.managedSiteId),
+      detailHref: groupDetailHref(pageId, group, directory),
       signupHref: group.signupGroupId ? directory.signupLinks.get(group.signupGroupId) ?? null : null,
       contactHref: !group.manual ? directory.contactLinks.get(group.id) ?? null : null,
       image: websiteGroupImage(directory.images, group) ?? null,
@@ -381,7 +384,10 @@ export async function isWebsiteGroupNativeContentSelectable(client: Db, departme
 function readManualGroup(pool: Pool, pageId: string, groupId: string) {
   return websiteGroupsRead(pool, pageId, async (client, settings) => {
     const detail = await readManualGroupDetails(client, settings, groupId);
-    return detail ? { ...detail, managedSiteId: await readWebsiteNativeContentSiteId(client, settings.departmentId) } : null;
+    if (!detail) return null;
+    const managedSiteId = await readWebsiteNativeContentSiteId(client, settings.departmentId);
+    const slug = managedSiteId ? await readPublishedNativeSlug(client, settings.departmentId, "group-manual", groupId) : null;
+    return { ...detail, managedSiteId, slug };
   });
 }
 
@@ -440,8 +446,8 @@ export function registerPublicWebsiteGroups(
       const id = pageId.toLowerCase();
       const detail = await readManualGroup(pool, id, groupId.toLowerCase());
       if (!detail) return unavailable();
-      const { group, signup, image, managedSiteId } = detail;
-      if (managedSiteId) return reply.redirect(websiteNativeContentHref(managedSiteId, id, "group-manual", group.id));
+      const { group, signup, image, managedSiteId, slug } = detail;
+      if (managedSiteId) return reply.redirect(websiteNativeContentHref(managedSiteId, id, "group-manual", group.id, null, slug));
       return reply.send(documentHtml(language, group.name,
         `<a href="${base + id}">${escapeHtml(messages.back)}</a>
          ${renderGroupImage(language, image)}

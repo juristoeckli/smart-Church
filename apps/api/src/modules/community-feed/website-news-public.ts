@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
 import { readWebsiteNativeContentSiteId, websiteNativeContentHref } from "../website-pages/native-content-path.js";
+import { readPublishedNativeSlug, readPublishedNativeSlugs } from "../website-pages/native-content-slugs.js";
 import { effectivePublicationSql } from "./feed-edit-settings.js";
 import { readPublicWebsiteGroups } from "./website-feed.js";
 import { websiteManualNewsCte } from "./website-news-manual.js";
@@ -188,10 +189,12 @@ async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: st
   const entries = result!.articles.map(article => ({ kind: article.standalone ? "manual" as const : "imported" as const, id: article.id }));
   const images = await readWebsiteContentImageMetadata(client, imageTable, page.departmentId, entries);
   const siteId = await readWebsiteNativeContentSiteId(client, page.departmentId);
+  const slugs = siteId ? await readPublishedNativeSlugs(client, page.departmentId, entries.map(entry => ({ kind: entry.kind === "manual" ? "news-manual" as const : "news-imported" as const, id: entry.id }))) : new Map<string, string>();
   result!.articles = result!.articles.map((article, i) => {
     const { kind, id } = entries[i];
     const image = images.get(websiteContentImageKey(kind, id));
-    const detailHref = siteId ? websiteNativeContentHref(siteId, page.id, article.standalone ? "news-manual" : "news-imported", id)
+    const nativeKind = article.standalone ? "news-manual" : "news-imported";
+    const detailHref = siteId ? websiteNativeContentHref(siteId, page.id, nativeKind, id, null, slugs.get(nativeKind + ":" + id))
       : article.standalone ? publicWebsiteNewsArticleHref(page.id, id) : null;
     return { ...article, detailHref, ...(image ? { image: { ...image, href: newsImageHref(page.id, kind, id) } } : {}) };
   });
@@ -405,8 +408,9 @@ async function readManualArticle(pool: Pool, pageId: string, articleId: string) 
       if (metadata) detail.image = { ...metadata, href: newsImageHref(pageId, "manual", articleId) };
     }
     const siteId = detail && departmentId ? await readWebsiteNativeContentSiteId(client, departmentId) : null;
+    const slug = siteId && departmentId ? await readPublishedNativeSlug(client, departmentId, "news-manual", articleId) : null;
     await client.query("COMMIT");
-    return detail ? { ...detail, managedHref: siteId ? websiteNativeContentHref(siteId, pageId, "news-manual", articleId) : null } : null;
+    return detail ? { ...detail, managedHref: siteId ? websiteNativeContentHref(siteId, pageId, "news-manual", articleId, null, slug) : null } : null;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;

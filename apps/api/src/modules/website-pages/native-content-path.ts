@@ -7,8 +7,10 @@ export { websiteNativeContentKinds, isWebsiteNativeContentKind, normalizeWebsite
 export const websiteNativeContentBase = "/api/public/website-content/";
 export const websiteNativeContentPath = /^\/api\/public\/website-content\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(?:calendar-imported|calendar-manual|group-linked|group-manual|news-imported|news-manual)\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-export function websiteNativeContentHref(siteId: string, sourceId: string, kind: WebsiteNativeContentKind, id: string, occurrence?: string | null) {
-  const path = websiteNativeContentBase + siteId + "/" + sourceId + "/" + kind + "/" + id;
+export const websiteNativeSlugPath = /^\/api\/public\/website-content\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/(?=[a-z0-9-]{1,80}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export function websiteNativeContentHref(siteId: string, sourceId: string, kind: WebsiteNativeContentKind, id: string, occurrence?: string | null, slug?: string | null) {
+  const path = websiteNativeContentBase + siteId + "/" + (slug ?? (sourceId + "/" + kind + "/" + id));
   return occurrence ? path + "?" + new URLSearchParams({ occurrence }).toString() : path;
 }
 

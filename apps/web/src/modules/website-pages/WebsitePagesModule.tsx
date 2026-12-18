@@ -887,7 +887,7 @@ function WebsitePagesLocation(scope: Context) {
         onPeopleSearch={setPeopleQuery} onChange={blocks => change(blocks[0] ?? null)} t={t} />}
       renderPreview={block => <Preview content={{ ...initialContent, title: t("Sidebar element"), blocks: [block] }} scope={scope} imageRefresh={imageRefresh}
         assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} t={t} />} />
-    <WebsiteNativeContentPresentation<Block> scope={scope} data={sidebarLibrary} imageRefresh={imageRefresh} assetRefresh={assetRefresh} request={call} t={t}
+    <WebsiteNativeContentPresentation<Block> scope={scope} siteId={site?.siteId} publicEnabled={site?.enabled} data={sidebarLibrary} imageRefresh={imageRefresh} assetRefresh={assetRefresh} request={call} t={t}
       blocksReady={blocks => pageDraftComplete({ ...initialContent, blocks }) && walkDraftBlocks(blocks).every(block => {
         if (block.type === "text" || block.type === "expandable") return Boolean(block.text.trim()) && (block.type === "text" || Boolean(block.label.trim()));
         if (block.type === "page") return Boolean(block.label.trim() && block.pageId);

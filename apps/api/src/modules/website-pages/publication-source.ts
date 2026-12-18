@@ -162,12 +162,12 @@ export async function readPublishedNativeWebsitePage(client: PoolClient, siteId:
   const graph = projectPublishedWebsitePageGraph(rows);
   const home = site.homePageId && graph.paths.has(site.homePageId) ? site.homePageId : graph.defaultHomePageId;
   return projectPublicWebsiteContent(client, site, graph, home, target.id, "", reference.content, reference.now, {},
-    { target, detail: reference.nativeDetail });
+    { target, detail: reference.nativeDetail, slug: reference.slug });
 }
 
 async function projectPublicWebsiteContent(client: PoolClient, site: PublicSettings, graph: ReturnType<typeof projectPublishedWebsitePageGraph>,
   home: string | null, id: string, path: string, content: WebsitePageContent, now: Date,
-  requested: WebsiteOverviewVisitorQuery, native?: { target: WebsiteNativeContentTarget; detail: WebsiteNativeDetail }): Promise<PublicWebsitePage> {
+  requested: WebsiteOverviewVisitorQuery, native?: { target: WebsiteNativeContentTarget; detail: WebsiteNativeDetail; slug: string | null }): Promise<PublicWebsitePage> {
   const { siteId } = site;
   const suffix = native ? websiteNativeMediaQuery(native.target) : "";
   const imageHref = (mediaId: string) => websitePageImageHref(siteId, id, mediaId) + suffix;
@@ -354,6 +354,6 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
   const shareChannels = native ? (await readWebsiteSiteSharing(client, site.departmentId)).channels : [];
   return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout,
     page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, sidebar, seo, tones: content.tones, header, overview,
-      ...(native && { nativeDetail: native.detail, shareChannels, canonicalHref: websiteNativeContentHref(siteId, native.target.sourceId, native.target.kind, native.target.id, native.target.occurrence) }) },
+      ...(native && { nativeDetail: native.detail, shareChannels, canonicalHref: websiteNativeContentHref(siteId, native.target.sourceId, native.target.kind, native.target.id, native.target.occurrence, native.slug) }) },
     navigation: graph.navigation };
 }

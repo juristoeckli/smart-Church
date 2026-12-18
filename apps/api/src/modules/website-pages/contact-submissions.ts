@@ -64,7 +64,7 @@ async function publishedForm(client: PoolClient, departmentId: string, siteId: s
   if (!page || page.departmentId !== departmentId || (!target && !await isWebsitePageAccessGranted(client, departmentId, siteId, pageId, page.content, cookieHeader, page.now))) return null;
   const blocks = [...visibleWebsitePageBlocks(page.content.blocks, page.now), ...await readWebsiteSidebarBlocks(client, departmentId, page.content, page.now)];
   return flattenWebsitePageBlocks(blocks).some(block => block.type === "contact-form"
-    && block.formId === formId && isWebsiteContactFormBlockOpen(block, page.now)) ? { now: page.now, destination: target ? websiteNativeContentHref(siteId, target.sourceId, target.kind, target.id, target.occurrence) : publicPages + siteId + ("path" in page ? page.path : "") } : null;
+    && block.formId === formId && isWebsiteContactFormBlockOpen(block, page.now)) ? { now: page.now, destination: target ? websiteNativeContentHref(siteId, target.sourceId, target.kind, target.id, target.occurrence, "slug" in page ? page.slug : null) : publicPages + siteId + ("path" in page ? page.path : "") } : null;
 }
 
 async function reserveContactFormSubmission(client: PoolClient, dept: string, form: string, ip: string, now: Date) {

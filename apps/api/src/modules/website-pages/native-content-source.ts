@@ -44,5 +44,5 @@ export async function readPublishedNativeContentReference(client: PoolClient, si
   if (!time) return null;
   const content = visibleWebsitePageContent(nativePresentationContent(presentation, nativeDetail.title, nativeDetail.subtitle), time.now);
   const presentedDetail = presentation.description?.mode === "replace" ? { ...nativeDetail, description: "" } : nativeDetail;
-  return { departmentId, now: time.now, content, nativeDetail: presentedDetail };
+  return { departmentId, now: time.now, content, nativeDetail: presentedDetail, slug: presentation.slug ?? null };
 }

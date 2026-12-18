@@ -11,7 +11,7 @@ type Family = "calendar" | "groups" | "news";
 type Kind = "calendar-imported" | "calendar-manual" | "group-linked" | "group-manual" | "news-imported" | "news-manual";
 type Choice = { kind: Kind; id: string; title: string; unavailable?: true };
 type Description<Block> = { mode: "append" | "replace"; blocks: Block[] };
-type Presentation<Block> = { sidebar?: WebsiteSidebarSelection; header?: WebsitePageHeader; description?: Description<Block> };
+type Presentation<Block> = { sidebar?: WebsiteSidebarSelection; header?: WebsitePageHeader; description?: Description<Block>; slug?: string };
 type Row<Block> = { kind: Kind; id: string; revision: number; draft: Presentation<Block>; published: Presentation<Block> | null; publishedAt: string | null; available?: boolean };
 type Editor<Block> = { choice: Choice; row: Row<Block>; draft: Presentation<Block> };
 type Search = { q: string; offset: number; previous: number[] };
@@ -28,7 +28,12 @@ const kinds: Record<Kind, string> = {
 function equalPresentation<Block>(a: Presentation<Block>, b: Presentation<Block>) {
   return JSON.stringify(a.sidebar ?? null) === JSON.stringify(b.sidebar ?? null)
     && JSON.stringify(a.header ?? null) === JSON.stringify(b.header ?? null)
-    && JSON.stringify(a.description ?? null) === JSON.stringify(b.description ?? null);
+    && JSON.stringify(a.description ?? null) === JSON.stringify(b.description ?? null)
+    && (a.slug ?? "") === (b.slug ?? "");
+}
+
+function validNativeSlug(value: string | undefined) {
+  return !value || (value.length <= 80 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value));
 }
 
 function descriptionModeLabel(mode: "append" | "replace" | "source") {
@@ -42,8 +47,9 @@ function summary<Block>(presentation: Presentation<Block>, t: Translate): ReactN
     {" · "}{t(descriptionModeLabel(presentation.description?.mode ?? "source"))}</>;
 }
 
-export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefresh, assetRefresh, request, t, blocksReady, renderDescriptionEditor, renderDescriptionPreview }: {
+export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefresh, assetRefresh, request, t, siteId, publicEnabled, blocksReady, renderDescriptionEditor, renderDescriptionPreview }: {
   scope: Scope; data: SidebarLibraryData<Block> | null; imageRefresh: number; assetRefresh: number; t: Translate;
+  siteId?: string | null; publicEnabled?: boolean;
   request: <Result>(scope: Scope, path: string, signal: AbortSignal, mutation?: Mutation) => Promise<Result>;
   blocksReady: (blocks: Block[]) => boolean;
   renderDescriptionEditor: (blocks: Block[], update: (blocks: Block[]) => void) => ReactNode;
@@ -80,6 +86,7 @@ export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefr
 
   const dirty = Boolean(editor && !equalPresentation(editor.draft, editor.row.draft));
   const ready = Boolean(editor && (editor.draft.sidebar?.mode !== "custom" || editor.draft.sidebar.entries.length > 0)
+    && validNativeSlug(editor.draft.slug)
     && websitePageHeaderDraftComplete(editor.draft.header)
     && (!editor.draft.description || blocksReady(editor.draft.description.blocks)));
   async function operate(choice: Choice, action?: "save" | "publish" | "withdraw" | "delete") {
@@ -151,9 +158,25 @@ export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefr
         <p>{t(kinds[editor.choice.kind])}</p>
         <p><strong>{t("Published presentation")}</strong>{" · "}{editor.row.published ? summary(editor.row.published, t) : t("Website default presentation")}</p>
         <p><strong>{t("Saved draft")}</strong>{" · "}{summary(editor.row.draft, t)}</p>
+        <p><strong>{t("Saved draft URL suffix")}</strong>{" · "}{editor.row.draft.slug ? <span data-no-translate>{editor.row.draft.slug}</span> : t("Default content URL")}</p>
+        <p><strong>{t("Published URL suffix")}</strong>{" · "}{editor.row.published?.slug ? <span data-no-translate>{editor.row.published.slug}</span> : t("Default content URL")}</p>
+        {siteId && editor.row.published?.slug && <p>
+          {editor.choice.kind === "calendar-imported" ? <>
+            <code data-no-translate>{"/api/public/website-content/" + siteId + "/" + editor.row.published.slug}</code>
+            {" · "}{t("Appointment links also include the selected occurrence.")}
+          </> : publicEnabled && !editor.choice.unavailable ? <a href={"/api/public/website-content/" + siteId + "/" + editor.row.published.slug} target="_blank" rel="noopener noreferrer">{t("Open published content URL")}</a> : <code data-no-translate>{"/api/public/website-content/" + siteId + "/" + editor.row.published.slug}</code>}
+        </p>}
         {editor.choice.unavailable && <p>{t("This content is no longer available. You can reset its saved presentation.")}</p>}
         {!editor.choice.unavailable && <form onSubmit={event => { event.preventDefault(); if (dirty && ready) void operate(editor.choice, "save"); }}>
           <fieldset disabled={busy}>
+            <section className="website-pages-block-form" aria-label={t("Content URL")}>
+              <h3>{t("Content URL")}</h3>
+              <label>{t("URL suffix")}<input value={editor.draft.slug ?? ""} maxLength={80} placeholder="example-content"
+                onChange={event => update({ slug: event.target.value || undefined })} aria-invalid={!validNativeSlug(editor.draft.slug)} /></label>
+              <p>{t("Use up to 80 lowercase letters, numbers and hyphens. Leave blank to use the default content URL.")}</p>
+              {!validNativeSlug(editor.draft.slug) && <p role="status">{t("Enter a valid URL suffix.")}</p>}
+              <p>{t("The URL suffix takes effect when you publish. Previous published URLs redirect to the current URL while the content remains available.")}</p>
+            </section>
             <section className="website-pages-block-form" aria-label={t("Content description")}>
               <h3>{t("Content description")}</h3>
               <label>{t("Description mode")}<select value={editor.draft.description?.mode ?? "source"} onChange={event => {

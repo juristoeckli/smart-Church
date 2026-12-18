@@ -2,13 +2,14 @@ import { isDeepStrictEqual } from "node:util";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { WebsiteSidebarSelection } from "@smart-church/contracts";
-import { normalizeWebsitePageId, normalizeWebsiteSidebarSelection, normalizeWebsiteStandardBlocks, websitePageRevision, maxRevision, type WebsitePageBlock, type WebsitePageContent } from "./model.js";
+import { isWebsitePageSlug, normalizeWebsitePageId, normalizeWebsiteSidebarSelection, normalizeWebsiteStandardBlocks, websitePageRevision, maxRevision, type WebsitePageBlock, type WebsitePageContent } from "./model.js";
 import { normalizeWebsitePageHeader, type WebsitePageHeader } from "./header-slides.js";
 import { isWebsiteNativeContentKind, type WebsiteNativeContentKind } from "./native-content-path.js";
+import { nativeSlugAvailable, preserveNativeSlugAlias } from "./native-content-slugs.js";
 
 type Db = Pick<PoolClient, "query">;
 export type WebsiteNativeDescription = { mode: "append" | "replace"; blocks: WebsitePageBlock[] };
-export type WebsiteNativePresentation = { sidebar?: WebsiteSidebarSelection; header?: WebsitePageHeader; description?: WebsiteNativeDescription };
+export type WebsiteNativePresentation = { sidebar?: WebsiteSidebarSelection; header?: WebsitePageHeader; description?: WebsiteNativeDescription; slug?: string };
 export type NativePresentationRow = { kind: WebsiteNativeContentKind; id: string; revision: number; draft: WebsiteNativePresentation; published: WebsiteNativePresentation | null; publishedAt: Date | null };
 type Result = { status: number; body?: unknown };
 type AdminOperation = (request: FastifyRequest, reply: FastifyReply, write: boolean, run: (client: PoolClient, departmentId: string) => Promise<Result>) => Promise<FastifyReply>;
@@ -20,6 +21,7 @@ const base = "/api/modules/website-pages/native-content";
 const fields = 'kind,content_id AS id,revision,draft,published,published_at AS "publishedAt"';
 const invalid = { error: "Enter valid native content presentation settings." };
 const stale = { error: "This content presentation changed. Reload before saving." };
+const slugConflict = { error: "This content URL suffix is already in use. Choose another suffix." };
 const missing = { error: "Website content not found." };
 const config = { realtimeBroadcast: false } as const;
 
@@ -32,13 +34,14 @@ function normalizeWebsiteNativeDescription(value: unknown): WebsiteNativeDescrip
 }
 
 export function normalizeWebsiteNativePresentation(value: unknown): WebsiteNativePresentation | null {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "sidebar" && key !== "header" && key !== "description")) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "sidebar" && key !== "header" && key !== "description" && key !== "slug")) return null;
   const raw = value as Record<string, unknown>;
   const sidebar = raw.sidebar == null ? null : normalizeWebsiteSidebarSelection(raw.sidebar);
   const header = raw.header == null ? null : normalizeWebsitePageHeader(raw.header);
   const description = raw.description == null ? null : normalizeWebsiteNativeDescription(raw.description);
-  if ((raw.sidebar != null && !sidebar) || (raw.header != null && !header) || (raw.description != null && !description)) return null;
-  return { ...(sidebar && { sidebar }), ...(header && { header }), ...(description && { description }) };
+  const slug = isWebsitePageSlug(raw.slug) ? raw.slug : null;
+  if ((raw.sidebar != null && !sidebar) || (raw.header != null && !header) || (raw.description != null && !description) || (raw.slug != null && !slug)) return null;
+  return { ...(sidebar && { sidebar }), ...(header && { header }), ...(description && { description }), ...(slug && { slug }) };
 }
 
 export function nativePresentationContent(presentation: WebsiteNativePresentation, title: string, subtitle: string): WebsitePageContent {
@@ -103,6 +106,7 @@ export function registerWebsiteNativePresentation(app: FastifyInstance, operate:
     if (body.expectedRevision !== (row?.revision ?? 0) || (row?.revision ?? 0) >= maxRevision) return { status: 409, body: stale };
     const draft = normalizeWebsiteNativePresentation(body.draft);
     if (!draft || !await validate(client, departmentId, draft, row?.draft)) return { status: 400, body: invalid };
+    if (!await nativeSlugAvailable(client, departmentId, kind, id, draft.slug)) return { status: 409, body: slugConflict };
     if (row && isDeepStrictEqual(row.draft, draft)) return { status: 200, body: row };
     const { rows: [saved] } = row
       ? await client.query<NativePresentationRow>(`UPDATE website_native_content_presentation SET revision=revision+1,draft=$5::jsonb
@@ -120,6 +124,7 @@ export function registerWebsiteNativePresentation(app: FastifyInstance, operate:
     const { rows: [saved] } = await client.query<NativePresentationRow>(`UPDATE website_native_content_presentation
       SET revision=revision+1,draft='{}'::jsonb,published=NULL,published_at=NULL
       WHERE department_id=$1 AND kind=$2 AND content_id=$3 AND revision=$4 RETURNING ${fields}`, [departmentId, kind, id, row.revision]);
+    if (saved) await preserveNativeSlugAlias(client, departmentId, kind, id, row.published?.slug);
     return saved ? { status: 200, body: saved } : { status: 409, body: stale };
   }, true));
   for (const action of ["publish", "withdraw"] as const) {
@@ -129,11 +134,13 @@ export function registerWebsiteNativePresentation(app: FastifyInstance, operate:
       if (!row || row.revision !== body.expectedRevision || row.revision >= maxRevision) return { status: 409, body: stale };
       if (action === "publish" && !await validate(client, departmentId, row.draft, row.draft)) return { status: 400, body: invalid };
       const published = action === "publish" ? row.draft : null;
+      if (!await nativeSlugAvailable(client, departmentId, kind, id, published?.slug)) return { status: 409, body: slugConflict };
       if (isDeepStrictEqual(row.published, published)) return { status: 200, body: row };
       const { rows: [saved] } = await client.query<NativePresentationRow>(`UPDATE website_native_content_presentation
         SET revision=revision+1,published=$5::jsonb,published_at=CASE WHEN $5::jsonb IS NULL THEN NULL ELSE statement_timestamp() END
         WHERE department_id=$1 AND kind=$2 AND content_id=$3 AND revision=$4 RETURNING ${fields}`,
       [departmentId, kind, id, row.revision, published === null ? null : JSON.stringify(published)]);
+      if (saved) await preserveNativeSlugAlias(client, departmentId, kind, id, row.published?.slug, published?.slug);
       return saved ? { status: 200, body: saved } : { status: 409, body: stale };
     }));
   }

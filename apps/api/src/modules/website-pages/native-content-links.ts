@@ -5,6 +5,7 @@ import { listWebsiteNewsNativeContent, readWebsiteNewsNativeDetail } from "../co
 import { isWebsiteNativeContentSelectable } from "./native-content-source.js";
 import { normalizeWebsiteNativeTarget, websiteNativeContentHref, type WebsiteNativeContentTarget } from "./native-content-path.js";
 import { readEnabledWebsiteDepartment } from "./published-page-reference.js";
+import { readPublishedNativeSlug } from "./native-content-slugs.js";
 
 type Db = Pick<PoolClient, "query">;
 type Family = "calendar" | "groups" | "news";
@@ -41,7 +42,7 @@ async function availableTables(client: Db, tables: string[]) {
   return new Set(rows.map(row => row.name));
 }
 
-async function sourceIdFor(client: Db, departmentId: string, family: Family) {
+export async function readWebsiteNativeSourceId(client: Db, departmentId: string, family: Family) {
   const table = sourceTables[family];
   if (!(await availableTables(client, [table])).has(table)) return null;
   const { rows: [row] } = await client.query<{ id: string }>(
@@ -52,7 +53,7 @@ async function sourceIdFor(client: Db, departmentId: string, family: Family) {
 export async function listWebsiteNativeLinkTargets(
   client: PoolClient, departmentId: string, family: Family, q: string, offset: number,
 ): Promise<LinkChoices> {
-  const sourceId = await sourceIdFor(client, departmentId, family);
+  const sourceId = await readWebsiteNativeSourceId(client, departmentId, family);
   if (!sourceId) return { items: [], nextOffset: null };
   if (family === "calendar") return listWebsiteCalendarNativeLinkTargets(client, departmentId, sourceId, q, offset);
   const result = family === "groups" ? await listWebsiteGroupNativeContent(client, departmentId, q, offset)
@@ -104,7 +105,7 @@ export async function nativeLinkTargetsAreScoped(
     const key = targetKey(target);
     if (retained.has(key) || checked.has(key)) continue;
     const family = familyFor(target);
-    if (!sources.has(family)) sources.set(family, await sourceIdFor(client, departmentId, family));
+    if (!sources.has(family)) sources.set(family, await readWebsiteNativeSourceId(client, departmentId, family));
     if (sources.get(family) !== target.sourceId) return false;
     // Imported appointments refer to one actual cached and currently eligible occurrence, not a whole series.
     const selectable = target.kind === "calendar-imported"
@@ -118,7 +119,9 @@ export async function nativeLinkTargetsAreScoped(
 
 /** Resolve against live native eligibility, independent of authoring drafts and list presentation limits. */
 export async function resolveWebsiteNativeLink(client: PoolClient, departmentId: string, siteId: string, target: WebsiteNativeContentTarget): Promise<string | null> {
-  if (await readEnabledWebsiteDepartment(client, siteId) !== departmentId || await sourceIdFor(client, departmentId, familyFor(target)) !== target.sourceId) return null;
+  if (await readEnabledWebsiteDepartment(client, siteId) !== departmentId || await readWebsiteNativeSourceId(client, departmentId, familyFor(target)) !== target.sourceId) return null;
   const detail = await readCurrentDetail(client, departmentId, target);
-  return detail ? websiteNativeContentHref(siteId, target.sourceId, target.kind, target.id, target.occurrence) : null;
+  if (!detail) return null;
+  const slug = await readPublishedNativeSlug(client, departmentId, target.kind, target.id);
+  return websiteNativeContentHref(siteId, target.sourceId, target.kind, target.id, target.occurrence, slug);
 }
