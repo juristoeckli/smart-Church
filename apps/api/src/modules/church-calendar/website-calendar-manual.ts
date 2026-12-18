@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { cleanLocalDateTime } from "../../calendar-occurrences.js";
 import { appointmentInstants, appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { beginWebsiteAudit } from "../website-pages/website-audit-context.js";
 import { publicHttpsUrl, type WebsiteCalendarWindow } from "./website-calendar-occurrences.js";
 import { normalizeWebsiteCalendarTopicKey, readWebsiteCalendarTopicChoices } from "./website-calendar-topics.js";
 
@@ -281,7 +282,10 @@ export function registerWebsiteCalendarManualAppointments(app: FastifyInstance, 
         const site = await authority(client, departmentId, user.id, write);
         if (!site) result = pass(denied, 403);
         else if (!site.moduleEnabled) result = pass(disabled, 404);
-        else result = await run(client, departmentId, canonicalTimeZone(site.timeZone) ?? "UTC");
+        else {
+          if (write) await beginWebsiteAudit(client, departmentId, user.id);
+          result = await run(client, departmentId, canonicalTimeZone(site.timeZone) ?? "UTC");
+        }
       }
       await client.query(result.status >= 400 ? "ROLLBACK" : "COMMIT");
       return reply.code(result.status).send(result.body);

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { beginWebsiteAudit } from "../website-pages/website-audit-context.js";
 import { publicWebsitePostsCte, readPublicWebsiteGroups } from "./website-feed.js";
 
 const base = "/api/modules/community-feed/website-news";
@@ -181,6 +182,7 @@ export function registerWebsiteNewsSettings(app: FastifyInstance, context: Modul
       await lockImportSource(client, departmentId, true);
       const authority = await readAuthority(client, access, true);
       if (authority !== 200) return await reject(authority, authority === 403 ? administratorRequired : moduleDisabled);
+      await beginWebsiteAudit(client, departmentId, access.userId);
       const current = await readSettings(client, departmentId, true);
       if (current.revision !== expectedRevision) return await reject(409, stale);
       const source = await readSource(client, departmentId, true);

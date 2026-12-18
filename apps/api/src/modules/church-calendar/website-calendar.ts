@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { beginWebsiteAudit } from "../website-pages/website-audit-context.js";
 import { addDays, localDateTime, startOfDay } from "../../calendar-occurrences.js";
 import { appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
 import {
@@ -214,6 +215,7 @@ export function registerWebsiteCalendarSettings(app: FastifyInstance, context: M
           const site = await readAuthority(client, access, true);
           if (!site) return await reject(403, administratorRequired);
           if (!site.module_enabled) return await reject(404, moduleDisabled);
+          await beginWebsiteAudit(client, departmentId, access.userId);
           const current = await readSettings(client, departmentId, true);
           if (current.revision !== expectedRevision) return await reject(409, stale);
           const calendars = await listWebsitePublicCalendars(client, departmentId);

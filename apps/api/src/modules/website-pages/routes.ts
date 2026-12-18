@@ -30,6 +30,7 @@ import { registerWebsitePageRedirects } from "./redirects.js";
 import { maxWebsiteSeoReportLimit, maxWebsiteSeoReportOffset, readWebsiteSeoReport } from "./seo-report.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
+import { beginWebsiteAudit, registerWebsiteAudit } from "./website-audit.js";
 import { hashWebsitePagePassword, isValidWebsitePagePassword, isWebsitePagePasswordHash, readWebsitePagePasswordState, saveWebsitePagePasswordState } from "./password-storage.js";
 import { registerWebsiteSidebarLibrary, websiteSidebarSelectionScoped } from "./sidebar-library.js";
 import { nativePresentationContent, registerWebsiteNativePresentation } from "./native-content-presentation.js";
@@ -421,7 +422,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const authority = await siteAuthority(client, departmentId, user.id, write);
         if (!authority) answer = result(denied, 403);
         else if (!authority.enabled) answer = result(disabled, 404);
-        else answer = await run(client, departmentId);
+        else {
+          if (write) await beginWebsiteAudit(client, departmentId, user.id,
+            request.routeOptions.url === base + "/analytics/clear" ? "cleared" : undefined);
+          answer = await run(client, departmentId);
+        }
       }
       await client.query(answer.status >= 400 ? "ROLLBACK" : "COMMIT");
       return reply.code(answer.status).send(answer.body);
@@ -433,6 +438,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
   }
 
+  registerWebsiteAudit(app, operate);
   registerWebsitePageImageLibrary(app, operate);
   registerWebsitePageAssetLibrary(app, operate);
   registerWebsiteContactForms(app, operate);

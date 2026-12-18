@@ -53,6 +53,7 @@ import type { WebsiteNativeContentTarget } from "./native-content-path.js";
 import { hasNativeSlugState, inspectNativeSlugAliases, loadNativeSlugAliases, maxNativeSlugAliases, normalizeNativeSlugAliases, restoreNativeSlugAliases, type NativeSlugAliasSnapshot } from "./native-slug-replication.js";
 import { emptyWebsiteAnalyticsSnapshot, hasWebsiteAnalyticsState, inspectWebsiteAnalyticsSnapshot, loadWebsiteAnalyticsSnapshot, maxWebsiteAnalyticsSnapshotRecords, normalizeWebsiteAnalyticsSnapshot, restoreWebsiteAnalyticsSnapshot, type WebsiteAnalyticsSnapshot } from "./website-analytics-replication.js";
 import { resetWebsiteAnalyticsSessions } from "./website-analytics-collect.js";
+import { hasWebsiteAuditState, inspectWebsiteAuditSnapshot, loadWebsiteAuditSnapshot, maxWebsiteAuditSnapshotRecords, normalizeWebsiteAuditSnapshot, restoreWebsiteAuditSnapshot, type WebsiteAuditSnapshotRow } from "./website-audit-replication.js";
 
 type Db = Pick<PoolClient, "query">;
 type Settings = {
@@ -90,11 +91,12 @@ const sharingVersion = 29 as const;
 const nativeLinkVersion = 30 as const;
 const nativeSlugVersion = 31 as const;
 const analyticsVersion = 32 as const;
-const currentVersion = 33 as const;
+const inlineLinkVersion = 33 as const;
+const currentVersion = 34 as const;
 const emptyContactForms: WebsiteContactFormSnapshot = { definitions: [], submissions: [], deliveries: [] };
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof overviewVersion | typeof passwordVersion | typeof nativePresentationVersion | typeof nativeDescriptionVersion | typeof formattedTextVersion | typeof sharingVersion | typeof nativeLinkVersion | typeof nativeSlugVersion | typeof analyticsVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof overviewVersion | typeof passwordVersion | typeof nativePresentationVersion | typeof nativeDescriptionVersion | typeof formattedTextVersion | typeof sharingVersion | typeof nativeLinkVersion | typeof nativeSlugVersion | typeof analyticsVersion | typeof inlineLinkVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
@@ -106,6 +108,7 @@ type Snapshot = {
   sharing?: WebsiteSiteSharingSnapshot | null;
   nativeSlugAliases?: NativeSlugAliasSnapshot[];
   analytics?: WebsiteAnalyticsSnapshot;
+  auditLog?: WebsiteAuditSnapshotRow[];
 };
 
 const invalid = "The Website Pages snapshot is invalid.";
@@ -114,6 +117,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderAuditOmission = "The incoming standby snapshot omits existing Website Pages change history.";
 const olderInlineLinkOmission = "The incoming standby snapshot omits existing Website Pages inline managed links.";
 const olderAnalyticsOmission = "The incoming standby snapshot omits existing Website Pages visitor statistics.";
 const olderNativeSlugOmission = "The incoming standby snapshot omits existing Website Pages native content URLs.";
@@ -219,7 +223,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== overviewVersion && version !== passwordVersion && version !== nativePresentationVersion && version !== nativeDescriptionVersion && version !== formattedTextVersion && version !== sharingVersion && version !== nativeLinkVersion && version !== nativeSlugVersion && version !== analyticsVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== overviewVersion && version !== passwordVersion && version !== nativePresentationVersion && version !== nativeDescriptionVersion && version !== formattedTextVersion && version !== sharingVersion && version !== nativeLinkVersion && version !== nativeSlugVersion && version !== analyticsVersion && version !== inlineLinkVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -235,6 +239,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version >= sharingVersion) fields.push("sharing");
   if (version >= nativeSlugVersion) fields.push("nativeSlugAliases");
   if (version >= analyticsVersion) fields.push("analytics");
+  if (version >= currentVersion) fields.push("auditLog");
   if (!hasFields(input, fields)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
@@ -249,6 +254,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version < nativeSlugVersion && nativePresentations?.some(row => row.draft.slug || row.published?.slug)) throw new Error(invalid);
   const nativeSlugAliases = version >= nativeSlugVersion ? normalizeNativeSlugAliases(input.nativeSlugAliases, sourceDepartmentId, nativePresentations ?? []) : undefined;
   const analytics = version >= analyticsVersion ? normalizeWebsiteAnalyticsSnapshot(input.analytics, sourceDepartmentId) : undefined;
+  const auditLog = version >= currentVersion ? normalizeWebsiteAuditSnapshot(input.auditLog, sourceDepartmentId) : undefined;
   if (version < overviewVersion && pages.some(page => page.draft.overview || page.published?.overview)) throw new Error(invalid);
   if (version < visibilityVersion && (pages.some(page => hasElementVisibility(page.draft) || hasElementVisibility(page.published))
     || sidebar?.elements.some(element => hasElementVisibility(element.draft) || hasElementVisibility(element.published)))) throw new Error(invalid);
@@ -270,7 +276,7 @@ function readSnapshot(input: unknown): Snapshot {
       || (version < mediaVersion && (block.type === "audio" || block.type === "video")))))) throw new Error(invalid);
   const graph = new Map(pages.map(page => [page.id, page]));
   const targets = blockTargets(pages, sidebar, nativePresentations);
-  if (version < currentVersion && targets.inlineLinks) throw new Error(invalid);
+  if (version < inlineLinkVersion && targets.inlineLinks) throw new Error(invalid);
   if (version < formattedTextVersion && targets.formattedText) throw new Error(invalid);
   if (version < nativeLinkVersion && targets.nativeLinks.length) throw new Error(invalid);
   const previous = version < imageVersion ? targets : null;
@@ -309,7 +315,7 @@ function readSnapshot(input: unknown): Snapshot {
   return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)),
     ...(images && { images }), ...(version >= identityVersion && { identity }), ...(redirects && { redirects }),
     ...(version >= appearanceVersion && { appearance }), ...(version >= brandingVersion && { branding }),
-    ...(version >= layoutVersion && { layout }), ...(assets && { assets }), ...(contactForms && { contactForms }), ...(sidebar && { sidebar }), ...(passwords && { passwords }), ...(nativePresentations && { nativePresentations }), ...(version >= sharingVersion && { sharing }), ...(nativeSlugAliases && { nativeSlugAliases }), ...(analytics && { analytics }) };
+    ...(version >= layoutVersion && { layout }), ...(assets && { assets }), ...(contactForms && { contactForms }), ...(sidebar && { sidebar }), ...(passwords && { passwords }), ...(nativePresentations && { nativePresentations }), ...(version >= sharingVersion && { sharing }), ...(nativeSlugAliases && { nativeSlugAliases }), ...(analytics && { analytics }), ...(auditLog && { auditLog }) };
 }
 
 function snapshotBytes(snapshot: Snapshot) {
@@ -407,6 +413,8 @@ async function hasInlineManagedLinks(db: Db, departmentId: string) {
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  if (await hasWebsiteAuditState(db, departmentId)) throw new Error(olderAuditOmission);
+  if (snapshot.version >= inlineLinkVersion) return;
   if (await hasInlineManagedLinks(db, departmentId)) throw new Error(olderInlineLinkOmission);
   if (snapshot.version >= analyticsVersion) return;
   if (await hasWebsiteAnalyticsState(db, departmentId)) throw new Error(olderAnalyticsOmission);
@@ -639,8 +647,9 @@ async function collect(db: Db, departmentId: string) {
   const nativeSize = await inspectWebsiteNativePresentations(db, departmentId);
   const aliasSize = await inspectNativeSlugAliases(db, departmentId);
   const analyticsSize = await inspectWebsiteAnalyticsSnapshot(db, departmentId);
-  if (analyticsSize.bucketCount > maxWebsiteAnalyticsSnapshotRecords || aliasSize.recordCount > maxNativeSlugAliases || nativeSize.recordCount > maxNativePresentationSnapshotRecords || assetSize.recordCount > maxWebsitePageAssetSnapshotRecords || contactSize.recordCount > maxWebsiteContactFormSnapshotRecords
-    || assetSize.base64Bytes + assetSize.metadataBytes + contactSize.metadataBytes + nativeSize.metadataBytes + aliasSize.metadataBytes + analyticsSize.metadataBytes > maxSnapshotBytes) throw new Error(overLimit);
+  const auditSize = await inspectWebsiteAuditSnapshot(db, departmentId);
+  if (auditSize.recordCount > maxWebsiteAuditSnapshotRecords || analyticsSize.bucketCount > maxWebsiteAnalyticsSnapshotRecords || aliasSize.recordCount > maxNativeSlugAliases || nativeSize.recordCount > maxNativePresentationSnapshotRecords || assetSize.recordCount > maxWebsitePageAssetSnapshotRecords || contactSize.recordCount > maxWebsiteContactFormSnapshotRecords
+    || assetSize.base64Bytes + assetSize.metadataBytes + contactSize.metadataBytes + nativeSize.metadataBytes + aliasSize.metadataBytes + analyticsSize.metadataBytes + auditSize.metadataBytes > maxSnapshotBytes) throw new Error(overLimit);
   const images = await loadWebsitePageImages(db, departmentId);
   const assets = await loadWebsitePageAssets(db, departmentId);
   const identity = await readWebsiteSiteIdentitySnapshot(db, departmentId);
@@ -653,7 +662,7 @@ async function collect(db: Db, departmentId: string) {
     version: currentVersion, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows, images, identity, redirects,
     appearance, branding, layout, assets, contactForms: await loadWebsiteContactForms(db, departmentId), sidebar: await loadWebsiteSidebarSnapshot(db, departmentId), passwords: await loadWebsitePagePasswords(db, departmentId),
     nativePresentations: await loadWebsiteNativePresentations(db, departmentId), sharing, nativeSlugAliases: await loadNativeSlugAliases(db, departmentId),
-    analytics: await loadWebsiteAnalyticsSnapshot(db, departmentId),
+    analytics: await loadWebsiteAnalyticsSnapshot(db, departmentId), auditLog: await loadWebsiteAuditSnapshot(db, departmentId),
   });
   await checkReferenceScope(db, departmentId, snapshot);
   return snapshot;
@@ -694,7 +703,7 @@ async function hasWebsiteData(db: Db, departmentId: string) {
     || await hasSiteIdentity(db, departmentId) || await hasSiteAppearance(db, departmentId)
     || await hasSiteBranding(db, departmentId) || await hasSiteLayout(db, departmentId) || await hasSiteSharing(db, departmentId) || await hasWebsitePageAssets(db, departmentId)
     || await hasWebsiteContactForms(db, departmentId) || await hasWebsiteSidebar(db, departmentId)
-    || await hasWebsiteNativePresentations(db, departmentId) || await hasWebsiteAnalyticsState(db, departmentId);
+    || await hasWebsiteNativePresentations(db, departmentId) || await hasWebsiteAnalyticsState(db, departmentId) || await hasWebsiteAuditState(db, departmentId);
 }
 
 async function restoreSiteIdentity(db: Db, departmentId: string, identity: WebsiteSiteIdentitySnapshot | null) {
@@ -807,12 +816,13 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       const native = await inspectWebsiteNativePresentations(pool, departmentId);
       const aliases = await inspectNativeSlugAliases(pool, departmentId);
       const analytics = await inspectWebsiteAnalyticsSnapshot(pool, departmentId);
+      const audit = await inspectWebsiteAuditSnapshot(pool, departmentId);
       const recordCount = counts!.pages + counts!.settings + counts!.identity + counts!.redirects
-        + counts!.appearance + counts!.branding + counts!.layout + counts!.sharing + images.recordCount + assets.recordCount + forms.recordCount + sidebar.recordCount + passwords.recordCount + native.recordCount + aliases.recordCount + analytics.recordCount;
+        + counts!.appearance + counts!.branding + counts!.layout + counts!.sharing + images.recordCount + assets.recordCount + forms.recordCount + sidebar.recordCount + passwords.recordCount + native.recordCount + aliases.recordCount + analytics.recordCount + audit.recordCount;
       const blockers = counts!.pages > maxPages || images.recordCount > maxWebsitePageImageSnapshotRecords
         || counts!.redirects > maxWebsitePageRedirectSnapshotRecords || assets.recordCount > maxWebsitePageAssetSnapshotRecords
-        || forms.recordCount > maxWebsiteContactFormSnapshotRecords || sidebar.overLimit || native.recordCount > maxNativePresentationSnapshotRecords || aliases.recordCount > maxNativeSlugAliases || analytics.bucketCount > maxWebsiteAnalyticsSnapshotRecords
-        || Number(counts!.bytes) + sidebar.metadataBytes + passwords.metadataBytes + native.metadataBytes + aliases.metadataBytes + analytics.metadataBytes + images.base64Bytes + assets.base64Bytes + assets.metadataBytes + forms.metadataBytes > maxSnapshotBytes ? [overLimit] : [];
+        || forms.recordCount > maxWebsiteContactFormSnapshotRecords || sidebar.overLimit || native.recordCount > maxNativePresentationSnapshotRecords || aliases.recordCount > maxNativeSlugAliases || analytics.bucketCount > maxWebsiteAnalyticsSnapshotRecords || audit.recordCount > maxWebsiteAuditSnapshotRecords
+        || Number(counts!.bytes) + sidebar.metadataBytes + passwords.metadataBytes + native.metadataBytes + aliases.metadataBytes + analytics.metadataBytes + audit.metadataBytes + images.base64Bytes + assets.base64Bytes + assets.metadataBytes + forms.metadataBytes > maxSnapshotBytes ? [overLimit] : [];
       return { ready: blockers.length === 0, blockers, recordCount };
     },
     async exportSnapshot(client, departmentId) {
@@ -902,7 +912,9 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       const analytics = snapshot.analytics ?? emptyWebsiteAnalyticsSnapshot;
       await restoreWebsiteAnalyticsSnapshot(client, departmentId, analytics);
       resetWebsiteAnalyticsSessions(departmentId);
-      const recordCount = sidebarRecordCount + (snapshot.nativePresentations?.length ?? 0) + (snapshot.nativeSlugAliases?.length ?? 0) + analytics.buckets.length + Number(Boolean(analytics.settings)) + images.length + Number(Boolean(snapshot.identity)) + redirects.length
+      const auditLog = snapshot.auditLog ?? [];
+      await restoreWebsiteAuditSnapshot(client, departmentId, auditLog);
+      const recordCount = sidebarRecordCount + (snapshot.nativePresentations?.length ?? 0) + (snapshot.nativeSlugAliases?.length ?? 0) + analytics.buckets.length + Number(Boolean(analytics.settings)) + auditLog.length + images.length + Number(Boolean(snapshot.identity)) + redirects.length
         + Number(Boolean(snapshot.appearance)) + Number(Boolean(snapshot.branding)) + Number(Boolean(snapshot.layout)) + Number(Boolean(snapshot.sharing))
         + (snapshot.assets?.length ?? 0) + contactForms.definitions.length + contactForms.submissions.length + contactForms.deliveries.length;
       await client.query("DELETE FROM website_page_settings WHERE department_id=$1", [departmentId]);
@@ -939,6 +951,7 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
         nativeSlugAliases: (expected.nativeSlugAliases ?? []).map(row => ({ ...row, department_id: departmentId })),
         analytics: { settings: expected.analytics?.settings ? { ...expected.analytics.settings, department_id: departmentId } : null,
           buckets: (expected.analytics?.buckets ?? []).map(row => ({ ...row, department_id: departmentId })) },
+        auditLog: (expected.auditLog ?? []).map(row => ({ ...row, department_id: departmentId })),
       }, actual);
       return match ? { ready: true, blockers: [] } : { ready: false, blockers: ["Website Pages differ from the signed snapshot."] };
     },

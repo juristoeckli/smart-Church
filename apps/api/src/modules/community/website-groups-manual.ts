@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { beginWebsiteAudit } from "../website-pages/website-audit-context.js";
 import { publicWebsiteGroupSourceCte } from "./website-groups-source.js";
 
 const base = "/api/modules/community/website-groups";
@@ -267,6 +268,7 @@ export function registerWebsiteGroupsManual(app: FastifyInstance, context: Modul
             await client.query("ROLLBACK");
             return reply.code(403).send(denied);
           }
+          if (write) await beginWebsiteAudit(client, departmentId, user.id);
           const result = await action(client, departmentId);
           await client.query(result.status < 400 ? "COMMIT" : "ROLLBACK");
           return reply.code(result.status).send(result.body);

@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { beginWebsiteAudit } from "../website-pages/website-audit-context.js";
 import { readPublicWebsiteGroups, readPublicWebsitePosts } from "./website-feed.js";
 
 const settingsPath = "/api/modules/community-feed/website-import/settings";
@@ -156,6 +157,7 @@ export function registerWebsitePostImport(app: FastifyInstance, context: ModuleS
         await client.query("ROLLBACK");
         return reply.code(authority).send(authority === 403 ? administratorRequired : moduleDisabled);
       }
+      await beginWebsiteAudit(client, departmentId, access.userId);
       const current = await readSettings(client, departmentId);
       if (current.revision !== expectedRevision) {
         await client.query("ROLLBACK");

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { beginWebsiteAudit } from "../website-pages/website-audit-context.js";
 import { publicHttpsUrl } from "../church-calendar/website-calendar-occurrences.js";
 import { listWebsiteNewsImageItems, websiteNewsImageScope } from "./website-news-public.js";
 import { readWebsiteContentImageInfo, saveWebsiteContentImage, removeWebsiteContentImage, readWebsiteContentImageBytes } from "../../website-content-image.js";
@@ -199,7 +200,11 @@ export function registerWebsiteNewsManual(app: FastifyInstance, context: ModuleS
         // Use the same write lock as the Website News settings, import and topic editor.
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended('website-post-import:' || $1::text,0))", [departmentId]);
       }
-      const outcome = await authority(client, departmentId, user.id, write) ?? await operation(client, departmentId);
+      let outcome = await authority(client, departmentId, user.id, write);
+      if (!outcome) {
+        if (write) await beginWebsiteAudit(client, departmentId, user.id);
+        outcome = await operation(client, departmentId);
+      }
       await client.query(outcome.status < 400 ? "COMMIT" : "ROLLBACK");
       return reply.code(outcome.status).send(outcome.body);
     } catch (error) {

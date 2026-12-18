@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { beginWebsiteAudit } from "../website-pages/website-audit-context.js";
 import { listPublicWebsiteGroupIds, publicWebsiteGroupSourceCte } from "./website-groups-source.js";
 
 const base = "/api/modules/community/website-groups";
@@ -211,6 +212,7 @@ export function registerWebsiteGroupsSettings(app: FastifyInstance, context: Mod
           }
           await lockWebsiteGroups(client, departmentId, true);
           if (!await hasFreshAuthority(client, access, true)) return await reject(403, administratorRequired);
+          await beginWebsiteAudit(client, departmentId, access.userId);
           const current = await readSettings(client, departmentId, true);
           if (current.revision !== expectedRevision) return await reject(409, stale);
           const choices = await readChoices(client, departmentId);

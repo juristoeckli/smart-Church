@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { beginWebsiteAudit, recordWebsiteNewsTagAssignment } from "../website-pages/website-audit-context.js";
 import { publicWebsitePostsCte } from "./website-feed.js";
 
 const base = "/api/modules/community-feed/website-news";
@@ -110,6 +111,7 @@ export function registerWebsiteNewsTags(app: FastifyInstance, context: ModuleSer
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended('website-post-import:' || $1::text,0))", [departmentId]);
       }
       const denied = await readAuthority(client, departmentId, user.id, write);
+      if (!denied && write) await beginWebsiteAudit(client, departmentId, user.id);
       const result = denied ?? await action(client, departmentId);
       await client.query(result.status < 400 ? "COMMIT" : "ROLLBACK");
       return reply.code(result.status).send(result.body);
@@ -239,6 +241,7 @@ export function registerWebsiteNewsTags(app: FastifyInstance, context: ModuleSer
     await client.query(`
       INSERT INTO community_website_news_post_tags(department_id,publication_id,post_id,tag_id)
       SELECT $1,$2,$3,id FROM unnest($4::uuid[]) id ON CONFLICT DO NOTHING`, args);
+    await recordWebsiteNewsTagAssignment(client, departmentId, postId, post.title);
     return { status: 200, body: { tagIds: desired } };
   }));
 }

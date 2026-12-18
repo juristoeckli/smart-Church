@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { beginWebsiteAudit } from "../website-pages/website-audit-context.js";
 import { publicWebsiteGroupSourceCte } from "./website-groups-source.js";
 import { websiteGroupImageAction, websiteGroupImageTarget } from "./website-groups-images.js";
 
@@ -98,6 +99,7 @@ export function registerWebsiteGroupsPreviews(app: FastifyInstance, context: Mod
             await client.query("ROLLBACK");
             return reply.code(403).send(administratorRequired);
           }
+          if (write) await beginWebsiteAudit(client, departmentId, user.id);
           const result = await action(client, departmentId);
           await client.query(result.status < 400 ? "COMMIT" : "ROLLBACK");
           if (result.contentType) reply.type(result.contentType).header("X-Content-Type-Options", "nosniff").header("Content-Disposition", "inline").header("Content-Security-Policy", "default-src 'none'; sandbox");
