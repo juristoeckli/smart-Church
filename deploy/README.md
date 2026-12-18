@@ -57,6 +57,29 @@ Requirements: a supported Linux host with Docker Engine, the Docker Compose plug
 
 Do not expose the API or web upstream ports to the public internet. Production startup requires the browser Origin to match `SMART_CHURCH_WEB_ORIGIN` and the API to trust the configured proxy.
 
+## Custom website domains
+
+A location's site administrator can configure one domain pair under Website Pages → Custom website domain. The administrator owns the domain and adds both TXT verification records shown in Smart-Church. The `www` hostname is the public canonical host; the bare hostname redirects there. The two hostnames are reserved together and cannot be claimed by another location. DNS verification establishes ownership, while the proxy and certificate provider determine HTTPS availability.
+
+For the bundled public HTTPS proxy, set `SMART_CHURCH_CADDYFILE=./deploy/Caddyfile.website-domains` in the deployment `.env` and configure the optional `SMART_CHURCH_WEBSITE_DOMAIN_CNAME_TARGET` and `SMART_CHURCH_WEBSITE_DOMAIN_A_RECORDS` routing hints with the actual public ingress values. The latter accepts comma-separated public IPv4 and IPv6 addresses. Apply the proxy configuration using the existing deployment process. Both custom hostnames must resolve to the ingress and permit public ports 80 and 443. The opt-in proxy routes all custom-domain paths to the API, uses the API's verified-domain allowlist for Caddy on-demand TLS, and keeps the configured Smart-Church administration host on its existing routes. The standard and self-signed Caddy configurations remain available. The opt-in proxy reserves port 80 for the administrator hostname and recognized website-domain redirects; the existing port 81 direct access is independent.
+
+For an external reverse proxy, configure both domain hosts with valid HTTPS certificates and route their entire path space to the API (port 3001), including clean website pages, native detail routes, public media and forms. Forward the original Host and the trusted HTTPS scheme, set `X-Smart-Church-Website-Domain: 1`, and disable WebSocket upgrades on these website-only virtual hosts. An example Nginx location within the specific HTTPS virtual host is:
+
+```nginx
+location / {
+    proxy_pass http://smart_church_api;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Smart-Church-Website-Domain 1;
+    proxy_set_header Upgrade "";
+    proxy_set_header Connection "";
+}
+```
+
+The configured administration origin continues to govern all signed-in browser requests. Custom website hosts accept only scoped public website operations. Test both the bare and canonical addresses after DNS propagates and certificates become available. The TLS allowlist endpoint is internal to the trusted proxy and performs an indexed verification lookup; public requests must not be routed to it. Explicit revocation or a failed re-verification removes the hostname from public routing. A previously issued certificate may remain in the proxy cache, but the API no longer serves the revoked website on that hostname.
+
 ## Optional modules
 
 Use **Modules** in `./deploy/manage.sh` to install, enable, disable, and configure optional modules. AMX uses a separate `smart-church-web-amx` image for its browser bundle and `smart-church-module-amx` for API files only. Remote desktop uses its own API and browser bundle image. An installation downloads only the optional code it uses. To install either module, open **Modules → Install / enable module** in the manager. The manager downloads the required images for the currently selected Smart-Church version and enables the module installation-wide. Module settings and data remain location-scoped. AMX uses the NetLinx address under **Settings → Modules → AMX**. Remote desktop destinations are configured under **Settings → Modules → Remote desktop**. Disabling a module turns it off installation-wide but keeps its image and settings so it can be re-enabled without downloading again. See [optional module packaging](../docs/optional-module-packaging.md) for image contents, install/update behavior, and release workflow.

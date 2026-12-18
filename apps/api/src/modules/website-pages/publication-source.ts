@@ -35,6 +35,7 @@ import { readPublishedNativeContentReference, type WebsiteNativeDetail } from ".
 import { websiteNativeContentHref, websiteNativeMediaQuery, type WebsiteNativeContentTarget } from "./native-content-path.js";
 import { resolveWebsiteNativeLink } from "./native-content-links.js";
 import { readWebsiteLosungenDay, type WebsiteLosungenDay } from "./website-losungen.js";
+import { websiteDomainPagePath, websiteDomainPublicHref, websiteDomainStillScoped, type WebsiteDomainSession } from "./website-domain-routing.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
@@ -63,6 +64,7 @@ type PublicWebsiteSiteLayout = Omit<WebsiteSiteLayout, "headerActions" | "footer
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null; appearance: WebsiteSiteAppearance | null;
   analytics: { departmentId: string; pageKey: string; title: string };
+  domainOrigin?: string;
   branding: PublicWebsiteSiteBranding | null;
   siteLayout: PublicWebsiteSiteLayout;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[]; sidebar: PublicBlock[];
@@ -119,7 +121,7 @@ export type LockedWebsitePage = { locked: true; siteId: string; pageId: string }
 
 /** The caller owns a single repeatable read transaction across this projection and response. */
 export async function readPublishedWebsitePage(
-  client: PoolClient, requestedSiteId: string, segments: readonly string[], requested: WebsiteOverviewVisitorQuery = {}, cookieHeader?: string,
+  client: PoolClient, requestedSiteId: string, segments: readonly string[], requested: WebsiteOverviewVisitorQuery = {}, cookieHeader?: string, domain?: WebsiteDomainSession,
 ): Promise<PublicWebsitePage | LockedWebsitePage | null> {
   const requestedSite = normalizeWebsitePageId(requestedSiteId);
   if (!requestedSite || segments.length > maxWebsitePageDepth || !segments.every(isWebsitePageSlug)) return null;
@@ -127,7 +129,7 @@ export async function readPublishedWebsitePage(
     SELECT settings.department_id AS "departmentId",settings.site_id AS "siteId",settings.title,settings.home_page_id AS "homePageId"
       FROM website_page_settings settings JOIN departments site ON site.id=settings.department_id
      WHERE settings.site_id=$1 AND settings.enabled AND $2=ANY(site.enabled_modules)`, [requestedSite, websitePagesModuleId]);
-  if (!site) return null;
+  if (!site || !await websiteDomainStillScoped(client, domain, site.departmentId, site.siteId)) return null;
   const { siteId } = site;
 
   const { rows } = await client.query<PublishedNode>(`
@@ -149,12 +151,12 @@ export async function readPublishedWebsitePage(
     return { locked: true, siteId, pageId: id };
   }
   const content = visibleWebsitePageContent(authored, page.now);
-  return projectPublicWebsiteContent(client, site, graph, home, id, path, content, page.now, requested);
+  return projectPublicWebsiteContent(client, site, graph, home, id, path, content, page.now, requested, undefined, domain);
 }
 
-export async function readPublishedNativeWebsitePage(client: PoolClient, siteId: string, target: WebsiteNativeContentTarget, language: "en" | "de" | "fr" | "it") {
+export async function readPublishedNativeWebsitePage(client: PoolClient, siteId: string, target: WebsiteNativeContentTarget, language: "en" | "de" | "fr" | "it", domain?: WebsiteDomainSession) {
   const reference = await readPublishedNativeContentReference(client, siteId, target, language);
-  if (!reference) return null;
+  if (!reference || !await websiteDomainStillScoped(client, domain, reference.departmentId, siteId)) return null;
   const { rows: [site] } = await client.query<PublicSettings>(`
     SELECT department_id AS "departmentId",site_id AS "siteId",title,home_page_id AS "homePageId"
       FROM website_page_settings WHERE department_id=$1 AND site_id=$2 AND enabled`, [reference.departmentId, siteId]);
@@ -165,13 +167,21 @@ export async function readPublishedNativeWebsitePage(client: PoolClient, siteId:
   const graph = projectPublishedWebsitePageGraph(rows);
   const home = site.homePageId && graph.paths.has(site.homePageId) ? site.homePageId : graph.defaultHomePageId;
   return projectPublicWebsiteContent(client, site, graph, home, target.id, "", reference.content, reference.now, {},
-    { target, detail: reference.nativeDetail, slug: reference.slug });
+    { target, detail: reference.nativeDetail, slug: reference.slug }, domain);
 }
 
 async function projectPublicWebsiteContent(client: PoolClient, site: PublicSettings, graph: ReturnType<typeof projectPublishedWebsitePageGraph>,
   home: string | null, id: string, path: string, content: WebsitePageContent, now: Date,
-  requested: WebsiteOverviewVisitorQuery, native?: { target: WebsiteNativeContentTarget; detail: WebsiteNativeDetail; slug: string | null }): Promise<PublicWebsitePage> {
+  requested: WebsiteOverviewVisitorQuery, native?: { target: WebsiteNativeContentTarget; detail: WebsiteNativeDetail; slug: string | null }, domain?: WebsiteDomainSession): Promise<PublicWebsitePage> {
   const { siteId } = site;
+  const publicHref = (href: string) => domain ? websiteDomainPublicHref(href, siteId) : href;
+  const optionalHref = (href: string | null) => href === null ? null : publicHref(href);
+  const pagePath = (path: string) => domain ? websiteDomainPagePath(path) : path;
+  const calendarLinks = (occurrences: WebsitePageCalendarContent["occurrences"]) => occurrences.map(event => ({ ...event,
+    detailHref: optionalHref(event.detailHref), groupHref: optionalHref(event.groupHref), eventHref: optionalHref(event.eventHref) }));
+  const groupLinks = (groups: WebsitePageGroupsContent["groups"]) => groups.map(group => ({ ...group,
+    detailHref: publicHref(group.detailHref), signupHref: optionalHref(group.signupHref), contactHref: optionalHref(group.contactHref) }));
+  const newsLinks = (articles: NewsContent["articles"]) => articles.map(article => ({ ...article, href: optionalHref(article.href) }));
   const suffix = native ? websiteNativeMediaQuery(native.target) : "";
   const imageHref = (mediaId: string) => websitePageImageHref(siteId, id, mediaId) + suffix;
   const assetHref = (mediaId: string) => websitePageAssetHref(siteId, id, mediaId) + suffix;
@@ -194,7 +204,7 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
     const key = nativeKey(target);
     if (!nativeDestinations.has(key)) nativeDestinations.set(key, await resolveWebsiteNativeLink(client, site.departmentId, siteId, target));
   }
-  const nativeHref = (target: WebsiteNativeContentTarget) => nativeDestinations.get(nativeKey(target)) ?? null;
+  const nativeHref = (target: WebsiteNativeContentTarget) => optionalHref(nativeDestinations.get(nativeKey(target)) ?? null);
   const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageContentImageIds(combinedContent));
   const assets = await readWebsitePageAssetMetadata(client, site.departmentId,
     [...websitePageAssetIds(combinedContent.blocks), ...websitePageHeaderVideoIds(content.header)]);
@@ -209,7 +219,7 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
     if (link.type === "external") return link.href;
     if (link.type === "native") return nativeHref(link.target);
     const destination = graph.paths.get(link.pageId);
-    return destination ? "/api/public/website-pages/" + siteId + destination.path : null;
+    return destination ? publicHref("/api/public/website-pages/" + siteId + destination.path) : null;
   }
   function projectFormattedInline(nodes: WebsiteFormattedTextInline[]): WebsiteFormattedTextInline[] {
     return nodes.map(node => {
@@ -291,7 +301,7 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
           calendarSources.set(key, await readWebsitePageCalendarContent(client, site.departmentId, calendarPageId, options));
         }
         const source = calendarSources.get(key);
-        if (source) blocks.push({ type: "calendar", title: label || source.title, agendaHref: source.agendaHref, occurrences: source.occurrences });
+        if (source) blocks.push({ type: "calendar", title: label || source.title, agendaHref: source.agendaHref, occurrences: calendarLinks(source.occurrences) });
       } else if (item.type === "groups") {
         const { label, directoryId, ...options } = item;
         const key = JSON.stringify([directoryId, options.categoryId, options.targetGroupId, options.ageGroupId, options.limit]);
@@ -299,7 +309,7 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
           groupSources.set(key, await readWebsitePageGroupsContent(client, site.departmentId, directoryId, options));
         }
         const source = groupSources.get(key);
-        if (source) blocks.push({ type: "groups", title: label || source.title, directoryHref: source.directoryHref, groups: source.groups });
+        if (source) blocks.push({ type: "groups", title: label || source.title, directoryHref: source.directoryHref, groups: groupLinks(source.groups) });
       } else if (item.type === "news") {
         const { label, newsPageId, ...options } = item;
         const key = JSON.stringify([newsPageId, options.groupId, options.topicId, options.limit]);
@@ -307,7 +317,7 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
           newsSources.set(key, await readWebsitePageNewsContent(client, site.departmentId, newsPageId, options));
         }
         const source = newsSources.get(key);
-        if (source) blocks.push({ type: "news", title: label || source.title, newsHref: source.newsHref, articles: source.articles });
+        if (source) blocks.push({ type: "news", title: label || source.title, newsHref: source.newsHref, articles: newsLinks(source.articles) });
       } else if (item.type === "banner") {
         const image = media.get(item.imageId);
         if (image) blocks.push({ type: "banner", title: item.label, image: { ...image, href: imageHref(item.imageId) },
@@ -354,21 +364,24 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
       } else if (item.type !== "page") blocks.push(item);
       else {
         const href = graph.paths.get(item.pageId)?.path;
-        if (href) blocks.push({ type: "link", label: item.label, href });
+        if (href) blocks.push({ type: "link", label: item.label, href: pagePath(href) });
       }
     }
     return blocks;
   }
   const blocks = await project(content.blocks);
   const sidebar = await project(sidebarBlocks);
-  const overview = content.overview ? { settings: content.overview,
-    result: await readWebsiteOverview(client, site.departmentId, content.overview, requested), filtered: Object.keys(requested).length > 0 } : null;
+  const overviewSource = content.overview ? await readWebsiteOverview(client, site.departmentId, content.overview, requested) : null;
+  const overviewResult = overviewSource?.kind === "calendar" ? { ...overviewSource, content: { ...overviewSource.content, occurrences: calendarLinks(overviewSource.content.occurrences) } }
+    : overviewSource?.kind === "groups" ? { ...overviewSource, content: { ...overviewSource.content, groups: groupLinks(overviewSource.content.groups) } }
+    : overviewSource?.kind === "news" ? { ...overviewSource, content: { ...overviewSource.content, articles: newsLinks(overviewSource.content.articles) } } : null;
+  const overview = content.overview ? { settings: content.overview, result: overviewResult, filtered: Object.keys(requested).length > 0 } : null;
   const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
   const appearance = await readPublicWebsiteSiteAppearance(client, site.departmentId);
   const branding = await readPublicWebsiteSiteBranding(client, site.departmentId);
   const resolveLinks = (links: WebsiteSiteLayoutLink[]): ResolvedWebsiteSiteLink[] => links.flatMap(link => {
     const path = link.kind === "page" ? graph.paths.get(link.pageId)?.path : null;
-    const href = link.kind === "external" ? link.href : link.kind === "native" ? nativeHref(link.target) : path ? "/api/public/website-pages/" + siteId + path : null;
+    const href = link.kind === "external" ? link.href : link.kind === "native" ? nativeHref(link.target) : path ? publicHref("/api/public/website-pages/" + siteId + path) : null;
     return href ? [{ label: link.label, href, style: link.style }] : [];
   });
   const siteLayout = { ...layout, headerActions: resolveLinks(layout.headerActions), footerLinks: resolveLinks(layout.footerLinks) };
@@ -376,8 +389,9 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
   const analytics = { departmentId: site.departmentId,
     pageKey: native ? [native.target.kind, id, native.target.occurrence].filter(Boolean).join(":") : "page:" + id,
     title: native?.target.occurrence ? content.title + " · " + native.target.occurrence.replace("T", " ") : content.title };
-  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout, analytics,
-    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, sidebar, seo, tones: content.tones, header, overview,
-      ...(native && { nativeDetail: native.detail, shareChannels, canonicalHref: websiteNativeContentHref(siteId, native.target.sourceId, native.target.kind, native.target.id, native.target.occurrence, native.slug) }) },
-    navigation: graph.navigation };
+  return { siteId: site.siteId, siteTitle: site.title, homePath: home && graph.paths.has(home) ? pagePath(graph.paths.get(home)!.path) : null, identity, appearance, branding, siteLayout, analytics,
+    ...(domain && { domainOrigin: domain.origin }),
+    page: { id, path: pagePath(path), title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, sidebar, seo, tones: content.tones, header, overview,
+      ...(native && { nativeDetail: { ...native.detail, links: native.detail.links.map(link => ({ ...link, href: publicHref(link.href) })) }, shareChannels, canonicalHref: publicHref(websiteNativeContentHref(siteId, native.target.sourceId, native.target.kind, native.target.id, native.target.occurrence, native.slug)) }) },
+    navigation: domain ? graph.navigation.map(link => ({ ...link, path: pagePath(link.path) })) : graph.navigation };
 }

@@ -98,7 +98,8 @@ set_bundled_proxy_maintenance() {
 }
 
 sync_deployment_files() {
-  local temp_dir source_url tag file mode local_path
+  local temp_dir source_url tag file mode local_path custom_proxy_status
+  local custom_proxy_file=deploy/Caddyfile.website-domains
   local files=(
     compose.yaml
     .env.production.example
@@ -138,6 +139,14 @@ sync_deployment_files() {
         return 1
       }
     done
+    source_url="https://raw.githubusercontent.com/juristoeckli/smart-Church/$version/$custom_proxy_file"
+    custom_proxy_status="$(curl -sSL --retry 3 -w '%{http_code}' "$source_url" -o "$temp_dir/${custom_proxy_file//\//_}")" || return 1
+    if [[ "$custom_proxy_status" == 200 ]]; then
+      files+=("$custom_proxy_file")
+    elif [[ "$custom_proxy_status" != 404 ]]; then
+      echo "Could not retrieve optional website-domain proxy configuration from commit $version (HTTP $custom_proxy_status)." >&2
+      return 1
+    fi
   else
     if [[ "$version" == "latest" ]]; then
       source_url="https://github.com/juristoeckli/smart-Church/releases/latest/download/smart-church-deploy.tar.gz"
@@ -150,6 +159,12 @@ sync_deployment_files() {
       return 1
     }
     tar -xzf "$temp_dir/deploy.tar.gz" -C "$temp_dir"
+    [[ ! -f "$temp_dir/$custom_proxy_file" ]] || files+=("$custom_proxy_file")
+  fi
+
+  if [[ "$(sed -n 's/^SMART_CHURCH_CADDYFILE=//p' .env | tail -n 1)" == *"$custom_proxy_file" && " ${files[*]} " != *" $custom_proxy_file "* ]]; then
+    echo "The selected version predates custom website domain proxy support. Select the standard Caddyfile before downgrading." >&2
+    return 1
   fi
 
   for file in "${files[@]}"; do
@@ -160,7 +175,7 @@ sync_deployment_files() {
     [[ -f "$local_path" ]] || { echo "Deployment package is missing $file." >&2; return 1; }
     mode=644
     [[ "$file" == deploy/*.sh ]] && mode=755
-    if [[ "$file" == deploy/Caddyfile || "$file" == deploy/Caddyfile.self-signed ]] && [[ -f "$root/$file" ]]; then
+    if [[ "$file" == deploy/Caddyfile || "$file" == deploy/Caddyfile.self-signed || "$file" == "$custom_proxy_file" ]] && [[ -f "$root/$file" ]]; then
       # These files are bind-mounted into Caddy. Write in place so its mount
       # keeps seeing the new content when the updater hot-reloads the config.
       cat "$local_path" > "$root/$file"

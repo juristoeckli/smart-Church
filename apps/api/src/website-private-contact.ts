@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "./modules/module-sdk.js";
 import { normalizeWebsiteContactEmail } from "./modules/website-pages/contact-forms.js";
 import { parseWebsiteContactFormSubmission } from "./modules/website-pages/contact-submissions.js";
+import { websiteDomainStillScoped } from "./modules/website-pages/website-domain-routing.js";
 
 const base = "/api/public/website-contact";
 const uuidPart = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -170,7 +171,7 @@ export function registerWebsitePrivateContact(app: FastifyInstance, context: Con
       let accepted = 0;
       try {
         const target = await resolveTarget(client, resolver);
-        if (!target) return page(404, null, "unavailable");
+        if (!target || !await websiteDomainStillScoped(client, request.websiteDomain, target.departmentId)) return page(404, null, "unavailable");
         if (!post) {
           const sent = new URL(request.url, "http://localhost").searchParams.get("sent") === "1";
           return page(200, target, sent ? "receipt" : undefined);
@@ -181,6 +182,10 @@ export function registerWebsitePrivateContact(app: FastifyInstance, context: Con
         await client.query("BEGIN");
         transaction = true;
         if (!await context.lockDepartmentForWrite(client, target.departmentId)) return page(423, target, "standby");
+        if (request.websiteDomain) {
+          await client.query("SELECT pg_advisory_xact_lock(hashtextextended('website-pages:' || $1::text,0))", [target.departmentId]);
+          if (!await websiteDomainStillScoped(client, request.websiteDomain, target.departmentId)) return page(404, null, "unavailable");
+        }
         const eligible = await resolveTarget(client, resolver);
         if (!eligible || eligible.departmentId !== target.departmentId) return page(404, null, "unavailable");
         const rate = await reserveSubmission(client, eligible.departmentId, action, request.ip);
@@ -193,6 +198,10 @@ export function registerWebsitePrivateContact(app: FastifyInstance, context: Con
         await client.query("BEGIN");
         transaction = true;
         if (!await context.lockDepartmentForWrite(client, eligible.departmentId)) return page(423, eligible, "standby");
+        if (request.websiteDomain) {
+          await client.query("SELECT pg_advisory_xact_lock(hashtextextended('website-pages:' || $1::text,0))", [eligible.departmentId]);
+          if (!await websiteDomainStillScoped(client, request.websiteDomain, eligible.departmentId)) return page(404, null, "unavailable");
+        }
         if (request.params.placementKind) {
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended('website-people:' || $1::text,0))", [eligible.departmentId]);
         } else {

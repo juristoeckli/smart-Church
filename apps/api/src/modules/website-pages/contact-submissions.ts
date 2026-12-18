@@ -11,6 +11,7 @@ import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
 import { isWebsitePageAccessGranted } from "./public-page-password.js";
 import { readPublishedNativeContentReference } from "./native-content-source.js";
 import { websiteNativeContentHref, websiteNativeMediaTarget } from "./native-content-path.js";
+import { websiteDomainPublicHref, websiteDomainStillScoped } from "./website-domain-routing.js";
 
 const base = "/api/public/website-contact-forms";
 const publicPages = "/api/public/website-pages/";
@@ -112,13 +113,17 @@ export function registerPublicWebsiteContactSubmissions(app: FastifyInstance, co
           return reply.code(department ? 423 : 404).send();
         }
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended('website-pages:' || $1::text,0))", [department]);
+        if (!await websiteDomainStillScoped(client, request.websiteDomain, department, siteId)) {
+          await client.query("ROLLBACK");
+          return reply.code(404).send();
+        }
         const visible = await publishedForm(client, department, siteId, pageId, formId, request.headers.cookie, request.query);
         const form = visible ? await readWebsiteContactForm(client, department, formId) : null;
         if (!visible || !form || !isWebsiteContactFormAccepting(form)) {
           await client.query("ROLLBACK");
           return reply.code(404).send();
         }
-        const destination = visible.destination + receiptAnchor;
+        const destination = (request.websiteDomain ? websiteDomainPublicHref(visible.destination, siteId) : visible.destination) + receiptAnchor;
         if (!data.website) {
           if (!await reserveContactFormSubmission(client, department, formId, request.ip, visible.now)) {
             await client.query("ROLLBACK");

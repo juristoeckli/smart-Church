@@ -1,0 +1,50 @@
+.website-domain-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .6rem;
+  margin-block: .8rem;
+}
+.website-domain-form label {
+  flex: 1 1 16rem;
+}
+.website-domain-status {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: .6rem;
+  margin-block: 1rem;
+}
+.website-domain-status > div {
+  border: 1px solid var(--line, currentColor);
+  padding: .6rem;
+  min-width: 0;
+  border-radius: .4rem;
+}
+.website-domain-status dd {
+  margin: .25rem 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.website-domain-settings section > section {
+  margin-block: 1rem;
+}
+.website-domain-records {
+  margin-block: .6rem;
+}
+.website-domain-table-wrap {
+  overflow-x: auto;
+}
+.website-domain-table-wrap table {
+  width: 100%;
+  min-width: 28rem;
+  border-collapse: collapse;
+}
+.website-domain-table-wrap th,
+.website-domain-table-wrap td {
+  border-bottom: 1px solid var(--line, currentColor);
+  padding: .45rem;
+  text-align: start;
+}
+.website-domain-table-wrap code {
+  overflow-wrap: anywhere;
+}

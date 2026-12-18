@@ -11,6 +11,7 @@ import { WebsiteContactFormBlockFields, WebsiteContactFormBlockPreview, emptyWeb
   websiteContactFormBlockReady, type WebsiteContactFormBlock } from "./WebsiteContactFormBlock";
 import { WebsitePageAssetBlockFields, WebsitePageAssetBlockPreview, type WebsitePageAssetBlock } from "./WebsitePageAssetBlock";
 import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
+import { WebsiteDomainSettings } from "./WebsiteDomainSettings";
 import { WebsiteSiteAppearance } from "./WebsiteSiteAppearance";
 import { WebsiteSiteBranding } from "./WebsiteSiteBranding";
 import { WebsiteSiteLayout } from "./WebsiteSiteLayout";
@@ -874,6 +875,7 @@ function WebsitePagesLocation(scope: Context) {
         </fieldset>
       </form>
     </details>}
+    <WebsiteDomainSettings scope={scope} request={call} publicEnabled={site?.enabled} t={t} />
     <WebsiteSiteIdentity {...scope} t={t} publicEnabled={site?.enabled} />
     <WebsiteSiteAppearance {...scope} t={t} publicEnabled={site?.enabled} onChanged={() => setDesignRefresh(value => value + 1)} />
     <WebsiteSiteBranding {...scope} refresh={imageRefresh} publicEnabled={site?.enabled} t={t} />

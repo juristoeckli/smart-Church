@@ -25,6 +25,7 @@ import { readWebsiteNativeSourceId } from "./native-content-links.js";
 import { readEnabledWebsiteDepartment } from "./published-page-reference.js";
 import { recordWebsiteAnalyticsView } from "./website-analytics-collect.js";
 import { renderWebsiteSharing, websiteSharingScript, websiteSharingScriptHash, websiteSharingStyles } from "./site-sharing-presentation.js";
+import { websiteCleanNativeBase, websiteReservedPageBase, websiteDomainPublicHref, websiteDomainStillScoped, type WebsiteDomainSession } from "./website-domain-routing.js";
 
 const base = "/api/public/website-pages/";
 const pagePolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -283,7 +284,7 @@ const overviewCopy = {
 function renderOverview(language: Language, view: PublicWebsitePage) {
   if (!view.page.overview) return "";
   const { settings, result, filtered } = view.page.overview;
-  const path = base + view.siteId + view.page.path;
+  const path = view.domainOrigin ? view.page.path : base + view.siteId + view.page.path;
   const copy = overviewCopy[language], source = sourceCopy[language], news = newsCopy[language];
   const choices = result?.choices ?? {};
   const fields = websiteOverviewAxes[settings.kind].flatMap(axis => {
@@ -435,8 +436,8 @@ function pageSeoHead(view: PublicWebsitePage) {
   const { title } = page.seo;
   const description = page.seo.description || Array.from((page.nativeDetail?.description ?? "").replace(/\s+/g, " ").trim()).slice(0, 180).join("");
   const image = page.seo.image ?? page.nativeDetail?.image;
-  const origin = websiteOrigin();
-  const canonical = origin ? origin + (page.canonicalHref ?? base + siteId + page.path) : null;
+  const origin = view.domainOrigin ?? websiteOrigin();
+  const canonical = origin ? origin + (page.canonicalHref ?? (view.domainOrigin ? page.path : base + siteId + page.path)) : null;
   const properties: [string, string][] = [["og:type", "website"], ["og:site_name", siteTitle], ["og:title", title]];
   if (description) properties.push(["og:description", description]);
   if (canonical) properties.push(["og:url", canonical]);
@@ -621,7 +622,7 @@ function pageHasTabs(page: PublicWebsitePage["page"]) {
 
 function renderPage(language: Language, view: PublicWebsitePage) {
   const { page } = view;
-  const sitePath = base + view.siteId;
+  const sitePath = view.domainOrigin ? "" : base + view.siteId;
   const settings = view.siteLayout;
   const siteHeader = renderSiteBrand(view, sitePath, settings.showHeaderLogo);
   const headerTone = page.tones?.header && page.tones.header !== "inherit" ? page.tones.header : settings.headerTone;
@@ -655,7 +656,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
   const nativeBody = native && (native.image || native.facts?.length || native.description) ? `<article class="native-content-detail">${renderNativeContentImage(language, native.image)}${native.facts?.length ? `<dl>${native.facts.map(fact => `<div><dt>${escapeHtml(fact.label)}</dt><dd>${escapeHtml(fact.value)}</dd></div>`).join("")}</dl>` : ""}${native.description ? `<p class="block" style="white-space:pre-wrap">${escapeHtml(native.description)}</p>` : ""}</article>` : "";
   const nativeLinks = native?.links.length ? `<p class="source-links">${native.links.map(link => sourceLink(link.href, link.label)).join("")}</p>` : "";
   const sharing = native && page.canonicalHref && page.shareChannels?.length
-    ? renderWebsiteSharing(language, page.shareChannels, page.title, page.canonicalHref, websiteOrigin()) : "";
+    ? renderWebsiteSharing(language, page.shareChannels, page.title, page.canonicalHref, view.domainOrigin ?? websiteOrigin()) : "";
   const blocks = nativeBody + page.blocks.map((block, index) => renderBlock(block, [index])).join("") + nativeLinks + sharing;
   const sidebar = page.sidebar.map((block, index) => renderBlock(block, [-1, index])).join("");
   const content = `<div class="content ${page.layout}">${blocks}</div>`;
@@ -682,11 +683,15 @@ function renderPage(language: Language, view: PublicWebsitePage) {
 
 }
 
-async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null, requested: WebsiteOverviewVisitorQuery, cookieHeader: string | undefined) {
+async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null, requested: WebsiteOverviewVisitorQuery, cookieHeader: string | undefined, domain?: WebsiteDomainSession) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const page = segments ? await readPublishedWebsitePage(client, siteId, segments, requested, cookieHeader) : null;
+    if (domain && !await websiteDomainStillScoped(client, domain, domain.departmentId, siteId)) {
+      await client.query("COMMIT");
+      return { page: null, redirect: null };
+    }
+    const page = segments ? await readPublishedWebsitePage(client, siteId, segments, requested, cookieHeader, domain) : null;
     const redirect = !page && redirectPath ? await readWebsitePageRedirect(client, siteId, redirectPath) : null;
     await client.query("COMMIT");
     return { page, redirect };
@@ -720,81 +725,100 @@ function sendPublicPage(request: FastifyRequest, reply: FastifyReply, language: 
   return response;
 }
 
+async function visitPublicWebsitePage(request: FastifyRequest, reply: FastifyReply, context: Context, params: Params, routeUrl: string) {
+  reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store")
+    .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff").header("Vary", "Accept-Language")
+    .header("Content-Security-Policy", pagePolicy);
+  const language = parseLanguage(request.headers["accept-language"]);
+  const copy = messages[language];
+  const unavailable = () => reply.code(404).send(document(language, copy.site, `<main><h1>${escapeHtml(copy.unavailable)}</h1></main>`));
+  const { pool, activation, isDatabaseReady } = context;
+  const { siteId } = params;
+  const path = params["*"]?.replace(/\/$/, "") ?? "";
+  const segments = path ? path.split("/") : [];
+  if (!pool || !isDatabaseReady() || !activation.isEnabled() || !uuid.test(siteId)) return unavailable();
+  const normalizedSiteId = siteId.toLowerCase();
+  const legacy = websiteRedirectRequestPath(routeUrl);
+  const redirectPath = legacy?.siteId === normalizedSiteId ? legacy.sourcePath : null;
+  const canonical = segments.length <= 16 && segments.every(segment => segment.length <= 80 && slug.test(segment));
+  if (!canonical && !redirectPath) return unavailable();
+  const requested = overviewRequestFilters(routeUrl);
+  if (!requested) return unavailable();
+  try {
+    const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath, requested, request.headers.cookie, request.websiteDomain);
+    if (page && "locked" in page) return sendWebsitePagePasswordChallenge(request, reply, page.siteId, page.pageId);
+    if (page) return sendPublicPage(request, reply, language, page, context);
+    if (redirect) return reply.redirect(request.websiteDomain ? websiteDomainPublicHref(redirect.location, normalizedSiteId) : redirect.location, redirect.status);
+    return unavailable();
+  } catch (error) {
+    request.log.error({ err: error }, "Could not read the public website page.");
+    return unavailable();
+  }
+}
+type NativeRoute = { Params: { siteId: string; sourceId?: string; kind?: string; id?: string; slug?: string }; Querystring: Record<string, unknown> };
+async function visitPublicNativeWebsitePage(request: FastifyRequest, reply: FastifyReply, context: Context, params: NativeRoute["Params"], query: NativeRoute["Querystring"]) {
+  reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store")
+    .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff").header("Vary", "Accept-Language")
+    .header("Content-Security-Policy", pagePolicy);
+  const language = parseLanguage(request.headers["accept-language"]);
+  const unavailable = () => reply.code(404).send(document(language, messages[language].site, `<main><h1>${escapeHtml(messages[language].unavailable)}</h1></main>`));
+  const { pool, activation, isDatabaseReady } = context;
+  const { siteId, sourceId, kind, id, slug: requestedSlug } = params;
+  if (!pool || !activation.isEnabled() || !isDatabaseReady() || !uuid.test(siteId)
+    || Object.keys(query).some(key => key !== "occurrence")
+    || (requestedSlug !== undefined && (requestedSlug.length > 80 || !slug.test(requestedSlug)))) return unavailable();
+  const normalizedSiteId = siteId.toLowerCase();
+  const client = await pool.connect().catch(() => null);
+  if (!client) return unavailable();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    let target = normalizeWebsiteNativeTarget(sourceId, kind, id, query.occurrence);
+    if (requestedSlug !== undefined) {
+      const departmentId = await readEnabledWebsiteDepartment(client, normalizedSiteId);
+      const owner = departmentId ? await readNativeSlugTarget(client, departmentId, requestedSlug) : null;
+      if (departmentId && owner) {
+        const family = owner.kind.startsWith("calendar-") ? "calendar" : owner.kind.startsWith("group-") ? "groups" : "news";
+        const source = await readWebsiteNativeSourceId(client, departmentId, family);
+        target = normalizeWebsiteNativeTarget(source, owner.kind, owner.id, query.occurrence);
+      }
+    }
+    const page = target ? await readPublishedNativeWebsitePage(client, normalizedSiteId, target, language, request.websiteDomain) : null;
+    await client.query("COMMIT");
+    if (!page) return unavailable();
+    const canonical = page.page.canonicalHref;
+    if (canonical && canonical !== request.url) return reply.redirect(canonical, 302);
+    return sendPublicPage(request, reply, language, page, context);
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    request.log.error({ err: error }, "Could not read the public native website detail.");
+    return unavailable();
+  } finally {
+    client.release();
+  }
+}
 export function registerPublicWebsitePages(app: FastifyInstance, context: Context) {
   registerPublicWebsitePageUnlock(app, context);
-  async function visit(request: FastifyRequest<{ Params: Params }>, reply: FastifyReply) {
-    reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store")
-      .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff").header("Vary", "Accept-Language")
-      .header("Content-Security-Policy", pagePolicy);
-    const language = parseLanguage(request.headers["accept-language"]);
-    const copy = messages[language];
-    const unavailable = () => reply.code(404).send(document(language, copy.site, `<main><h1>${escapeHtml(copy.unavailable)}</h1></main>`));
-    const { pool, activation, isDatabaseReady } = context;
-    const { siteId } = request.params;
-    const path = request.params["*"]?.replace(/\/$/, "") ?? "";
-    const segments = path ? path.split("/") : [];
-    if (!pool || !isDatabaseReady() || !activation.isEnabled() || !uuid.test(siteId)) return unavailable();
-    const normalizedSiteId = siteId.toLowerCase();
-    const legacy = websiteRedirectRequestPath(request.url);
-    const redirectPath = legacy?.siteId === normalizedSiteId ? legacy.sourcePath : null;
-    const canonical = segments.length <= 16 && segments.every(segment => segment.length <= 80 && slug.test(segment));
-    if (!canonical && !redirectPath) return unavailable();
-    const requested = overviewRequestFilters(request.url);
-    if (!requested) return unavailable();
-    try {
-      const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath, requested, request.headers.cookie);
-      if (page && "locked" in page) return sendWebsitePagePasswordChallenge(request, reply, page.siteId, page.pageId);
-      if (page) return sendPublicPage(request, reply, language, page, context);
-      if (redirect) return reply.redirect(redirect.location, redirect.status);
-      return unavailable();
-    } catch (error) {
-      request.log.error({ err: error }, "Could not read the public website page.");
-      return unavailable();
-    }
-  }
-  type NativeRoute = { Params: { siteId: string; sourceId?: string; kind?: string; id?: string; slug?: string }; Querystring: Record<string, unknown> };
-  async function visitNative(request: FastifyRequest<NativeRoute>, reply: FastifyReply) {
-    reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store")
-      .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff").header("Vary", "Accept-Language")
-      .header("Content-Security-Policy", pagePolicy);
-    const language = parseLanguage(request.headers["accept-language"]);
-    const unavailable = () => reply.code(404).send(document(language, messages[language].site, `<main><h1>${escapeHtml(messages[language].unavailable)}</h1></main>`));
-    const { pool, activation, isDatabaseReady } = context;
-    const { siteId, sourceId, kind, id, slug: requestedSlug } = request.params;
-    if (!pool || !activation.isEnabled() || !isDatabaseReady() || !uuid.test(siteId)
-      || Object.keys(request.query).some(key => key !== "occurrence")
-      || (requestedSlug !== undefined && (requestedSlug.length > 80 || !slug.test(requestedSlug)))) return unavailable();
-    const normalizedSiteId = siteId.toLowerCase();
-    const client = await pool.connect().catch(() => null);
-    if (!client) return unavailable();
-    try {
-      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-      let target = normalizeWebsiteNativeTarget(sourceId, kind, id, request.query.occurrence);
-      if (requestedSlug !== undefined) {
-        const departmentId = await readEnabledWebsiteDepartment(client, normalizedSiteId);
-        const owner = departmentId ? await readNativeSlugTarget(client, departmentId, requestedSlug) : null;
-        if (departmentId && owner) {
-          const family = owner.kind.startsWith("calendar-") ? "calendar" : owner.kind.startsWith("group-") ? "groups" : "news";
-          const source = await readWebsiteNativeSourceId(client, departmentId, family);
-          target = normalizeWebsiteNativeTarget(source, owner.kind, owner.id, request.query.occurrence);
-        }
-      }
-      const page = target ? await readPublishedNativeWebsitePage(client, normalizedSiteId, target, language) : null;
-      await client.query("COMMIT");
-      if (!page) return unavailable();
-      const canonical = page.page.canonicalHref;
-      if (canonical && canonical !== request.url) return reply.redirect(canonical, 302);
-      return sendPublicPage(request, reply, language, page, context);
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      request.log.error({ err: error }, "Could not read the public native website detail.");
-      return unavailable();
-    } finally {
-      client.release();
-    }
-  }
+  const visit = (request: FastifyRequest<{ Params: Params }>, reply: FastifyReply) => visitPublicWebsitePage(request, reply, context, request.params, request.url);
+  const visitNative = (request: FastifyRequest<NativeRoute>, reply: FastifyReply) => visitPublicNativeWebsitePage(request, reply, context, request.params, request.query);
   app.get<NativeRoute>(websiteNativeContentBase + ":siteId/:sourceId/:kind/:id", visitNative);
   app.get<NativeRoute>(websiteNativeContentBase + ":siteId/:slug", visitNative);
   app.get<{ Params: Params }>(base + ":siteId", visit);
   app.get<{ Params: Params }>(base + ":siteId/*", visit);
+}
+
+/** The host gate has already resolved an exact verified primary domain. */
+export function serveWebsiteDomainPage(request: FastifyRequest, reply: FastifyReply, context: Context, path: string) {
+  const domain = request.websiteDomain;
+  if (!domain) return reply.code(404).send();
+  const search = request.url.slice(path.length);
+  if (path.startsWith(websiteCleanNativeBase)) {
+    const parts = path.slice(websiteCleanNativeBase.length).split("/");
+    const params: NativeRoute["Params"] = parts.length === 1 ? { siteId: domain.siteId, slug: parts[0] }
+      : { siteId: domain.siteId, sourceId: parts[0], kind: parts[1], id: parts[2] };
+    const fields = new URLSearchParams(search);
+    if (fields.size > 1 || [...fields.keys()].some(key => key !== "occurrence")) return reply.code(404).send();
+    return visitPublicNativeWebsitePage(request, reply, context, params, Object.fromEntries(fields));
+  }
+  const originalPath = path.startsWith(websiteReservedPageBase + "/") ? path.slice(websiteReservedPageBase.length) : path;
+  return visitPublicWebsitePage(request, reply, context, { siteId: domain.siteId, "*": originalPath.slice(1) }, base + domain.siteId + originalPath + search);
 }

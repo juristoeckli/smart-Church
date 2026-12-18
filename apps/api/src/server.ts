@@ -1,6 +1,9 @@
 import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { websiteRedirectRequestPath } from "./modules/website-pages/redirect-path.js";
+import { routeWebsiteDomainRequest, serveWebsiteDomainTlsAsk, isWebsiteDomainMarked, websiteDomainRequestHost } from "./modules/website-pages/website-domain-routing.js";
+import { readWebsiteDomainBinding } from "./modules/website-pages/website-custom-domain.js";
+import { serveWebsiteDomainPage } from "./modules/website-pages/public-page.js";
 import { websiteContactFormSubmissionPath } from "./modules/website-pages/contact-submissions.js";
 import { websitePageUnlockPath } from "./modules/website-pages/public-page-password.js";
 import { websiteNativeContentPath, websiteNativeSlugPath } from "./modules/website-pages/native-content-path.js";
@@ -483,6 +486,11 @@ const realtime = new RealtimeHub(
   app.server,
   async (request) => {
     const protocol = websocketRequestProtocol(request);
+    if (isWebsiteDomainMarked(request.headers)) return null;
+    const host = websiteDomainRequestHost(request.headers.host, protocol);
+    if (host && pool && databaseReady && isServerModuleEnabled("website-pages")) {
+      if (await readWebsiteDomainBinding(pool, host).catch(() => null)) return null;
+    }
     const cookieName = allowHttpFallback && protocol === "http" ? `${sessionCookieName}_http` : sessionCookieName;
     const user = await currentUser(cookieValue(request.headers.cookie, cookieName));
     return user && !user.mustChangePassword ? { id: user.id, role: user.role } : null;
@@ -503,6 +511,14 @@ function internalMaintenanceSignalRequest(request: FastifyRequest) {
 
 app.addHook("onRequest", async (request, reply) => {
   if (internalMaintenanceSignalRequest(request)) return;
+  const domainContext = { pool: pool ?? null, ready: () => databaseReady && isServerModuleEnabled("website-pages") };
+  if (await serveWebsiteDomainTlsAsk(request, reply, domainContext, trustedProxyAddresses)) return;
+  const domainDispatch = await routeWebsiteDomainRequest(request, reply, domainContext);
+  if (domainDispatch.kind === "handled") return;
+  if (domainDispatch.kind === "page") return serveWebsiteDomainPage(request, reply, {
+    pool: pool ?? null, isDatabaseReady: () => databaseReady, lockDepartmentForWrite,
+    activation: { isEnabled: () => isServerModuleEnabled("website-pages"), onChange: listener => onServerModuleActivationChange("website-pages", listener) },
+  }, domainDispatch.path);
   const federationRequest = request.url.startsWith("/api/modules/sync/federation/v1/");
   // Federation RPCs dispatched by an already authenticated WebSocket enter
   // through app.inject(), whose request protocol is HTTP even though the
@@ -527,6 +543,9 @@ app.addHook("onRequest", async (request, reply) => {
   const requestPath = request.url.split("?", 1)[0] ?? "";
   const publicWebsiteForm = method === "POST" && (websiteContactFormSubmissionPath.test(requestPath) || websitePrivateContactPath.test(requestPath) || websitePageUnlockPath.test(requestPath));
   if (bearerApiRequest && !publicWebsiteForm) return;
+  // Only the exact verified custom-host public form routes may pass the domain gate.
+  // All other mutations still require the configured application Origin.
+  if (publicWebsiteForm && request.websiteDomain) return;
   if (process.env.NODE_ENV === "production") {
     const expectedOrigin = process.env.SMART_CHURCH_WEB_ORIGIN;
     const requestOrigin = request.headers.origin;

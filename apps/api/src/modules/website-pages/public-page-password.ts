@@ -5,6 +5,7 @@ import type { ModuleServerContext } from "../module-sdk.js";
 import { normalizeWebsitePageId, type WebsitePageContent } from "./model.js";
 import { readPublishedWebsitePageReference } from "./published-page-reference.js";
 import { isValidWebsitePagePassword, readPublishedWebsitePagePassword, verifyWebsitePagePassword } from "./password-storage.js";
+import { websiteDomainPublicHref, websiteDomainStillScoped } from "./website-domain-routing.js";
 
 type Context = Pick<ModuleServerContext, "activation" | "isDatabaseReady" | "pool">;
 type Db = Pick<PoolClient, "query">;
@@ -148,7 +149,7 @@ export function registerPublicWebsitePageUnlock(app: FastifyInstance, context: C
           await client.query("BEGIN");
           const reference = await readPublishedWebsitePageReference(client, siteId, pageId);
           const hash = reference?.content.passwordProtected ? await readPublishedWebsitePagePassword(client, reference.departmentId, pageId) : null;
-          if (!reference || !hash) {
+          if (!reference || !hash || !await websiteDomainStillScoped(client, request.websiteDomain, reference.departmentId, siteId)) {
             await client.query("ROLLBACK");
             return reply.code(404).send();
           }
@@ -166,8 +167,9 @@ export function registerPublicWebsitePageUnlock(app: FastifyInstance, context: C
         if (!grant || !await verifyWebsitePagePassword(password, grant.hash)) return challenge("invalid", 401);
         const token = createGrant(siteId, pageId, grant.hash, grant.clock);
         reply.header("Set-Cookie", cookieName(siteId, pageId) + "=" + token
-          + "; HttpOnly; SameSite=Lax; Path=/api/public/; Max-Age=" + lifetime + (secureRequest(request) ? "; Secure" : ""));
-        return reply.redirect(publicBase + siteId + grant.path, 303);
+          + "; HttpOnly; SameSite=Lax; Path=" + (request.websiteDomain ? "/" : "/api/public/") + "; Max-Age=" + lifetime + (secureRequest(request) ? "; Secure" : ""));
+        const destination = publicBase + siteId + grant.path;
+        return reply.redirect(request.websiteDomain ? websiteDomainPublicHref(destination, siteId) : destination, 303);
       } catch {
         request.log.error("Could not unlock public Website Page.");
         return challenge("busy", 503);

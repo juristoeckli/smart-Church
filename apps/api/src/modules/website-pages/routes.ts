@@ -32,6 +32,7 @@ import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, re
 import { registerWebsitePagesReplication } from "./replication.js";
 import { beginWebsiteAudit, registerWebsiteAudit } from "./website-audit.js";
 import { registerWebsiteLosungen } from "./website-losungen.js";
+import { registerWebsiteCustomDomains } from "./website-custom-domain.js";
 import { hashWebsitePagePassword, isValidWebsitePagePassword, isWebsitePagePasswordHash, readWebsitePagePasswordState, saveWebsitePagePasswordState } from "./password-storage.js";
 import { registerWebsiteSidebarLibrary, websiteSidebarSelectionScoped } from "./sidebar-library.js";
 import { nativePresentationContent, registerWebsiteNativePresentation } from "./native-content-presentation.js";
@@ -441,6 +442,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   registerWebsiteAudit(app, operate);
   registerWebsiteLosungen(app, operate);
+  registerWebsiteCustomDomains(app, operate);
   registerWebsitePageImageLibrary(app, operate);
   registerWebsitePageAssetLibrary(app, operate);
   registerWebsiteContactForms(app, operate);
