@@ -3,6 +3,7 @@ import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { websiteRedirectRequestPath } from "./modules/website-pages/redirect-path.js";
 import { websiteContactFormSubmissionPath } from "./modules/website-pages/contact-submissions.js";
 import { websitePageUnlockPath } from "./modules/website-pages/public-page-password.js";
+import { websiteNativeContentPath } from "./modules/website-pages/native-content-path.js";
 import { registerWebsitePrivateContact, websitePrivateContactPath } from "./website-private-contact.js";
 import { resolveWebsitePersonContact } from "./modules/people-records/website-people-public.js";
 import { resolvePublicGroupContact } from "./modules/community/public-group-contact.js";
@@ -606,6 +607,7 @@ app.addHook("preHandler", async (request, reply) => {
       || publicWebsiteCalendarPath.test(new URL(request.url, "http://localhost").pathname)
       || websitePrivateContactPath.test(requestPath)
       || publicWebsitePagesPath.test(requestPath)
+      || websiteNativeContentPath.test(requestPath)
       || websiteRedirectRequestPath(request.url) !== null
       || publicWebsitePageImagePath.test(new URL(request.url, "http://localhost").pathname)
       || publicWebsitePageAssetPath.test(new URL(request.url, "http://localhost").pathname)

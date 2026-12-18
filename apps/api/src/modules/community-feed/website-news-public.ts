@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import type { ModuleServerContext } from "../module-sdk.js";
+import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
+import { readWebsiteNativeContentSiteId, websiteNativeContentHref } from "../website-pages/native-content-path.js";
 import { effectivePublicationSql } from "./feed-edit-settings.js";
 import { readPublicWebsiteGroups } from "./website-feed.js";
 import { websiteManualNewsCte } from "./website-news-manual.js";
@@ -41,7 +42,7 @@ type NewsPage = {
   pageGroupIds: string[]; sourceGroupIds: string[];
 };
 type PublicNewsImage = WebsiteContentImageMetadata & { href: string };
-type CachedArticle = { id: string; standalone: boolean; title: string; body: string; publishedAt: string; groupId: string | null; image?: PublicNewsImage };
+type CachedArticle = { id: string; standalone: boolean; title: string; body: string; publishedAt: string; groupId: string | null; detailHref?: string | null; image?: PublicNewsImage };
 type ManualDetail = { title: string; body: string; summary: string; url: string | null; image?: PublicNewsImage };
 type GroupCount = { id: string; count: number };
 type NewsTag = GroupCount & { name: string };
@@ -119,7 +120,7 @@ function renderNews(language: NewsLanguage, pageId: string, filters: NewsFilters
     const group = article.groupId ? page.groups.get(article.groupId) : null;
     const date = new Date(article.publishedAt);
     const title = escapeHtml(article.title || copy.article);
-    return `<article><h2>${article.standalone ? `<a href="${publicWebsiteNewsArticleHref(pageId, article.id)}">${title}</a>` : title}</h2>
+    return `<article><h2>${article.detailHref ? `<a href="${escapeHtml(article.detailHref)}">${title}</a>` : title}</h2>
       <p class="details">${group ? escapeHtml(group) + " · " : ""}<time datetime="${escapeHtml(article.publishedAt)}">${escapeHtml(publicationDate.format(date))}</time></p>
       ${renderImage(article.image, language)}<p class="body">${escapeHtml(article.body)}</p></article>`;
   }).join("");
@@ -186,23 +187,26 @@ async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: st
   );
   const entries = result!.articles.map(article => ({ kind: article.standalone ? "manual" as const : "imported" as const, id: article.id }));
   const images = await readWebsiteContentImageMetadata(client, imageTable, page.departmentId, entries);
+  const siteId = await readWebsiteNativeContentSiteId(client, page.departmentId);
   result!.articles = result!.articles.map((article, i) => {
     const { kind, id } = entries[i];
     const image = images.get(websiteContentImageKey(kind, id));
-    return image ? { ...article, image: { ...image, href: newsImageHref(page.id, kind, id) } } : article;
+    const detailHref = siteId ? websiteNativeContentHref(siteId, page.id, article.standalone ? "news-manual" : "news-imported", id)
+      : article.standalone ? publicWebsiteNewsArticleHref(page.id, id) : null;
+    return { ...article, detailHref, ...(image ? { image: { ...image, href: newsImageHref(page.id, kind, id) } } : {}) };
   });
   return result!;
 }
 
-async function readNewsSource(client: PoolClient, pageId: string | null, departmentId: string | null) {
+async function readNewsSource(client: PoolClient, pageId: string | null, departmentId: string | null, includeDisabled = false) {
   const { rows: [page] } = await client.query<NewsPage>(
     `SELECT news.page_id AS id,news.department_id AS "departmentId",source.publication_id AS "publicationId",news.title,
             news.display_limit AS "displayLimit",news.group_ids AS "pageGroupIds",COALESCE(source.group_ids,'{}'::uuid[]) AS "sourceGroupIds"
        FROM community_website_news_settings news JOIN departments site ON site.id=news.department_id
        LEFT JOIN community_website_post_import_settings source ON source.department_id=news.department_id AND source.token_hash IS NOT NULL
       WHERE ($1::uuid IS NULL OR news.page_id=$1) AND ($2::uuid IS NULL OR news.department_id=$2)
-        AND news.enabled AND 'community-feed'=ANY(site.enabled_modules)`,
-    [pageId, departmentId],
+        AND (news.enabled OR $3::boolean) AND 'community-feed'=ANY(site.enabled_modules)`,
+    [pageId, departmentId, includeDisabled],
   );
   if (!page) return null;
   const pageGroups = new Set(page.pageGroupIds);
@@ -237,6 +241,86 @@ export async function listWebsiteNewsImageItems(client: PoolClient, departmentId
     ORDER BY eligible.published_at DESC,cached.post_id DESC LIMIT $5 OFFSET $6`,
     [departmentId, page.publicationId, groups.map(group => group.id), q, limit + 1, offset]);
   return { items: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+}
+
+type NativeNewsKind = "news-imported" | "news-manual";
+type NativeNewsChoice = { kind: NativeNewsKind; id: string; title: string };
+
+async function nativeNewsAvailable(client: PoolClient, departmentId: string) {
+  if (!isServerModuleEnabled("community-feed") || !uuid.test(departmentId)) return false;
+  const { rows: [availability] } = await client.query<{ ready: boolean }>(`
+    SELECT EXISTS(SELECT 1 FROM departments WHERE id=$1 AND 'community-feed'=ANY(enabled_modules))
+      AND NOT EXISTS(SELECT 1 FROM unnest($2::text[]) dependency(name) WHERE to_regclass('public.' || name) IS NULL) AS ready`,
+    [departmentId, ["community_website_news_settings", "community_website_post_import_settings",
+      "community_website_news_posts", "community_website_news_manual_articles", "community_website_news_tags",
+      "community_website_news_images", "community_posts", "church_groups"]]);
+  return availability?.ready === true;
+}
+
+/** Admin-only inventory, including standalone drafts and imported items from the current approved source. */
+async function nativeNewsChoices(client: PoolClient, departmentId: string, q: string, offset: number,
+  target?: { kind: NativeNewsKind; id: string },
+) {
+  const result = await readNewsSource(client, null, departmentId, true);
+  if (!result) return [];
+  const { page, groups } = result;
+  const { rows } = await client.query<NativeNewsChoice>(`WITH ${eligibleImportedNewsCte}, choices AS (
+      SELECT 'news-imported' AS kind,cached.post_id AS id,COALESCE(NULLIF(cached.title,''),'News item') AS title FROM eligible_imported eligible
+        JOIN community_website_news_posts cached ON cached.department_id=$1 AND cached.publication_id=$2 AND cached.post_id=eligible.post_id
+      UNION ALL
+      SELECT 'news-manual',id,title FROM community_website_news_manual_articles WHERE department_id=$1
+    )
+    SELECT kind,id,title FROM choices
+     WHERE ($4='' OR strpos(lower(title),lower($4))>0)
+       AND ($5::text IS NULL OR (kind=$5 AND id=$6::uuid))
+     ORDER BY lower(title),kind,id LIMIT $7 OFFSET $8`,
+    [departmentId, page.publicationId, groups.map(group => group.id), q, target?.kind ?? null, target?.id ?? null, target ? 1 : 51, offset]);
+  return rows;
+}
+
+export async function listWebsiteNewsNativeContent(client: PoolClient, departmentId: string, q: string, offset: number) {
+  if (!await nativeNewsAvailable(client, departmentId)) return { items: [], nextOffset: null };
+  const rows = await nativeNewsChoices(client, departmentId, q, offset);
+  return { items: rows.slice(0, 50), nextOffset: rows.length > 50 ? offset + 50 : null };
+}
+
+export async function isWebsiteNewsNativeContentSelectable(client: PoolClient, departmentId: string, kind: NativeNewsKind, id: string) {
+  if (!uuid.test(id) || (kind !== "news-manual" && kind !== "news-imported") || !await nativeNewsAvailable(client, departmentId)) return false;
+  return (await nativeNewsChoices(client, departmentId, "", 0, { kind, id })).length === 1;
+}
+
+/** Resolve the current public detail in the caller's repeatable-read snapshot, regardless of listing display limits. */
+export async function readWebsiteNewsNativeDetail(client: PoolClient, departmentId: string, sourceId: string, kind: NativeNewsKind, id: string,
+  language: NewsLanguage = "en",
+) {
+  if (!uuid.test(sourceId) || !uuid.test(id) || (kind !== "news-manual" && kind !== "news-imported")
+    || !await nativeNewsAvailable(client, departmentId)) return null;
+  const source = await readNewsSource(client, sourceId, departmentId);
+  if (!source) return null;
+  const { page, groups } = source;
+  type DetailRow = { title: string; body: string; summary: string; url: string | null; publishedAt: Date; groupId: string | null };
+  const { rows: [detail] } = kind === "news-manual"
+    ? await client.query<DetailRow>(`WITH ${websiteManualNewsCte}
+        SELECT title,body,summary,url,published_at AS "publishedAt",NULL::uuid AS "groupId" FROM manual_website_news_articles WHERE id=$2`,
+      [departmentId, id])
+    : await client.query<DetailRow>(`WITH ${eligibleImportedNewsCte}
+        SELECT cached.title,cached.body,'' AS summary,NULL::text AS url,eligible.published_at AS "publishedAt",eligible.group_id AS "groupId"
+          FROM eligible_imported eligible
+          JOIN community_website_news_posts cached ON cached.department_id=$1 AND cached.publication_id=$2 AND cached.post_id=eligible.post_id
+         WHERE eligible.post_id=$4`, [departmentId, page.publicationId, groups.map(group => group.id), id]);
+  if (!detail) return null;
+  const imageKind = kind === "news-manual" ? "manual" : "imported";
+  const images = await readWebsiteContentImageMetadata(client, imageTable, departmentId, [{ kind: imageKind, id }]);
+  const metadata = images.get(websiteContentImageKey(imageKind, id));
+  const copy = messages[language];
+  const date = dateFormats.get(language)!.format(detail.publishedAt);
+  const groupName = groups.find(group => group.id === detail.groupId)?.name;
+  const links = [{ label: copy.all, href: publicWebsiteNewsHref(sourceId) }];
+  if (detail.url) links.push({ label: copy.more, href: detail.url });
+  return { title: detail.title || copy.article, subtitle: detail.summary, description: detail.body,
+    image: metadata ? { ...metadata, href: newsImageHref(sourceId, imageKind, id) } : undefined,
+    links, facts: [{ label: { en: "Published", de: "Veröffentlicht", fr: "Publié", it: "Pubblicato" }[language], value: date },
+      ...(groupName ? [{ label: { en: "Group", de: "Gruppe", fr: "Groupe", it: "Gruppo" }[language], value: groupName }] : [])] };
 }
 
 async function readVisibleTopics(client: PoolClient, departmentId: string, topicId: string | null) {
@@ -320,8 +404,9 @@ async function readManualArticle(pool: Pool, pageId: string, articleId: string) 
       const metadata = images.get(websiteContentImageKey("manual", articleId));
       if (metadata) detail.image = { ...metadata, href: newsImageHref(pageId, "manual", articleId) };
     }
+    const siteId = detail && departmentId ? await readWebsiteNativeContentSiteId(client, departmentId) : null;
     await client.query("COMMIT");
-    return detail;
+    return detail ? { ...detail, managedHref: siteId ? websiteNativeContentHref(siteId, pageId, "news-manual", articleId) : null } : null;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -396,6 +481,7 @@ export function registerPublicWebsiteNews(
     try {
       const article = await readManualArticle(pool, pageId.toLowerCase(), articleId.toLowerCase());
       if (!article) return unavailable();
+      if (article.managedHref) return reply.redirect(article.managedHref, 302);
       const summary = article.summary ? `<p class="details">${escapeHtml(article.summary)}</p>` : "";
       const link = article.url ? `<p><a rel="noopener noreferrer" href="${escapeHtml(article.url)}">${escapeHtml(copy.more)}</a></p>` : "";
       return reply.send(html(language, article.title, `<p><a href="${base + pageId.toLowerCase()}">${escapeHtml(copy.all)}</a></p>${summary}${renderImage(article.image, language)}<p class="body">${escapeHtml(article.body)}</p>${link}`));

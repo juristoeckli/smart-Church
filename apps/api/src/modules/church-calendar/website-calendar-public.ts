@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
-import type { ModuleServerContext } from "../module-sdk.js";
+import { addDays, cleanLocalDateTime, startOfDay, wallDate } from "../../calendar-occurrences.js";
+import { isServerModuleEnabled, type ModuleServerContext } from "../module-sdk.js";
+import { readWebsiteNativeContentSiteId, websiteNativeContentHref } from "../website-pages/native-content-path.js";
 import { websiteCalendarWindow } from "./website-calendar.js";
 import { readWebsiteCalendarDirectRegistrationLinks, readWebsiteCalendarRegistrationLinks, type RegistrationLinks } from "./website-calendar-registration-links.js";
 import { readPublishedWebsiteCalendarManualAppointments, type WebsiteCalendarManualOccurrence } from "./website-calendar-manual.js";
@@ -47,10 +48,19 @@ type AgendaEntry =
   | { kind: "imported"; occurrence: WebsiteCalendarOccurrence }
   | { kind: "standalone"; occurrence: WebsiteCalendarManualOccurrence };
 type AgendaTime = Pick<WebsiteCalendarOccurrence, "allDay" | "startsAt" | "endsAt" | "startsAtUtc" | "endsAtUtc" | "startDate" | "endDateExclusive">;
+export type WebsiteCalendarNativeKind = "calendar-imported" | "calendar-manual";
+
+export function websiteCalendarNativeTarget(entry: AgendaEntry) {
+  return entry.kind === "imported"
+    ? { kind: "calendar-imported" as const, id: entry.occurrence.appointmentId, occurrence: entry.occurrence.originalStart }
+    : { kind: "calendar-manual" as const, id: entry.occurrence.id, occurrence: null };
+}
+
 type CalendarPage = {
   title: string; calendars: Choice[]; topics: WebsiteCalendarTopicChoice[]; occurrences: AgendaEntry[];
   registrationLinks: Map<string, RegistrationLinks>; standaloneRegistrationLinks: Map<string, RegistrationLinks>;
   images: Map<string, WebsiteCalendarImageMetadata>;
+  siteId: string | null;
 };
 
 function visitorLanguage(header: string | undefined): Language {
@@ -124,7 +134,7 @@ function renderPhoto(language: Language, pageId: string, occurrence: WebsiteCale
     style="object-position:${image.focalX}% ${image.focalY}%">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>`;
 }
 
-function renderOccurrence(language: Language, entry: AgendaEntry, registration: RegistrationLinks | undefined, photo: string) {
+function renderOccurrence(language: Language, entry: AgendaEntry, registration: RegistrationLinks | undefined, photo: string, detailHref: string | null) {
   const languageCopy = copy[language];
   const occurrence = entry.occurrence;
   const calendarName = entry.kind === "imported" ? entry.occurrence.calendarName : languageCopy.standalone;
@@ -135,9 +145,10 @@ function renderOccurrence(language: Language, entry: AgendaEntry, registration: 
     { href: registration?.eventHref, label: languageCopy.eventRegistration },
   ].flatMap(({ href, label }) => href
     ? [`<a href="${escapeHtml(href)}" rel="noreferrer noopener">${escapeHtml(label)}</a>`] : []).join("");
+  const title = escapeHtml(occurrence.title);
   return `<article><div><p class="schedule">${renderTime(language, occurrence)}</p>
     <p class="calendar">${escapeHtml(calendarName)}</p></div>
-    <div><h3>${escapeHtml(occurrence.title)}</h3>
+    <div><h3>${detailHref ? `<a href="${escapeHtml(detailHref)}">${title}</a>` : title}</h3>
     ${photo}
     ${subtitle ? `<p class="subtitle">${escapeHtml(subtitle)}</p>` : ""}
     ${occurrence.place ? `<p class="place">${escapeHtml(occurrence.place)}</p>` : ""}
@@ -174,10 +185,12 @@ function renderPage(language: Language, pageId: string, filters: CalendarFilters
   const sections = [...byDay].map(([day, entries]) => `<section aria-labelledby="day-${day}">
     <h2 id="day-${day}"><time datetime="${day}">${escapeHtml(locales[language].date.format(startOfDay(day)))}</time></h2>
     ${entries.map(entry => {
-      if (entry.kind === "standalone") return renderOccurrence(language, entry, page.standaloneRegistrationLinks.get(entry.occurrence.id), "");
+      const target = websiteCalendarNativeTarget(entry);
+      const detailHref = page.siteId ? websiteNativeContentHref(page.siteId, pageId, target.kind, target.id, target.occurrence) : null;
+      if (entry.kind === "standalone") return renderOccurrence(language, entry, page.standaloneRegistrationLinks.get(entry.occurrence.id), "", detailHref);
       const occurrence = entry.occurrence;
       return renderOccurrence(language, entry, page.registrationLinks.get(occurrenceKey(occurrence)),
-        renderPhoto(language, pageId, occurrence, page.images.get(occurrence.appointmentId)));
+        renderPhoto(language, pageId, occurrence, page.images.get(occurrence.appointmentId)), detailHref);
     }).join("")}</section>`).join("");
   return html(language, page.title, navigation + topicNavigation + (sections || `<p class="empty">${escapeHtml(languageCopy.empty)}</p>`));
 }
@@ -326,7 +339,150 @@ export async function readWebsiteCalendarAgenda(
   const images = settings.showAppointmentImages
     ? await readWebsiteCalendarImageMetadata(client, settings.departmentId, currentImported.map(occurrence => occurrence.appointmentId))
     : new Map<string, WebsiteCalendarImageMetadata>();
-  return { title, calendars, topics, occurrences: visible, registrationLinks, standaloneRegistrationLinks, images };
+  const siteId = await readWebsiteNativeContentSiteId(client, settings.departmentId);
+  return { title, calendars, topics, occurrences: visible, registrationLinks, standaloneRegistrationLinks, images, siteId };
+}
+
+
+type WebsiteCalendarNativeDetail = {
+  title: string; subtitle: string; description: string;
+  image?: WebsiteCalendarImageMetadata & { href: string };
+  facts: { label: string; value: string }[];
+  links: { label: string; href: string }[];
+};
+
+const detailCopy = {
+  en: { when: "Date and time", place: "Location", calendar: "Calendar" },
+  de: { when: "Datum und Uhrzeit", place: "Ort", calendar: "Kalender" },
+  fr: { when: "Date et heure", place: "Lieu", calendar: "Calendrier" },
+  it: { when: "Data e ora", place: "Luogo", calendar: "Calendario" },
+};
+
+function nativeDetailTime(language: Language, occurrence: AgendaTime) {
+  const { date, time } = locales[language];
+  const firstDay = date.format(startOfDay(occurrence.startsAt));
+  if (occurrence.allDay) {
+    const lastDay = occurrence.endDateExclusive && addDays(startOfDay(occurrence.endDateExclusive), -1);
+    const days = lastDay && lastDay > startOfDay(occurrence.startsAt)
+      ? firstDay + " – " + date.format(lastDay) : firstDay;
+    return days + " · " + copy[language].allDay;
+  }
+  const first = firstDay + " · " + time.format(wallDate(occurrence.startsAt));
+  if (occurrence.startsAt === occurrence.endsAt && occurrence.startsAtUtc === occurrence.endsAtUtc) return first;
+  const last = (occurrence.startsAt.slice(0, 10) === occurrence.endsAt.slice(0, 10)
+    ? "" : date.format(startOfDay(occurrence.endsAt)) + " · ") + time.format(wallDate(occurrence.endsAt));
+  return first + " – " + last;
+}
+
+async function readExactCachedOccurrence(client: PoolClient, settings: Settings, id: string, originalStart: string, window: WebsiteCalendarWindow) {
+  const { rows: [cached] } = await client.query<Pick<CachedReference, "calendarId" | "startsAt" | "previewTitle" | "previewText">>(
+    `SELECT cached.calendar_id AS "calendarId",to_char(cached.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS "startsAt",
+            custom.preview_title AS "previewTitle",custom.preview_text AS "previewText"
+       FROM church_calendar_website_occurrences cached
+       LEFT JOIN church_calendar_website_customizations custom
+         ON custom.department_id=cached.department_id AND custom.appointment_id=cached.appointment_id
+        AND custom.original_start=cached.original_start
+      WHERE cached.department_id=$1 AND cached.appointment_id=$2 AND cached.original_start=$3::timestamp
+        AND cached.calendar_id=ANY($4::uuid[]) AND custom.hidden IS DISTINCT FROM TRUE`,
+    [settings.departmentId, id, originalStart, settings.calendarIds],
+  );
+  if (!cached) return null;
+  const [live] = await readWebsiteCalendarOccurrencesForReferences(client, settings.departmentId, [cached.calendarId],
+    window, [{ appointmentId: id, originalStart }]);
+  if (live?.calendarId !== cached.calendarId || live.startsAt !== cached.startsAt) return null;
+  return { ...live, title: cached.previewTitle ?? live.title, description: cached.previewText ?? live.description };
+}
+
+/** Read an exact current public occurrence, independently of the agenda's number of displayed entries. */
+export async function readWebsiteCalendarNativeDetail(
+  client: PoolClient, departmentId: string, sourceId: string, kind: WebsiteCalendarNativeKind, id: string,
+  occurrence: string | null, language: Language = "en",
+): Promise<WebsiteCalendarNativeDetail | null> {
+  if (!isServerModuleEnabled("church-calendar") || !uuid.test(departmentId) || !uuid.test(sourceId) || !uuid.test(id)
+    || (kind !== "calendar-imported" && kind !== "calendar-manual") ||
+    (kind === "calendar-imported" ? (!occurrence || cleanLocalDateTime(occurrence) !== occurrence) : occurrence !== null)) return null;
+  const settings = await readPublishedWebsiteCalendarSettings(client, sourceId, departmentId);
+  if (!settings) return null;
+  const window = restrictedWindow(settings, null);
+  let entry: AgendaEntry;
+  let registration: RegistrationLinks | undefined;
+  let image: WebsiteCalendarNativeDetail["image"];
+  if (kind === "calendar-imported") {
+    const imported = await readExactCachedOccurrence(client, settings, id, occurrence!, window);
+    if (!imported) return null;
+    entry = { kind: "imported", occurrence: imported };
+    if (settings.showRegistrationLinks) registration = (await readWebsiteCalendarRegistrationLinks(
+      client, departmentId, [imported], settings.clock)).get(occurrenceKey(imported));
+    if (settings.showAppointmentImages) {
+      const metadata = (await readWebsiteCalendarImageMetadata(client, departmentId, [id])).get(id);
+      if (metadata) image = { ...metadata, href: websiteCalendarImageHref(sourceId, imported) };
+    }
+  } else {
+    const [manual] = await readPublishedWebsiteCalendarManualAppointments(client, departmentId, window, { id, limit: 1 });
+    if (!manual) return null;
+    entry = { kind: "standalone", occurrence: manual };
+    if (settings.showRegistrationLinks) registration = (await readWebsiteCalendarDirectRegistrationLinks(client, departmentId,
+      [{ key: id, groupId: manual.groupId, eventId: manual.eventId }], settings.clock)).get(id);
+  }
+  const current = entry.occurrence;
+  const labels = detailCopy[language];
+  const calendar = entry.kind === "imported" ? entry.occurrence.calendarName : copy[language].standalone;
+  const facts = [{ label: labels.when, value: nativeDetailTime(language, current) }, { label: labels.calendar, value: calendar }];
+  if (current.place) facts.push({ label: labels.place, value: current.place });
+  const links = [
+    { href: current.url, label: copy[language].details },
+    { href: registration?.groupHref, label: copy[language].groupRegistration },
+    { href: registration?.eventHref, label: copy[language].eventRegistration },
+  ].flatMap(link => link.href ? [{ label: link.label, href: link.href }] : []);
+  return { title: current.title, subtitle: entry.kind === "imported" ? entry.occurrence.subtitle : "",
+    description: current.description ?? "", facts, links, ...(image ? { image } : {}) };
+}
+
+type CalendarNativeChoice = { kind: WebsiteCalendarNativeKind; id: string; sourceId: string; title: string };
+
+const nativeChoices = `
+  SELECT 'calendar-imported'::text AS kind,appointment.id,settings.page_id AS "sourceId",appointment.title
+    FROM church_calendar_website_settings settings
+    JOIN departments site ON site.id=settings.department_id
+    JOIN church_calendar_calendars calendar ON calendar.department_id=settings.department_id AND calendar.id=ANY(settings.calendar_ids)
+    JOIN church_calendar_appointments appointment ON appointment.department_id=calendar.department_id AND appointment.calendar_id=calendar.id
+   WHERE settings.department_id=$1 AND 'church-calendar'=ANY(site.enabled_modules)
+     AND calendar.scope='community' AND calendar.archived_at IS NULL AND appointment.archived_at IS NULL AND NOT appointment.internal_only
+     AND EXISTS(SELECT 1 FROM church_calendar_public_feeds feed
+       WHERE feed.department_id=calendar.department_id AND feed.calendar_id=calendar.id AND feed.revoked_at IS NULL)
+  UNION ALL
+  SELECT 'calendar-manual'::text,manual.id,settings.page_id,manual.title
+    FROM church_calendar_website_manual_appointments manual
+    JOIN church_calendar_website_settings settings USING(department_id)
+    JOIN departments site ON site.id=manual.department_id
+   WHERE manual.department_id=$1 AND 'church-calendar'=ANY(site.enabled_modules)`;
+
+async function calendarNativeChoicesAvailable(client: PoolClient) {
+  if (!isServerModuleEnabled("church-calendar")) return false;
+  const { rows: [state] } = await client.query<{ ready: boolean }>(
+    "SELECT to_regclass('public.church_calendar_website_settings') IS NOT NULL AND to_regclass('public.church_calendar_website_manual_appointments') IS NOT NULL AS ready");
+  return state?.ready === true;
+}
+
+/** List approved calendar series and authored Website appointment drafts for presentation administration. */
+export async function listWebsiteCalendarNativeContent(client: PoolClient, departmentId: string, q: string, offset: number) {
+  if (!uuid.test(departmentId) || !Number.isSafeInteger(offset) || offset < 0 || !await calendarNativeChoicesAvailable(client))
+    return { items: [] as CalendarNativeChoice[], nextOffset: null };
+  const { rows } = await client.query<CalendarNativeChoice>(`
+    SELECT * FROM (${nativeChoices}) content
+    WHERE strpos(lower(content.title),lower($2))>0 OR $2=''
+    ORDER BY lower(content.title),content.kind,content.id LIMIT 51 OFFSET $3`, [departmentId, q, offset]);
+  return { items: rows.slice(0, 50), nextOffset: rows.length > 50 ? offset + 50 : null };
+}
+
+export async function isWebsiteCalendarNativeContentSelectable(
+  client: PoolClient, departmentId: string, kind: WebsiteCalendarNativeKind, id: string,
+) {
+  if (!uuid.test(departmentId) || !uuid.test(id) ||
+    (kind !== "calendar-imported" && kind !== "calendar-manual") || !await calendarNativeChoicesAvailable(client)) return false;
+  const { rowCount } = await client.query(`SELECT 1 FROM (${nativeChoices}) content
+    WHERE content.kind=$2 AND content.id=$3 LIMIT 1`, [departmentId, kind, id]);
+  return rowCount === 1;
 }
 
 async function readPage(pool: Pool, pageId: string, filters: CalendarFilters): Promise<CalendarPage | null> {

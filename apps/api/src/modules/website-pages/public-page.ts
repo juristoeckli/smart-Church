@@ -18,7 +18,8 @@ import { renderWebsitePageHeader, websitePageHeaderNeedsScript, websitePageHeade
   websitePageHeaderScriptHash, websitePageHeaderStyles } from "./page-header-presentation.js";
 import { websiteBrandingImageHref, websitePageImageHref } from "./public-image.js";
 import type { ModuleServerContext } from "../module-sdk.js";
-import { readPublishedWebsitePage, type PublicWebsitePage, type ResolvedWebsiteSiteLink } from "./publication-source.js";
+import { readPublishedWebsitePage, readPublishedNativeWebsitePage, type PublicWebsitePage, type ResolvedWebsiteSiteLink } from "./publication-source.js";
+import { normalizeWebsiteNativeTarget, websiteNativeContentBase } from "./native-content-path.js";
 
 const base = "/api/public/website-pages/";
 const pagePolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -155,9 +156,9 @@ function renderNavigation(language: Language, sitePath: string, view: PublicWebs
     const entries = navigation.get(parent) ?? [];
     const home = view.siteLayout.showHomeLink ? view.homePath : null;
     const extraHome = parent === null && home && !view.navigation.some(entry => entry.path === home)
-      ? `<li><a href="${escapeHtml(sitePath + home)}"${view.page.path === home ? ' aria-current="page"' : ""}>${navigationCopy[language].home}</a></li>` : "";
+      ? `<li><a href="${escapeHtml(sitePath + home)}"${!view.page.nativeDetail && view.page.path === home ? ' aria-current="page"' : ""}>${navigationCopy[language].home}</a></li>` : "";
     if (!entries.length && !extraHome) return "";
-    return `<ul>${extraHome}${entries.map(entry => `<li><a href="${escapeHtml(sitePath + entry.path)}"${entry.id === view.page.id ? ' aria-current="page"' : ""}>
+    return `<ul>${extraHome}${entries.map(entry => `<li><a href="${escapeHtml(sitePath + entry.path)}"${!view.page.nativeDetail && entry.id === view.page.id ? ' aria-current="page"' : ""}>
       ${escapeHtml(entry.path === home ? navigationCopy[language].home : entry.label)}</a>${render(entry.id)}</li>`).join("")}</ul>`;
   }
   const items = render(null);
@@ -207,7 +208,7 @@ function renderSource(language: Language, block: SourceBlock) {
   const links = (values: string[]) => values.some(Boolean) ? `<p class="source-links">${values.join("")}</p>` : "";
   const calendar = block.type === "calendar";
   const items = calendar ? block.occurrences.map(event => {
-    return `<li><article><h3>${escapeHtml(event.title)}</h3><p>${occurrenceDate(language, event)}</p>
+    return `<li><article><h3>${event.detailHref ? sourceLink(event.detailHref, event.title) : escapeHtml(event.title)}</h3><p>${occurrenceDate(language, event)}</p>
       ${renderNativeContentImage(language, event.image)}
       ${notes([event.subtitle, event.calendarName, event.place, event.description])}
       ${links([sourceLink(event.url, copy.event), sourceLink(event.groupHref, copy.groupSignup), sourceLink(event.eventHref, copy.eventSignup)])}
@@ -277,7 +278,7 @@ function renderOverview(language: Language, view: PublicWebsitePage) {
   const card = (heading: string, image: string, details: string) => `<li><article>${image}<div><h3>${heading}</h3>${details}</div></article></li>`;
   let items: string[] = [];
   if (result?.kind === "calendar") {
-    items = result.content.occurrences.map(event => card(escapeHtml(event.title), photo(event.image),
+    items = result.content.occurrences.map(event => card(event.detailHref ? sourceLink(event.detailHref, event.title) : escapeHtml(event.title), photo(event.image),
       `<p>${occurrenceDate(language, event)}</p>` + notes([event.subtitle, event.calendarName, event.place]) + excerpt(event.description)
       + links([sourceLink(event.url, source.event), sourceLink(event.groupHref, source.groupSignup), sourceLink(event.eventHref, source.eventSignup)])));
   } else if (result?.kind === "groups") {
@@ -401,7 +402,7 @@ function pageSeoHead(view: PublicWebsitePage) {
   const { page, siteId, siteTitle } = view;
   const { title, description, image } = page.seo;
   const origin = websiteOrigin();
-  const canonical = origin ? origin + base + siteId + page.path : null;
+  const canonical = origin ? origin + (page.canonicalHref ?? base + siteId + page.path) : null;
   const properties: [string, string][] = [["og:type", "website"], ["og:site_name", siteTitle], ["og:title", title]];
   if (description) properties.push(["og:description", description]);
   if (canonical) properties.push(["og:url", canonical]);
@@ -595,7 +596,9 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     const href = block.href.startsWith("/") && !block.href.startsWith("//") ? sitePath + block.href : block.href;
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }
-  const blocks = page.blocks.map((block, index) => renderBlock(block, [index])).join("");
+  const native = page.nativeDetail;
+  const nativeBody = native ? `<article class="native-content-detail">${renderNativeContentImage(language, native.image)}${native.facts?.length ? `<dl>${native.facts.map(fact => `<div><dt>${escapeHtml(fact.label)}</dt><dd>${escapeHtml(fact.value)}</dd></div>`).join("")}</dl>` : ""}${native.description ? `<p class="block" style="white-space:pre-wrap">${escapeHtml(native.description)}</p>` : ""}${native.links.length ? `<p class="source-links">${native.links.map(link => sourceLink(link.href, link.label)).join("")}</p>` : ""}</article>` : "";
+  const blocks = nativeBody + page.blocks.map((block, index) => renderBlock(block, [index])).join("");
   const sidebar = page.sidebar.map((block, index) => renderBlock(block, [-1, index])).join("");
   const content = `<div class="content ${page.layout}">${blocks}</div>`;
   const columns = sidebar ? `<div class="website-page-columns">${content}<aside class="website-page-sidebar" aria-label="${sidebarCopy[language].label}">${sidebar}</aside></div>`
@@ -614,7 +617,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     ${websitePageHasSlideControls(page) ? `<script>${websitePageHeaderScript}</script>` : ""}
     ${pageHasTabs(page) ? `<script>${websitePageTabsScript}</script>` : ""}`,
     siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle),
-    view.appearance ?? defaultWebsiteSiteAppearance, (page.header ? websitePageHeaderStyles + overlappingHeaderStyles : "")
+    view.appearance ?? defaultWebsiteSiteAppearance, (page.nativeDetail ? ".native-content-detail figure{margin:1rem 0}.native-content-detail figure img{width:100%;max-height:32rem;object-fit:cover}.native-content-detail dl{margin:1rem 0}.native-content-detail dl div{display:grid;grid-template-columns:minmax(7rem,1fr) 2fr;gap:1rem;margin:.35rem 0}.native-content-detail dt{font-weight:600}.native-content-detail dd{margin:0;overflow-wrap:anywhere}" : "") + (page.header ? websitePageHeaderStyles + overlappingHeaderStyles : "")
       + (leaves.some(block => block.type === "button" || block.type === "teaser" || block.type === "slider") ? websiteEditorialStyles : "")
       + (allPublicBlocks(page).some(block => isWebsitePageContainerType(block.type)) ? websitePageContainerStyles : ""));
 
@@ -634,6 +637,23 @@ async function readPage(pool: Pool, siteId: string, segments: string[] | null, r
   } finally {
     client.release();
   }
+}
+
+function sendPublicPage(reply: FastifyReply, language: Language, page: PublicWebsitePage) {
+  const { header } = page.page;
+  const blocks = flattenWebsitePageBlocks(allPublicBlocks(page.page));
+  const localVideo = header?.slides.some(slide => slide.type === "video");
+  const hash = [
+    ...(websitePageHasSlideControls(page.page) ? [websitePageHeaderScriptHash] : []),
+    ...(pageHasTabs(page.page) ? [websitePageTabsScriptHash] : []),
+  ];
+  const media = websiteMediaPolicy(blocks.flatMap<MediaDirectiveSource>(block => block.type === "media" ? [block.source]
+    : block.type === "external-service" && block.source.embedUrl ? [{ origin: new URL(block.source.embedUrl).origin, transport: "iframe" }] : []),
+    localVideo || blocks.some(block => block.type === "asset" && block.kind !== "download"), hash);
+  const formPolicy = page.page.overview || blocks.some(block => block.type === "contact-form") ? pagePolicy.replace("form-action 'none'", "form-action 'self'") : pagePolicy;
+  reply.header("Content-Security-Policy", media ? formPolicy + "; " + media : formPolicy);
+  if (media || blocks.some(block => block.type === "external-service")) reply.header("X-DNS-Prefetch-Control", "off");
+  return reply.send(renderPage(language, page));
 }
 
 export function registerPublicWebsitePages(app: FastifyInstance, context: Context) {
@@ -660,22 +680,7 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
     try {
       const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath, requested, request.headers.cookie);
       if (page && "locked" in page) return sendWebsitePagePasswordChallenge(request, reply, page.siteId, page.pageId);
-      if (page) {
-        const { header } = page.page;
-        const blocks = flattenWebsitePageBlocks(allPublicBlocks(page.page));
-        const localVideo = header?.slides.some(slide => slide.type === "video");
-        const hash = [
-          ...(websitePageHasSlideControls(page.page) ? [websitePageHeaderScriptHash] : []),
-          ...(pageHasTabs(page.page) ? [websitePageTabsScriptHash] : []),
-        ];
-        const media = websiteMediaPolicy(blocks.flatMap<MediaDirectiveSource>(block => block.type === "media" ? [block.source]
-          : block.type === "external-service" && block.source.embedUrl ? [{ origin: new URL(block.source.embedUrl).origin, transport: "iframe" }] : []),
-          localVideo || blocks.some(block => block.type === "asset" && block.kind !== "download"), hash);
-        const formPolicy = page.page.overview || blocks.some(block => block.type === "contact-form") ? pagePolicy.replace("form-action 'none'", "form-action 'self'") : pagePolicy;
-        reply.header("Content-Security-Policy", media ? formPolicy + "; " + media : formPolicy);
-        if (media || blocks.some(block => block.type === "external-service")) reply.header("X-DNS-Prefetch-Control", "off");
-        return reply.send(renderPage(language, page));
-      }
+      if (page) return sendPublicPage(reply, language, page);
       if (redirect) return reply.redirect(redirect.location, redirect.status);
       return unavailable();
     } catch (error) {
@@ -683,6 +688,33 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
       return unavailable();
     }
   }
+  app.get<{ Params: { siteId: string; sourceId: string; kind: string; id: string }; Querystring: Record<string, unknown> }>(
+    websiteNativeContentBase + ":siteId/:sourceId/:kind/:id", async (request, reply) => {
+      reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store")
+        .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff").header("Vary", "Accept-Language")
+        .header("Content-Security-Policy", pagePolicy);
+      const language = parseLanguage(request.headers["accept-language"]);
+      const unavailable = () => reply.code(404).send(document(language, messages[language].site, `<main><h1>${escapeHtml(messages[language].unavailable)}</h1></main>`));
+      const { pool, activation, isDatabaseReady } = context;
+      const { siteId, sourceId, kind, id } = request.params;
+      const target = normalizeWebsiteNativeTarget(sourceId, kind, id, request.query.occurrence);
+      if (!pool || !activation.isEnabled() || !isDatabaseReady() || !uuid.test(siteId) || !target
+        || Object.keys(request.query).some(key => key !== "occurrence")) return unavailable();
+      const client = await pool.connect().catch(() => null);
+      if (!client) return unavailable();
+      try {
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        const page = await readPublishedNativeWebsitePage(client, siteId.toLowerCase(), target, language);
+        await client.query("COMMIT");
+        return page ? sendPublicPage(reply, language, page) : unavailable();
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        request.log.error({ err: error }, "Could not read the public native website detail.");
+        return unavailable();
+      } finally {
+        client.release();
+      }
+    });
   app.get<{ Params: Params }>(base + ":siteId", visit);
   app.get<{ Params: Params }>(base + ":siteId/*", visit);
 }

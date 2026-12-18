@@ -75,12 +75,12 @@ export async function readWebsitePageNewsContent(
 
 export function projectWebsitePageNews(id: string, source: NonNullable<Awaited<ReturnType<typeof readWebsiteNewsForBlock>>>): WebsitePageNewsContent {
   const groupNames = new Map(source.groups.map(group => [group.id, group.name]));
-  const articles = source.articles.map(({ id: articleId, standalone, title, body, publishedAt, groupId, image }) => ({
+  const articles = source.articles.map(({ id: articleId, standalone, title, body, publishedAt, groupId, image, detailHref }) => ({
     title,
     summary: standalone ? body : Array.from(body).slice(0, importedSummaryLength).join(""),
     publishedAt,
     groupName: groupId ? groupNames.get(groupId) ?? null : null,
-    href: standalone ? publicWebsiteNewsArticleHref(id, articleId) : null,
+    href: detailHref ?? (standalone ? publicWebsiteNewsArticleHref(id, articleId) : null),
     image: image ?? null,
   }));
   return { title: source.title, newsHref: publicWebsiteNewsHref(id, source.filters), articles };

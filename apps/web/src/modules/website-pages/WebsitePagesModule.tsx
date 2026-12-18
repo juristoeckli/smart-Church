@@ -30,6 +30,7 @@ import {
   type WebsitePageContainerPath, type WebsitePageDisclosureBlock, type WebsitePageSectionBlock, type WebsitePageTabsBlock,
 } from "./WebsitePageContainers";
 import { WebsiteSidebarLibrary, WebsitePageSidebarFields, resolveSidebarPreview, type SidebarLibraryData } from "./WebsiteSidebarLibrary";
+import { WebsiteNativeContentPresentation } from "./WebsiteNativeContentPresentation";
 import { WebsiteVisibilityFields, websiteVisibilityReady, useWebsitePreviewClock } from "./WebsiteVisibilityFields";
 import { WebsiteOverviewFields, WebsiteOverviewPreview, websiteOverviewDraftComplete, newWebsiteOverview, type OverviewSources } from "./WebsiteOverviewFields";
 import "./website-pages.css";
@@ -869,6 +870,7 @@ function WebsitePagesLocation(scope: Context) {
         onPeopleSearch={setPeopleQuery} onChange={blocks => change(blocks[0] ?? null)} t={t} />}
       renderPreview={block => <Preview content={{ ...initialContent, title: t("Sidebar element"), blocks: [block] }} scope={scope} imageRefresh={imageRefresh}
         assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} t={t} />} />
+    <WebsiteNativeContentPresentation scope={scope} data={sidebarLibrary} imageRefresh={imageRefresh} assetRefresh={assetRefresh} request={call} t={t} />
     <div className="website-pages-workspace">
       <aside className="module-card">
         <h2>{t("Pages")}</h2>

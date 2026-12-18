@@ -1,10 +1,11 @@
 import type { PoolClient } from "pg";
 import { isServerModuleEnabled } from "../module-sdk.js";
-import { readWebsiteCalendarAgenda, readWebsiteCalendarAgendaChoices, websiteCalendarImageHref } from "../church-calendar/website-calendar-public.js";
+import { readWebsiteCalendarAgenda, readWebsiteCalendarAgendaChoices, websiteCalendarImageHref, websiteCalendarNativeTarget } from "../church-calendar/website-calendar-public.js";
 import type { WebsiteCalendarImageMetadata } from "../church-calendar/website-calendar-image.js";
 import type { WebsiteCalendarOccurrence } from "../church-calendar/website-calendar-occurrences.js";
 import { normalizeWebsiteCalendarTopicKey, type WebsiteCalendarTopicChoice } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsitePageId } from "./model.js";
+import { websiteNativeContentHref } from "./native-content-path.js";
 
 type CalendarChoice = { id: string } & Pick<WebsitePageCalendarContent, "title" | "calendars" | "topics">;
 type OccurrenceFields = Pick<WebsiteCalendarOccurrence,
@@ -12,7 +13,7 @@ type OccurrenceFields = Pick<WebsiteCalendarOccurrence,
   | "startsAt" | "endsAt" | "startsAtUtc" | "endsAtUtc" | "startDate" | "endDateExclusive">;
 export type WebsitePageCalendarOccurrence = OccurrenceFields & {
   kind: "imported" | "standalone"; subtitle: string; calendarName: string | null;
-  groupHref: string | null; eventHref: string | null;
+  groupHref: string | null; eventHref: string | null; detailHref: string | null;
   image: (WebsiteCalendarImageMetadata & { href: string }) | null;
 };
 export type WebsitePageCalendarContent = {
@@ -97,7 +98,9 @@ export function projectWebsitePageCalendar(page: NonNullable<Awaited<ReturnType<
   const occurrences = page.occurrences.map<WebsitePageCalendarOccurrence>(entry => {
     const { title, description, place, url, allDay, startsAt, endsAt, startsAtUtc, endsAtUtc, startDate, endDateExclusive } = entry.occurrence;
     const time = { allDay, startsAt, endsAt, startsAtUtc, endsAtUtc, startDate, endDateExclusive };
-    const details = { title, description, place, url, ...time };
+    const target = websiteCalendarNativeTarget(entry);
+    const detailHref = page.siteId ? websiteNativeContentHref(page.siteId, id, target.kind, target.id, target.occurrence) : null;
+    const details = { title, description, place, url, detailHref, ...time };
     if (entry.kind === "standalone") {
       const registration = page.standaloneRegistrationLinks.get(entry.occurrence.id);
       return { ...details, kind: "standalone", subtitle: "", calendarName: null, image: null,

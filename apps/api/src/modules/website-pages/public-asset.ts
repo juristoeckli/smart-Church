@@ -16,7 +16,7 @@ export function websitePageAssetHref(siteId: string, pageId: string, assetId: st
 }
 
 export function registerPublicWebsitePageAssets(app: FastifyInstance, context: Context) {
-  app.route<{ Params: Params }>({
+  app.route<{ Params: Params; Querystring: Record<string, unknown> }>({
     method: ["GET", "HEAD"], url: base + ":siteId/:pageId/:assetId", exposeHeadRoute: false,
     async handler(request, reply) {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer")
@@ -47,7 +47,7 @@ export function registerPublicWebsitePageAssets(app: FastifyInstance, context: C
 
       try {
         await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-        const department = await readPublishedWebsiteMediaDepartment(client, siteId, pageId, assetId, "asset", request.headers.cookie);
+        const department = await readPublishedWebsiteMediaDepartment(client, siteId, pageId, assetId, "asset", request.headers.cookie, request.query);
         if (!department) return reply.code(404).send();
         const asset = (await readWebsitePageAssetMetadata(client, department, [assetId])).get(assetId);
         if (!asset) return reply.code(404).send();

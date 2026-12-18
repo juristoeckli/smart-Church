@@ -150,6 +150,9 @@ async function isReferenced(client: Db, departmentId: string, kind: Kind, id: st
     UNION ALL
     SELECT 1 FROM website_pages WHERE department_id=$1
       AND (draft->'sidebar'->'entries' @> $2::jsonb OR published->'sidebar'->'entries' @> $2::jsonb)
+    UNION ALL
+    SELECT 1 FROM website_native_content_presentation WHERE department_id=$1
+      AND (draft->'sidebar'->'entries' @> $2::jsonb OR published->'sidebar'->'entries' @> $2::jsonb)
     LIMIT 1`, [departmentId, entry]);
   if (rowCount) return true;
   if (kind === "group") return false;

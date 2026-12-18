@@ -9,6 +9,8 @@ import { flattenWebsitePageBlocks } from "./page-containers.js";
 import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from "./published-page-reference.js";
 import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
 import { isWebsitePageAccessGranted } from "./public-page-password.js";
+import { readPublishedNativeContentReference } from "./native-content-source.js";
+import { websiteNativeContentHref, websiteNativeMediaTarget } from "./native-content-path.js";
 
 const base = "/api/public/website-contact-forms";
 const publicPages = "/api/public/website-pages/";
@@ -54,12 +56,15 @@ export function parseWebsiteContactFormSubmission(raw: string): Submission | nul
   }
 }
 
-async function publishedForm(client: PoolClient, departmentId: string, siteId: string, pageId: string, formId: string, cookieHeader?: string) {
-  const page = await readPublishedWebsitePageReference(client, siteId, pageId, "statement");
-  if (!page || page.departmentId !== departmentId || !await isWebsitePageAccessGranted(client, departmentId, siteId, pageId, page.content, cookieHeader, page.now)) return null;
+async function publishedForm(client: PoolClient, departmentId: string, siteId: string, pageId: string, formId: string, cookieHeader?: string, query: Record<string, unknown> = {}) {
+  const native = ["sourceId", "kind", "occurrence"].some(key => Object.hasOwn(query, key));
+  const target = native ? websiteNativeMediaTarget(pageId, query) : null;
+  if (native && !target) return null;
+  const page = target ? await readPublishedNativeContentReference(client, siteId, target, "en", "statement") : await readPublishedWebsitePageReference(client, siteId, pageId, "statement");
+  if (!page || page.departmentId !== departmentId || (!target && !await isWebsitePageAccessGranted(client, departmentId, siteId, pageId, page.content, cookieHeader, page.now))) return null;
   const blocks = [...visibleWebsitePageBlocks(page.content.blocks, page.now), ...await readWebsiteSidebarBlocks(client, departmentId, page.content, page.now)];
   return flattenWebsitePageBlocks(blocks).some(block => block.type === "contact-form"
-    && block.formId === formId && isWebsiteContactFormBlockOpen(block, page.now)) ? page : null;
+    && block.formId === formId && isWebsiteContactFormBlockOpen(block, page.now)) ? { now: page.now, destination: target ? websiteNativeContentHref(siteId, target.sourceId, target.kind, target.id, target.occurrence) : publicPages + siteId + ("path" in page ? page.path : "") } : null;
 }
 
 async function reserveContactFormSubmission(client: PoolClient, dept: string, form: string, ip: string, now: Date) {
@@ -81,7 +86,7 @@ export function registerPublicWebsiteContactSubmissions(app: FastifyInstance, co
         try { done(null, new TextDecoder("utf-8", { fatal: true }).decode(payload as Buffer)); }
         catch { done(null, ""); }
       });
-    routes.post<{ Params: Params; Body: string }>(base + "/:siteId/:pageId/:formId", {
+    routes.post<{ Params: Params; Body: string; Querystring: Record<string, unknown> }>(base + "/:siteId/:pageId/:formId", {
       bodyLimit: maxBodyBytes, config: { realtimeBroadcast: false },
     }, async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer")
@@ -107,13 +112,13 @@ export function registerPublicWebsiteContactSubmissions(app: FastifyInstance, co
           return reply.code(department ? 423 : 404).send();
         }
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended('website-pages:' || $1::text,0))", [department]);
-        const visible = await publishedForm(client, department, siteId, pageId, formId, request.headers.cookie);
+        const visible = await publishedForm(client, department, siteId, pageId, formId, request.headers.cookie, request.query);
         const form = visible ? await readWebsiteContactForm(client, department, formId) : null;
         if (!visible || !form || !isWebsiteContactFormAccepting(form)) {
           await client.query("ROLLBACK");
           return reply.code(404).send();
         }
-        const destination = publicPages + siteId + visible.path + receiptAnchor;
+        const destination = visible.destination + receiptAnchor;
         if (!data.website) {
           if (!await reserveContactFormSubmission(client, department, formId, request.ip, visible.now)) {
             await client.query("ROLLBACK");

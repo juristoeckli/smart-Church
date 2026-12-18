@@ -11,6 +11,8 @@ import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from 
 import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
 import { readWebsiteOverview } from "./overview-source.js";
 import { isWebsitePageAccessGranted } from "./public-page-password.js";
+import { readPublishedNativeContentReference } from "./native-content-source.js";
+import { websiteNativeMediaTarget } from "./native-content-path.js";
 import { readWebsiteSiteBrandingSnapshot, websiteBrandingImageIds } from "./site-branding.js";
 
 const base = "/api/public/website-pages-media/";
@@ -44,11 +46,15 @@ async function readImageSnapshot(pool: Pool, load: (client: PoolClient) => Promi
 
 export async function readPublishedWebsiteMediaDepartment(
   client: PoolClient, siteId: string, pageId: string, mediaId: string, kind: "image" | "asset", cookieHeader?: string,
+  query: Record<string, unknown> = {},
 ) {
-  const page = await readPublishedWebsitePageReference(client, siteId, pageId);
+  const native = ["sourceId", "kind", "occurrence"].some(key => Object.hasOwn(query, key));
+  const target = native ? websiteNativeMediaTarget(pageId, query) : null;
+  if (native && !target) return null;
+  const page = target ? await readPublishedNativeContentReference(client, siteId, target) : await readPublishedWebsitePageReference(client, siteId, pageId);
   if (!page) return null;
   const { departmentId, now } = page;
-  if (!await isWebsitePageAccessGranted(client, departmentId, siteId, pageId, page.content, cookieHeader, now)) return null;
+  if (!target && !await isWebsitePageAccessGranted(client, departmentId, siteId, pageId, page.content, cookieHeader, now)) return null;
   const content = visibleWebsitePageContent(page.content, now);
   const blocks = [...content.blocks, ...await readWebsiteSidebarBlocks(client, departmentId, content, now)];
   if (kind === "asset") {
@@ -75,8 +81,8 @@ async function readBrandingImage(client: PoolClient, siteId: string, imageId: st
 }
 
 export function registerPublicWebsitePageImages(app: FastifyInstance, context: Context) {
-  function register(path: string, load: (client: PoolClient, siteId: string, imageId: string, pageId?: string, cookieHeader?: string) => Promise<Image>) {
-    app.get<{ Params: Params }>(path, async (request, reply) => {
+  function register(path: string, load: (client: PoolClient, siteId: string, imageId: string, pageId?: string, cookieHeader?: string, query?: Record<string, unknown>) => Promise<Image>) {
+    app.get<{ Params: Params; Querystring: Record<string, unknown> }>(path, async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer")
         .header("X-Content-Type-Options", "nosniff").header("Content-Security-Policy", "default-src 'none'; sandbox");
       const { pool, activation, isDatabaseReady } = context;
@@ -84,7 +90,7 @@ export function registerPublicWebsitePageImages(app: FastifyInstance, context: C
       const imageId = normalizeWebsitePageId(request.params.imageId);
       if (!pool || !isDatabaseReady() || !activation.isEnabled() || !siteId || !imageId) return reply.code(404).send();
       try {
-        const asset = await readImageSnapshot(pool, client => load(client, siteId, imageId, request.params.pageId, request.headers.cookie));
+        const asset = await readImageSnapshot(pool, client => load(client, siteId, imageId, request.params.pageId, request.headers.cookie, request.query));
         if (!asset) return reply.code(404).send();
         return reply.type(asset.contentType).header("Content-Disposition", "inline").send(asset.content);
       } catch (error) {
@@ -93,9 +99,9 @@ export function registerPublicWebsitePageImages(app: FastifyInstance, context: C
       }
     });
   }
-  register(base + ":siteId/:pageId/:imageId", async (client, siteId, imageId, rawPageId, cookieHeader) => {
+  register(base + ":siteId/:pageId/:imageId", async (client, siteId, imageId, rawPageId, cookieHeader, query) => {
     const pageId = normalizeWebsitePageId(rawPageId);
-    const department = pageId ? await readPublishedWebsiteMediaDepartment(client, siteId, pageId, imageId, "image", cookieHeader) : null;
+    const department = pageId ? await readPublishedWebsiteMediaDepartment(client, siteId, pageId, imageId, "image", cookieHeader, query) : null;
     return department ? readWebsitePageImageBytes(client, department, imageId) : null;
   });
   register(brandingBase + ":siteId/:imageId", readBrandingImage);
