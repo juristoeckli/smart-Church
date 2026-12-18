@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { isWebsitePageAccessGranted } from "./public-page-password.js";
 import type { WebsiteOverviewSettings, WebsiteOverviewVisitorQuery } from "@smart-church/contracts";
 import {
   isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, visibleWebsitePageContent, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
@@ -105,10 +106,12 @@ export function projectPublishedWebsitePageGraph(nodes: Iterable<PublishedNode>)
     defaultHomePageId: roots.find(node => node.published!.showInNavigation)?.id ?? roots[0]?.id ?? null };
 }
 
+export type LockedWebsitePage = { locked: true; siteId: string; pageId: string };
+
 /** The caller owns a single repeatable read transaction across this projection and response. */
 export async function readPublishedWebsitePage(
-  client: PoolClient, requestedSiteId: string, segments: readonly string[], requested: WebsiteOverviewVisitorQuery = {},
-): Promise<PublicWebsitePage | null> {
+  client: PoolClient, requestedSiteId: string, segments: readonly string[], requested: WebsiteOverviewVisitorQuery = {}, cookieHeader?: string,
+): Promise<PublicWebsitePage | LockedWebsitePage | null> {
   const requestedSite = normalizeWebsitePageId(requestedSiteId);
   if (!requestedSite || segments.length > maxWebsitePageDepth || !segments.every(isWebsitePageSlug)) return null;
   const { rows: [site] } = await client.query<PublicSettings>(`
@@ -133,6 +136,9 @@ export async function readPublishedWebsitePage(
      WHERE department_id=$1 AND id=$2 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [site.departmentId, id]);
   const authored = normalizeWebsitePageContent(page?.published);
   if (!page || !authored) return null;
+  if (!await isWebsitePageAccessGranted(client, site.departmentId, siteId, id, authored, cookieHeader, page.now)) {
+    return { locked: true, siteId, pageId: id };
+  }
   const content = visibleWebsitePageContent(authored, page.now);
   const peopleSections = new Map<string, WebsitePagePeopleContent | null>();
   const calendarSources = new Map<string, WebsitePageCalendarContent | null>();

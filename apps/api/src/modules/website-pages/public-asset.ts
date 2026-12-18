@@ -47,7 +47,7 @@ export function registerPublicWebsitePageAssets(app: FastifyInstance, context: C
 
       try {
         await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-        const department = await readPublishedWebsiteMediaDepartment(client, siteId, pageId, assetId, "asset");
+        const department = await readPublishedWebsiteMediaDepartment(client, siteId, pageId, assetId, "asset", request.headers.cookie);
         if (!department) return reply.code(404).send();
         const asset = (await readWebsitePageAssetMetadata(client, department, [assetId])).get(assetId);
         if (!asset) return reply.code(404).send();

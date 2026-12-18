@@ -48,6 +48,7 @@ export type WebsitePageContent = {
   header?: WebsitePageHeader;
   sidebar?: WebsiteSidebarSelection;
   overview?: WebsiteOverviewSettings;
+  passwordProtected?: true;
 };
 
 export type WebsitePageMetadata = Omit<WebsitePageContent, "blocks">;
@@ -344,12 +345,13 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
   const overview = value.overview == null ? null : normalizeWebsiteOverviewSettings(value.overview);
   if (!title || subtitle === null || (value.parentId !== null && !parentId) || navigationLabel === null
     || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones) || (value.header != null && !header) || (value.sidebar != null && (!sidebar || value.layout !== "standard"))
-    || (value.layout === "overview" ? !overview : value.overview != null)) return null;
+    || (value.layout === "overview" ? !overview : value.overview != null)
+    || (value.passwordProtected !== undefined && (value.passwordProtected !== true || value.layout !== "standard"))) return null;
   const blocks = normalizeWebsitePageBlockList(value.blocks, block, websitePageLine);
   if (!blocks) return null;
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
     navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }),
-    ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }), ...(header && { header }), ...(sidebar && { sidebar }), ...(overview && { overview }) };
+    ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }), ...(header && { header }), ...(sidebar && { sidebar }), ...(overview && { overview }), ...(value.passwordProtected === true && { passwordProtected: true as const }) };
 }
 
 

@@ -7,6 +7,7 @@ import {
   websitePageAssetIds, websitePageBlockLinkIds, websitePageContentImageIds, websitePageLine, websitePageRevision, type WebsitePageContent,
 } from "./model.js";
 import { emptyWebsiteSidebarSnapshot, hasWebsiteSidebar, inspectWebsiteSidebar, loadWebsiteSidebarSnapshot, readWebsiteSidebarSnapshot, restoreWebsiteSidebar, type WebsiteSidebarSnapshot } from "./sidebar-replication.js";
+import { inspectWebsitePagePasswords, loadWebsitePagePasswords, normalizeWebsitePagePasswords, restoreWebsitePagePasswords, type WebsitePagePasswordSnapshot } from "./password-replication.js";
 import { flattenWebsitePageBlocks, isWebsitePageContainerType } from "./page-containers.js";
 import { websitePageHeaderLinkIds, websitePageHeaderVideoIds } from "./header-slides.js";
 import {
@@ -68,17 +69,19 @@ const privateContactVersion = 20 as const;
 const externalVersion = 21 as const;
 const sidebarVersion = 22 as const;
 const visibilityVersion = 23 as const;
-const currentVersion = 24 as const;
+const overviewVersion = 24 as const;
+const currentVersion = 25 as const;
 const emptyContactForms: WebsiteContactFormSnapshot = { definitions: [], submissions: [], deliveries: [] };
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof overviewVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
   branding?: WebsiteSiteBrandingSnapshot | null; layout?: WebsiteSiteLayoutSnapshot | null; assets?: WebsitePageAssetSnapshot[];
   contactForms?: WebsiteContactFormSnapshot;
   sidebar?: WebsiteSidebarSnapshot;
+  passwords?: WebsitePagePasswordSnapshot[];
 };
 
 const invalid = "The Website Pages snapshot is invalid.";
@@ -87,6 +90,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderPasswordOmission = "The incoming standby snapshot omits existing Website Pages password protection.";
 const olderOverviewOmission = "The incoming standby snapshot omits existing Website Pages overview settings.";
 const olderVisibilityOmission = "The incoming standby snapshot omits existing Website Pages element visibility settings.";
 const olderSidebarOmission = "The incoming standby snapshot omits existing Website Pages sidebar data.";
@@ -182,7 +186,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== overviewVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -193,6 +197,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version >= libraryVersion) fields.push("assets");
   if (version >= contactVersion) fields.push("contactForms");
   if (version >= sidebarVersion) fields.push("sidebar");
+  if (version >= currentVersion) fields.push("passwords");
   if (!hasFields(input, fields)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
@@ -200,7 +205,9 @@ function readSnapshot(input: unknown): Snapshot {
   const { settings, sourceDepartmentId, pages } = input;
   if (version < sidebarVersion && pages.some(page => page.draft.sidebar || page.published?.sidebar)) throw new Error(invalid);
   const sidebar = version >= sidebarVersion ? readWebsiteSidebarSnapshot(input.sidebar, pages) : undefined;
-  if (version < currentVersion && pages.some(page => page.draft.overview || page.published?.overview)) throw new Error(invalid);
+  if (version < currentVersion && pages.some(page => page.draft.passwordProtected || page.published?.passwordProtected)) throw new Error(invalid);
+  const passwords = version >= currentVersion ? normalizeWebsitePagePasswords(input.passwords, sourceDepartmentId, pages) : undefined;
+  if (version < overviewVersion && pages.some(page => page.draft.overview || page.published?.overview)) throw new Error(invalid);
   if (version < visibilityVersion && (pages.some(page => hasElementVisibility(page.draft) || hasElementVisibility(page.published))
     || sidebar?.elements.some(element => hasElementVisibility(element.draft) || hasElementVisibility(element.published)))) throw new Error(invalid);
   if (version < externalVersion && pages.some(page => [page.draft, page.published].some(content =>
@@ -253,7 +260,7 @@ function readSnapshot(input: unknown): Snapshot {
   return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)),
     ...(images && { images }), ...(version >= identityVersion && { identity }), ...(redirects && { redirects }),
     ...(version >= appearanceVersion && { appearance }), ...(version >= brandingVersion && { branding }),
-    ...(version >= layoutVersion && { layout }), ...(assets && { assets }), ...(contactForms && { contactForms }), ...(sidebar && { sidebar }) };
+    ...(version >= layoutVersion && { layout }), ...(assets && { assets }), ...(contactForms && { contactForms }), ...(sidebar && { sidebar }), ...(passwords && { passwords }) };
 }
 
 function snapshotBytes(snapshot: Snapshot) {
@@ -317,6 +324,10 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot) {
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  const { rowCount: protectedPages } = await db.query(
+    "SELECT 1 FROM website_page_passwords WHERE department_id=$1 UNION ALL SELECT 1 FROM website_pages WHERE department_id=$1 AND (draft ? 'passwordProtected' OR published ? 'passwordProtected') LIMIT 1", [departmentId]);
+  if (protectedPages) throw new Error(olderPasswordOmission);
+  if (snapshot.version >= overviewVersion) return;
   const { rowCount: authoredOverview } = await db.query("SELECT 1 FROM website_pages WHERE department_id=$1 AND (draft ? 'overview' OR published ? 'overview') LIMIT 1", [departmentId]);
   if (authoredOverview) throw new Error(olderOverviewOmission);
   if (snapshot.version >= visibilityVersion) return;
@@ -508,7 +519,7 @@ async function collect(db: Db, departmentId: string) {
   const redirects = await loadWebsitePageRedirects(db, departmentId);
   const snapshot = readSnapshot({
     version: currentVersion, sourceDepartmentId: departmentId, settings: settings.rows[0] ?? null, pages: pages.rows, images, identity, redirects,
-    appearance, branding, layout, assets, contactForms: await loadWebsiteContactForms(db, departmentId), sidebar: await loadWebsiteSidebarSnapshot(db, departmentId),
+    appearance, branding, layout, assets, contactForms: await loadWebsiteContactForms(db, departmentId), sidebar: await loadWebsiteSidebarSnapshot(db, departmentId), passwords: await loadWebsitePagePasswords(db, departmentId),
   });
   await checkReferenceScope(db, departmentId, snapshot);
   return snapshot;
@@ -638,12 +649,13 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       const assets = await inspectWebsitePageAssets(pool, departmentId);
       const forms = await inspectWebsiteContactForms(pool, departmentId);
       const sidebar = await inspectWebsiteSidebar(pool, departmentId);
+      const passwords = await inspectWebsitePagePasswords(pool, departmentId);
       const recordCount = counts!.pages + counts!.settings + counts!.identity + counts!.redirects
-        + counts!.appearance + counts!.branding + counts!.layout + images.recordCount + assets.recordCount + forms.recordCount + sidebar.recordCount;
+        + counts!.appearance + counts!.branding + counts!.layout + images.recordCount + assets.recordCount + forms.recordCount + sidebar.recordCount + passwords.recordCount;
       const blockers = counts!.pages > maxPages || images.recordCount > maxWebsitePageImageSnapshotRecords
         || counts!.redirects > maxWebsitePageRedirectSnapshotRecords || assets.recordCount > maxWebsitePageAssetSnapshotRecords
         || forms.recordCount > maxWebsiteContactFormSnapshotRecords || sidebar.overLimit
-        || Number(counts!.bytes) + sidebar.metadataBytes + images.base64Bytes + assets.base64Bytes + assets.metadataBytes + forms.metadataBytes > maxSnapshotBytes ? [overLimit] : [];
+        || Number(counts!.bytes) + sidebar.metadataBytes + passwords.metadataBytes + images.base64Bytes + assets.base64Bytes + assets.metadataBytes + forms.metadataBytes > maxSnapshotBytes ? [overLimit] : [];
       return { ready: blockers.length === 0, blockers, recordCount };
     },
     async exportSnapshot(client, departmentId) {
@@ -739,8 +751,9 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
         SELECT $1,id,slug,revision,draft,published,published_at FROM jsonb_to_recordset($2::jsonb)
           AS page(id uuid,slug text,revision integer,draft jsonb,published jsonb,published_at timestamptz)`,
       [departmentId, JSON.stringify(snapshot.pages)]);
+      await restoreWebsitePagePasswords(client, departmentId, snapshot.passwords ?? []);
       await insertWebsitePageRedirects(client, departmentId, redirects);
-      return { recordCount: snapshot.pages.length + recordCount + 1 };
+      return { recordCount: snapshot.pages.length + recordCount + (snapshot.passwords?.length ?? 0) + 1 };
     },
     async verifySnapshot(client, departmentId, input) {
       const expected = readSnapshot(input);
@@ -755,6 +768,7 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       const contactForms = await scopeWebsiteContactFormsForRestore(client, departmentId, expected.contactForms ?? emptyContactForms);
       const match = isDeepStrictEqual({
         ...expected, version: actual.version, sourceDepartmentId: departmentId, images, identity, redirects, appearance, branding, layout, assets, contactForms, sidebar: expected.sidebar ?? emptyWebsiteSidebarSnapshot,
+        passwords: (expected.passwords ?? []).map(row => ({ ...row, department_id: departmentId })),
       }, actual);
       return match ? { ready: true, blockers: [] } : { ready: false, blockers: ["Website Pages differ from the signed snapshot."] };
     },

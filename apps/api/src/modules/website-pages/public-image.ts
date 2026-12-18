@@ -10,6 +10,7 @@ import { isWebsiteContactFormAccepting, readWebsiteContactForm } from "./contact
 import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from "./published-page-reference.js";
 import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
 import { readWebsiteOverview } from "./overview-source.js";
+import { isWebsitePageAccessGranted } from "./public-page-password.js";
 import { readWebsiteSiteBrandingSnapshot, websiteBrandingImageIds } from "./site-branding.js";
 
 const base = "/api/public/website-pages-media/";
@@ -42,11 +43,12 @@ async function readImageSnapshot(pool: Pool, load: (client: PoolClient) => Promi
 }
 
 export async function readPublishedWebsiteMediaDepartment(
-  client: PoolClient, siteId: string, pageId: string, mediaId: string, kind: "image" | "asset",
+  client: PoolClient, siteId: string, pageId: string, mediaId: string, kind: "image" | "asset", cookieHeader?: string,
 ) {
   const page = await readPublishedWebsitePageReference(client, siteId, pageId);
   if (!page) return null;
   const { departmentId, now } = page;
+  if (!await isWebsitePageAccessGranted(client, departmentId, siteId, pageId, page.content, cookieHeader, now)) return null;
   const content = visibleWebsitePageContent(page.content, now);
   const blocks = [...content.blocks, ...await readWebsiteSidebarBlocks(client, departmentId, content, now)];
   if (kind === "asset") {
@@ -73,7 +75,7 @@ async function readBrandingImage(client: PoolClient, siteId: string, imageId: st
 }
 
 export function registerPublicWebsitePageImages(app: FastifyInstance, context: Context) {
-  function register(path: string, load: (client: PoolClient, siteId: string, imageId: string, pageId?: string) => Promise<Image>) {
+  function register(path: string, load: (client: PoolClient, siteId: string, imageId: string, pageId?: string, cookieHeader?: string) => Promise<Image>) {
     app.get<{ Params: Params }>(path, async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer")
         .header("X-Content-Type-Options", "nosniff").header("Content-Security-Policy", "default-src 'none'; sandbox");
@@ -82,7 +84,7 @@ export function registerPublicWebsitePageImages(app: FastifyInstance, context: C
       const imageId = normalizeWebsitePageId(request.params.imageId);
       if (!pool || !isDatabaseReady() || !activation.isEnabled() || !siteId || !imageId) return reply.code(404).send();
       try {
-        const asset = await readImageSnapshot(pool, client => load(client, siteId, imageId, request.params.pageId));
+        const asset = await readImageSnapshot(pool, client => load(client, siteId, imageId, request.params.pageId, request.headers.cookie));
         if (!asset) return reply.code(404).send();
         return reply.type(asset.contentType).header("Content-Disposition", "inline").send(asset.content);
       } catch (error) {
@@ -91,9 +93,9 @@ export function registerPublicWebsitePageImages(app: FastifyInstance, context: C
       }
     });
   }
-  register(base + ":siteId/:pageId/:imageId", async (client, siteId, imageId, rawPageId) => {
+  register(base + ":siteId/:pageId/:imageId", async (client, siteId, imageId, rawPageId, cookieHeader) => {
     const pageId = normalizeWebsitePageId(rawPageId);
-    const department = pageId ? await readPublishedWebsiteMediaDepartment(client, siteId, pageId, imageId, "image") : null;
+    const department = pageId ? await readPublishedWebsiteMediaDepartment(client, siteId, pageId, imageId, "image", cookieHeader) : null;
     return department ? readWebsitePageImageBytes(client, department, imageId) : null;
   });
   register(brandingBase + ":siteId/:imageId", readBrandingImage);

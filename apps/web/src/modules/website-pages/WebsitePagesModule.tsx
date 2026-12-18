@@ -49,7 +49,7 @@ type ContentSources = OverviewSources;
 type Content = {
   title: string; subtitle: string; layout: "standard" | "portal" | "overview"; parentId: string | null;
   showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: Block[]; seo?: WebsitePageSeo; tones?: WebsitePageTones;
-  header?: WebsitePageHeader | null; sidebar?: WebsiteSidebarSelection; overview?: WebsiteOverviewSettings;
+  header?: WebsitePageHeader | null; sidebar?: WebsiteSidebarSelection; overview?: WebsiteOverviewSettings; passwordProtected?: true;
 };
 type Page = { id: string; slug: string; revision: number; draft: Content; published: Content | null;
   publishedAt: string | null; publishedPath: string | null };
@@ -57,7 +57,7 @@ type Summary = Omit<Page, "draft" | "published"> & { draft: Omit<Content, "block
 type Site = { siteId: string | null; title: string; enabled: boolean; homePageId: string | null; revision: number };
 type List = { pages: Summary[]; nextOffset: number | null };
 type Mutation = { method: "PUT" | "POST" | "DELETE"; body: object };
-type Editor = { page: Page | null; slug: string; content: Content };
+type Editor = { page: Page | null; slug: string; content: Content; password?: string | null };
 type Context = Pick<ModuleContext, "departmentId" | "csrfToken" | "language">;
 type Translate = (message: string) => string;
 const translation = translationsForModule("website-pages");
@@ -656,6 +656,35 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
   </section>;
 }
 
+function passwordDraftReady(editor: Editor) {
+  const password = editor.password;
+  return editor.content.layout !== "standard" || password === undefined || password === null
+    || (password.trim().length > 0 && Array.from(password).length <= 128 && new TextEncoder().encode(password).length <= 512
+      && !/[\p{Cc}\p{Cs}]/u.test(password));
+}
+
+function WebsitePagePasswordFields({ editor, onChange, t }: {
+  editor: Editor; onChange: (password: string | null | undefined) => void; t: Translate;
+}) {
+  const saved = editor.page?.draft.passwordProtected === true;
+  const published = editor.page?.published;
+  const mode = editor.password === null ? "remove" : typeof editor.password === "string" ? "set" : "keep";
+  return <fieldset className="website-password-fields">
+    <legend>{t("Page password protection")}</legend>
+    <p>{t(saved ? "Saved draft is password protected." : "Saved draft has no password protection.")}</p>
+    {published && <p>{t(published.passwordProtected ? "Published page is password protected." : "Published page has no password protection.")}</p>}
+    <label>{t("Password change")}<select value={mode} onChange={event => onChange(event.target.value === "set" ? "" : event.target.value === "remove" ? null : undefined)}>
+      <option value="keep">{t(saved ? "Keep current password" : "No password")}</option>
+      <option value="set">{t(saved ? "Change password" : "Set password")}</option>
+      {saved && <option value="remove">{t("Remove password")}</option>}
+    </select></label>
+    {mode === "set" && <label>{t("New page password")}<input type="password" autoComplete="new-password"
+      value={editor.password ?? ""} required onChange={event => onChange(event.target.value)} /></label>}
+    {mode === "set" && !passwordDraftReady(editor) && <p>{t("Enter a nonblank password of up to 128 characters without control characters.")}</p>}
+    <p>{t("Password changes take effect when you publish the saved draft.")}</p>
+  </fieldset>;
+}
+
 function WebsitePagesLocation(scope: Context) {
   const { departmentId, csrfToken, language } = scope;
   const t = (value: string) => translateModuleText(value, translation, language);
@@ -756,9 +785,10 @@ function WebsitePagesLocation(scope: Context) {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editor || !pageDraftComplete(editor.content)) return;
-    const { page, content, slug } = editor;
-    const draft = { ...content, overview: content.layout === "overview" ? content.overview : undefined, sidebar: content.layout === "standard" ? content.sidebar ?? null : null, title: content.title.trim(), subtitle: content.subtitle.trim(), navigationLabel: content.navigationLabel.trim() };
+    if (!editor || !pageDraftComplete(editor.content) || !passwordDraftReady(editor)) return;
+    const { page, content, slug, password } = editor;
+    const { passwordProtected: _passwordProtected, ...contentFields } = content;
+    const draft = { ...contentFields, ...(content.layout === "standard" && password !== undefined && { password }), overview: content.layout === "overview" ? content.overview : undefined, sidebar: content.layout === "standard" ? content.sidebar ?? null : null, title: content.title.trim(), subtitle: content.subtitle.trim(), navigationLabel: content.navigationLabel.trim() };
     void operate<Page>(page ? "/pages/" + page.id : "/pages", {
       method: page ? "PUT" : "POST", body: page ? { ...draft, expectedRevision: page.revision } : { ...draft, slug },
     }, record => adopt(record, "Website page draft saved."));
@@ -778,14 +808,15 @@ function WebsitePagesLocation(scope: Context) {
   const known = pages?.pages ?? [];
   const page = editor?.page;
   const current = editor?.content;
-  const dirty = Boolean(current && (!page || JSON.stringify(current) !== JSON.stringify(page.draft)));
+  const dirty = Boolean(current && (!page || JSON.stringify(current) !== JSON.stringify(page.draft) || editor?.password !== undefined));
   const pagesForLinks = known.filter(item => item.id !== page?.id);
   const next = pages?.nextOffset;
   const previous = search.previous.at(-1);
   const liveHref = site?.siteId && site.enabled && page?.publishedPath ? publicBase + site.siteId + page.publishedPath : null;
 
   function edit(changes: Partial<Content>) {
-    setEditor(value => value && ({ ...value, content: { ...value.content, ...changes } }));
+    setEditor(value => value && ({ ...value, ...(changes.layout && changes.layout !== "standard" ? { password: undefined } : {}),
+      content: { ...value.content, ...changes } }));
   }
 
   return <main className="module-page website-pages">
@@ -871,6 +902,9 @@ function WebsitePagesLocation(scope: Context) {
             }}>
               <option value="standard">{t("Standard page")}</option><option value="portal">{t("Portal page")}</option><option value="overview">{t("Overview page")}</option>
             </select></label>
+            {current.layout === "standard" && <WebsitePagePasswordFields editor={editor} t={t}
+              onChange={password => setEditor(value => value && ({ ...value, password }))} />}
+            {current.layout !== "standard" && page?.draft.passwordProtected && <p>{t("Saving this layout removes password protection from the draft.")}</p>}
             <label>{t("Parent page")}<select value={current.parentId ?? ""} onChange={event => edit({ parentId: event.target.value || null })}>
               <option value="">{t("No parent page")}</option>
               {current.parentId && !pagesForLinks.some(item => item.id === current.parentId) && <option value={current.parentId}>{t("Selected page")}</option>}
@@ -890,7 +924,7 @@ function WebsitePagesLocation(scope: Context) {
               sources={sources} scope={scope} refresh={imageRefresh} t={t} onChange={overview => edit({ overview })} />}
             {current.layout === "overview" && <h3>{t("Optional introductory content")}</h3>}
             <BlocksEditor values={current.blocks} totalBlocks={walkDraftBlocks(current.blocks).length} choices={pagesForLinks} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} onPeopleSearch={setPeopleQuery} onChange={blocks => edit({ blocks })} t={t} />
-            <button className="button button-primary" type="submit" disabled={!dirty || !pageDraftComplete(current)}>{t("Save page draft")}</button>
+            <button className="button button-primary" type="submit" disabled={!dirty || !pageDraftComplete(current) || !passwordDraftReady(editor)}>{t("Save page draft")}</button>
           </fieldset>
         </form>
         {page && <section className="module-card website-page-actions">

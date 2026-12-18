@@ -27,6 +27,7 @@ import { registerWebsitePageRedirects } from "./redirects.js";
 import { maxWebsiteSeoReportLimit, maxWebsiteSeoReportOffset, readWebsiteSeoReport } from "./seo-report.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
+import { hashWebsitePagePassword, isValidWebsitePagePassword, isWebsitePagePasswordHash, readWebsitePagePasswordState, saveWebsitePagePasswordState } from "./password-storage.js";
 import { registerWebsiteSidebarLibrary, websiteSidebarSelectionScoped } from "./sidebar-library.js";
 import { normalizeOverviewVisitorQuery } from "./overview-filters.js";
 import { isWebsiteOverviewSelectable, readWebsiteOverview } from "./overview-source.js";
@@ -276,19 +277,21 @@ async function pageLinksAreScoped(
   return !rowCount;
 }
 
-async function createPage(client: PoolClient, departmentId: string, slug: string, draft: WebsitePageContent, id: string) {
+async function createPage(client: PoolClient, departmentId: string, slug: string, draft: WebsitePageContent, id: string, draftHash: string | null = null) {
   await client.query(`INSERT INTO website_page_settings(department_id,site_id,revision,title)
     VALUES ($1,$2,1,$3) ON CONFLICT (department_id) DO NOTHING`, [departmentId, randomUUID(), defaultTitle]);
   const { rows: [entry] } = await client.query<PageRow>(`
     INSERT INTO website_pages(department_id,id,slug,revision,draft)
     VALUES ($1,$2,$3,1,$4::jsonb) ON CONFLICT (department_id,slug) DO NOTHING RETURNING ${pageColumns}`,
   [departmentId, id, slug, JSON.stringify(draft)]);
-  return entry ? result({ ...entry, publishedPath: null }, 201) : result(duplicateSlug, 409);
+  if (!entry) return result(duplicateSlug, 409);
+  if (draftHash) await saveWebsitePagePasswordState(client, departmentId, id, { draftHash, publishedHash: null });
+  return result({ ...entry, publishedPath: null }, 201);
 }
 
 function hasPageWriteFields(body: unknown, extra: "expectedRevision" | "slug"): body is Record<string, unknown> {
   if (body === null || typeof body !== "object") return false;
-  const optional = ["seo", "tones", "header", "sidebar", "overview"].filter(key => Object.hasOwn(body, key));
+  const optional = ["seo", "tones", "header", "sidebar", "overview", "password", "passwordProtected"].filter(key => Object.hasOwn(body, key));
   return hasFields(body, [...contentFields, extra, ...optional]);
 }
 
@@ -307,20 +310,33 @@ async function writePage(client: PoolClient, departmentId: string, body: unknown
   if (previous?.draft.header && !Object.hasOwn(body, "header")) input = { ...input, header: previous.draft.header };
   if (previous?.draft.sidebar && body.layout === "standard" && !Object.hasOwn(body, "sidebar")) input = { ...input, sidebar: previous.draft.sidebar };
   if (previous?.draft.overview && body.layout === "overview" && !Object.hasOwn(body, "overview")) input = { ...input, overview: previous.draft.overview };
+  if (Object.hasOwn(body, "passwordProtected") && typeof body.passwordProtected !== "boolean") return result(invalid, 400);
+  const password = body.password;
+  if (Object.hasOwn(body, "password") && password !== null && (!isValidWebsitePagePassword(password) || body.layout !== "standard")) return result(invalid, 400);
+  const id = previous?.id ?? randomUUID();
+  const state = previous ? await readWebsitePagePasswordState(client, departmentId, id) : { draftHash: null, publishedHash: null };
+  if (body.layout === "standard" && password === undefined && previous
+    && Boolean(previous.draft.passwordProtected) !== Boolean(state.draftHash)) return result(invalid, 400);
+  let draftHash = body.layout === "standard" ? state.draftHash : null;
+  if (password === null) draftHash = null;
+  else if (isValidWebsitePagePassword(password)) draftHash = await hashWebsitePagePassword(password);
+  if (draftHash && !isWebsitePagePasswordHash(draftHash)) return result(invalid, 400);
+  input = { ...input, passwordProtected: draftHash ? true : undefined };
   const draft = normalizeWebsitePageContent(input);
   if (!draft || (!previous && !isWebsitePageSlug(body.slug))) return result(invalid, 400);
-  const id = previous?.id ?? randomUUID();
   const graph = loadedGraph ?? await readWebsitePageGraph(client, departmentId);
   if (!isValidWebsitePageParent(graph, id, draft.parentId, "draft")) return result(invalidParent, 400);
   if (!await pageLinksAreScoped(client, departmentId, graph, draft, previous?.draft)) return result(invalidLink, 400);
-  if (!previous) return createPage(client, departmentId, body.slug as string, draft, id);
-  const changed = JSON.stringify(normalizeWebsitePageContent(previous.draft)) !== JSON.stringify(draft);
+  if (!previous) return createPage(client, departmentId, body.slug as string, draft, id, draftHash);
+  const changed = JSON.stringify(normalizeWebsitePageContent(previous.draft)) !== JSON.stringify(draft) || state.draftHash !== draftHash;
   if (!changed) return result(withPublishedPath(previous, projectPublishedWebsitePageGraph(graph.values()).paths));
   if (previous.revision >= maxRevision) return result(stale, 409);
   const { rows: [entry] } = await client.query<PageRow>(`
     UPDATE website_pages SET draft=$4::jsonb,revision=revision+1 WHERE department_id=$1 AND id=$2 AND revision=$3
     RETURNING ${pageColumns}`, [departmentId, id, previous.revision, JSON.stringify(draft)]);
-  return entry ? result(withPublishedPath(entry, projectPublishedWebsitePageGraph(graph.values()).paths)) : result(stale, 409);
+  if (!entry) return result(stale, 409);
+  await saveWebsitePagePasswordState(client, departmentId, id, { ...state, draftHash });
+  return result(withPublishedPath(entry, projectPublishedWebsitePageGraph(graph.values()).paths));
 }
 
 async function changePublication(client: PoolClient, departmentId: string, previous: PageRow, graph: Graph, action: Action) {
@@ -343,14 +359,20 @@ async function changePublication(client: PoolClient, departmentId: string, previ
   }
 
   const publishing = action === "publish";
-  const same = publishing ? published && publishedAt && JSON.stringify(published) === JSON.stringify(draft) : !published;
+  const state = await readWebsitePagePasswordState(client, departmentId, id);
+  if (publishing && (Boolean(draft.passwordProtected) !== Boolean(state.draftHash) || (state.draftHash !== null && !isWebsitePagePasswordHash(state.draftHash)))) return result(invalid, 400);
+  const publishedHash = publishing ? state.draftHash : null;
+  const same = (publishing ? published && publishedAt && JSON.stringify(published) === JSON.stringify(draft) : !published)
+    && state.publishedHash === publishedHash;
   if (same) return result(withPublishedPath(previous, projectPublishedWebsitePageGraph(graph.values()).paths));
   if (revision >= maxRevision) return result(stale, 409);
   const { rows: [entry] } = await client.query<PageRow>(`
     UPDATE website_pages SET revision=revision+1,
       published=CASE WHEN $4 THEN draft ELSE NULL END,published_at=CASE WHEN $4 THEN statement_timestamp() ELSE NULL END
     WHERE department_id=$1 AND id=$2 AND revision=$3 RETURNING ${pageColumns}`, [...args, publishing]);
-  return entry ? result(await presented(client, departmentId, entry)) : result(stale, 409);
+  if (!entry) return result(stale, 409);
+  await saveWebsitePagePasswordState(client, departmentId, id, { ...state, publishedHash });
+  return result(await presented(client, departmentId, entry));
 }
 
 async function scoped(client: PoolClient, departmentId: string, id: string, expectedRevision: unknown, run: PageOperation) {
@@ -542,7 +564,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const newId = randomUUID();
         if (!isValidWebsitePageParent(graph, newId, entry.draft.parentId, "draft")) return result(invalidParent, 400);
         if (!await pageLinksAreScoped(db, site, graph, entry.draft, entry.draft)) return result(invalidLink, 400);
-        return createPage(db, site, slug, entry.draft, newId);
+        const { draftHash } = await readWebsitePagePasswordState(db, site, id);
+        if (Boolean(entry.draft.passwordProtected) !== Boolean(draftHash) || (draftHash !== null && !isWebsitePagePasswordHash(draftHash))) return result(invalid, 400);
+        return createPage(db, site, slug, entry.draft, newId, draftHash);
       });
     }));
 }

@@ -1,5 +1,6 @@
 import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts, websiteExternalServices, websiteOverviewAxes, type WebsiteOverviewVisitorQuery } from "@smart-church/contracts";
 import { normalizeOverviewVisitorQuery } from "./overview-filters.js";
+import { registerPublicWebsitePageUnlock, sendWebsitePagePasswordChallenge } from "./public-page-password.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { addDays, startOfDay, wallDate } from "../../calendar-occurrences.js";
@@ -619,11 +620,11 @@ function renderPage(language: Language, view: PublicWebsitePage) {
 
 }
 
-async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null, requested: WebsiteOverviewVisitorQuery) {
+async function readPage(pool: Pool, siteId: string, segments: string[] | null, redirectPath: string | null, requested: WebsiteOverviewVisitorQuery, cookieHeader: string | undefined) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const page = segments ? await readPublishedWebsitePage(client, siteId, segments, requested) : null;
+    const page = segments ? await readPublishedWebsitePage(client, siteId, segments, requested, cookieHeader) : null;
     const redirect = !page && redirectPath ? await readWebsitePageRedirect(client, siteId, redirectPath) : null;
     await client.query("COMMIT");
     return { page, redirect };
@@ -636,6 +637,7 @@ async function readPage(pool: Pool, siteId: string, segments: string[] | null, r
 }
 
 export function registerPublicWebsitePages(app: FastifyInstance, context: Context) {
+  registerPublicWebsitePageUnlock(app, context);
   async function visit(request: FastifyRequest<{ Params: Params }>, reply: FastifyReply) {
     reply.type("text/html; charset=utf-8").header("Cache-Control", "no-store")
       .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff").header("Vary", "Accept-Language")
@@ -656,7 +658,8 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
     const requested = overviewRequestFilters(request.url);
     if (!requested) return unavailable();
     try {
-      const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath, requested);
+      const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath, requested, request.headers.cookie);
+      if (page && "locked" in page) return sendWebsitePagePasswordChallenge(request, reply, page.siteId, page.pageId);
       if (page) {
         const { header } = page.page;
         const blocks = flattenWebsitePageBlocks(allPublicBlocks(page.page));

@@ -8,6 +8,7 @@ import { normalizeWebsitePageId, visibleWebsitePageBlocks, websitePageLine } fro
 import { flattenWebsitePageBlocks } from "./page-containers.js";
 import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from "./published-page-reference.js";
 import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
+import { isWebsitePageAccessGranted } from "./public-page-password.js";
 
 const base = "/api/public/website-contact-forms";
 const publicPages = "/api/public/website-pages/";
@@ -53,9 +54,9 @@ export function parseWebsiteContactFormSubmission(raw: string): Submission | nul
   }
 }
 
-async function publishedForm(client: PoolClient, departmentId: string, siteId: string, pageId: string, formId: string) {
+async function publishedForm(client: PoolClient, departmentId: string, siteId: string, pageId: string, formId: string, cookieHeader?: string) {
   const page = await readPublishedWebsitePageReference(client, siteId, pageId, "statement");
-  if (!page || page.departmentId !== departmentId) return null;
+  if (!page || page.departmentId !== departmentId || !await isWebsitePageAccessGranted(client, departmentId, siteId, pageId, page.content, cookieHeader, page.now)) return null;
   const blocks = [...visibleWebsitePageBlocks(page.content.blocks, page.now), ...await readWebsiteSidebarBlocks(client, departmentId, page.content, page.now)];
   return flattenWebsitePageBlocks(blocks).some(block => block.type === "contact-form"
     && block.formId === formId && isWebsiteContactFormBlockOpen(block, page.now)) ? page : null;
@@ -106,7 +107,7 @@ export function registerPublicWebsiteContactSubmissions(app: FastifyInstance, co
           return reply.code(department ? 423 : 404).send();
         }
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended('website-pages:' || $1::text,0))", [department]);
-        const visible = await publishedForm(client, department, siteId, pageId, formId);
+        const visible = await publishedForm(client, department, siteId, pageId, formId, request.headers.cookie);
         const form = visible ? await readWebsiteContactForm(client, department, formId) : null;
         if (!visible || !form || !isWebsiteContactFormAccepting(form)) {
           await client.query("ROLLBACK");
