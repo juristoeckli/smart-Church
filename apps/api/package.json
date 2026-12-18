@@ -16,6 +16,7 @@
     "test:email-worker": "node --import tsx scripts/test-email-worker.mjs",
     "test:runtime-diagnostics": "node --import tsx scripts/test-runtime-diagnostics.mjs",
     "test:server-permissions": "node --experimental-strip-types scripts/test-server-permissions.mjs",
+    "test:auth-mfa": "node --import tsx scripts/test-auth-mfa.mjs",
     "test:notification-email-template": "node --import tsx scripts/test-notification-email-template.mjs",
     "test:converter": "node --env-file-if-exists=../../.env src/modules/video-steffisburg/scripts/test-bmd-converter.mjs"
   },

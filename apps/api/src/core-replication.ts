@@ -21,7 +21,9 @@ import { normalizeGuestAssigneeName } from "./event-guest-staffing.js";
 import { validStaffingColumnPreferenceSnapshot } from "./event-staffing-column-preferences.js";
 import { protectExistingStaffingRoleSubscriptions, staffingRoleSubscriptionsSnapshotQuery, staffingRoleSubscriptionsVersion,
   validStaffingRoleSubscriptionsSnapshot } from "./staffing-role-subscription-snapshot.js";
-import { groupVisibilitySnapshotVersion, protectExistingGroupVisibility, validGroupVisibilitySnapshot } from "./group-visibility-snapshot.js";
+import { protectExistingGroupVisibility, validGroupVisibilitySnapshot } from "./group-visibility-snapshot.js";
+import { assertCoreMfaExportAvailable, coreMfaColumns, coreMfaAdapterVersion, coreMfaSnapshotVersion, hasCoreMfaFields, normalizeCoreMfaAccount,
+  protectCoreMfaAccount, protectExistingCoreMfa, restoreExistingCoreMfa, verifyCoreMfaAccount, withoutCoreMfa } from "./core-mfa-replication.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { registerPlatformReplicationAdapter, type ReplicationExportContext, type ReplicationRestoreContext } from "./modules/module-sdk.js";
@@ -35,7 +37,7 @@ const snapshotTableNames = [
 ] as const;
 type SnapshotTable = typeof snapshotTableNames[number];
 type CoreSnapshot = { version: number; sourceDepartmentId: string; department: { name: string; time_zone: string }; tables: Partial<Record<SnapshotTable, Array<Record<string, unknown>>>> };
-type CoreAccountIdentity = { id: string; email: string | null; role: string; is_service_user: boolean; is_enabled: boolean };
+type CoreAccountIdentity = Record<string, unknown> & { id: string; email: string | null; role: string; is_service_user: boolean; is_enabled: boolean };
 
 const coreAccountColumns = [
   "id", "email", "username", "display_name", "password_hash", "must_change_password", "can_change_password", "birthday", "street",
@@ -139,7 +141,7 @@ function validParticipantUpdateSnapshot(tables: CoreSnapshot["tables"], departme
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > groupVisibilitySnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > coreMfaSnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -166,9 +168,10 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
   if (snapshot.version >= 72) {
     const accounts = tables.app_users ?? [];
     const accountIds = new Set<string>();
+    const columns = snapshot.version >= coreMfaSnapshotVersion ? [...coreAccountColumns, ...coreMfaColumns] : coreAccountColumns;
     for (const account of accounts) {
-      if (!account || Object.keys(account).length !== coreAccountColumns.length
-        || coreAccountColumns.some(column => !Object.hasOwn(account, column))
+      if (!account || Object.keys(account).length !== columns.length
+        || columns.some(column => !Object.hasOwn(account, column))
         || typeof account.id !== "string" || accountIds.has(account.id)
         || typeof account.is_enabled !== "boolean" || typeof account.is_service_user !== "boolean") return null;
       accountIds.add(account.id);
@@ -176,7 +179,12 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     if (!Array.isArray(snapshot.tables.app_users) || !Array.isArray(snapshot.tables.department_memberships)
       || accountIds.size !== memberIds.size || tables.department_memberships?.some(row => !row || row.department_id !== snapshot.sourceDepartmentId
         || typeof row.user_id !== "string" || !accountIds.has(row.user_id))) return null;
+    if (snapshot.version >= coreMfaSnapshotVersion) {
+      try { tables.app_users = accounts.map(account => normalizeCoreMfaAccount(account, openDutyCalendarHash)); }
+      catch { return null; }
+    }
   } else {
+    if ((tables.app_users ?? []).some(row => row && hasCoreMfaFields(row))) return null;
     tables.app_users = (tables.app_users ?? []).map(row => row ? legacyCoreAccount(row) : row);
   }
   const digestUserIds = new Set();
@@ -641,7 +649,7 @@ const exportQueries: Record<SnapshotTable, string> = {
   user_relationships: "SELECT relation.* FROM user_relationships relation WHERE relation.user_id IN (SELECT user_id FROM department_memberships WHERE department_id=$1) AND relation.related_user_id IN (SELECT user_id FROM department_memberships WHERE department_id=$1) ORDER BY relation.user_id,relation.related_user_id",
   // Account credentials and profile follow site membership. Server-wide roles
   // and permissions intentionally stay local to each installation.
-  app_users: `SELECT DISTINCT ${coreAccountColumns.map(column => `account.${column}`).join(",")} FROM app_users account JOIN department_memberships member ON member.user_id=account.id WHERE member.department_id=$1 ORDER BY account.id`,
+  app_users: `SELECT DISTINCT ${[...coreAccountColumns, ...coreMfaColumns].map(column => `account.${column}`).join(",")} FROM app_users account JOIN department_memberships member ON member.user_id=account.id WHERE member.department_id=$1 ORDER BY account.id`,
 };
 
 const deleteQueries = [
@@ -744,7 +752,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
     }
     tables[table] = rows;
   }
-  return { version: groupVisibilitySnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables };
+  return { version: coreMfaSnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables };
 }
 
 const dependentModuleRecords = [
@@ -828,7 +836,9 @@ async function countRecords(pool: Pool, departmentId: string) {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const snapshot = await collect(client, departmentId);
     await client.query("COMMIT");
-    return Object.values(snapshot.tables).reduce((total, rows) => total + (rows?.length ?? 0), 0);
+    let mfaReady = true;
+    try { assertCoreMfaExportAvailable(snapshot.tables.app_users ?? []); } catch { mfaReady = false; }
+    return { count: Object.values(snapshot.tables).reduce((total, rows) => total + (rows?.length ?? 0), 0), mfaReady };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 }
@@ -836,34 +846,42 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: "87",
+    schemaVersion: coreMfaAdapterVersion,
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
-      const count = await countRecords(pool, departmentId);
+      const { count, mfaReady } = await countRecords(pool, departmentId);
+      if (!mfaReady) blockers.push("Account MFA security state cannot be prepared for peer replication on this server.");
       return { ready: !blockers.length, blockers, recordCount: count };
     },
     async exportSnapshot(client, departmentId, replication) {
       const blockers = await dependentSnapshotBlockers(client, departmentId, replication);
       if (blockers.length) throw new Error(blockers.join(" "));
-      return collect(client, departmentId);
+      const snapshot = await collect(client, departmentId);
+      assertCoreMfaExportAvailable(snapshot.tables.app_users ?? []);
+      return snapshot;
     },
     async prepareSnapshotForPeer(input, seal) {
       const snapshot = normalizeSnapshot(input);
       if (!snapshot) throw new Error("The core site snapshot is incomplete or unsupported.");
       if (snapshot.version < 71) return snapshot;
       const subscriptions = snapshot.tables.personal_duty_calendar_subscriptions ?? [];
-      return { ...snapshot, tables: { ...snapshot.tables, personal_duty_calendar_subscriptions: subscriptions.map(row => ({
+      if (snapshot.version >= coreMfaSnapshotVersion) assertCoreMfaExportAvailable(snapshot.tables.app_users ?? []);
+      const accounts = snapshot.version >= coreMfaSnapshotVersion
+        ? (snapshot.tables.app_users ?? []).map(row => protectCoreMfaAccount(row, seal)) : snapshot.tables.app_users;
+      return { ...snapshot, tables: { ...snapshot.tables, app_users: accounts, personal_duty_calendar_subscriptions: subscriptions.map(row => ({
         ...row, token_hash: { sealed: seal(String(row.token_hash)) },
       })) } };
     },
     async restoreSnapshotFromPeer(input, open) {
       const snapshot = normalizeSnapshot(input, open);
-      if (!snapshot) throw new Error("The core site snapshot is incomplete or has an invalid protected duty calendar link.");
+      if (!snapshot) throw new Error("The core site snapshot is incomplete or contains invalid protected credentials.");
       return snapshot;
     },
     async validateRestoreTarget(client, departmentId, input, replication) {
       await protectExistingStaffingRoleSubscriptions(client, departmentId, (input as CoreSnapshot | undefined)?.version ?? 0);
       await protectExistingGroupVisibility(client, departmentId, (input as CoreSnapshot | undefined)?.version ?? 0);
+      const snapshot = input as CoreSnapshot | undefined;
+      await protectExistingCoreMfa(client, departmentId, snapshot?.version ?? 0, snapshot?.tables?.app_users ?? []);
       const blockers = await dependentSnapshotBlockers(client, departmentId, replication);
       if (blockers.length) throw new Error(blockers.join(" "));
     },
@@ -873,6 +891,9 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       await protectExistingStaffingRoleSubscriptions(client, targetDepartmentId, snapshot.version);
       await protectExistingGroupVisibility(client, targetDepartmentId, snapshot.version);
       const tables = snapshot.tables;
+      await protectExistingCoreMfa(client, targetDepartmentId, snapshot.version, tables.app_users ?? []);
+      if (snapshot.version >= coreMfaSnapshotVersion) assertCoreMfaExportAvailable(tables.app_users ?? []);
+      const priorReplicatedUsers = await standbyReplicatedUserIds(client, targetDepartmentId);
       let recordCount = 0;
       const userIdMap = restoreContext.userIdMap;
 
@@ -882,7 +903,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         const email = sourceUser.email == null ? null : String(sourceUser.email);
         if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(sourceId)) throw new Error("The core site snapshot contains an invalid user ID.");
         const username = String(sourceUser.username ?? "");
-        const accountLookup = "SELECT id,email,role,is_service_user,is_enabled FROM app_users";
+        const accountLookup = "SELECT id,email,role,is_service_user,is_enabled," + coreMfaColumns.join(",") + " FROM app_users";
         const existingByEmail = email ? (await client.query<CoreAccountIdentity>(
           `${accountLookup} WHERE lower(email)=lower($1) FOR UPDATE`, [email],
         )).rows[0] : undefined;
@@ -904,6 +925,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           )).rowCount)) {
             throw new Error("A disabled source account maps to an enabled local server administrator or multi-location account. Resolve the account mapping before restoring this site.");
           }
+          await restoreExistingCoreMfa(client, targetDepartmentId, sourceUser, existing, priorReplicatedUsers?.has(existing.id) ?? false, snapshot.version);
           userIdMap.set(sourceId, existing.id);
           await client.query(`UPDATE app_users SET email=$2,username=$3,display_name=$4,password_hash=$5,must_change_password=$6,can_change_password=$7,
               birthday=$8,street=$9,street_number=$10,postal_code=$11,city=$12,date_time_format=$13,language=$14,language_is_custom=$15,created_at=$16,menu_preferences=$17,
@@ -919,7 +941,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         const columns = Object.keys(localUser);
         const allowedColumns = new Set((await client.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='app_users'")).rows.map((column) => column.column_name));
         if (columns.some((column) => !allowedColumns.has(column))) throw new Error("The core site snapshot contains user fields unsupported by this server version.");
-        const insertedUser = await client.query(`INSERT INTO app_users (${columns.map((column) => `"${column}"`).join(",")}) VALUES (${columns.map((_, index) => `$${index + 1}`).join(",")}) ON CONFLICT DO NOTHING`, columns.map((column) => localUser[column]));
+        const insertedUser = await client.query(`INSERT INTO app_users (${columns.map((column) => `"${column}"`).join(",")}) VALUES (${columns.map((_, index) => `$${index + 1}`).join(",")}) ON CONFLICT DO NOTHING`, columns.map((column) => column === "mfa_recovery_hashes" ? JSON.stringify(localUser[column]) : localUser[column]));
         if (insertedUser.rowCount !== 1) throw new Error("The core site snapshot conflicts with an existing user account. Check the email and user ID on the standby.");
         userIdMap.set(sourceId, sourceId);
         recordCount += 1;
@@ -1240,12 +1262,17 @@ export function registerCoreReplicationAdapter(pool: Pool) {
           for (const source of expectedRows) {
             const mappedId = userIdMap.get(String(source.id)) ?? String(source.id);
             const actual = actualRows.find((row) => row.id === mappedId);
-            const expected: Record<string, unknown> = { ...source, id: mappedId };
+            if (!actual) return { ready: false, blockers: ["Account identity or sign-in data verification failed."] };
+            if (snapshot.version >= coreMfaSnapshotVersion && !verifyCoreMfaAccount(source, actual)) {
+              return { ready: false, blockers: ["Account MFA security state verification failed."] };
+            }
+            const expected: Record<string, unknown> = { ...withoutCoreMfa(source), id: mappedId };
             if (snapshot.version >= 72 && expected.is_enabled === true && actual?.is_enabled === false) {
               // A local disable also applies after a site replica takes over.
               expected.is_enabled = false;
             }
-            if (!actual || canonical(snapshot.version >= 72 ? actual : legacyCoreAccount(actual)) !== canonical(expected)) {
+            const actualAccount = withoutCoreMfa(actual);
+            if (canonical(snapshot.version >= 72 ? actualAccount : legacyCoreAccount(actualAccount)) !== canonical(expected)) {
               return { ready: false, blockers: ["Account identity or sign-in data verification failed."] };
             }
           }

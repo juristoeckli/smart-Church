@@ -606,6 +606,8 @@ export type CreateDepartment = Omit<DepartmentProfile, "id">;
 
 export interface AuthenticatedUser {
   id: string;
+  mfaEnabled?: boolean;
+  mfaRequired?: boolean;
   email?: string;
   username: string;
   displayName: string;
@@ -634,6 +636,9 @@ export type UserLanguage = "en" | "de" | "fr" | "it";
 
 export interface SiteUser {
   id: string;
+  mfaEnabled?: boolean;
+  mfaRequired?: boolean;
+  mfaRevision?: number;
   lastActiveAt: string | null;
   email?: string;
   username?: string;

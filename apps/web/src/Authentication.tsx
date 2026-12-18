@@ -3,10 +3,13 @@ import { ArrowRight, Church, LockKeyhole } from "lucide-react";
 import type { AuthenticatedUser, UserLanguage } from "@smart-church/contracts";
 import { AuthLanguageSelect, useAuthLanguage } from "./auth-language";
 import { ThemeControl, type ThemePreference } from "./ThemeControl";
+import { MfaCodeField, MfaEnrollmentDetails, MfaRecoveryCodes, mfaFailureKey, type MfaEnrollment } from "./MfaPresentation";
+import { mfaText, type MfaKey } from "./mfa-copy";
 import "./auth-demo.css";
 
 const smartChurchLogoUrl = "/smart-church-mark.svg";
 const usernamePattern = "[A-Za-z0-9][A-Za-z0-9._-]{2,31}";
+type MfaChallenge = { token: string; expiresAt: string };
 
 export function DemoResetBanner() {
   const [enabled, setEnabled] = useState(false);
@@ -139,6 +142,11 @@ export function Authentication({
   const [showSignup, setShowSignup] = useState(false);
   const [signupFeedback, setSignupFeedback] = useState("");
   const [demoMode, setDemoMode] = useState(false);
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
+  const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
+  const [recovery, setRecovery] = useState<{ user: AuthenticatedUser; codes: string[] } | null>(null);
+  const mfa = (key: MfaKey) => mfaText(language, key);
+  const completingMfa = Boolean(challenge || enrollment || recovery);
 
   useEffect(() => {
     fetch("/api/auth/status", { cache: "no-store" }).then(response => response.json())
@@ -202,7 +210,17 @@ export function Authentication({
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const result = await response.json() as { user?: AuthenticatedUser; error?: string; message?: string };
+      const result = await response.json() as { user?: AuthenticatedUser; error?: string; message?: string; mfaChallenge?: MfaChallenge; mfaEnrollment?: MfaEnrollment };
+      if (!setupRequired && response.ok && result.mfaChallenge) {
+        form.reset();
+        setChallenge(result.mfaChallenge);
+        return;
+      }
+      if (!setupRequired && response.ok && result.mfaEnrollment) {
+        form.reset();
+        setEnrollment(result.mfaEnrollment);
+        return;
+      }
       if (!response.ok || !result.user) {
         const message = response.status === 400 && result.error === "Bad Request"
           ? authValidationMessage(result.message, t)
@@ -210,9 +228,62 @@ export function Authentication({
         localizedFailure = message;
         throw new Error(message);
       }
+      form.reset();
       onAuthenticated(result.user);
     } catch {
       setError(localizedFailure ?? t("signInError"));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  function cancelMfa() {
+    setChallenge(null);
+    setEnrollment(null);
+    setError("");
+  }
+
+  async function completeMfa(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const pending = enrollment ?? challenge;
+    if (!pending || isSubmitting) return;
+    const form = event.currentTarget;
+    const code = String(new FormData(form).get("code") ?? "").trim();
+    form.reset();
+    if (Date.now() >= new Date(pending.expiresAt).getTime()) {
+      cancelMfa();
+      setError(mfa(enrollment ? "expired" : "challengeExpired"));
+      return;
+    }
+    setError("");
+    setIsSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/mfa/" + (enrollment ? "complete-enrollment" : "complete-login"), {
+        method: "POST", cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: pending.token, code }),
+      });
+      const result = await response.json() as { user?: AuthenticatedUser; recoveryCodes?: string[]; error?: string };
+      if (!response.ok || !result.user) {
+        const failure = mfaFailureKey(result.error, response.status);
+        if (failure === "expired" || failure === "settingsChanged") cancelMfa();
+        setError(mfa(failure === "expired" || failure === "settingsChanged" ? (enrollment ? "expired" : "challengeExpired")
+          : failure === "codeInvalid" && enrollment ? "setupCodeInvalid" : failure));
+        return;
+      }
+      setChallenge(null);
+      setEnrollment(null);
+      if (enrollment) {
+        if (!Array.isArray(result.recoveryCodes) || !result.recoveryCodes.length) {
+          setError(mfa("operationFailed"));
+          return;
+        }
+        setRecovery({ user: result.user, codes: result.recoveryCodes });
+      } else {
+        onAuthenticated(result.user);
+      }
+    } catch {
+      setError(mfa("operationFailed"));
     } finally {
       setIsSubmitting(false);
     }
@@ -230,14 +301,20 @@ export function Authentication({
         </a>
         <div className="auth-heading">
           <span className="eyebrow">{t("smartChurch")}</span>
-          <h1 id="auth-title">{setupRequired ? t("setupTitle") : showSignup ? t("signupTitle") : t("welcome")}</h1>
-          <p>{setupRequired ? t("setupHelp") : showSignup ? t("signupHelp") : t("loginHelp")}</p>
+          <h1 id="auth-title">{recovery ? mfa("recoveryTitle") : enrollment ? mfa("enrollmentTitle") : challenge ? mfa("verifyTitle") : setupRequired ? t("setupTitle") : showSignup ? t("signupTitle") : t("welcome")}</h1>
+          {!recovery && <p>{enrollment ? mfa("requiredHelp") : challenge ? mfa("verifyHelp") : setupRequired ? t("setupHelp") : showSignup ? t("signupHelp") : t("loginHelp")}</p>}
         </div>
 
         {(unavailableMessage || !setupRequired && showSignup && selfSignupEnabled === false) && <div className="auth-message auth-message-error" role="alert">{t("unavailable")}</div>}
         {error && <div className="auth-message auth-message-error" role="alert">{error}</div>}
 
-        {showSignup ? <form className="auth-form" onSubmit={(event) => void requestSignup(event)}>
+        {recovery ? <div className="auth-form"><MfaRecoveryCodes codes={recovery.codes} language={language} showHeading={false} onDone={() => { const user = recovery.user; setRecovery(null); onAuthenticated(user); }} /></div>
+          : challenge || enrollment ? <form className="auth-form" onSubmit={event => void completeMfa(event)}>
+            {enrollment && <MfaEnrollmentDetails enrollment={enrollment} language={language} />}
+            <MfaCodeField language={language} enrollment={Boolean(enrollment)} disabled={isSubmitting} />
+            <button className="button button-primary auth-submit" type="submit" disabled={isSubmitting}>{isSubmitting ? mfa("working") : mfa(enrollment ? "enable" : "verify")}<ArrowRight size={16} /></button>
+            <button className="auth-link-button" type="button" disabled={isSubmitting} onClick={cancelMfa}>{mfa("back")}</button>
+          </form> : showSignup ? <form className="auth-form" onSubmit={(event) => void requestSignup(event)}>
           <label>{t("site")}<select name="signupSite" required defaultValue=""><option value="" disabled>{t("chooseSite")}</option>{selfSignupSites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
           <label>{t("email")}<input name="signupEmail" type="email" required autoComplete="email" maxLength={254} placeholder="you@example.com" autoFocus /></label>
           {signupFeedback && <p className="auth-hint" role="status">{signupFeedback}</p>}
@@ -264,14 +341,14 @@ export function Authentication({
           </button>
         </form>}
 
-        {!setupRequired && demoMode && !showSignup && <div className="auth-demo-logins" aria-label="Demo accounts">
+        {!completingMfa && !setupRequired && demoMode && !showSignup && <div className="auth-demo-logins" aria-label="Demo accounts">
           <p>Explore the public demo</p>
           <button type="button" disabled={isSubmitting} onClick={() => void directDemoLogin("server_admin")}>Continue as Server Admin</button>
           <button type="button" disabled={isSubmitting} onClick={() => void directDemoLogin("site_admin")}>Continue as Site Admin</button>
           <button type="button" disabled={isSubmitting} onClick={() => void directDemoLogin("user")}>Continue as User</button>
         </div>}
 
-        {!setupRequired && selfSignupEnabled && !showSignup && <button className="auth-link-button" type="button" onClick={() => { setShowSignup(true); setError(""); }}>{t("createAccount")}</button>}
+        {!completingMfa && !setupRequired && selfSignupEnabled && !showSignup && <button className="auth-link-button" type="button" onClick={() => { setShowSignup(true); setError(""); }}>{t("createAccount")}</button>}
 
         <div className="auth-footnote"><Church size={14} /> {t("accountStored")}</div>
         <p className="auth-public-description">Smart‑Church helps participating churches manage people, groups, services, events, and livestreams.</p>
