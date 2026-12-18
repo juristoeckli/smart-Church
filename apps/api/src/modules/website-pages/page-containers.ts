@@ -1,3 +1,6 @@
+import type { WebsiteVisibility } from "@smart-church/contracts";
+import { splitWebsiteVisibility } from "./visibility-metadata.js";
+
 export const maxWebsitePageBlocks = 60;
 export const maxWebsitePageContainerDepth = 4;
 export const maxWebsitePageTabs = 8;
@@ -8,6 +11,7 @@ export type WebsitePageSectionTone = "canvas" | "panel" | "accent";
 
 export interface WebsitePageDisclosureBlock<Block> {
   type: "disclosure";
+  visibility?: WebsiteVisibility;
   label: string;
   open: boolean;
   blocks: Block[];
@@ -15,18 +19,21 @@ export interface WebsitePageDisclosureBlock<Block> {
 
 export interface WebsitePageSectionBlock<Block> {
   type: "section";
+  visibility?: WebsiteVisibility;
   label: string;
   tone: WebsitePageSectionTone;
   blocks: Block[];
 }
 
 export interface WebsitePageTab<Block> {
+  visibility?: WebsiteVisibility;
   label: string;
   blocks: Block[];
 }
 
 export interface WebsitePageTabsBlock<Block> {
   type: "tabs";
+  visibility?: WebsiteVisibility;
   label: string;
   tabs: WebsitePageTab<Block>[];
 }
@@ -37,7 +44,7 @@ export type WebsitePageContainer<Block> =
   | WebsitePageTabsBlock<Block>;
 
 export type WebsitePageBlockTree<Leaf> =
-  | Leaf
+  | (Leaf & { visibility?: WebsiteVisibility })
   | WebsitePageDisclosureBlock<WebsitePageBlockTree<Leaf>>
   | WebsitePageSectionBlock<WebsitePageBlockTree<Leaf>>
   | WebsitePageTabsBlock<WebsitePageBlockTree<Leaf>>;
@@ -84,16 +91,17 @@ export function normalizeWebsitePageContainer<Block>(
   if (label === null) return null;
   const tabs: WebsitePageTab<Block>[] = [];
   for (const item of value.tabs) {
-    if (!hasFields(item, ["label", "blocks"])) return null;
-    const tabLabel = normalizeLabel(item.label, normalizeLine, true);
-    const blocks = tabLabel === null ? null : normalizeChildren(item.blocks);
+    const metadata = splitWebsiteVisibility(item);
+    if (!metadata || !hasFields(metadata.fields, ["label", "blocks"])) return null;
+    const tabLabel = normalizeLabel(metadata.fields.label, normalizeLine, true);
+    const blocks = tabLabel === null ? null : normalizeChildren(metadata.fields.blocks);
     if (tabLabel === null || !blocks) return null;
-    tabs.push({ label: tabLabel, blocks });
+    tabs.push({ label: tabLabel, blocks, ...(metadata.visibility && { visibility: metadata.visibility }) });
   }
   return { type: "tabs", label, tabs };
 }
 
-export function normalizeWebsitePageBlockList<Leaf>(
+export function normalizeWebsitePageBlockList<Leaf extends object>(
   value: unknown, normalizeLeaf: (value: unknown) => Leaf | null, normalizeLine: NormalizeLine,
 ): WebsitePageBlockTree<Leaf>[] | null {
   let visited = 0;
@@ -102,13 +110,15 @@ export function normalizeWebsitePageBlockList<Leaf>(
     const result: WebsitePageBlockTree<Leaf>[] = [];
     for (const item of input) {
       if (++visited > maxWebsitePageBlocks) return null;
-      const container = record(item) && isWebsitePageContainerType(item.type);
+      const metadata = splitWebsiteVisibility(item);
+      if (!metadata) return null;
+      const container = isWebsitePageContainerType(metadata.fields.type);
       if (container && depth >= maxWebsitePageContainerDepth) return null;
       const block = container
-        ? normalizeWebsitePageContainer(item, children => normalizeList(children, depth + 1), normalizeLine)
-        : normalizeLeaf(item);
+        ? normalizeWebsitePageContainer(metadata.fields, children => normalizeList(children, depth + 1), normalizeLine)
+        : normalizeLeaf(metadata.fields);
       if (block === null) return null;
-      result.push(block);
+      result.push({ ...block, ...(metadata.visibility && { visibility: metadata.visibility }) });
     }
     return result;
   }

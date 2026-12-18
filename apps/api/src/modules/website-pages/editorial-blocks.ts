@@ -1,5 +1,7 @@
 import { maxWebsitePageHeaderAutoplaySeconds, minWebsitePageHeaderAutoplaySeconds, type WebsitePageHeaderLink } from "./header-slides.js";
 import { normalizeWebsitePageId, normalizeWebsitePublicLink, websitePageLine } from "./model.js";
+import type { WebsiteVisibility } from "@smart-church/contracts";
+import { splitWebsiteVisibility } from "./visibility-metadata.js";
 
 export const maxWebsiteEditorialTeaserCards = 6;
 export const maxWebsiteEditorialSliderSlides = 12;
@@ -12,6 +14,7 @@ export type WebsiteEditorialAction = {
 };
 
 export type WebsiteEditorialCard = {
+  visibility?: WebsiteVisibility;
   title: string;
   text: string;
   imageId: string | null;
@@ -81,9 +84,11 @@ function normalizeCards(value: unknown, limit: number, requireTitle: boolean): W
   if (!Array.isArray(value) || value.length < 1 || value.length > limit) return null;
   const cards: WebsiteEditorialCard[] = [];
   for (const input of value) {
-    const card = normalizeCard(input, requireTitle);
+    const metadata = splitWebsiteVisibility(input);
+    if (!metadata) return null;
+    const card = normalizeCard(metadata.fields, requireTitle);
     if (!card) return null;
-    cards.push(card);
+    cards.push({ ...card, ...(metadata.visibility && { visibility: metadata.visibility }) });
   }
   return cards;
 }

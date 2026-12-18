@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import type { ModuleContext } from "../../module-registry";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview } from "./WebsitePageImageBlocks";
+import { type WebsiteVisibility } from "@smart-church/contracts";
+import { WebsiteVisibilityFields, websiteVisibilityReady } from "./WebsiteVisibilityFields";
 import "./website-editorial-blocks.css";
 
 type EditorialLink = { type: "page"; pageId: string } | { type: "external"; href: string };
 type EditorialAction = { label: string; link: EditorialLink };
-type EditorialCard = { title: string; text: string; imageId: string | null; action: EditorialAction | null };
+type EditorialCard = { title: string; text: string; imageId: string | null; action: EditorialAction | null; visibility?: WebsiteVisibility };
 type EditorialButton = EditorialAction & { type: "button"; style: "filled" | "outline" };
 type TeaserRow = { type: "teaser"; label: string; cards: EditorialCard[] };
 type EditorialSlider = { type: "slider"; label: string; autoplaySeconds: number | null; slides: EditorialCard[] };
@@ -50,7 +52,7 @@ export function websiteEditorialBlockReady(block: WebsiteEditorialBlock) {
   if (block.type === "slider" && block.autoplaySeconds !== null &&
     (!Number.isInteger(block.autoplaySeconds) || block.autoplaySeconds < minSeconds || block.autoplaySeconds > maxSeconds)) return false;
   return entries.every(card => (block.type === "teaser" ? Boolean(card.title.trim()) : Boolean(card.title.trim() || card.text.trim() || card.imageId))
-    && (!card.action || actionReady(card.action)));
+    && websiteVisibilityReady(card.visibility) && (!card.action || actionReady(card.action)));
 }
 
 async function readPages<T>(departmentId: string, path: string, signal: AbortSignal) {
@@ -170,6 +172,7 @@ function CardFields({ card, teaser, scope, imageRefresh, t, change }: {
     <label>{t(teaser ? "Card text" : "Slide text")}
       <textarea rows={4} maxLength={4000} value={card.text} onChange={event => change({ ...card, text: event.target.value })} />
     </label>
+    <WebsiteVisibilityFields value={card.visibility} t={t} onChange={visibility => change({ ...card, visibility })} />
     <details onToggle={event => setImageOpen(event.currentTarget.open)}>
       <summary>{t(teaser ? "Card image" : "Slide image")} · {t("Optional")}</summary>
       {imageOpen && <>
@@ -246,6 +249,7 @@ function DeckFields({ block, scope, imageRefresh, t, onChange }: {
         <div className="website-page-actions">
           <button type="button" disabled={index === 0} aria-label={t("Move up") + " " + t(itemName) + " " + (index + 1)} onClick={() => move(index, -1)}>{t("Move up")}</button>
           <button type="button" disabled={index + 1 === cards.length} aria-label={t("Move down") + " " + t(itemName) + " " + (index + 1)} onClick={() => move(index, 1)}>{t("Move down")}</button>
+          <button type="button" disabled={cards.length >= max} onClick={() => { setActive(index + 1); update([...cards.slice(0, index + 1), structuredClone(item), ...cards.slice(index + 1)]); }}>{t("Duplicate element")}</button>
           <button type="button" disabled={cards.length === 1} aria-label={t("Remove") + " " + t(itemName) + " " + (index + 1)}
             onClick={() => remove(index)}>{t("Remove")}</button>
         </div>

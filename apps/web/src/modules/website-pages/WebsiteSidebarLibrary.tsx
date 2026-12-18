@@ -89,14 +89,15 @@ export function WebsitePageSidebarFields<Block>({ data, value, onChange, t }: {
   </fieldset>;
 }
 
-export function resolveSidebarPreview<Block>(data: SidebarLibraryData<Block> | null, value: WebsiteSidebarSelection | undefined, count: (block: Block) => number): Block[] {
+export function resolveSidebarPreview<Block>(data: SidebarLibraryData<Block> | null, value: WebsiteSidebarSelection | undefined, count: (block: Block) => number, prune: (block: Block) => Block | undefined): Block[] {
   if (!data || value?.mode === "hidden") return [];
   const selection = value?.entries ?? data.defaults.entries;
   const ids = selection.flatMap(entry => entry.kind === "element" ? [entry.id] : data.groups.find(row => row.id === entry.id)?.published?.entries ?? []);
   const result: Block[] = [];
   let total = 0;
   for (const id of ids) {
-    const block = data.elements.find(row => row.id === id)?.published?.block;
+    const authored = data.elements.find(row => row.id === id)?.published?.block;
+    const block = authored ? prune(authored) : undefined;
     if (!block) continue;
     const size = count(block);
     if (total + size > 60) break;

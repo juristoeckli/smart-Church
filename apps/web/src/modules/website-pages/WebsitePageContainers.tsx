@@ -1,4 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { type WebsiteVisibility } from "@smart-church/contracts";
+import { WebsiteVisibilityFields, websiteVisibilityReady } from "./WebsiteVisibilityFields";
 import "./website-page-containers.css";
 
 export interface WebsitePageDisclosureBlock<T> {
@@ -10,7 +12,7 @@ export interface WebsitePageSectionBlock<T> {
 }
 
 export interface WebsitePageTabsBlock<T> {
-  type: "tabs"; label: string; tabs: Array<{ label: string; blocks: T[] }>;
+  type: "tabs"; label: string; tabs: Array<{ label: string; blocks: T[]; visibility?: WebsiteVisibility }>;
 }
 
 export type WebsitePageContainerBlock<T> = WebsitePageDisclosureBlock<T> | WebsitePageSectionBlock<T> | WebsitePageTabsBlock<T>;
@@ -41,7 +43,7 @@ const tones = {
 export function websitePageContainerFieldsReady<T>(block: WebsitePageContainerBlock<T>) {
   if (block.type === "disclosure") return Boolean(block.label.trim());
   if (block.type === "tabs") return block.tabs.length > 0 && block.tabs.length <= maxWebsiteContainerTabs
-    && block.tabs.every(tab => Boolean(tab.label.trim()));
+    && block.tabs.every(tab => Boolean(tab.label.trim()) && websiteVisibilityReady(tab.visibility));
   return true;
 }
 
@@ -108,6 +110,7 @@ function TabsFields<T>({ block, onChange, renderBlocks, t, depth = 1, path = [] 
       <label>{t("Tab label")}
         <input maxLength={120} required value={tab.label} onChange={event => replace(selected, { ...tab, label: event.target.value })} />
       </label>
+      <WebsiteVisibilityFields value={tab.visibility} t={t} onChange={visibility => replace(selected, { ...tab, visibility })} />
       <div className="website-container-nested-fields" key={selected}>
         {renderBlocks(tab.blocks, blocks => replace(selected, { ...tab, blocks }), [...path, "tabs", selected, "blocks"], depth + 1)}
       </div>

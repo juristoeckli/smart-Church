@@ -4,10 +4,12 @@ import {
   requestWebsiteAsset, searchWebsiteAssets, WebsitePageAssetPreview, type WebsitePageAsset,
 } from "./WebsitePageAssetBlock";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview } from "./WebsitePageImageBlocks";
+import { type WebsiteVisibility } from "@smart-church/contracts";
+import { WebsiteVisibilityFields, websiteVisibilityReady } from "./WebsiteVisibilityFields";
 import "./website-page-header.css";
 
 type HeaderLink = { type: "external"; href: string } | { type: "page"; pageId: string };
-type SlideText = { alt: string; label: string; link: HeaderLink | null };
+type SlideText = { alt: string; label: string; link: HeaderLink | null; visibility?: WebsiteVisibility };
 type HeaderSlide = SlideText & (
   | { type: "image"; imageId: string; mobileImageId: string | null }
   | { type: "video"; assetId: string; mobileAssetId: string | null; posterImageId: string | null; mobilePosterImageId: string | null }
@@ -54,7 +56,7 @@ export function websitePageHeaderDraftComplete(value: WebsitePageHeader | null |
   const interval = value.autoplaySeconds;
   if (interval !== null && (!Number.isInteger(interval) || interval < minSeconds || interval > maxSeconds)) return false;
   return value.slides.length > 0 && value.slides.every(slide => {
-    if (!(slide.type === "image" ? slide.imageId : slide.assetId)) return false;
+    if (!websiteVisibilityReady(slide.visibility) || !(slide.type === "image" ? slide.imageId : slide.assetId)) return false;
     if (!slide.link) return true;
     return Boolean(slide.label.trim() && (slide.link.type === "page" ? slide.link.pageId : /^https:\/\/[^/\s]+/i.test(slide.link.href.trim())));
   });
@@ -211,6 +213,7 @@ function SlideFields({ slide, scope, imageRefresh, assetRefresh, t, onChange }: 
   & { slide: HeaderSlide; onChange: (slide: HeaderSlide) => void }) {
   const linkType = slide.link?.type ?? "none";
   return <div className="website-page-header-slide-fields">
+    <WebsiteVisibilityFields value={slide.visibility} t={t} onChange={visibility => onChange({ ...slide, visibility })} />
     {slide.type === "image" ? <>
       <ImageSlot title="Header image" id={slide.imageId} scope={scope} refresh={imageRefresh} t={t}
         change={imageId => onChange({ ...slide, imageId: imageId ?? "" })} />
@@ -307,6 +310,7 @@ export function WebsitePageHeaderFields({ value, scope, imageRefresh, assetRefre
             <div className="website-page-actions">
               <button type="button" disabled={index === 0} aria-label={t("Move slide up") + " " + (index + 1)} onClick={() => move(index, -1)}>{t("Move slide up")}</button>
               <button type="button" disabled={index + 1 === value.slides.length} aria-label={t("Move slide down") + " " + (index + 1)} onClick={() => move(index, 1)}>{t("Move slide down")}</button>
+              <button type="button" disabled={value.slides.length >= maxSlides} onClick={() => { setActive(index + 1); onChange({ ...value, slides: [...value.slides.slice(0, index + 1), structuredClone(item), ...value.slides.slice(index + 1)] }); }}>{t("Duplicate element")}</button>
               <button type="button" aria-label={t("Remove slide") + " " + (index + 1)} onClick={() => remove(index)}>{t("Remove slide")}</button>
             </div>
           </li>)}

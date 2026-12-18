@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance, type WebsiteExternalBlock, type WebsiteSidebarSelection } from "@smart-church/contracts";
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance, type WebsiteExternalBlock, type WebsiteSidebarSelection, type WebsiteVisibility, isWebsiteVisibilityOpen } from "@smart-church/contracts";
 import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
@@ -30,6 +30,7 @@ import {
   type WebsitePageContainerPath, type WebsitePageDisclosureBlock, type WebsitePageSectionBlock, type WebsitePageTabsBlock,
 } from "./WebsitePageContainers";
 import { WebsiteSidebarLibrary, WebsitePageSidebarFields, resolveSidebarPreview, type SidebarLibraryData } from "./WebsiteSidebarLibrary";
+import { WebsiteVisibilityFields, websiteVisibilityReady, useWebsitePreviewClock } from "./WebsiteVisibilityFields";
 import "./website-pages.css";
 
 type CalendarBlock = { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null };
@@ -37,10 +38,10 @@ type GroupsBlock = { type: "groups"; label: string; directoryId: string; limit: 
 type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: number; groupId: string | null; topicId: string | null };
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
 type BannerBlock = { type: "banner"; label: string; imageId: string; link: { type: "page"; pageId: string } | { type: "external"; href: string } | null };
-type Block = WebsitePageDisclosureBlock<Block> | WebsitePageSectionBlock<Block> | WebsitePageTabsBlock<Block>
+type Block = (WebsitePageDisclosureBlock<Block> | WebsitePageSectionBlock<Block> | WebsitePageTabsBlock<Block>
   | { type: "text"; text: string } | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
-  | { type: "people"; label: string; sectionId: string; hideContact?: boolean } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock | WebsiteEditorialBlock | WebsiteExternalBlock | BannerBlock;
+  | { type: "people"; label: string; sectionId: string; hideContact?: boolean } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock | WebsiteEditorialBlock | WebsiteExternalBlock | BannerBlock) & { visibility?: WebsiteVisibility };
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
 type ContentSources = {
@@ -181,6 +182,31 @@ function walkDraftBlocks(blocks: readonly Block[]): Block[] {
     : block.type === "section" || block.type === "disclosure" ? walkDraftBlocks(block.blocks) : [])]);
 }
 
+function visibleDraftBlocks(blocks: readonly Block[], now: number): Block[] {
+  const visible: Block[] = [];
+  for (const block of blocks) {
+    if (!isWebsiteVisibilityOpen(block.visibility, now)) continue;
+    if (block.type === "contact-form" && !isWebsiteVisibilityOpen({ hidden: false, opensAt: block.opensAt, closesAt: block.closesAt }, now)) continue;
+    if (block.type === "section" || block.type === "disclosure") {
+      const children = visibleDraftBlocks(block.blocks, now);
+      if (children.length) visible.push({ ...block, blocks: children });
+    } else if (block.type === "tabs") {
+      const tabs = block.tabs.filter(tab => isWebsiteVisibilityOpen(tab.visibility, now))
+        .map(tab => ({ ...tab, blocks: visibleDraftBlocks(tab.blocks, now) })).filter(tab => tab.blocks.length > 0);
+      if (tabs.length) visible.push({ ...block, tabs });
+    } else if (block.type === "teaser") {
+      const cards = block.cards.filter(card => isWebsiteVisibilityOpen(card.visibility, now));
+      if (cards.length) visible.push({ ...block, cards });
+    } else if (block.type === "slider") {
+      const slides = block.slides.filter(slide => isWebsiteVisibilityOpen(slide.visibility, now));
+      if (slides.length) visible.push({ ...block, slides });
+    } else {
+      visible.push(block);
+    }
+  }
+  return visible;
+}
+
 function BannerLinkFields({ block, scope, t, onChange }: { block: BannerBlock; scope: Context; t: Translate; onChange: (value: BannerBlock) => void }) {
   const link = block.link;
   return <>
@@ -203,8 +229,17 @@ function BlocksEditor(props: {
     totalBlocks, depth = 0, path = [], sidebarElement = false } = props;
   const full = totalBlocks >= maxPageBlocks || (sidebarElement && depth === 0 && values.length > 0);
   const [peopleQuery, setPeopleQuery] = useState("");
+  const elements = useRef<HTMLDivElement>(null);
   function update(index: number, value: Block) {
-    onChange(values.map((block, position) => position === index ? value : block));
+    onChange(values.map((block, position) => position === index ? { ...value, visibility: block.visibility } : block));
+  }
+  function duplicate(index: number) {
+    const value = values[index];
+    if (full || totalBlocks + walkDraftBlocks([value]).length > maxPageBlocks) return;
+    onChange([...values.slice(0, index + 1), structuredClone(value), ...values.slice(index + 1)]);
+  }
+  function toggleAll(open: boolean) {
+    elements.current?.querySelectorAll<HTMLDetailsElement>(".website-element-details").forEach(element => { element.open = open; });
   }
   function move(index: number, direction: -1 | 1) {
     const next = [...values];
@@ -218,8 +253,13 @@ function BlocksEditor(props: {
         onChange={event => setPeopleQuery(event.target.value)} /></label>
       <button type="button" onClick={() => onPeopleSearch(peopleQuery.trim())}>{t("Search")}</button>
     </div>}
+    {values.length > 0 && <div className="website-page-actions"><button type="button" onClick={() => toggleAll(false)}>{t("Collapse elements")}</button><button type="button" onClick={() => toggleAll(true)}>{t("Expand elements")}</button></div>}
+    <div ref={elements} className="website-element-list">
     {values.map((block, index) => <fieldset key={index}>
-      <legend>{t(blockTitles[block.type])}</legend>
+      <details className="website-element-details" open onInvalidCapture={event => { event.currentTarget.open = true; }}>
+      <summary>{t(blockTitles[block.type])}{block.visibility?.hidden && " · " + t("Hidden")}</summary>
+      <WebsiteVisibilityFields value={block.visibility} t={t} onChange={visibility => onChange(values.map((item, position) => position === index ? { ...item, visibility } : item))} />
+      {block.type === "contact-form" && <p>{t("Contact form submission dates also apply to this element.")}</p>}
       {block.type === "disclosure" || block.type === "section" || block.type === "tabs"
         ? <WebsitePageContainerFields<Block> block={block} t={t} path={[...path, index]} depth={depth + 1}
             onChange={value => update(index, value)} renderBlocks={(blocks, change, childPath, childDepth) =>
@@ -267,9 +307,12 @@ function BlocksEditor(props: {
       <div className="website-page-actions">
         <button type="button" disabled={index === 0} onClick={() => move(index, -1)}>{t("Move up")}</button>
         <button type="button" disabled={index + 1 === values.length} onClick={() => move(index, 1)}>{t("Move down")}</button>
+        <button type="button" disabled={full || totalBlocks + walkDraftBlocks([block]).length > maxPageBlocks} onClick={() => duplicate(index)}>{t("Duplicate element")}</button>
         <button type="button" onClick={() => onChange(values.filter((_, position) => position !== index))}>{t("Remove block")}</button>
       </div>
+      </details>
     </fieldset>)}
+    </div>
     <div className="website-page-actions">
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyText])}>{t("Add text")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyLink])}>{t("Add link")}</button>
@@ -379,6 +422,7 @@ function pageDraftComplete(content: Content) {
   return (content.layout !== "standard" || content.sidebar?.mode !== "custom" || content.sidebar.entries.length > 0)
     && websitePageHeaderDraftComplete(content.header)
     && walkDraftBlocks(content.blocks).every(block => {
+      if (!websiteVisibilityReady(block.visibility)) return false;
       if (block.type === "disclosure" || block.type === "section" || block.type === "tabs") return websitePageContainerFieldsReady(block);
       if (block.type === "contact-form") return websiteContactFormBlockReady(block);
       if (block.type === "external-service") return Boolean(block.url.trim());
@@ -475,15 +519,21 @@ function LiveBlockPreview({ block, scope, t }: { block: LiveBlock; scope: Contex
 type Tone = Exclude<WebsitePageTones["header"], "inherit">;
 type PreviewDesign = { departmentId: string; appearance: SiteAppearance; headerTone: Tone; footerTone: Tone };
 
-function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, designRefresh, siteTitle, sidebarBlocks = [], t }: {
-  content: Content; scope: Context; imageRefresh: number; assetRefresh: number; contactRefresh: number; designRefresh: number; siteTitle?: string; sidebarBlocks?: Block[]; t: Translate;
+function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, designRefresh, siteTitle, sidebarLibrary = null, t }: {
+  content: Content; scope: Context; imageRefresh: number; assetRefresh: number; contactRefresh: number; designRefresh: number; siteTitle?: string; sidebarLibrary?: SidebarLibraryData<Block> | null; t: Translate;
 }) {
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [design, setDesign] = useState<PreviewDesign | null>(null);
+  const now = useWebsitePreviewClock();
+  const visibleBlocks = visibleDraftBlocks(content.blocks, now);
+  const sidebarBlocks = content.layout === "standard" ? resolveSidebarPreview(sidebarLibrary, content.sidebar,
+    block => walkDraftBlocks([block]).length, block => visibleDraftBlocks([block], now)[0]) : [];
+  const visibleSlides = content.header?.slides.filter(slide => isWebsiteVisibilityOpen(slide.visibility, now)) ?? [];
+  const visibleHeader = content.header && visibleSlides.length ? { ...content.header, slides: visibleSlides } : null;
   const { departmentId, csrfToken, language } = scope;
   const tones = content.tones;
   const styled = Boolean(tones && Object.values(tones).some(tone => tone !== "inherit"));
-  const usePalette = styled || walkDraftBlocks([...content.blocks, ...sidebarBlocks]).some(block => block.type === "section");
+  const usePalette = styled || walkDraftBlocks([...visibleBlocks, ...sidebarBlocks]).some(block => block.type === "section");
   useEffect(() => {
     if (!usePalette) return;
     const controller = new AbortController();
@@ -541,18 +591,18 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
       </select>
     </label></header>
     <article className={"website-pages-preview-frame " + viewport + (usePalette ? " has-preview-tones" : "")} style={variables}>
-      {(styled || content.header) && <div className="website-preview-header-region" data-placement={content.header?.placement}>
+      {(styled || visibleHeader) && <div className="website-preview-header-region" data-placement={visibleHeader?.placement}>
         <header className="website-tone-region website-preview-slide-brand" data-tone={header} aria-label={t("Header color style")}>
           <strong data-no-translate>{siteTitle || t("Website title")}</strong>
         </header>
-        {content.header && <WebsitePageHeaderPreview value={content.header} scope={scope} imageRefresh={imageRefresh}
+        {visibleHeader && <WebsitePageHeaderPreview value={visibleHeader} scope={scope} imageRefresh={imageRefresh}
           assetRefresh={assetRefresh} viewport={viewport} t={t} />}
       </div>}
       <div className={styled ? "website-tone-region" : undefined} data-tone={styled && tones?.content !== "inherit" ? tones?.content : undefined}>
       <h2 data-no-translate>{content.title || t("Untitled page")}</h2>
       {content.subtitle && <p data-no-translate>{content.subtitle}</p>}
       <div className={sidebarBlocks.length ? "website-sidebar-preview-layout" : undefined}>
-        <div className={"website-page-blocks " + content.layout}>{renderBlocks(content.blocks)}</div>
+        <div className={"website-page-blocks " + content.layout}>{renderBlocks(visibleBlocks)}</div>
         {!!sidebarBlocks.length && <aside aria-label={t("Page sidebar")} className="website-page-blocks standard">{renderBlocks(sidebarBlocks, [content.blocks.length])}</aside>}
       </div>
       </div>
@@ -804,7 +854,7 @@ function WebsitePagesLocation(scope: Context) {
           {deleting && <div><button type="button" disabled={busy} onClick={() => publish("delete")}>{t("Confirm page deletion")}</button>
             <button type="button" onClick={() => setDeleting(false)}>{t("Cancel")}</button></div>}
         </section>}
-        <Preview content={current} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} siteTitle={site?.title} sidebarBlocks={current.layout === "standard" ? resolveSidebarPreview(sidebarLibrary, current.sidebar, block => walkDraftBlocks([block]).length) : []} t={t} />
+        <Preview content={current} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} siteTitle={site?.title} sidebarLibrary={sidebarLibrary} t={t} />
       </section>}
     </div>
   </main>;

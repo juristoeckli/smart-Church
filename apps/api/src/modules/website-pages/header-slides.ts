@@ -1,4 +1,6 @@
 import { normalizeWebsitePageId, normalizeWebsitePublicLink, websitePageLine } from "./model.js";
+import type { WebsiteVisibility } from "@smart-church/contracts";
+import { splitWebsiteVisibility } from "./visibility-metadata.js";
 
 export const maxWebsitePageHeaderSlides = 12;
 export const minWebsitePageHeaderAutoplaySeconds = 3;
@@ -9,6 +11,7 @@ export type WebsitePageHeaderLink =
   | { type: "page"; pageId: string };
 
 type SlideText = {
+  visibility?: WebsiteVisibility;
   alt: string;
   label: string;
   link: WebsitePageHeaderLink | null;
@@ -91,9 +94,11 @@ export function normalizeWebsitePageHeader(value: unknown): WebsitePageHeader | 
 
   const slides: WebsitePageHeaderSlide[] = [];
   for (const valueSlide of value.slides) {
-    const slide = normalizeSlide(valueSlide);
+    const metadata = splitWebsiteVisibility(valueSlide);
+    if (!metadata) return null;
+    const slide = normalizeSlide(metadata.fields);
     if (!slide) return null;
-    slides.push(slide);
+    slides.push({ ...slide, ...(metadata.visibility && { visibility: metadata.visibility }) });
   }
   return { placement, width, height, autoplaySeconds, slides };
 }

@@ -47,7 +47,8 @@ function pagination(options: ReportOptions) {
   return { offset, limit };
 }
 
-/** Inspect the same reachable publication graph as visitors, within the caller's site read transaction. */
+/** Inspect the reachable publication graph and all authored published links, including dormant scheduled links,
+ * so editors can fix them before the content becomes visible. */
 export async function readWebsiteSeoReport(client: Db, departmentId: string, options: ReportOptions = {}): Promise<WebsiteSeoReport | null> {
   const scope = normalizeWebsitePageId(departmentId);
   if (!scope) return null;

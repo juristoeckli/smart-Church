@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import {
-  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
+  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, visibleWebsitePageContent, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
   type WebsitePageBlock, type WebsitePageLeafBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav, type WebsitePageTones,
 } from "./model.js";
 
@@ -128,8 +128,9 @@ export async function readPublishedWebsitePage(
   const { rows: [page] } = await client.query<{ published: unknown; now: Date }>(`
     SELECT published,transaction_timestamp() AS now FROM website_pages
      WHERE department_id=$1 AND id=$2 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [site.departmentId, id]);
-  const content = normalizeWebsitePageContent(page?.published);
-  if (!page || !content) return null;
+  const authored = normalizeWebsitePageContent(page?.published);
+  if (!page || !authored) return null;
+  const content = visibleWebsitePageContent(authored, page.now);
   const peopleSections = new Map<string, WebsitePagePeopleContent | null>();
   const calendarSources = new Map<string, WebsitePageCalendarContent | null>();
   const groupSources = new Map<string, WebsitePageGroupsContent | null>();

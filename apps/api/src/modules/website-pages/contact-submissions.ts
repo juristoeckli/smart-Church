@@ -4,7 +4,7 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { isWebsiteContactFormBlockOpen } from "./contact-form-block.js";
 import { isWebsiteContactFormAccepting, normalizeWebsiteContactEmail, readWebsiteContactForm } from "./contact-forms.js";
-import { normalizeWebsitePageId, websitePageLine } from "./model.js";
+import { normalizeWebsitePageId, visibleWebsitePageBlocks, websitePageLine } from "./model.js";
 import { flattenWebsitePageBlocks } from "./page-containers.js";
 import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from "./published-page-reference.js";
 import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
@@ -56,7 +56,7 @@ export function parseWebsiteContactFormSubmission(raw: string): Submission | nul
 async function publishedForm(client: PoolClient, departmentId: string, siteId: string, pageId: string, formId: string) {
   const page = await readPublishedWebsitePageReference(client, siteId, pageId, "statement");
   if (!page || page.departmentId !== departmentId) return null;
-  const blocks = [...page.content.blocks, ...await readWebsiteSidebarBlocks(client, departmentId, page.content, page.now)];
+  const blocks = [...visibleWebsitePageBlocks(page.content.blocks, page.now), ...await readWebsiteSidebarBlocks(client, departmentId, page.content, page.now)];
   return flattenWebsitePageBlocks(blocks).some(block => block.type === "contact-form"
     && block.formId === formId && isWebsiteContactFormBlockOpen(block, page.now)) ? page : null;
 }

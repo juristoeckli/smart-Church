@@ -1,10 +1,10 @@
-import { safeEventDescriptionLink, type WebsiteExternalBlock, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
+import { isWebsiteVisibilityOpen, safeEventDescriptionLink, type WebsiteExternalBlock, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
 import { normalizeWebsiteExternalSource } from "./external-source.js";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
 import { flattenWebsitePageBlocks, normalizeWebsitePageBlockList, type WebsitePageBlockTree } from "./page-containers.js";
 import { normalizeWebsitePageHeader, normalizeWebsitePageHeaderLink, websitePageHeaderImageIds, type WebsitePageHeader, type WebsitePageHeaderLink } from "./header-slides.js";
-import { normalizeWebsiteContactFormBlock, type WebsiteContactFormBlock } from "./contact-form-block.js";
+import { isWebsiteContactFormBlockOpen, normalizeWebsiteContactFormBlock, type WebsiteContactFormBlock } from "./contact-form-block.js";
 import { normalizeWebsiteEditorialBlock, websiteEditorialBlockImageIds, websiteEditorialBlockPageIds, type WebsiteEditorialBlock } from "./editorial-blocks.js";
 
 export const websitePagesModuleId = "website-pages";
@@ -301,6 +301,42 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
     navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }),
     ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }), ...(header && { header }), ...(sidebar && { sidebar }) };
+}
+
+
+/** Resolve only the elements reachable through currently visible ancestor containers. */
+export function visibleWebsitePageBlocks(blocks: readonly WebsitePageBlock[], now: Date | number): WebsitePageBlock[] {
+  const visible: WebsitePageBlock[] = [];
+  for (const block of blocks) {
+    if (!isWebsiteVisibilityOpen(block.visibility, now) || (block.type === "contact-form" && !isWebsiteContactFormBlockOpen(block, now))) continue;
+    if (block.type === "disclosure" || block.type === "section") {
+      const children = visibleWebsitePageBlocks(block.blocks, now);
+      if (children.length) visible.push({ ...block, blocks: children });
+    } else if (block.type === "tabs") {
+      const tabs = block.tabs.flatMap(tab => {
+        if (!isWebsiteVisibilityOpen(tab.visibility, now)) return [];
+        const children = visibleWebsitePageBlocks(tab.blocks, now);
+        return children.length ? [{ ...tab, blocks: children }] : [];
+      });
+      if (tabs.length) visible.push({ ...block, tabs });
+    } else if (block.type === "teaser") {
+      const cards = block.cards.filter(card => isWebsiteVisibilityOpen(card.visibility, now));
+      if (cards.length) visible.push({ ...block, cards });
+    } else if (block.type === "slider") {
+      const slides = block.slides.filter(slide => isWebsiteVisibilityOpen(slide.visibility, now));
+      if (slides.length) visible.push({ ...block, slides });
+    } else {
+      visible.push(block);
+    }
+  }
+  return visible;
+}
+
+export function visibleWebsitePageContent(content: WebsitePageContent, now: Date | number): WebsitePageContent {
+  const { header, ...page } = content;
+  const slides = header?.slides.filter(slide => isWebsiteVisibilityOpen(slide.visibility, now));
+  return { ...page, blocks: visibleWebsitePageBlocks(page.blocks, now),
+    ...(header && slides?.length && { header: { ...header, slides } }) };
 }
 
 export function websitePageRevision(value: unknown): value is number {

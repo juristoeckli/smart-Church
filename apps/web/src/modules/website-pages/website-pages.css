@@ -156,3 +156,8 @@
   border-radius: .25rem;
   margin-block-end: .45rem;
 }
+
+.website-element-details > summary,.website-visibility-settings > summary { cursor: pointer; font-weight: 600; }
+.website-element-details[open] > summary,.website-visibility-settings[open] > summary { margin-bottom: .6rem; }
+.website-visibility-settings { padding: .5rem; margin-block: .55rem; border: 1px solid var(--line, currentColor); border-radius: .45rem; }
+.website-visibility-settings > p { font-size: .9em; }

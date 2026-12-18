@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readWebsitePageImageBytes } from "./image-library.js";
-import { normalizeWebsitePageId, websitePageAssetIds, websitePageContentImageIds } from "./model.js";
+import { normalizeWebsitePageId, visibleWebsitePageContent, websitePageAssetIds, websitePageContentImageIds } from "./model.js";
 import { websitePageHeaderVideoIds } from "./header-slides.js";
 import { flattenWebsitePageBlocks } from "./page-containers.js";
 import { isWebsiteContactFormBlockOpen } from "./contact-form-block.js";
@@ -45,7 +45,8 @@ export async function readPublishedWebsiteMediaDepartment(
 ) {
   const page = await readPublishedWebsitePageReference(client, siteId, pageId);
   if (!page) return null;
-  const { content, departmentId, now } = page;
+  const { departmentId, now } = page;
+  const content = visibleWebsitePageContent(page.content, now);
   const blocks = [...content.blocks, ...await readWebsiteSidebarBlocks(client, departmentId, content, now)];
   if (kind === "asset") {
     const referenced = websitePageAssetIds(blocks).includes(mediaId) || websitePageHeaderVideoIds(content.header).includes(mediaId);

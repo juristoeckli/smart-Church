@@ -5,7 +5,7 @@ import type { PoolClient } from "pg";
 import type { WebsiteSidebarEntry } from "@smart-church/contracts";
 import {
   isWebsitePageSlug, maxRevision, normalizeWebsitePageId, normalizeWebsiteSidebarBlock, normalizeWebsiteSidebarEntries,
-  websitePageLine, websitePageRevision, type WebsitePageBlock, type WebsitePageContent,
+  visibleWebsitePageBlocks, websitePageLine, websitePageRevision, type WebsitePageBlock, type WebsitePageContent,
 } from "./model.js";
 import { maxWebsitePageBlocks, walkWebsitePageBlocks } from "./page-containers.js";
 
@@ -237,7 +237,7 @@ async function writeDefaults(client: Db, departmentId: string, body: unknown) {
 
 /** Resolves only currently published library content in the same scoped read as the surrounding page. */
 export async function readWebsiteSidebarBlocks(
-  client: Db, departmentId: string, content: WebsitePageContent, now?: Date,
+  client: Db, departmentId: string, content: WebsitePageContent, now: Date,
 ): Promise<WebsitePageBlock[]> {
   if (content.layout !== "standard" || content.sidebar?.mode === "hidden") return [];
   const entries = normalizeWebsiteSidebarEntries(content.sidebar?.entries ?? (await readDefaults(client, departmentId)).entries);
@@ -247,8 +247,8 @@ export async function readWebsiteSidebarBlocks(
   if (groupIds.length) {
     const { rows } = await client.query<{ id: string; published: unknown }>(`
       SELECT id,published FROM website_sidebar_groups WHERE department_id=$1 AND id=ANY($2::uuid[])
-        AND published IS NOT NULL AND published_at<=COALESCE($3::timestamptz,transaction_timestamp())`,
-    [departmentId, groupIds, now ?? null]);
+        AND published IS NOT NULL AND published_at<=$3::timestamptz`,
+    [departmentId, groupIds, now]);
     for (const row of rows) {
       const value = normalizeWebsiteSidebarGroupContent(row.published);
       if (value) groups.set(row.id, value);
@@ -258,12 +258,15 @@ export async function readWebsiteSidebarBlocks(
   if (!elementIds.length) return [];
   const { rows } = await client.query<{ id: string; published: unknown }>(`
     SELECT id,published FROM website_sidebar_elements WHERE department_id=$1 AND id=ANY($2::uuid[])
-      AND published IS NOT NULL AND published_at<=COALESCE($3::timestamptz,transaction_timestamp())`,
-  [departmentId, [...new Set(elementIds)], now ?? null]);
+      AND published IS NOT NULL AND published_at<=$3::timestamptz`,
+  [departmentId, [...new Set(elementIds)], now]);
   const elements = new Map<string, WebsitePageBlock>();
   for (const row of rows) {
     const value = normalizeWebsiteSidebarElementContent(row.published);
-    if (value) elements.set(row.id, value.block);
+    if (value) {
+      const [visible] = visibleWebsitePageBlocks([value.block], now);
+      if (visible) elements.set(row.id, visible);
+    }
   }
   const blocks: WebsitePageBlock[] = [];
   let total = 0;
