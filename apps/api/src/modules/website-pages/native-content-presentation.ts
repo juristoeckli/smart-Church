@@ -2,12 +2,13 @@ import { isDeepStrictEqual } from "node:util";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { WebsiteSidebarSelection } from "@smart-church/contracts";
-import { normalizeWebsitePageId, normalizeWebsiteSidebarSelection, websitePageRevision, maxRevision, type WebsitePageContent } from "./model.js";
+import { normalizeWebsitePageId, normalizeWebsiteSidebarSelection, normalizeWebsiteStandardBlocks, websitePageRevision, maxRevision, type WebsitePageBlock, type WebsitePageContent } from "./model.js";
 import { normalizeWebsitePageHeader, type WebsitePageHeader } from "./header-slides.js";
 import { isWebsiteNativeContentKind, type WebsiteNativeContentKind } from "./native-content-path.js";
 
 type Db = Pick<PoolClient, "query">;
-export type WebsiteNativePresentation = { sidebar?: WebsiteSidebarSelection; header?: WebsitePageHeader };
+export type WebsiteNativeDescription = { mode: "append" | "replace"; blocks: WebsitePageBlock[] };
+export type WebsiteNativePresentation = { sidebar?: WebsiteSidebarSelection; header?: WebsitePageHeader; description?: WebsiteNativeDescription };
 export type NativePresentationRow = { kind: WebsiteNativeContentKind; id: string; revision: number; draft: WebsiteNativePresentation; published: WebsiteNativePresentation | null; publishedAt: Date | null };
 type Result = { status: number; body?: unknown };
 type AdminOperation = (request: FastifyRequest, reply: FastifyReply, write: boolean, run: (client: PoolClient, departmentId: string) => Promise<Result>) => Promise<FastifyReply>;
@@ -22,17 +23,28 @@ const stale = { error: "This content presentation changed. Reload before saving.
 const missing = { error: "Website content not found." };
 const config = { realtimeBroadcast: false } as const;
 
+function normalizeWebsiteNativeDescription(value: unknown): WebsiteNativeDescription | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (Object.keys(raw).length !== 2 || (raw.mode !== "append" && raw.mode !== "replace")) return null;
+  const blocks = normalizeWebsiteStandardBlocks(raw.blocks);
+  return blocks ? { mode: raw.mode, blocks } : null;
+}
+
 export function normalizeWebsiteNativePresentation(value: unknown): WebsiteNativePresentation | null {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "sidebar" && key !== "header")) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "sidebar" && key !== "header" && key !== "description")) return null;
   const raw = value as Record<string, unknown>;
   const sidebar = raw.sidebar == null ? null : normalizeWebsiteSidebarSelection(raw.sidebar);
   const header = raw.header == null ? null : normalizeWebsitePageHeader(raw.header);
-  if ((raw.sidebar != null && !sidebar) || (raw.header != null && !header)) return null;
-  return { ...(sidebar && { sidebar }), ...(header && { header }) };
+  const description = raw.description == null ? null : normalizeWebsiteNativeDescription(raw.description);
+  if ((raw.sidebar != null && !sidebar) || (raw.header != null && !header) || (raw.description != null && !description)) return null;
+  return { ...(sidebar && { sidebar }), ...(header && { header }), ...(description && { description }) };
 }
 
 export function nativePresentationContent(presentation: WebsiteNativePresentation, title: string, subtitle: string): WebsitePageContent {
-  return { title, subtitle, layout: "standard", parentId: null, showInNavigation: false, navigationLabel: "", sortOrder: 0, blocks: [], ...presentation };
+  const { sidebar, header, description } = presentation;
+  return { title, subtitle, layout: "standard", parentId: null, showInNavigation: false, navigationLabel: "", sortOrder: 0,
+    blocks: description?.blocks ?? [], ...(sidebar && { sidebar }), ...(header && { header }) };
 }
 
 async function readRow(db: Db, departmentId: string, kind: WebsiteNativeContentKind, id: string) {

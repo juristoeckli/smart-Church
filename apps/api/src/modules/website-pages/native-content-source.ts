@@ -43,5 +43,6 @@ export async function readPublishedNativeContentReference(client: PoolClient, si
   const { rows: [time] } = await client.query<{ now: Date }>(clock === "statement" ? "SELECT statement_timestamp() AS now" : "SELECT transaction_timestamp() AS now");
   if (!time) return null;
   const content = visibleWebsitePageContent(nativePresentationContent(presentation, nativeDetail.title, nativeDetail.subtitle), time.now);
-  return { departmentId, now: time.now, content, nativeDetail };
+  const presentedDetail = presentation.description?.mode === "replace" ? { ...nativeDetail, description: "" } : nativeDetail;
+  return { departmentId, now: time.now, content, nativeDetail: presentedDetail };
 }

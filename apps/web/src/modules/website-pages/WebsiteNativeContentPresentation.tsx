@@ -10,9 +10,10 @@ type Mutation = { method: "PUT" | "POST" | "DELETE"; body: object };
 type Family = "calendar" | "groups" | "news";
 type Kind = "calendar-imported" | "calendar-manual" | "group-linked" | "group-manual" | "news-imported" | "news-manual";
 type Choice = { kind: Kind; id: string; title: string; unavailable?: true };
-type Presentation = { sidebar?: WebsiteSidebarSelection; header?: WebsitePageHeader };
-type Row = { kind: Kind; id: string; revision: number; draft: Presentation; published: Presentation | null; publishedAt: string | null; available?: boolean };
-type Editor = { choice: Choice; row: Row; draft: Presentation };
+type Description<Block> = { mode: "append" | "replace"; blocks: Block[] };
+type Presentation<Block> = { sidebar?: WebsiteSidebarSelection; header?: WebsitePageHeader; description?: Description<Block> };
+type Row<Block> = { kind: Kind; id: string; revision: number; draft: Presentation<Block>; published: Presentation<Block> | null; publishedAt: string | null; available?: boolean };
+type Editor<Block> = { choice: Choice; row: Row<Block>; draft: Presentation<Block> };
 type Search = { q: string; offset: number; previous: number[] };
 type List = { items: Choice[]; nextOffset: number | null };
 
@@ -24,20 +25,29 @@ const kinds: Record<Kind, string> = {
   "news-imported": "Imported news item", "news-manual": "Standalone news article",
 };
 
-function equalPresentation(a: Presentation, b: Presentation) {
+function equalPresentation<Block>(a: Presentation<Block>, b: Presentation<Block>) {
   return JSON.stringify(a.sidebar ?? null) === JSON.stringify(b.sidebar ?? null)
-    && JSON.stringify(a.header ?? null) === JSON.stringify(b.header ?? null);
+    && JSON.stringify(a.header ?? null) === JSON.stringify(b.header ?? null)
+    && JSON.stringify(a.description ?? null) === JSON.stringify(b.description ?? null);
 }
 
-function summary(presentation: Presentation, t: Translate): ReactNode {
+function descriptionModeLabel(mode: "append" | "replace" | "source") {
+  return mode === "append" ? "Append website content" : mode === "replace" ? "Replace source description" : "Use source description";
+}
+
+function summary<Block>(presentation: Presentation<Block>, t: Translate): ReactNode {
   const mode = presentation.sidebar?.mode ?? "inherit";
   return <>{t(mode === "inherit" ? "Use website default sidebar" : mode === "hidden" ? "Hide sidebar" : "Choose custom sidebar content")}
-    {" · "}{presentation.header ? t("Page header slides") : t("No header slides")}</>;
+    {" · "}{presentation.header ? t("Page header slides") : t("No header slides")}
+    {" · "}{t(descriptionModeLabel(presentation.description?.mode ?? "source"))}</>;
 }
 
-export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefresh, assetRefresh, request, t }: {
+export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefresh, assetRefresh, request, t, blocksReady, renderDescriptionEditor, renderDescriptionPreview }: {
   scope: Scope; data: SidebarLibraryData<Block> | null; imageRefresh: number; assetRefresh: number; t: Translate;
   request: <Result>(scope: Scope, path: string, signal: AbortSignal, mutation?: Mutation) => Promise<Result>;
+  blocksReady: (blocks: Block[]) => boolean;
+  renderDescriptionEditor: (blocks: Block[], update: (blocks: Block[]) => void) => ReactNode;
+  renderDescriptionPreview: (blocks: Block[]) => ReactNode;
 }) {
   const { departmentId, csrfToken, language } = scope;
   const [open, setOpen] = useState(false);
@@ -48,7 +58,7 @@ export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefr
   const [list, setList] = useState<List | null>(null);
   const [listError, setListError] = useState("");
   const [reload, setReload] = useState(0);
-  const [editor, setEditor] = useState<Editor | null>(null);
+  const [editor, setEditor] = useState<Editor<Block> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -70,7 +80,8 @@ export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefr
 
   const dirty = Boolean(editor && !equalPresentation(editor.draft, editor.row.draft));
   const ready = Boolean(editor && (editor.draft.sidebar?.mode !== "custom" || editor.draft.sidebar.entries.length > 0)
-    && websitePageHeaderDraftComplete(editor.draft.header));
+    && websitePageHeaderDraftComplete(editor.draft.header)
+    && (!editor.draft.description || blocksReady(editor.draft.description.blocks)));
   async function operate(choice: Choice, action?: "save" | "publish" | "withdraw" | "delete") {
     if (active.current) return;
     const controller = new AbortController(); active.current = controller;
@@ -80,7 +91,7 @@ export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefr
       const mutation: Mutation | undefined = action && editor
         ? { method: action === "save" ? "PUT" : action === "delete" ? "DELETE" : "POST", body: { expectedRevision: editor.row.revision,
           ...(action === "save" ? { draft: editor.draft } : {}) } } : undefined;
-      const row = await request<Row>(scope, path + (action === "publish" || action === "withdraw" ? "/" + action : ""), controller.signal, mutation);
+      const row = await request<Row<Block>>(scope, path + (action === "publish" || action === "withdraw" ? "/" + action : ""), controller.signal, mutation);
       if (!controller.signal.aborted) {
         if (action === "delete") {
           setEditor(null); setStatus("Content presentation reset."); setReload(value => value + 1);
@@ -104,7 +115,7 @@ export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefr
     if (dirty && !window.confirm(t("Discard unsaved presentation changes?"))) return;
     void operate(choice);
   }
-  function update(changes: Partial<Presentation>) {
+  function update(changes: Partial<Presentation<Block>>) {
     setEditor(value => value && ({ ...value, draft: { ...value.draft, ...changes } }));
   }
   const previous = search.previous.at(-1);
@@ -143,6 +154,24 @@ export function WebsiteNativeContentPresentation<Block>({ scope, data, imageRefr
         {editor.choice.unavailable && <p>{t("This content is no longer available. You can reset its saved presentation.")}</p>}
         {!editor.choice.unavailable && <form onSubmit={event => { event.preventDefault(); if (dirty && ready) void operate(editor.choice, "save"); }}>
           <fieldset disabled={busy}>
+            <section className="website-pages-block-form" aria-label={t("Content description")}>
+              <h3>{t("Content description")}</h3>
+              <label>{t("Description mode")}<select value={editor.draft.description?.mode ?? "source"} onChange={event => {
+                const mode = event.target.value as "append" | "replace" | "source";
+                update({ description: mode === "source" ? undefined : { mode, blocks: editor.draft.description?.blocks ?? [] } });
+              }}>
+                <option value="source">{t(descriptionModeLabel("source"))}</option>
+                <option value="append">{t(descriptionModeLabel("append"))}</option>
+                <option value="replace">{t(descriptionModeLabel("replace"))}</option>
+              </select></label>
+              <p>{t(editor.draft.description?.mode === "replace" ? "The published source description will be hidden, even when no website elements are added." : "The published source description is displayed on the public detail page.")}</p>
+              {editor.draft.description && <>
+                {renderDescriptionEditor(editor.draft.description.blocks, blocks => update({ description: { mode: editor.draft.description!.mode, blocks } }))}
+                {!blocksReady(editor.draft.description.blocks) && <p role="status">{t("Complete or remove invalid description elements before saving.")}</p>}
+                <p>{t("The preview shows authored website elements only.")}</p>
+                {renderDescriptionPreview(editor.draft.description.blocks)}
+              </>}
+            </section>
             <WebsitePageSidebarFields data={data} value={editor.draft.sidebar} onChange={sidebar => update({ sidebar })} t={t} />
             <WebsitePageHeaderFields value={editor.draft.header ?? null} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh}
               onChange={header => update({ header: header ?? undefined })} t={t} />

@@ -28,7 +28,7 @@ function validTime(value: unknown): value is string {
 }
 
 export function normalizeWebsiteNativePresentations(
-  input: unknown, departmentId: string, sidebar: WebsiteSidebarSnapshot,
+  input: unknown, departmentId: string, sidebar: WebsiteSidebarSnapshot, allowDescription: boolean,
 ): WebsiteNativePresentationSnapshot[] {
   if (!Array.isArray(input) || input.length > maxNativePresentationSnapshotRecords) throw new Error(invalid);
   const fields = ["department_id", "kind", "content_id", "revision", "draft", "published", "published_at"];
@@ -49,6 +49,7 @@ export function normalizeWebsiteNativePresentations(
     if (!draft || !isDeepStrictEqual(row.draft, draft) || !isDeepStrictEqual(row.published, published)
       || (published ? !validTime(row.published_at) : row.published_at !== null)) throw new Error(invalid);
     for (const presentation of [draft, published]) {
+      if (!allowDescription && presentation?.description !== undefined) throw new Error(invalid);
       if (presentation?.sidebar?.entries.some(entry => !(entry.kind === "element" ? elementIds : groupIds).has(entry.id))) throw new Error(invalid);
     }
     rows.push({ department_id: departmentId, kind: row.kind, content_id: row.content_id,
@@ -126,6 +127,12 @@ export async function inspectWebsiteNativePresentations(db: Db, departmentId: st
     SELECT count(*)::int AS "recordCount",COALESCE(sum(octet_length(to_jsonb(presentation)::text)),0)::text AS "metadataBytes"
       FROM website_native_content_presentation presentation WHERE department_id=$1`, [departmentId]);
   return { recordCount: counts!.recordCount, metadataBytes: Number(counts!.metadataBytes) };
+}
+
+export async function hasWebsiteNativeDescriptions(db: Db, departmentId: string) {
+  const { rowCount } = await db.query(`SELECT 1 FROM website_native_content_presentation
+    WHERE department_id=$1 AND (draft ? 'description' OR published ? 'description') LIMIT 1`, [departmentId]);
+  return rowCount === 1;
 }
 
 export async function hasWebsiteNativePresentations(db: Db, departmentId: string) {

@@ -29,7 +29,7 @@ import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, re
 import { registerWebsitePagesReplication } from "./replication.js";
 import { hashWebsitePagePassword, isValidWebsitePagePassword, isWebsitePagePasswordHash, readWebsitePagePasswordState, saveWebsitePagePasswordState } from "./password-storage.js";
 import { registerWebsiteSidebarLibrary, websiteSidebarSelectionScoped } from "./sidebar-library.js";
-import { registerWebsiteNativePresentation } from "./native-content-presentation.js";
+import { nativePresentationContent, registerWebsiteNativePresentation } from "./native-content-presentation.js";
 import { listWebsiteNativeContent, isWebsiteNativeContentSelectable } from "./native-content-source.js";
 import { normalizeOverviewVisitorQuery } from "./overview-filters.js";
 import { isWebsiteOverviewSelectable, readWebsiteOverview } from "./overview-source.js";
@@ -434,7 +434,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     pageLinksAreScoped(client, departmentId, await readWebsitePageGraph(client, departmentId), { blocks }, previous ? { blocks: previous } : undefined));
   registerWebsiteNativePresentation(app, operate, listWebsiteNativeContent, isWebsiteNativeContentSelectable,
     async (client, departmentId, draft, previous) => pageLinksAreScoped(client, departmentId, await readWebsitePageGraph(client, departmentId),
-      { ...draft, blocks: [] }, previous && { ...previous, blocks: [] }));
+      nativePresentationContent(draft, "", ""), previous && nativePresentationContent(previous, "", "")));
 
   function target(request: FastifyRequest<Target>, reply: FastifyReply, write: boolean, run: (id: string) => Operation) {
     const id = normalizeWebsitePageId(request.params.id);

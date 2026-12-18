@@ -8,7 +8,7 @@ import {
 } from "./model.js";
 import { emptyWebsiteSidebarSnapshot, hasWebsiteSidebar, inspectWebsiteSidebar, loadWebsiteSidebarSnapshot, readWebsiteSidebarSnapshot, restoreWebsiteSidebar, type WebsiteSidebarSnapshot } from "./sidebar-replication.js";
 import { inspectWebsitePagePasswords, loadWebsitePagePasswords, normalizeWebsitePagePasswords, restoreWebsitePagePasswords, type WebsitePagePasswordSnapshot } from "./password-replication.js";
-import { checkWebsiteNativePresentationDependencies, checkWebsiteNativePresentationScope, hasWebsiteNativePresentations,
+import { checkWebsiteNativePresentationDependencies, checkWebsiteNativePresentationScope, hasWebsiteNativeDescriptions, hasWebsiteNativePresentations,
   inspectWebsiteNativePresentations, loadWebsiteNativePresentations, maxNativePresentationSnapshotRecords, normalizeWebsiteNativePresentations,
   restoreWebsiteNativePresentations, type WebsiteNativePresentationSnapshot } from "./native-content-replication.js";
 import { flattenWebsitePageBlocks, isWebsitePageContainerType } from "./page-containers.js";
@@ -74,11 +74,12 @@ const sidebarVersion = 22 as const;
 const visibilityVersion = 23 as const;
 const overviewVersion = 24 as const;
 const passwordVersion = 25 as const;
-const currentVersion = 26 as const;
+const nativePresentationVersion = 26 as const;
+const currentVersion = 27 as const;
 const emptyContactForms: WebsiteContactFormSnapshot = { definitions: [], submissions: [], deliveries: [] };
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof overviewVersion | typeof passwordVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof overviewVersion | typeof passwordVersion | typeof nativePresentationVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
@@ -95,6 +96,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderNativeDescriptionOmission = "The incoming standby snapshot omits existing Website Pages native content descriptions.";
 const olderNativePresentationOmission = "The incoming standby snapshot omits existing Website Pages native content presentation.";
 const olderPasswordOmission = "The incoming standby snapshot omits existing Website Pages password protection.";
 const olderOverviewOmission = "The incoming standby snapshot omits existing Website Pages overview settings.";
@@ -192,7 +194,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== overviewVersion && version !== passwordVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== overviewVersion && version !== passwordVersion && version !== nativePresentationVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -204,7 +206,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version >= contactVersion) fields.push("contactForms");
   if (version >= sidebarVersion) fields.push("sidebar");
   if (version >= passwordVersion) fields.push("passwords");
-  if (version >= currentVersion) fields.push("nativePresentations");
+  if (version >= nativePresentationVersion) fields.push("nativePresentations");
   if (!hasFields(input, fields)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
@@ -214,8 +216,8 @@ function readSnapshot(input: unknown): Snapshot {
   const sidebar = version >= sidebarVersion ? readWebsiteSidebarSnapshot(input.sidebar, pages) : undefined;
   if (version < passwordVersion && pages.some(page => page.draft.passwordProtected || page.published?.passwordProtected)) throw new Error(invalid);
   const passwords = version >= passwordVersion ? normalizeWebsitePagePasswords(input.passwords, sourceDepartmentId, pages) : undefined;
-  const nativePresentations = version >= currentVersion
-    ? normalizeWebsiteNativePresentations(input.nativePresentations, sourceDepartmentId, sidebar ?? emptyWebsiteSidebarSnapshot) : undefined;
+  const nativePresentations = version >= nativePresentationVersion
+    ? normalizeWebsiteNativePresentations(input.nativePresentations, sourceDepartmentId, sidebar ?? emptyWebsiteSidebarSnapshot, version >= currentVersion) : undefined;
   if (version < overviewVersion && pages.some(page => page.draft.overview || page.published?.overview)) throw new Error(invalid);
   if (version < visibilityVersion && (pages.some(page => hasElementVisibility(page.draft) || hasElementVisibility(page.published))
     || sidebar?.elements.some(element => hasElementVisibility(element.draft) || hasElementVisibility(element.published)))) throw new Error(invalid);
@@ -287,7 +289,8 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePre
   const images = new Set<string>(), assets = new Set<string>(), headerVideos = new Set<string>(), forms = new Set<string>();
   // Deleted targets remain dormant in both draft and published copies.
   const libraryContents = (sidebar?.elements ?? []).flatMap(row => [row.draft, row.published].flatMap(content => content ? [{ blocks: [content.block] }] : []));
-  const nativeContents = (nativePresentations ?? []).flatMap(row => [row.draft, row.published].flatMap(content => content ? [{ blocks: [], header: content.header }] : []));
+  const nativeContents = (nativePresentations ?? []).flatMap(row => [row.draft, row.published].flatMap(content => content
+    ? [{ blocks: content.description?.blocks ?? [], header: content.header }] : []));
   const contents: Array<Pick<WebsitePageContent, "blocks" | "header" | "seo" | "overview"> | null> = [
     ...pages.flatMap(page => [page.draft, page.published]), ...libraryContents, ...nativeContents,
   ];
@@ -336,6 +339,8 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePre
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  if (await hasWebsiteNativeDescriptions(db, departmentId)) throw new Error(olderNativeDescriptionOmission);
+  if (snapshot.version >= nativePresentationVersion) return;
   if (await hasWebsiteNativePresentations(db, departmentId)) throw new Error(olderNativePresentationOmission);
   if (snapshot.version >= passwordVersion) return;
   const { rowCount: protectedPages } = await db.query(

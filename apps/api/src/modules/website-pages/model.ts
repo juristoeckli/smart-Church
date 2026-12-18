@@ -330,6 +330,10 @@ export function normalizeWebsiteOverviewSettings(value: unknown): WebsiteOvervie
     showImages: value.showImages, showExcerpt: value.showExcerpt, placeholderImageId, emptyText, limit: value.limit, horizon };
 }
 
+export function normalizeWebsiteStandardBlocks(value: unknown): WebsitePageBlock[] | null {
+  return normalizeWebsitePageBlockList(value, block, websitePageLine);
+}
+
 export function normalizeWebsitePageContent(value: unknown): WebsitePageContent | null {
   if (!record(value)
     || (value.layout !== "standard" && value.layout !== "portal" && value.layout !== "overview") || typeof value.showInNavigation !== "boolean"
@@ -347,7 +351,7 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
     || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones) || (value.header != null && !header) || (value.sidebar != null && (!sidebar || value.layout !== "standard"))
     || (value.layout === "overview" ? !overview : value.overview != null)
     || (value.passwordProtected !== undefined && (value.passwordProtected !== true || value.layout !== "standard"))) return null;
-  const blocks = normalizeWebsitePageBlockList(value.blocks, block, websitePageLine);
+  const blocks = normalizeWebsiteStandardBlocks(value.blocks);
   if (!blocks) return null;
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
     navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }),

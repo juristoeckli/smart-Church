@@ -597,8 +597,9 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }
   const native = page.nativeDetail;
-  const nativeBody = native ? `<article class="native-content-detail">${renderNativeContentImage(language, native.image)}${native.facts?.length ? `<dl>${native.facts.map(fact => `<div><dt>${escapeHtml(fact.label)}</dt><dd>${escapeHtml(fact.value)}</dd></div>`).join("")}</dl>` : ""}${native.description ? `<p class="block" style="white-space:pre-wrap">${escapeHtml(native.description)}</p>` : ""}${native.links.length ? `<p class="source-links">${native.links.map(link => sourceLink(link.href, link.label)).join("")}</p>` : ""}</article>` : "";
-  const blocks = nativeBody + page.blocks.map((block, index) => renderBlock(block, [index])).join("");
+  const nativeBody = native && (native.image || native.facts?.length || native.description) ? `<article class="native-content-detail">${renderNativeContentImage(language, native.image)}${native.facts?.length ? `<dl>${native.facts.map(fact => `<div><dt>${escapeHtml(fact.label)}</dt><dd>${escapeHtml(fact.value)}</dd></div>`).join("")}</dl>` : ""}${native.description ? `<p class="block" style="white-space:pre-wrap">${escapeHtml(native.description)}</p>` : ""}</article>` : "";
+  const nativeLinks = native?.links.length ? `<p class="source-links">${native.links.map(link => sourceLink(link.href, link.label)).join("")}</p>` : "";
+  const blocks = nativeBody + page.blocks.map((block, index) => renderBlock(block, [index])).join("") + nativeLinks;
   const sidebar = page.sidebar.map((block, index) => renderBlock(block, [-1, index])).join("");
   const content = `<div class="content ${page.layout}">${blocks}</div>`;
   const columns = sidebar ? `<div class="website-page-columns">${content}<aside class="website-page-sidebar" aria-label="${sidebarCopy[language].label}">${sidebar}</aside></div>`

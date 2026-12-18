@@ -870,7 +870,25 @@ function WebsitePagesLocation(scope: Context) {
         onPeopleSearch={setPeopleQuery} onChange={blocks => change(blocks[0] ?? null)} t={t} />}
       renderPreview={block => <Preview content={{ ...initialContent, title: t("Sidebar element"), blocks: [block] }} scope={scope} imageRefresh={imageRefresh}
         assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} t={t} />} />
-    <WebsiteNativeContentPresentation scope={scope} data={sidebarLibrary} imageRefresh={imageRefresh} assetRefresh={assetRefresh} request={call} t={t} />
+    <WebsiteNativeContentPresentation<Block> scope={scope} data={sidebarLibrary} imageRefresh={imageRefresh} assetRefresh={assetRefresh} request={call} t={t}
+      blocksReady={blocks => pageDraftComplete({ ...initialContent, blocks }) && walkDraftBlocks(blocks).every(block => {
+        if (block.type === "text" || block.type === "expandable") return Boolean(block.text.trim()) && (block.type === "text" || Boolean(block.label.trim()));
+        if (block.type === "page") return Boolean(block.label.trim() && block.pageId);
+        if (block.type === "link") return Boolean(block.label.trim() && freezeLink(block.href));
+        if (block.type === "image") return Boolean(block.imageId);
+        if (block.type === "gallery") return block.imageIds.length > 0;
+        if (block.type === "asset") return Boolean(block.assetId);
+        if (block.type === "people") return Boolean(block.sectionId);
+        if (block.type === "calendar") return Boolean(block.calendarPageId);
+        if (block.type === "groups") return Boolean(block.directoryId);
+        if (block.type === "news") return Boolean(block.newsPageId);
+        return block.type !== "audio" && block.type !== "video" || Boolean(block.url.trim());
+      })}
+      renderDescriptionEditor={(blocks, change) => <BlocksEditor values={blocks} totalBlocks={walkDraftBlocks(blocks).length}
+        choices={known} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh}
+        onPeopleSearch={setPeopleQuery} onChange={change} t={t} />}
+      renderDescriptionPreview={blocks => <Preview content={{ ...initialContent, title: t("Website description elements"), blocks }} scope={scope}
+        imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} t={t} />} />
     <div className="website-pages-workspace">
       <aside className="module-card">
         <h2>{t("Pages")}</h2>
