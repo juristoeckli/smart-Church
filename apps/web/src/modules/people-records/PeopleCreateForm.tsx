@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postalAddressFields, type PostalAddress } from "./postal-address";
+import type { UserLanguage } from "@smart-church/contracts";
+import { CreationConsentDateField, useCreationConsentPolicy } from "../../person-creation-consent";
 import { CreationGroupPicker, type CreationGroupRequest } from "./CreationGroupPicker";
 
 export type CreationField = { id: string; label: string; type: "text" | "date" | "boolean" | "select" | "number" | "multiline" | "datetime" | "multiselect"; required: boolean; options: string[]; textMaxLength?: number | null };
@@ -7,15 +9,19 @@ export type CreatePersonInput = {
   firstName: string; lastName: string; email?: string; phone?: string; status: "member" | "visitor";
   postalAddress: PostalAddress; fields: Record<string, string | boolean | number | string[]>;
   initialGroupIds?: string[];
+  consentDate?: string;
 };
 
-export function PeopleCreateForm({ fields, timeZone, groupRequest, onCreate, onClose }: {
+export function PeopleCreateForm({ fields, timeZone, departmentId, language, groupRequest, onCreate, onClose }: {
   fields: CreationField[];
   timeZone: string;
+  departmentId:string;
+  language:UserLanguage;
   groupRequest?: CreationGroupRequest;
   onCreate: (person: CreatePersonInput, signal: AbortSignal) => Promise<void>;
   onClose: () => void;
 }) {
+  const {policy,failed}=useCreationConsentPolicy(departmentId,true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef<AbortController | null>(null);
@@ -23,7 +29,7 @@ export function PeopleCreateForm({ fields, timeZone, groupRequest, onCreate, onC
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current) return;
+    if (pending.current || !policy) return;
     const data = new FormData(event.currentTarget);
     const string = (name: string) => String(data.get(name) ?? "");
     const values: Record<string, string | boolean | number | string[]> = {};
@@ -54,6 +60,7 @@ export function PeopleCreateForm({ fields, timeZone, groupRequest, onCreate, onC
         email: string("email").trim() || undefined, phone: string("phone").trim() || undefined,
         status: string("status") === "visitor" ? "visitor" : "member", postalAddress, fields: values,
         ...(initialGroupIds.length ? { initialGroupIds } : {}),
+        ...(string("consentDate")?{consentDate:string("consentDate")} : {}),
       }, controller.signal);
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not create the person.");
@@ -73,6 +80,7 @@ export function PeopleCreateForm({ fields, timeZone, groupRequest, onCreate, onC
         <label>Email<input name="email" type="email" autoComplete="email" maxLength={254} /></label>
         <label>Phone<input name="phone" type="tel" autoComplete="tel" maxLength={40} /></label>
         <label>Status<select name="status"><option value="member">Member</option><option value="visitor">Visitor</option></select></label>
+        <CreationConsentDateField policy={policy} failed={failed} language={language} />
         <details><summary>Postal address</summary>
           {postalAddressFields.map(({ key, label, limit, autoComplete }) => (
             <label key={key}>{label}<input name={"address:" + key} maxLength={limit} autoComplete={autoComplete} /></label>
@@ -99,7 +107,7 @@ export function PeopleCreateForm({ fields, timeZone, groupRequest, onCreate, onC
       </fieldset>}
       {error && <p role="alert">{error}</p>}
       <div className="module-toolbar">
-        <button type="submit" disabled={saving}>{saving ? "Creating person…" : "Create person"}</button>
+        <button type="submit" disabled={saving||!policy}>{saving ? "Creating person…" : "Create person"}</button>
         <button type="button" disabled={saving} onClick={onClose}>Cancel</button>
       </div>
     </form>

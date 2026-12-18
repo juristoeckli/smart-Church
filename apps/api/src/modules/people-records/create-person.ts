@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { CreateContact } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "../../contact-input.js";
+import { creationConsentProperties, prepareCreationConsent, writeCreationConsent, PrivacyConsentError, validatePersonCreationMutation } from "../../person-creation-consent.js";
 import { hasLocationPermission } from "../../location-grants.js";
 import { lockGroupDirectoryCatalog } from "../community/group-directory-catalog.js";
 import { readGroupInfoAccount } from "../community/group-info-access.js";
@@ -20,7 +21,7 @@ import { validPeopleNumber } from "./number-field.js";
 import { validPeopleChoices } from "./multiselect-field.js";
 
 type FieldValue = string | boolean | number | string[];
-type NewPerson = CreateContact & { postalAddress?: PostalAddress; fields?: Record<string, unknown>; initialGroupIds?: string[] };
+type NewPerson = CreateContact & { consentDate?:string; postalAddress?: PostalAddress; fields?: Record<string, unknown>; initialGroupIds?: string[] };
 type CreationGroup = { id: string; name: string; typeId: string; typeName: string; roleName: string };
 const creationGroupScope = `FROM church_groups grp JOIN group_type_definitions type
   ON type.department_id=grp.department_id AND type.legacy_label=grp.group_type
@@ -109,6 +110,7 @@ export function registerPersonCreation(routes: FastifyInstance, context: ModuleS
   routes.post<{ Body: NewPerson }>("/api/people-records/people", {
     schema: { body: { type: "object", additionalProperties: false, required: ["firstName", "lastName", "status"], properties: {
       ...contactInputProperties,
+      ...creationConsentProperties,
       postalAddress: postalAddressSchema,
       initialGroupIds: { type: "array", maxItems: 100, uniqueItems: true, items: { type: "string", format: "uuid" } },
       fields: {
@@ -119,7 +121,7 @@ export function registerPersonCreation(routes: FastifyInstance, context: ModuleS
     } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply, true);
-    if (!departmentId || !context.validateMutation(request, reply)) return reply;
+    if (!departmentId || !validatePersonCreationMutation(context,request,reply)) return reply;
     const input = cleanContactInput(request.body);
     if (!input.firstName || !input.lastName) return reply.code(400).send({ error: "First and last name are required." });
     const provided = request.body.fields ?? {};
@@ -132,6 +134,7 @@ export function registerPersonCreation(routes: FastifyInstance, context: ModuleS
       return reply.code(400).send({ error: "Select each initial group once." });
     }
 
+    try {
     const created = await withChoiceDefinitionWrite(context.pool!, departmentId, async (client) => {
       if (!await context.lockDepartmentForWrite(client, departmentId)) {
         return { status: 409, error: "This location cannot be changed on this installation." } as const;
@@ -161,12 +164,14 @@ export function registerPersonCreation(routes: FastifyInstance, context: ModuleS
         : { memberships: [] };
       if ("error" in initial) return initial;
 
+      const consent=await prepareCreationConsent(client,request,departmentId,request.body.consentDate);
       const id = randomUUID();
       await client.query(
         `INSERT INTO contacts(id,department_id,first_name,last_name,email,phone,status,postal_address)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
         [id, departmentId, input.firstName, input.lastName, input.email, input.phone, input.status, JSON.stringify(postalAddress)],
       );
+      await writeCreationConsent(client,departmentId,id,request,consent);
       await writeHistory(departmentId, id, request, "person_created", "profile", undefined, { status: input.status }, client);
       for (const { field, value } of values) {
         await client.query(
@@ -194,5 +199,9 @@ export function registerPersonCreation(routes: FastifyInstance, context: ModuleS
     context.realtime.publish("people-records:changed", departmentId, { contactId: created.person.id });
     if (groupIds.length) context.realtime.publish("core:groups:changed", departmentId, { action: "member-added" });
     return reply.code(201).send(created.person);
+    }catch(error){
+      if(error instanceof PrivacyConsentError)return reply.code(error.status).send({error:error.message});
+      throw error;
+    }
   });
 }

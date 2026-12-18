@@ -168,6 +168,16 @@ function reportSections(departmentId:string,contactId:string,actorId:string,gran
       FROM resource_bookings booking JOIN bookable_resources resource ON resource.id=booking.resource_id AND resource.department_id=booking.department_id
       JOIN department_memberships membership ON membership.user_id=booking.requested_by AND membership.department_id=booking.department_id AND membership.contact_id=$2
       WHERE booking.department_id=$1 AND ${within("booking.starts_at")} ORDER BY booking.starts_at DESC,booking.id` },
+    { id:"privacyAcceptance",values:period,tables:["privacy_consent_records"],sql:`SELECT consent.source,consent.status,
+      consent.evidence->>'revision' AS "acceptedRevision",consent.evidence->>'acceptedOn' AS date,
+      consent.evidence->>'acceptedAt' AS "acceptedAt",consent.evidence->>'kind' AS kind,
+      consent.evidence->>'minimumAge' AS "minimumAge",consent.evidence->>'ageAtAcceptance' AS "ageAtAcceptance",
+      consent.evidence->>'birthDate' AS "birthDate",consent.evidence->>'noticeText' AS "noticeText",
+      consent.evidence->>'statementText' AS "statementText",consent.recorded_at AS "recordedAt"
+      FROM privacy_consent_records consent WHERE consent.department_id=$1 AND
+        (consent.contact_id=$2 OR EXISTS(SELECT 1 FROM department_memberships membership
+          WHERE membership.department_id=$1 AND membership.contact_id=$2 AND membership.user_id=consent.user_id))
+      AND ${within("consent.recorded_at")} ORDER BY consent.recorded_at DESC,consent.id DESC` },
     { id:"confidentialityAcceptance",values:person,tables:["installation_confidentiality_versions","installation_confidentiality_acceptances"],notice:"linkedOnly",
       sql:`SELECT account.username,acceptance.revision AS "acceptedRevision",acceptance.accepted_at AS "acceptedAt",
         latest.revision AS "currentRevision",latest.enabled AS "currentEnabled",
@@ -218,8 +228,8 @@ export function registerPersonDataSheet(routes: FastifyInstance, context: Module
         sections.push(await readSection(client,grant,definition));
       }
       // Deliberately avoid fuzzy identity matching against registration, finance and imported raw records.
-      for(const id of ["eventRegistrations","finance","importedProfiles","privacyAcceptance"]) sections.push({
-        id,status:"unavailable",rows:[],truncated:false,notice:id==="privacyAcceptance"?"notRecorded":"identityReview",
+      for(const id of ["eventRegistrations","finance","importedProfiles"]) sections.push({
+        id,status:"unavailable",rows:[],truncated:false,notice:"identityReview",
       });
       await client.query("COMMIT");
       return { person:{name:person.name,contactId},location:person.location,generatedAt:new Date().toISOString(),

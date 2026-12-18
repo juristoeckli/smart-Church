@@ -1,0 +1,9 @@
+.public-signup-consent { display: grid; gap: 12px; min-width: 0; border: 1px solid var(--border, #9198aa65); border-radius: 8px; padding: 12px; margin: 0; }
+.public-signup-consent legend { font-weight: 600; padding: 0 4px; }
+.public-signup-consent p { margin: 0; }
+.public-signup-consent label:last-child { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; }
+.public-signup-consent input[type="checkbox"] { width: auto; flex: 0 0 auto; margin-top: .2em; }
+.public-signup-consent-evidence { min-width: 0; max-width: 100%; }
+.public-signup-consent-evidence summary { cursor: pointer; }
+.public-signup-consent-evidence .privacy-document { margin: 8px 0; }
+.public-signup-consent > .privacy-document { max-height: 32vh; overflow: auto; }

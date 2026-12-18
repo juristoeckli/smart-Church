@@ -1,5 +1,6 @@
 import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
+import { creationConsentProperties, creationConsentRequirements, prepareCreationConsent, writeCreationConsent, PrivacyConsentError } from "./person-creation-consent.js";
 import { websiteRedirectRequestPath } from "./modules/website-pages/redirect-path.js";
 import { routeWebsiteDomainRequest, serveWebsiteDomainTlsAsk, isWebsiteDomainMarked, websiteDomainRequestHost } from "./modules/website-pages/website-domain-routing.js";
 import { readWebsiteDomainBinding } from "./modules/website-pages/website-custom-domain.js";
@@ -83,6 +84,8 @@ import { wikiAttachmentSignInLocation } from "@smart-church/contracts";
 import type { AuthStatus, AuthenticatedUser, Contact, ContactRelationship, CreateAdminAccount, CreateContact, CreateDepartment, CreateServiceEvent, CreateSiteUser, DepartmentProfile, EventRegistration, HttpAccessMode, LocationPermission, LoginCredentials, PublicRegistrationEvent, ServerPermission, ServiceEvent, ServiceEventCheckIn, ServicePlanTemplate, ServicePosition, SiteUser, UpdateDepartmentProfile, UserPhoneNumber, UserRelationshipInput, UserRelationshipKind, VisitorFollowUp, WorshipSong } from "@smart-church/contracts";
 import { closeDatabase, departmentId, departmentName, initializeDatabase, installationId, pool } from "./database.js";
 import { confidentialityRequired, registerConfidentialityRoutes, sendConfidentialityRequired } from "./confidentiality-declaration.js";
+import { registerPrivacyConsentAdminRoutes } from "./privacy-consent.js";
+import { registerPrivacyConsentPromptRoutes } from "./privacy-consent-prompt.js";
 import { VideoWorkerSupervisor } from "./modules/video-steffisburg/worker-supervisor.js";
 import { getRegisteredServerModuleCatalog, getRegisteredServerModuleIds, getRequiredModuleDependencies, getRequiredServerModuleIds, installSiteWriteFenceTriggers, isServerModuleEnabled, onServerModuleActivationChange, registerServerModules, setServerModuleEnabled } from "./modules/module-sdk.js";
 import { registerCoreReplicationAdapter } from "./core-replication.js";
@@ -667,7 +670,7 @@ app.addHook("preHandler", async (request, reply) => {
   const publicWebsiteForm = request.method === "POST" && (websiteContactFormSubmissionPath.test(requestPath) || websitePrivateContactPath.test(requestPath) || websitePageUnlockPath.test(requestPath));
   if (!publicWebsiteForm && new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase()) && pool && databaseReady) {
     const path = new URL(request.url, "http://localhost").pathname;
-    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/") || path === "/api/admin/confidentiality" || path.startsWith("/api/admin/legal-documents");
+    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/") || path === "/api/admin/confidentiality" || path === "/api/admin/privacy-consent" || path.startsWith("/api/admin/legal-documents");
     const replicatedAccountWrite = path === "/api/auth/change-password" || path === "/api/auth/preferences";
     const redundancyControl = path.startsWith("/api/modules/sync/federation/redundancy/");
     const externalWebhook = path === "/api/webhooks/resend";
@@ -2016,6 +2019,22 @@ registerConfidentialityRoutes(app, {
   onPolicyChanged: () => realtime.disconnectAll(),
 });
 
+const privacyConsentRouteContext = {
+  getDatabase: () => databaseReady && pool && installationId ? { pool, installationId } : null,
+  currentBrowserUser: (request: FastifyRequest) => currentUser(cookieValue(request.headers.cookie,sessionCookieNameFor(request))),
+  browserSessionHash: (request: FastifyRequest) => {
+    const token = cookieValue(request.headers.cookie,sessionCookieNameFor(request));
+    return !request.headers.authorization && token && /^[A-Za-z0-9_-]{40,60}$/.test(token) ? hashToken(token) : null;
+  },
+  validateMutation: validModuleMutation,
+};
+registerPrivacyConsentAdminRoutes(app, privacyConsentRouteContext);
+registerPrivacyConsentPromptRoutes(app, {
+  ...privacyConsentRouteContext,
+  activeDepartment: (request,reply) => activeDepartmentId(request,reply),
+  lockDepartmentForWrite,
+});
+
 app.get("/api/auth/status", async (request, reply): Promise<AuthStatus | { error: string }> => {
   reply.header("Cache-Control", "no-store");
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The account database is unavailable." });
@@ -3259,7 +3278,7 @@ app.put<{ Params: { id: string }; Body: Pick<CreateSiteUser, "email" | "username
     }
     const previousAccess = await readLocationAccessGrants(client, request.params.id);
     const modulePermissionsByDepartment = new Map(previousAccess.map((membership) => [membership.department_id, membership.module_permissions ?? {}]));
-    await client.query("DELETE FROM department_memberships WHERE user_id = $1", [request.params.id]);
+    await client.query("DELETE FROM department_memberships WHERE user_id=$1 AND department_id<>ALL($2::uuid[])", [request.params.id,memberships.map(membership=>membership.departmentId)]);
     await client.query("DELETE FROM user_phone_numbers WHERE user_id = $1", [request.params.id]);
     await insertUserPhoneNumbers(client, request.params.id, phoneNumbers);
     const relationshipError = await replaceUserRelationships(client, request.params.id, relationships);
@@ -3279,7 +3298,10 @@ app.put<{ Params: { id: string }; Body: Pick<CreateSiteUser, "email" | "username
         presenter: membership.presenterPermissions ?? preservedModulePermissions.presenter ?? [],
       };
       await client.query(
-        "INSERT INTO department_memberships (user_id, department_id, role, contact_id, permissions, video_permissions, presenter_permissions, module_permissions) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        `INSERT INTO department_memberships (user_id, department_id, role, contact_id, permissions, video_permissions, presenter_permissions, module_permissions)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(user_id,department_id) DO UPDATE SET
+          role=EXCLUDED.role,contact_id=EXCLUDED.contact_id,permissions=EXCLUDED.permissions,video_permissions=EXCLUDED.video_permissions,
+          presenter_permissions=EXCLUDED.presenter_permissions,module_permissions=EXCLUDED.module_permissions`,
         [request.params.id, membership.departmentId, membership.role, membership.contactId ?? null, membership.permissions ?? [], membership.videoPermissions ?? [], membership.presenterPermissions ?? [], JSON.stringify(modulePermissions)],
       );
     }
@@ -3811,13 +3833,22 @@ app.get("/api/contacts", async (request, reply): Promise<Contact[] | { error: st
   }));
 });
 
-app.post<{ Body: CreateContact }>("/api/contacts", {
+app.get("/api/contacts/creation-consent-policy", async (request,reply) => {
+  reply.header("Cache-Control","private, no-store");
+  if(!databaseReady||!pool)return reply.code(503).send({error:"Configure DATABASE_URL to enable saved contacts."});
+  const selectedDepartmentId=await activeDepartmentId(request,reply,false,false,"people_manage");
+  if(!selectedDepartmentId)return reply;
+  const {required,policy}=await creationConsentRequirements(pool,request,selectedDepartmentId);
+  return {required,revision:policy.revision};
+});
+
+app.post<{ Body: CreateContact & { consentDate?:string } }>("/api/contacts", {
   schema: {
     body: {
       type: "object",
       additionalProperties: false,
       required: ["firstName", "lastName", "status"],
-      properties: contactInputProperties,
+      properties: { ...contactInputProperties, ...creationConsentProperties },
     },
   },
 }, async (request, reply): Promise<Contact | { error: string }> => {
@@ -3830,24 +3861,32 @@ app.post<{ Body: CreateContact }>("/api/contacts", {
   const { firstName, lastName, email, phone, status } = cleanContactInput(request.body);
   if (!firstName || !lastName) return reply.code(400).send({ error: "First and last name are required." });
 
-  const result = await pool.query(
-    `INSERT INTO contacts (id, department_id, first_name, last_name, email, phone, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
-     RETURNING id, first_name, last_name, email, phone, status`,
-    [randomUUID(), selectedDepartmentId, firstName, lastName, email, phone, status],
-  );
-  const row = result.rows[0];
-  return reply.code(201).send({
-    id: row.id,
-    firstName: row.first_name,
-    lastName: row.last_name,
-    ...(row.email ? { email: row.email } : {}),
-    ...(row.phone ? { phone: row.phone } : {}),
-    status: row.status,
-  });
+  const client=await pool.connect();
+  try{
+    await client.query("BEGIN");
+    if(!await lockDepartmentForWrite(client,selectedDepartmentId)){
+      await client.query("ROLLBACK");
+      return reply.code(423).send({error:"This location is read-only."});
+    }
+    const consent=await prepareCreationConsent(client,request,selectedDepartmentId,request.body.consentDate);
+    const result=await client.query(
+      `INSERT INTO contacts (id,department_id,first_name,last_name,email,phone,status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id,first_name,last_name,email,phone,status`,
+      [randomUUID(),selectedDepartmentId,firstName,lastName,email,phone,status],
+    );
+    const row=result.rows[0];
+    await writeCreationConsent(client,selectedDepartmentId,row.id,request,consent);
+    await client.query("COMMIT");
+    return reply.code(201).send({id:row.id,firstName:row.first_name,lastName:row.last_name,
+      ...(row.email?{email:row.email}:{}),...(row.phone?{phone:row.phone}:{}),status:row.status});
+  }catch(error){
+    await client.query("ROLLBACK");
+    if(error instanceof PrivacyConsentError)return reply.code(error.status).send({error:error.message});
+    throw error;
+  }finally{client.release();}
 });
 
-app.post<{ Body: { contacts: CreateContact[] } }>("/api/contacts/import", {
+app.post<{ Body: { contacts: Array<CreateContact & { consentDate?:string }> } }>("/api/contacts/import", {
   schema: {
     body: {
       type: "object", additionalProperties: false, required: ["contacts"],
@@ -3857,6 +3896,7 @@ app.post<{ Body: { contacts: CreateContact[] } }>("/api/contacts/import", {
           items: {
             type: "object", additionalProperties: false, required: ["firstName", "lastName", "status"],
             properties: {
+              ...creationConsentProperties,
               firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 },
               email: { type: "string", maxLength: 254, pattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" }, phone: { type: "string", maxLength: 40 },
               status: { type: "string", enum: ["member", "visitor"] },
@@ -3874,22 +3914,27 @@ app.post<{ Body: { contacts: CreateContact[] } }>("/api/contacts/import", {
   const contacts: Contact[] = [];
   try {
     await client.query("BEGIN");
+    if(!await lockDepartmentForWrite(client,selectedDepartmentId)){await client.query("ROLLBACK");return reply.code(423).send({error:"This location is read-only."});}
+    const requirements=await creationConsentRequirements(client,request,selectedDepartmentId,true);
     for (const item of request.body.contacts) {
       const firstName = item.firstName.trim();
       const lastName = item.lastName.trim();
       if (!firstName || !lastName) throw new Error("Each imported person needs a first and last name.");
+      const consent=await prepareCreationConsent(client,request,selectedDepartmentId,item.consentDate,requirements);
       const result = await client.query(
         `INSERT INTO contacts (id, department_id, first_name, last_name, email, phone, status)
          VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, first_name, last_name, email, phone, status`,
         [randomUUID(), selectedDepartmentId, firstName, lastName, item.email?.trim() || null, item.phone?.trim() || null, item.status],
       );
       const row = result.rows[0];
+      await writeCreationConsent(client,selectedDepartmentId,row.id,request,consent);
       contacts.push({ id: row.id, firstName: row.first_name, lastName: row.last_name, ...(row.email ? { email: row.email } : {}), ...(row.phone ? { phone: row.phone } : {}), status: row.status });
     }
     await client.query("COMMIT");
     return reply.code(201).send(contacts);
   } catch (error) {
     await client.query("ROLLBACK");
+    if (error instanceof PrivacyConsentError) return reply.code(error.status).send({error:error.message});
     if (error instanceof Error && error.message === "Each imported person needs a first and last name.") return reply.code(400).send({ error: error.message });
     throw error;
   } finally { client.release(); }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { UserLanguage } from "@smart-church/contracts";
 import { LegalMarkdown } from "./LegalMarkdown";
+import { ConsentPolicySettings } from "./ConsentPolicySettings";
 import { privacyText } from "./privacy-copy";
 import "./privacy-settings.css";
 
@@ -171,6 +172,7 @@ export function PrivacyAdministrationSettings({ language, refreshCsrfToken, onPo
     <div className="server-admin-panel-heading"><h2 id="privacy-settings-title">{labels.title}</h2></div>
     {documents ? documents.map(document => <LegalDocumentEditor key={document.kind} document={document} language={language} refreshCsrfToken={refreshCsrfToken} onReload={() => setLoadVersion(value => value + 1)} />) : !legalError && <p role="status">{labels.loading}</p>}
     {declaration ? <ConfidentialityEditor document={declaration} language={language} refreshCsrfToken={refreshCsrfToken} onPolicyChanged={onPolicyChanged} onReload={() => setLoadVersion(value => value + 1)} /> : !declarationError && <p role="status">{labels.loading}</p>}
+    <ConsentPolicySettings language={language} refreshCsrfToken={refreshCsrfToken} />
     {(legalError || declarationError) && <><p role="alert">{labels.loadError}</p><button type="button" className="button button-secondary" onClick={() => setLoadVersion(value => value + 1)}>{labels.retry}</button></>}
   </section>;
 }

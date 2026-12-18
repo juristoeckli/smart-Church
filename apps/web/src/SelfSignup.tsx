@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Church } from "lucide-react";
 import { AuthLanguageSelect, useAuthLanguage } from "./auth-language";
+import { PublicSignupConsentFields, signupConsentPayload, type PublicSignupConsentTerms } from "./PublicSignupConsent";
 
 const logoUrl = "/smart-church-mark.svg";
 
@@ -9,6 +10,7 @@ export function SelfSignupPage({ confirmation }: { confirmation: boolean }) {
   const queryDepartmentId = new URLSearchParams(window.location.search).get("departmentId") ?? "";
   const { language, selectLanguage, t } = useAuthLanguage();
   const [email, setEmail] = useState("");
+  const [consent,setConsent]=useState<PublicSignupConsentTerms|null>(null);
   const [departmentId, setDepartmentId] = useState(queryDepartmentId);
   const [loading, setLoading] = useState(!confirmation);
   const [saving, setSaving] = useState(false);
@@ -20,9 +22,9 @@ export function SelfSignupPage({ confirmation }: { confirmation: boolean }) {
     if (!token) { setError(t("invalidLink")); setLoading(false); return; }
     let active = true;
     void fetch(`/api/public/self-signup/form/${encodeURIComponent(token)}`, { cache: "no-store" }).then(async (response) => {
-      const result = await response.json() as { email?: string; departmentId?: string; language?: "en" | "de" | "fr" | "it"; error?: string };
+      const result = await response.json() as { email?: string; departmentId?: string; consent?: PublicSignupConsentTerms; language?: "en" | "de" | "fr" | "it"; error?: string };
       if (!response.ok || !result.email) throw new Error(t("expiredLink"));
-      if (active) setEmail(result.email);
+      if (active) { setEmail(result.email);setConsent(result.consent??null); }
       if (active && result.departmentId) setDepartmentId(result.departmentId);
       if (active && result.language) selectLanguage(result.language);
     }).catch(() => { if (active) setError(t("expiredLink")); })
@@ -37,12 +39,19 @@ export function SelfSignupPage({ confirmation }: { confirmation: boolean }) {
     try {
       const response = await fetch("/api/public/self-signup/profile", {
         method: "POST", headers: { "content-type": "application/json", "x-department-id": departmentId },
-        body: JSON.stringify({ token, language, firstName: String(values.get("firstName")).trim(), lastName: String(values.get("lastName")).trim(), phone: String(values.get("phone")).trim(), street: String(values.get("street")).trim(), streetNumber: String(values.get("streetNumber")).trim(), postalCode: String(values.get("postalCode")).trim(), city: String(values.get("city")).trim() }),
+        body: JSON.stringify({ token, language, firstName: String(values.get("firstName")).trim(), lastName: String(values.get("lastName")).trim(), phone: String(values.get("phone")).trim(), street: String(values.get("street")).trim(), streetNumber: String(values.get("streetNumber")).trim(), postalCode: String(values.get("postalCode")).trim(), city: String(values.get("city")).trim(),...signupConsentPayload(consent,values) }),
       });
       const result = await response.json() as { message?: string; error?: string };
-      if (!response.ok) throw new Error(t("submitDetailsError"));
+      if (response.status===409) {
+        const refreshed=await fetch(`/api/public/self-signup/form/${encodeURIComponent(token)}`,{cache:"no-store"});
+        if(refreshed.ok){
+          const form=await refreshed.json() as {consent?:PublicSignupConsentTerms};
+          setConsent(form.consent??null);
+        }
+      }
+      if (!response.ok) throw new Error(result.error??t("submitDetailsError"));
       setMessage(result.message ?? t("detailsSaved"));
-    } catch { setError(t("submitDetailsError")); }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : t("submitDetailsError")); }
     finally { setSaving(false); }
   }
 
@@ -72,6 +81,7 @@ export function SelfSignupPage({ confirmation }: { confirmation: boolean }) {
             <label>{t("street")}<input name="street" maxLength={160} autoComplete="address-line1" /></label>
             <div className="self-signup-name-fields"><label>{t("streetNumber")}<input name="streetNumber" maxLength={24} autoComplete="address-line2" /></label><label>{t("postalCode")}<input name="postalCode" maxLength={20} autoComplete="postal-code" /></label></div>
             <label>{t("city")}<input name="city" maxLength={100} autoComplete="address-level2" /></label>
+            {consent?.required&&<PublicSignupConsentFields key={consent.revision} terms={consent} language={language} />}
             <button className="button button-primary auth-submit" type="submit" disabled={saving}>{saving ? t("submitting") : t("submitReview")}<ArrowRight size={16} /></button>
           </form>}
     <div className="auth-footnote"><Church size={14} /> {t("verifiedFootnote")}</div>

@@ -23,6 +23,10 @@ import { previewGroupWaitlistPromotion, promotionBatchSize } from "./group-waitl
 import { checkGroupAdmissionCapacity } from "./signup-capacity.js";
 import { defaultSignupPolicy, editableSignupPolicy, normalizeSignupPolicy, signupState } from "./signup-policy.js";
 import { sendPublicSignupQr } from "../../public-signup-qr.js";
+import { capturePublicConsent, consentCivilDate, normalizePrivacyConsentEvidence, PrivacyConsentError, publicConsentInputProperties, publicConsentTerms,
+  readPrivacyConsentPolicy, recordPrivacyConsent } from "../../privacy-consent.js";
+import { prepareCreationConsent, writeCreationConsent, validatePersonCreationMutation } from "../../person-creation-consent.js";
+
 import { registerGroupDuplication } from "./group-duplication.js";
 import { createGroupWithdrawalReceipt, registerPublicGroupWithdrawal } from "./group-withdrawal.js";
 import { normalizeGroupTagIds, registerGroupTags } from "./group-tags.js";
@@ -768,7 +772,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       if (!departmentId) return reply;
       const result = await pool!.query(
         `SELECT signup.id,signup.group_id AS "groupId",signup.first_name AS "firstName",signup.last_name AS "lastName",signup.email,
-                  signup.status,signup.answer_snapshot AS "answers",signup.created_at AS "createdAt",
+                  signup.status,signup.answer_snapshot AS "answers",signup.consent_evidence AS "consentEvidence",signup.created_at AS "createdAt",
                   COALESCE(type_role.name,form.default_role,'Member') AS "defaultRole"
            FROM group_join_requests signup
            JOIN church_groups grp ON grp.id=signup.group_id AND grp.department_id=signup.department_id
@@ -798,13 +802,14 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         const group = await client.query<{ id: string; source_system: string | null }>("SELECT id,source_system FROM church_groups WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, departmentId]);
         if (!group.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Group not found." }); }
         if (group.rows[0].source_system === "churchtools" || group.rows[0].source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "This group is managed by an external sync." }); }
-        const joinRequest = await client.query<{ id: string; first_name: string; last_name: string; email: string }>(
-          "SELECT id,first_name,last_name,email FROM group_join_requests WHERE id=$1 AND group_id=$2 AND department_id=$3 AND status='pending' FOR UPDATE",
+        const joinRequest = await client.query<{ id: string; first_name: string; last_name: string; email: string; consent_evidence: unknown }>(
+          "SELECT id,first_name,last_name,email,consent_evidence FROM group_join_requests WHERE id=$1 AND group_id=$2 AND department_id=$3 AND status='pending' FOR UPDATE",
           [request.params.requestId, request.params.id, departmentId],
         );
         if (!joinRequest.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This join request is no longer pending." }); }
         let contactId: string | null = null;
         const { decision } = request.body;
+        const evidence = joinRequest.rows[0].consent_evidence == null ? null : normalizePrivacyConsentEvidence(joinRequest.rows[0].consent_evidence);
         if (decision !== "declined") {
           const destination = decision === "waitlisted" ? "waitlist" : "active";
           const form = await readSignupForm(client, departmentId, request.params.id);
@@ -838,6 +843,18 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
                 [randomUUID(), departmentId, joinRequest.rows[0].first_name, joinRequest.rows[0].last_name, joinRequest.rows[0].email],
               );
               contactId = created.rows[0].id;
+              if (evidence) {
+                await recordPrivacyConsent(client,{departmentId,contactId,source:"group-signup",actorUserId:request.authenticatedUser!.id,evidence});
+                const { rows: [peopleDates] } = await client.query<{ available: boolean }>(
+                  "SELECT to_regclass('public.people_record_person_dates') IS NOT NULL AND 'people-records'=ANY(enabled_modules) AS available FROM departments WHERE id=$1",[departmentId],
+                );
+                if (evidence.birthDate && peopleDates?.available) {
+                  await client.query(
+                    "INSERT INTO people_record_person_dates(department_id,contact_id,date_kind,date_value,updated_by) VALUES($1,$2,'birth_date',$3::date,$4) ON CONFLICT(department_id,contact_id,date_kind) DO NOTHING",
+                    [departmentId,contactId,evidence.birthDate,request.authenticatedUser!.id],
+                  );
+                }
+              }
               if (await findMembership(contactId)) {
                 await client.query("ROLLBACK");
                 return reply.code(409).send({ error: "An automatic membership rule conflicts with this application. Review the group's membership rules before retrying." });
@@ -864,18 +881,19 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         await client.query("COMMIT");
         realtime.publish("core:groups:changed", departmentId, { action: request.body.decision });
         return { status: request.body.decision, ...(contactId ? { contactId } : {}) };
-      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      } catch (error) { await client.query("ROLLBACK"); if (error instanceof PrivacyConsentError) return reply.code(error.status).send({error:error.message}); throw error; }
       finally { client.release(); }
     });
 
     registerPublicGroupWithdrawal(routes, dependencies);
 
+    type SignupConsentInput = { consentRevision?: number; consentAccepted?: boolean; birthDate?: string };
     routes.get<{ Params: { token: string } }>("/api/public/group-signups/:token", { schema: {
       params: { type: "object", required: ["token"], properties: { token: { type: "string", format: "uuid" } } },
     } }, async (request, reply) => {
       if (!isDatabaseReady() || !pool) { reply.code(503).send({ error: "Group registration is temporarily unavailable." }); return reply; }
-      const result = await pool!.query<{ name: string; description: string; revision: string | null; questions: unknown[]; heading: string; opensAt: Date | null; closesAt: Date | null; timeZone: string; connectedAdmission: boolean; meetingPlace: Omit<NonNullable<ChurchGroup["meetingPlace"]>, "visibility"> | null }>(
-        `SELECT church_group.name,church_group.description,
+      const result = await pool!.query<{ department_id: string; name: string; description: string; revision: string | null; questions: unknown[]; heading: string; opensAt: Date | null; closesAt: Date | null; timeZone: string; connectedAdmission: boolean; meetingPlace: Omit<NonNullable<ChurchGroup["meetingPlace"]>, "visibility"> | null }>(
+        `SELECT church_group.department_id,church_group.name,church_group.description,
                 CASE WHEN jsonb_array_length(form.questions)>0 THEN form.revision ELSE NULL END AS revision,
                 COALESCE(form.questions,'[]'::jsonb) AS questions, COALESCE(form.heading,'') AS heading,
                 form.opens_at AS "opensAt",form.closes_at AS "closesAt",site.time_zone AS "timeZone",COALESCE(form.connected_admission,false) AS "connectedAdmission",
@@ -893,13 +911,14 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       if (!result.rowCount) return reply.code(404).send({ error: "This group registration link is unavailable." });
       const form = result.rows[0];
       reply.header("cache-control", "private, no-store");
-      const { meetingPlace, ...publicForm } = form;
-      return { ...publicForm, ...(meetingPlace ? { meetingPlace } : {}), timeZone: editableSignupPolicy(defaultSignupPolicy, form.timeZone).timeZone, signupState: signupState(form.opensAt, form.closesAt) };
+      const { meetingPlace, department_id, ...publicForm } = form;
+      const consent = publicConsentTerms(await readPrivacyConsentPolicy(pool,department_id));
+      return { ...publicForm, consent, ...(meetingPlace ? { meetingPlace } : {}), timeZone: editableSignupPolicy(defaultSignupPolicy, form.timeZone).timeZone, signupState: signupState(form.opensAt, form.closesAt) };
     });
 
-    routes.post<{ Params: { token: string }; Body: { firstName: string; lastName: string; email: string; formRevision?: string; answers?: Record<string, string> } }>("/api/public/group-signups/:token", { schema: {
+    routes.post<{ Params: { token: string }; Body: { firstName: string; lastName: string; email: string; formRevision?: string; answers?: Record<string, string> } & SignupConsentInput }>("/api/public/group-signups/:token", { schema: {
       params: { type: "object", required: ["token"], properties: { token: { type: "string", format: "uuid" } } },
-      body: { type: "object", additionalProperties: false, required: ["firstName", "lastName", "email"], properties: { firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 }, email: { type: "string", minLength: 3, maxLength: 254, format: "email" }, ...signupAnswerFields } },
+      body: { type: "object", additionalProperties: false, required: ["firstName", "lastName", "email"], properties: { firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 }, email: { type: "string", minLength: 3, maxLength: 254, format: "email" }, ...signupAnswerFields, ...publicConsentInputProperties } },
     } }, async (request, reply) => {
       if (!isDatabaseReady() || !pool) { reply.code(503).send({ error: "Group registration is temporarily unavailable." }); return reply; }
       const firstName = request.body.firstName.trim();
@@ -917,6 +936,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         groupId = group.rows[0].id;
         groupDepartmentId = group.rows[0].department_id;
         if (!await dependencies.lockDepartmentForWrite(client, groupDepartmentId)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This group's location is read-only while it is a redundancy standby or fenced site." }); }
+        const policy = await readPrivacyConsentPolicy(client,groupDepartmentId,true);
+        const evidence = capturePublicConsent(policy,request.body,await consentCivilDate(client,groupDepartmentId));
         const form = await readSignupForm(client, groupDepartmentId, groupId);
         const state = signupState(form.policy.opensAt, form.policy.closesAt);
         if (state !== "open") {
@@ -937,12 +958,13 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         );
         if (member.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "A registration for this email is already on file." }); }
         await client.query(
-          "INSERT INTO group_join_requests (id,department_id,group_id,first_name,last_name,email,answer_snapshot,withdrawal_hash) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)",
-          [randomUUID(), groupDepartmentId, groupId, firstName, lastName, email, JSON.stringify(captured.saved), receipt.hash],
+          "INSERT INTO group_join_requests (id,department_id,group_id,first_name,last_name,email,answer_snapshot,withdrawal_hash,consent_evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb)",
+          [randomUUID(), groupDepartmentId, groupId, firstName, lastName, email, JSON.stringify(captured.saved), receipt.hash,evidence ? JSON.stringify(evidence) : null],
         );
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);
+        if (error instanceof PrivacyConsentError) return reply.code(error.status).send({error:error.message});
         if (error && typeof error === "object" && "code" in error && error.code === "23505") return reply.code(409).send({ error: "A request from this email is already waiting for review." });
         throw error;
       } finally { client.release(); }
@@ -950,9 +972,9 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       return reply.header("Cache-Control", "private, no-store").code(201).send({ status: "pending" as const, withdrawalToken: receipt.secret });
     });
 
-    routes.post<{ Params: { token: string }; Body: { formRevision?: string; answers?: Record<string, string> } }>("/api/public/group-signups/:token/connected", { schema: {
+    routes.post<{ Params: { token: string }; Body: { formRevision?: string; answers?: Record<string, string> } & SignupConsentInput }>("/api/public/group-signups/:token/connected", { schema: {
       params: { type: "object", required: ["token"], properties: { token: { type: "string", format: "uuid" } } },
-      body: { type: "object", additionalProperties: false, properties: signupAnswerFields },
+      body: { type: "object", additionalProperties: false, properties: { ...signupAnswerFields,...publicConsentInputProperties } },
     } }, async (request, reply) => {
       if (!isDatabaseReady() || !pool || !dependencies.authenticate) return reply.code(503).send({ error: "Group registration is temporarily unavailable." });
       if (request.headers.authorization) return reply.code(403).send({ error: "Use a personal browser session to join this group." });
@@ -972,6 +994,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           await client.query("ROLLBACK");
           return reply.code(423).send({ error: "This group's location is read-only while it is a redundancy standby or fenced site." });
         }
+        const policy = await readPrivacyConsentPolicy(client,group.department_id,true);
         const form = await readSignupForm(client, group.department_id, group.id);
         if (!form.policy.connectedAdmission || form.policy.defaultRole.trim().toLowerCase() !== "member") {
           await client.query("ROLLBACK");
@@ -1010,6 +1033,30 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "You already have a membership or waitlist place. Ask a group manager before changing it." });
         }
+        let birthDate: string | undefined;
+        if (policy.publicRequired) {
+          const { rows: [accountDate] } = await client.query<{ birthDate: string | null }>(
+            "SELECT birthday::text AS \"birthDate\" FROM app_users WHERE id=$1 AND is_enabled AND NOT is_service_user FOR SHARE",[actor.id],
+          );
+          const { rows: [storage] } = await client.query<{ available: boolean }>(
+            "SELECT to_regclass('public.people_record_person_dates') IS NOT NULL AS available",
+          );
+          const personDate = storage?.available ? (await client.query<{ birthDate: string }>(
+            "SELECT date_value::text AS \"birthDate\" FROM people_record_person_dates WHERE department_id=$1 AND contact_id=$2 AND date_kind='birth_date' FOR SHARE",
+            [group.department_id,person.id],
+          )).rows[0]?.birthDate : undefined;
+          if (accountDate?.birthDate && personDate && accountDate.birthDate!==personDate) {
+            await client.query("ROLLBACK");
+            return reply.code(409).send({error:"Your account and linked person have different birth dates. Submit a regular request for review."});
+          }
+          birthDate = personDate ?? accountDate?.birthDate ?? undefined;
+          if (!birthDate) {
+            await client.query("ROLLBACK");
+            return reply.code(409).send({error:"Your linked account has no birth date. Submit a regular request for review."});
+          }
+        }
+        const evidence = capturePublicConsent(policy,{consentRevision:request.body.consentRevision,consentAccepted:request.body.consentAccepted,birthDate},
+          await consentCivilDate(client,group.department_id));
         const waiting = await client.query(
           `SELECT 1 FROM group_members member JOIN contacts person ON person.id=member.contact_id AND person.department_id=$2
             WHERE member.group_id=$1 AND member.status='waitlist' LIMIT 1`, [group.id, group.department_id],
@@ -1041,14 +1088,15 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         if (defaultTypeRole) await replaceGroupMemberTypeRoles(client, group.department_id, group.id,
           [{ contactId: person.id, groupTypeRoleId: defaultTypeRole.id }]);
         await client.query(
-          `INSERT INTO group_join_requests(id,department_id,group_id,first_name,last_name,email,status,contact_id,answer_snapshot,reviewed_at)
-           VALUES($1,$2,$3,$4,$5,$6,'approved',$7,$8::jsonb,now())`,
-          [randomUUID(), group.department_id, group.id, person.first_name, person.last_name, person.email, person.id, JSON.stringify(captured.saved)],
+          `INSERT INTO group_join_requests(id,department_id,group_id,first_name,last_name,email,status,contact_id,answer_snapshot,reviewed_at,consent_evidence)
+           VALUES($1,$2,$3,$4,$5,$6,'approved',$7,$8::jsonb,now(),$9::jsonb)`,
+          [randomUUID(), group.department_id, group.id, person.first_name, person.last_name, person.email, person.id, JSON.stringify(captured.saved),evidence ? JSON.stringify(evidence) : null],
         );
+        if (evidence) await recordPrivacyConsent(client,{departmentId:group.department_id,contactId:person.id,source:"group-signup",actorUserId:actor.id,evidence});
         await client.query("COMMIT");
         realtime.publish("core:groups:changed", group.department_id, { action: "connected-member-admitted" });
         return reply.code(201).send({ status: "approved" });
-      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      } catch (error) { await client.query("ROLLBACK"); if (error instanceof PrivacyConsentError) return reply.code(error.status).send({error:error.message}); throw error; }
       finally { client.release(); }
     });
 
@@ -1202,7 +1250,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       return { people: people.rows };
     });
 
-    type MeetingAttendeeInput = { contactId?: string; joinGroup: boolean; newVisitor?: { firstName: string; lastName: string; email?: string } };
+    type MeetingAttendeeInput = { contactId?: string; joinGroup: boolean; newVisitor?: { firstName: string; lastName: string; email?: string; consentDate?: string } };
     routes.post<{ Params: { id: string }; Body: MeetingAttendeeInput }>(meetingPeoplePath, { schema: {
       params: meetingParams, body: { type: "object", additionalProperties: false, required: ["joinGroup"],
         oneOf: [{ required: ["contactId"] }, { required: ["newVisitor"] }],
@@ -1210,12 +1258,12 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           contactId: { type: "string", format: "uuid" }, joinGroup: { type: "boolean" },
           newVisitor: { type: "object", additionalProperties: false, required: ["firstName", "lastName"], properties: {
             firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 },
-            email: { type: "string", maxLength: 254, pattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+            email: { type: "string", maxLength: 254, pattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" }, consentDate: { type: "string", format: "date" },
           } },
         } },
     } }, async (request, reply) => {
       const departmentId = await meetingPeopleDepartment(request, reply);
-      if (!departmentId || !validateMutation(request, reply)) return reply;
+      if (!departmentId || !(request.body.newVisitor ? validatePersonCreationMutation(dependencies,request,reply) : validateMutation(request,reply))) return reply;
       const { id } = request.params;
       let { contactId } = request.body;
       const { joinGroup, newVisitor } = request.body;
@@ -1271,10 +1319,12 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
               ? "A matching person exists. Select their profile to mark attendance."
               : "A matching profile is already listed or unavailable. Review the meeting roster or People before creating another profile." });
           }
+          const preparedConsent = await prepareCreationConsent(client,request,departmentId,newVisitor.consentDate);
           contactId = randomUUID();
           await client.query("SELECT set_config('smart_church.actor_id',$1,true)", [request.authenticatedUser!.id]);
           await client.query("INSERT INTO contacts(id,department_id,first_name,last_name,email,status) VALUES($1,$2,$3,$4,$5,'visitor')",
             [contactId, departmentId, firstName, lastName, email]);
+          await writeCreationConsent(client,departmentId,contactId,request,preparedConsent);
         } else {
           const person = await client.query("SELECT id FROM contacts WHERE department_id=$1 AND id=$2 AND archived_at IS NULL AND status IN ('member','visitor') FOR SHARE",
             [departmentId, contactId]);
@@ -1331,7 +1381,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         if (newVisitor) realtime.publish("core:contacts:changed", departmentId, { contactId, action: "meeting-visitor-created" });
         realtime.publish("core:groups:changed", departmentId, { action: "meeting-attendee-added" });
         return reply.code(201).send({ added: true, joinedGroup });
-      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      } catch (error) { await client.query("ROLLBACK"); if (error instanceof PrivacyConsentError) return reply.code(error.status).send({error:error.message}); throw error; }
       finally { client.release(); }
     });
 

@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { capturePublicConsent, consentCivilDate, normalizePrivacyConsentEvidence, PrivacyConsentError, publicConsentInputProperties, publicConsentTerms,
+  readPrivacyConsentPolicy, recordPrivacyConsent } from "../../privacy-consent.js";
 
 const validPermissions = new Set(["people_view_private", "people_manage", "events_manage", "groups_manage", "resources_manage"]);
 const usernamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/;
@@ -294,7 +296,7 @@ export function registerSelfSignupRoutes(app: FastifyInstance, context: ModuleSe
       requestId = row?.id ?? randomUUID();
       if (row) {
         await client.query(
-          `UPDATE self_signup_requests SET status='awaiting_profile',language=$3,first_name='',last_name='',phone='',street='',street_number='',postal_code='',city='',username='',initial_token_hash=$2,initial_expires_at=now()+interval '7 days',initial_requested_at=now(),confirmation_token_hash=NULL,confirmation_available_at=NULL,confirmation_expires_at=NULL,confirmation_sent_at=NULL,email_confirmed_at=NULL,last_error=NULL,updated_at=now() WHERE id=$1 AND department_id=$4`,
+          `UPDATE self_signup_requests SET status='awaiting_profile',language=$3,consent_evidence=NULL,first_name='',last_name='',phone='',street='',street_number='',postal_code='',city='',username='',initial_token_hash=$2,initial_expires_at=now()+interval '7 days',initial_requested_at=now(),confirmation_token_hash=NULL,confirmation_available_at=NULL,confirmation_expires_at=NULL,confirmation_sent_at=NULL,email_confirmed_at=NULL,last_error=NULL,updated_at=now() WHERE id=$1 AND department_id=$4`,
           [requestId, tokenHash(rawToken), language, departmentId],
         );
       } else {
@@ -323,11 +325,12 @@ export function registerSelfSignupRoutes(app: FastifyInstance, context: ModuleSe
     if (!pool || !isDatabaseReady() || !tokenIsValid(request.params.token)) return reply.code(404).send({ error: "This sign-up link is invalid or expired." });
     const result = await pool.query<{ email: string; language: SignupLanguage; department_id: string }>(`SELECT request.email,request.language,request.department_id FROM self_signup_requests request JOIN department_self_signup_settings settings ON settings.department_id=request.department_id AND settings.enabled=true WHERE request.status='awaiting_profile' AND request.initial_token_hash=$1 AND request.initial_expires_at>now()`, [tokenHash(request.params.token)]);
     if (!result.rows[0]) return reply.code(404).send({ error: "This sign-up link is invalid or expired." });
-    return { email: result.rows[0].email, language: result.rows[0].language, departmentId: result.rows[0].department_id };
+    const consent = publicConsentTerms(await readPrivacyConsentPolicy(pool,result.rows[0].department_id));
+    return { email: result.rows[0].email, language: result.rows[0].language, departmentId: result.rows[0].department_id, consent };
   });
 
-  app.post<{ Body: { token: string; language?: SignupLanguage; firstName: string; lastName: string; phone?: string; street?: string; streetNumber?: string; postalCode?: string; city?: string } }>("/api/public/self-signup/profile", {
-    schema: { body: { type: "object", additionalProperties: false, required: ["token", "firstName", "lastName"], properties: { token: { type: "string", minLength: 40, maxLength: 60 }, language: { type: "string", enum: [...signupLanguages] }, firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 }, phone: { type: "string", maxLength: 32 }, street: { type: "string", maxLength: 160 }, streetNumber: { type: "string", maxLength: 24 }, postalCode: { type: "string", maxLength: 20 }, city: { type: "string", maxLength: 100 } } } },
+  app.post<{ Body: { token: string; language?: SignupLanguage; firstName: string; lastName: string; phone?: string; street?: string; streetNumber?: string; postalCode?: string; city?: string; consentRevision?: number; consentAccepted?: boolean; birthDate?: string } }>("/api/public/self-signup/profile", {
+    schema: { body: { type: "object", additionalProperties: false, required: ["token", "firstName", "lastName"], properties: { token: { type: "string", minLength: 40, maxLength: 60 }, language: { type: "string", enum: [...signupLanguages] }, firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 }, phone: { type: "string", maxLength: 32 }, street: { type: "string", maxLength: 160 }, streetNumber: { type: "string", maxLength: 24 }, postalCode: { type: "string", maxLength: 20 }, city: { type: "string", maxLength: 100 }, ...publicConsentInputProperties } } },
   }, async (request, reply) => {
     if (!pool || !isDatabaseReady() || !tokenIsValid(request.body.token)) return reply.code(404).send({ error: "This sign-up link is invalid or expired." });
     const signup = await pool.query<{ department_id: string }>("SELECT department_id FROM self_signup_requests WHERE initial_token_hash=$1 AND status='awaiting_profile' AND initial_expires_at>now()", [tokenHash(request.body.token)]);
@@ -341,18 +344,20 @@ export function registerSelfSignupRoutes(app: FastifyInstance, context: ModuleSe
     try {
       await client.query("BEGIN");
       if (!await context.lockDepartmentForWrite(client, departmentId)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "Self sign-up became unavailable while this site was being promoted or fenced." }); }
+      const policy = await readPrivacyConsentPolicy(client,departmentId,true);
+      const evidence = capturePublicConsent(policy,request.body,await consentCivilDate(client,departmentId));
       const email = await client.query<{ email: string; language: SignupLanguage }>(
       `UPDATE self_signup_requests SET language=COALESCE($2::text,language),first_name=$3,last_name=$4,phone=$5,street=$6,street_number=$7,postal_code=$8,city=$9,
               status='awaiting_confirmation',initial_token_hash=NULL,initial_expires_at=NULL,confirmation_token_hash=$10,
               confirmation_available_at=now()+($11*interval '1 minute'),confirmation_expires_at=now()+($11*interval '1 minute')+interval '24 hours',confirmation_origin=$12,
-              confirmation_attempts=0,next_confirmation_attempt_at=NULL,confirmation_sent_at=NULL,last_error=NULL,updated_at=now()
+              confirmation_attempts=0,next_confirmation_attempt_at=NULL,confirmation_sent_at=NULL,last_error=NULL,consent_evidence=$14::jsonb,updated_at=now()
         WHERE department_id=$13 AND initial_token_hash=$1 AND status='awaiting_profile' AND initial_expires_at>now() RETURNING email,language`,
-      [tokenHash(request.body.token), request.body.language ?? null, request.body.firstName.trim(), request.body.lastName.trim(), request.body.phone?.trim() ?? "", request.body.street?.trim() ?? "", request.body.streetNumber?.trim() ?? "", request.body.postalCode?.trim() ?? "", request.body.city?.trim() ?? "", tokenHash(newToken()), config.confirmation_delay_minutes, publicOrigin(request), departmentId],
+      [tokenHash(request.body.token), request.body.language ?? null, request.body.firstName.trim(), request.body.lastName.trim(), request.body.phone?.trim() ?? "", request.body.street?.trim() ?? "", request.body.streetNumber?.trim() ?? "", request.body.postalCode?.trim() ?? "", request.body.city?.trim() ?? "", tokenHash(newToken()), config.confirmation_delay_minutes, publicOrigin(request), departmentId, evidence ? JSON.stringify(evidence) : null],
       );
       if (!email.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This sign-up link is invalid or expired." }); }
       submitted = email.rows[0];
       await client.query("COMMIT");
-    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    } catch (error) { await client.query("ROLLBACK"); if (error instanceof PrivacyConsentError) return reply.code(error.status).send({error:error.message}); throw error; }
     finally { client.release(); }
     return { submitted: true, message: profileSavedMessage(submitted!.language) };
   });
@@ -387,7 +392,7 @@ export function registerSelfSignupRoutes(app: FastifyInstance, context: ModuleSe
     const departmentId = await requestDepartment(request, reply);
     if (!departmentId) return reply;
     const [requests, departments] = await Promise.all([
-      pool.query("SELECT id,email,first_name AS \"firstName\",last_name AS \"lastName\",phone,street,street_number AS \"streetNumber\",postal_code AS \"postalCode\",city,username,status,created_at AS \"createdAt\",last_error AS \"lastError\" FROM self_signup_requests WHERE department_id=$1 AND status IN ('pending_admin','approved_delivery_failed') ORDER BY created_at", [departmentId]),
+      pool.query("SELECT id,email,first_name AS \"firstName\",last_name AS \"lastName\",phone,street,street_number AS \"streetNumber\",postal_code AS \"postalCode\",city,username,status,created_at AS \"createdAt\",last_error AS \"lastError\",consent_evidence AS \"consentEvidence\" FROM self_signup_requests WHERE department_id=$1 AND status IN ('pending_admin','approved_delivery_failed') ORDER BY created_at", [departmentId]),
       pool.query("SELECT id,name,enabled_modules AS \"enabledModules\" FROM departments WHERE id=$1", [departmentId]),
     ]);
     return { requests: requests.rows, departments: departments.rows };
@@ -437,8 +442,9 @@ export function registerSelfSignupRoutes(app: FastifyInstance, context: ModuleSe
     let signupLanguage: SignupLanguage = "en";
     try {
       await client.query("BEGIN");
-      const signup = await client.query<{ email: string; language: SignupLanguage; status: string }>("SELECT email,language,status FROM self_signup_requests WHERE id=$1 AND department_id=$2 FOR UPDATE", [id, departmentId]);
+      const signup = await client.query<{ email: string; language: SignupLanguage; status: string; consent_evidence: unknown }>("SELECT email,language,status,consent_evidence FROM self_signup_requests WHERE id=$1 AND department_id=$2 FOR UPDATE", [id, departmentId]);
       if (!signup.rows[0] || signup.rows[0].status !== "pending_admin") { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This request is no longer awaiting review." }); }
+      const evidence = signup.rows[0].consent_evidence == null ? null : normalizePrivacyConsentEvidence(signup.rows[0].consent_evidence);
       signupEmail = signup.rows[0].email;
       signupLanguage = signup.rows[0].language;
       const department = await client.query<{ enabled_modules: string[] }>("SELECT enabled_modules FROM departments WHERE id=$1", [departmentId]);
@@ -452,19 +458,21 @@ export function registerSelfSignupRoutes(app: FastifyInstance, context: ModuleSe
       temporaryPassword = randomBytes(24).toString("base64url");
       const fullName = `${body.firstName.trim()} ${body.lastName.trim()}`;
       await client.query(
-        `INSERT INTO app_users (id,email,username,display_name,password_hash,role,street,street_number,postal_code,city,must_change_password)
-         VALUES ($1,$2,$3,$4,$5,'user',$6,$7,$8,$9,true)`,
-        [userId, signupEmail, body.username.trim().toLowerCase(), fullName, hashPassword(temporaryPassword), body.street?.trim() || null, body.streetNumber?.trim() || null, body.postalCode?.trim() || null, body.city?.trim() || null],
+        `INSERT INTO app_users (id,email,username,display_name,password_hash,role,street,street_number,postal_code,city,must_change_password,birthday)
+         VALUES ($1,$2,$3,$4,$5,'user',$6,$7,$8,$9,true,$10::date)`,
+        [userId, signupEmail, body.username.trim().toLowerCase(), fullName, hashPassword(temporaryPassword), body.street?.trim() || null, body.streetNumber?.trim() || null, body.postalCode?.trim() || null, body.city?.trim() || null,evidence?.birthDate ?? null],
       );
       if (body.phone?.trim()) await client.query("INSERT INTO user_phone_numbers (user_id,position,label,number) VALUES ($1,0,'mobile',$2)", [userId, body.phone.trim()]);
       const videoPermissions = body.role === "member" ? body.videoPermissions ?? [] : [];
       const presenterPermissions = body.role === "member" ? body.presenterPermissions ?? [] : [];
       const modulePermissions = body.role === "member" ? { ...(body.modulePermissions ?? {}), ...(videoPermissions.length ? { "video-steffisburg": videoPermissions } : {}), ...(presenterPermissions.length ? { presenter: presenterPermissions } : {}) } : {};
       await client.query("INSERT INTO department_memberships (user_id,department_id,role,permissions,video_permissions,presenter_permissions,module_permissions) VALUES ($1,$2,$3,$4,$5,$6,$7)", [userId, departmentId, body.role, body.role === "site_admin" ? [] : permissions, videoPermissions, presenterPermissions, JSON.stringify(modulePermissions)]);
+      if (evidence) await recordPrivacyConsent(client,{departmentId,userId,source:"self-signup",actorUserId:request.authenticatedUser!.id,evidence});
       await client.query("UPDATE self_signup_requests SET username=$2,status='approved_delivery_failed',account_user_id=$3,reviewed_at=now(),reviewed_by=$4,last_error=NULL,updated_at=now() WHERE id=$1", [id, body.username.trim().toLowerCase(), userId, request.authenticatedUser!.id]);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
+      if (error instanceof PrivacyConsentError) return reply.code(error.status).send({error:error.message});
       if ((error as { code?: string }).code === "23505") return reply.code(409).send({ error: "That username or email address is already in use." });
       throw error;
     } finally { client.release(); }

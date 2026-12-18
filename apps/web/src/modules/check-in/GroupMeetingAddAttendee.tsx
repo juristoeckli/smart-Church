@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { UserPlus } from "lucide-react";
 import { groupAttendanceUrl } from "../../group-attendance";
+import { CreationConsentDateField,useCreationConsentPolicy } from "../../person-creation-consent";
+import { getActiveLanguage } from "../../i18n";
 
 type Person = { id: string; firstName: string; lastName: string };
 type SearchReply = { people?: Person[]; error?: string };
@@ -13,6 +15,7 @@ export function GroupMeetingAddAttendee({ meetingId, departmentId, csrfToken, ca
   const [people, setPeople] = useState<Person[]>();
   const [selectedId, setSelectedId] = useState("");
   const [createMode, setCreateMode] = useState(false);
+  const {policy:consentPolicy,failed:consentFailed}=useCreationConsentPolicy(departmentId,open&&createMode&&canCreate);
   const [visitor, setVisitor] = useState({ firstName: "", lastName: "", email: "" });
   const [joinGroup, setJoinGroup] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -52,6 +55,7 @@ export function GroupMeetingAddAttendee({ meetingId, departmentId, csrfToken, ca
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const createVisitor = createMode && canCreate;
+    const consentDate=String(new FormData(event.currentTarget).get("consentDate")??"");
     const firstName = visitor.firstName.trim();
     const lastName = visitor.lastName.trim();
     if (disabled || busy || (createVisitor ? !firstName || !lastName : !people?.some((person) => person.id === selectedId))) return;
@@ -61,7 +65,7 @@ export function GroupMeetingAddAttendee({ meetingId, departmentId, csrfToken, ca
       const response = await fetch(path, {
         method: "POST", headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
         body: JSON.stringify(createVisitor ? { joinGroup, newVisitor: {
-          firstName, lastName, ...(visitor.email.trim() ? { email: visitor.email.trim() } : {}),
+          firstName, lastName, ...(visitor.email.trim() ? { email: visitor.email.trim() } : {}),...(consentDate ? {consentDate} : {}),
         } } : { contactId: selectedId, joinGroup }),
       });
       const result = await response.json() as SearchReply & { added?: boolean; joinedGroup?: boolean };
@@ -107,6 +111,7 @@ export function GroupMeetingAddAttendee({ meetingId, departmentId, csrfToken, ca
           onChange={(event) => setVisitor({ ...visitor, lastName: event.target.value })} /></label>
         <label>Email (optional)<input type="email" maxLength={254} value={visitor.email} disabled={disabled || busy}
           onChange={(event) => setVisitor({ ...visitor, email: event.target.value })} /></label>
+        <CreationConsentDateField policy={consentPolicy} failed={consentFailed} language={getActiveLanguage()} />
       </> : <>
       <label>Search names<input type="search" minLength={2} maxLength={80} disabled={disabled || busy}
         value={query} onChange={(event) => {

@@ -5,8 +5,9 @@ import { GroupWithdrawal, withdrawalReceiptPattern } from "./GroupWithdrawal";
 import { Check, ContactRound } from "lucide-react";
 import type { SignupQuestion } from "./GroupSignupFormEditor";
 import { publicErrorText, publicLanguage, publicText } from "./public-translations";
+import { PublicSignupConsentFields, signupConsentPayload, type PublicSignupConsentTerms } from "./PublicSignupConsent";
 
-type PublicGroup = { name: string; description: string; revision?: string | null; questions?: SignupQuestion[]; heading?: string; signupState?: "scheduled" | "open" | "closed"; opensAt?: string | null; timeZone?: string; connectedAdmission?: boolean; meetingPlace?: Omit<GroupMeetingPlace, "visibility"> };
+type PublicGroup = { name: string; description: string; revision?: string | null; questions?: SignupQuestion[]; heading?: string; signupState?: "scheduled" | "open" | "closed"; opensAt?: string | null; timeZone?: string; connectedAdmission?: boolean; consent?: PublicSignupConsentTerms; meetingPlace?: Omit<GroupMeetingPlace, "visibility"> };
 
 export function PublicGroupSignup({ token }: { token: string }) {
   const readReceipt = () => new URLSearchParams(window.location.hash.slice(1)).get("receipt");
@@ -68,11 +69,11 @@ function GroupSignupForm({ token }: { token: string }) {
       };
       const response = await fetch(`/api/public/group-signups/${encodeURIComponent(token)}${useLinkedAccount ? "/connected" : ""}`, {
         method: "POST", headers: { "content-type": "application/json", ...(csrfToken ? { "x-csrf-token": csrfToken } : {}) },
-        body: JSON.stringify({ ...applicant, ...questions }),
+        body: JSON.stringify({ ...applicant, ...questions,...signupConsentPayload(group.consent,values,useLinkedAccount) }),
       });
       const result = await response.json() as { status?: string; error?: string; code?: string; withdrawalToken?: string };
       if (result.code === "group_signup_window_closed") setReload((value) => value + 1);
-      if (response.status === 409 && result.error === "The signup questions changed. Reload the form before submitting.") setFormChanged(true);
+      if (response.status === 409 && (result.error === "The signup questions changed. Reload the form before submitting." || result.error === "The consent declaration changed. Reload and review the current wording.")) setFormChanged(true);
       if (!response.ok || (result.status !== "pending" && result.status !== "approved")) throw new Error(publicErrorText(language, result.error ?? "Could not send your request."));
       setSubmitted(result.status);
       if (result.withdrawalToken && withdrawalReceiptPattern.test(result.withdrawalToken)) setWithdrawalToken(result.withdrawalToken);
@@ -109,6 +110,7 @@ function GroupSignupForm({ token }: { token: string }) {
             <option value="">—</option>{(question.options ?? []).map((value) => <option key={value} value={value}>{value}</option>)}
           </select> : <input name={"question-" + question.id} required={question.required} maxLength={160} />}
         </label>)}
+        {group.consent?.required&&<PublicSignupConsentFields key={group.consent.revision+":"+useLinkedAccount} terms={group.consent} language={language} linked={useLinkedAccount} />}
         <p className="public-registration-privacy">{publicText(language, useLinkedAccount || group.questions?.length ? "groupPrivacyWithAnswers" : "groupPrivacy")}</p>
         {error && <p className="public-registration-error" role="alert">{error}</p>}
         {formChanged && <button className="button button-secondary" type="button" onClick={() => setReload((value) => value + 1)}>Reload signup form</button>}
