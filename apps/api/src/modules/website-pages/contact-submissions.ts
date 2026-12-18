@@ -7,6 +7,7 @@ import { isWebsiteContactFormAccepting, normalizeWebsiteContactEmail, readWebsit
 import { normalizeWebsitePageId, websitePageLine } from "./model.js";
 import { flattenWebsitePageBlocks } from "./page-containers.js";
 import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from "./published-page-reference.js";
+import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
 
 const base = "/api/public/website-contact-forms";
 const publicPages = "/api/public/website-pages/";
@@ -55,7 +56,8 @@ export function parseWebsiteContactFormSubmission(raw: string): Submission | nul
 async function publishedForm(client: PoolClient, departmentId: string, siteId: string, pageId: string, formId: string) {
   const page = await readPublishedWebsitePageReference(client, siteId, pageId, "statement");
   if (!page || page.departmentId !== departmentId) return null;
-  return flattenWebsitePageBlocks(page.content.blocks).some(block => block.type === "contact-form"
+  const blocks = [...page.content.blocks, ...await readWebsiteSidebarBlocks(client, departmentId, page.content, page.now)];
+  return flattenWebsitePageBlocks(blocks).some(block => block.type === "contact-form"
     && block.formId === formId && isWebsiteContactFormBlockOpen(block, page.now)) ? page : null;
 }
 

@@ -61,7 +61,7 @@ async function readPages<T>(departmentId: string, path: string, signal: AbortSig
   return response.json() as Promise<T>;
 }
 
-function PageDestination({ departmentId, pageId, select, t }: {
+export function PageDestination({ departmentId, pageId, select, t }: {
   departmentId: string; pageId: string; select: (id: string) => void; t: Translate;
 }) {
   const [open, setOpen] = useState(!pageId);

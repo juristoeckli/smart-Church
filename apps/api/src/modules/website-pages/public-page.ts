@@ -116,6 +116,8 @@ a{color:var(--accent);text-underline-offset:.18em}a:focus-visible{outline:.16rem
 nav ul{list-style:none;margin:.55rem 0 0;padding:0;display:flex;flex-wrap:wrap;gap:.25rem .75rem}nav ul ul{margin-left:.65rem}
 nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight:700}
 .content{margin:clamp(1.2rem,4vw,3rem) 0}.content.standard{max-width:48rem}.content.portal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem}
+.website-page-columns{display:grid;grid-template-columns:minmax(0,1fr);gap:1.5rem;margin:clamp(1.2rem,4vw,3rem) 0}.website-page-columns>.content{min-width:0;margin:0}.website-page-sidebar{min-width:0;display:grid;align-content:start;gap:1.25rem;overflow-wrap:anywhere}.website-page-sidebar>*{min-width:0;margin:0}.website-page-sidebar figure{max-width:100%}.website-page-sidebar .website-editorial-slide.has-picture-and-copy{display:flex;flex-direction:column}@media(min-width:52rem){.website-page-columns{grid-template-columns:minmax(0,1fr) minmax(15rem,22rem);gap:clamp(1.5rem,4vw,3rem);align-items:start}}
+.website-sidebar-banner{margin:0}.website-sidebar-banner img{display:block;width:100%;height:auto;border-radius:var(--card-radius)}.website-sidebar-banner figcaption{font-size:.85em;margin-top:.35rem;color:var(--muted);overflow-wrap:anywhere}main[data-tone=accent] .website-sidebar-banner figcaption{color:var(--canvas)}
 .people-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:1rem;padding:0;list-style:none}.people-cards figure{margin:0}.people-cards img{width:100%;max-width:15rem;height:auto;border-radius:.4rem}.people-cards p{white-space:pre-wrap}.people-block{grid-column:1/-1}
 .source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
 .page-images{grid-column:1/-1}.page-images figure{margin:0}.page-images figure img{border-radius:.45rem;display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.page-images figcaption{color:var(--muted);margin-top:.4rem;overflow-wrap:anywhere}.page-image-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:1rem;list-style:none;padding:0;margin:0}
@@ -125,6 +127,13 @@ nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight
 .block{white-space:pre-wrap;overflow-wrap:anywhere}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}
 </style></head><body id="website-top">${content}</body></html>`;
 }
+
+const sidebarCopy = {
+  en: { label: "Sidebar", bannerLink: "Open banner link" },
+  de: { label: "Seitenleiste", bannerLink: "Banner-Link öffnen" },
+  fr: { label: "Barre latérale", bannerLink: "Ouvrir le lien de la bannière" },
+  it: { label: "Barra laterale", bannerLink: "Apri il collegamento al banner" },
+};
 
 const navigationCopy = {
   en: { home: "Home", top: "Back to top" },
@@ -229,6 +238,14 @@ function renderImages(block: Extract<PageBlock, { type: "images" }>) {
     ${image.credit ? `<figcaption>${escapeHtml(image.credit)}</figcaption>` : ""}</figure>`);
   return `<section class="page-images">${block.title ? `<h2>${escapeHtml(block.title)}</h2>` : ""}
     ${block.gallery ? `<ul class="page-image-gallery">${images.map(image => `<li>${image}</li>`).join("")}</ul>` : images.join("")}</section>`;
+}
+
+function renderBanner(language: Language, block: Extract<PageBlock, { type: "banner" }>) {
+  const { image } = block;
+  const picture = `<img src="${escapeHtml(image.href)}" alt="${escapeHtml(image.altText || block.title)}" loading="lazy" decoding="async">`;
+  const linkLabel = image.altText || block.title || sidebarCopy[language].bannerLink;
+  return `<figure class="website-sidebar-banner">${block.href ? `<a href="${escapeHtml(block.href)}" aria-label="${escapeHtml(linkLabel)}" rel="noopener noreferrer">${picture}</a>` : picture}
+    ${image.credit ? `<figcaption>${escapeHtml(image.credit)}</figcaption>` : ""}</figure>`;
 }
 
 const serviceDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -456,13 +473,17 @@ body>.over-page-header[data-tone=panel]{background:color-mix(in srgb,var(--panel
 body>.over-page-header[data-tone=accent]{background:color-mix(in srgb,var(--accent) 92%,transparent)}
 `;
 
+function allPublicBlocks(page: PublicWebsitePage["page"]) {
+  return [...page.blocks, ...page.sidebar];
+}
+
 function websitePageHasSlideControls(page: PublicWebsitePage["page"]) {
   return !!page.header && websitePageHeaderNeedsScript(page.header)
-    || flattenWebsitePageBlocks(page.blocks).some(block => block.type === "slider" && websiteEditorialNeedsScript(block));
+    || flattenWebsitePageBlocks(allPublicBlocks(page)).some(block => block.type === "slider" && websiteEditorialNeedsScript(block));
 }
 
 function pageHasTabs(page: PublicWebsitePage["page"]) {
-  return [...walkWebsitePageBlocks(page.blocks)].some(block => block.type === "tabs" && websitePageContainerNeedsScript(block));
+  return [...walkWebsitePageBlocks(allPublicBlocks(page))].some(block => block.type === "tabs" && websitePageContainerNeedsScript(block));
 }
 
 function renderPage(language: Language, view: PublicWebsitePage) {
@@ -472,7 +493,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
   const siteHeader = renderSiteBrand(view, sitePath, settings.showHeaderLogo);
   const headerTone = page.tones?.header && page.tones.header !== "inherit" ? page.tones.header : settings.headerTone;
   const contentTone = page.tones?.content && page.tones.content !== "inherit" ? page.tones.content : null;
-  const leaves = flattenWebsitePageBlocks(page.blocks);
+  const leaves = flattenWebsitePageBlocks(allPublicBlocks(page));
   function renderBlock(block: PageBlock, path: readonly number[]): string {
     if (block.type === "disclosure" || block.type === "section" || block.type === "tabs")
       return renderWebsitePageContainer(language, block, path, renderBlock);
@@ -486,6 +507,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "calendar" || block.type === "groups") return renderSource(language, block);
     if (block.type === "news") return renderNews(language, block);
     if (block.type === "images") return renderImages(block);
+    if (block.type === "banner") return renderBanner(language, block);
     if (block.type === "media") return renderMedia(language, block, path.join("-"));
     if (block.type === "external-service") return renderExternalService(language, block, path.join("-"));
     if (block.type === "asset") return renderHostedAsset(block);
@@ -495,6 +517,10 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     return `<p class="block"><a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(block.label)}</a></p>`;
   }
   const blocks = page.blocks.map((block, index) => renderBlock(block, [index])).join("");
+  const sidebar = page.sidebar.map((block, index) => renderBlock(block, [-1, index])).join("");
+  const content = `<div class="content ${page.layout}">${blocks}</div>`;
+  const columns = sidebar ? `<div class="website-page-columns">${content}<aside class="website-page-sidebar" aria-label="${sidebarCopy[language].label}">${sidebar}</aside></div>`
+    : blocks ? content : "";
   const headerSlide = page.header ? renderWebsitePageHeader(language, page.header) : "";
   const overlapping = page.header?.placement === "behind";
   return document(language, page.seo.title, `<header class="site-header${overlapping ? " over-page-header" : ""}${settings.stickyHeader ? " is-sticky" : ""}" data-layout="${settings.headerLayout}" data-tone="${headerTone}">
@@ -502,7 +528,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     ${headerSlide}
     <main${contentTone ? ` data-tone="${contentTone}"` : ""}><h1>${escapeHtml(page.title)}</h1>${page.subtitle ? `<p class="subtitle">${escapeHtml(page.subtitle)}</p>` : ""}
       ${leaves.some(block => block.type === "contact-form") ? `<p class="website-contact-receipt" id="website-contact-sent" role="status">${contactCopy[language].sent}</p>` : ""}
-      ${blocks ? `<div class="content ${page.layout}">${blocks}</div>` : ""}</main>
+      ${columns}</main>
     ${renderSiteFooter(language, view, sitePath)}
     ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
     ${leaves.some(block => block.type === "media" || (block.type === "external-service" && block.source.embedUrl)) ? `<script>${websiteMediaConsentScript}</script>` : ""}
@@ -511,7 +537,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle),
     view.appearance ?? defaultWebsiteSiteAppearance, (page.header ? websitePageHeaderStyles + overlappingHeaderStyles : "")
       + (leaves.some(block => block.type === "button" || block.type === "teaser" || block.type === "slider") ? websiteEditorialStyles : "")
-      + (page.blocks.some(block => isWebsitePageContainerType(block.type)) ? websitePageContainerStyles : ""));
+      + (allPublicBlocks(page).some(block => isWebsitePageContainerType(block.type)) ? websitePageContainerStyles : ""));
 
 }
 
@@ -553,7 +579,7 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
       const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath);
       if (page) {
         const { header } = page.page;
-        const blocks = flattenWebsitePageBlocks(page.page.blocks);
+        const blocks = flattenWebsitePageBlocks(allPublicBlocks(page.page));
         const localVideo = header?.slides.some(slide => slide.type === "video");
         const hash = [
           ...(websitePageHasSlideControls(page.page) ? [websitePageHeaderScriptHash] : []),

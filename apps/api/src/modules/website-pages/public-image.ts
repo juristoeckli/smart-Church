@@ -8,6 +8,7 @@ import { flattenWebsitePageBlocks } from "./page-containers.js";
 import { isWebsiteContactFormBlockOpen } from "./contact-form-block.js";
 import { isWebsiteContactFormAccepting, readWebsiteContactForm } from "./contact-forms.js";
 import { readEnabledWebsiteDepartment, readPublishedWebsitePageReference } from "./published-page-reference.js";
+import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
 import { readWebsiteSiteBrandingSnapshot, websiteBrandingImageIds } from "./site-branding.js";
 
 const base = "/api/public/website-pages-media/";
@@ -45,12 +46,13 @@ export async function readPublishedWebsiteMediaDepartment(
   const page = await readPublishedWebsitePageReference(client, siteId, pageId);
   if (!page) return null;
   const { content, departmentId, now } = page;
+  const blocks = [...content.blocks, ...await readWebsiteSidebarBlocks(client, departmentId, content, now)];
   if (kind === "asset") {
-    const referenced = websitePageAssetIds(content.blocks).includes(mediaId) || websitePageHeaderVideoIds(content.header).includes(mediaId);
+    const referenced = websitePageAssetIds(blocks).includes(mediaId) || websitePageHeaderVideoIds(content.header).includes(mediaId);
     return referenced ? departmentId : null;
   }
-  if (websitePageContentImageIds(content, false).includes(mediaId)) return departmentId;
-  const forms = new Set(flattenWebsitePageBlocks(content.blocks).flatMap(block =>
+  if (websitePageContentImageIds({ ...content, blocks }, false).includes(mediaId)) return departmentId;
+  const forms = new Set(flattenWebsitePageBlocks(blocks).flatMap(block =>
     block.type === "contact-form" && block.imageId === mediaId && isWebsiteContactFormBlockOpen(block, now) ? [block.formId] : []));
   for (const id of forms) if (isWebsiteContactFormAccepting(await readWebsiteContactForm(client, departmentId, id))) return departmentId;
   return null;

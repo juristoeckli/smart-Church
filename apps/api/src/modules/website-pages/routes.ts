@@ -27,6 +27,7 @@ import { registerWebsitePageRedirects } from "./redirects.js";
 import { maxWebsiteSeoReportLimit, maxWebsiteSeoReportOffset, readWebsiteSeoReport } from "./seo-report.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
 import { registerWebsitePagesReplication } from "./replication.js";
+import { registerWebsiteSidebarLibrary, websiteSidebarSelectionScoped } from "./sidebar-library.js";
 import { isWebsitePageCalendarSelectable, listWebsitePageCalendars, readWebsitePageCalendarContent } from "./calendar-content.js";
 import { isWebsitePageGroupsDirectorySelectable, listWebsitePageGroupsDirectories, readWebsitePageGroupsContent } from "./groups-content.js";
 import { isWebsitePageNewsSelectable, listWebsitePageNews, readWebsitePageNewsContent } from "./news-content.js";
@@ -185,9 +186,12 @@ async function liveSourcesAreScoped(client: PoolClient, departmentId: string, bl
   return true;
 }
 
+type PageReferences = Pick<WebsitePageContent, "blocks" | "header" | "seo" | "sidebar">;
+
 async function pageLinksAreScoped(
-  client: PoolClient, departmentId: string, graph: Graph, content: WebsitePageContent, previous?: WebsitePageContent,
+  client: PoolClient, departmentId: string, graph: Graph, content: PageReferences, previous?: PageReferences,
 ) {
+  if (content.sidebar?.mode === "custom" && !await websiteSidebarSelectionScoped(client, departmentId, content.sidebar.entries)) return false;
   const currentBlocks = flattenWebsitePageBlocks(content.blocks);
   const previousBlocks = flattenWebsitePageBlocks(previous?.blocks ?? []);
   if (!await liveSourcesAreScoped(client, departmentId, currentBlocks, previousBlocks)) return false;
@@ -243,7 +247,7 @@ async function pageLinksAreScoped(
       if (!retainedPeople.has(id) && !await isWebsitePagePeopleSectionSelectable(client, departmentId, id)) return false;
     }
   }
-  const pageTargets = (entry?: WebsitePageContent) => [
+  const pageTargets = (entry?: PageReferences) => [
     ...(flattenWebsitePageBlocks(entry?.blocks ?? []).flatMap(websitePageBlockLinkIds)),
     ...websitePageHeaderLinkIds(entry?.header),
   ];
@@ -269,7 +273,7 @@ async function createPage(client: PoolClient, departmentId: string, slug: string
 
 function hasPageWriteFields(body: unknown, extra: "expectedRevision" | "slug"): body is Record<string, unknown> {
   if (body === null || typeof body !== "object") return false;
-  const optional = ["seo", "tones", "header"].filter(key => Object.hasOwn(body, key));
+  const optional = ["seo", "tones", "header", "sidebar"].filter(key => Object.hasOwn(body, key));
   return hasFields(body, [...contentFields, extra, ...optional]);
 }
 
@@ -286,6 +290,7 @@ async function writePage(client: PoolClient, departmentId: string, body: unknown
   }
   if (previous?.draft.tones && !Object.hasOwn(body, "tones")) input = { ...input, tones: previous.draft.tones };
   if (previous?.draft.header && !Object.hasOwn(body, "header")) input = { ...input, header: previous.draft.header };
+  if (previous?.draft.sidebar && body.layout === "standard" && !Object.hasOwn(body, "sidebar")) input = { ...input, sidebar: previous.draft.sidebar };
   const draft = normalizeWebsitePageContent(input);
   if (!draft || (!previous && !isWebsitePageSlug(body.slug))) return result(invalid, 400);
   const id = previous?.id ?? randomUUID();
@@ -385,6 +390,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   registerWebsiteContactFormInbox(app, operate);
   startWebsiteContactFormDeliveryWorker(app, context);
   registerWebsitePageRedirects(app, operate);
+  registerWebsiteSidebarLibrary(app, operate, async (client, departmentId, blocks, previous) =>
+    pageLinksAreScoped(client, departmentId, await readWebsitePageGraph(client, departmentId), { blocks }, previous ? { blocks: previous } : undefined));
 
   function target(request: FastifyRequest<Target>, reply: FastifyReply, write: boolean, run: (id: string) => Operation) {
     const id = normalizeWebsitePageId(request.params.id);

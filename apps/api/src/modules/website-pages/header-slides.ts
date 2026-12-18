@@ -37,7 +37,7 @@ function record(value: unknown, fields: number): value is Record<string, unknown
   return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === fields;
 }
 
-function normalizeLink(value: unknown): WebsitePageHeaderLink | null {
+export function normalizeWebsitePageHeaderLink(value: unknown): WebsitePageHeaderLink | null {
   if (!record(value, 2)) return null;
   if (value.type === "external") {
     const href = normalizeWebsitePublicLink(value.href);
@@ -53,7 +53,7 @@ function normalizeLink(value: unknown): WebsitePageHeaderLink | null {
 function normalizeSlideText(value: Record<string, unknown>): SlideText | null {
   const alt = websitePageLine(value.alt, 200);
   const label = websitePageLine(value.label, 120);
-  const link = normalizeLink(value.link);
+  const link = normalizeWebsitePageHeaderLink(value.link);
   if (alt === null || label === null || (value.link !== null && (!link || !label))) return null;
   return { alt, label, link };
 }

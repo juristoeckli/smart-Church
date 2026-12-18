@@ -26,6 +26,7 @@ import { readPublicWebsiteSiteBranding, type PublicWebsiteSiteBranding } from ".
 import { defaultWebsiteSiteLayout, readPublicWebsiteSiteLayout, type WebsiteSiteLayout, type WebsiteSiteLayoutLink } from "./site-layout.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaSource } from "./media-source.js";
 import { normalizeWebsiteExternalSource, type WebsiteExternalSource } from "./external-source.js";
+import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
@@ -33,12 +34,13 @@ type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
 type PublicImage = WebsitePageImageMetadata & { href: string };
 type PublicBlock = WebsitePageBlockTree<PublicLeafBlock>;
-type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" | "external-service" }>
+type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" | "external-service" | "banner" }>
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
   | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] }
   | { type: "news"; title: string; newsHref: string; articles: NewsContent["articles"] }
   | { type: "images"; title: string; gallery: boolean; images: PublicImage[] }
+  | { type: "banner"; title: string; image: PublicImage; href: string | null }
   | { type: "media"; title: string; source: WebsiteMediaSource }
   | { type: "external-service"; title: string; source: WebsiteExternalSource }
   | { type: "asset"; title: string; href: string; kind: WebsitePageAssetKind }
@@ -52,7 +54,7 @@ export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null; appearance: WebsiteSiteAppearance | null;
   branding: PublicWebsiteSiteBranding | null;
   siteLayout: PublicWebsiteSiteLayout;
-  page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[];
+  page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[]; sidebar: PublicBlock[];
     seo: { title: string; description: string; image: PublicImage | null }; tones?: WebsitePageTones;
     header: (PublicWebsitePageHeader & Pick<WebsitePageHeader, "placement">) | null };
   navigation: WebsitePageNav[];
@@ -133,9 +135,11 @@ export async function readPublishedWebsitePage(
   const groupSources = new Map<string, WebsitePageGroupsContent | null>();
   const newsSources = new Map<string, NewsContent | null>();
   const forms = new Map<string, WebsiteContactForm | undefined>();
-  const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageContentImageIds(content));
+  const sidebarBlocks = await readWebsiteSidebarBlocks(client, site.departmentId, content, page.now);
+  const combinedContent = { ...content, blocks: [...content.blocks, ...sidebarBlocks] };
+  const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageContentImageIds(combinedContent));
   const assets = await readWebsitePageAssetMetadata(client, site.departmentId,
-    [...websitePageAssetIds(content.blocks), ...websitePageHeaderVideoIds(content.header)]);
+    [...websitePageAssetIds(combinedContent.blocks), ...websitePageHeaderVideoIds(content.header)]);
   const resolveImage = (idValue: string | null) => {
     const image = idValue ? media.get(idValue) : null;
     return image && idValue ? { src: websitePageImageHref(siteId, id, idValue),
@@ -233,6 +237,10 @@ export async function readPublishedWebsitePage(
         }
         const source = newsSources.get(key);
         if (source) blocks.push({ type: "news", title: label || source.title, newsHref: source.newsHref, articles: source.articles });
+      } else if (item.type === "banner") {
+        const image = media.get(item.imageId);
+        if (image) blocks.push({ type: "banner", title: item.label, image: { ...image, href: websitePageImageHref(siteId, id, item.imageId) },
+          href: item.link ? resolveEditorialHref(item.link) : null });
       } else if (item.type === "image" || item.type === "gallery") {
         const images = (item.type === "image" ? [item.imageId] : item.imageIds).flatMap(imageId => {
           const entry = media.get(imageId);
@@ -275,6 +283,7 @@ export async function readPublishedWebsitePage(
     return blocks;
   }
   const blocks = await project(content.blocks);
+  const sidebar = await project(sidebarBlocks);
   const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
   const appearance = await readPublicWebsiteSiteAppearance(client, site.departmentId);
   const branding = await readPublicWebsiteSiteBranding(client, site.departmentId);
@@ -286,6 +295,6 @@ export async function readPublishedWebsitePage(
   });
   const siteLayout = { ...layout, headerActions: resolveLinks(layout.headerActions), footerLinks: resolveLinks(layout.footerLinks) };
   return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout,
-    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, seo, tones: content.tones, header },
+    page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, sidebar, seo, tones: content.tones, header },
     navigation: graph.navigation };
 }

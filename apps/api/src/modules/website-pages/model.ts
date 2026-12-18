@@ -1,9 +1,9 @@
-import { safeEventDescriptionLink, type WebsiteExternalBlock } from "@smart-church/contracts";
+import { safeEventDescriptionLink, type WebsiteExternalBlock, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
 import { normalizeWebsiteExternalSource } from "./external-source.js";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
 import { flattenWebsitePageBlocks, normalizeWebsitePageBlockList, type WebsitePageBlockTree } from "./page-containers.js";
-import { normalizeWebsitePageHeader, websitePageHeaderImageIds, type WebsitePageHeader } from "./header-slides.js";
+import { normalizeWebsitePageHeader, normalizeWebsitePageHeaderLink, websitePageHeaderImageIds, type WebsitePageHeader, type WebsitePageHeaderLink } from "./header-slides.js";
 import { normalizeWebsiteContactFormBlock, type WebsiteContactFormBlock } from "./contact-form-block.js";
 import { normalizeWebsiteEditorialBlock, websiteEditorialBlockImageIds, websiteEditorialBlockPageIds, type WebsiteEditorialBlock } from "./editorial-blocks.js";
 
@@ -31,6 +31,7 @@ export type WebsitePageLeafBlock =
       targetGroupId: string | null; ageGroupId: string | null }
   | { type: "news"; label: string; newsPageId: string; limit: number; groupId: string | null; topicId: string | null }
   | { type: "image"; label: string; imageId: string }
+  | { type: "banner"; label: string; imageId: string; link: WebsitePageHeaderLink | null }
   | { type: "gallery"; label: string; imageIds: string[] }
   | { type: "asset"; label: string; assetId: string }
   | WebsitePageMediaBlock | WebsiteContactFormBlock | WebsiteEditorialBlock | WebsiteExternalBlock;
@@ -45,6 +46,7 @@ export type WebsitePageContent = {
   title: string; subtitle: string; layout: "standard" | "portal"; parentId: string | null;
   showInNavigation: boolean; navigationLabel: string; sortOrder: number; blocks: WebsitePageBlock[]; seo?: WebsitePageSeo; tones?: WebsitePageTones;
   header?: WebsitePageHeader;
+  sidebar?: WebsiteSidebarSelection;
 };
 
 export type WebsitePageMetadata = Omit<WebsitePageContent, "blocks">;
@@ -131,7 +133,7 @@ function liveBlock(value: Record<string, unknown>): WebsitePageLeafBlock | null 
 }
 
 export function websitePageImageIds(blocks: readonly WebsitePageBlock[]) {
-  return [...new Set(flattenWebsitePageBlocks(blocks).flatMap(item => item.type === "image" ? [item.imageId]
+  return [...new Set(flattenWebsitePageBlocks(blocks).flatMap(item => (item.type === "image" || item.type === "banner") ? [item.imageId]
     : item.type === "gallery" ? item.imageIds : []))];
 }
 
@@ -204,6 +206,39 @@ function block(value: unknown): WebsitePageLeafBlock | null {
   return null;
 }
 
+export function normalizeWebsiteSidebarEntries(value: unknown): WebsiteSidebarEntry[] | null {
+  if (!Array.isArray(value) || value.length > 12) return null;
+  const entries: WebsiteSidebarEntry[] = [];
+  for (const item of value) {
+    if (!record(item) || Object.keys(item).length !== 2 || (item.kind !== "element" && item.kind !== "group")) return null;
+    const id = normalizeWebsitePageId(item.id);
+    if (!id || entries.some(entry => entry.id === id && entry.kind === item.kind)) return null;
+    entries.push({ kind: item.kind, id });
+  }
+  return entries;
+}
+
+export function normalizeWebsiteSidebarSelection(value: unknown): WebsiteSidebarSelection | null {
+  if (!record(value) || Object.keys(value).length !== 2 || (value.mode !== "hidden" && value.mode !== "custom")) return null;
+  const entries = normalizeWebsiteSidebarEntries(value.entries);
+  if (!entries || (value.mode === "hidden" ? entries.length !== 0 : entries.length === 0)) return null;
+  return { mode: value.mode, entries };
+}
+
+function normalizeSidebarBanner(value: Record<string, unknown>): WebsitePageLeafBlock | null {
+  if (Object.keys(value).length !== 4) return null;
+  const label = websitePageLine(value.label, 120);
+  const imageId = normalizeWebsitePageId(value.imageId);
+  const link = value.link === null ? null : normalizeWebsitePageHeaderLink(value.link);
+  if (label === null || !imageId || (value.link !== null && (!link || !label))) return null;
+  return { type: "banner", label, imageId, link };
+}
+
+export function normalizeWebsiteSidebarBlock(value: unknown): WebsitePageBlock | null {
+  return normalizeWebsitePageBlockList([value], item => record(item) && item.type === "banner"
+    ? normalizeSidebarBanner(item) : block(item), websitePageLine)?.[0] ?? null;
+}
+
 export function normalizePageSeo(value: unknown): WebsitePageSeo | null {
   if (!record(value)) return null;
   const mode = value.descriptionMode;
@@ -223,7 +258,7 @@ export function websitePageSearchDescription(seo: WebsitePageSeo | null | undefi
   return seo?.descriptionMode === "inherit" ? subtitle : seo?.description || subtitle;
 }
 
-export function websitePageContentImageIds(content: WebsitePageContent, includeContactImages = true) {
+export function websitePageContentImageIds(content: Pick<WebsitePageContent, "blocks" | "header" | "seo">, includeContactImages = true) {
   const ids = new Set([...websitePageImageIds(content.blocks), ...websitePageHeaderImageIds(content.header)]);
   for (const item of flattenWebsitePageBlocks(content.blocks)) {
     if (includeContactImages && item.type === "contact-form" && item.imageId) ids.add(item.imageId);
@@ -235,6 +270,7 @@ export function websitePageContentImageIds(content: WebsitePageContent, includeC
 
 export function websitePageBlockLinkIds(block: WebsitePageBlock) {
   if (block.type === "page") return [block.pageId];
+  if (block.type === "banner") return block.link?.type === "page" ? [block.link.pageId] : [];
   return block.type === "button" || block.type === "teaser" || block.type === "slider" ? websiteEditorialBlockPageIds(block) : [];
 }
 
@@ -257,13 +293,14 @@ export function normalizeWebsitePageContent(value: unknown): WebsitePageContent 
   const seo = value.seo === undefined ? null : normalizePageSeo(value.seo);
   const tones = value.tones === undefined ? null : normalizePageTones(value.tones);
   const header = value.header == null ? null : normalizeWebsitePageHeader(value.header);
+  const sidebar = value.sidebar == null ? null : normalizeWebsiteSidebarSelection(value.sidebar);
   if (!title || subtitle === null || (value.parentId !== null && !parentId) || navigationLabel === null
-    || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones) || (value.header != null && !header)) return null;
+    || (value.seo !== undefined && !seo) || (value.tones !== undefined && !tones) || (value.header != null && !header) || (value.sidebar != null && (!sidebar || value.layout !== "standard"))) return null;
   const blocks = normalizeWebsitePageBlockList(value.blocks, block, websitePageLine);
   if (!blocks) return null;
   return { title, subtitle, layout: value.layout, parentId, showInNavigation: value.showInNavigation,
     navigationLabel, sortOrder: value.sortOrder, blocks, ...(seo && (seo.title || seo.description || seo.imageId || seo.descriptionMode) && { seo }),
-    ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }), ...(header && { header }) };
+    ...(tones && Object.values(tones).some(tone => tone !== "inherit") && { tones }), ...(header && { header }), ...(sidebar && { sidebar }) };
 }
 
 export function websitePageRevision(value: unknown): value is number {
