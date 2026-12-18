@@ -4,11 +4,12 @@ import {
   requestWebsiteAsset, searchWebsiteAssets, WebsitePageAssetPreview, type WebsitePageAsset,
 } from "./WebsitePageAssetBlock";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview } from "./WebsitePageImageBlocks";
-import { type WebsiteVisibility } from "@smart-church/contracts";
+import { normalizeWebsiteNativeContentTarget, type WebsiteNativeContentTarget, type WebsiteVisibility } from "@smart-church/contracts";
+import { NativeDestination } from "./NativeDestination";
 import { WebsiteVisibilityFields, websiteVisibilityReady } from "./WebsiteVisibilityFields";
 import "./website-page-header.css";
 
-type HeaderLink = { type: "external"; href: string } | { type: "page"; pageId: string };
+type HeaderLink = { type: "external"; href: string } | { type: "page"; pageId: string } | { type: "native"; target: WebsiteNativeContentTarget | null };
 type SlideText = { alt: string; label: string; link: HeaderLink | null; visibility?: WebsiteVisibility };
 type HeaderSlide = SlideText & (
   | { type: "image"; imageId: string; mobileImageId: string | null }
@@ -34,7 +35,7 @@ const maxSlides = 12;
 const placements = { below: "Below the navigation", behind: "Behind the navigation" } as const;
 const widths = { full: "Full width", content: "Content width" } as const;
 const heights = { compact: "Compact", standard: "Standard", tall: "Tall" } as const;
-const linkTypes = { none: "No link", page: "Website page", external: "External HTTPS link" } as const;
+const linkTypes = { none: "No link", page: "Website page", native: "Native website content", external: "External HTTPS link" } as const;
 const fileUnavailable = "The selected header video is unavailable.";
 const pageUnavailable = "The selected destination page is unavailable.";
 
@@ -58,7 +59,7 @@ export function websitePageHeaderDraftComplete(value: WebsitePageHeader | null |
   return value.slides.length > 0 && value.slides.every(slide => {
     if (!websiteVisibilityReady(slide.visibility) || !(slide.type === "image" ? slide.imageId : slide.assetId)) return false;
     if (!slide.link) return true;
-    return Boolean(slide.label.trim() && (slide.link.type === "page" ? slide.link.pageId : /^https:\/\/[^/\s]+/i.test(slide.link.href.trim())));
+    return Boolean(slide.label.trim() && (slide.link.type === "page" ? slide.link.pageId : slide.link.type === "native" ? normalizeWebsiteNativeContentTarget(slide.link.target) : /^https:\/\/[^/\s]+/i.test(slide.link.href.trim())));
   });
 }
 
@@ -236,12 +237,14 @@ function SlideFields({ slide, scope, imageRefresh, assetRefresh, t, onChange }: 
       <input required={linkType !== "none"} maxLength={120} value={slide.label} onChange={event => onChange({ ...slide, label: event.target.value })} />
     </label>
     <Choice label="Slide link" value={linkType} options={linkTypes} t={t} onChange={type => onChange({
-      ...slide, link: type === "none" ? null : type === "page" ? { type, pageId: "" } : { type, href: "" },
+      ...slide, link: type === "none" ? null : type === "page" ? { type, pageId: "" } : type === "native" ? { type, target: null } : { type, href: "" },
     })} />
     {slide.link?.type === "external" && <label>{t("HTTPS destination")}
       <input type="url" pattern="[Hh][Tt][Tt][Pp][Ss]://.+" required maxLength={2000} value={slide.link.href}
         onChange={event => onChange({ ...slide, link: { type: "external", href: event.target.value } })} />
     </label>}
+    {slide.link?.type === "native" && <NativeDestination departmentId={scope.departmentId} target={slide.link.target} t={t}
+      select={target => onChange({ ...slide, link: { type: "native", target } })} />}
     {slide.link?.type === "page" && <fieldset className="website-page-header-slot">
       <legend>{t("Destination page")}</legend>
       {slide.link.pageId && <SelectedPage scope={scope} id={slide.link.pageId} t={t} />}

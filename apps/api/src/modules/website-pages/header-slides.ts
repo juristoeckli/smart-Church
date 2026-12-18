@@ -1,5 +1,5 @@
 import { normalizeWebsitePageId, normalizeWebsitePublicLink, websitePageLine } from "./model.js";
-import type { WebsiteVisibility } from "@smart-church/contracts";
+import { normalizeWebsiteNativeContentTarget, type WebsiteNativeContentTarget, type WebsiteVisibility } from "@smart-church/contracts";
 import { splitWebsiteVisibility } from "./visibility-metadata.js";
 
 export const maxWebsitePageHeaderSlides = 12;
@@ -8,7 +8,8 @@ export const maxWebsitePageHeaderAutoplaySeconds = 30;
 
 export type WebsitePageHeaderLink =
   | { type: "external"; href: string }
-  | { type: "page"; pageId: string };
+  | { type: "page"; pageId: string }
+  | { type: "native"; target: WebsiteNativeContentTarget };
 
 type SlideText = {
   visibility?: WebsiteVisibility;
@@ -49,6 +50,10 @@ export function normalizeWebsitePageHeaderLink(value: unknown): WebsitePageHeade
   if (value.type === "page") {
     const pageId = normalizeWebsitePageId(value.pageId);
     return pageId ? { type: "page", pageId } : null;
+  }
+  if (value.type === "native") {
+    const target = normalizeWebsiteNativeContentTarget(value.target);
+    return target ? { type: "native", target } : null;
   }
   return null;
 }
@@ -112,6 +117,10 @@ export function websitePageHeaderImageIds(header?: WebsitePageHeader | null) {
 
 export function websitePageHeaderLinkIds(header?: WebsitePageHeader | null) {
   return [...new Set(header?.slides.flatMap(slide => slide.link?.type === "page" ? [slide.link.pageId] : []) ?? [])];
+}
+
+export function websitePageHeaderNativeTargets(header?: WebsitePageHeader | null): WebsiteNativeContentTarget[] {
+  return header?.slides.flatMap(slide => slide.link?.type === "native" ? [slide.link.target] : []) ?? [];
 }
 
 export function websitePageHeaderVideoIds(header?: WebsitePageHeader | null) {

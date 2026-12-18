@@ -1,11 +1,11 @@
-import { isWebsiteVisibilityOpen, normalizeWebsiteFormattedText, normalizeWebsitePublicLink as publicLink, type WebsiteFormattedTextBlock, websiteOverviewAxes, websiteOverviewHorizonLimits, websiteOverviewMaxSelections, type WebsiteExternalBlock, type WebsiteOverviewAxis, type WebsiteOverviewFilters, type WebsiteOverviewKind, type WebsiteOverviewSettings, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
+import { isWebsiteVisibilityOpen, normalizeWebsiteNativeContentTarget, type WebsiteNativeContentTarget, normalizeWebsiteFormattedText, normalizeWebsitePublicLink as publicLink, type WebsiteFormattedTextBlock, websiteOverviewAxes, websiteOverviewHorizonLimits, websiteOverviewMaxSelections, type WebsiteExternalBlock, type WebsiteOverviewAxis, type WebsiteOverviewFilters, type WebsiteOverviewKind, type WebsiteOverviewSettings, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
 import { normalizeWebsiteExternalSource } from "./external-source.js";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
 import { flattenWebsitePageBlocks, normalizeWebsitePageBlockList, type WebsitePageBlockTree } from "./page-containers.js";
 import { normalizeWebsitePageHeader, normalizeWebsitePageHeaderLink, websitePageHeaderImageIds, type WebsitePageHeader, type WebsitePageHeaderLink } from "./header-slides.js";
 import { isWebsiteContactFormBlockOpen, normalizeWebsiteContactFormBlock, type WebsiteContactFormBlock } from "./contact-form-block.js";
-import { normalizeWebsiteEditorialBlock, websiteEditorialBlockImageIds, websiteEditorialBlockPageIds, type WebsiteEditorialBlock } from "./editorial-blocks.js";
+import { normalizeWebsiteEditorialBlock, websiteEditorialBlockImageIds, websiteEditorialBlockPageIds, websiteEditorialBlockNativeTargets, type WebsiteEditorialBlock } from "./editorial-blocks.js";
 
 export const websitePagesModuleId = "website-pages";
 export const maxWebsitePageDepth = 16;
@@ -25,6 +25,7 @@ export type WebsitePageLeafBlock =
   | { type: "expandable"; label: string; text: string; open: boolean }
   | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
+  | { type: "native-link"; label: string; target: WebsiteNativeContentTarget }
   | { type: "people"; label: string; sectionId: string; hideContact?: boolean }
   | { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null }
   | { type: "groups"; label: string; directoryId: string; limit: number; categoryId: string | null;
@@ -168,7 +169,7 @@ function block(value: unknown): WebsitePageLeafBlock | null {
     return { type: "people", label, sectionId, ...(value.hideContact === true && { hideContact: true }) };
   }
   if (Object.keys(value).length !== 3) return null;
-  const label = websitePageLine(value.label, 120, value.type === "link" || value.type === "page");
+  const label = websitePageLine(value.label, 120, value.type === "link" || value.type === "page" || value.type === "native-link");
   if (value.type === "image") {
     const imageId = normalizeWebsitePageId(value.imageId);
     return imageId && label !== null ? { type: "image", label, imageId } : null;
@@ -189,6 +190,10 @@ function block(value: unknown): WebsitePageLeafBlock | null {
   if (value.type === "page") {
     const pageId = normalizeWebsitePageId(value.pageId);
     return pageId ? { type: "page", label, pageId } : null;
+  }
+  if (value.type === "native-link") {
+    const target = normalizeWebsiteNativeContentTarget(value.target);
+    return target ? { type: "native-link", label, target } : null;
   }
   return null;
 }
@@ -254,6 +259,12 @@ export function websitePageContentImageIds(content: Pick<WebsitePageContent, "bl
   if (content.seo?.imageId) ids.add(content.seo.imageId);
   if (content.overview?.placeholderImageId) ids.add(content.overview.placeholderImageId);
   return [...ids];
+}
+
+export function websitePageBlockNativeTargets(block: WebsitePageBlock): WebsiteNativeContentTarget[] {
+  if (block.type === "native-link") return [block.target];
+  if (block.type === "banner") return block.link?.type === "native" ? [block.link.target] : [];
+  return block.type === "button" || block.type === "teaser" || block.type === "slider" ? websiteEditorialBlockNativeTargets(block) : [];
 }
 
 export function websitePageBlockLinkIds(block: WebsitePageBlock) {

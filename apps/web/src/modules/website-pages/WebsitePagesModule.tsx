@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance, type WebsiteExternalBlock, type WebsiteSidebarSelection, type WebsiteVisibility, isWebsiteVisibilityOpen, type WebsiteOverviewSettings, normalizeWebsiteFormattedText, type WebsiteFormattedTextBlock } from "@smart-church/contracts";
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance, type WebsiteExternalBlock, type WebsiteSidebarSelection, type WebsiteVisibility, isWebsiteVisibilityOpen, type WebsiteOverviewSettings, normalizeWebsiteFormattedText, type WebsiteFormattedTextBlock, normalizeWebsiteNativeContentTarget, type WebsiteNativeContentTarget } from "@smart-church/contracts";
+import { NativeDestination } from "./NativeDestination";
 import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
@@ -41,10 +42,10 @@ type CalendarBlock = { type: "calendar"; label: string; calendarPageId: string; 
 type GroupsBlock = { type: "groups"; label: string; directoryId: string; limit: number; categoryId: string | null; targetGroupId: string | null; ageGroupId: string | null };
 type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: number; groupId: string | null; topicId: string | null };
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
-type BannerBlock = { type: "banner"; label: string; imageId: string; link: { type: "page"; pageId: string } | { type: "external"; href: string } | null };
+type BannerBlock = { type: "banner"; label: string; imageId: string; link: { type: "page"; pageId: string } | { type: "external"; href: string } | { type: "native"; target: WebsiteNativeContentTarget | null } | null };
 type Block = (WebsitePageDisclosureBlock<Block> | WebsitePageSectionBlock<Block> | WebsitePageTabsBlock<Block>
   | { type: "text"; text: string } | WebsiteFormattedTextBlock | { type: "link"; label: string; href: string }
-  | { type: "page"; label: string; pageId: string }
+  | { type: "page"; label: string; pageId: string } | { type: "native-link"; label: string; target: WebsiteNativeContentTarget | null }
   | { type: "people"; label: string; sectionId: string; hideContact?: boolean } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock | WebsiteEditorialBlock | WebsiteExternalBlock | BannerBlock) & { visibility?: WebsiteVisibility };
 type SectionChoice = { id: string; title: string };
 type FacetChoice = { id: string; name: string };
@@ -74,6 +75,7 @@ const emptyText: Block = { type: "text", text: "" };
 const emptyFormattedText: WebsiteFormattedTextBlock = { type: "formatted-text", text: "" };
 const emptyLink: Block = { type: "link", label: "", href: "" };
 const emptyPage: Block = { type: "page", label: "", pageId: "" };
+const emptyNative: Block = { type: "native-link", label: "", target: null };
 const emptyPeople: Block = { type: "people", label: "", sectionId: "" };
 const emptyCalendar: CalendarBlock = { type: "calendar", label: "", calendarPageId: "", limit: 6, calendarId: null, topicKey: null };
 const emptyGroups: GroupsBlock = { type: "groups", label: "", directoryId: "", limit: 6, categoryId: null, targetGroupId: null, ageGroupId: null };
@@ -172,7 +174,7 @@ function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; so
   </>;
 }
 
-const blockTitles = { banner: "Sidebar banner", text: "Text block", "formatted-text": "Formatted text block", link: "Link block", page: "Page link block", people: "People section block",
+const blockTitles = { banner: "Sidebar banner", text: "Text block", "formatted-text": "Formatted text block", link: "Link block", page: "Page link block", "native-link": "Native content link block", people: "People section block",
   calendar: "Calendar section block", groups: "Groups section block", news: "News section block",
   image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", "external-service": "External service block", expandable: "Expandable content", asset: "Hosted media or download", "contact-form": "Contact form block", button: "Button block", teaser: "Teaser card row", slider: "Content slider", disclosure: "Expandable section", section: "Coloured section", tabs: "Tabbed content" } as const;
 
@@ -211,11 +213,13 @@ function visibleDraftBlocks(blocks: readonly Block[], now: number): Block[] {
 function BannerLinkFields({ block, scope, t, onChange }: { block: BannerBlock; scope: Context; t: Translate; onChange: (value: BannerBlock) => void }) {
   const link = block.link;
   return <>
-    <label>{t("Banner destination")}<select value={link?.type ?? ""} onChange={event => onChange({ ...block, link: event.target.value === "page" ? { type: "page", pageId: "" } : event.target.value === "external" ? { type: "external", href: "" } : null })}>
-      <option value="">{t("No link")}</option><option value="page">{t("Destination page")}</option><option value="external">{t("HTTPS link address")}</option>
+    <label>{t("Banner destination")}<select value={link?.type ?? ""} onChange={event => onChange({ ...block, link: event.target.value === "page" ? { type: "page", pageId: "" } : event.target.value === "external" ? { type: "external", href: "" } : event.target.value === "native" ? { type: "native", target: null } : null })}>
+      <option value="">{t("No link")}</option><option value="page">{t("Destination page")}</option><option value="native">{t("Native website content")}</option><option value="external">{t("HTTPS link address")}</option>
     </select></label>
     {link && !block.label.trim() && <p>{t("Enter a section heading for the linked banner.")}</p>}
     {link?.type === "external" && <label>{t("HTTPS link address")}<input value={link.href} maxLength={2000} onChange={event => onChange({ ...block, link: { type: "external", href: event.target.value } })} /></label>}
+    {link?.type === "native" && <NativeDestination departmentId={scope.departmentId} target={link.target} t={t}
+      select={target => onChange({ ...block, link: { type: "native", target } })} />}
     {link?.type === "page" && <PageDestination departmentId={scope.departmentId} pageId={link.pageId} t={t}
       select={pageId => onChange({ ...block, link: { type: "page", pageId } })} />}
   </>;
@@ -274,9 +278,11 @@ function BlocksEditor(props: {
       : block.type === "text" ? <label>{t("Text")}
         <textarea rows={4} value={block.text} maxLength={4000} onChange={event => update(index, { ...block, text: event.target.value })} />
       </label> : <>
-        <label>{t(block.type !== "page" && block.type !== "link" ? "Section heading" : "Link label")}<input maxLength={120} value={block.label} onChange={event => update(index, { ...block, label: event.target.value })} /></label>
+        <label>{t(block.type !== "page" && block.type !== "link" && block.type !== "native-link" ? "Section heading" : "Link label")}<input maxLength={120} value={block.label} onChange={event => update(index, { ...block, label: event.target.value })} /></label>
         {block.type === "link" ? <label>{t("HTTPS link address")}<input maxLength={2000} value={block.href}
           onChange={event => update(index, { ...block, href: event.target.value })} /></label>
+          : block.type === "native-link" ? <NativeDestination departmentId={scope.departmentId} target={block.target} t={t}
+            select={target => update(index, { ...block, target })} />
           : block.type === "people" ? <><label>{t("Published People section")}
             <select value={block.sectionId} onChange={event => update(index, { ...block, sectionId: event.target.value })}>
               <option value="">{t("Choose a People section")}</option>
@@ -320,6 +326,7 @@ function BlocksEditor(props: {
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyFormattedText])}>{t("Add formatted text")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyLink])}>{t("Add link")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyPage])}>{t("Link to a page")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyNative])}>{t("Link to native content")}</button>
       <button type="button" disabled={full || !people.length} onClick={() => onChange([...values, emptyPeople])}>{t("Add People section")}</button>
       <button type="button" disabled={full || !sources.calendars.length} onClick={() => onChange([...values, emptyCalendar])}>{t("Add Calendar section")}</button>
       <button type="button" disabled={full || !sources.groups.length} onClick={() => onChange([...values, emptyGroups])}>{t("Add Groups section")}</button>
@@ -432,7 +439,8 @@ function pageDraftComplete(content: Content) {
       if (block.type === "disclosure" || block.type === "section" || block.type === "tabs") return websitePageContainerFieldsReady(block);
       if (block.type === "contact-form") return websiteContactFormBlockReady(block);
       if (block.type === "external-service") return Boolean(block.url.trim());
-      if (block.type === "banner") return Boolean(block.imageId && (!block.link || (block.label.trim() && (block.link.type === "page" ? block.link.pageId : freezeLink(block.link.href)))));
+      if (block.type === "native-link") return Boolean(block.label.trim() && normalizeWebsiteNativeContentTarget(block.target));
+      if (block.type === "banner") return Boolean(block.imageId && (!block.link || (block.label.trim() && (block.link.type === "page" ? block.link.pageId : block.link.type === "native" ? normalizeWebsiteNativeContentTarget(block.link.target) : freezeLink(block.link.href)))));
       return block.type !== "button" && block.type !== "teaser" && block.type !== "slider" || websiteEditorialBlockReady(block);
     });
 }
@@ -615,6 +623,7 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
         <WebsitePageImageBlockPreview block={{ type: "image", label: block.label, imageId: block.imageId }} scope={scope} t={t} refresh={imageRefresh} />
         {block.link?.type === "external" && <PreviewLink href={block.link.href} label={t("Banner destination")} external />}
         {block.link?.type === "page" && <span>{t("Destination page")}</span>}
+        {block.link?.type === "native" && <span>{t("Native website content")}</span>}
       </section>;
       if (block.type === "image" || block.type === "gallery") {
         return <WebsitePageImageBlockPreview key={index} block={block} scope={scope} t={t} refresh={imageRefresh} />;

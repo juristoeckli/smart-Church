@@ -4,14 +4,14 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import {
   isValidWebsitePageParent, isWebsitePageSlug, maxRevision, normalizeWebsitePageContent, normalizeWebsitePageId, normalizeWebsiteOverviewSettings,
-  websitePageAssetIds, websitePageBlockLinkIds, websitePageContentImageIds, websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
+  websitePageAssetIds, websitePageBlockLinkIds, websitePageBlockNativeTargets, websitePageContentImageIds, websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
   type WebsitePageMetadata,
 } from "./model.js";
 import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./publication-source.js";
 import { registerPublicWebsitePages } from "./public-page.js";
 import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from "./image-library.js";
 import { readWebsitePageAssetMetadata, registerWebsitePageAssetLibrary } from "./asset-library.js";
-import { websitePageHeaderLinkIds, websitePageHeaderVideoIds } from "./header-slides.js";
+import { websitePageHeaderLinkIds, websitePageHeaderNativeTargets, websitePageHeaderVideoIds } from "./header-slides.js";
 import { flattenWebsitePageBlocks } from "./page-containers.js";
 import { readWebsiteContactForm, registerWebsiteContactForms } from "./contact-forms.js";
 import { startWebsiteContactFormDeliveryWorker } from "./contact-form-deliveries.js";
@@ -32,6 +32,7 @@ import { hashWebsitePagePassword, isValidWebsitePagePassword, isWebsitePagePassw
 import { registerWebsiteSidebarLibrary, websiteSidebarSelectionScoped } from "./sidebar-library.js";
 import { nativePresentationContent, registerWebsiteNativePresentation } from "./native-content-presentation.js";
 import { listWebsiteNativeContent, isWebsiteNativeContentSelectable } from "./native-content-source.js";
+import { listWebsiteNativeLinkTargets, nativeLinkTargetsAreScoped } from "./native-content-links.js";
 import { normalizeOverviewVisitorQuery } from "./overview-filters.js";
 import { isWebsiteOverviewSelectable, readWebsiteOverview } from "./overview-source.js";
 import { isWebsitePageCalendarSelectable, listWebsitePageCalendars, readWebsitePageCalendarContent } from "./calendar-content.js";
@@ -266,6 +267,11 @@ async function pageLinksAreScoped(
       if (!retainedPeople.has(id) && !await isWebsitePagePeopleSectionSelectable(client, departmentId, id)) return false;
     }
   }
+  const nativeTargets = (entry?: PageReferences) => [
+    ...flattenWebsitePageBlocks(entry?.blocks ?? []).flatMap(websitePageBlockNativeTargets),
+    ...websitePageHeaderNativeTargets(entry?.header),
+  ];
+  if (!await nativeLinkTargetsAreScoped(client, departmentId, nativeTargets(content), nativeTargets(previous))) return false;
   const pageTargets = (entry?: PageReferences) => [
     ...(flattenWebsitePageBlocks(entry?.blocks ?? []).flatMap(websitePageBlockLinkIds)),
     ...websitePageHeaderLinkIds(entry?.header),
@@ -441,6 +447,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const id = normalizeWebsitePageId(request.params.id);
     return id ? operate(request, reply, write, run(id)) : reply.code(404).send(missing);
   }
+
+  app.get<{ Querystring: { family: "calendar" | "groups" | "news"; q?: string; offset?: number } }>(base + "/native-link-targets", {
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["family"], properties: {
+      family: { type: "string", enum: ["calendar", "groups", "news"] }, q: { type: "string", maxLength: 120 },
+      offset: { type: "integer", minimum: 0, maximum: 100000 },
+    } } },
+  }, (request, reply) => operate(request, reply, false, async (client, departmentId) => result(await listWebsiteNativeLinkTargets(
+    client, departmentId, request.query.family, request.query.q?.trim() ?? "", request.query.offset ?? 0))));
 
   app.get<{ Querystring: { q?: string } }>(base + "/people-sections", {
     schema: { querystring: { type: "object", additionalProperties: false, properties: { q: { type: "string", maxLength: 120 } } } },

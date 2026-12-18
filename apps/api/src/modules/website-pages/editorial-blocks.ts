@@ -1,6 +1,6 @@
-import { maxWebsitePageHeaderAutoplaySeconds, minWebsitePageHeaderAutoplaySeconds, type WebsitePageHeaderLink } from "./header-slides.js";
-import { normalizeWebsitePageId, normalizeWebsitePublicLink, websitePageLine } from "./model.js";
-import type { WebsiteVisibility } from "@smart-church/contracts";
+import { maxWebsitePageHeaderAutoplaySeconds, minWebsitePageHeaderAutoplaySeconds, normalizeWebsitePageHeaderLink, type WebsitePageHeaderLink } from "./header-slides.js";
+import { normalizeWebsitePageId, websitePageLine } from "./model.js";
+import type { WebsiteNativeContentTarget, WebsiteVisibility } from "@smart-church/contracts";
 import { splitWebsiteVisibility } from "./visibility-metadata.js";
 
 export const maxWebsiteEditorialTeaserCards = 6;
@@ -51,21 +51,9 @@ function normalizeText(value: unknown) {
   return clean.length <= maxWebsiteEditorialTextLength ? clean : null;
 }
 
-function normalizeLink(value: unknown): WebsitePageHeaderLink | null {
-  if (hasFields(value, ["type", "href"]) && value.type === "external") {
-    const href = normalizeWebsitePublicLink(value.href);
-    return href ? { type: "external", href } : null;
-  }
-  if (hasFields(value, ["type", "pageId"]) && value.type === "page") {
-    const pageId = normalizeWebsitePageId(value.pageId);
-    return pageId ? { type: "page", pageId } : null;
-  }
-  return null;
-}
-
 function normalizeAction(labelValue: unknown, linkValue: unknown): WebsiteEditorialAction | null {
   const label = normalizeLine(labelValue, true);
-  const link = normalizeLink(linkValue);
+  const link = normalizeWebsitePageHeaderLink(linkValue);
   return label && link ? { label, link } : null;
 }
 
@@ -122,6 +110,12 @@ export function websiteEditorialBlockImageIds(block: WebsiteEditorialBlock): str
   if (block.type === "button") return [];
   const cards = block.type === "teaser" ? block.cards : block.slides;
   return [...new Set(cards.flatMap(card => card.imageId ? [card.imageId] : []))];
+}
+
+export function websiteEditorialBlockNativeTargets(block: WebsiteEditorialBlock): WebsiteNativeContentTarget[] {
+  if (block.type === "button") return block.link.type === "native" ? [block.link.target] : [];
+  const cards = block.type === "teaser" ? block.cards : block.slides;
+  return cards.flatMap(card => card.action?.link.type === "native" ? [card.action.link.target] : []);
 }
 
 export function websiteEditorialBlockPageIds(block: WebsiteEditorialBlock): string[] {

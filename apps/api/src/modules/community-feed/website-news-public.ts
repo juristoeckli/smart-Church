@@ -271,7 +271,7 @@ async function nativeNewsChoices(client: PoolClient, departmentId: string, q: st
       SELECT 'news-manual',id,title FROM community_website_news_manual_articles WHERE department_id=$1
     )
     SELECT kind,id,title FROM choices
-     WHERE ($4='' OR strpos(lower(title),lower($4))>0)
+     WHERE ($4='' OR strpos(lower(title),lower($4))>0 OR id::text=lower($4))
        AND ($5::text IS NULL OR (kind=$5 AND id=$6::uuid))
      ORDER BY lower(title),kind,id LIMIT $7 OFFSET $8`,
     [departmentId, page.publicationId, groups.map(group => group.id), q, target?.kind ?? null, target?.id ?? null, target ? 1 : 51, offset]);

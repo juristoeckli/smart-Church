@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import type { ModuleContext } from "../../module-registry";
 import { WebsitePageImageBlockFields, WebsitePageImageBlockPreview } from "./WebsitePageImageBlocks";
-import { type WebsiteVisibility } from "@smart-church/contracts";
+import { normalizeWebsiteNativeContentTarget, type WebsiteNativeContentTarget, type WebsiteVisibility } from "@smart-church/contracts";
+import { NativeDestination } from "./NativeDestination";
 import { WebsiteVisibilityFields, websiteVisibilityReady } from "./WebsiteVisibilityFields";
 import "./website-editorial-blocks.css";
 
-type EditorialLink = { type: "page"; pageId: string } | { type: "external"; href: string };
+type EditorialLink = { type: "page"; pageId: string } | { type: "external"; href: string } | { type: "native"; target: WebsiteNativeContentTarget | null };
 type EditorialAction = { label: string; link: EditorialLink };
 type EditorialCard = { title: string; text: string; imageId: string | null; action: EditorialAction | null; visibility?: WebsiteVisibility };
 type EditorialButton = EditorialAction & { type: "button"; style: "filled" | "outline" };
@@ -41,6 +42,7 @@ export const emptyWebsiteSliderBlock: EditorialSlider = { type: "slider", label:
 function actionReady(action: EditorialAction) {
   if (!action.label.trim()) return false;
   if (action.link.type === "page") return Boolean(action.link.pageId);
+  if (action.link.type === "native") return Boolean(normalizeWebsiteNativeContentTarget(action.link.target));
   try { return new URL(action.link.href.trim()).protocol === "https:"; }
   catch { return false; }
 }
@@ -147,13 +149,15 @@ function ActionFields({ value, departmentId, t, change }: {
     </label>
     <label>{t("Link destination type")}
       <select value={value.link.type} onChange={event => change({ ...value, link: event.target.value === "page"
-        ? { type: "page", pageId: "" } : { type: "external", href: "" } })}>
-        <option value="page">{t("Website page")}</option><option value="external">{t("External HTTPS link")}</option>
+        ? { type: "page", pageId: "" } : event.target.value === "native" ? { type: "native", target: null } : { type: "external", href: "" } })}>
+        <option value="page">{t("Website page")}</option><option value="native">{t("Native website content")}</option><option value="external">{t("External HTTPS link")}</option>
       </select>
     </label>
     {value.link.type === "page"
       ? <PageDestination departmentId={departmentId} pageId={value.link.pageId} t={t}
         select={pageId => change({ ...value, link: { type: "page", pageId } })} />
+      : value.link.type === "native" ? <NativeDestination departmentId={departmentId} target={value.link.target} t={t}
+        select={target => change({ ...value, link: { type: "native", target } })} />
       : <label>{t("HTTPS destination")}
         <input type="url" required pattern="[Hh][Tt][Tt][Pp][Ss]://.+" maxLength={2000} value={value.link.href}
           onChange={event => change({ ...value, link: { type: "external", href: event.target.value } })} />

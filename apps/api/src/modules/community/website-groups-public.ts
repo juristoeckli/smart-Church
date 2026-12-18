@@ -362,7 +362,7 @@ export async function listWebsiteGroupNativeContent(client: Db, departmentId: st
       UNION ALL
       SELECT 'group-manual',entry.id,entry.title FROM community_website_manual_groups entry WHERE entry.department_id=$1
     )
-    SELECT kind,id,title FROM choices WHERE $3='' OR strpos(lower(title),lower($3))>0
+    SELECT kind,id,title FROM choices WHERE $3='' OR strpos(lower(title),lower($3))>0 OR id::text=lower($3)
     ORDER BY lower(title),id,kind LIMIT 51 OFFSET $4`, [departmentId, null, q.trim(), offset]);
   return { items: rows.slice(0, 50), nextOffset: rows.length > 50 ? offset + 50 : null };
 }

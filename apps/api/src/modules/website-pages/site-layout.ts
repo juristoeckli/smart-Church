@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { normalizeWebsiteNativeContentTarget, type WebsiteNativeContentTarget } from "@smart-church/contracts";
+import { nativeLinkTargetsAreScoped } from "./native-content-links.js";
 import { maxRevision, normalizeWebsitePageId, normalizeWebsitePublicLink, websitePageLine, websitePageRevision, websitePagesModuleId } from "./model.js";
 
 const headerLayouts = ["stacked", "inline", "centered"] as const;
@@ -12,7 +14,8 @@ const footerControls = /[^\P{Cc}\t\n]/u;
 
 type LinkStyle = (typeof linkStyles)[number];
 export type WebsiteSiteLayoutLink = { kind: "page"; label: string; pageId: string; style: LinkStyle }
-  | { kind: "external"; label: string; href: string; style: LinkStyle };
+  | { kind: "external"; label: string; href: string; style: LinkStyle }
+  | { kind: "native"; label: string; target: WebsiteNativeContentTarget; style: LinkStyle };
 export type WebsiteSiteLayout = {
   headerLayout: (typeof headerLayouts)[number];
   headerTone: (typeof surfaceTones)[number];
@@ -60,6 +63,12 @@ function normalizeLayoutLink(value: unknown): WebsiteSiteLayoutLink | null {
     const style = choose(value.style, linkStyles);
     return label && pageId && style ? { kind: "page", label, pageId, style } : null;
   }
+  if (exactFields(value, ["kind", "label", "target", "style"]) && value.kind === "native") {
+    const label = websitePageLine(value.label, 120, true);
+    const target = normalizeWebsiteNativeContentTarget(value.target);
+    const style = choose(value.style, linkStyles);
+    return label && target && style ? { kind: "native", label, target, style } : null;
+  }
   if (!exactFields(value, ["kind", "label", "href", "style"]) || value.kind !== "external") return null;
   const label = websitePageLine(value.label, 120, true);
   const href = normalizeWebsitePublicLink(value.href);
@@ -97,6 +106,10 @@ export function normalizeWebsiteSiteLayout(value: unknown): WebsiteSiteLayout | 
     headerLayout, headerTone, footerTone, stickyHeader, showHomeLink, showHeaderLogo, showFooterLogo, footerDisplay,
     footerText, backToTop, headerActions, footerLinks,
   };
+}
+
+export function websiteLayoutNativeTargets(layout: WebsiteSiteLayout): WebsiteNativeContentTarget[] {
+  return [...layout.headerActions, ...layout.footerLinks].flatMap(link => link.kind === "native" ? [link.target] : []);
 }
 
 export function websiteLayoutPageIds(layout: WebsiteSiteLayout): string[] {
@@ -140,7 +153,7 @@ async function layoutPagesBelongToSite(client: Queryable, departmentId: string, 
   return ids.every(id => existingPages.get(id) ?? retainedPages.has(id));
 }
 
-export async function saveWebsiteSiteLayout(client: Queryable, departmentId: string, body: unknown): Promise<SaveResult> {
+export async function saveWebsiteSiteLayout(client: PoolClient, departmentId: string, body: unknown): Promise<SaveResult> {
   if (!exactFields(body, [...layoutKeys, "expectedRevision"])) return { status: 400, body: invalid };
   const { expectedRevision, ...values } = body;
   const layout = normalizeWebsiteSiteLayout(values);
@@ -150,7 +163,10 @@ export async function saveWebsiteSiteLayout(client: Queryable, departmentId: str
   const revision = previous?.revision ?? 0;
   if (revision !== expectedRevision) return { status: 409, body: stale };
   const previousLayout = previous?.layout ?? defaultWebsiteSiteLayout;
-  if (!await layoutPagesBelongToSite(client, departmentId, layout, previousLayout)) return { status: 400, body: invalidPage };
+  if (!await layoutPagesBelongToSite(client, departmentId, layout, previousLayout)
+    || !await nativeLinkTargetsAreScoped(client, departmentId, websiteLayoutNativeTargets(layout), websiteLayoutNativeTargets(previousLayout))) {
+    return { status: 400, body: invalidPage };
+  }
   if (isDeepStrictEqual(layout, previousLayout)) return { status: 200, body: { ...layout, revision } };
   if (revision >= maxRevision) return { status: 409, body: stale };
 

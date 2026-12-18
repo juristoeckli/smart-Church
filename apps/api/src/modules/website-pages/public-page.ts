@@ -608,6 +608,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
       return renderWebsitePageContainer(language, block, path, renderBlock);
     if (block.type === "text") return `<p class="block">${escapeHtml(block.text)}</p>`;
     if (block.type === "formatted-text") return renderWebsiteFormattedText(block.text);
+    if (block.type === "native-link") return `<p class="block">${sourceLink(block.href, block.label)}</p>`;
     if (block.type === "expandable") return `<details class="block disclosure"${block.open ? " open" : ""}><summary>${escapeHtml(block.label)}</summary><p>${escapeHtml(block.text)}</p></details>`;
     if (block.type === "people") return `<section class="people-block"><h2>${escapeHtml(block.title)}</h2><ul class="people-cards">${block.cards.map(card => `<li><article>
       ${card.portrait ? `<figure><img src="${escapeHtml(card.portrait.href)}" alt="${escapeHtml(card.portrait.altText)}" loading="lazy">${card.portrait.credit ? `<figcaption>${escapeHtml(card.portrait.credit)}</figcaption>` : ""}</figure>` : ""}

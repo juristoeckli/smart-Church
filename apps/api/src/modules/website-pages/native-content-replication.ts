@@ -67,7 +67,7 @@ const targetTables: Record<WebsiteNativeContentKind, string> = {
   "news-manual": "community_website_news_manual_articles",
 };
 
-export async function checkWebsiteNativePresentationScope(db: Db, departmentId: string, rows: WebsiteNativePresentationSnapshot[]) {
+export async function checkWebsiteNativePresentationScope(db: Db, departmentId: string, rows: readonly Pick<WebsiteNativePresentationSnapshot, "kind" | "content_id">[]) {
   const checks = Object.entries(targetTables).map(([kind, table]) => ({
     table, ids: rows.filter(row => row.kind === kind).map(row => row.content_id),
   })).filter(check => check.ids.length);
@@ -86,7 +86,7 @@ export async function checkWebsiteNativePresentationScope(db: Db, departmentId: 
 
 /** Deleted targets remain dormant, but reject any matching record supplied for another location. */
 export function checkWebsiteNativePresentationDependencies(
-  rows: WebsiteNativePresentationSnapshot[], sourceDepartmentId: string, dependencies: ReadonlyMap<string, unknown>,
+  rows: readonly Pick<WebsiteNativePresentationSnapshot, "kind" | "content_id">[], sourceDepartmentId: string, dependencies: ReadonlyMap<string, unknown>,
 ) {
   if (!rows.length) return;
   const core = dependencies.get("core-site");

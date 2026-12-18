@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { isWebsitePageAccessGranted } from "./public-page-password.js";
 import type { WebsiteOverviewSettings, WebsiteOverviewVisitorQuery, WebsiteShareChannel } from "@smart-church/contracts";
 import {
-  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, visibleWebsitePageContent, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
+  isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, visibleWebsitePageContent, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId, websitePageBlockNativeTargets,
   type WebsitePageBlock, type WebsitePageContent, type WebsitePageLeafBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav, type WebsitePageTones,
 } from "./model.js";
 
@@ -16,16 +16,16 @@ import { isWebsiteContactFormBlockOpen, type WebsiteContactFormBlock } from "./c
 import { isWebsiteContactFormAccepting, readWebsiteContactForm, type WebsiteContactForm } from "./contact-forms.js";
 import { websiteContactFormAction } from "./contact-submissions.js";
 import type { PublicWebsiteEditorialBlock, PublicWebsiteEditorialCard } from "./editorial-presentation.js";
-import type { WebsitePageBlockTree } from "./page-containers.js";
+import { flattenWebsitePageBlocks, type WebsitePageBlockTree } from "./page-containers.js";
 import type { WebsiteEditorialCard } from "./editorial-blocks.js";
 import { websitePageAssetHref } from "./public-asset.js";
-import { websitePageHeaderVideoIds, type WebsitePageHeader } from "./header-slides.js";
+import { websitePageHeaderVideoIds, websitePageHeaderNativeTargets, type WebsitePageHeader, type WebsitePageHeaderLink } from "./header-slides.js";
 import type { PublicWebsitePageHeader, PublicWebsitePageHeaderImage, PublicWebsitePageHeaderSlide } from "./page-header-presentation.js";
 import { websitePageImageHref } from "./public-image.js";
 import { readPublicWebsiteSiteIdentity, type WebsiteSiteIdentity } from "./site-identity.js";
 import { readPublicWebsiteSiteAppearance, type WebsiteSiteAppearance } from "./site-appearance.js";
 import { readPublicWebsiteSiteBranding, type PublicWebsiteSiteBranding } from "./site-branding.js";
-import { defaultWebsiteSiteLayout, readPublicWebsiteSiteLayout, type WebsiteSiteLayout, type WebsiteSiteLayoutLink } from "./site-layout.js";
+import { defaultWebsiteSiteLayout, readPublicWebsiteSiteLayout, websiteLayoutNativeTargets, type WebsiteSiteLayout, type WebsiteSiteLayoutLink } from "./site-layout.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaSource } from "./media-source.js";
 import { normalizeWebsiteExternalSource, type WebsiteExternalSource } from "./external-source.js";
 import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
@@ -33,6 +33,7 @@ import { readWebsiteOverview, type WebsiteOverviewContent } from "./overview-sou
 import { readWebsiteSiteSharing } from "./site-sharing.js";
 import { readPublishedNativeContentReference, type WebsiteNativeDetail } from "./native-content-source.js";
 import { websiteNativeContentHref, websiteNativeMediaQuery, type WebsiteNativeContentTarget } from "./native-content-path.js";
+import { resolveWebsiteNativeLink } from "./native-content-links.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
@@ -40,7 +41,8 @@ type PublishedNode = Pick<WebsitePageGraphNode, "id" | "slug" | "published">;
 type PublicSettings = { departmentId: string; siteId: string; title: string; homePageId: string | null };
 type PublicImage = WebsitePageImageMetadata & { href: string };
 type PublicBlock = WebsitePageBlockTree<PublicLeafBlock>;
-type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "page" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" | "external-service" | "banner" }>
+type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "page" | "native-link" | "people" | "calendar" | "groups" | "news" | "image" | "gallery" | "audio" | "video" | "asset" | "contact-form" | "button" | "teaser" | "slider" | "external-service" | "banner" }>
+  | { type: "native-link"; label: string; href: string }
   | { type: "people"; title: string; cards: WebsitePagePeopleContent["cards"] }
   | { type: "calendar"; title: string; agendaHref: string; occurrences: WebsitePageCalendarContent["occurrences"] }
   | { type: "groups"; title: string; directoryHref: string; groups: WebsitePageGroupsContent["groups"] }
@@ -178,6 +180,16 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
   const forms = new Map<string, WebsiteContactForm | undefined>();
   const sidebarBlocks = await readWebsiteSidebarBlocks(client, site.departmentId, content, now);
   const combinedContent = { ...content, blocks: [...content.blocks, ...sidebarBlocks] };
+  const layout = await readPublicWebsiteSiteLayout(client, site.departmentId) ?? defaultWebsiteSiteLayout;
+  const nativeTargets = [...flattenWebsitePageBlocks(combinedContent.blocks).flatMap(websitePageBlockNativeTargets),
+    ...websitePageHeaderNativeTargets(content.header), ...websiteLayoutNativeTargets(layout)];
+  const nativeDestinations = new Map<string, string | null>();
+  const nativeKey = (target: WebsiteNativeContentTarget) => JSON.stringify([target.sourceId, target.kind, target.id, target.occurrence]);
+  for (const target of nativeTargets) {
+    const key = nativeKey(target);
+    if (!nativeDestinations.has(key)) nativeDestinations.set(key, await resolveWebsiteNativeLink(client, site.departmentId, siteId, target));
+  }
+  const nativeHref = (target: WebsiteNativeContentTarget) => nativeDestinations.get(nativeKey(target)) ?? null;
   const media = await readWebsitePageImageMetadata(client, site.departmentId, websitePageContentImageIds(combinedContent));
   const assets = await readWebsitePageAssetMetadata(client, site.departmentId,
     [...websitePageAssetIds(combinedContent.blocks), ...websitePageHeaderVideoIds(content.header)]);
@@ -188,8 +200,9 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
   };
   const resolveVideo = (idValue: string | null) => idValue && assets.get(idValue)?.kind === "video"
     ? assetHref(idValue) : null;
-  function resolveEditorialHref(link: { type: "external"; href: string } | { type: "page"; pageId: string }) {
+  function resolveEditorialHref(link: WebsitePageHeaderLink) {
     if (link.type === "external") return link.href;
+    if (link.type === "native") return nativeHref(link.target);
     const destination = graph.paths.get(link.pageId);
     return destination ? "/api/public/website-pages/" + siteId + destination.path : null;
   }
@@ -202,8 +215,7 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
       action: card.action && href ? { label: card.action.label, href } : null };
   }
   const slides = content.header?.slides.flatMap((slide): PublicWebsitePageHeaderSlide[] => {
-    const pageLink = slide.link?.type === "page" ? graph.paths.get(slide.link.pageId)?.path : null;
-    const href = slide.link?.type === "external" ? slide.link.href : pageLink ? "/api/public/website-pages/" + siteId + pageLink : null;
+    const href = slide.link ? resolveEditorialHref(slide.link) : null;
     const { label } = slide;
     if (slide.type === "image") {
       const primary = resolveImage(slide.imageId);
@@ -315,6 +327,9 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
       } else if (item.type === "audio" || item.type === "video") {
         const source = normalizeWebsiteMediaSource(item.url);
         if (source) blocks.push({ type: "media", title: item.label, source });
+      } else if (item.type === "native-link") {
+        const href = nativeHref(item.target);
+        if (href) blocks.push({ type: "native-link", label: item.label, href });
       } else if (item.type !== "page") blocks.push(item);
       else {
         const href = graph.paths.get(item.pageId)?.path;
@@ -330,10 +345,9 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
   const identity = await readPublicWebsiteSiteIdentity(client, site.departmentId);
   const appearance = await readPublicWebsiteSiteAppearance(client, site.departmentId);
   const branding = await readPublicWebsiteSiteBranding(client, site.departmentId);
-  const layout = await readPublicWebsiteSiteLayout(client, site.departmentId) ?? defaultWebsiteSiteLayout;
   const resolveLinks = (links: WebsiteSiteLayoutLink[]): ResolvedWebsiteSiteLink[] => links.flatMap(link => {
     const path = link.kind === "page" ? graph.paths.get(link.pageId)?.path : null;
-    const href = link.kind === "external" ? link.href : path ? "/api/public/website-pages/" + siteId + path : null;
+    const href = link.kind === "external" ? link.href : link.kind === "native" ? nativeHref(link.target) : path ? "/api/public/website-pages/" + siteId + path : null;
     return href ? [{ label: link.label, href, style: link.style }] : [];
   });
   const siteLayout = { ...layout, headerActions: resolveLinks(layout.headerActions), footerLinks: resolveLinks(layout.footerLinks) };

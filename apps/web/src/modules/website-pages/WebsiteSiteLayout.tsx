@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { normalizeWebsiteNativeContentTarget, type WebsiteNativeContentTarget } from "@smart-church/contracts";
+import { NativeDestination } from "./NativeDestination";
 import "./website-site-layout.css";
 
 type Tone = "canvas" | "panel" | "accent";
 type LinkFields = { label: string; style: "link" | "button" };
-type SiteLink = LinkFields & ({ kind: "page"; pageId: string } | { kind: "external"; href: string });
+type SiteLink = LinkFields & ({ kind: "page"; pageId: string } | { kind: "external"; href: string } | { kind: "native"; target: WebsiteNativeContentTarget | null });
 type LinkList = "headerActions" | "footerLinks";
 type SiteLayout = {
   revision: number; headerLayout: "stacked" | "inline" | "centered";
@@ -50,14 +52,14 @@ function Choice<K extends string>({ label, value, options, onChange, t }: {
   </label>;
 }
 
-function LinkEditor({ link, choices, update, t }: {
-  link: SiteLink; choices: Pages["pages"]; update: (value: SiteLink) => void; t: Translate;
+function LinkEditor({ link, choices, departmentId, update, t }: {
+  link: SiteLink; choices: Pages["pages"]; departmentId: string; update: (value: SiteLink) => void; t: Translate;
 }) {
   return <>
     <label>{t("Link label")}<input required maxLength={120} value={link.label} onChange={event => update({ ...link, label: event.target.value })} /></label>
-    <Choice label="Link destination type" value={link.kind} options={{ page: "Website page", external: "External HTTPS link" }} t={t}
+    <Choice label="Link destination type" value={link.kind} options={{ page: "Website page", native: "Native website content", external: "External HTTPS link" }} t={t}
       onChange={kind => update(kind === "page" ? { kind, label: link.label, style: link.style, pageId: "" }
-        : { kind, label: link.label, style: link.style, href: "" })} />
+        : kind === "native" ? { kind, label: link.label, style: link.style, target: null } : { kind, label: link.label, style: link.style, href: "" })} />
     {link.kind === "page" ? <label>{t("Destination page")}
       <select required value={link.pageId} onChange={event => update({ ...link, pageId: event.target.value })}>
         <option value="">{t("Choose a page")}</option>
@@ -66,7 +68,8 @@ function LinkEditor({ link, choices, update, t }: {
           {page.published?.title ?? page.draft.title}{page.published ? "" : " (" + t("Draft") + ")"}
         </option>)}
       </select>
-    </label> : <label>{t("HTTPS destination")}<input type="url" required maxLength={2000} value={link.href}
+    </label> : link.kind === "native" ? <NativeDestination departmentId={departmentId} target={link.target} t={t}
+      select={target => update({ ...link, target })} /> : <label>{t("HTTPS destination")}<input type="url" required maxLength={2000} value={link.href}
       onChange={event => update({ ...link, href: event.target.value })} /></label>}
     <Choice label="Link style" value={link.style} options={{ link: "Text link", button: "Button" }} t={t}
       onChange={style => update({ ...link, style })} />
@@ -118,7 +121,7 @@ export function WebsiteSiteLayout({ departmentId, csrfToken, publicEnabled, t, o
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft || pending.current) return;
+    if (!draft || pending.current || [...draft.headerActions, ...draft.footerLinks].some(link => link.kind === "native" && !normalizeWebsiteNativeContentTarget(link.target))) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true); setError(""); setNotice("");
@@ -182,7 +185,7 @@ export function WebsiteSiteLayout({ departmentId, csrfToken, publicEnabled, t, o
           <legend>{t(listConfig[list].title)}</legend>
           {draft[list].map((link, index) => <fieldset key={index} className="website-layout-link">
             <legend>{t(list === "headerActions" ? "Header action" : "Footer link")} {index + 1}</legend>
-            <LinkEditor link={link} choices={pages?.pages ?? []} update={next => changeLink(list, index, next)} t={t} />
+            <LinkEditor link={link} choices={pages?.pages ?? []} departmentId={departmentId} update={next => changeLink(list, index, next)} t={t} />
             <div className="website-page-actions">
               <button type="button" disabled={index === 0} onClick={() => move(list, index, -1)}>{t("Move up")}</button>
               <button type="button" disabled={index === draft[list].length - 1} onClick={() => move(list, index, 1)}>{t("Move down")}</button>
@@ -194,7 +197,7 @@ export function WebsiteSiteLayout({ departmentId, csrfToken, publicEnabled, t, o
           ] })}>{t(listConfig[list].add)}</button>
         </fieldset>)}
         <div className="website-page-actions">
-          <button type="submit" disabled={JSON.stringify(draft) === JSON.stringify(saved)}>{t("Save website layout")}</button>
+          <button type="submit" disabled={JSON.stringify(draft) === JSON.stringify(saved) || [...draft.headerActions, ...draft.footerLinks].some(link => link.kind === "native" && !normalizeWebsiteNativeContentTarget(link.target))}>{t("Save website layout")}</button>
           <span>{t(publicEnabled ? "Changes apply to the public website when saved." : "Changes apply when the public website is enabled.")}</span>
         </div>
       </fieldset>

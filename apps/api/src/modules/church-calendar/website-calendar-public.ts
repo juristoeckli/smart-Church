@@ -199,9 +199,10 @@ function occurrenceKey(occurrence: WebsiteCalendarReference) {
   return occurrence.appointmentId + ":" + occurrence.originalStart;
 }
 
-async function readCachedLiveOccurrences(client: PoolClient, settings: Settings, calendarIds: string[], window: WebsiteCalendarWindow, topics?: readonly string[]) {
+async function readCachedLiveOccurrences(client: PoolClient, settings: Settings, calendarIds: string[], window: WebsiteCalendarWindow, topics?: readonly string[], search?: { q: string; offset: number; limit: number }) {
   const occurrences: WebsiteCalendarOccurrence[] = [];
-  const limit = Math.min(settings.displayLimit, 100);
+  const limit = search?.limit ?? Math.min(settings.displayLimit, 100);
+  let skipped = 0;
   let cursor: CachedReference | undefined;
   while (calendarIds.length && occurrences.length < limit) {
     const { rows }: { rows: CachedReference[] } = await client.query<CachedReference>(
@@ -230,11 +231,11 @@ async function readCachedLiveOccurrences(client: PoolClient, settings: Settings,
       const occurrence = visible.get(occurrenceKey(cached));
       if (occurrence?.calendarId !== cached.calendarId || occurrence.startsAt !== cached.startsAt
         || (topics && !(topicMatches && topicMatches.get(occurrenceKey(occurrence))?.length))) continue;
-      occurrences.push({
-        ...occurrence,
-        title: cached.previewTitle ?? occurrence.title,
-        description: cached.previewText ?? occurrence.description,
-      });
+      const title = cached.previewTitle ?? occurrence.title;
+      if (search && !title.toLowerCase().includes(search.q) && !occurrence.startsAt.toLowerCase().includes(search.q)
+        && occurrence.appointmentId !== search.q) continue;
+      if (search && skipped < search.offset) { skipped++; continue; }
+      occurrences.push({ ...occurrence, title, description: cached.previewText ?? occurrence.description });
       if (occurrences.length === limit) break;
     }
     if (rows.length < cacheBatchSize) break;
@@ -473,6 +474,33 @@ export async function listWebsiteCalendarNativeContent(client: PoolClient, depar
     WHERE strpos(lower(content.title),lower($2))>0 OR $2=''
     ORDER BY lower(content.title),content.kind,content.id LIMIT 51 OFFSET $3`, [departmentId, q, offset]);
   return { items: rows.slice(0, 50), nextOffset: rows.length > 50 ? offset + 50 : null };
+}
+
+/** Select exact native link targets, including each current public occurrence independently of the agenda limit. */
+export async function listWebsiteCalendarNativeLinkTargets(client: PoolClient, departmentId: string, sourceId: string, q: string, offset: number) {
+  if (!await calendarNativeChoicesAvailable(client)) return { items: [], nextOffset: null };
+  const manualWhere = `FROM church_calendar_website_manual_appointments manual
+    JOIN church_calendar_website_settings settings USING(department_id)
+    JOIN departments site ON site.id=manual.department_id
+    WHERE manual.department_id=$1 AND settings.page_id=$2 AND 'church-calendar'=ANY(site.enabled_modules)
+      AND (strpos(lower(manual.title),lower($3))>0 OR strpos(lower(to_char(manual.starts_at,'YYYY-MM-DD"T"HH24:MI:SS')),lower($3))>0 OR manual.id::text=lower($3) OR $3='')`;
+  const { rows: [total] } = await client.query<{ count: number }>(`SELECT count(*)::int AS count ${manualWhere}`, [departmentId, sourceId, q]);
+  const manualCount = total?.count ?? 0;
+  const { rows } = await client.query<{ id: string; title: string; detail: string }>(`SELECT manual.id,manual.title,
+    to_char(manual.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS detail ${manualWhere}
+    ORDER BY manual.starts_at,manual.id LIMIT 51 OFFSET $4`, [departmentId, sourceId, q, offset]);
+  type Choice = { target: import("../website-pages/native-content-path.js").WebsiteNativeContentTarget; title: string; detail?: string };
+  const items: Choice[] = rows.map(row => ({ target: { sourceId, kind: "calendar-manual", id: row.id, occurrence: null }, title: row.title, detail: row.detail }));
+  if (items.length < 51) {
+    const settings = await readPublishedWebsiteCalendarSettings(client, sourceId, departmentId);
+    if (settings) {
+      const occurrences = await readCachedLiveOccurrences(client, settings, settings.calendarIds, restrictedWindow(settings, null), undefined,
+        { q: q.toLowerCase(), offset: Math.max(0, offset - manualCount), limit: 51 - items.length });
+      items.push(...occurrences.map(occurrence => ({ target: { sourceId, kind: "calendar-imported" as const, id: occurrence.appointmentId, occurrence: occurrence.originalStart },
+        title: occurrence.title, detail: occurrence.startsAt })));
+    }
+  }
+  return { items: items.slice(0, 50), nextOffset: items.length > 50 ? offset + 50 : null };
 }
 
 export async function isWebsiteCalendarNativeContentSelectable(

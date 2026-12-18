@@ -4,7 +4,7 @@ import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import {
   isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId,
-  websitePageAssetIds, websitePageBlockLinkIds, websitePageContentImageIds, websitePageLine, websitePageRevision, type WebsitePageContent,
+  websitePageAssetIds, websitePageBlockLinkIds, websitePageBlockNativeTargets, websitePageContentImageIds, websitePageLine, websitePageRevision, type WebsitePageContent,
 } from "./model.js";
 import { emptyWebsiteSidebarSnapshot, hasWebsiteSidebar, inspectWebsiteSidebar, loadWebsiteSidebarSnapshot, readWebsiteSidebarSnapshot, restoreWebsiteSidebar, type WebsiteSidebarSnapshot } from "./sidebar-replication.js";
 import { inspectWebsitePagePasswords, loadWebsitePagePasswords, normalizeWebsitePagePasswords, restoreWebsitePagePasswords, type WebsitePagePasswordSnapshot } from "./password-replication.js";
@@ -12,7 +12,7 @@ import { checkWebsiteNativePresentationDependencies, checkWebsiteNativePresentat
   inspectWebsiteNativePresentations, loadWebsiteNativePresentations, maxNativePresentationSnapshotRecords, normalizeWebsiteNativePresentations,
   restoreWebsiteNativePresentations, type WebsiteNativePresentationSnapshot } from "./native-content-replication.js";
 import { flattenWebsitePageBlocks, isWebsitePageContainerType } from "./page-containers.js";
-import { websitePageHeaderLinkIds, websitePageHeaderVideoIds } from "./header-slides.js";
+import { websitePageHeaderLinkIds, websitePageHeaderNativeTargets, websitePageHeaderVideoIds } from "./header-slides.js";
 import {
   checkWebsiteContactFormScope, hasWebsiteContactForms, inspectWebsiteContactForms, loadWebsiteContactForms,
   maxWebsiteContactFormSnapshotRecords, protectWebsiteContactForms, restoreWebsiteContactForms,
@@ -38,7 +38,7 @@ import {
   normalizeWebsiteSiteBrandingSnapshot, readWebsiteSiteBrandingSnapshot, websiteBrandingImageIds, type WebsiteSiteBrandingSnapshot,
 } from "./site-branding.js";
 import {
-  normalizeWebsiteSiteLayoutSnapshot, readWebsiteSiteLayoutSnapshot, websiteLayoutPageIds, type WebsiteSiteLayoutSnapshot,
+  normalizeWebsiteSiteLayoutSnapshot, readWebsiteSiteLayoutSnapshot, websiteLayoutPageIds, websiteLayoutNativeTargets, type WebsiteSiteLayoutSnapshot,
 } from "./site-layout.js";
 import {
   normalizeWebsiteSiteSharingSnapshot, readWebsiteSiteSharingSnapshot, type WebsiteSiteSharingSnapshot,
@@ -47,6 +47,8 @@ import {
   checkWebsitePageRedirectScope, insertWebsitePageRedirects, loadWebsitePageRedirects, maxWebsitePageRedirectSnapshotRecords,
   protectWebsitePageRedirects, websitePageRedirectsFromSnapshot, type WebsitePageRedirectSnapshot,
 } from "./redirect-replication.js";
+import { nativeLinkTargetsAreForeign } from "./native-content-links.js";
+import type { WebsiteNativeContentTarget } from "./native-content-path.js";
 
 type Db = Pick<PoolClient, "query">;
 type Settings = {
@@ -80,11 +82,12 @@ const passwordVersion = 25 as const;
 const nativePresentationVersion = 26 as const;
 const nativeDescriptionVersion = 27 as const;
 const formattedTextVersion = 28 as const;
-const currentVersion = 29 as const;
+const sharingVersion = 29 as const;
+const currentVersion = 30 as const;
 const emptyContactForms: WebsiteContactFormSnapshot = { definitions: [], submissions: [], deliveries: [] };
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof overviewVersion | typeof passwordVersion | typeof nativePresentationVersion | typeof nativeDescriptionVersion | typeof formattedTextVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof overviewVersion | typeof passwordVersion | typeof nativePresentationVersion | typeof nativeDescriptionVersion | typeof formattedTextVersion | typeof sharingVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
@@ -102,6 +105,8 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderNativeLinkOmission = "The incoming standby snapshot omits existing Website Pages native content links.";
+const foreignNativeLink = "The Website Pages snapshot references native website content at another location.";
 const olderSharingOmission = "The incoming standby snapshot omits existing Website Pages sharing settings.";
 const olderFormattedTextOmission = "The incoming standby snapshot omits existing Website Pages formatted text.";
 const olderNativeDescriptionOmission = "The incoming standby snapshot omits existing Website Pages native content descriptions.";
@@ -202,7 +207,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== overviewVersion && version !== passwordVersion && version !== nativePresentationVersion && version !== nativeDescriptionVersion && version !== formattedTextVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== overviewVersion && version !== passwordVersion && version !== nativePresentationVersion && version !== nativeDescriptionVersion && version !== formattedTextVersion && version !== sharingVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -215,7 +220,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version >= sidebarVersion) fields.push("sidebar");
   if (version >= passwordVersion) fields.push("passwords");
   if (version >= nativePresentationVersion) fields.push("nativePresentations");
-  if (version >= currentVersion) fields.push("sharing");
+  if (version >= sharingVersion) fields.push("sharing");
   if (!hasFields(input, fields)
       || !isPageId(input.sourceDepartmentId)
       || (input.settings !== null && !isSettings(input.settings))
@@ -249,6 +254,7 @@ function readSnapshot(input: unknown): Snapshot {
   const graph = new Map(pages.map(page => [page.id, page]));
   const targets = blockTargets(pages, sidebar, nativePresentations);
   if (version < formattedTextVersion && targets.formattedText) throw new Error(invalid);
+  if (version < currentVersion && targets.nativeLinks.length) throw new Error(invalid);
   const previous = version < imageVersion ? targets : null;
   if (version < libraryVersion && targets.assets.size || version < contactVersion && targets.forms.size) throw new Error(invalid);
   const contactForms = version >= contactVersion ? websiteContactFormsFromSnapshot(input.contactForms, sourceDepartmentId, [...targets.forms]) : undefined;
@@ -271,9 +277,10 @@ function readSnapshot(input: unknown): Snapshot {
   const layout = version >= layoutVersion && input.layout !== null
     ? normalizeWebsiteSiteLayoutSnapshot(input.layout, sourceDepartmentId) : null;
   if (version >= layoutVersion && !isDeepStrictEqual(input.layout, layout)) throw new Error(invalid);
-  const sharing = version >= currentVersion && input.sharing !== null
+  if (version < currentVersion && layout && websiteLayoutNativeTargets(layout.layout).length) throw new Error(invalid);
+  const sharing = version >= sharingVersion && input.sharing !== null
     ? normalizeWebsiteSiteSharingSnapshot(input.sharing, sourceDepartmentId) : null;
-  if (version >= currentVersion && !isDeepStrictEqual(input.sharing, sharing)) throw new Error(invalid);
+  if (version >= sharingVersion && !isDeepStrictEqual(input.sharing, sharing)) throw new Error(invalid);
   if ((!settings && (pages.length > 0 || redirects?.length)) || graph.size !== pages.length
       || new Set(pages.map(page => page.slug)).size !== pages.length
       || (settings?.home_page_id && !graph.has(settings.home_page_id))
@@ -284,7 +291,7 @@ function readSnapshot(input: unknown): Snapshot {
   return { version, sourceDepartmentId, settings, pages: [...pages].sort((left, right) => left.id.localeCompare(right.id)),
     ...(images && { images }), ...(version >= identityVersion && { identity }), ...(redirects && { redirects }),
     ...(version >= appearanceVersion && { appearance }), ...(version >= brandingVersion && { branding }),
-    ...(version >= layoutVersion && { layout }), ...(assets && { assets }), ...(contactForms && { contactForms }), ...(sidebar && { sidebar }), ...(passwords && { passwords }), ...(nativePresentations && { nativePresentations }), ...(version >= currentVersion && { sharing }) };
+    ...(version >= layoutVersion && { layout }), ...(assets && { assets }), ...(contactForms && { contactForms }), ...(sidebar && { sidebar }), ...(passwords && { passwords }), ...(nativePresentations && { nativePresentations }), ...(version >= sharingVersion && { sharing }) };
 }
 
 function snapshotBytes(snapshot: Snapshot) {
@@ -293,7 +300,7 @@ function snapshotBytes(snapshot: Snapshot) {
   return bytes;
 }
 
-function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePresentations?: WebsiteNativePresentationSnapshot[]) {
+function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePresentations?: WebsiteNativePresentationSnapshot[], layout?: WebsiteSiteLayoutSnapshot | null) {
   const ids = new Set(pages.map(page => page.id));
   const missingPages = new Set<string>(), people = new Set<string>();
   const calendarPages = new Set<string>(), calendars = new Set<string>();
@@ -301,6 +308,16 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePre
   const newsPages = new Set<string>(), newsGroups = new Set<string>(), newsTopics = new Set<string>();
   const images = new Set<string>(), assets = new Set<string>(), headerVideos = new Set<string>(), forms = new Set<string>();
   let formattedText = false;
+  const nativeLinks: WebsiteNativeContentTarget[] = [];
+  function addNativeLinks(links: readonly WebsiteNativeContentTarget[]) {
+    for (const link of links) {
+      nativeLinks.push(link);
+      if (link.kind.startsWith("calendar-")) calendarPages.add(link.sourceId);
+      else if (link.kind.startsWith("group-")) directories.add(link.sourceId);
+      else newsPages.add(link.sourceId);
+    }
+  }
+  if (layout) addNativeLinks(websiteLayoutNativeTargets(layout.layout));
   // Deleted targets remain dormant in both draft and published copies.
   const libraryContents = (sidebar?.elements ?? []).flatMap(row => [row.draft, row.published].flatMap(content => content ? [{ blocks: [content.block] }] : []));
   const nativeContents = (nativePresentations ?? []).flatMap(row => [row.draft, row.published].flatMap(content => content
@@ -314,6 +331,7 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePre
     for (const id of websitePageAssetIds(content.blocks)) assets.add(id);
     for (const id of websitePageHeaderVideoIds(content.header)) { assets.add(id); headerVideos.add(id); }
     for (const id of websitePageHeaderLinkIds(content.header)) if (!ids.has(id)) missingPages.add(id);
+    addNativeLinks(websitePageHeaderNativeTargets(content.header));
     if (content.overview) {
       const { kind, sourceId, preselection, visitorFilters } = content.overview;
       if (kind === "calendar") calendarPages.add(sourceId);
@@ -329,6 +347,7 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePre
     }
     for (const block of flattenWebsitePageBlocks(content.blocks)) {
       if (block.type === "formatted-text") formattedText = true;
+      addNativeLinks(websitePageBlockNativeTargets(block));
       for (const id of websitePageBlockLinkIds(block)) if (!ids.has(id)) missingPages.add(id);
       if (block.type === "people") people.add(block.sectionId);
       if (block.type === "contact-form") forms.add(block.formId);
@@ -349,11 +368,24 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePre
       }
     }
   }
-  return { missingPages, people, calendarPages, calendars, directories, categories, audiences, newsPages, newsGroups, newsTopics, images, assets, headerVideos, forms, formattedText };
+  return { missingPages, people, calendarPages, calendars, directories, categories, audiences, newsPages, newsGroups, newsTopics, images, assets, headerVideos, forms, formattedText, nativeLinks };
 }
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  const { rowCount: authoredNativeLinks } = await db.query(`
+    SELECT 1 FROM website_pages WHERE department_id=$1 AND
+      (draft @? '$.** ? (@.type == "native" || @.type == "native-link")' OR published @? '$.** ? (@.type == "native" || @.type == "native-link")')
+    UNION ALL
+    SELECT 1 FROM website_sidebar_elements WHERE department_id=$1 AND
+      (draft @? '$.** ? (@.type == "native" || @.type == "native-link")' OR published @? '$.** ? (@.type == "native" || @.type == "native-link")')
+    UNION ALL
+    SELECT 1 FROM website_native_content_presentation WHERE department_id=$1 AND
+      (draft @? '$.** ? (@.type == "native" || @.type == "native-link")' OR published @? '$.** ? (@.type == "native" || @.type == "native-link")')
+    UNION ALL
+    SELECT 1 FROM website_site_layout WHERE department_id=$1 AND layout @? '$.** ? (@.kind == "native")' LIMIT 1`, [departmentId]);
+  if (authoredNativeLinks) throw new Error(olderNativeLinkOmission);
+  if (snapshot.version >= sharingVersion) return;
   if (await hasSiteSharing(db, departmentId)) throw new Error(olderSharingOmission);
   if (snapshot.version >= formattedTextVersion) return;
   const { rowCount: authoredFormattedText } = await db.query(`
@@ -527,7 +559,7 @@ function assertNativeDependencyScope(
 }
 
 async function checkReferenceScope(db: Db, departmentId: string, snapshot: Snapshot) {
-  const targets = blockTargets(snapshot.pages, snapshot.sidebar, snapshot.nativePresentations);
+  const targets = blockTargets(snapshot.pages, snapshot.sidebar, snapshot.nativePresentations, snapshot.layout);
   const brandingImages = snapshot.branding ? websiteBrandingImageIds(snapshot.branding.branding) : [];
   await checkWebsitePageImageScope(db, departmentId, snapshot.images ?? [], [...targets.images, ...brandingImages]);
   await checkWebsitePageAssetScope(db, departmentId, snapshot.assets ?? [], [...targets.assets]);
@@ -540,6 +572,7 @@ async function checkReferenceScope(db: Db, departmentId: string, snapshot: Snaps
   }
   await assertOptionalReferenceScope(db, departmentId, targets);
   await checkWebsiteNativePresentationScope(db, departmentId, snapshot.nativePresentations ?? []);
+  if (await nativeLinkTargetsAreForeign(db, departmentId, targets.nativeLinks)) throw new Error(foreignNativeLink);
   if (!snapshot.settings && !targets.missingPages.size) return;
   const { rows: [scope] } = await db.query<{ site_collision: boolean; foreign_page: boolean }>(`
     SELECT EXISTS (SELECT 1 FROM website_page_settings WHERE department_id<>$1 AND site_id=$2) AS site_collision,
@@ -758,8 +791,9 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
         if (!record(core) || core.sourceDepartmentId !== snapshot.sourceDepartmentId) {
           throw new Error("The Website Pages snapshot belongs to a different source location than the Core snapshot.");
         }
-        const targets = blockTargets(snapshot.pages, snapshot.sidebar, snapshot.nativePresentations);
-        checkWebsiteNativePresentationDependencies(snapshot.nativePresentations ?? [], snapshot.sourceDepartmentId, dependencies);
+        const targets = blockTargets(snapshot.pages, snapshot.sidebar, snapshot.nativePresentations, snapshot.layout);
+        checkWebsiteNativePresentationDependencies([...(snapshot.nativePresentations ?? []),
+          ...targets.nativeLinks.map(link => ({ kind: link.kind, content_id: link.id }))], snapshot.sourceDepartmentId, dependencies);
         const peopleTargets = targets.people;
         const people = dependencies.get("people-records");
         if (peopleTargets.size && record(people)) {
@@ -812,7 +846,7 @@ export function registerWebsitePagesReplication(context: ModuleServerContext) {
       if (snapshot.version >= appearanceVersion) await restoreSiteAppearance(client, departmentId, snapshot.appearance ?? null);
       if (snapshot.version >= brandingVersion) await restoreSiteBranding(client, departmentId, snapshot.branding ?? null);
       if (snapshot.version >= layoutVersion) await restoreSiteLayout(client, departmentId, snapshot.layout ?? null);
-      if (snapshot.version >= currentVersion) await restoreSiteSharing(client, departmentId, snapshot.sharing ?? null);
+      if (snapshot.version >= sharingVersion) await restoreSiteSharing(client, departmentId, snapshot.sharing ?? null);
       const sidebarRecordCount = snapshot.sidebar ? await restoreWebsiteSidebar(client, departmentId, snapshot.sidebar) : 0;
       await restoreWebsiteNativePresentations(client, departmentId, snapshot.nativePresentations ?? []);
       const recordCount = sidebarRecordCount + (snapshot.nativePresentations?.length ?? 0) + images.length + Number(Boolean(snapshot.identity)) + redirects.length
