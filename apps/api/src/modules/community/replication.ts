@@ -17,6 +17,8 @@ import { communityWebsiteManualGroupsVersion, loadWebsiteManualGroups, protectEx
   restoreWebsiteManualGroups, websiteManualGroupsFromSnapshot, type WebsiteManualGroupsSnapshot } from "./website-groups-manual-replication.js";
 import { communityPublicGroupContactVersion, hasPublicGroupContacts, loadPublicGroupContacts, protectExistingPublicGroupContacts,
   publicGroupContactFromSnapshot, restorePublicGroupContacts, type PublicGroupContactSnapshot } from "./public-group-contact-replication.js";
+import { communityWebsiteGroupImagesVersion, hasWebsiteGroupImages, inspectWebsiteGroupImages, loadWebsiteGroupImages, protectExistingWebsiteGroupImages,
+  restoreWebsiteGroupImages, websiteGroupImagesFromSnapshot, type WebsiteGroupImagesSnapshot } from "./website-groups-images-replication.js";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 
@@ -32,7 +34,7 @@ type GroupAudienceKind = "target" | "age";
 type GroupAudienceDefinition = { id: string; kind: GroupAudienceKind; name: string; sort_order: number };
 type GroupAudienceAssignment = { group_id: string; definition_id: string; kind: GroupAudienceKind };
 type GroupAudiences = { audienceDefinitions: GroupAudienceDefinition[]; audienceAssignments: GroupAudienceAssignment[] };
-type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | typeof communityGroupTypeRolesVersion | typeof communityGroupTypeSettingsVersion | typeof communityWebsiteGroupsVersion | typeof communityWebsiteGroupPreviewsVersion | typeof communityWebsiteManualGroupsVersion | typeof communityPublicGroupContactVersion; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>>; groupFavorites?: GroupFavorite[]; groupTypeDefinitions?: GroupTypeDefinition[] } & Partial<GroupTags & GroupCategories & GroupAudiences & GroupInfo & GroupTypeRoles & WebsiteGroupsSnapshot & WebsiteGroupPreviewsSnapshot & WebsiteManualGroupsSnapshot & PublicGroupContactSnapshot>;
+type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | typeof communityGroupTypeRolesVersion | typeof communityGroupTypeSettingsVersion | typeof communityWebsiteGroupsVersion | typeof communityWebsiteGroupPreviewsVersion | typeof communityWebsiteManualGroupsVersion | typeof communityPublicGroupContactVersion | typeof communityWebsiteGroupImagesVersion; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>>; groupFavorites?: GroupFavorite[]; groupTypeDefinitions?: GroupTypeDefinition[] } & Partial<GroupTags & GroupCategories & GroupAudiences & GroupInfo & GroupTypeRoles & WebsiteGroupsSnapshot & WebsiteGroupPreviewsSnapshot & WebsiteManualGroupsSnapshot & PublicGroupContactSnapshot & WebsiteGroupImagesSnapshot>;
 const requestColumns = "id,department_id,group_id,first_name,last_name,email,status,contact_id,created_at,reviewed_at,reviewed_by,answer_snapshot,withdrawal_hash,withdrawn_at";
 async function loadForms(client: PoolClient, departmentId: string) {
   return (await client.query<FormRow>(
@@ -43,7 +45,7 @@ const maxSnapshotBytes = 50 * 1024 * 1024;
 const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function supportedCommunitySnapshotVersion(version: unknown) {
-  return typeof version === "number" && Number.isInteger(version) && version >= 2 && version <= communityPublicGroupContactVersion;
+  return typeof version === "number" && Number.isInteger(version) && version >= 2 && version <= communityWebsiteGroupImagesVersion;
 }
 
 function canonical(value: unknown): string {
@@ -301,9 +303,9 @@ async function restoreGroupAudiences(client: PoolClient, departmentId: string, a
 export function registerCommunityReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: String(communityPublicGroupContactVersion),
+    schemaVersion: String(communityWebsiteGroupImagesVersion),
     requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady()
-      && (await hasGroupTypes(pool, departmentId) || await hasWebsiteGroups(pool, departmentId) || await hasPublicGroupContacts(pool, departmentId))),
+      && (await hasGroupTypes(pool, departmentId) || await hasWebsiteGroups(pool, departmentId) || await hasPublicGroupContacts(pool, departmentId) || await hasWebsiteGroupImages(pool, departmentId))),
     inspect: async (departmentId, replication) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Community database is unavailable."], recordCount: 0 };
       try {
@@ -336,9 +338,10 @@ export function registerCommunityReplication(context: ModuleServerContext) {
             UNION ALL SELECT to_jsonb(contact) FROM community_group_public_contact contact WHERE contact.department_id=$1
           ) data`, [departmentId]);
         const row = result.rows[0];
-        const blockers = Number(row.bytes) > maxSnapshotBytes ? ["Community data exceeds the 50 MiB snapshot limit."] : [];
+        const images = await inspectWebsiteGroupImages(pool, departmentId);
+        const blockers = Number(row.bytes) + images.base64Bytes + images.metadataBytes > maxSnapshotBytes ? ["Community data exceeds the 50 MiB snapshot limit."] : [];
         if (row.growth_roles && replication && !replication.moduleIds.has("people-records")) blockers.push(missingGroupTypeRoleGrowthSteps);
-        return { ready: !blockers.length, blockers, recordCount: Number(row.count) };
+        return { ready: !blockers.length, blockers, recordCount: Number(row.count) + images.recordCount };
       } catch {
         return { ready: false, blockers: ["Community replication storage is not initialized on this server."], recordCount: 0 };
       }
@@ -346,18 +349,26 @@ export function registerCommunityReplication(context: ModuleServerContext) {
     exportSnapshot: async (client: PoolClient, departmentId, replication) => {
       const result = await client.query(`SELECT ${requestColumns}
         FROM group_join_requests WHERE department_id=$1 ORDER BY created_at,id`, [departmentId]);
-      const snapshot: Snapshot = { version: communityPublicGroupContactVersion, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
+      const snapshot: Snapshot = { version: communityWebsiteGroupImagesVersion, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
         meetingPins: await loadGroupMeetingPins(client, departmentId), meetingPlaces: await loadGroupMeetingPlaces(client, departmentId),
         ...await loadGroupTags(client, departmentId), ...await loadGroupCategories(client, departmentId),
         ...await loadGroupAudiences(client, departmentId), groupFavorites: await loadGroupFavorites(client, departmentId),
         ...await loadGroupInfo(client, departmentId), groupTypeDefinitions: await loadGroupTypes(client, departmentId),
         ...await loadGroupTypeRoles(client, departmentId), ...await loadWebsiteGroups(client, departmentId),
         websiteGroupPreviews: await loadWebsiteGroupPreviews(client, departmentId),
-        websiteManualGroups: await loadWebsiteManualGroups(client, departmentId), publicGroupContactIds: await loadPublicGroupContacts(client, departmentId) };
+        websiteManualGroups: await loadWebsiteManualGroups(client, departmentId), publicGroupContactIds: await loadPublicGroupContacts(client, departmentId),
+        websiteGroupImages: [] };
+      const images = await inspectWebsiteGroupImages(client, departmentId);
+      if (Buffer.byteLength(JSON.stringify(snapshot)) + images.base64Bytes + images.metadataBytes > maxSnapshotBytes) {
+        throw new Error("Community data exceeds the 50 MiB snapshot limit.");
+      }
+      snapshot.websiteGroupImages = await loadWebsiteGroupImages(client, departmentId);
       websiteGroupsFromSnapshot(snapshot);
       websiteGroupPreviewsFromSnapshot(snapshot);
       websiteManualGroupsFromSnapshot(snapshot);
       publicGroupContactFromSnapshot(snapshot);
+      websiteGroupImagesFromSnapshot(snapshot, departmentId);
+      if (Buffer.byteLength(JSON.stringify(snapshot)) > maxSnapshotBytes) throw new Error("Community data exceeds the 50 MiB snapshot limit.");
       groupAudiencesFromSnapshot(snapshot);
       groupFavoritesFromSnapshot(snapshot);
       groupInfoFromSnapshot(snapshot);
@@ -373,6 +384,8 @@ export function registerCommunityReplication(context: ModuleServerContext) {
         const snapshot = input as Snapshot;
         const typeRoles = groupTypeRolesFromSnapshot(snapshot, groupTypesFromSnapshot(snapshot));
         assertGroupTypeRoleGrowthSnapshot(typeRoles, dependencies.get("people-records"));
+        const core = dependencies.get("core-site") as { sourceDepartmentId?: unknown } | undefined;
+        websiteGroupImagesFromSnapshot(snapshot, core?.sourceDepartmentId);
       },
     },
     validateRestoreTarget: async (client, departmentId, input) => {
@@ -390,11 +403,13 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       if (version < communityWebsiteGroupPreviewsVersion) await protectExistingWebsiteGroupPreviews(client, departmentId);
       if (version < communityWebsiteManualGroupsVersion) await protectExistingWebsiteManualGroups(client, departmentId);
       if (version < communityPublicGroupContactVersion) await protectExistingPublicGroupContacts(client, departmentId);
+      if (version < communityWebsiteGroupImagesVersion) await protectExistingWebsiteGroupImages(client, departmentId);
       if (input) {
         websiteGroupsFromSnapshot(input as Snapshot);
         websiteGroupPreviewsFromSnapshot(input as Snapshot);
         websiteManualGroupsFromSnapshot(input as Snapshot);
         publicGroupContactFromSnapshot(input as Snapshot);
+        websiteGroupImagesFromSnapshot(input as Snapshot);
         groupTypeRolesFromSnapshot(input as Snapshot, groupTypesFromSnapshot(input as Snapshot));
       }
     },
@@ -418,8 +433,10 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       const websiteGroups = websiteGroupsFromSnapshot(snapshot);
       const websiteGroupPreviews = websiteGroupPreviewsFromSnapshot(snapshot);
       const websiteManualGroups = websiteManualGroupsFromSnapshot(snapshot);
+      const websiteGroupImages = websiteGroupImagesFromSnapshot(snapshot);
       const publicGroupContactIds = publicGroupContactFromSnapshot(snapshot);
       if (snapshot.version < communityPublicGroupContactVersion) await protectExistingPublicGroupContacts(client, departmentId);
+      if (snapshot.version < communityWebsiteGroupImagesVersion) await protectExistingWebsiteGroupImages(client, departmentId);
       if (snapshot.version < communityWebsiteGroupsVersion) await protectExistingWebsiteGroups(client, departmentId);
       if (snapshot.version < communityWebsiteGroupPreviewsVersion) await protectExistingWebsiteGroupPreviews(client, departmentId);
       if (snapshot.version < communityWebsiteManualGroupsVersion) await protectExistingWebsiteManualGroups(client, departmentId);
@@ -444,6 +461,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       if (snapshot.version >= communityWebsiteGroupPreviewsVersion) await restoreWebsiteGroupPreviews(client, departmentId, websiteGroupPreviews);
       if (snapshot.version >= communityWebsiteManualGroupsVersion) await restoreWebsiteManualGroups(client, departmentId, websiteManualGroups);
       if (snapshot.version >= communityPublicGroupContactVersion) await restorePublicGroupContacts(client, departmentId, publicGroupContactIds);
+      if (snapshot.version >= communityWebsiteGroupImagesVersion) await restoreWebsiteGroupImages(client, departmentId, websiteGroupImages);
       await restoreGroupMeetingPins(client, departmentId, snapshot.version >= 9 ? snapshot.meetingPins ?? [] : []);
       await restoreGroupMeetingPlaces(client, departmentId, snapshot.version >= 10 ? snapshot.meetingPlaces ?? [] : [], snapshot.version >= 11);
       await client.query("DELETE FROM group_signup_forms WHERE department_id=$1", [departmentId]);
@@ -469,7 +487,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
         + audiences.audienceDefinitions.length + audiences.audienceAssignments.length + favorites.length
         + info.groupInfoDefinitions.length + info.groupInfoValueSets.length + types.length
         + typeRoles.groupTypeRoleDefinitions.length + typeRoles.groupMemberTypeRoles.length
-        + (websiteGroups.websiteGroups ? 1 : 0) + websiteGroups.websiteGroupIds.length + websiteGroupPreviews.length + websiteManualGroups.length + publicGroupContactIds.length };
+        + (websiteGroups.websiteGroups ? 1 : 0) + websiteGroups.websiteGroupIds.length + websiteGroupPreviews.length + websiteManualGroups.length + publicGroupContactIds.length + websiteGroupImages.length };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as Snapshot;
@@ -608,6 +626,13 @@ export function registerCommunityReplication(context: ModuleServerContext) {
         }
       } catch {
         return { ready: false, blockers: ["The public group contact snapshot is invalid."] };
+      }
+      try {
+        const expectedImages = websiteGroupImagesFromSnapshot(snapshot).map(image => ({ ...image, department_id: departmentId }));
+        const actualImages = await loadWebsiteGroupImages(client, departmentId);
+        if (canonical(expectedImages) !== canonical(actualImages)) return { ready: false, blockers: ["Website Group images differ from the source snapshot after restore."] };
+      } catch {
+        return { ready: false, blockers: ["The Website Group image snapshot is invalid."] };
       }
       const matches = expectedRows.length === actualRows.length && expectedRows.every((row, index) => row === actualRows[index]);
       return matches ? { ready: true, blockers: [] } : { ready: false, blockers: ["Community group-join requests differ from the source snapshot after restore."] };

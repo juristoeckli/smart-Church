@@ -3,6 +3,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { publicHttpsUrl } from "../church-calendar/website-calendar-occurrences.js";
+import { listWebsiteNewsImageItems, websiteNewsImageScope } from "./website-news-public.js";
+import { readWebsiteContentImageInfo, saveWebsiteContentImage, removeWebsiteContentImage, readWebsiteContentImageBytes } from "../../website-content-image.js";
 
 const base = "/api/modules/community-feed/website-news/manual-articles";
 const table = "community_website_news_manual_articles";
@@ -238,6 +240,53 @@ export function registerWebsiteNewsManual(app: FastifyInstance, context: ModuleS
     if (clock) reply.header("x-website-news-clock", clock.now.toISOString());
     return result({ articles: rows.slice(0, pageSize), nextOffset: rows.length > pageSize ? offset + pageSize : null });
   }));
+
+
+  const imageBase = "/api/modules/community-feed/website-news/images";
+  const imageTable = "community_website_news_images" as const;
+  type ImageParams = { Params: { kind: string; id: string } };
+  async function imageOwner(client: PoolClient, departmentId: string, request: FastifyRequest<ImageParams>): Promise<{kind: "manual" | "imported"; id: string} | null> {
+    const { kind, id } = request.params;
+    if (!uuid.test(id) || (kind !== "manual" && kind !== "imported")) return null;
+    const itemId = id.toLowerCase();
+    const owned = kind === "manual"
+      ? (await client.query("SELECT 1 FROM community_website_news_manual_articles WHERE department_id=$1 AND id=$2", [departmentId, itemId])).rowCount
+      : await websiteNewsImageScope(client, null, departmentId, kind, itemId);
+    return owned ? { kind, id: itemId } : null;
+  }
+  app.get<{ Querystring: {q?: string; offset?: number} }>(imageBase + "/imported-items", {
+    onSend: noStore,
+    schema: { querystring: {type: "object", additionalProperties: false, properties: {
+      q: {type: "string",maxLength: 120}, offset: {type: "integer",minimum: 0,maximum: maxRevision-pageSize},
+    }}},
+  }, (request, reply) => run(request, reply, false, async (client, departmentId) => {
+    const q = request.query.q?.trim() ?? "";
+    if (q.includes("\0")) return result(invalid, 400);
+    return result(await listWebsiteNewsImageItems(client, departmentId, q, request.query.offset ?? 0));
+  }));
+  app.get<ImageParams>(imageBase + "/:kind/:id", { onSend: noStore }, (request, reply) =>
+    run(request, reply, false, async (client, departmentId) => {
+      const owner = await imageOwner(client, departmentId, request);
+      return owner ? result(await readWebsiteContentImageInfo(client,imageTable,departmentId,owner.kind,owner.id)) : result(missing,404);
+    }));
+  app.put<ImageParams>(imageBase + "/:kind/:id", { ...mutation, bodyLimit: 1_500_000 }, (request, reply) =>
+    run(request, reply, true, async (client, departmentId) => {
+      const owner = await imageOwner(client, departmentId, request);
+      return owner ? saveWebsiteContentImage(client,imageTable,departmentId,owner.kind,owner.id,request.body) : result(missing,404);
+    }));
+  app.delete<ImageParams>(imageBase + "/:kind/:id", mutation, (request, reply) =>
+    run(request, reply, true, async (client, departmentId) => {
+      const owner = await imageOwner(client, departmentId, request);
+      return owner ? removeWebsiteContentImage(client,imageTable,departmentId,owner.kind,owner.id,request.body) : result(missing,404);
+    }));
+  app.get<ImageParams>(imageBase + "/:kind/:id/content", {onSend:noStore}, (request, reply) =>
+    run(request, reply, false, async (client, departmentId) => {
+      const owner = await imageOwner(client, departmentId, request);
+      const image = owner ? await readWebsiteContentImageBytes(client,imageTable,departmentId,owner.kind,owner.id) : null;
+      if (!image) return result(missing,404);
+      reply.type(image.contentType).header("Content-Disposition","inline").header("X-Content-Type-Options","nosniff");
+      return result(image.content);
+    }));
 
   app.post(base, mutation, (request, reply) => run(request, reply, true, async (client, departmentId) => {
     const input = normalizeInput(request.body, false);

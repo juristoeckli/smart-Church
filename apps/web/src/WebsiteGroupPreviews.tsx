@@ -3,6 +3,7 @@ import type { UserLanguage } from "@smart-church/contracts";
 import { translateModuleText } from "./module-registry";
 import { translationsForModule } from "./modules/translations";
 import "./website-groups-settings.css";
+import { WebsiteContentImageEditor } from "./WebsiteContentImageEditor";
 
 type Props = { departmentId: string; csrfToken: string; language: UserLanguage; onOpenSource: (groupId: string) => void };
 type Preview = { previewTitle: string | null; previewSummary: string | null; hidden: boolean; revision: number };
@@ -164,6 +165,8 @@ function PreviewEditor({ departmentId, csrfToken, language, onOpenSource }: Prop
         </div>
       </fieldset>
     </form>}
+    {selected && <WebsiteContentImageEditor key={selected.groupId} base="/api/modules/community/website-groups" kind="linked"
+      id={selected.groupId} departmentId={departmentId} csrfToken={csrfToken} t={t} />}
   </section>;
 }
 

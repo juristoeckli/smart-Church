@@ -191,17 +191,23 @@ const privateContactCopy = {
   it: { person: "Contatta", leader: "Contatta il responsabile" },
 };
 
+type NativeContentImage = { href: string; altText: string; credit: string; focalX: number; focalY: number; aiGenerated?: boolean };
+
+function renderNativeContentImage(language: Language, image: NativeContentImage | null | undefined) {
+  if (!image) return "";
+  const caption = [image.credit, image.aiGenerated ? sourceCopy[language].aiImage : ""].filter(Boolean).join(" · ");
+  return `<figure><img src="${escapeHtml(image.href)}" alt="${escapeHtml(image.altText)}" loading="lazy" decoding="async"
+    style="object-position:${image.focalX}% ${image.focalY}%">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>`;
+}
+
 function renderSource(language: Language, block: SourceBlock) {
   const copy = sourceCopy[language];
   const notes = (values: (string | null)[]) => values.filter(Boolean).map(value => `<p>${escapeHtml(value!)}</p>`).join("");
   const links = (values: string[]) => values.some(Boolean) ? `<p class="source-links">${values.join("")}</p>` : "";
   const calendar = block.type === "calendar";
   const items = calendar ? block.occurrences.map(event => {
-    const image = event.image;
-    const caption = image ? [image.credit, image.aiGenerated ? copy.aiImage : ""].filter(Boolean).join(" · ") : "";
     return `<li><article><h3>${escapeHtml(event.title)}</h3><p>${occurrenceDate(language, event)}</p>
-      ${image ? `<figure><img src="${escapeHtml(image.href)}" alt="${escapeHtml(image.altText)}" loading="lazy" decoding="async"
-        style="object-position:${image.focalX}% ${image.focalY}%">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>` : ""}
+      ${renderNativeContentImage(language, event.image)}
       ${notes([event.subtitle, event.calendarName, event.place, event.description])}
       ${links([sourceLink(event.url, copy.event), sourceLink(event.groupHref, copy.groupSignup), sourceLink(event.eventHref, copy.eventSignup)])}
       </article></li>`;
@@ -209,7 +215,7 @@ function renderSource(language: Language, block: SourceBlock) {
     const day = group.weekday ? new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" })
       .format(new Date(Date.UTC(2024, 0, group.weekday))) : null;
     const meeting = [day, group.startTime, group.meetingName].filter(Boolean).join(" · ");
-    return `<li><article><h3>${escapeHtml(group.name)}</h3>${notes([meeting, group.description])}
+    return `<li><article><h3>${escapeHtml(group.name)}</h3>${renderNativeContentImage(language, group.image)}${notes([meeting, group.description])}
       ${links([sourceLink(group.detailHref, copy.view), sourceLink(group.signupHref, copy.groupSignup), sourceLink(group.contactHref, privateContactCopy[language].leader)])}</article></li>`;
   });
   return `<section class="source-block"><h2>${escapeHtml(block.title)}</h2>
@@ -226,7 +232,7 @@ function renderNews(language: Language, block: Extract<PageBlock, { type: "news"
     return `<li><article><h3>${article.href ? sourceLink(article.href, title) : escapeHtml(title)}</h3>
       <p>${article.groupName ? escapeHtml(article.groupName) + " · " : ""}
       <time datetime="${escapeHtml(article.publishedAt)}">${escapeHtml(date)}</time></p>
-      ${article.summary ? `<p>${escapeHtml(article.summary)}</p>` : ""}</article></li>`;
+      ${renderNativeContentImage(language, article.image)}${article.summary ? `<p>${escapeHtml(article.summary)}</p>` : ""}</article></li>`;
   });
   return `<section class="source-block"><h2>${escapeHtml(block.title)}</h2>
     ${items.length ? `<ul class="source-items">${items.join("")}</ul>` : `<p>${copy.empty}</p>`}
@@ -258,13 +264,8 @@ function renderOverview(language: Language, view: PublicWebsitePage) {
 
   const placeholder = result?.placeholder ? { ...result.placeholder,
     href: websitePageImageHref(view.siteId, view.page.id, result.placeholder.id), aiGenerated: false } : null;
-  const photo = (image: { href: string; altText: string; credit: string; focalX: number; focalY: number; aiGenerated?: boolean } | null = null) => {
-    const imageToShow = settings.showImages ? image ?? placeholder : null;
-    if (!imageToShow) return "";
-    const caption = [imageToShow.credit, imageToShow.aiGenerated ? source.aiImage : ""].filter(Boolean).join(" · ");
-    return `<figure><img src="${escapeHtml(imageToShow.href)}" alt="${escapeHtml(imageToShow.altText)}" loading="lazy" decoding="async"
-      style="object-position:${imageToShow.focalX}% ${imageToShow.focalY}%">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>`;
-  };
+  const photo = (image: NativeContentImage | null | undefined) =>
+    renderNativeContentImage(language, settings.showImages ? image ?? placeholder : null);
   const excerpt = (value: string | null) => {
     if (!settings.showExcerpt || !value?.trim()) return "";
     const chars = Array.from(value.trim());
@@ -282,12 +283,12 @@ function renderOverview(language: Language, view: PublicWebsitePage) {
     items = result.content.groups.map(group => {
       const day = group.weekday ? new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, group.weekday))) : null;
       const meeting = [day, group.startTime, group.meetingName].filter(Boolean).join(" · ");
-      return card(escapeHtml(group.name), photo(), notes([meeting]) + excerpt(group.description)
+      return card(escapeHtml(group.name), photo(group.image), notes([meeting]) + excerpt(group.description)
         + links([sourceLink(group.detailHref, source.view), sourceLink(group.signupHref, source.groupSignup), sourceLink(group.contactHref, privateContactCopy[language].leader)]));
     });
   } else if (result?.kind === "news") {
     const format = new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" });
-    items = result.content.articles.map(article => card(article.href ? sourceLink(article.href, article.title || news.article) : escapeHtml(article.title || news.article), photo(),
+    items = result.content.articles.map(article => card(article.href ? sourceLink(article.href, article.title || news.article) : escapeHtml(article.title || news.article), photo(article.image),
       `<p>${article.groupName ? escapeHtml(article.groupName) + " · " : ""}<time datetime="${escapeHtml(article.publishedAt)}">${escapeHtml(format.format(new Date(article.publishedAt)))}</time></p>`
       + excerpt(article.summary)));
   }

@@ -3,6 +3,7 @@ import type { UserLanguage } from "@smart-church/contracts";
 import { translateModuleText } from "./module-registry";
 import { translationsForModule } from "./modules/translations";
 import "./website-groups-settings.css";
+import { WebsiteContentImageEditor } from "./WebsiteContentImageEditor";
 
 type Props = { departmentId: string; csrfToken: string; language: UserLanguage };
 type Choice = { id: string; name: string };
@@ -255,6 +256,8 @@ function ManualGroupsPanel(props: Props) {
     </div>
     {draft && <ManualEditor scope={props} settings={settings} draft={draft} t={t} disabled={disabled}
       edit={patch => setDraft(current => current && ({ ...current, ...patch }))} save={save} cancel={() => setDraft(null)} />}
+    {draft?.id && <WebsiteContentImageEditor key={draft.id} base={base} kind="manual" id={draft.id}
+      departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {remove && <section className="module-card" aria-label={t("Confirm website group deletion")}>
       <h4>{t("Delete website group")}</h4>
       <p data-no-translate>{remove.title}</p>

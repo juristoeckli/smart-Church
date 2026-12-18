@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { publicWebsiteGroupSourceCte } from "./website-groups-source.js";
+import { websiteGroupImageAction, websiteGroupImageTarget } from "./website-groups-images.js";
 
 const base = "/api/modules/community/website-groups/editor-groups";
 const pageSize = 50;
@@ -15,7 +16,7 @@ const stale = { error: "This Website Groups preview changed. Reload before savin
 type Preview = { previewTitle: string | null; previewSummary: string | null; hidden: boolean; revision: number };
 type PreviewInput = Omit<Preview, "revision"> & { expectedRevision: number };
 type EditorGroup = Preview & { groupId: string; sourceName: string; sourceSummary: string };
-type Result = { status: number; body: unknown };
+type Result = { status: number; body?: unknown; contentType?: string };
 type Action = (client: PoolClient, departmentId: string) => Promise<Result>;
 
 const editorGroups = `
@@ -99,6 +100,7 @@ export function registerWebsiteGroupsPreviews(app: FastifyInstance, context: Mod
           }
           const result = await action(client, departmentId);
           await client.query(result.status < 400 ? "COMMIT" : "ROLLBACK");
+          if (result.contentType) reply.type(result.contentType).header("X-Content-Type-Options", "nosniff").header("Content-Disposition", "inline").header("Content-Security-Policy", "default-src 'none'; sandbox");
           return reply.code(result.status).send(result.body);
         } catch (error) {
           await client.query("ROLLBACK").catch(() => undefined);
@@ -129,6 +131,21 @@ export function registerWebsiteGroupsPreviews(app: FastifyInstance, context: Mod
     [departmentId, null, q, pageSize + 1, offset]);
     return { status: 200, body: { groups: rows.slice(0, pageSize), nextOffset: rows.length > pageSize ? offset + pageSize : null } };
   }));
+
+  const imagePath = "/api/modules/community/website-groups/images/:kind/:id";
+  type ImageTarget = { Params: { kind: string; id: string } };
+  const imageOptions = { onSend: noStore };
+  const imageMutation = { ...imageOptions, bodyLimit: 1_500_000, config: { realtimeBroadcast: false as const } };
+  function imageEditor(request: FastifyRequest<ImageTarget>, reply: FastifyReply, action: "read" | "save" | "remove" | "content") {
+    const { kind, id } = request.params;
+    if (!websiteGroupImageTarget(kind, id)) return reply.code(404).send(missingGroup);
+    return handle(request, reply, action === "save" || action === "remove", (client, departmentId) =>
+      websiteGroupImageAction(client, departmentId, kind, id.toLowerCase(), action, request.body));
+  }
+  app.get<ImageTarget>(imagePath, imageOptions, (request, reply) => imageEditor(request, reply, "read"));
+  app.get<ImageTarget>(imagePath + "/content", imageOptions, (request, reply) => imageEditor(request, reply, "content"));
+  app.put<ImageTarget>(imagePath, imageMutation, (request, reply) => imageEditor(request, reply, "save"));
+  app.delete<ImageTarget>(imagePath, imageMutation, (request, reply) => imageEditor(request, reply, "remove"));
 
   app.put<{ Params: { groupId: string }; Body: PreviewInput }>(base + "/:groupId/preview", {
     onSend: noStore, config: { realtimeBroadcast: false },

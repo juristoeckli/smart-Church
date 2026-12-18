@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { WebsiteContentImageEditor } from "../../WebsiteContentImageEditor";
 
 type Props = { departmentId: string; csrfToken: string; t: (message: string) => string };
 type Fields = { title: string; summary: string; body: string; url: string | null; tagIds: string[] };
@@ -174,6 +175,8 @@ function ArticlePanel({ departmentId, csrfToken, t }: Props) {
         <button type="button" onClick={() => setDraft(null)}>{t("Cancel")}</button>
       </fieldset>
     </form>}
+    {draft?.id && <WebsiteContentImageEditor key={draft.id} base={route} kind="manual" id={draft.id}
+      departmentId={departmentId} csrfToken={csrfToken} t={t} />}
     {action && <fieldset disabled={busy}>
       <legend>{t(action.type === "publish" ? "Publish or schedule article" : "Delete website article")}</legend>
       <p data-no-translate>{action.item.title}</p>

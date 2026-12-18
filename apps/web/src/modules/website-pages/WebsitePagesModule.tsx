@@ -360,22 +360,23 @@ function PeopleBlockPreview({ sectionId, label, hideContact, scope, t }: { secti
   </section>;
 }
 
+type NativePreviewImage = { href: string; altText: string; credit?: string; focalX?: number; focalY?: number; aiGenerated?: boolean };
 type CalendarPreview = {
   title: string; agendaHref: string; occurrences: Array<{
     title: string; subtitle: string; description: string; place: string; calendarName: string | null; url: string | null;
     allDay: boolean; startsAt: string; endsAt: string; startsAtUtc: string | null; startDate: string | null; endDateExclusive: string | null;
-    groupHref: string | null; eventHref: string | null; image: { href: string; altText: string } | null;
+    groupHref: string | null; eventHref: string | null; image: NativePreviewImage | null;
   }>;
 };
 type GroupsPreview = {
   title: string; directoryHref: string; groups: Array<{
     name: string; description: string; weekday: number | null; startTime: string | null; meetingName: string | null;
-    detailHref: string; signupHref: string | null; contactHref?: string | null; image?: { href: string; altText: string } | null;
+    detailHref: string; signupHref: string | null; contactHref?: string | null; image?: NativePreviewImage | null;
   }>;
 };
 type NewsPreview = {
   title: string; newsHref: string; articles: Array<{
-    title: string; summary: string; publishedAt: string; groupName: string | null; href: string | null; image?: { href: string; altText: string } | null;
+    title: string; summary: string; publishedAt: string; groupName: string | null; href: string | null; image?: NativePreviewImage | null;
   }>;
 };
 type PreviewData = CalendarPreview | GroupsPreview | NewsPreview | null;
@@ -480,10 +481,14 @@ function LiveContentPreview({ preview, header, scope, t, overview, placeholder, 
     }).catch(() => {});
     return () => {controller.abort(); if (href) URL.revokeObjectURL(href);};
   }, [departmentId, placeholderId, placeholderKey]);
-  function image(entry: { href: string; altText: string } | null | undefined) {
+  function image(entry: NativePreviewImage | null | undefined) {
     if (overview && !overview.showImages) return null;
     const href = safeLocalHref(entry?.href);
-    if (href) return <img src={href} alt={entry?.altText ?? ""} />;
+    if (href) {
+      const caption = [entry?.credit, entry?.aiGenerated && t("AI-generated image")].filter(Boolean).join(" · ");
+      return <figure><img src={href} alt={entry?.altText ?? ""} style={{ objectPosition: `${entry?.focalX ?? 50}% ${entry?.focalY ?? 50}%` }} />
+        {caption && <figcaption data-no-translate>{caption}</figcaption>}</figure>;
+    }
     return placeholderId && placeholderPreview?.key === placeholderKey ? <figure>
       <img src={placeholderPreview.href} alt={placeholder?.altText ?? ""} />
       {placeholder?.credit && <figcaption data-no-translate>{placeholder.credit}</figcaption>}
@@ -516,7 +521,7 @@ function LiveContentPreview({ preview, header, scope, t, overview, placeholder, 
       {header}
       <div className="website-page-live-preview-items">
         {preview.articles.map((item, index) => <article key={index}>
-          {overview && image(item.image)}
+          {image(item.image)}
           <h4 data-no-translate>{item.title || t("News item")}</h4>
           <time dateTime={item.publishedAt}>{date.format(new Date(item.publishedAt))}</time>
           {item.groupName && <p data-no-translate>{item.groupName}</p>}
@@ -536,7 +541,7 @@ function LiveContentPreview({ preview, header, scope, t, overview, placeholder, 
           .format(new Date(Date.UTC(2024, 0, group.weekday)));
         const meeting = [weekday, group.startTime, group.meetingName].filter(Boolean).join(" · ");
         return <article key={group.detailHref}>
-          {overview && image(group.image)}
+          {image(group.image)}
           <h4 data-no-translate>{group.name}</h4>
           {(!overview || overview.showExcerpt) && group.description && <p data-no-translate>{group.description}</p>}
           {meeting && <p data-no-translate>{meeting}</p>}

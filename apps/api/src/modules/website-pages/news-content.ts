@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import type { WebsiteContentImageMetadata } from "../../website-content-image.js";
 import {
   publicWebsiteNewsArticleHref, publicWebsiteNewsHref, readWebsiteNewsChoices, readWebsiteNewsForBlock,
 } from "../community-feed/website-news-public.js";
@@ -9,7 +10,7 @@ export type WebsitePageNewsOptions = { groupId?: string | null; topicId?: string
 export type WebsitePageNewsContent = {
   title: string;
   newsHref: string;
-  articles: { title: string; summary: string; publishedAt: string; groupName: string | null; href: string | null }[];
+  articles: { title: string; summary: string; publishedAt: string; groupName: string | null; href: string | null; image: (WebsiteContentImageMetadata & { href: string }) | null }[];
 };
 
 const moduleId = "community-feed";
@@ -74,12 +75,13 @@ export async function readWebsitePageNewsContent(
 
 export function projectWebsitePageNews(id: string, source: NonNullable<Awaited<ReturnType<typeof readWebsiteNewsForBlock>>>): WebsitePageNewsContent {
   const groupNames = new Map(source.groups.map(group => [group.id, group.name]));
-  const articles = source.articles.map(({ id: articleId, standalone, title, body, publishedAt, groupId }) => ({
+  const articles = source.articles.map(({ id: articleId, standalone, title, body, publishedAt, groupId, image }) => ({
     title,
     summary: standalone ? body : Array.from(body).slice(0, importedSummaryLength).join(""),
     publishedAt,
     groupName: groupId ? groupNames.get(groupId) ?? null : null,
     href: standalone ? publicWebsiteNewsArticleHref(id, articleId) : null,
+    image: image ?? null,
   }));
   return { title: source.title, newsHref: publicWebsiteNewsHref(id, source.filters), articles };
 }

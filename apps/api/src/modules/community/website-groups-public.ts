@@ -5,10 +5,11 @@ import { signupState } from "./signup-policy.js";
 import { readPublicGroupContactHrefs } from "./public-group-contact.js";
 import { publicWebsiteGroupSourceCte } from "./website-groups-source.js";
 import { websiteManualGroupsCte } from "./website-groups-manual.js";
+import { readPublishedWebsiteGroupImage, readWebsiteGroupImages, websiteGroupImage, websiteGroupImageTarget, type WebsiteGroupImage } from "./website-groups-images.js";
 
 const base = "/api/public/community/website-groups/";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const copy = {
   en: { title: "Website groups", unavailable: "This group directory is unavailable.", search: "Search groups", submit: "Search",
     category: "Category", target: "Target group", age: "Age group", all: "All", clear: "Clear filters", signup: "Sign up", contactLeader: "Contact leader",
@@ -31,7 +32,7 @@ type Filters = { q: string; page: number } & Partial<Record<Axis, string>>;
 type Choice = { id: string; name: string };
 type Choices = Record<Axis, Choice[]>;
 type Settings = {
-  departmentId: string; title: string; layout: "cards" | "list"; displayLimit: number;
+  departmentId: string; pageId: string; title: string; layout: "cards" | "list"; displayLimit: number;
   categoryIds: string[]; targetGroupIds: string[]; ageGroupIds: string[]; clock: Date;
 };
 type Group = {
@@ -39,7 +40,7 @@ type Group = {
   meetingName: string | null; signupGroupId: string | null;
 };
 type ManualGroup = Group & { meetingAddress: string | null };
-type Directory = { title: string; layout: Settings["layout"]; groups: Group[]; choices: Choices; hasNext: boolean; signupLinks: Map<string, string>; contactLinks: Map<string, string> };
+type Directory = { title: string; layout: Settings["layout"]; groups: Group[]; choices: Choices; hasNext: boolean; signupLinks: Map<string, string>; contactLinks: Map<string, string>; images: Map<string, WebsiteGroupImage> };
 
 function visitorLanguage(header: string | undefined): Language {
   const preferences = header?.split(",").flatMap(preference => {
@@ -88,7 +89,7 @@ h2{font-size:1.3rem;line-height:1.3;margin:0}.search,.filters,nav{display:flex;f
 button{font-weight:700;cursor:pointer}a{color:var(--green);text-underline-offset:.18em}a:focus-visible,input:focus-visible,select:focus-visible,button:focus-visible{outline:.16rem solid var(--focus);outline-offset:.17rem}
 .groups{list-style:none;padding:0;margin:0}.groups.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem}
 .groups li{background:var(--sheet);border:1px solid var(--edge);border-radius:.38rem;padding:clamp(.85rem,2.5vw,1.45rem)}
-.groups.list li{margin-bottom:.55rem}.description{white-space:pre-wrap;margin:.55rem 0 0}.signup{margin:.75rem 0 0}.empty{color:var(--subtle)}
+.groups.list li{margin-bottom:.55rem}.group-image{margin:0 0 .7rem}.group-image img{display:block;width:100%;max-width:36rem;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.group-image figcaption{font-size:.85rem;color:var(--subtle)}.description{white-space:pre-wrap;margin:.55rem 0 0}.signup{margin:.75rem 0 0}.empty{color:var(--subtle)}
 nav{justify-content:space-between;margin-top:1.5rem}nav a,.clear{padding:.35rem .15rem}.button{display:inline-flex;align-items:center}
 </style></head><body><main><header><h1>${escapeHtml(title)}</h1></header>${body}</main></body></html>`;
 }
@@ -112,6 +113,14 @@ function meetingLine(language: Language, group: Group) {
   return terms ? `<p class="description">${escapeHtml(copy[language].meeting)} · ${escapeHtml(terms)}</p>` : "";
 }
 
+function renderGroupImage(language: Language, image: WebsiteGroupImage | undefined) {
+  if (!image) return "";
+  const aiLabel = { en: "AI-generated image", de: "KI-generiertes Bild", fr: "Image générée par IA", it: "Immagine generata con IA" }[language];
+  const caption = [image.credit, image.aiGenerated ? aiLabel : ""].filter(Boolean).join(" · ");
+  return `<figure class="group-image"><img loading="lazy" decoding="async" src="${escapeHtml(image.href)}"
+    alt="${escapeHtml(image.altText)}" style="object-position:${image.focalX}% ${image.focalY}%">${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}</figure>`;
+}
+
 function renderDirectory(language: Language, pageId: string, filters: Filters, directory: Directory) {
   const languageCopy = copy[language];
   const route = base + pageId;
@@ -128,7 +137,7 @@ function renderDirectory(language: Language, pageId: string, filters: Filters, d
     const signup = group.signupGroupId ? directory.signupLinks.get(group.signupGroupId) : undefined;
     const link = groupDetailHref(pageId, group);
     const contact = group.manual ? undefined : directory.contactLinks.get(group.id);
-    return `<li><article><h2><a href="${link}">${escapeHtml(group.name)}</a></h2>
+    return `<li><article>${renderGroupImage(language, websiteGroupImage(directory.images, group))}<h2><a href="${link}">${escapeHtml(group.name)}</a></h2>
       ${group.description ? `<p class="description">${escapeHtml(group.description)}</p>` : ""}
       ${meetingLine(language, group)}
       ${signup ? `<p class="signup"><a class="button" href="${escapeHtml(signup)}">${escapeHtml(languageCopy.signup)}</a></p>` : ""}
@@ -223,7 +232,7 @@ async function readGroupRows(client: Db, settings: Settings, filters: Filters, s
 
 async function readDirectorySettings(client: Db, pageId: string, departmentId?: string) {
   const { rows: [settings] } = await client.query<Settings>(
-    `SELECT department_id AS "departmentId",title,layout,display_limit AS "displayLimit",category_ids AS "categoryIds",
+    `SELECT department_id AS "departmentId",page_id AS "pageId",title,layout,display_limit AS "displayLimit",category_ids AS "categoryIds",
             target_group_ids AS "targetGroupIds",age_group_ids AS "ageGroupIds",now() AS clock
        FROM community_website_groups_settings WHERE page_id=$1 AND enabled AND ($2::uuid IS NULL OR department_id=$2)`,
     [pageId, departmentId ?? null],
@@ -252,7 +261,8 @@ async function directoryRows(client: Db, settings: Settings, filters: Filters, s
   const groups = matched.slice(0, settings.displayLimit);
   const signupLinks = await readOpenSignupLinks(client, settings, groups);
   const contactLinks = await readPublicGroupContactHrefs(client, settings.departmentId, groups.filter(group => !group.manual).map(group => group.id));
-  return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks, contactLinks };
+  const images = await readWebsiteGroupImages(client, settings.departmentId, settings.pageId, groups);
+  return { title: settings.title, layout: settings.layout, groups, choices, hasNext: matched.length > groups.length, signupLinks, contactLinks, images };
 }
 
 function readDirectory(pool: Pool, pageId: string, filters: Filters): Promise<Directory | null> {
@@ -275,6 +285,7 @@ export async function readWebsiteGroupsDirectorySlice(
       detailHref: groupDetailHref(pageId, group),
       signupHref: group.signupGroupId ? directory.signupLinks.get(group.signupGroupId) ?? null : null,
       contactHref: !group.manual ? directory.contactLinks.get(group.id) ?? null : null,
+      image: websiteGroupImage(directory.images, group) ?? null,
     })),
   };
 }
@@ -288,7 +299,8 @@ function readManualGroup(pool: Pool, pageId: string, groupId: string) {
     );
     if (!group) return null;
     const links = await readOpenSignupLinks(client, settings, [group]);
-    return { group, signup: group.signupGroupId ? links.get(group.signupGroupId) : undefined };
+    const images = await readWebsiteGroupImages(client, settings.departmentId, settings.pageId, [group]);
+    return { group, image: websiteGroupImage(images, group), signup: group.signupGroupId ? links.get(group.signupGroupId) : undefined };
   });
 }
 
@@ -320,6 +332,21 @@ export function registerPublicWebsiteGroups(
     }
   });
 
+  app.get<{ Params: { pageId: string; kind: string; id: string } }>(base + ":pageId/images/:kind/:id", async (request, reply) => {
+    reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").header("Referrer-Policy", "no-referrer").header("Content-Security-Policy", "default-src 'none'; sandbox");
+    const { pool, activation, isDatabaseReady } = context;
+    const { pageId, kind, id } = request.params;
+    if (!pool || !isDatabaseReady() || !activation.isEnabled() || !uuid.test(pageId) || !websiteGroupImageTarget(kind, id)) return reply.code(404).send();
+    try {
+      const image = await websiteGroupsRead(pool, pageId.toLowerCase(), (client, settings) =>
+        readPublishedWebsiteGroupImage(client, settings.departmentId, kind, id.toLowerCase()));
+      return image ? reply.type(image.contentType).header("Content-Disposition", "inline").send(image.content) : reply.code(404).send();
+    } catch (error) {
+      request.log.error({ err: error }, "Could not read the public Website Group image.");
+      return reply.code(404).send();
+    }
+  });
+
   app.get<{ Params: { pageId: string; groupId: string } }>(base + ":pageId/groups/:groupId", async (request, reply) => {
     groupResponseHeaders(reply);
     const { pool, activation, isDatabaseReady } = context;
@@ -332,9 +359,10 @@ export function registerPublicWebsiteGroups(
       const id = pageId.toLowerCase();
       const detail = await readManualGroup(pool, id, groupId.toLowerCase());
       if (!detail) return unavailable();
-      const { group, signup } = detail;
+      const { group, signup, image } = detail;
       return reply.send(documentHtml(language, group.name,
         `<a href="${base + id}">${escapeHtml(messages.back)}</a>
+         ${renderGroupImage(language, image)}
          ${group.description ? `<p class="description">${escapeHtml(group.description)}</p>` : ""}
          ${meetingLine(language, group)}
          ${group.meetingAddress ? `<address class="description">${escapeHtml(group.meetingAddress)}</address>` : ""}

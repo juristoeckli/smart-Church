@@ -180,12 +180,15 @@ async function readEntry(client: PoolClient, departmentId: string, id: string): 
   return { ...entry, signupGroupName: source?.name ?? null };
 }
 
-async function insertDraft(client: PoolClient, departmentId: string, entry: EditorInput): Promise<Result> {
+async function insertDraft(client: PoolClient, departmentId: string, entry: EditorInput, copyImageFrom?: string): Promise<Result> {
   const id = randomUUID();
   await client.query(`
     INSERT INTO community_website_manual_groups(department_id,id,revision,title,summary,weekday,start_time,meeting_name,meeting_address,
       category_id,target_group_id,age_group_ids,signup_group_id)
     VALUES ($1,$2,1,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [departmentId, id, ...values(entry)]);
+  if (copyImageFrom) await client.query(`INSERT INTO community_website_group_images(department_id,item_kind,item_id,revision,content_type,content,metadata)
+    SELECT $1,\'manual\',$2,1,content_type,content,metadata FROM community_website_group_images
+     WHERE department_id=$1 AND item_kind=\'manual\' AND item_id=$3 AND content IS NOT NULL`, [departmentId, id, copyImageFrom]);
   return { status: 201, body: await readEntry(client, departmentId, id) };
 }
 
@@ -206,6 +209,7 @@ async function updateEntry(client: PoolClient, departmentId: string, id: string,
   if (!current) return { status: 404, body: missing };
   if (current.revision !== expected) return { status: 409, body: stale };
   if (update.mode === "delete") {
+    await client.query("DELETE FROM community_website_group_images WHERE department_id=$1 AND item_kind='manual' AND item_id=$2", [departmentId, id]);
     await client.query("DELETE FROM community_website_manual_groups WHERE department_id=$1 AND id=$2", [departmentId, id]);
     return { status: 204 };
   }
@@ -214,7 +218,7 @@ async function updateEntry(client: PoolClient, departmentId: string, id: string,
     const signup = current.signupGroupId ? await liveSignupGroup(client, departmentId, current.signupGroupId) : null;
     return insertDraft(client, departmentId, {
       ...current, categoryId: present.category, targetGroupId: present.target, ageGroupIds: present.ages, signupGroupId: signup?.id ?? null,
-    });
+    }, id);
   }
   if (update.mode === "save") {
     const entry = normalized(update.input);

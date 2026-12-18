@@ -4,11 +4,12 @@ import type { ModuleServerContext } from "../module-sdk.js";
 import { effectivePublicationSql } from "./feed-edit-settings.js";
 import { readPublicWebsiteGroups } from "./website-feed.js";
 import { websiteManualNewsCte } from "./website-news-manual.js";
+import { readWebsiteContentImageBytes, readWebsiteContentImageMetadata, websiteContentImageKey, type WebsiteContentImageMetadata } from "../../website-content-image.js";
 
 const base = "/api/public/community-feed/website-news/";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const topicSlug = /^(?=.{1,60}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const contentPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const contentPolicy = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const messages = {
   en: { title: "Website news", unavailable: "This news page is unavailable.", filter: "Filter news by group", all: "All news", topicFilter: "Filter news by topic", allTopics: "All topics",
     article: "News item", more: "Article website", empty: "No published news matches this selection." },
@@ -39,8 +40,9 @@ type NewsPage = {
   id: string; departmentId: string; publicationId: string | null; title: string; displayLimit: number;
   pageGroupIds: string[]; sourceGroupIds: string[];
 };
-type CachedArticle = { id: string; standalone: boolean; title: string; body: string; publishedAt: string; groupId: string | null };
-type ManualDetail = { title: string; body: string; summary: string; url: string | null };
+type PublicNewsImage = WebsiteContentImageMetadata & { href: string };
+type CachedArticle = { id: string; standalone: boolean; title: string; body: string; publishedAt: string; groupId: string | null; image?: PublicNewsImage };
+type ManualDetail = { title: string; body: string; summary: string; url: string | null; image?: PublicNewsImage };
 type GroupCount = { id: string; count: number };
 type NewsTag = GroupCount & { name: string };
 type NewsTopic = { slug: string; name: string; count: number };
@@ -67,6 +69,7 @@ function html(language: NewsLanguage, title: string, content: string) {
   nav a{display:flex;gap:.5rem;align-items:center;color:var(--accent);border:1px solid var(--edge);border-radius:1.2rem;padding:.4rem .72rem;text-underline-offset:.18rem;overflow-wrap:anywhere}
   nav a[aria-current]{background:var(--active);border-color:var(--accent);font-weight:700}a:focus-visible{outline:.15rem solid var(--accent);outline-offset:.18rem}
   article{background:var(--surface);border:1px solid var(--edge);border-radius:.65rem;padding:clamp(1rem,4vw,2.15rem);margin:0 0 1rem;overflow-wrap:anywhere}
+  figure{margin:1rem 0}figure img{width:100%;max-height:30rem;object-fit:cover}figcaption{font-size:.85rem;color:var(--muted)}
   .details{font-size:.95rem;color:var(--muted);margin:.25rem 0 .85rem}.body{white-space:pre-wrap;margin:0}.empty{color:var(--muted);margin:1.2rem 0}
 </style></head><body><main><header><h1>${escapeHtml(title)}</h1></header>${content}</main></body></html>`;
 }
@@ -84,6 +87,18 @@ export function publicWebsiteNewsArticleHref(pageId: string, articleId: string) 
 
 function newsLink(pageId: string, filters: NewsFilters) {
   return escapeHtml(publicWebsiteNewsHref(pageId, filters));
+}
+
+const imageTable = "community_website_news_images" as const;
+function newsImageHref(pageId: string, kind: "imported" | "manual", id: string) {
+  return base + pageId + "/images/" + kind + "/" + id;
+}
+
+function renderImage(image: PublicNewsImage | undefined, language: NewsLanguage) {
+  if (!image) return "";
+  const ai = { en: "AI-generated image", de: "KI-generiertes Bild", fr: "Image générée par IA", it: "Immagine generata dall’IA" }[language];
+  const caption = [image.credit, image.aiGenerated ? ai : ""].filter(Boolean).map(escapeHtml).join(" · ");
+  return `<figure><img src="${escapeHtml(image.href)}" alt="${escapeHtml(image.altText)}" loading="lazy" decoding="async" style="object-position:${image.focalX}% ${image.focalY}%">${caption ? `<figcaption>${caption}</figcaption>` : ""}</figure>`;
 }
 
 function renderNews(language: NewsLanguage, pageId: string, filters: NewsFilters, page: NewsContent) {
@@ -106,23 +121,25 @@ function renderNews(language: NewsLanguage, pageId: string, filters: NewsFilters
     const title = escapeHtml(article.title || copy.article);
     return `<article><h2>${article.standalone ? `<a href="${publicWebsiteNewsArticleHref(pageId, article.id)}">${title}</a>` : title}</h2>
       <p class="details">${group ? escapeHtml(group) + " · " : ""}<time datetime="${escapeHtml(article.publishedAt)}">${escapeHtml(publicationDate.format(date))}</time></p>
-      <p class="body">${escapeHtml(article.body)}</p></article>`;
+      ${renderImage(article.image, language)}<p class="body">${escapeHtml(article.body)}</p></article>`;
   }).join("");
   return html(language, page.title, navigation + topicNavigation + (articles || `<p class="empty">${escapeHtml(copy.empty)}</p>`));
 }
 
-async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: string[], filters: NewsFilters, limit = 50,
-  selected?: { groupIds?: string[]; topicSlugs?: string[] },
-) {
-  const { rows: [result] } = await client.query<{ articles: CachedArticle[]; counts: GroupCount[]; topics: NewsTopic[]; total: number; hasManual: boolean }>(
-    `WITH ${websiteManualNewsCte}, eligible_imported AS MATERIALIZED (
+const eligibleImportedNewsCte = `eligible_imported AS MATERIALIZED (
        SELECT cached.post_id,cached.group_id,cached.published_at
          FROM community_website_news_posts cached
          JOIN community_posts post ON post.department_id=cached.department_id AND post.id=cached.post_id AND post.group_id=cached.group_id
         WHERE cached.department_id=$1 AND cached.publication_id=$2 AND cached.group_id=ANY($3::uuid[])
           AND post.visibility='group' AND post.expired_at IS NULL AND (post.expires_at IS NULL OR post.expires_at>now())
           AND ${effectivePublicationSql("post")}<=now() AND cached.published_at<=now()
-     ), eligible AS MATERIALIZED (
+     )`;
+
+async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: string[], filters: NewsFilters, limit = 50,
+  selected?: { groupIds?: string[]; topicSlugs?: string[] },
+) {
+  const { rows: [result] } = await client.query<{ articles: CachedArticle[]; counts: GroupCount[]; topics: NewsTopic[]; total: number; hasManual: boolean }>(
+    `WITH ${websiteManualNewsCte}, ${eligibleImportedNewsCte}, eligible AS MATERIALIZED (
        SELECT post_id,group_id,published_at,false AS standalone FROM eligible_imported
        UNION ALL SELECT id,NULL::uuid,published_at,true FROM manual_website_news_articles
      ), visible_topics AS MATERIALIZED (
@@ -167,6 +184,13 @@ async function readEligibleNews(client: PoolClient, page: NewsPage, groupIds: st
     [page.departmentId, page.publicationId, groupIds, selected?.groupIds ?? (filters.tag ? [filters.tag] : null),
       Math.min(page.displayLimit, limit), selected?.topicSlugs ?? (filters.topic ? [filters.topic] : null)],
   );
+  const entries = result!.articles.map(article => ({ kind: article.standalone ? "manual" as const : "imported" as const, id: article.id }));
+  const images = await readWebsiteContentImageMetadata(client, imageTable, page.departmentId, entries);
+  result!.articles = result!.articles.map((article, i) => {
+    const { kind, id } = entries[i];
+    const image = images.get(websiteContentImageKey(kind, id));
+    return image ? { ...article, image: { ...image, href: newsImageHref(page.id, kind, id) } } : article;
+  });
   return result!;
 }
 
@@ -185,6 +209,34 @@ async function readNewsSource(client: PoolClient, pageId: string | null, departm
   const allowed = pageGroups.size ? page.sourceGroupIds.filter(id => pageGroups.has(id)) : page.sourceGroupIds;
   const groups = allowed.length ? await readPublicWebsiteGroups(client, page.departmentId, allowed) : [];
   return { page, groups };
+}
+
+/** Resolve the exact native approved publication before any image bytes or editor row are read. */
+export async function websiteNewsImageScope(
+  client: PoolClient, pageId: string | null, departmentId: string | null, kind: "imported" | "manual", id: string,
+) {
+  const result = await readNewsSource(client, pageId, departmentId);
+  if (!result) return null;
+  const { page, groups } = result;
+  const match = kind === "manual"
+    ? await client.query(`WITH ${websiteManualNewsCte} SELECT id FROM manual_website_news_articles WHERE id=$2`, [page.departmentId, id])
+    : await client.query(`WITH ${eligibleImportedNewsCte} SELECT post_id FROM eligible_imported WHERE post_id=$4`,
+      [page.departmentId, page.publicationId, groups.map(group => group.id), id]);
+  return match.rowCount ? page.departmentId : null;
+}
+
+export async function listWebsiteNewsImageItems(client: PoolClient, departmentId: string, q: string, offset: number) {
+  const result = await readNewsSource(client, null, departmentId);
+  if (!result) return { items: [], nextOffset: null };
+  const { page, groups } = result;
+  const limit = 50;
+  const { rows } = await client.query<{ id: string; title: string }>(`WITH ${eligibleImportedNewsCte}
+    SELECT cached.post_id AS id,cached.title FROM eligible_imported eligible
+    JOIN community_website_news_posts cached ON cached.department_id=$1 AND cached.publication_id=$2 AND cached.post_id=eligible.post_id
+    WHERE ($4='' OR strpos(lower(cached.title),lower($4))>0)
+    ORDER BY eligible.published_at DESC,cached.post_id DESC LIMIT $5 OFFSET $6`,
+    [departmentId, page.publicationId, groups.map(group => group.id), q, limit + 1, offset]);
+  return { items: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
 }
 
 async function readVisibleTopics(client: PoolClient, departmentId: string, topicId: string | null) {
@@ -262,8 +314,14 @@ async function readManualArticle(pool: Pool, pageId: string, articleId: string) 
       `WITH ${websiteManualNewsCte} SELECT title,body,summary,url FROM manual_website_news_articles WHERE id=$2`,
       [departmentId, articleId],
     ) : null;
+    const detail = article?.rows[0];
+    if (detail && departmentId) {
+      const images = await readWebsiteContentImageMetadata(client, imageTable, departmentId, [{ kind: "manual", id: articleId }]);
+      const metadata = images.get(websiteContentImageKey("manual", articleId));
+      if (metadata) detail.image = { ...metadata, href: newsImageHref(pageId, "manual", articleId) };
+    }
     await client.query("COMMIT");
-    return article?.rows[0];
+    return detail;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -307,6 +365,26 @@ export function registerPublicWebsiteNews(
       return unavailable();
     }
   });
+  app.get<{ Params: { pageId: string; kind: string; id: string } }>(base + ":pageId/images/:kind/:id", async (request, reply) => {
+    reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer")
+      .header("X-Content-Type-Options", "nosniff").header("Content-Security-Policy", "default-src 'none'; sandbox");
+    const { pool, activation, isDatabaseReady } = context;
+    const { pageId, kind, id } = request.params;
+    if (!pool || !activation.isEnabled() || !isDatabaseReady() || !uuid.test(pageId) || !uuid.test(id)
+      || (kind !== "manual" && kind !== "imported")) return reply.code(404).send();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const departmentId = await websiteNewsImageScope(client, pageId.toLowerCase(), null, kind, id.toLowerCase());
+      const image = departmentId ? await readWebsiteContentImageBytes(client, imageTable, departmentId, kind, id.toLowerCase()) : null;
+      await client.query("COMMIT");
+      return image ? reply.type(image.contentType).header("Content-Disposition", "inline").send(image.content) : reply.code(404).send();
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      request.log.error({ err: error }, "Could not read the public Website News image.");
+      return reply.code(404).send();
+    } finally { client.release(); }
+  });
   app.get<{ Params: { pageId: string; articleId: string } }>(base + ":pageId/articles/:articleId", async (request, reply) => {
     newsHeaders(reply);
     const language = visitorLanguage(request.headers["accept-language"]);
@@ -320,7 +398,7 @@ export function registerPublicWebsiteNews(
       if (!article) return unavailable();
       const summary = article.summary ? `<p class="details">${escapeHtml(article.summary)}</p>` : "";
       const link = article.url ? `<p><a rel="noopener noreferrer" href="${escapeHtml(article.url)}">${escapeHtml(copy.more)}</a></p>` : "";
-      return reply.send(html(language, article.title, `<p><a href="${base + pageId.toLowerCase()}">${escapeHtml(copy.all)}</a></p>${summary}<p class="body">${escapeHtml(article.body)}</p>${link}`));
+      return reply.send(html(language, article.title, `<p><a href="${base + pageId.toLowerCase()}">${escapeHtml(copy.all)}</a></p>${summary}${renderImage(article.image, language)}<p class="body">${escapeHtml(article.body)}</p>${link}`));
     } catch (error) {
       request.log.error({ err: error }, "Could not read the standalone Website news article.");
       return unavailable();

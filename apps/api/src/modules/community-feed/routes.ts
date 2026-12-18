@@ -10,6 +10,7 @@ import { registerWebsiteNewsSettings, runDueWebsiteNewsImports } from "./website
 import { registerPublicWebsiteNews } from "./website-news-public.js";
 import { registerWebsiteNewsTags } from "./website-news-tags.js";
 import { registerWebsiteNewsManual } from "./website-news-manual.js";
+import { feedWebsiteNewsImageVersion, hasWebsiteNewsImages, inspectWebsiteNewsImages, loadWebsiteNewsImages, protectWebsiteNewsImages, restoreWebsiteNewsImages, websiteNewsImagesFromSnapshot } from "./website-news-image-replication.js";
 import {
   feedWebsiteNewsTagVersion, loadWebsiteNewsTags, protectWebsiteNewsTags, restoreWebsiteNewsTags, websiteNewsTagsFromSnapshot,
 } from "./website-news-tag-replication.js";
@@ -68,10 +69,13 @@ import {
   hasFeedEditMetadata, loadFeedAuthorEditWindow, protectFeedEditMetadata, restoreFeedAuthorEditWindow,
 } from "./feed-edit-replication.js";
 
+const newsImageSnapshotLimit = 1024 * 1024 * 1024;
+const newsImageSnapshotTooLarge = "Website News images exceed the supported standby snapshot limit.";
+
 const supportedFeedSnapshots = [
   1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, feedPostingPolicyVersion, feedEditMetadataVersion,
   feedGroupAudienceVersion, feedPostingInvitationVersion, feedPostAlertVersion, feedWebsiteEmbedVersion,
-  feedExternalSubscriptionVersion, feedDiscoveryVersion, feedWebsitePostImportVersion, feedWebsiteNewsVersion, feedWebsiteNewsTagVersion, feedWebsiteNewsManualVersion,
+  feedExternalSubscriptionVersion, feedDiscoveryVersion, feedWebsitePostImportVersion, feedWebsiteNewsVersion, feedWebsiteNewsTagVersion, feedWebsiteNewsManualVersion, feedWebsiteNewsImageVersion,
 ];
 
 function canonical(value: unknown): string {
@@ -102,11 +106,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   let scheduledDigestJobRunning = false;
   let scheduledWebsiteNewsJobRunning = false;
   context.replication.register({
-    schemaVersion: String(feedWebsiteNewsManualVersion),
+    schemaVersion: String(feedWebsiteNewsImageVersion),
     requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady()
       && (await hasFeedPostingPolicies(pool, departmentId) || await hasFeedEditMetadata(pool, departmentId) || await hasInheritedFeedAudiences(pool, departmentId)
         || await hasPostAlertPreferences(pool, departmentId) || await hasWebsiteFeeds(pool, departmentId) || await hasExternalFeedSettings(pool, departmentId) || await hasDiscoverySettings(pool, departmentId)
-        || await hasWebsitePostImport(pool, departmentId) || await hasWebsiteNews(pool, departmentId))),
+        || await hasWebsitePostImport(pool, departmentId) || await hasWebsiteNews(pool, departmentId) || await hasWebsiteNewsImages(pool, departmentId))),
     inspect: async (departmentId, replication) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["The Community Feed database is unavailable."], recordCount: 0 };
       const result = await pool.query<{ posts: string; likes: string; comments: string; commentMentions: string; lifecycleAudit: string; attachments: string; links: string; notifications: string; reports: string; preferences: string; postAlertPreferences: string; websiteFeeds: string; externalFeedSources: string; externalFeedSubscriptions: string; discoverySettings: string; websitePostImport: string; websiteNews: string }>(
@@ -133,9 +137,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                  (SELECT count(*) FROM community_website_news_manual_articles WHERE department_id=$1))::text AS "websiteNews"`, [departmentId],
       );
       const policies = await loadFeedPostingPolicies(pool, departmentId);
+      const newsImages = await inspectWebsiteNewsImages(pool, departmentId);
       const editWindowCount = await loadFeedAuthorEditWindow(pool, departmentId) === null ? 0 : 1;
       const externalRecords = Number(result.rows[0].externalFeedSources) + Number(result.rows[0].externalFeedSubscriptions);
       const blockers = [
+        ...(newsImages.recordCount > 100_000 || newsImages.base64Bytes + newsImages.metadataBytes > newsImageSnapshotLimit ? [newsImageSnapshotTooLarge] : []),
         ...await feedPostingPolicyDependencyBlockers(pool, departmentId, policies, replication?.moduleIds),
         ...await inheritedFeedSnapshotBlockers(pool, departmentId, replication?.moduleIds),
         ...(Number(result.rows[0].websiteFeeds) && replication?.moduleIds && !replication.moduleIds.has("core-site") ? [websiteFeedRequiresSource] : []),
@@ -144,7 +150,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ...(Number(result.rows[0].websitePostImport) && replication?.moduleIds && !replication.moduleIds.has("core-site") ? [websitePostImportRequiresSource] : []),
         ...(Number(result.rows[0].websiteNews) && replication?.moduleIds && !replication.moduleIds.has("core-site") ? [websiteNewsRequiresSource] : []),
       ];
-      return { ready: blockers.length === 0, blockers, recordCount: Number(result.rows[0].posts) + Number(result.rows[0].likes) + Number(result.rows[0].comments) + Number(result.rows[0].commentMentions) + Number(result.rows[0].lifecycleAudit) + Number(result.rows[0].attachments) + Number(result.rows[0].links) + Number(result.rows[0].notifications) + Number(result.rows[0].reports)+ Number(result.rows[0].preferences) + Number(result.rows[0].postAlertPreferences) + Number(result.rows[0].websiteFeeds) + externalRecords + Number(result.rows[0].discoverySettings) + Number(result.rows[0].websitePostImport) + Number(result.rows[0].websiteNews) + countFeedPostingPolicies(policies) + editWindowCount };
+      return { ready: blockers.length === 0, blockers, recordCount: Number(result.rows[0].posts) + Number(result.rows[0].likes) + Number(result.rows[0].comments) + Number(result.rows[0].commentMentions) + Number(result.rows[0].lifecycleAudit) + Number(result.rows[0].attachments) + Number(result.rows[0].links) + Number(result.rows[0].notifications) + Number(result.rows[0].reports)+ Number(result.rows[0].preferences) + Number(result.rows[0].postAlertPreferences) + Number(result.rows[0].websiteFeeds) + externalRecords + Number(result.rows[0].discoverySettings) + Number(result.rows[0].websitePostImport) + Number(result.rows[0].websiteNews) + countFeedPostingPolicies(policies) + editWindowCount + newsImages.recordCount };
     },
     exportSnapshot: async (client: PoolClient, departmentId, replication) => {
       const posts = feedPostsWithAlertMetadata(
@@ -167,6 +173,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const websiteNews = await loadWebsiteNews(client, departmentId);
       const websiteNewsTags = await loadWebsiteNewsTags(client, departmentId);
       const websiteNewsManual = await loadWebsiteNewsManual(client, departmentId);
+      const newsImageSize = await inspectWebsiteNewsImages(client, departmentId);
+      if (newsImageSize.recordCount > 100_000 || newsImageSize.base64Bytes + newsImageSize.metadataBytes > newsImageSnapshotLimit) throw new Error(newsImageSnapshotTooLarge);
+      const websiteNewsImages = await loadWebsiteNewsImages(client, departmentId);
       const policies = feedPostingPoliciesFromSnapshot({ version: feedWebsiteNewsTagVersion, ...await loadFeedPostingPolicies(client, departmentId) });
       const blockers = [
         ...await feedPostingPolicyDependencyBlockers(client, departmentId, policies, replication?.moduleIds),
@@ -181,7 +190,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (blockers.length) throw new Error(blockers.join(" "));
       const authorEditWindowMinutes = await loadFeedAuthorEditWindow(client, departmentId);
       websiteNewsManualFromSnapshot({ version: feedWebsiteNewsManualVersion, sourceDepartmentId: departmentId, websiteNews, websiteNewsManual });
-      return { version: feedWebsiteNewsManualVersion, sourceDepartmentId: departmentId, authorEditWindowMinutes, postAlertPreferences, websiteFeeds, ...externalFeed, discoverySettings, websitePostImport, websiteNews, websiteNewsTags, websiteNewsManual, posts, likes: likes.rows, comments: comments.rows, commentMentions: commentMentions.rows, lifecycleAudit: lifecycleAudit.rows, attachments: attachments.rows, links: links.rows, notifications: notifications.rows, reports: reports.rows, preferences: preferences.rows, ...policies };
+      websiteNewsImagesFromSnapshot({ version: feedWebsiteNewsImageVersion, sourceDepartmentId: departmentId, websiteNewsManual, websiteNewsImages, posts });
+      return { version: feedWebsiteNewsImageVersion, sourceDepartmentId: departmentId, authorEditWindowMinutes, postAlertPreferences, websiteFeeds, ...externalFeed, discoverySettings, websitePostImport, websiteNews, websiteNewsTags, websiteNewsManual, websiteNewsImages, posts, likes: likes.rows, comments: comments.rows, commentMentions: commentMentions.rows, lifecycleAudit: lifecycleAudit.rows, attachments: attachments.rows, links: links.rows, notifications: notifications.rows, reports: reports.rows, preferences: preferences.rows, ...policies };
     },
     restoreDependencies: {
       moduleIds: ["core-site", "community"],
@@ -196,6 +206,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         assertWebsiteNewsSnapshotDependencies(input, dependencies);
         websiteNewsTagsFromSnapshot(input);
         websiteNewsManualFromSnapshot(input);
+        websiteNewsImagesFromSnapshot(input);
       },
     },
     validateRestoreTarget: async (client, departmentId, input) => {
@@ -208,6 +219,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await protectDiscoverySettings(client, departmentId, input);
       await protectWebsitePostImport(client, departmentId, input);
       await protectWebsiteNewsManual(client, departmentId, input);
+      await protectWebsiteNewsImages(client, departmentId, input);
       await protectWebsiteNews(client, departmentId, input);
       await protectWebsiteNewsTags(client, departmentId, input);
       validateInheritedFeedSnapshot(input);
@@ -231,6 +243,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const websiteNews = websiteNewsFromSnapshot(input);
       const websiteNewsTags = websiteNewsTagsFromSnapshot(input);
       const websiteNewsManual = websiteNewsManualFromSnapshot(input);
+      const websiteNewsImages = websiteNewsImagesFromSnapshot(input);
+      await protectWebsiteNewsImages(client, departmentId, input, websiteNewsImages);
       await protectWebsiteNewsManual(client, departmentId, input, websiteNewsManual);
       await protectFeedPostingPolicies(client, departmentId, input);
       await protectFeedEditMetadata(client, departmentId, input);
@@ -285,8 +299,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       for (const report of reports) await client.query("INSERT INTO community_post_reports(id,department_id,post_id,reporter_user_id,reason,details,status,reviewed_by,reviewed_at,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [report.id, departmentId, report.post_id, restoreContext.userIdMap.get(String(report.reporter_user_id)) ?? report.reporter_user_id, report.reason, report.details ?? "", report.status ?? "open", report.reviewed_by == null ? null : restoreContext.userIdMap.get(String(report.reviewed_by)) ?? report.reviewed_by, report.reviewed_at ?? null, report.created_at]);
       const preferences = snapshot.preferences ?? [];
       for (const preference of preferences) await client.query("INSERT INTO community_post_notification_preferences(department_id,user_id,notify_posts,notify_reactions,notify_comments,notify_email_posts,notify_email_reactions,notify_email_comments,updated_at,digest_weekday,digest_next_at,digest_window_start) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)", [departmentId, restoreContext.userIdMap.get(String(preference.user_id)) ?? preference.user_id, preference.notify_posts ?? true, preference.notify_reactions ?? true, preference.notify_comments ?? true, preference.notify_email_posts ?? true, preference.notify_email_reactions ?? true, preference.notify_email_comments ?? true, preference.updated_at ?? new Date(), preference.digest_weekday ?? null, preference.digest_next_at ?? null, preference.digest_window_start ?? null]);
+      await restoreWebsiteNewsImages(client, departmentId, websiteNewsImages);
       const lifecycleAudit = snapshot.lifecycleAudit ?? [];
-      return { recordCount: snapshot.posts.length + snapshot.likes.length + snapshot.comments.length + commentMentions.length + lifecycleAudit.length + attachments.length + links.length + notifications.length + reports.length + preferences.length + postAlertPreferences.length + websiteFeeds.length + externalFeed.externalFeedSources.length + externalFeed.externalFeedSubscriptions.length + Number(Boolean(discoverySettings)) + Number(Boolean(websitePostImport)) + Number(Boolean(websiteNews.settings)) + websiteNews.posts.length + websiteNewsTags.tags.length + websiteNewsTags.assignments.length + websiteNewsManual.length + countFeedPostingPolicies(policies) + (authorEditWindowMinutes === null ? 0 : 1) };
+      return { recordCount: snapshot.posts.length + snapshot.likes.length + snapshot.comments.length + commentMentions.length + lifecycleAudit.length + attachments.length + links.length + notifications.length + reports.length + preferences.length + postAlertPreferences.length + websiteFeeds.length + externalFeed.externalFeedSources.length + externalFeed.externalFeedSubscriptions.length + Number(Boolean(discoverySettings)) + Number(Boolean(websitePostImport)) + Number(Boolean(websiteNews.settings)) + websiteNews.posts.length + websiteNewsTags.tags.length + websiteNewsTags.assignments.length + websiteNewsManual.length + websiteNewsImages.length + countFeedPostingPolicies(policies) + (authorEditWindowMinutes === null ? 0 : 1) };
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       if (!input || typeof input !== "object" || !supportedFeedSnapshots.includes(Number((input as { version?: unknown }).version))) return { ready: false, blockers: ["No verified Community Feed snapshot is available."] };
@@ -300,6 +315,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       let expectedWebsiteNews;
       let expectedWebsiteNewsTags;
       let expectedWebsiteNewsManual;
+      let expectedWebsiteNewsImages;
       try {
         expectedPolicies = feedPostingPoliciesFromSnapshot(input);
         validateInheritedFeedSnapshot(input);
@@ -311,6 +327,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         expectedWebsiteNews = websiteNewsFromSnapshot(input);
         expectedWebsiteNewsTags = websiteNewsTagsFromSnapshot(input);
         expectedWebsiteNewsManual = websiteNewsManualFromSnapshot(input);
+        expectedWebsiteNewsImages = websiteNewsImagesFromSnapshot(input);
       } catch {
         return { ready: false, blockers: ["The Community Feed posting policy snapshot is invalid."] };
       }
@@ -323,6 +340,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const actualWebsiteNews = await loadWebsiteNews(client, departmentId);
       const actualWebsiteNewsTags = await loadWebsiteNewsTags(client, departmentId);
       const actualWebsiteNewsManual = await loadWebsiteNewsManual(client, departmentId);
+      const actualWebsiteNewsImages = await loadWebsiteNewsImages(client, departmentId);
       const policyBlockers = [
         ...await feedPostingPolicyDependencyBlockers(client, departmentId, actualPolicies),
         ...await inheritedFeedSnapshotBlockers(client, departmentId),
@@ -401,6 +419,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         compare("Website News tags", expectedWebsiteNewsTags.tags, actualWebsiteNewsTags.tags, []),
         compare("Website News post tags", expectedWebsiteNewsTags.assignments, actualWebsiteNewsTags.assignments, []),
         compare("Standalone Website News articles", expectedWebsiteNewsManual, actualWebsiteNewsManual, []),
+        compare("Website News images", expectedWebsiteNewsImages, actualWebsiteNewsImages, []),
         compare("Posts", expectedPosts, actualPosts, ["author_user_id"]),
         compare("Likes", snapshot.likes ?? [], actualLikes, ["user_id"]),
         compare("Comments", snapshot.comments ?? [], actualComments, ["author_user_id"]),

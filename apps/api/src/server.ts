@@ -536,14 +536,14 @@ app.addHook("onRequest", async (request, reply) => {
 
 const publicCalendarEmbedPath = /^\/api\/public\/church-calendar\/(?:embed|agenda)\/[A-Za-z0-9_-]{40,80}$/;
 const publicWebsiteFeedEmbedPath = /^\/api\/public\/community-feed\/embed\/[^/]+$/;
-const publicWebsiteNewsPath = /^\/api\/public\/community-feed\/website-news\/[^/]+(?:\/articles\/[^/]+)?$/;
+const publicWebsiteNewsPath = /^\/api\/public\/community-feed\/website-news\/[^/]+(?:\/articles\/[^/]+|\/images\/(?:imported|manual)\/[^/]+)?$/;
 const publicWebsiteCalendarPath = /^\/api\/public\/church-calendar\/website-calendar\/[^/]+(?:\/images\/[^/]+)?$/;
 const publicWebsitePagesPath = /^\/api\/public\/website-pages\/[^/]+(?:\/[a-z0-9-]+){0,16}\/?$/;
 const publicWebsitePageImagePath = /^\/api\/public\/website-pages-media(?:\/[0-9a-f-]{36}){3}$/i;
 const publicWebsitePageAssetPath = /^\/api\/public\/website-page-assets(?:\/[0-9a-f-]{36}){3}$/i;
 const publicWebsiteBrandingImagePath = /^\/api\/public\/website-branding-media(?:\/[0-9a-f-]{36}){2}$/i;
 const publicWebsitePeoplePath = /^\/api\/public\/people-records\/website-people\/(?:sections\/)?[^/]+(?:\/portraits\/[^/]+)?$/;
-const publicWebsiteGroupsPath = /^\/api\/public\/community\/website-groups\/[^/]+(?:\/groups\/[^/]+)?$/;
+const publicWebsiteGroupsPath = /^\/api\/public\/community\/website-groups\/[^/]+(?:\/groups\/[^/]+|\/images\/(?:linked|manual)\/[^/]+)?$/;
 const publicExternalFeedPath = /^\/api\/public\/community-feed\/external\/groups(?:\/[^/]+\/posts)?$/;
 
 app.addHook("onSend", async (request, reply, payload) => {

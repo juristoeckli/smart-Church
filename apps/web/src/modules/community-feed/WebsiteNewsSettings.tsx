@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import "./community-feed-details.css";
 import "./website-news-settings.css";
+import { WebsiteImportedNewsImages } from "./WebsiteImportedNewsImages";
 
 type Props = {
   departmentId: string;
@@ -315,6 +316,7 @@ function LocationWebsiteNewsSettings({ departmentId, csrfToken, t, sourceGenerat
         <button className="button button-secondary" type="button" disabled={busy || conflict || !canImport}
           onClick={() => void run("import")}>{t(operation === "import" ? "Importing…" : "Import now")}</button>
       </section>
+      <WebsiteImportedNewsImages departmentId={departmentId} csrfToken={csrfToken} t={t} sourceGeneration={sourceGeneration} />
     </>}
   </section>;
 }
