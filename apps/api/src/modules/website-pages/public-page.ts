@@ -23,6 +23,7 @@ import { normalizeWebsiteNativeTarget, websiteNativeContentBase } from "./native
 import { readNativeSlugTarget } from "./native-content-slugs.js";
 import { readWebsiteNativeSourceId } from "./native-content-links.js";
 import { readEnabledWebsiteDepartment } from "./published-page-reference.js";
+import { recordWebsiteAnalyticsView } from "./website-analytics-collect.js";
 import { renderWebsiteSharing, websiteSharingScript, websiteSharingScriptHash, websiteSharingStyles } from "./site-sharing-presentation.js";
 
 const base = "/api/public/website-pages/";
@@ -59,7 +60,7 @@ const newsCopy = {
 type PageBlock = PublicWebsitePage["page"]["blocks"][number];
 type SourceBlock = Extract<PageBlock, { type: "calendar" | "groups" }>;
 type Params = { siteId: string; "*"?: string };
-type Context = Pick<ModuleServerContext, "activation" | "isDatabaseReady" | "pool">;
+type Context = Pick<ModuleServerContext, "activation" | "isDatabaseReady" | "pool" | "lockDepartmentForWrite">;
 
 function parseLanguage(value: string | undefined): Language {
   const choices = value?.split(",").flatMap(raw => {
@@ -677,7 +678,7 @@ async function readPage(pool: Pool, siteId: string, segments: string[] | null, r
   }
 }
 
-function sendPublicPage(reply: FastifyReply, language: Language, page: PublicWebsitePage) {
+function sendPublicPage(request: FastifyRequest, reply: FastifyReply, language: Language, page: PublicWebsitePage, context: Context) {
   const { header } = page.page;
   const blocks = flattenWebsitePageBlocks(allPublicBlocks(page.page));
   const localVideo = header?.slides.some(slide => slide.type === "video");
@@ -692,7 +693,11 @@ function sendPublicPage(reply: FastifyReply, language: Language, page: PublicWeb
   const formPolicy = page.page.overview || blocks.some(block => block.type === "contact-form") ? pagePolicy.replace("form-action 'none'", "form-action 'self'") : pagePolicy;
   reply.header("Content-Security-Policy", media ? formPolicy + "; " + media : formPolicy);
   if (media || blocks.some(block => block.type === "external-service")) reply.header("X-DNS-Prefetch-Control", "off");
-  return reply.send(renderPage(language, page));
+  const response = reply.send(renderPage(language, page));
+  if (request.method === "GET") void recordWebsiteAnalyticsView(context, request, page.analytics).catch(() => {
+    request.log.warn("Website analytics could not record a public page view.");
+  });
+  return response;
 }
 
 export function registerPublicWebsitePages(app: FastifyInstance, context: Context) {
@@ -719,7 +724,7 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
     try {
       const { page, redirect } = await readPage(pool, normalizedSiteId, canonical ? segments : null, redirectPath, requested, request.headers.cookie);
       if (page && "locked" in page) return sendWebsitePagePasswordChallenge(request, reply, page.siteId, page.pageId);
-      if (page) return sendPublicPage(reply, language, page);
+      if (page) return sendPublicPage(request, reply, language, page, context);
       if (redirect) return reply.redirect(redirect.location, redirect.status);
       return unavailable();
     } catch (error) {
@@ -759,7 +764,7 @@ export function registerPublicWebsitePages(app: FastifyInstance, context: Contex
       if (!page) return unavailable();
       const canonical = page.page.canonicalHref;
       if (canonical && canonical !== request.url) return reply.redirect(canonical, 302);
-      return sendPublicPage(reply, language, page);
+      return sendPublicPage(request, reply, language, page, context);
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       request.log.error({ err: error }, "Could not read the public native website detail.");

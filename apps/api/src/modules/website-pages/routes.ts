@@ -24,6 +24,8 @@ import { readWebsiteSiteAppearance, saveWebsiteSiteAppearance } from "./site-app
 import { readWebsiteSiteBranding, saveWebsiteSiteBranding } from "./site-branding.js";
 import { readWebsiteSiteLayout, saveWebsiteSiteLayout } from "./site-layout.js";
 import { readWebsiteSiteSharing, saveWebsiteSiteSharing } from "./site-sharing.js";
+import { readWebsiteAnalyticsSettings, saveWebsiteAnalyticsSettings, clearWebsiteAnalytics } from "./website-analytics-storage.js";
+import { readWebsiteAnalyticsReport } from "./website-analytics-report.js";
 import { registerWebsitePageRedirects } from "./redirects.js";
 import { maxWebsiteSeoReportLimit, maxWebsiteSeoReportOffset, readWebsiteSeoReport } from "./seo-report.js";
 import { isWebsitePagePeopleSectionSelectable, listWebsitePagePeopleSections, readWebsitePagePeopleContent } from "./people-content.js";
@@ -498,6 +500,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   }, (request, reply) => target(request, reply, false, id => async (client, departmentId) =>
     result(await readWebsitePageNewsContent(client, departmentId, id, request.query))));
 
+  app.get(base + "/analytics-settings", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
+    result(await readWebsiteAnalyticsSettings(client, departmentId))));
+  app.put(base + "/analytics-settings", { config }, (request, reply) =>
+    operate(request, reply, true, (client, departmentId) => saveWebsiteAnalyticsSettings(client, departmentId, request.body)));
+  app.post(base + "/analytics/clear", { config }, (request, reply) =>
+    operate(request, reply, true, (client, departmentId) => clearWebsiteAnalytics(client, departmentId, request.body)));
+  app.get(base + "/analytics", (request, reply) => operate(request, reply, false, async (client, departmentId) => {
+    const report = await readWebsiteAnalyticsReport(client, departmentId, request.query);
+    return report ? result(report) : result({ error: "Choose a valid analytics date range, time zone and filters." }, 400);
+  }));
   app.get(base + "/site-sharing", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readWebsiteSiteSharing(client, departmentId))));
   app.put(base + "/site-sharing", { config }, (request, reply) =>

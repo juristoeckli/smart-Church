@@ -60,6 +60,7 @@ type PublicWebsiteSiteLayout = Omit<WebsiteSiteLayout, "headerActions" | "footer
 
 export type PublicWebsitePage = {
   siteId: string; siteTitle: string; homePath: string | null; identity: WebsiteSiteIdentity | null; appearance: WebsiteSiteAppearance | null;
+  analytics: { departmentId: string; pageKey: string; title: string };
   branding: PublicWebsiteSiteBranding | null;
   siteLayout: PublicWebsiteSiteLayout;
   page: { id: string; path: string; title: string; subtitle: string; layout: WebsitePageMetadata["layout"]; blocks: PublicBlock[]; sidebar: PublicBlock[];
@@ -352,7 +353,10 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
   });
   const siteLayout = { ...layout, headerActions: resolveLinks(layout.headerActions), footerLinks: resolveLinks(layout.footerLinks) };
   const shareChannels = native ? (await readWebsiteSiteSharing(client, site.departmentId)).channels : [];
-  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout,
+  const analytics = { departmentId: site.departmentId,
+    pageKey: native ? [native.target.kind, id, native.target.occurrence].filter(Boolean).join(":") : "page:" + id,
+    title: native?.target.occurrence ? content.title + " · " + native.target.occurrence.replace("T", " ") : content.title };
+  return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout, analytics,
     page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, sidebar, seo, tones: content.tones, header, overview,
       ...(native && { nativeDetail: native.detail, shareChannels, canonicalHref: websiteNativeContentHref(siteId, native.target.sourceId, native.target.kind, native.target.id, native.target.occurrence, native.slug) }) },
     navigation: graph.navigation };
