@@ -34,6 +34,7 @@ import { readWebsiteSiteSharing } from "./site-sharing.js";
 import { readPublishedNativeContentReference, type WebsiteNativeDetail } from "./native-content-source.js";
 import { websiteNativeContentHref, websiteNativeMediaQuery, type WebsiteNativeContentTarget } from "./native-content-path.js";
 import { resolveWebsiteNativeLink } from "./native-content-links.js";
+import { readWebsiteLosungenDay, type WebsiteLosungenDay } from "./website-losungen.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
 
 type Db = Pick<PoolClient, "query">;
@@ -51,7 +52,7 @@ type PublicLeafBlock = Exclude<WebsitePageLeafBlock, { type: "formatted-text" | 
   | { type: "images"; title: string; gallery: boolean; images: PublicImage[] }
   | { type: "banner"; title: string; image: PublicImage; href: string | null }
   | { type: "media"; title: string; source: WebsiteMediaSource }
-  | { type: "external-service"; title: string; source: WebsiteExternalSource }
+  | { type: "external-service"; title: string; source: WebsiteExternalSource; devotional?: WebsiteLosungenDay }
   | { type: "asset"; title: string; href: string; kind: WebsitePageAssetKind }
   | PublicWebsiteEditorialBlock
   | { type: "contact-form"; title: string; description: string; layout: WebsiteContactFormBlock["layout"]; action: string; image: PublicImage | null };
@@ -182,6 +183,8 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
   const forms = new Map<string, WebsiteContactForm | undefined>();
   const sidebarBlocks = await readWebsiteSidebarBlocks(client, site.departmentId, content, now);
   const combinedContent = { ...content, blocks: [...content.blocks, ...sidebarBlocks] };
+  const devotional = flattenWebsitePageBlocks(combinedContent.blocks).some(block => block.type === "external-service" && block.provider === "losungen")
+    ? await readWebsiteLosungenDay(client, site.departmentId, now) : null;
   const layout = await readPublicWebsiteSiteLayout(client, site.departmentId) ?? defaultWebsiteSiteLayout;
   const nativeTargets = [...flattenWebsitePageBlocks(combinedContent.blocks).flatMap(websitePageBlockNativeTargets),
     ...websitePageHeaderNativeTargets(content.header), ...websiteLayoutNativeTargets(layout)];
@@ -338,7 +341,8 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
           href: assetHref(item.assetId), kind: asset.kind });
       } else if (item.type === "external-service") {
         const source = normalizeWebsiteExternalSource(item.provider, item.url);
-        if (source) blocks.push({ type: "external-service", title: item.label, source });
+        if (source) blocks.push({ type: "external-service", title: item.label, source,
+          ...(item.provider === "losungen" && devotional ? { devotional } : {}) });
       } else if (item.type === "audio" || item.type === "video") {
         const source = normalizeWebsiteMediaSource(item.url);
         if (source) blocks.push({ type: "media", title: item.label, source });

@@ -17,6 +17,7 @@ import { WebsiteSiteLayout } from "./WebsiteSiteLayout";
 import { WebsiteSiteSharing } from "./WebsiteSiteSharing";
 import { WebsiteAnalytics } from "./WebsiteAnalytics";
 import { WebsiteAuditLog } from "./WebsiteAuditLog";
+import { WebsiteLosungen, WebsiteLosungenPreview, emptyWebsiteLosungenBlock } from "./WebsiteLosungen";
 import { WebsitePageToneFields, defaultWebsitePageTones, type WebsitePageTones } from "./WebsitePageToneFields";
 import { WebsitePageHeaderFields, WebsitePageHeaderPreview, websitePageHeaderDraftComplete, type WebsitePageHeader } from "./WebsitePageHeaderFields";
 import { WebsitePageRedirects } from "./WebsitePageRedirects";
@@ -339,6 +340,7 @@ function BlocksEditor(props: {
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyAudio])}>{t("Add audio")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyVideo])}>{t("Add video")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyWebsiteExternalBlock])}>{t("Add external service")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyWebsiteLosungenBlock])}>{t("Add daily devotional")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyAsset])}>{t("Add hosted media or download")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyWebsiteButtonBlock])}>{t("Add button")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyWebsiteTeaserBlock])}>{t("Add teaser card row")}</button>
@@ -578,8 +580,8 @@ function LiveContentPreview({ preview, header, scope, t, overview, placeholder, 
 type Tone = Exclude<WebsitePageTones["header"], "inherit">;
 type PreviewDesign = { departmentId: string; appearance: SiteAppearance; headerTone: Tone; footerTone: Tone };
 
-function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, designRefresh, siteTitle, sidebarLibrary = null, t }: {
-  content: Content; scope: Context; imageRefresh: number; assetRefresh: number; contactRefresh: number; designRefresh: number; siteTitle?: string; sidebarLibrary?: SidebarLibraryData<Block> | null; t: Translate;
+function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, designRefresh, losungenRefresh, siteTitle, sidebarLibrary = null, t }: {
+  content: Content; scope: Context; imageRefresh: number; assetRefresh: number; contactRefresh: number; designRefresh: number; losungenRefresh: number; siteTitle?: string; sidebarLibrary?: SidebarLibraryData<Block> | null; t: Translate;
 }) {
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [design, setDesign] = useState<PreviewDesign | null>(null);
@@ -635,7 +637,9 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
       if (block.type === "contact-form") return <WebsiteContactFormBlockPreview key={index} block={block} scope={scope}
         t={t} refresh={contactRefresh} imageRefresh={imageRefresh} />;
       if (block.type === "asset") return <WebsitePageAssetBlockPreview key={index} block={block} scope={scope} t={t} refresh={assetRefresh} />;
-      if (block.type === "external-service") return <WebsiteExternalServicePreview key={index} block={block} t={t} />;
+      if (block.type === "external-service") return block.provider === "losungen"
+        ? <WebsiteLosungenPreview key={index} block={block} scope={scope} request={call} refresh={losungenRefresh} t={t} />
+        : <WebsiteExternalServicePreview key={index} block={block} t={t} />;
       if (block.type === "audio" || block.type === "video") {
         return <WebsiteMediaBlockPreview key={index} block={block} t={t} />;
       }
@@ -725,6 +729,7 @@ function WebsitePagesLocation(scope: Context) {
   const [inboxForm, setInboxForm] = useState<WebsiteContactForm | null>(null);
   const [inboxOpen, setInboxOpen] = useState(0);
   const [designRefresh, setDesignRefresh] = useState(0);
+  const [losungenRefresh, setLosungenRefresh] = useState(0);
   const [sidebarLibrary, setSidebarLibrary] = useState<SidebarLibraryData<Block> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -876,6 +881,7 @@ function WebsitePagesLocation(scope: Context) {
     <WebsiteSiteSharing scope={scope} request={call} t={t} />
     <WebsiteAnalytics scope={scope} request={call} t={t} />
     <WebsiteAuditLog scope={scope} request={call} siteId={site?.enabled ? site.siteId : null} t={t} />
+    <WebsiteLosungen scope={scope} request={call} t={t} onChanged={() => setLosungenRefresh(value => value + 1)} />
     <WebsitePageRedirects departmentId={departmentId} csrfToken={csrfToken} t={t} />
     <WebsitePageSeoReport departmentId={departmentId} publicEnabled={site?.enabled} t={t} />
     <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />
@@ -890,7 +896,7 @@ function WebsitePagesLocation(scope: Context) {
         sidebarElement choices={known} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh}
         onPeopleSearch={setPeopleQuery} onChange={blocks => change(blocks[0] ?? null)} t={t} />}
       renderPreview={block => <Preview content={{ ...initialContent, title: t("Sidebar element"), blocks: [block] }} scope={scope} imageRefresh={imageRefresh}
-        assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} t={t} />} />
+        assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} losungenRefresh={losungenRefresh} t={t} />} />
     <WebsiteNativeContentPresentation<Block> scope={scope} siteId={site?.siteId} publicEnabled={site?.enabled} data={sidebarLibrary} imageRefresh={imageRefresh} assetRefresh={assetRefresh} request={call} t={t}
       blocksReady={blocks => pageDraftComplete({ ...initialContent, blocks }) && walkDraftBlocks(blocks).every(block => {
         if (block.type === "text" || block.type === "expandable") return Boolean(block.text.trim()) && (block.type === "text" || Boolean(block.label.trim()));
@@ -909,7 +915,7 @@ function WebsitePagesLocation(scope: Context) {
         choices={known} people={people} sources={sources} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh}
         onPeopleSearch={setPeopleQuery} onChange={change} t={t} />}
       renderDescriptionPreview={blocks => <Preview content={{ ...initialContent, title: t("Website description elements"), blocks }} scope={scope}
-        imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} t={t} />} />
+        imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} losungenRefresh={losungenRefresh} t={t} />} />
     <div className="website-pages-workspace">
       <aside className="module-card">
         <h2>{t("Pages")}</h2>
@@ -981,7 +987,7 @@ function WebsitePagesLocation(scope: Context) {
           {deleting && <div><button type="button" disabled={busy} onClick={() => publish("delete")}>{t("Confirm page deletion")}</button>
             <button type="button" onClick={() => setDeleting(false)}>{t("Cancel")}</button></div>}
         </section>}
-        <Preview content={current} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} siteTitle={site?.title} sidebarLibrary={sidebarLibrary} t={t} />
+        <Preview content={current} scope={scope} imageRefresh={imageRefresh} assetRefresh={assetRefresh} contactRefresh={contactRefresh} designRefresh={designRefresh} losungenRefresh={losungenRefresh} siteTitle={site?.title} sidebarLibrary={sidebarLibrary} t={t} />
       </section>}
     </div>
   </main>;

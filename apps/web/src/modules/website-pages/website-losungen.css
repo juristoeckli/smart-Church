@@ -1,0 +1,57 @@
+.website-losungen-years {
+  width: 100%;
+  border-collapse: collapse;
+  margin-block: .75rem;
+}
+.website-losungen-years th,
+.website-losungen-years td {
+  padding: .5rem;
+  text-align: start;
+  border-bottom: 1px solid var(--line, currentColor);
+}
+.website-losungen-import {
+  display: grid;
+  gap: .65rem;
+}
+.website-losungen-acknowledgment {
+  display: flex;
+  gap: .5rem;
+  align-items: start;
+}
+.website-losungen-acknowledgment input {
+  flex: none;
+  margin-block-start: .2rem;
+}
+.website-losungen-preview blockquote {
+  margin: .75rem 0;
+  padding-inline-start: .8rem;
+  border-inline-start: 2px solid currentColor;
+}
+.website-losungen-preview blockquote p {
+  white-space: pre-wrap;
+  margin-block: .4rem;
+}
+.website-losungen-preview cite,
+.website-losungen-attribution {
+  font-size: .85rem;
+}
+.website-losungen-attribution {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+}
+.website-losungen-columns {
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+}
+.website-losungen-expired ul {
+  list-style: none;
+  padding: 0;
+}
+.website-losungen-expired li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .5rem 0;
+}

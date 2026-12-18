@@ -130,7 +130,7 @@ nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight
 .source-block{grid-column:1/-1}.source-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem;padding:0;list-style:none}.source-items article{height:100%;padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}.source-items h3{margin:0;overflow-wrap:anywhere}.source-items p{white-space:pre-wrap}.source-items figure{margin:.5rem 0}.source-items img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.35rem}.source-links{display:flex;flex-wrap:wrap;gap:.35rem .9rem}
 .page-images{grid-column:1/-1}.page-images figure{margin:0}.page-images figure img{border-radius:.45rem;display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.page-images figcaption{color:var(--muted);margin-top:.4rem;overflow-wrap:anywhere}.page-image-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:1rem;list-style:none;padding:0;margin:0}
 .website-contact-form{grid-column:1/-1}.website-contact-form .contact-fields{display:grid;gap:.65rem}.website-contact-form label{display:grid;gap:.2rem}.website-contact-form :is(input,textarea,button){font:inherit;padding:.4rem .6rem;border:1px solid var(--line);border-radius:.25rem;color:var(--ink);background:var(--panel)}.website-contact-form textarea{resize:vertical}.website-contact-form button{justify-self:start;cursor:pointer}.website-contact-form p{white-space:pre-wrap}.website-contact-form img{width:100%;border-radius:var(--card-radius)}.website-contact-form .contact-trap,.website-contact-receipt:not(:target){display:none}.website-contact-receipt{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:.6rem 1rem}.website-contact-form[data-layout=split] .contact-body{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr))}
-.hosted-media video,.hosted-media audio,.external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.hosted-media video{display:block;max-height:75vh;background:#000}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-service iframe{height:clamp(22rem,65vh,42rem)}.external-service[data-media-category=map] iframe{height:clamp(18rem,50vh,32rem)}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
+.hosted-media video,.hosted-media audio,.external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.hosted-media video{display:block;max-height:75vh;background:#000}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.website-losungen blockquote{white-space:pre-wrap;margin:.5rem 0;padding-inline-start:1rem;border-inline-start:.2rem solid currentColor}.website-losungen h3{margin:1em 0 .35em}.website-losungen time,.website-losungen .source-credit{font-size:.9rem}.external-service iframe{height:clamp(22rem,65vh,42rem)}.external-service[data-media-category=map] iframe{height:clamp(18rem,50vh,32rem)}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 .disclosure{margin:.75rem 0;overflow-wrap:anywhere}.disclosure summary{cursor:pointer;font-weight:700}.disclosure summary:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}.disclosure p{white-space:pre-wrap}
 .block{white-space:pre-wrap;overflow-wrap:anywhere}.website-formatted-text{white-space:normal}.website-formatted-text :is(p,ul,ol,blockquote){margin:.65em 0}.website-formatted-text :is(h2,h3,h4){margin:1em 0 .4em}.website-formatted-text :is(ul,ol){padding-inline-start:1.6em}.website-formatted-text blockquote{padding-inline-start:1rem;border-inline-start:.2rem solid currentColor}.website-formatted-text>:first-child{margin-top:0}.website-formatted-text>:last-child{margin-bottom:0}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}
 </style></head><body id="website-top">${content}</body></html>`;
@@ -483,11 +483,30 @@ const externalCopy = {
   it: { load: "Carica il servizio", hide: "Nascondi il servizio", open: "Apri il sito del servizio", connect: "Caricare questo servizio stabilisce una connessione con " },
 };
 
+const devotionalCopy = {
+  en: { watchword: "Daily watchword", teaching: "Teaching text" },
+  de: { watchword: "Losungsvers", teaching: "Lehrtext" },
+  fr: { watchword: "Mot d’ordre du jour", teaching: "Texte d’enseignement" },
+  it: { watchword: "Parola del giorno", teaching: "Testo di insegnamento" },
+};
+
 function renderExternalService(language: Language, block: Extract<PageBlock, { type: "external-service" }>, index: string) {
   const { source } = block;
   const provider = websiteExternalServices[source.provider].name;
   const title = block.title || provider;
   const copy = externalCopy[language];
+  if (block.devotional) {
+    const day = block.devotional;
+    const labels = devotionalCopy[language];
+    const date = new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" }).format(new Date(day.date + "T12:00:00Z"));
+    return `<section class="source-block external-service website-losungen" lang="de"><h2>Die Losungen</h2>
+      ${block.title && block.title !== "Die Losungen" ? `<p>${escapeHtml(block.title)}</p>` : ""}<time lang="${language}" datetime="${escapeHtml(day.date)}">${escapeHtml(date)}</time>
+      <h3 lang="${language}">${labels.watchword}</h3><blockquote>${escapeHtml(day.losungText)}</blockquote><p>${escapeHtml(day.losungReference)}</p>
+      <h3 lang="${language}">${labels.teaching}</h3><blockquote>${escapeHtml(day.teachingText)}</blockquote><p>${escapeHtml(day.teachingReference)}</p>
+      <p class="source-credit">${sourceLink("https://www.herrnhuter.de/", "© Evangelische Brüder-Unität – Herrnhuter Brüdergemeine")}<br>
+      ${sourceLink("https://www.losungen.de/", "Weitere Informationen finden Sie hier")}<br>
+      ${sourceLink("https://www.die-bibel.de/", "Bibeltexte: Lutherbibel · Deutsche Bibelgesellschaft")}</p></section>`;
+  }
   if (!source.embedUrl) return `<section class="source-block external-service"><h2>${escapeHtml(title)}</h2>
     <p>${sourceLink(source.sourceUrl, copy.open + " · " + provider)}</p></section>`;
   const playerId = "website-service-" + index;
