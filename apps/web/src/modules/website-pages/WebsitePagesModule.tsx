@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance, type WebsiteExternalBlock, type WebsiteSidebarSelection, type WebsiteVisibility, isWebsiteVisibilityOpen, type WebsiteOverviewSettings } from "@smart-church/contracts";
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearancePalettes, type WebsiteSiteAppearance as SiteAppearance, type WebsiteExternalBlock, type WebsiteSidebarSelection, type WebsiteVisibility, isWebsiteVisibilityOpen, type WebsiteOverviewSettings, normalizeWebsiteFormattedText, type WebsiteFormattedTextBlock } from "@smart-church/contracts";
 import { translateModuleText, type ModuleContext } from "../../module-registry";
 import { translationsForModule } from "../translations";
 import { WebsitePageImageLibrary } from "./WebsitePageImageLibrary";
@@ -33,6 +33,7 @@ import { WebsiteSidebarLibrary, WebsitePageSidebarFields, resolveSidebarPreview,
 import { WebsiteNativeContentPresentation } from "./WebsiteNativeContentPresentation";
 import { WebsiteVisibilityFields, websiteVisibilityReady, useWebsitePreviewClock } from "./WebsiteVisibilityFields";
 import { WebsiteOverviewFields, WebsiteOverviewPreview, websiteOverviewDraftComplete, newWebsiteOverview, type OverviewSources } from "./WebsiteOverviewFields";
+import { WebsiteFormattedTextFields, WebsiteFormattedTextPreview } from "./WebsiteFormattedTextBlock";
 import "./website-pages.css";
 
 type CalendarBlock = { type: "calendar"; label: string; calendarPageId: string; limit: number; calendarId: string | null; topicKey: string | null };
@@ -41,7 +42,7 @@ type NewsBlock = { type: "news"; label: string; newsPageId: string; limit: numbe
 type LiveBlock = CalendarBlock | GroupsBlock | NewsBlock;
 type BannerBlock = { type: "banner"; label: string; imageId: string; link: { type: "page"; pageId: string } | { type: "external"; href: string } | null };
 type Block = (WebsitePageDisclosureBlock<Block> | WebsitePageSectionBlock<Block> | WebsitePageTabsBlock<Block>
-  | { type: "text"; text: string } | { type: "link"; label: string; href: string }
+  | { type: "text"; text: string } | WebsiteFormattedTextBlock | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
   | { type: "people"; label: string; sectionId: string; hideContact?: boolean } | LiveBlock | ImageBlock | GalleryBlock | WebsiteMediaBlock | WebsiteExpandableBlock | WebsitePageAssetBlock | WebsiteContactFormBlock | WebsiteEditorialBlock | WebsiteExternalBlock | BannerBlock) & { visibility?: WebsiteVisibility };
 type SectionChoice = { id: string; title: string };
@@ -69,6 +70,7 @@ const initialContent: Content = {
 };
 const newEditor: Editor = { page: null, slug: "", content: initialContent };
 const emptyText: Block = { type: "text", text: "" };
+const emptyFormattedText: WebsiteFormattedTextBlock = { type: "formatted-text", text: "" };
 const emptyLink: Block = { type: "link", label: "", href: "" };
 const emptyPage: Block = { type: "page", label: "", pageId: "" };
 const emptyPeople: Block = { type: "people", label: "", sectionId: "" };
@@ -169,7 +171,7 @@ function LiveBlockFields({ block, sources, onChange, t }: { block: LiveBlock; so
   </>;
 }
 
-const blockTitles = { banner: "Sidebar banner", text: "Text block", link: "Link block", page: "Page link block", people: "People section block",
+const blockTitles = { banner: "Sidebar banner", text: "Text block", "formatted-text": "Formatted text block", link: "Link block", page: "Page link block", people: "People section block",
   calendar: "Calendar section block", groups: "Groups section block", news: "News section block",
   image: "Image block", gallery: "Image gallery block", audio: "Audio block", video: "Video block", "external-service": "External service block", expandable: "Expandable content", asset: "Hosted media or download", "contact-form": "Contact form block", button: "Button block", teaser: "Teaser card row", slider: "Content slider", disclosure: "Expandable section", section: "Coloured section", tabs: "Tabbed content" } as const;
 
@@ -267,6 +269,7 @@ function BlocksEditor(props: {
       : block.type === "contact-form" ? <WebsiteContactFormBlockFields block={block} scope={scope} t={t}
         refresh={contactRefresh} imageRefresh={imageRefresh} onChange={value => update(index, value)} />
       : block.type === "expandable" ? <WebsiteExpandableBlockFields block={block} t={t} onChange={value => update(index, value)} />
+      : block.type === "formatted-text" ? <WebsiteFormattedTextFields block={block} t={t} onChange={value => update(index, value)} />
       : block.type === "text" ? <label>{t("Text")}
         <textarea rows={4} value={block.text} maxLength={4000} onChange={event => update(index, { ...block, text: event.target.value })} />
       </label> : <>
@@ -313,6 +316,7 @@ function BlocksEditor(props: {
     </div>
     <div className="website-page-actions">
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyText])}>{t("Add text")}</button>
+      <button type="button" disabled={full} onClick={() => onChange([...values, emptyFormattedText])}>{t("Add formatted text")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyLink])}>{t("Add link")}</button>
       <button type="button" disabled={full} onClick={() => onChange([...values, emptyPage])}>{t("Link to a page")}</button>
       <button type="button" disabled={full || !people.length} onClick={() => onChange([...values, emptyPeople])}>{t("Add People section")}</button>
@@ -423,6 +427,7 @@ function pageDraftComplete(content: Content) {
     && websitePageHeaderDraftComplete(content.header)
     && walkDraftBlocks(content.blocks).every(block => {
       if (!websiteVisibilityReady(block.visibility)) return false;
+      if (block.type === "formatted-text") return normalizeWebsiteFormattedText(block.text) !== null;
       if (block.type === "disclosure" || block.type === "section" || block.type === "tabs") return websitePageContainerFieldsReady(block);
       if (block.type === "contact-form") return websiteContactFormBlockReady(block);
       if (block.type === "external-service") return Boolean(block.url.trim());
@@ -602,6 +607,7 @@ function Preview({ content, scope, imageRefresh, assetRefresh, contactRefresh, d
       if (block.type === "disclosure" || block.type === "section" || block.type === "tabs")
         return <WebsitePageContainerPreview<Block> key={index} block={block} t={t} path={[...blockPath, index]} depth={depth} renderBlocks={renderBlocks} />;
       if (block.type === "text") return <p key={index} data-no-translate>{block.text}</p>;
+      if (block.type === "formatted-text") return <WebsiteFormattedTextPreview key={index} block={block} />;
       if (block.type === "people") return <PeopleBlockPreview key={index} sectionId={block.sectionId} label={block.label} hideContact={block.hideContact} scope={scope} t={t} />;
       if (block.type === "calendar" || block.type === "groups" || block.type === "news") return <LiveBlockPreview key={index} block={block} scope={scope} t={t} />;
       if (block.type === "banner") return <section key={index} className="block">

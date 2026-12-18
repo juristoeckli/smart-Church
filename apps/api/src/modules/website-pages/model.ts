@@ -1,4 +1,4 @@
-import { isWebsiteVisibilityOpen, safeEventDescriptionLink, websiteOverviewAxes, websiteOverviewHorizonLimits, websiteOverviewMaxSelections, type WebsiteExternalBlock, type WebsiteOverviewAxis, type WebsiteOverviewFilters, type WebsiteOverviewKind, type WebsiteOverviewSettings, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
+import { isWebsiteVisibilityOpen, normalizeWebsiteFormattedText, normalizeWebsitePublicLink as publicLink, type WebsiteFormattedTextBlock, websiteOverviewAxes, websiteOverviewHorizonLimits, websiteOverviewMaxSelections, type WebsiteExternalBlock, type WebsiteOverviewAxis, type WebsiteOverviewFilters, type WebsiteOverviewKind, type WebsiteOverviewSettings, type WebsiteSidebarEntry, type WebsiteSidebarSelection } from "@smart-church/contracts";
 import { normalizeWebsiteExternalSource } from "./external-source.js";
 import { normalizeWebsiteCalendarTopicKey } from "../church-calendar/website-calendar-topics.js";
 import { normalizeWebsiteMediaSource, type WebsiteMediaProvider } from "./media-source.js";
@@ -14,7 +14,6 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const singleLineControls = /\p{Cc}/u;
 const multilineControls = /[^\P{Cc}\t\n]/u;
-const credentialQuery = /^(?:auth|authorization|authcode|authorizationcode|code|credential|credentials|key|apikey|accesskey|privatekey|clientsecret|password|passwd|pwd|secret|session|sessionid|sig|signature|token|jwt|bearer|samlresponse)$|(?:token|secret|password|signature)$/;
 
 type WebsitePageMediaBlock = { label: string; provider: WebsiteMediaProvider; url: string }
   & ({ type: "audio" } | { type: "video" });
@@ -22,6 +21,7 @@ type WebsitePageMediaBlock = { label: string; provider: WebsiteMediaProvider; ur
 export type WebsitePageBlock = WebsitePageBlockTree<WebsitePageLeafBlock>;
 export type WebsitePageLeafBlock =
   | { type: "text"; text: string }
+  | WebsiteFormattedTextBlock
   | { type: "expandable"; label: string; text: string; open: boolean }
   | { type: "link"; label: string; href: string }
   | { type: "page"; label: string; pageId: string }
@@ -73,25 +73,6 @@ function plainText(value: unknown) {
   if (typeof value !== "string") return null;
   const clean = value.replace(/\r\n?/g, "\n").trim();
   return clean.length > 0 && clean.length <= 4000 && !multilineControls.test(clean) ? clean : null;
-}
-
-function containsCredential(value: string) {
-  return credentialQuery.test(value.toLowerCase().replace(/[^a-z0-9]/g, ""));
-}
-
-function publicLink(value: unknown) {
-  if (typeof value !== "string" || value.length > 2000) return null;
-  const safe = safeEventDescriptionLink(value.trim());
-  if (!safe?.startsWith("https://") || safe.length > 2000) return null;
-  const url = new URL(safe);
-  if ([...url.searchParams.keys()].some(containsCredential)) return null;
-  try {
-    if (decodeURIComponent(url.hash.slice(1)).split(/[?&;/]/)
-      .some(part => part.includes("=") && containsCredential(part.split("=", 1)[0]!))) return null;
-  } catch {
-    return null;
-  }
-  return safe;
 }
 
 export { publicLink as normalizeWebsitePublicLink };
@@ -152,6 +133,10 @@ function normalizeGalleryIds(value: unknown) {
 function block(value: unknown): WebsitePageLeafBlock | null {
   if (!record(value)) return null;
   if (value.type === "button" || value.type === "teaser" || value.type === "slider") return normalizeWebsiteEditorialBlock(value);
+  if (value.type === "formatted-text" && Object.keys(value).length === 2) {
+    const text = normalizeWebsiteFormattedText(value.text);
+    return text ? { type: "formatted-text", text } : null;
+  }
   if (value.type === "text" && Object.keys(value).length === 2) {
     const text = plainText(value.text);
     return text ? { type: "text", text } : null;

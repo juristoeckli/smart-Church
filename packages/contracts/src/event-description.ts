@@ -42,7 +42,8 @@ export function formatEventDescriptionReference(reference: EventDescriptionRefer
   return "[[" + eventDescriptionReferenceKey(reference) + "]]";
 }
 
-function parseInline(source: string): EventDescriptionInline[] {
+function parseInline(source: string, remainingDepth = Number.POSITIVE_INFINITY): EventDescriptionInline[] {
+  if (remainingDepth <= 0) return [{ type: "text", value: source }];
   const nodes: EventDescriptionInline[] = [];
   let offset = 0;
   for (const token of source.matchAll(inlineTokens)) {
@@ -53,14 +54,14 @@ function parseInline(source: string): EventDescriptionInline[] {
       nodes.push({ type: "reference", reference: { kind: kind.toLowerCase() as EventDescriptionReference["kind"], id: id.toLowerCase() } });
     } else if (delimiter) {
       const type = delimiter.length === 1 ? "emphasis" : delimiter === "~~" ? "strike" : "strong";
-      const children = parseInline(inside);
+      const children = parseInline(inside, remainingDepth - 1);
       nodes.push({ type, children: delimiter.length === 3 ? [{ type: "emphasis", children }] : children });
     } else if (url) {
       const address = url.replace(/[.,;:!?]+$/, "");
       nodes.push({ type: "link", href: safeEventDescriptionLink(address), children: [{ type: "text", value: address }] });
       if (address.length < url.length) nodes.push({ type: "text", value: url.slice(address.length) });
     } else {
-      nodes.push({ type: "link", href: safeEventDescriptionLink(address), children: parseInline(label) });
+      nodes.push({ type: "link", href: safeEventDescriptionLink(address), children: parseInline(label, remainingDepth - 1) });
     }
     offset = index + token[0].length;
   }
@@ -68,7 +69,11 @@ function parseInline(source: string): EventDescriptionInline[] {
   return nodes;
 }
 
-export function parseEventDescription(source: string): EventDescriptionBlock[] {
+export function parseEventDescriptionInline(source: string): EventDescriptionInline[] {
+  return parseInline(source, 12);
+}
+
+export function parseEventDescription(source: string, parseLine = (line: string) => parseInline(line)): EventDescriptionBlock[] {
   const blocks: EventDescriptionBlock[] = [];
   let current: EventDescriptionBlock | undefined;
   for (const line of source.replace(/\r\n?/g, "\n").split("\n")) {
@@ -83,13 +88,13 @@ export function parseEventDescription(source: string): EventDescriptionBlock[] {
         current = { type: "list", ordered, start: ordered ? Number(item[1]) : 1, items: [] };
         blocks.push(current);
       }
-      current.items.push(parseInline(item[2]));
+      current.items.push(parseLine(item[2]));
     } else {
       if (current?.type !== "paragraph") {
         current = { type: "paragraph", lines: [] };
         blocks.push(current);
       }
-      current.lines.push(parseInline(line.trim()));
+      current.lines.push(parseLine(line.trim()));
     }
   }
   return blocks;

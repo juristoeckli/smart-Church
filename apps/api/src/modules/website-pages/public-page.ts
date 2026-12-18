@@ -1,4 +1,4 @@
-import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts, websiteExternalServices, websiteOverviewAxes, type WebsiteOverviewVisitorQuery } from "@smart-church/contracts";
+import { websiteAppearanceColorKeys, websiteAppearanceColors, websiteAppearanceFonts, websiteExternalServices, websiteOverviewAxes, type WebsiteOverviewVisitorQuery, parseWebsiteFormattedText, type WebsiteFormattedTextInline } from "@smart-church/contracts";
 import { normalizeOverviewVisitorQuery } from "./overview-filters.js";
 import { registerPublicWebsitePageUnlock, sendWebsitePagePasswordChallenge } from "./public-page-password.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -127,7 +127,7 @@ nav a{display:inline-block;padding:.18rem 0}nav a[aria-current=page]{font-weight
 .website-contact-form{grid-column:1/-1}.website-contact-form .contact-fields{display:grid;gap:.65rem}.website-contact-form label{display:grid;gap:.2rem}.website-contact-form :is(input,textarea,button){font:inherit;padding:.4rem .6rem;border:1px solid var(--line);border-radius:.25rem;color:var(--ink);background:var(--panel)}.website-contact-form textarea{resize:vertical}.website-contact-form button{justify-self:start;cursor:pointer}.website-contact-form p{white-space:pre-wrap}.website-contact-form img{width:100%;border-radius:var(--card-radius)}.website-contact-form .contact-trap,.website-contact-receipt:not(:target){display:none}.website-contact-receipt{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:.6rem 1rem}.website-contact-form[data-layout=split] .contact-body{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr))}
 .hosted-media video,.hosted-media audio,.external-media iframe,.external-media video,.external-media audio{width:100%;max-width:100%}.hosted-media video{display:block;max-height:75vh;background:#000}.external-media iframe{border:0;min-height:12rem}.external-media[data-format=video] iframe{aspect-ratio:16/9}.external-service iframe{height:clamp(22rem,65vh,42rem)}.external-service[data-media-category=map] iframe{height:clamp(18rem,50vh,32rem)}.external-media [data-media-player]{margin-top:1rem}.external-media button{font:inherit;padding:.36rem .8rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.3rem;cursor:pointer}.external-media button:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}
 .disclosure{margin:.75rem 0;overflow-wrap:anywhere}.disclosure summary{cursor:pointer;font-weight:700}.disclosure summary:focus-visible{outline:.16rem solid var(--accent);outline-offset:.2rem}.disclosure p{white-space:pre-wrap}
-.block{white-space:pre-wrap;overflow-wrap:anywhere}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}
+.block{white-space:pre-wrap;overflow-wrap:anywhere}.website-formatted-text{white-space:normal}.website-formatted-text :is(p,ul,ol,blockquote){margin:.65em 0}.website-formatted-text :is(h2,h3,h4){margin:1em 0 .4em}.website-formatted-text :is(ul,ol){padding-inline-start:1.6em}.website-formatted-text blockquote{padding-inline-start:1rem;border-inline-start:.2rem solid currentColor}.website-formatted-text>:first-child{margin-top:0}.website-formatted-text>:last-child{margin-bottom:0}details.disclosure{white-space:normal}.portal .block{margin:0;padding:1.25rem;background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius)}
 </style></head><body id="website-top">${content}</body></html>`;
 }
 
@@ -163,6 +163,32 @@ function renderNavigation(language: Language, sitePath: string, view: PublicWebs
   }
   const items = render(null);
   return items ? `<nav aria-label="${escapeHtml(messages[language].navigation)}">${items}</nav>` : "";
+}
+
+function renderFormattedInline(nodes: WebsiteFormattedTextInline[]): string {
+  return nodes.map(node => {
+    if (node.type === "text") return escapeHtml(node.value);
+    const children = renderFormattedInline(node.children);
+    if (node.type === "link") return node.href ? `<a href="${escapeHtml(node.href)}" rel="noopener noreferrer">${children}</a>` : children;
+    if (node.type === "strong") return `<strong>${children}</strong>`;
+    if (node.type === "emphasis") return `<em>${children}</em>`;
+    return `<s>${children}</s>`;
+  }).join("");
+}
+
+function renderWebsiteFormattedText(text: string) {
+  const blocks = parseWebsiteFormattedText(text).map(block => {
+    if (block.type === "list") {
+      const tag = block.ordered ? "ol" : "ul";
+      const start = block.ordered && block.start !== 1 ? ` start="${block.start}"` : "";
+      return `<${tag}${start}>${block.items.map(item => `<li>${renderFormattedInline(item)}</li>`).join("")}</${tag}>`;
+    }
+    const lines = block.lines.map(renderFormattedInline).join("<br>");
+    if (block.type === "quote") return `<blockquote><p>${lines}</p></blockquote>`;
+    if (block.type === "heading") return `<h${block.level}>${lines}</h${block.level}>`;
+    return `<p>${lines}</p>`;
+  });
+  return `<div class="block website-formatted-text">${blocks.join("")}</div>`;
 }
 
 function sourceLink(href: string | null, label: string) {
@@ -578,6 +604,7 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     if (block.type === "disclosure" || block.type === "section" || block.type === "tabs")
       return renderWebsitePageContainer(language, block, path, renderBlock);
     if (block.type === "text") return `<p class="block">${escapeHtml(block.text)}</p>`;
+    if (block.type === "formatted-text") return renderWebsiteFormattedText(block.text);
     if (block.type === "expandable") return `<details class="block disclosure"${block.open ? " open" : ""}><summary>${escapeHtml(block.label)}</summary><p>${escapeHtml(block.text)}</p></details>`;
     if (block.type === "people") return `<section class="people-block"><h2>${escapeHtml(block.title)}</h2><ul class="people-cards">${block.cards.map(card => `<li><article>
       ${card.portrait ? `<figure><img src="${escapeHtml(card.portrait.href)}" alt="${escapeHtml(card.portrait.altText)}" loading="lazy">${card.portrait.credit ? `<figcaption>${escapeHtml(card.portrait.credit)}</figcaption>` : ""}</figure>` : ""}

@@ -75,11 +75,12 @@ const visibilityVersion = 23 as const;
 const overviewVersion = 24 as const;
 const passwordVersion = 25 as const;
 const nativePresentationVersion = 26 as const;
-const currentVersion = 27 as const;
+const nativeDescriptionVersion = 27 as const;
+const currentVersion = 28 as const;
 const emptyContactForms: WebsiteContactFormSnapshot = { definitions: [], submissions: [], deliveries: [] };
 type Snapshot = {
   version: 1 | 2 | 3 | 4 | typeof imageVersion | typeof identityVersion | typeof redirectVersion | typeof seoVersion | typeof mediaVersion
-    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof overviewVersion | typeof passwordVersion | typeof nativePresentationVersion | typeof currentVersion;
+    | typeof expandableVersion | typeof appearanceVersion | typeof brandingVersion | typeof layoutVersion | typeof tonesVersion | typeof libraryVersion | typeof headerVersion | typeof contactVersion | typeof editorialVersion | typeof containerVersion | typeof privateContactVersion | typeof externalVersion | typeof sidebarVersion | typeof visibilityVersion | typeof overviewVersion | typeof passwordVersion | typeof nativePresentationVersion | typeof nativeDescriptionVersion | typeof currentVersion;
   sourceDepartmentId: string;
   settings: Settings | null; pages: Page[]; images?: WebsitePageImageSnapshot[]; identity?: WebsiteSiteIdentitySnapshot | null;
   redirects?: WebsitePageRedirectSnapshot[]; appearance?: WebsiteSiteAppearanceSnapshot | null;
@@ -96,6 +97,7 @@ const foreignPeople = "The Website Pages snapshot references a People section at
 const foreignCalendar = "The Website Pages snapshot references a Calendar source at another location.";
 const foreignGroups = "The Website Pages snapshot references a Groups source at another location.";
 const foreignNews = "The Website Pages snapshot references a News source at another location.";
+const olderFormattedTextOmission = "The incoming standby snapshot omits existing Website Pages formatted text.";
 const olderNativeDescriptionOmission = "The incoming standby snapshot omits existing Website Pages native content descriptions.";
 const olderNativePresentationOmission = "The incoming standby snapshot omits existing Website Pages native content presentation.";
 const olderPasswordOmission = "The incoming standby snapshot omits existing Website Pages password protection.";
@@ -194,7 +196,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== imageVersion
       && version !== identityVersion && version !== redirectVersion && version !== seoVersion && version !== mediaVersion
       && version !== expandableVersion && version !== appearanceVersion && version !== brandingVersion
-      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== overviewVersion && version !== passwordVersion && version !== nativePresentationVersion && version !== currentVersion) throw new Error(invalid);
+      && version !== layoutVersion && version !== tonesVersion && version !== libraryVersion && version !== headerVersion && version !== contactVersion && version !== editorialVersion && version !== containerVersion && version !== privateContactVersion && version !== externalVersion && version !== sidebarVersion && version !== visibilityVersion && version !== overviewVersion && version !== passwordVersion && version !== nativePresentationVersion && version !== nativeDescriptionVersion && version !== currentVersion) throw new Error(invalid);
   const fields = ["version", "sourceDepartmentId", "settings", "pages"];
   if (version >= imageVersion) fields.push("images");
   if (version >= identityVersion) fields.push("identity");
@@ -217,7 +219,7 @@ function readSnapshot(input: unknown): Snapshot {
   if (version < passwordVersion && pages.some(page => page.draft.passwordProtected || page.published?.passwordProtected)) throw new Error(invalid);
   const passwords = version >= passwordVersion ? normalizeWebsitePagePasswords(input.passwords, sourceDepartmentId, pages) : undefined;
   const nativePresentations = version >= nativePresentationVersion
-    ? normalizeWebsiteNativePresentations(input.nativePresentations, sourceDepartmentId, sidebar ?? emptyWebsiteSidebarSnapshot, version >= currentVersion) : undefined;
+    ? normalizeWebsiteNativePresentations(input.nativePresentations, sourceDepartmentId, sidebar ?? emptyWebsiteSidebarSnapshot, version >= nativeDescriptionVersion) : undefined;
   if (version < overviewVersion && pages.some(page => page.draft.overview || page.published?.overview)) throw new Error(invalid);
   if (version < visibilityVersion && (pages.some(page => hasElementVisibility(page.draft) || hasElementVisibility(page.published))
     || sidebar?.elements.some(element => hasElementVisibility(element.draft) || hasElementVisibility(element.published)))) throw new Error(invalid);
@@ -239,6 +241,7 @@ function readSnapshot(input: unknown): Snapshot {
       || (version < mediaVersion && (block.type === "audio" || block.type === "video")))))) throw new Error(invalid);
   const graph = new Map(pages.map(page => [page.id, page]));
   const targets = blockTargets(pages, sidebar, nativePresentations);
+  if (version < currentVersion && targets.formattedText) throw new Error(invalid);
   const previous = version < imageVersion ? targets : null;
   if (version < libraryVersion && targets.assets.size || version < contactVersion && targets.forms.size) throw new Error(invalid);
   const contactForms = version >= contactVersion ? websiteContactFormsFromSnapshot(input.contactForms, sourceDepartmentId, [...targets.forms]) : undefined;
@@ -287,6 +290,7 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePre
   const directories = new Set<string>(), categories = new Set<string>(), audiences = new Set<string>();
   const newsPages = new Set<string>(), newsGroups = new Set<string>(), newsTopics = new Set<string>();
   const images = new Set<string>(), assets = new Set<string>(), headerVideos = new Set<string>(), forms = new Set<string>();
+  let formattedText = false;
   // Deleted targets remain dormant in both draft and published copies.
   const libraryContents = (sidebar?.elements ?? []).flatMap(row => [row.draft, row.published].flatMap(content => content ? [{ blocks: [content.block] }] : []));
   const nativeContents = (nativePresentations ?? []).flatMap(row => [row.draft, row.published].flatMap(content => content
@@ -314,6 +318,7 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePre
       }
     }
     for (const block of flattenWebsitePageBlocks(content.blocks)) {
+      if (block.type === "formatted-text") formattedText = true;
       for (const id of websitePageBlockLinkIds(block)) if (!ids.has(id)) missingPages.add(id);
       if (block.type === "people") people.add(block.sectionId);
       if (block.type === "contact-form") forms.add(block.formId);
@@ -334,11 +339,25 @@ function blockTargets(pages: Page[], sidebar?: WebsiteSidebarSnapshot, nativePre
       }
     }
   }
-  return { missingPages, people, calendarPages, calendars, directories, categories, audiences, newsPages, newsGroups, newsTopics, images, assets, headerVideos, forms };
+  return { missingPages, people, calendarPages, calendars, directories, categories, audiences, newsPages, newsGroups, newsTopics, images, assets, headerVideos, forms, formattedText };
 }
 
 async function protectOlderSnapshot(db: Db, departmentId: string, snapshot: Snapshot) {
   if (snapshot.version === currentVersion) return;
+  const { rowCount: authoredFormattedText } = await db.query(`
+    SELECT 1 FROM website_pages WHERE department_id=$1 AND
+      (draft @? '$.blocks.** ? (@.type == "formatted-text")'
+        OR published @? '$.blocks.** ? (@.type == "formatted-text")')
+    UNION ALL
+    SELECT 1 FROM website_sidebar_elements WHERE department_id=$1 AND
+      (draft @? '$.block.** ? (@.type == "formatted-text")'
+        OR published @? '$.block.** ? (@.type == "formatted-text")')
+    UNION ALL
+    SELECT 1 FROM website_native_content_presentation WHERE department_id=$1 AND
+      (draft @? '$.description.blocks.** ? (@.type == "formatted-text")'
+        OR published @? '$.description.blocks.** ? (@.type == "formatted-text")') LIMIT 1`, [departmentId]);
+  if (authoredFormattedText) throw new Error(olderFormattedTextOmission);
+  if (snapshot.version >= nativeDescriptionVersion) return;
   if (await hasWebsiteNativeDescriptions(db, departmentId)) throw new Error(olderNativeDescriptionOmission);
   if (snapshot.version >= nativePresentationVersion) return;
   if (await hasWebsiteNativePresentations(db, departmentId)) throw new Error(olderNativePresentationOmission);

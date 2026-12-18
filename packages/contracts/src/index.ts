@@ -7,6 +7,7 @@ export { calendarRepeatDayMatcher } from "./calendar-recurrence.js";
 export { parseCalendarTemplateTiming, type CalendarTemplateSeriesAdjustments, type CalendarTemplateTiming } from "./calendar-template-timing.js";
 export { readProPresenter7Presentation } from "./pro-presenter7-presentation.js";
 export * from "./event-description.js";
+export * from "./website-formatted-text.js";
 export { applyServiceRoleSlotCounts, serviceRoleSlotLimit, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "./service-role-slot-counts.js";
 import type { ServiceEventFactSelection } from "./service-event-template-defaults.js";
 export { serviceEventBuiltInFactKeys, type ServiceEventBuiltInFact, type ServiceEventFactSelection, type ServiceEventTemplateDefaults } from "./service-event-template-defaults.js";
