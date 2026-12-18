@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { isWebsitePageAccessGranted } from "./public-page-password.js";
-import type { WebsiteOverviewSettings, WebsiteOverviewVisitorQuery } from "@smart-church/contracts";
+import type { WebsiteOverviewSettings, WebsiteOverviewVisitorQuery, WebsiteShareChannel } from "@smart-church/contracts";
 import {
   isWebsitePageSlug, maxWebsitePageDepth, normalizeWebsitePageContent, normalizeWebsitePageId, visibleWebsitePageContent, websitePageAssetIds, websitePageContentImageIds, websitePageSearchDescription, websitePagesModuleId,
   type WebsitePageBlock, type WebsitePageContent, type WebsitePageLeafBlock, type WebsitePageGraphNode, type WebsitePageMetadata, type WebsitePageNav, type WebsitePageTones,
@@ -30,6 +30,7 @@ import { normalizeWebsiteMediaSource, type WebsiteMediaSource } from "./media-so
 import { normalizeWebsiteExternalSource, type WebsiteExternalSource } from "./external-source.js";
 import { readWebsiteSidebarBlocks } from "./sidebar-library.js";
 import { readWebsiteOverview, type WebsiteOverviewContent } from "./overview-source.js";
+import { readWebsiteSiteSharing } from "./site-sharing.js";
 import { readPublishedNativeContentReference, type WebsiteNativeDetail } from "./native-content-source.js";
 import { websiteNativeContentHref, websiteNativeMediaQuery, type WebsiteNativeContentTarget } from "./native-content-path.js";
 type NewsContent = NonNullable<Awaited<ReturnType<typeof readWebsitePageNewsContent>>>;
@@ -63,7 +64,7 @@ export type PublicWebsitePage = {
     seo: { title: string; description: string; image: PublicImage | null }; tones?: WebsitePageTones;
     header: (PublicWebsitePageHeader & Pick<WebsitePageHeader, "placement">) | null;
     overview: { settings: WebsiteOverviewSettings; result: WebsiteOverviewContent | null; filtered: boolean } | null;
-    nativeDetail?: WebsiteNativeDetail; canonicalHref?: string };
+    nativeDetail?: WebsiteNativeDetail; canonicalHref?: string; shareChannels?: WebsiteShareChannel[] };
   navigation: WebsitePageNav[];
 };
 
@@ -336,8 +337,9 @@ async function projectPublicWebsiteContent(client: PoolClient, site: PublicSetti
     return href ? [{ label: link.label, href, style: link.style }] : [];
   });
   const siteLayout = { ...layout, headerActions: resolveLinks(layout.headerActions), footerLinks: resolveLinks(layout.footerLinks) };
+  const shareChannels = native ? (await readWebsiteSiteSharing(client, site.departmentId)).channels : [];
   return { siteId: site.siteId, siteTitle: site.title, homePath: home ? graph.paths.get(home)?.path ?? null : null, identity, appearance, branding, siteLayout,
     page: { id, path, title: content.title, subtitle: content.subtitle, layout: content.layout, blocks, sidebar, seo, tones: content.tones, header, overview,
-      ...(native && { nativeDetail: native.detail, canonicalHref: websiteNativeContentHref(siteId, native.target.sourceId, native.target.kind, native.target.id, native.target.occurrence) }) },
+      ...(native && { nativeDetail: native.detail, shareChannels, canonicalHref: websiteNativeContentHref(siteId, native.target.sourceId, native.target.kind, native.target.id, native.target.occurrence) }) },
     navigation: graph.navigation };
 }

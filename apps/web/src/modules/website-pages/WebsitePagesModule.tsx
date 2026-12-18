@@ -13,6 +13,7 @@ import { WebsiteSiteIdentity } from "./WebsiteSiteIdentity";
 import { WebsiteSiteAppearance } from "./WebsiteSiteAppearance";
 import { WebsiteSiteBranding } from "./WebsiteSiteBranding";
 import { WebsiteSiteLayout } from "./WebsiteSiteLayout";
+import { WebsiteSiteSharing } from "./WebsiteSiteSharing";
 import { WebsitePageToneFields, defaultWebsitePageTones, type WebsitePageTones } from "./WebsitePageToneFields";
 import { WebsitePageHeaderFields, WebsitePageHeaderPreview, websitePageHeaderDraftComplete, type WebsitePageHeader } from "./WebsitePageHeaderFields";
 import { WebsitePageRedirects } from "./WebsitePageRedirects";
@@ -861,6 +862,7 @@ function WebsitePagesLocation(scope: Context) {
     <WebsiteSiteAppearance {...scope} t={t} publicEnabled={site?.enabled} onChanged={() => setDesignRefresh(value => value + 1)} />
     <WebsiteSiteBranding {...scope} refresh={imageRefresh} publicEnabled={site?.enabled} t={t} />
     <WebsiteSiteLayout {...scope} publicEnabled={site?.enabled} t={t} onChanged={() => setDesignRefresh(value => value + 1)} />
+    <WebsiteSiteSharing scope={scope} request={call} t={t} />
     <WebsitePageRedirects departmentId={departmentId} csrfToken={csrfToken} t={t} />
     <WebsitePageSeoReport departmentId={departmentId} publicEnabled={site?.enabled} t={t} />
     <WebsitePageImageLibrary {...scope} t={t} onChanged={() => setImageRefresh(value => value + 1)} />

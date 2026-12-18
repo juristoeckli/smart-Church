@@ -20,6 +20,7 @@ import { websiteBrandingImageHref, websitePageImageHref } from "./public-image.j
 import type { ModuleServerContext } from "../module-sdk.js";
 import { readPublishedWebsitePage, readPublishedNativeWebsitePage, type PublicWebsitePage, type ResolvedWebsiteSiteLink } from "./publication-source.js";
 import { normalizeWebsiteNativeTarget, websiteNativeContentBase } from "./native-content-path.js";
+import { renderWebsiteSharing, websiteSharingScript, websiteSharingScriptHash, websiteSharingStyles } from "./site-sharing-presentation.js";
 
 const base = "/api/public/website-pages/";
 const pagePolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -426,7 +427,9 @@ function websiteOrigin() {
 
 function pageSeoHead(view: PublicWebsitePage) {
   const { page, siteId, siteTitle } = view;
-  const { title, description, image } = page.seo;
+  const { title } = page.seo;
+  const description = page.seo.description || Array.from((page.nativeDetail?.description ?? "").replace(/\s+/g, " ").trim()).slice(0, 180).join("");
+  const image = page.seo.image ?? page.nativeDetail?.image;
   const origin = websiteOrigin();
   const canonical = origin ? origin + (page.canonicalHref ?? base + siteId + page.path) : null;
   const properties: [string, string][] = [["og:type", "website"], ["og:site_name", siteTitle], ["og:title", title]];
@@ -626,7 +629,9 @@ function renderPage(language: Language, view: PublicWebsitePage) {
   const native = page.nativeDetail;
   const nativeBody = native && (native.image || native.facts?.length || native.description) ? `<article class="native-content-detail">${renderNativeContentImage(language, native.image)}${native.facts?.length ? `<dl>${native.facts.map(fact => `<div><dt>${escapeHtml(fact.label)}</dt><dd>${escapeHtml(fact.value)}</dd></div>`).join("")}</dl>` : ""}${native.description ? `<p class="block" style="white-space:pre-wrap">${escapeHtml(native.description)}</p>` : ""}</article>` : "";
   const nativeLinks = native?.links.length ? `<p class="source-links">${native.links.map(link => sourceLink(link.href, link.label)).join("")}</p>` : "";
-  const blocks = nativeBody + page.blocks.map((block, index) => renderBlock(block, [index])).join("") + nativeLinks;
+  const sharing = native && page.canonicalHref && page.shareChannels?.length
+    ? renderWebsiteSharing(language, page.shareChannels, page.title, page.canonicalHref, websiteOrigin()) : "";
+  const blocks = nativeBody + page.blocks.map((block, index) => renderBlock(block, [index])).join("") + nativeLinks + sharing;
   const sidebar = page.sidebar.map((block, index) => renderBlock(block, [-1, index])).join("");
   const content = `<div class="content ${page.layout}">${blocks}</div>`;
   const columns = sidebar ? `<div class="website-page-columns">${content}<aside class="website-page-sidebar" aria-label="${sidebarCopy[language].label}">${sidebar}</aside></div>`
@@ -643,9 +648,10 @@ function renderPage(language: Language, view: PublicWebsitePage) {
     ${settings.backToTop ? `<a class="back-to-top" href="#website-top">${navigationCopy[language].top}</a>` : ""}
     ${leaves.some(block => block.type === "media" || (block.type === "external-service" && block.source.embedUrl)) ? `<script>${websiteMediaConsentScript}</script>` : ""}
     ${websitePageHasSlideControls(page) ? `<script>${websitePageHeaderScript}</script>` : ""}
-    ${pageHasTabs(page) ? `<script>${websitePageTabsScript}</script>` : ""}`,
+    ${pageHasTabs(page) ? `<script>${websitePageTabsScript}</script>` : ""}
+    ${sharing ? `<script>${websiteSharingScript}</script>` : ""}`,
     siteBrandingHead(view) + pageSeoHead(view) + siteIdentityHead(view.identity, view.siteTitle),
-    view.appearance ?? defaultWebsiteSiteAppearance, (page.nativeDetail ? ".native-content-detail figure{margin:1rem 0}.native-content-detail figure img{width:100%;max-height:32rem;object-fit:cover}.native-content-detail dl{margin:1rem 0}.native-content-detail dl div{display:grid;grid-template-columns:minmax(7rem,1fr) 2fr;gap:1rem;margin:.35rem 0}.native-content-detail dt{font-weight:600}.native-content-detail dd{margin:0;overflow-wrap:anywhere}" : "") + (page.header ? websitePageHeaderStyles + overlappingHeaderStyles : "")
+    view.appearance ?? defaultWebsiteSiteAppearance, (sharing ? websiteSharingStyles : "") + (page.nativeDetail ? ".native-content-detail figure{margin:1rem 0}.native-content-detail figure img{width:100%;max-height:32rem;object-fit:cover}.native-content-detail dl{margin:1rem 0}.native-content-detail dl div{display:grid;grid-template-columns:minmax(7rem,1fr) 2fr;gap:1rem;margin:.35rem 0}.native-content-detail dt{font-weight:600}.native-content-detail dd{margin:0;overflow-wrap:anywhere}" : "") + (page.header ? websitePageHeaderStyles + overlappingHeaderStyles : "")
       + (leaves.some(block => block.type === "button" || block.type === "teaser" || block.type === "slider") ? websiteEditorialStyles : "")
       + (allPublicBlocks(page).some(block => isWebsitePageContainerType(block.type)) ? websitePageContainerStyles : ""));
 
@@ -674,6 +680,7 @@ function sendPublicPage(reply: FastifyReply, language: Language, page: PublicWeb
   const hash = [
     ...(websitePageHasSlideControls(page.page) ? [websitePageHeaderScriptHash] : []),
     ...(pageHasTabs(page.page) ? [websitePageTabsScriptHash] : []),
+    ...(page.page.nativeDetail && page.page.shareChannels?.length ? [websiteSharingScriptHash] : []),
   ];
   const media = websiteMediaPolicy(blocks.flatMap<MediaDirectiveSource>(block => block.type === "media" ? [block.source]
     : block.type === "external-service" && block.source.embedUrl ? [{ origin: new URL(block.source.embedUrl).origin, transport: "iframe" }] : []),
