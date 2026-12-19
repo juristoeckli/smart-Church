@@ -26,7 +26,7 @@ import { calendarAppointmentActionLabel, renderNotificationEmail, type Notificat
 import { getAnnouncementAudienceCounts, getAnnouncementRecipientIds, type AnnouncementAudience } from "./announcement-audience.js";
 import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, loadStaffEmailRecipients, loadStaffSongLists, staffMailActions, staffSongListText, staffSongSections, type EventStaffMailScope } from "./event-staff-mail.js";
 import type { StaffEmailRecipient } from "./staff-email-format.js";
-import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "./event-staff-preview.js";
+import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt, staffRecipientEvents, type RecipientEvents } from "./event-staff-preview.js";
 import { currentServiceDutyNoticeSql, dutyNoticeTextSql, latestServiceDutyNotice, loadCurrentServiceDutyNotice,
   ordinaryServiceDutyNotice, serviceDutyNoticeEventId, serviceDutyRoleDetailsJoinSql } from "./service-duty-notice.js";
 import { getHomeDutyRequests } from "./home-duty-requests.js";
@@ -129,6 +129,12 @@ const announcementSchema = {
       personIds: { type: "array", maxItems: 100, uniqueItems: true, items: { type: "string", format: "uuid" } },
       eventStaff: { type: "object", additionalProperties: false, required: ["eventIds", "includeAgendaLinks"], properties: {
         eventIds: { type: "array", minItems: 1, maxItems: 10, uniqueItems: true, items: { type: "string", format: "uuid" } },
+        recipientEvents: { type: "array", minItems: 1, maxItems: 100, items: {
+          type: "object", additionalProperties: false, required: ["contactId", "eventIds"], properties: {
+            contactId: { type: "string", format: "uuid" },
+            eventIds: { type: "array", minItems: 1, maxItems: 10, uniqueItems: true, items: { type: "string", format: "uuid" } },
+          },
+        } },
         includeAgendaLinks: { type: "boolean" },
         includeAttachmentLinks: { type: "boolean" },
         includeSongList: { type: "boolean" },
@@ -139,7 +145,7 @@ const announcementSchema = {
   },
 };
 
-type Announcement = { title: string; body: string; audience: AnnouncementAudience; groupIds: string[]; personIds?: string[]; eventStaff?: EventStaffMailScope & { previewToken?: string } };
+type Announcement = { title: string; body: string; audience: AnnouncementAudience; groupIds: string[]; personIds?: string[]; eventStaff?: EventStaffMailScope & { previewToken?: string; recipientEvents?: RecipientEvents[] } };
 
 const configurableEmailKinds = ["announcement", "event_reminder", "service_request", "follow_up_assignment", "follow_up_reminder", "community_feed"] as const;
 const emailTemplatePlaceholders = new Set(["title", "body", "open_url"]);
@@ -1389,7 +1395,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
           return null;
         }
       }
-      return { title, body, audience, departmentId, groupIds, personIds, eventStaff, previewToken: request.body.eventStaff?.previewToken };
+      return { title, body, audience, departmentId, groupIds, personIds, eventStaff, recipientEvents: request.body.eventStaff?.recipientEvents, previewToken: request.body.eventStaff?.previewToken };
     }
 
     type ResolvedAnnouncement = NonNullable<Awaited<ReturnType<typeof resolveAnnouncement>>>;
@@ -1397,8 +1403,8 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
       const { eventStaff, departmentId, title, body, personIds } = announcement;
       if (!eventStaff) throw new Error("Staff email context is required.");
       const events = await loadEventStaffMail(db, departmentId, eventStaff.eventIds, lock);
-      if (events.size !== eventStaff.eventIds.length
-        || personIds.some(contactId => ![...events.values()].some(event => event.staffIds.has(contactId)))) return null;
+      const recipientEvents = staffRecipientEvents(eventStaff.eventIds, personIds, events, announcement.recipientEvents);
+      if (!recipientEvents) return null;
       const eligible = await getAnnouncementRecipientIds(db, departmentId, "people", [], personIds);
       const staffNames = eventStaff.format === "rich" ? await loadStaffEmailRecipients(db, departmentId, personIds) : undefined;
       const attachmentEvents = eventStaff.includeAttachmentLinks
@@ -1407,7 +1413,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
       const recipients = eligible.flatMap(recipient => {
         const contactId = recipient.contact_id;
         if (!contactId || (staffNames && !staffNames.has(contactId))) return [];
-        const eventIds = eventStaff.eventIds.filter(id => events.get(id)?.staffIds.has(contactId));
+        const eventIds = recipientEvents.get(contactId) ?? [];
         return eventIds.length ? [{
           ...recipient, scope: { ...eventStaff, eventIds },
           ...(staffNames ? { staffName: staffNames.get(contactId) } : {}),

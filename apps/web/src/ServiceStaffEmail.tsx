@@ -135,7 +135,11 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const hiddenCount = personIds.filter(id => !shownIds.has(id)).length;
   const allShownSelected = [...shownIds].every(id => selected.includes(id));
   const selectionWouldExceedLimit = new Set([...personIds, ...shownIds]).size > maxStaffRecipients;
+  const recipientEvents = matchPosition ? personIds.map(contactId => ({
+    contactId, eventIds: [...new Set(assignments.filter(role => role.contactId === contactId).map(role => role.event.id))],
+  })) : undefined;
   const requestKey = JSON.stringify({
+    recipientEvents,
     personIds,
     eventIds: selectedEventIds,
     eventData: selectedEvents.map((selectedEvent) => [selectedEvent.id, selectedEvent.title, selectedEvent.eventDate, selectedEvent.startTime,
@@ -255,6 +259,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           title: title.trim(), body: body.trim(), audience: "people", groupIds: [], personIds,
           eventStaff: {
             eventIds: selectedEventIds,
+            recipientEvents,
             includeAgendaLinks,
             includeAttachmentLinks,
             format: "rich",

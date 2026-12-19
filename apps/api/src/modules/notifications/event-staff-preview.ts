@@ -6,6 +6,22 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const previewLifetimeMs = 10 * 60_000;
 const previewKey = randomBytes(32);
 
+export type RecipientEvents = { contactId: string; eventIds: string[] };
+
+export function staffRecipientEvents(eventIds: readonly string[], personIds: readonly string[],
+  events: ReadonlyMap<string, { staffIds: ReadonlySet<string> }>, requested?: RecipientEvents[]) {
+  if (events.size !== eventIds.length || (requested && requested.length !== personIds.length)) return null;
+  const choices = new Map(requested?.map(row => [row.contactId.toLowerCase(), row.eventIds.map(id => id.toLowerCase())]));
+  const result = new Map<string, string[]>();
+  for (const person of personIds) {
+    const selected = choices.get(person);
+    const allowed = eventIds.filter(id => events.get(id)?.staffIds.has(person) && (!requested || selected?.includes(id)));
+    if (!allowed.length || (requested && allowed.length !== selected?.length)) return null;
+    result.set(person, allowed);
+  }
+  return result;
+}
+
 export function normalizeStaffEmailScope(value: unknown): EventStaffMailScope | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const scope = value as Partial<EventStaffMailScope>;

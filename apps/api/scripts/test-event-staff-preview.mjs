@@ -1,5 +1,19 @@
 import assert from "node:assert/strict";
-import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
+import { staffRecipientEvents, createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
+
+const roster = new Map([["sat",{staffIds:new Set(["alice","bob"])}],["sun",{staffIds:new Set(["alice"])}]]);
+const scopeFor = choices => staffRecipientEvents(["sat","sun"],["alice","bob"],roster,choices);
+const sunday = { contactId:"Alice", eventIds:["Sun"] };
+const saturday = { contactId:"bob", eventIds:["sat"] };
+assert.deepEqual([...scopeFor([sunday,saturday])],[["alice",["sun"]],["bob",["sat"]]]);
+assert.deepEqual(scopeFor().get("alice"),["sat","sun"]);
+for (const invalid of [[sunday],[sunday,sunday],[sunday,{...saturday,eventIds:["sun"]}],
+  [sunday,{...saturday,eventIds:["sat","other"]}],[sunday,{...saturday,eventIds:["sat","SAT"]}]]) {
+  assert.equal(scopeFor(invalid),null);
+}
+roster.get("sun").staffIds.clear();
+assert.equal(scopeFor([sunday,saturday]),null);
+console.log("PASS recipient-specific dates, missing assignments and invalid event selections");
 
 const now = 1_790_000_000_000;
 const fingerprint = JSON.stringify({ events: ["one", "two"], recipients: ["first"] });
