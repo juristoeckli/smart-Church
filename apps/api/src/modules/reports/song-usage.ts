@@ -51,7 +51,7 @@ export const overallSongUsageSql = `WITH entries AS (${songEntries()})
 export const servicePlanReportSql = `WITH policy AS (
     SELECT EXISTS (SELECT 1 FROM worship_song_category_settings WHERE department_id=$1 AND enabled) AS governed
   )
-  SELECT event.event_date::text AS "eventDate",event.title AS "eventTitle",event.location,
+  SELECT event.id AS "eventRef",event.event_date::text AS "eventDate",event.title AS "eventTitle",event.location,
     plan.position_number::int AS "itemNumber",COALESCE(plan.value->>'startTime','') AS "startTime",
     CASE WHEN plan.value->>'durationMinutes' ~ '^[0-9]{1,4}$' THEN (plan.value->>'durationMinutes')::int END AS "durationMinutes",
     CASE WHEN scope.restricted THEN 'Restricted song' ELSE plan.value->>'title' END AS "itemTitle",

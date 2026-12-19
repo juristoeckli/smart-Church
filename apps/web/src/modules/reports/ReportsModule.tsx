@@ -9,7 +9,7 @@ import "./reports.css";
 type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
 type ReportDefinition = { key: ReportKey; title: string; description: string; permission: string };
 type ReportColumn = { key: string; label: string };
-type ReportResult = { reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
+type ReportResult = { eventLinks?: string[]; reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
 type GroupOption = { id: string; name: string };
 type Filters = { dutyState?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string };
 type ScheduleStatus = "ready" | "unavailable" | "failed" | "too_large";
@@ -65,7 +65,7 @@ function downloadPrintableReport(result: ReportResult | DesignerResult) {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function ReportsModule({ department, departmentId, csrfToken, canManageSite }: ModuleContext) {
+export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity }: ModuleContext) {
   const [definitions, setDefinitions] = useState<ReportDefinition[]>([]);
   const [groups, setGroups] = useState<GroupOption[]>([]);
   const [historicalGroupTypes, setHistoricalGroupTypes] = useState<string[]>([]);
@@ -456,7 +456,16 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
       </section>
       <aside className="reports-panel reports-saved"><h2>Saved reports</h2>{saved.length ? <ul>{saved.map((item) => <li key={item.id}><button type="button" className="reports-saved-open" onClick={() => { setReportKey(item.reportKey); setFilters(item.filters ?? {}); setResult(null); }}>{item.name}<small>{definitions.find((definition) => definition.key === item.reportKey)?.title} · {item.shareScope === "department" ? "Shared with report-authorized users" : "Private"}</small></button>{item.canEdit && <button className="reports-sharing-button" type="button" aria-label={item.shareScope === "department" ? `Make ${item.name} private` : `Share ${item.name}`} onClick={() => void setDefinitionSharing(item)}>{item.shareScope === "department" ? "Make private" : "Share"}</button>}{item.canEdit && <button className="reports-delete" type="button" aria-label={`Delete ${item.name}`} onClick={() => void deleteDefinition(item)}><Trash2 size={15} /></button>}</li>)}</ul> : <p className="reports-description">Saved report definitions will appear here.</p>}<ScheduleList items={saved.filter((item) => item.scheduleDays !== undefined && (canManageReports || item.scheduleDays || item.runHistory?.length))} canManage={canManageReports} onRefresh={refreshRunStatus} onChange={changeSchedule} onOpen={openScheduledResult} /></aside>
     </div>}
-    {result && <section className="reports-results"><div className="reports-results-heading"><div><h2>{result.title}</h2><p>{result.rows.length} rows · generated {new Date(result.generatedAt).toLocaleString()}</p></div><div className="reports-export-actions"><button className="button button-secondary" type="button" onClick={downloadCsv}><Download size={16} />Export CSV</button><button className="button button-secondary" type="button" disabled={exportingWorkbook} onClick={() => void downloadWorkbook(reportWorkbook.current, result.reportKey)}>Export XLSX</button><button className="button button-secondary" type="button" onClick={() => downloadPrintableReport(result)}>Print-ready HTML</button></div></div>{result.rows.length ? <div className="reports-table-wrap"><table><thead><tr>{result.columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column.key}>{row[column.key] === null || row[column.key] === undefined ? "—" : String(row[column.key])}</td>)}</tr>)}</tbody></table></div> : <p className="reports-empty">No rows match these filters.</p>}</section>}
+    {result && <section className="reports-results"><div className="reports-results-heading"><div><h2>{result.title}</h2><p>{result.rows.length} rows · generated {new Date(result.generatedAt).toLocaleString()}</p></div><div className="reports-export-actions"><button className="button button-secondary" type="button" onClick={downloadCsv}><Download size={16} />Export CSV</button><button className="button button-secondary" type="button" disabled={exportingWorkbook} onClick={() => void downloadWorkbook(reportWorkbook.current, result.reportKey)}>Export XLSX</button><button className="button button-secondary" type="button" onClick={() => downloadPrintableReport(result)}>Print-ready HTML</button></div></div>{result.rows.length ? <div className="reports-table-wrap"><table><thead><tr>{result.columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => {
+        const eventId = result.eventLinks?.[index];
+        return <tr key={index}>{result.columns.map(column => <td key={column.key}>
+          {column.key === "eventTitle" && eventId && onNavigateEntity
+            ? <button type="button" className="button button-quiet" data-no-translate
+                aria-label={[row.eventTitle, row.eventDate, row.time, row.room].filter(Boolean).join(" · ")}
+                onClick={() => onNavigateEntity("event", eventId)}>{row.eventTitle}</button>
+            : row[column.key] == null ? "—" : String(row[column.key])}
+        </td>)}</tr>;
+      })}</tbody></table></div> : <p className="reports-empty">No rows match these filters.</p>}</section>}
   </main>;
 }
 

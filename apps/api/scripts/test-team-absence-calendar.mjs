@@ -174,14 +174,14 @@ try {
     registerReports(reports, {
       pool: { query(sql, args) {
         // Module discovery normally checks public tables. This test uses temporary tables.
-        if (sql.includes("AS \"absenceConflicts\"")) return {rows:[{absenceConflicts:true}]};
+        if (sql.includes("AS \"absenceConflicts\"")) return {rows:[{absenceConflicts:true,eventRegistrations:true}]};
         return db.query(sql,args);
       } },
       activation:{isEnabled:()=>false}, isDatabaseReady:()=>true, validateMutation:()=>true,
       resolveDepartmentId(request) {
         request.authenticatedUser={id:randomUUID()};
         request.activeDepartmentModulePermissions={reports:[request.headers.manage ? "manage" : "view"]};
-        request.activeDepartmentPermissions=request.headers.manager ? ["events_manage"] : [];
+        request.activeDepartmentPermissions=request.headers.manager ? ["events_manage",...(request.headers.people?["people_view_private"]:[])] : [];
         return dept;
       },
     });
@@ -191,6 +191,8 @@ try {
     assert.equal(response.statusCode,200,response.body);
     assert.match(response.headers["cache-control"],/no-store/);
     assert.equal(response.json().rows.length,1);
+    assert.deepEqual(response.json().eventLinks,[localConflicts[0].eventId]);
+    assert.ok(!response.json().rows[0].eventRef);
     assert.doesNotMatch(response.body,/do not disclose|contactId|absenceId|eventId/);
     const dayUrl=url.replaceAll("2027-01-31","2027-01-01");
     async function runFiltered(filter,expected=200) {
@@ -217,11 +219,29 @@ try {
         {name:"Lights",contactId:"invalid"},
       ])]);
     await db.query("INSERT INTO event_position_responses VALUES($1,3,$2,'accepted')",[rosterId,people[1]]);
+    await db.query(`ALTER TABLE service_events ADD PRIMARY KEY(id), ADD registration_enabled boolean DEFAULT false,
+      ADD registration_capacity integer;
+      CREATE TEMP TABLE event_registrations(id uuid,event_id uuid,first_name text,last_name text,email text,
+        status text,registered_at timestamptz,checked_in_at timestamptz)`);
+    await db.query("UPDATE service_events SET registration_enabled=true WHERE id=$1",[rosterId]);
+    await db.query("INSERT INTO event_registrations VALUES(gen_random_uuid(),$1,'Test','Guest',null,'registered',now(),null)",[rosterId]);
+    for(const key of ["event-registration-summary","event-registration-details"]) {
+      const path="/api/modules/reports/run?reportKey="+key;
+      if(key.endsWith("details")) assert.equal((await reports.inject({url:path,headers:{manager:"yes"}})).statusCode,403);
+      const linked=await reports.inject({url:path,headers:{manager:"yes",people:"yes"}});
+      assert.equal(linked.statusCode,200,linked.body);
+      assert.deepEqual(linked.json().eventLinks,[rosterId]);
+      assert.ok(!linked.json().rows[0].eventRef);
+    }
     const staffing=async(filter="")=>{
       const res=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01"+filter,headers:{manager:"yes"}});
       assert.equal(res.statusCode,200,res.body);
       assert.match(res.headers["cache-control"],/no-store/);
-      return res.json().rows;
+      const {rows,eventLinks} = res.json();
+      if (rows.length) assert.equal(eventLinks.length,rows.length);
+      assert.ok(!rows.some(row=>row.eventRef));
+      if (filter==="&dutyState=unresolved") assert.deepEqual(eventLinks,[rosterId]);
+      return rows;
     };
     assert.deepEqual((await staffing()).map(row=>[row.person,row.response]),[
       ["Alex Guest","confirmed"],["Taylor","assigned"],["","unfilled"],["Test Staff00","requested"],
@@ -268,6 +288,7 @@ try {
     const staffingBook=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&format=xlsx",headers:{manager:"yes"}});
     assert.equal(staffingBook.statusCode,200);
     const staffingSheet=worksheet(staffingBook.rawPayload);
+    assert.ok(!staffingSheet.includes(rosterId));
     assert.match(staffingSheet,/Alex Guest/);
     assert.match(staffingSheet,/Taylor/);
     assert.match(staffingSheet,/Name hidden in ChurchTools/);

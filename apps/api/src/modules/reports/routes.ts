@@ -464,7 +464,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } else if (reportKey === "event-registration-summary") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "capacity", label: "Capacity" }, { key: "registered", label: "Registered" }, { key: "waitlisted", label: "Waitlisted" }, { key: "cancelled", label: "Cancelled" }, { key: "checkedIn", label: "Checked in" }, { key: "remaining", label: "Remaining places" }];
       const result = await db.query(
-        `SELECT event.event_date::text AS "eventDate",event.title AS "eventTitle",event.registration_capacity AS capacity,
+        `SELECT event.id AS "eventRef",event.event_date::text AS "eventDate",event.title AS "eventTitle",event.registration_capacity AS capacity,
                 count(registration.id) FILTER (WHERE registration.status='registered')::int AS registered,
                 count(registration.id) FILTER (WHERE registration.status='waitlisted')::int AS waitlisted,
                 count(registration.id) FILTER (WHERE registration.status='cancelled')::int AS cancelled,
@@ -479,7 +479,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } else if (reportKey === "event-registration-details") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "firstName", label: "First name" }, { key: "lastName", label: "Last name" }, { key: "email", label: "Email" }, { key: "status", label: "Registration status" }, { key: "registeredAt", label: "Registered" }, { key: "checkedInAt", label: "Checked in" }];
       const result = await db.query(
-        `SELECT event.event_date::text AS "eventDate",event.title AS "eventTitle",registration.first_name AS "firstName",registration.last_name AS "lastName",registration.email,registration.status,
+        `SELECT event.id AS "eventRef",event.event_date::text AS "eventDate",event.title AS "eventTitle",registration.first_name AS "firstName",registration.last_name AS "lastName",registration.email,registration.status,
                 registration.registered_at::text AS "registeredAt",registration.checked_in_at::text AS "checkedInAt"
            FROM event_registrations registration JOIN service_events event ON event.id=registration.event_id
           WHERE event.department_id=$1 AND event.registration_enabled=TRUE AND ($2::date IS NULL OR event.event_date >= $2::date) AND ($3::date IS NULL OR event.event_date <= $3::date)
@@ -498,7 +498,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         { key: "absenceStartsOn", label: "Absence starts" }, { key: "absenceEndsOn", label: "Absence ends" },
         { key: "times", label: "Absence times (UTC)" }, { key: "reason", label: "Absence reason" },
       ];
-      rows = await absenceConflictReport(db, departmentId, filters.from, filters.to, filters.dutyCategory, filters.dutyPerson);
+      rows = await absenceConflictReport(db, departmentId, filters.from, filters.to, filters.dutyCategory, filters.dutyPerson, true);
     } else if (reportKey === "visitor-follow-up") {
       columns = [{ key: "eventDate", label: "Event date" }, { key: "eventTitle", label: "Event" }, { key: "firstName", label: "First name" }, { key: "lastName", label: "Last name" }, { key: "followUpStatus", label: "Follow-up" }, { key: "checkedInAt", label: "Checked in" }];
       const result = await db.query("SELECT event.event_date::text AS \"eventDate\",event.title AS \"eventTitle\",contact.first_name AS \"firstName\",contact.last_name AS \"lastName\",checkin.follow_up_status AS \"followUpStatus\",checkin.checked_in_at AS \"checkedInAt\" FROM event_attendance_checkins checkin JOIN service_events event ON event.id=checkin.event_id JOIN contacts contact ON contact.id=checkin.contact_id WHERE event.department_id=$1 AND contact.department_id=$1 AND checkin.first_time_visitor=TRUE AND ($2::date IS NULL OR event.event_date >= $2::date) AND ($3::date IS NULL OR event.event_date <= $3::date) AND ($4::text IS NULL OR checkin.follow_up_status=$4) ORDER BY event.event_date DESC,contact.last_name,contact.first_name LIMIT 3000", [departmentId, filters.from ?? null, filters.to ?? null, filters.followUpStatus ?? null]);
@@ -607,7 +607,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const result = await db.query("SELECT txn.accounting_year AS year,account.code AS \"accountCode\",account.name AS \"accountName\",account.account_type AS \"accountType\",COALESCE(sum(line.debit_cents),0)::text AS \"debitsCents\",COALESCE(sum(line.credit_cents),0)::text AS \"creditsCents\" FROM finance_transaction_lines line JOIN finance_transactions txn ON txn.id=line.transaction_id AND txn.department_id=line.department_id JOIN finance_accounts account ON account.id=line.account_id AND account.department_id=line.department_id WHERE line.department_id=$1 AND txn.status='posted' AND ($2::date IS NULL OR txn.booking_date >= $2::date) AND ($3::date IS NULL OR txn.booking_date <= $3::date) GROUP BY txn.accounting_year,account.code,account.name,account.account_type ORDER BY txn.accounting_year DESC,account.code LIMIT 5000", [departmentId, filters.from ?? null, filters.to ?? null]);
       rows = result.rows;
     }
-    return { reportKey, title: catalog.find((item) => item.key === reportKey)!.title, generatedAt: new Date().toISOString(), columns, rows };
+    // Navigation belongs to the report view. Keep it out of exported cells.
+    const eventLinks = rows.length && rows.every(row => typeof row.eventRef === "string")
+      ? rows.map(row => row.eventRef as string) : undefined;
+    if (eventLinks) rows = rows.map(({ eventRef: _event, ...cells }) => cells);
+    return { reportKey, title: catalog.find((item) => item.key === reportKey)!.title,
+      generatedAt: new Date().toISOString(), columns, rows, ...(eventLinks ? { eventLinks } : {}) };
   }
 
   app.get("/api/modules/reports/catalog", async (request, reply) => {

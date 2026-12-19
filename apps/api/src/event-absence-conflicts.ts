@@ -4,7 +4,7 @@ import { volunteerEventWindow } from "./volunteer-absence-time.js";
 
 type Period = { absenceStartsOn: string; absenceEndsOn: string; absenceStartsAtUtc: string | null; absenceEndsAtUtc: string | null; reason: string | null };
 type DutyConflict = {
-  eventDate: string; eventTitle: string; isAllDay: boolean; startTime: string | null; endTime: string | null;
+  eventId: string; eventDate: string; eventTitle: string; isAllDay: boolean; startTime: string | null; endTime: string | null;
   location: string | null; room: string | null; role: string; category: string | null; personName: string;
   responseStatus: string; periods: Period[] | null;
 };
@@ -91,12 +91,13 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
 }
 
 export async function absenceConflictReport(db: Pool | PoolClient, departmentId: string, from: string, to: string,
-  category?: string, q?: string) {
+  category?: string, q?: string, includeEventRef = false) {
   const conflicts = await readDutyConflicts(db, departmentId, from, to, { category, q, calendar: true, limit: 5001, offset: 0 });
   if (conflicts.length > 5000) throw new Error("Choose a shorter date range. This report contains more than 5,000 conflicting duties.");
   return conflicts.map(row => {
     const periods = row.periods ?? [];
     return {
+      ...(includeEventRef ? { eventRef: row.eventId } : {}),
       eventDate: row.eventDate, eventTitle: row.eventTitle,
       time: row.isAllDay ? "All day" : [row.startTime, row.endTime].filter(Boolean).join(" - "),
       location: row.location, room: row.room, role: row.role, category: row.category, person: row.personName,
