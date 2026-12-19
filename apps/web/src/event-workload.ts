@@ -23,7 +23,7 @@ export function buildWorkload(
       if (!matchesCategory(position) || !position.name.trim()) continue;
       const { contactId, responseStatus } = position;
       const display = position.assigneeName?.trim() || position.guestAssigneeName?.trim();
-      if (display === "Name hidden in ChurchTools" || (!contactId && !display)) continue;
+      if (display === "Name hidden in ChurchTools" || display === "Assigned in ChurchTools (name unavailable)" || (!contactId && !display)) continue;
       const state = responseStatus === "accepted" ? "Confirmed" : responseStatus === "declined" ? "Declined"
         : contactId || responseStatus === "pending" ? "Requested" : "Assigned";
       if (status && status !== state) continue;

@@ -10,6 +10,8 @@ const event = { id: "first", eventDate: "2026-11-29", positions: [
   { name: "Audio", assigneeName: "Sam Jones" },
   { name: "Camera", assigneeName: "Name hidden in ChurchTools" },
   { name: "Moderation" },
+  { name: "Pastor", assigneeName: "Assigned in ChurchTools (name unavailable)" },
+  { name: "Band", assigneeName: "Assigned in ChurchTools (name unavailable)", responseStatus: "accepted" },
   { name: "Piano", contactId: "b", assigneeName: "Taylor" },
   { name: "Drums", assigneeName: "Alex", responseStatus: "pending" },
 ] };

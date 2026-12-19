@@ -45,6 +45,7 @@ import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
 import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
 import { translate, translateFor } from "../../i18n";
+import { staffingPlaceholder } from "../../StaffingPerson";
 import { canClaimServiceDuty, claimServiceDuty } from "../../service-duty-claim";
 import { publicText } from "../../public-translations";
 import { calendarRoleCounts, calendarSlotKeys } from "./calendar-role-slots";
@@ -278,7 +279,7 @@ function CalendarStaffing({ labels = dutyLabels.en, eventId, headers, realtime, 
           {needsAttention && !attention.length && <p role="status">{labels.done}</p>}
         </div>
         {(needsAttention ? attention : positions).map(position => {
-        const name = position.assigneeName || position.guestAssigneeName;
+        const name = staffingPlaceholder(position.assigneeName) || position.assigneeName || position.guestAssigneeName;
         return <div key={JSON.stringify([position.slot,position.name,position.contactId,position.responseStatus])}>
           <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>
           <div>{name || (position.contactId ? labels.assigned : labels.unassigned)}{position.responseStatus && " · " + labels.status[position.responseStatus]}</div>

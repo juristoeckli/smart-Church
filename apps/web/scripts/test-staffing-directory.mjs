@@ -25,6 +25,7 @@ for (const [position, expected] of [
   [{ contactId: "2", responseStatus: "accepted" }, ["confirmed"]],
   [{ guestAssigneeName: "Guest" }, ["assigned"]],
   [{ assigneeName: "Name hidden in ChurchTools" }, ["assigned"]],
+  [{ assigneeName: "Assigned in ChurchTools (name unavailable)" }, ["assigned"]],
   [{ assigneeName: "Guest", responseStatus: "pending" }, ["awaiting"]],
 ]) {
   assert.deepEqual(Object.keys(teamStaffingFilters).filter(filter => matchesTeamStaffing(position, filter)), expected);
@@ -38,4 +39,9 @@ for (const query of ["MULLER rene", "sam technik", "Elodie weiss band", "29.11.2
   "2026-11-29", "audio Zurich", "Worship Advent", "  "]) assert.ok(search(query), query);
 for (const query of ["Pat Example", "Archived", "ChurchTools", "Advent missing"]) assert.ok(!search(query), query);
 assert.ok(search("Pat Example", { ...service, positions: [{ name: "Audio", contactId: "1" }] }));
+const unavailable = "Assigned in ChurchTools (name unavailable)";
+const unresolved = { ...service, pastorNames: [unavailable], positions: [{name:"Pastor",assigneeName:unavailable,contactId:"1"}] };
+assert.ok(search("Pastor", unresolved));
+assert.ok(!search("unavailable", unresolved));
+assert.ok(!search("Pat Example", unresolved));
 console.log("PASS roster contacts, multiple responsibles, archived contacts, concealed names and guest status");

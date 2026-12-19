@@ -4,6 +4,17 @@ import "./staffing-person.css";
 
 const assigned = { en: "Assigned", de: "Besetzt", fr: "Attribué", it: "Assegnato" };
 
+export function staffingPlaceholder(name?: string) {
+  if (name?.trim() === "Name hidden in ChurchTools") return {
+    en: "Name hidden in ChurchTools", de: "Name in ChurchTools verborgen",
+    fr: "Nom masqué dans ChurchTools", it: "Nome nascosto in ChurchTools",
+  }[getActiveLanguage()];
+  if (name?.trim() === "Assigned in ChurchTools (name unavailable)") return {
+    en: "Assigned in ChurchTools (name unavailable)", de: "In ChurchTools besetzt (Name nicht verfügbar)",
+    fr: "Attribué dans ChurchTools (nom indisponible)", it: "Assegnato in ChurchTools (nome non disponibile)",
+  }[getActiveLanguage()];
+}
+
 export function ResponsiblePeople({ people, openPerson }: {
   people: { id: string; name: string }[]; openPerson?: (id: string) => void;
 }) {
@@ -17,7 +28,8 @@ export function ResponsiblePeople({ people, openPerson }: {
 export function StaffingPerson({ person, position, openPerson }: {
   person?: Contact; position: ServicePosition; openPerson?: (id: string) => void;
 }) {
-  if (position.assigneeName === "Name hidden in ChurchTools") return <span>{position.assigneeName}</span>;
+  const placeholder = staffingPlaceholder(position.assigneeName);
+  if (placeholder) return <span data-no-translate>{placeholder}</span>;
   const name = (person && !person.archivedAt && [person.firstName, person.lastName].filter(Boolean).join(" ").trim())
     || position.assigneeName?.trim() || position.guestAssigneeName?.trim();
   if (!name) return <span>{position.contactId ? assigned[getActiveLanguage()] : translate("events.unassigned")}</span>;

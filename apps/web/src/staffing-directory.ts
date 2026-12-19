@@ -16,8 +16,12 @@ export function responsiblePeople(event: ServiceEvent, directory: ReadonlyMap<st
   });
 }
 
+function isStaffingPlaceholder(value?: string) {
+  return value === "Name hidden in ChurchTools" || value === "Assigned in ChurchTools (name unavailable)";
+}
+
 export function staffingAssignment(position: ServicePosition, directory: ReadonlyMap<string, string>) {
-  const hidden = position.assigneeName === "Name hidden in ChurchTools";
+  const hidden = isStaffingPlaceholder(position.assigneeName?.trim());
   const contactId = !hidden && position.contactId && directory.get(position.contactId) ? position.contactId : undefined;
   const assignee = (contactId && directory.get(contactId)) || position.assigneeName?.trim()
     || position.guestAssigneeName?.trim() || (position.contactId ? "Assigned person unavailable" : "");
@@ -37,12 +41,12 @@ export function matchesEventSearch(event: ServiceEvent, directory: ReadonlyMap<s
   terms: readonly string[], kind: string, displayDate: string) {
   if (!terms.length) return true;
   const fields = [event.title, event.description, kind, event.location, event.room, event.eventDate, displayDate,
-    ...(event.pastorNames ?? []), ...responsiblePeople(event, directory).map(person => person.name)];
+    ...(event.pastorNames ?? []).filter(name => !isStaffingPlaceholder(name.trim())), ...responsiblePeople(event, directory).map(person => person.name)];
   for (const position of event.positions ?? []) {
     fields.push(position.name, position.category);
     // Use the displayed identity only. A concealed assignment can still carry a linked contact ID.
     const { assignee } = staffingAssignment(position, directory);
-    if (assignee !== "Name hidden in ChurchTools" && assignee !== "Assigned person unavailable") fields.push(assignee);
+    if (!isStaffingPlaceholder(assignee) && assignee !== "Assigned person unavailable") fields.push(assignee);
   }
   const text = searchText(fields.filter(Boolean).join(" "));
   return terms.every(term => text.includes(term));
