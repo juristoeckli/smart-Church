@@ -22,6 +22,7 @@ import { CalendarInitialSeriesAdjustments, duplicateInitialSeriesAdjustments, em
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, Printer, Repeat2, RotateCcw, Trash2, X } from "lucide-react";
 import { checkInAppointmentTarget } from "../../check-in-navigation";
+import { dutyFilters, dutyText, matchesAppointment, type DutyFilter } from "./appointment-search";
 import { CalendarDutyResponse } from "./CalendarDutyResponse";
 import { isGroupAccessChange } from "../../group-access-realtime";
 import type { ModuleContext } from "../../module-registry";
@@ -60,21 +61,17 @@ type LinkedResourceBooking = {
   coverage?: "full" | "partial" | "outside" | "unknown";
   leadInMinutes: number; cleanupMinutes: number; timeMismatch?: boolean; canManageStatus?: boolean; canEditLink?: boolean;
 };
-const dutyFilters = {
-  all: "All appointments", open: "Open roles for me", mine: "My service assignments", pending: "My pending responses",
-  accepted: "My accepted assignments", declined: "My declined assignments",
-};
-type DutyFilter = keyof typeof dutyFilters;
 function serviceTimeLabel(timing: NonNullable<Appointment["serviceTiming"]>) {
   return [timing.date, timing.start ? [timing.start,timing.end].filter(Boolean).join("–") : "All day", timing.timeZone].join(" · ");
 }
-function dutyText(item: Appointment, filter: DutyFilter) {
-  if (filter === "open") return item.openRoles?.join(" · ") ?? "";
-  return item.myDuties?.filter(role => filter === "all" || filter === "mine" || role.status === filter)
-    .map(role => role.name + " (" + role.status + ")").join(" · ") ?? "";
-}
 type MeetingRequestScope = "all" | "mine" | "invitations";
 const requestLabels = { pending: "Awaiting response", accepted: "Accepted", declined: "Declined" } as const;
+const calendarSearchHint = {
+  en: "Title, role, room, equipment or tag",
+  de: "Titel, Dienst, Raum, Material oder Tag",
+  fr: "Titre, rôle, salle, matériel ou étiquette",
+  it: "Titolo, ruolo, sala, attrezzatura o tag",
+};
 const calendarListSearchText = {
   en: { label: "Search appointments", clear: "Clear search", empty: "No matching appointments", help: "Try another search or clear it to see all appointments in this view." },
   de: { label: "Termine suchen", clear: "Suche löschen", empty: "Keine passenden Termine", help: "Ändere oder lösche die Suche, um Termine in dieser Ansicht zu sehen." },
@@ -771,11 +768,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     : calendarAppointments;
   const visibleAppointments = dutyFilter === "all" ? taggedAppointments : taggedAppointments.filter(item => dutyText(item, dutyFilter));
   const listQuery = listSearchText.trim().normalize("NFC").toLowerCase();
-  const listMatches = (value: string | undefined) => value?.normalize("NFC").toLowerCase().includes(listQuery);
   const displayedAppointments = view === "list" && listQuery
-    ? visibleAppointments.filter(({ title, subtitle, place, calendarName, tags, openRoles }) =>
-      [title, subtitle, place, calendarName, ...(openRoles ?? [])].some(listMatches)
-      || tags.some((tag) => listMatches(tag) || listMatches(definitionsByKey.get(tag.toLowerCase())?.name)))
+    ? visibleAppointments.filter(item => matchesAppointment(item,listQuery,dutyFilter,definitionsByKey))
     : visibleAppointments;
 
   function toggleTag(key: string, label: string, checked: boolean) {
@@ -1589,7 +1583,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       </section>}{!calendars.length && !loading && <p className="church-calendar-empty">Create your first personal calendar or a shared calendar.</p>}</aside>
       <section className="church-calendar-main"><div className="church-calendar-toolbar"><div className="church-calendar-date-nav"><button type="button" className="icon-button" aria-label="Previous" onClick={() => move(-1)}><ChevronLeft size={18} /></button><button type="button" className="icon-button" aria-label="Next" onClick={() => move(1)}><ChevronRight size={18} /></button><h2>{view === "year" ? anchor.getFullYear() : monthLabel(anchor, language)}</h2><button type="button" className="church-calendar-today" onClick={() => setAnchor(todayInZone(viewerZone))}>Today</button></div><div className="church-calendar-views" role="group" aria-label="Calendar view">{(["day", "week", "month", "year", "list"] as View[]).map((item) => <button type="button" key={item} className={view === item ? "active" : ""} aria-pressed={view === item} onClick={() => setView(item)}>{item[0].toUpperCase()+item.slice(1)}</button>)}</div>{dayOrWeek && <label className="church-calendar-check"><input type="checkbox" checked={compact} onChange={(event) => setCompact(event.target.checked)} /> Compact layout</label>}<button type="button" className="button button-secondary" disabled={loading || loadedPrintScope !== printScope} onClick={printCalendar}><Printer size={15} /> Print calendar</button></div>
         {view === "list" && <div className="church-calendar-list-search" role="search" aria-label={listSearchLabels.label}>
-          <label>{listSearchLabels.label}<input ref={listSearchInput} type="search" value={listSearchText} maxLength={160}
+          <label>{listSearchLabels.label}<input ref={listSearchInput} type="search" placeholder={calendarSearchHint[language]} value={listSearchText} maxLength={160}
             onChange={(event) => setListSearch({ scope: visibilityScope, value: event.target.value })}
             onKeyDown={(event) => { if (event.key === "Escape" && listSearchText) { event.preventDefault(); clearListSearch(); } }} /></label>
           {listSearchText && <button type="button" className="button button-secondary" onClick={clearListSearch}>{listSearchLabels.clear}</button>}
