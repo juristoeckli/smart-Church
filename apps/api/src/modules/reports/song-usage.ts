@@ -73,10 +73,10 @@ export function ccliReportSql(includeUnused: boolean, filtered = false, calendar
   FROM matches GROUP BY song_id,title,authors,ccli_number ORDER BY lower(title),song_id LIMIT 5001`;
 }
 
-export function ccliEventsSql(calendar?: CalendarTables) {
+export function ccliEventsSql(calendar?: CalendarTables, reviewedOnly = false) {
   return `${ccliEntries(false, true, calendar, true)}
     SELECT event.id,event.title,event.event_date::text AS "eventDate",used.reviewed
-    FROM (SELECT DISTINCT event_id,reviewed FROM matches) used
+    FROM (SELECT DISTINCT event_id,reviewed FROM matches ${reviewedOnly ? "WHERE reviewed" : ""}) used
     JOIN service_events event ON event.id=used.event_id AND event.department_id=$1
     ORDER BY event.event_date DESC,event.start_time DESC,event.id
     LIMIT 51 OFFSET ${calendar ? "$9" : "$8"}::int`;

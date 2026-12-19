@@ -71,7 +71,8 @@ function downloadPrintableReport(result: ReportResult | DesignerResult) {
 type UsageEvent = { id: string; title: string; eventDate: string; reviewed: boolean };
 type UsagePage = { events: UsageEvent[]; hasMore: boolean };
 
-function CcliEventList({ songId, filters, request, onNavigateEntity }: {
+function CcliEventList({ songId, filters, request, onNavigateEntity, reviewedOnly }: {
+  reviewedOnly: boolean;
   songId: string;
   filters: Filters;
   request: <T>(url: string, init: RequestInit) => Promise<T>;
@@ -92,11 +93,11 @@ function CcliEventList({ songId, filters, request, onNavigateEntity }: {
     setPage(undefined);
     setFailed(false);
     void request<UsagePage>("/api/modules/reports/ccli-events", {
-      method: "POST", signal: controller.signal, body: JSON.stringify({ songId, filters, offset }),
+      method: "POST", signal: controller.signal, body: JSON.stringify({ songId, filters, offset, reviewedOnly }),
     }).then(data => { if (!controller.signal.aborted) setPage(data); })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [songId, filters, offset, retry, request]);
+  }, [songId, filters, offset, retry, request, reviewedOnly]);
   if (failed) return <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>{again}</button></p>;
   if (!page) return <span role="status">…</span>;
   return <>
@@ -123,7 +124,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
   const [reportKey, setReportKey] = useState<ReportKey | "">("");
   const [filters, setFilters] = useState<Filters>({});
   const [result, setResult] = useState<ReportResult | null>(null);
-  const [usageSong, setUsageSong] = useState<string>();
+  const [usageSong, setUsageSong] = useState<{ id: string; column: string }>();
   const [selectedRows, setSelectedRows] = useState(new Set<number>());
   const ccliFilters = useRef<Filters | null>(null);
   const canSelectSongs = result?.reportKey === "worship-ccli-usage" && ccliFilters.current !== null
@@ -623,10 +624,10 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
               setSelectedRows(next);
             }} /> {index + 1}</label></td>}
           {result.columns.map(column => <td key={column.key}>
-          {column.key === "events" && canSelectSongs && songId && Number(row.events) > 0
-            ? <button type="button" className="button button-quiet" aria-expanded={usageSong === songId}
-                aria-label={[row.songTitle, column.label, row.events].join(" · ")}
-                onClick={() => setUsageSong(usageSong === songId ? undefined : songId)}>{row.events}</button>
+          {(column.key === "events" || column.key === "reviewedEvents") && canSelectSongs && songId && Number(row[column.key]) > 0
+            ? <button type="button" className="button button-quiet" aria-expanded={usageSong?.id === songId && usageSong.column === column.key}
+                aria-label={[row.songTitle, column.label, row[column.key]].join(" · ")}
+                onClick={() => setUsageSong(usageSong?.id === songId && usageSong.column === column.key ? undefined : { id: songId, column: column.key })}>{row[column.key]}</button>
             : column.key === "eventTitle" && eventId && onNavigateEntity
             ? <button type="button" className="button button-quiet" data-no-translate
                 aria-label={[row.eventTitle, row.eventDate, row.time, row.room].filter(Boolean).join(" · ")}
@@ -637,9 +638,9 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
                   onClick={() => onNavigateEntity("song", songId)}>{row.songTitle}</button>
               : row[column.key] == null ? "—" : String(row[column.key])}
         </td>)}</tr>
-        {canSelectSongs && songId && usageSong === songId && ccliFilters.current && <tr>
+        {canSelectSongs && songId && usageSong?.id === songId && ccliFilters.current && <tr>
           <td colSpan={result.columns.length + 1}>
-            <CcliEventList songId={songId} filters={ccliFilters.current} request={request} onNavigateEntity={onNavigateEntity} />
+            <CcliEventList key={usageSong.column} reviewedOnly={usageSong.column === "reviewedEvents"} songId={songId} filters={ccliFilters.current} request={request} onNavigateEntity={onNavigateEntity} />
           </td>
         </tr>}
         </Fragment>;

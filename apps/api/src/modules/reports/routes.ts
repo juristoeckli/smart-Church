@@ -656,9 +656,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     return installedReports(departmentId, request);
   });
-  app.post<{ Body: { filters: ReportFilters; songId: string; offset: number } }>("/api/modules/reports/ccli-events", {
+  app.post<{ Body: { filters: ReportFilters; songId: string; offset: number; reviewedOnly?: boolean } }>("/api/modules/reports/ccli-events", {
     schema: { body: { type: "object", additionalProperties: false, required: ["filters", "songId", "offset"], properties: {
-      filters: { type: "object" }, songId: { type: "string", format: "uuid" }, offset: { type: "integer", minimum: 0, maximum: 2147483647 },
+      filters: { type: "object" }, songId: { type: "string", format: "uuid" }, reviewedOnly: { type: "boolean" }, offset: { type: "integer", minimum: 0, maximum: 2147483647 },
     } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply);
@@ -670,7 +670,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     reply.header("Cache-Control", "private, no-store");
     try {
       const { calendar, values } = await ccliScope(pool!, departmentId, request.authenticatedUser!.id, filters);
-      const { rows } = await pool!.query(ccliEventsSql(calendar), [...values, request.body.songId, request.body.offset]);
+      const { rows } = await pool!.query(ccliEventsSql(calendar, request.body.reviewedOnly), [...values, request.body.songId, request.body.offset]);
       return { events: rows.slice(0, 50), hasMore: rows.length > 50 };
     } catch {
       return reply.code(503).send({ error: "Could not load song usage. Run the report again." });
