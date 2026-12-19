@@ -59,9 +59,12 @@ try {
   assert.deepEqual(await searchCalendarEvents(db,randomUUID(),"",0,event),{ items:[],more:false,current:null });
   console.log("PASS calendar event paging, search, pinned selection and department isolation");
   await db.query(`
+    SET LOCAL TIME ZONE 'America/New_York';
+    CREATE TEMP TABLE departments(id uuid,time_zone text);
     CREATE TEMP TABLE bookable_resources(id uuid,department_id uuid,name text);
-    CREATE TEMP TABLE resource_bookings(id uuid,resource_id uuid,department_id uuid,requested_by uuid,status text,purpose text,starts_at timestamp);
+    CREATE TEMP TABLE resource_bookings(id uuid,resource_id uuid,department_id uuid,requested_by uuid,status text,purpose text,starts_at timestamptz,ends_at timestamptz NOT NULL DEFAULT now());
   `);
+  await db.query("INSERT INTO departments VALUES ($1,'Europe/Zurich')",[dept]);
   await db.query("INSERT INTO bookable_resources VALUES ($1,$2,'Studio')",[publicId,dept]);
   await db.query(`INSERT INTO resource_bookings
     SELECT gen_random_uuid(),$1,$2,$3,'approved','Practice',now()+i*interval '1 day' FROM generate_series(1,55) i`,[publicId,dept,viewer]);
@@ -90,6 +93,16 @@ try {
   await updateCalendarSeriesResources(db,event,[],viewer,true);
   assert.deepEqual(await linkedPurposes(),["Pending","Practice"]);
   console.log("PASS series link edits preserve other requesters, pending and occurrence bookings");
+  await db.query(`INSERT INTO resource_bookings VALUES
+    (gen_random_uuid(),$1,$2,$3,'approved','Autumn','2026-10-25 00:30Z','2026-10-25 01:30Z'),
+    (gen_random_uuid(),$1,$2,$3,'approved','Overnight','2026-07-01 21:45Z','2026-07-01 22:15Z')`,[publicId,dept,viewer]);
+  const [fold] = (await calendarBookingChoices(db,dept,viewer,false,"2026-10-25 02:30")).items.filter(row=>row.purpose==="Autumn");
+  assert.equal(fold.starts_at,fold.ends_at);
+  assert.deepEqual([fold.time_zone,fold.start_offset,fold.end_offset],["Europe/Zurich",120,60]);
+  const [night] = (await calendarBookingChoices(db,dept,viewer,false,"2026-07-02 00:15")).items.filter(row=>row.purpose==="Overnight");
+  assert.equal(night.starts_at,"2026-07-01T23:45:00");
+  assert.equal(night.ends_at,"2026-07-02T00:15:00");
+  console.log("PASS local booking search, midnight and repeated daylight-saving hour");
 } finally {
   await db.query("ROLLBACK");
   await db.end();

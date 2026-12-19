@@ -169,9 +169,21 @@ function savedCalendarSelection(key?: string): string[] | null {
   } catch { return null; }
 }
 
-type BookingChoice = { id: string; name?: string; purpose: string; starts_at: string };
+type BookingChoice = {
+  id: string; name?: string; purpose: string; starts_at: string; ends_at?: string;
+  time_zone?: string; start_offset?: number; end_offset?: number;
+};
+function bookingOffset(minutes?: number) {
+  if (minutes == null) return "";
+  const absolute = Math.abs(minutes);
+  return " UTC" + (minutes < 0 ? "-" : "+") + String(Math.floor(absolute / 60)).padStart(2,"0") + ":" + String(absolute % 60).padStart(2,"0");
+}
 function bookingLabel(row: BookingChoice) {
-  return [row.starts_at.slice(0,16).replace("T"," "), row.name, row.purpose].filter(Boolean).join(" · ");
+  const start = row.starts_at.slice(0,16).replace("T"," ");
+  const end = row.ends_at?.slice(row.ends_at.slice(0,10) === row.starts_at.slice(0,10) ? 11 : 0,16).replace("T"," ");
+  const changesOffset = row.start_offset !== row.end_offset;
+  const range = start + bookingOffset(row.start_offset) + (end ? " – " + end + (changesOffset ? bookingOffset(row.end_offset) : "") : "");
+  return [range, row.time_zone, row.name, row.purpose].filter(Boolean).join(" · ");
 }
 
 function CalendarBookingPicker({ headers, initial, more, linked, ids, onChange }: {

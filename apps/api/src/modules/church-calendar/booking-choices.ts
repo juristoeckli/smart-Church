@@ -3,11 +3,21 @@ import type { Pool } from "pg";
 export async function calendarBookingChoices(pool: Pick<Pool, "query">, departmentId: string, viewer: string | null,
   manager: boolean, query = "", offset = 0) {
   const { rows } = await pool.query(
-    `SELECT b.id,b.purpose,r.name,to_char(b.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at
+    `WITH zone AS MATERIALIZED (
+       SELECT COALESCE(t.name,'UTC') AS name FROM departments d
+       LEFT JOIN pg_timezone_names t ON t.name=d.time_zone WHERE d.id=$1
+     )
+     SELECT b.id,b.purpose,r.name,zone.name AS time_zone,
+              to_char(local_time.starts,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,
+              to_char(local_time.ends,'YYYY-MM-DD"T"HH24:MI:SS') AS ends_at,
+              (extract(epoch FROM (local_time.starts - (b.starts_at AT TIME ZONE 'UTC')))/60)::int AS start_offset,
+              (extract(epoch FROM (local_time.ends - (b.ends_at AT TIME ZONE 'UTC')))/60)::int AS end_offset
        FROM resource_bookings b JOIN bookable_resources r ON r.id=b.resource_id AND r.department_id=b.department_id
+       CROSS JOIN zone
+       CROSS JOIN LATERAL (SELECT b.starts_at AT TIME ZONE zone.name AS starts, b.ends_at AT TIME ZONE zone.name AS ends) local_time
       WHERE b.department_id=$1 AND b.status='approved' AND ($2 OR b.requested_by=$3)
         AND (($4='' AND b.starts_at>=now()-interval '90 days') OR
-             ($4<>'' AND strpos(lower(r.name || ' ' || b.purpose || ' ' || to_char(b.starts_at,'YYYY-MM-DD HH24:MI')),lower($4))>0))
+             ($4<>'' AND strpos(lower(r.name || ' ' || b.purpose || ' ' || to_char(local_time.starts,'YYYY-MM-DD HH24:MI') || ' ' || to_char(local_time.ends,'YYYY-MM-DD HH24:MI')),lower($4))>0))
       ORDER BY b.starts_at,r.name,b.id LIMIT 51 OFFSET $5`,
     [departmentId,manager,viewer,query.trim(),offset]);
   return { items: rows.slice(0,50), more: rows.length>50 };
