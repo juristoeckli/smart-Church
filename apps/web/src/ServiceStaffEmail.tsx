@@ -18,6 +18,8 @@ const filterLabels = {
 };
 
 type Preview = {
+  sampleContactId?: string;
+  staffDeliveries?: { contactId: string; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[];
   emailEligibleCount: number;
   emailConfigured: boolean;
   sampleEmail: { subject: string; text: string; html?: string };
@@ -152,6 +154,12 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     body: body.trim(),
   });
   const confirmedPreview = preview?.requestKey === requestKey ? preview : undefined;
+  const deliveries = confirmedPreview?.staffDeliveries;
+  const missing = deliveries ? personIds.filter(id => !deliveries.some(row => row.contactId === id)) : [];
+  const recipientName = (id: string) => {
+    const person = eligiblePeople.get(id);
+    return [person?.firstName, person?.lastName].filter(Boolean).join(" ");
+  };
 
   useEffect(() => {
     const details = composer.current;
@@ -403,11 +411,27 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
       <button className="button button-secondary" type="submit" disabled={busy || !personIds.length || !title.trim() || !body.trim()}>Preview email</button>
       {confirmedPreview && <section aria-label="Email preview">
         <p>{confirmedPreview.emailConfigured
-          ? confirmedPreview.emailEligibleCount + " of " + personIds.length + " selected staff can receive email."
+          ? (deliveries ? personIds.length - missing.length : confirmedPreview.emailEligibleCount) + " of " + personIds.length + " selected staff can receive email."
           : "Email delivery is unavailable for this location."}</p>
+        {confirmedPreview.emailConfigured && missing.length > 0 && <div role="status">
+          <strong>Cannot receive this email</strong>
+          <ul>{missing.map(id => <li key={id} data-no-translate>{recipientName(id)}</li>)}</ul>
+          <button className="button button-secondary" type="button" disabled={busy}
+            onClick={() => changeRecipients(missing, false)}>Remove unavailable recipients</button>
+        </div>}
+        {confirmedPreview.emailConfigured && deliveries && deliveries.length > 0 && <details>
+          <summary>Review planned emails ({deliveries.length})</summary>
+          <ul>{deliveries.map((row, index) => <li key={row.contactId + ":" + index}>
+            <strong data-no-translate>{recipientName(row.contactId)}</strong>
+            {includeAgendaLinks && <span> · Run sheets ({row.agendaLinkCount})</span>}
+            {includeAttachmentLinks && <span> · Attachment links ({row.attachmentLinkCount})</span>}
+            {includeSongList && <span> · Songs ({row.songListCount})</span>}
+          </li>)}</ul>
+        </details>}
         {includeAgendaLinks && <p>{confirmedPreview.agendaLinkCount ?? 0} run-sheet links per recipient at most. Each recipient gets links for their own assignments. Signing in is required.</p>}
         {includeAttachmentLinks && <p>{confirmedPreview.attachmentLinkCount ?? 0} event attachment links per recipient at most, only for files they can view. Signing in is required.</p>}
         {includeSongList && <p>{translate("events.staffMailSongListCount").replace("{count}", String(confirmedPreview.songListCount ?? 0))}</p>}
+        {confirmedPreview.sampleContactId && <p>Sample for <span data-no-translate>{recipientName(confirmedPreview.sampleContactId)}</span></p>}
         <strong>{confirmedPreview.sampleEmail.subject}</strong>
         {confirmedPreview.sampleEmail.html ? <>
           <iframe className="event-staff-email-preview" sandbox="" referrerPolicy="no-referrer" srcDoc={confirmedPreview.sampleEmail.html}

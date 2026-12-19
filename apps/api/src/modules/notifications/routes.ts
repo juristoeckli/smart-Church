@@ -1467,6 +1467,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
       ]);
       if (announcement.eventStaff && !staff) return reply.code(409).send({ error: "The selected events or staff changed. Refresh the event roster and preview again." });
       let sampleRecipient: NonNullable<typeof staff>["recipients"][number] | undefined;
+      const staffDeliveries: { contactId: string; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[] = [];
       const countsByRecipient = { agendaLinkCount: 0, attachmentLinkCount: 0, songListCount: 0 };
       for (const recipient of staff?.recipients ?? []) {
         const { actions, songSections } = recipient;
@@ -1475,6 +1476,8 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
           (songCount === countsByRecipient.songListCount && actions.length > sampleRecipient.actions.length)) sampleRecipient = recipient;
         countsByRecipient.songListCount = Math.max(countsByRecipient.songListCount, songCount);
         const attachmentLinks = actions.filter(({ url }) => url.endsWith("/attachments")).length;
+        if (recipient.contact_id) staffDeliveries.push({ contactId: recipient.contact_id, agendaLinkCount: actions.length - attachmentLinks,
+          attachmentLinkCount: attachmentLinks, songListCount: songCount });
         countsByRecipient.attachmentLinkCount = Math.max(countsByRecipient.attachmentLinkCount, attachmentLinks);
         countsByRecipient.agendaLinkCount = Math.max(countsByRecipient.agendaLinkCount, actions.length - attachmentLinks);
       }
@@ -1483,7 +1486,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
         language, templates.rows[0], sampleRecipient?.actions, staffSongListText(sampleRecipient?.songSections ?? [], language), sampleRecipient?.staffName);
       return reply.header("Cache-Control", "private, no-store").send({
         ...counts, emailConfigured, sampleEmail: { subject, text, ...(sampleRecipient?.staffName ? { html } : {}) },
-        ...(staff ? { emailEligibleCount: staff.recipients.length, agendaLinkCount: countsByRecipient.agendaLinkCount,
+        ...(staff ? { staffDeliveries, sampleContactId: sampleRecipient?.contact_id, emailEligibleCount: staff.recipients.length, agendaLinkCount: countsByRecipient.agendaLinkCount,
           attachmentLinkCount: countsByRecipient.attachmentLinkCount,
           ...(announcement.eventStaff?.includeSongList ? { songListCount: countsByRecipient.songListCount } : {}),
           previewToken: createStaffPreviewToken(staff.fingerprint) } : {}),
