@@ -157,6 +157,20 @@ try {
   assert.equal((await conflicts({calendar:"true"})).length,4);
   assert.equal((await conflicts({calendar:"true",category:"audio",q:"staff00"})).length,2);
   await conflicts({calendar:"true"},false);
+  await db.query("INSERT INTO event_position_responses VALUES($1,4,$2,'accepted')", [service, people[0]]);
+  try {
+    const accepted = await read({eventId:service,response:"accepted"});
+    assert.equal(accepted.total,1);
+    assert.deepEqual(accepted.people[0].duties.map(row=>row.role),["Monitor"]);
+    assert.equal((await read({category:"Video",response:"accepted"})).total,0);
+    assert.equal((await read({role:"Monitor",response:"pending"})).total,0);
+    assert.deepEqual((await conflicts({calendar:"true",response:"accepted"})).map(row=>row.role),["Monitor"]);
+    assert.equal((await conflicts({calendar:"true",response:"pending"})).length,3);
+    await read({response:"declined"},400);
+  } finally {
+    await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=4",[service]);
+  }
+  console.log("PASS mixed volunteer response filters for calendar and conflicts");
   assert.deepEqual((await conflicts({calendar:"true",role:"MONITOR",category:"Audio"})).map(row=>row.role), ["Monitor"]);
   assert.deepEqual(await conflicts({calendar:"true",role:"Camera",category:"Audio"}),[]);
   console.log("PASS absence calendar and conflicts match category and exact role on the same assignment");

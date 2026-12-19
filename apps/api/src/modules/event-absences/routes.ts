@@ -276,9 +276,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   const calendarPageSize = 25;
-  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; q?: string; page?: number; eventId?: string; overlaps?: boolean; awayOn?: string } }>("/api/modules/event-absences/team-calendar", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending"; q?: string; page?: number; eventId?: string; overlaps?: boolean; awayOn?: string } }>("/api/modules/event-absences/team-calendar", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
-      from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, q: { type: "string", maxLength: 120 },
+      from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, response: { type: "string", enum: ["accepted", "pending"] }, q: { type: "string", maxLength: 120 },
       awayOn: date, eventId: uuid, overlaps: { type: "boolean" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / calendarPageSize) },
     } } },
@@ -349,9 +349,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          WHERE person.department_id=$1 AND person.archived_at IS NULL
            AND EXISTS (SELECT 1 FROM ranges WHERE contact_id=person.id)
            AND ($9::uuid IS NULL OR EXISTS (SELECT 1 FROM assignments WHERE id=person.id))
-           AND (($4::text IS NULL AND $14::text IS NULL) OR EXISTS (
+           AND (($4::text IS NULL AND $14::text IS NULL AND $15::text IS NULL) OR EXISTS (
              SELECT 1 FROM duties WHERE id=person.id AND ($4::text IS NULL OR key=lower($4))
-               AND ($14::text IS NULL OR lower(role)=lower($14))))
+               AND ($14::text IS NULL OR lower(role)=lower($14)) AND ($15::text IS NULL OR status=$15)))
            AND ($5::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($5))>0)
       ), selected AS (
         SELECT * FROM matching person
@@ -377,22 +377,22 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             WHERE EXISTS (SELECT 1 FROM ranges r WHERE r.contact_id=person.id AND day BETWEEN r.starts_on AND r.ends_on)),
           'duties',ARRAY(SELECT json_build_object('role',role,'category',label,'accepted',status='accepted')
             FROM duties WHERE $9::uuid IS NOT NULL AND id=person.id AND role <> ''
-              AND ($4::text IS NULL OR key=lower($4)) AND ($14::text IS NULL OR lower(role)=lower($14)) ORDER BY num),
+              AND ($4::text IS NULL OR key=lower($4)) AND ($14::text IS NULL OR lower(role)=lower($14)) AND ($15::text IS NULL OR status=$15) ORDER BY num),
           'categories',ARRAY(SELECT label FROM assignments WHERE id=person.id AND key <> '' ORDER BY key),
           'absences',ARRAY(SELECT json_build_object('startsOn',starts_on::text,'endsOn',ends_on::text,
             'startsAtUtc',starts_at,'endsAtUtc',ends_at) FROM ranges WHERE contact_id=person.id
             ORDER BY starts_on,ends_on,starts_at,ends_at)
         ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
       [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize, awayOn ?? null,
-        request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, request.query.role?.trim() || null]);
+        request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, request.query.role?.trim() || null, request.query.response ?? null]);
     return { daily: result.daily, total: result.total, roles: result.roles, categories: result.categories, people: result.people.slice(0, calendarPageSize), hasMore: result.people.length > calendarPageSize };
   });
 
   const conflictPageSize = 50;
   const legacyConflictLimit = 5000;
-  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; q?: string; page?: number; eventId?: string; calendar?: boolean; dayKey?: string } }>("/api/modules/event-absences/role-conflicts", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending"; q?: string; page?: number; eventId?: string; calendar?: boolean; dayKey?: string } }>("/api/modules/event-absences/role-conflicts", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
-      from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, q: { type: "string", maxLength: 120 },
+      from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, response: { type: "string", enum: ["accepted", "pending"] }, q: { type: "string", maxLength: 120 },
       eventId: uuid, calendar: { type: "boolean" }, dayKey: { type: "string", pattern: "^[0-9a-f]{64}$" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / conflictPageSize) },
     } } },
@@ -412,7 +412,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const limit = page === undefined ? legacyConflictLimit : conflictPageSize;
     const offset = page === undefined ? 0 : (page - 1) * conflictPageSize;
     const rows = await readDutyConflicts(pool!, departmentId, from, to,
-      { eventId: request.query.eventId, dayKey: request.query.dayKey, role: request.query.role, category, q, calendar: request.query.calendar === true, limit: limit + 1, offset });
+      { eventId: request.query.eventId, dayKey: request.query.dayKey, role: request.query.role, response: request.query.response, category, q, calendar: request.query.calendar === true, limit: limit + 1, offset });
     reply.header(page === undefined ? "X-Smart-Church-Results-Truncated" : "X-Smart-Church-Has-More", String(rows.length > limit));
     return rows.slice(0, limit);
   });

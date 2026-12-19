@@ -12,7 +12,7 @@ type DutyConflict = {
 };
 
 export async function readDutyConflicts(db: Pool | PoolClient, departmentId: string, from: string, to: string,
-  { eventId, dayKey, role, category, q, calendar, limit, offset }: { role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number; offset: number }) {
+  { eventId, dayKey, role, response, category, q, calendar, limit, offset }: { response?: "pending" | "accepted"; role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number; offset: number }) {
   const { rows: timedEvents } = await db.query<{ id: string; date: string; allDay: boolean; from: string | null; to: string | null; zone: string }>(`
     SELECT event.id,event.event_date::text AS date,event.is_all_day AS "allDay",
            to_char(event.start_time,'HH24:MI:SS') AS "from",to_char(event.end_time,'HH24:MI:SS') AS "to",location.time_zone AS zone
@@ -84,6 +84,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
         AND ($12::uuid IS NULL OR event.id=$12)
         AND ($4::text IS NULL OR lower(trim(role_item.value->>'category'))=lower($4))
         AND (NOT $9::boolean OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') <> 'declined')
+        AND ($15::text IS NULL OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending')=$15)
         AND ($14::text IS NULL OR lower(trim(role_item.value->>'name'))=lower($14))
         AND ($13::text IS NULL OR encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || $2::date::text,'UTF8')),'hex')=$13)
         AND ($6::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($6))>0
@@ -93,7 +94,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
       ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name,event.id,role_item.position_number,absence.id
       LIMIT $7 OFFSET $8`,
     [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit, offset, calendar,
-      concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel, eventId ?? null, dayKey ?? null, role?.trim() || null],
+      concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel, eventId ?? null, dayKey ?? null, role?.trim() || null, response ?? null],
   );
   return result.rows;
 }

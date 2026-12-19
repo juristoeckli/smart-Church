@@ -12,7 +12,18 @@ type Calendar = {
   daily?: Record<string, number>; total?: number;
 };
 type Props = { initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
-  onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string, role?: string) => void };
+  onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string, role?: string, response?: string) => void };
+
+export function DutyResponseFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const language = getActiveLanguage();
+  return <label>{{ en: "Duty response", de: "Dienstantwort", fr: "Réponse au service", it: "Risposta al servizio" }[language]}
+    <select value={value} onChange={e => onChange(e.target.value)}>
+      <option value="">{calendarLabels[language].all}</option>
+      <option value="accepted">{translate("events.accepted")}</option>
+      <option value="pending">{translate("events.awaitingResponse")}</option>
+    </select>
+  </label>;
+}
 
 export function TeamAbsenceCalendar(props: Props) {
   const [open, setOpen] = useState(Boolean(props.initialDate));
@@ -43,6 +54,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
   const [awayOn, setAwayOn] = useState("");
   const allDays = { en: "Show all days", de: "Alle Tage anzeigen", fr: "Afficher tous les jours", it: "Mostra tutti i giorni" }[language];
   const [page, setPage] = useState(1);
+  const [responseFilter, setResponseFilter] = useState("");
   const [role, setRole] = useState("");
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");
@@ -51,7 +63,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
   const [result, setResult] = useState<{ key: string; data?: Calendar }>();
   const dates = Array.from({ length: days }, (_, i) => shift(from, i));
   const to = dates[days - 1];
-  const parameters = new URLSearchParams({ from, to, ...(eventOnly && eventId ? { eventId, ...(overlaps && days === 1 ? { overlaps: "true" } : {}) } : {}), page: String(page), ...(awayOn ? { awayOn } : {}), ...(role ? { role } : {}), ...(category ? { category } : {}), ...(query ? { q: query } : {}) }).toString();
+  const parameters = new URLSearchParams({ from, to, ...(eventOnly && eventId ? { eventId, ...(overlaps && days === 1 ? { overlaps: "true" } : {}) } : {}), page: String(page), ...(awayOn ? { awayOn } : {}), ...(responseFilter ? { response: responseFilter } : {}), ...(role ? { role } : {}), ...(category ? { category } : {}), ...(query ? { q: query } : {}) }).toString();
   const key = JSON.stringify([departmentId, parameters, revision, retry]);
   useEffect(() => {
     const controller = new AbortController();
@@ -111,6 +123,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
             <option key={name} data-no-translate value={name}>{name}</option>)}
         </select>
       </label>
+      <DutyResponseFilter value={responseFilter} onChange={next => { setResponseFilter(next); setPage(1); }} />
       <label>{t.person}<input type="search" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} /></label>
       <button className="button button-secondary" type="submit">{t.apply}</button>
     </form>
@@ -120,7 +133,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
       <button className="button button-secondary" type="button" aria-label={t.later} onClick={() => move(shift(from,days))}><ChevronRight size={16} /></button>
       <strong>{formatUserDate(from)} – {formatUserDate(to)}</strong><small>{timeZone}</small>
       {onConflicts && !!data?.people.length && <button type="button" className="button button-secondary"
-        onClick={() => onConflicts(awayOn || from, awayOn || to, category, query, eventOnly, undefined, role)}>
+        onClick={() => onConflicts(awayOn || from, awayOn || to, category, query, eventOnly, undefined, role, responseFilter)}>
         {{ en: "View duty conflicts", de: "Dienstkonflikte anzeigen", fr: "Voir les conflits de service", it: "Mostra conflitti di servizio" }[language]}
       </button>}
     </div>
@@ -154,7 +167,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
                 return <td key={day}>{onConflicts && unique.length > 0 && personName && personName.length <= 120
                   ? <button type="button" className="team-calendar-conflict" title={searchDuty}
                       aria-label={[searchDuty, personName, formatUserDate(day), ...unique].join(" · ")}
-                      onClick={() => onConflicts(day, day, category, personName, eventOnly, person.dayKeys?.[day], role)}>{content}</button>
+                      onClick={() => onConflicts(day, day, category, personName, eventOnly, person.dayKeys?.[day], role, responseFilter)}>{content}</button>
                   : content}</td>;
               })}
             </tr>)}</tbody>
