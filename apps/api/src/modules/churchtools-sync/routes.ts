@@ -3907,8 +3907,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const booking = JSON.parse(decrypt(result.rows[0].encrypted_snapshot)) as ChurchToolsBookingHistory;
       return reply.header("Cache-Control", "private, no-store").send({ booking });
     });
-    routes.get<{ Querystring: { unresolved?: boolean; reviewPage?: number; reviewTitle?: string; reviewDate?: string } }>("/api/modules/sync/churchtools", {
-      schema: { querystring: { type: "object", properties: { unresolved: { type: "boolean" }, reviewPage: { type: "integer", minimum: 1, maximum: 400 },
+    routes.get<{ Querystring: { unresolved?: boolean; reviewRole?: string; reviewPage?: number; reviewTitle?: string; reviewDate?: string } }>("/api/modules/sync/churchtools", {
+      schema: { querystring: { type: "object", properties: { unresolved: { type: "boolean" }, reviewRole: { type: "string", maxLength: 160 }, reviewPage: { type: "integer", minimum: 1, maximum: 400 },
         reviewTitle: { type: "string", maxLength: 200 }, reviewDate: { type: "string", format: "date" } } } },
     }, async (request, reply) => {
       reply.header("Cache-Control", "private, no-store");
@@ -3919,10 +3919,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const migration = migrationResult.rows[0];
       const staffing = row?.last_staffing_summary;
       if (request.query.unresolved && row) {
-        const { rows: [page] } = await pool!.query(`WITH visible AS (
+        const { rows: [page] } = await pool!.query(`WITH grouped AS (
           SELECT e.id,e.title,e.event_date::text AS date,
             CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time,
-            count(*)::int AS unmatched
+            trim(slot->>'name') AS role_name, count(*)::int AS quantity
           FROM service_events e
           CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array'
             THEN e.positions ELSE '[]'::jsonb END) slot
@@ -3935,12 +3935,18 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             AND COALESCE(slot->>'contactId',slot->>'sourceAssigneeName',slot->>'sourcePastorName','')=''
             AND ($3::text='' OR strpos(lower(e.title),lower($3))>0)
             AND ($4::text IS NULL OR e.event_date::text=$4)
-          GROUP BY e.id,e.title,e.event_date,e.is_all_day,e.start_time
+            AND ($6::text='' OR strpos(lower(slot->>'name'),lower($6))>0)
+          GROUP BY e.id,e.title,e.event_date,e.is_all_day,e.start_time,trim(slot->>'name')
+        ), visible AS (
+          SELECT id,title,date,time,sum(quantity)::int AS unmatched,
+            jsonb_agg(jsonb_build_object('name',role_name,'count',quantity) ORDER BY role_name)
+              FILTER (WHERE role_name IS NOT NULL AND role_name<>'') AS roles
+          FROM grouped GROUP BY id,title,date,time
         ), selected AS (SELECT * FROM visible ORDER BY date,time,id LIMIT 50 OFFSET $5)
         SELECT (SELECT count(*)::int FROM visible) AS total,
           COALESCE(jsonb_agg(selected ORDER BY date,time,id),'[]'::jsonb) AS events FROM selected`,
           [dept,row.instance_url,request.query.reviewTitle?.trim() ?? "",request.query.reviewDate ?? null,
-            ((request.query.reviewPage ?? 1)-1)*50]);
+            ((request.query.reviewPage ?? 1)-1)*50,request.query.reviewRole?.trim() ?? ""]);
         return { lastSyncAt: row.last_sync_at, staffing: { reviewEvents: page.events, reviewTotal: page.total } };
       }
       if (staffing?.reviewEvents?.length) {

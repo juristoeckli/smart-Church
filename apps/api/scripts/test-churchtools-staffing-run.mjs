@@ -225,7 +225,14 @@ try {
   };
   assert.equal((await unresolvedPage(1)).reviewTotal,53);
   assert.equal((await unresolvedPage(2)).reviewEvents.length,3);
-  assert.deepEqual((await unresolvedPage(1,filter)).reviewEvents,[{...target,unmatched:1}]);
+  assert.deepEqual((await unresolvedPage(1,filter)).reviewEvents,[{...target,unmatched:1,roles:[{name:"Audio",count:1}]}]);
+  await query("UPDATE service_events SET positions=$2 WHERE id=$1",[target.id,JSON.stringify([
+    unresolvedSlot,unresolvedSlot,{...unresolvedSlot,name:"Pastor"},{...unresolvedSlot,name:"Private",churchToolsStaffingConcealed:true}
+  ])]);
+  assert.deepEqual((await unresolvedPage(1,filter)).reviewEvents[0].roles,[{name:"Audio",count:2},{name:"Pastor",count:1}]);
+  assert.deepEqual((await unresolvedPage(1,filter+"&reviewRole=auD")).reviewEvents,[{...target,unmatched:2,roles:[{name:"Audio",count:2}]}]);
+  assert.equal((await unresolvedPage(1,"&reviewRole=private")).reviewTotal,0);
+  assert.equal((await unresolvedPage(1,"&reviewRole=%25")).reviewTotal,0);
   await query("UPDATE service_events SET positions='[]' WHERE id=$1",[target.id]);
   assert.equal((await unresolvedPage(1,filter)).reviewTotal,0);
   assert.equal((await unresolvedPage(1)).reviewTotal,52);

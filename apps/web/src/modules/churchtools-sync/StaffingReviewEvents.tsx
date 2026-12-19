@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatUserDate } from "../../date-format";
 import { getActiveLanguage } from "../../i18n";
 
-export type ReviewEvent = { id: string; title: string; date: string; time: string; unmatched: number };
+export type ReviewEvent = { id: string; title: string; date: string; time: string; unmatched: number; roles?: { name: string; count: number }[] | null };
 type Page = { reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 const labels = {
   en: { title: "Title", date: "Date", search: "Search", clear: "Clear", empty: "No matching events.", previous: "Previous", next: "Next", error: "Could not load events. Try again.", events: "Events" },
@@ -11,6 +11,7 @@ const labels = {
   it: { title: "Titolo", date: "Data", search: "Cerca", clear: "Azzera", empty: "Nessun evento trovato.", previous: "Indietro", next: "Avanti", error: "Impossibile caricare gli eventi. Riprova.", events: "Eventi" },
 };
 
+const roleLabels = { en: "Role", de: "Dienst", fr: "Rôle", it: "Ruolo" };
 const unresolvedLabels = { en: "Events with unresolved assignees", de: "Anlässe mit ungeklärten Zuweisungen", fr: "Événements avec des affectations non résolues", it: "Eventi con assegnazioni non risolte" };
 
 export function StaffingReviewEvents({ unresolved = false, departmentId, initial, onOpenEvent, lastSyncAt, reload }: {
@@ -20,6 +21,7 @@ export function StaffingReviewEvents({ unresolved = false, departmentId, initial
   const t = labels[getActiveLanguage()];
   const [current, setCurrent] = useState<{ page: number; data: Page }>();
   const [title, setTitle] = useState("");
+  const [role, setRole] = useState("");
   const [date, setDate] = useState("");
   const [applied, setApplied] = useState("");
   const [loading, setLoading] = useState(false);
@@ -67,14 +69,16 @@ export function StaffingReviewEvents({ unresolved = false, departmentId, initial
       event.preventDefault();
       const params = new URLSearchParams();
       if (title.trim()) params.set("reviewTitle", title.trim());
+      if (unresolved && role.trim()) params.set("reviewRole", role.trim());
       if (date) params.set("reviewDate", date);
       void move(1, params.size ? "&" + params.toString() : "");
     }}>
       <label>{t.title}<input type="search" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
+      {unresolved && <label>{roleLabels[getActiveLanguage()]}<input type="search" maxLength={160} value={role} onChange={event => setRole(event.target.value)} /></label>}
       <label>{t.date}<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
       <button type="submit" className="button button-secondary" disabled={loading}>{t.search}</button>
       <button type="button" className="button button-secondary" disabled={loading} onClick={() => {
-        setTitle(""); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
+        setTitle(""); setRole(""); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
         if (unresolved) void move(1,"");
       }}>{t.clear}</button>
     </form>
@@ -85,7 +89,9 @@ export function StaffingReviewEvents({ unresolved = false, departmentId, initial
     </div>}
     {failed && <p role="alert">{t.error}</p>}
     <ul aria-busy={loading}>{events.map(event => {
-      const label = <span data-no-translate>{formatUserDate(event.date)} {event.time} · {event.title} ({event.unmatched})</span>;
+      const label = <span data-no-translate>{formatUserDate(event.date)} {event.time} · {event.title} ({event.unmatched})
+        {unresolved && event.roles?.length ? <small> · {event.roles.map(item => item.count > 1 ? item.name + " × " + item.count : item.name).join(", ")}</small> : null}
+      </span>;
       return <li key={event.id}>{onOpenEvent ? <button className="button button-secondary" type="button"
         onClick={() => onOpenEvent(event.id)}>{label}</button> : label}</li>;
     })}</ul>
