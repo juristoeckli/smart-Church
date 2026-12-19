@@ -102,11 +102,11 @@ export async function loadStaffSongLists(
 ) {
   const lists: StaffSongLists = new Map();
   if (!eventIds.length) return lists;
-  const { rows } = await db.query<{ event_id: string; contact_id: string; user_id: string | null; title: string; arrangement: string | null; key: string | null }>(`
+  const { rows } = await db.query<{ event_id: string; contact_id: string; user_id: string | null; title: string; arrangement: string | null; key: string | null; bpm: number | null; meter: string | null }>(`
     WITH policy AS (
       SELECT EXISTS (SELECT 1 FROM worship_song_category_settings WHERE department_id=$1 AND enabled) AS governed
     )
-    SELECT event.id AS event_id, staff.contact_id, staff.user_id, song_item.title, song_item.arrangement, song_item.key
+    SELECT event.id AS event_id, staff.contact_id, staff.user_id, song_item.title, song_item.arrangement, song_item.key, song_item.bpm, song_item.meter
     FROM service_events event CROSS JOIN policy
     CROSS JOIN LATERAL (
       SELECT DISTINCT person.id AS contact_id, membership.user_id
@@ -115,16 +115,21 @@ export async function loadStaffSongLists(
     ) staff
     CROSS JOIN LATERAL (
       SELECT song.title, arrangement.name AS arrangement,
-             COALESCE(NULLIF(arrangement.musical_key,''),song.default_key) AS key, item.ordinal
+             COALESCE(NULLIF(arrangement.musical_key,''),song.default_key) AS key,
+             COALESCE(arrangement.bpm,song.bpm) AS bpm,
+             COALESCE(NULLIF(arrangement.time_signature,''),song.time_signature) AS meter, item.ordinal
       FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END)
            WITH ORDINALITY item(value,ordinal)
       JOIN worship_songs song ON song.department_id=event.department_id AND song.active
         AND song.id=CASE WHEN item.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
           THEN (item.value->>'songId')::uuid END
       LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id AND arrangement.active
-        AND arrangement.id=CASE WHEN item.value->>'arrangementId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+        AND arrangement.id=CASE WHEN item.value->>'arrangementId' IS NULL THEN song.default_arrangement_id
+          WHEN item.value->>'arrangementId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
           THEN (item.value->>'arrangementId')::uuid END
-      WHERE NOT policy.governed OR ${worshipSongCategoryAccessSql("song", "$1", "staff.user_id", "view")}
+      WHERE item.value->>'songRestricted' IS DISTINCT FROM 'true'
+        AND item.value->>'isSectionHeading' IS DISTINCT FROM 'true'
+        AND (NOT policy.governed OR ${worshipSongCategoryAccessSql("song", "$1", "staff.user_id", "view")})
       ORDER BY item.ordinal
       LIMIT ${maximumSongLines}
     ) song_item
@@ -136,7 +141,8 @@ export async function loadStaffSongLists(
     const actor = staffSongActorKey(row.contact_id, row.user_id);
     const events = lists.get(actor) ?? new Map<string, string[]>();
     const list = events.get(row.event_id) ?? [];
-    list.push([title, songListText(row.arrangement, 100), songListText(row.key, 16)].filter(Boolean).join(" · "));
+    list.push([title, songListText(row.arrangement, 100), songListText(row.key, 16),
+      row.bpm ? row.bpm + " BPM" : "", songListText(row.meter, 16)].filter(Boolean).join(" · "));
     events.set(row.event_id, list);
     lists.set(actor, events);
   }

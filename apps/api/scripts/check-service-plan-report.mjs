@@ -34,7 +34,7 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     return res;
   };
   await db.query("BEGIN");
-  await db.query("ALTER TABLE worship_songs ADD active boolean DEFAULT true; ALTER TABLE worship_song_arrangements ADD active boolean DEFAULT true");
+  await db.query("ALTER TABLE worship_songs ADD active boolean DEFAULT true, ADD default_arrangement_id uuid; ALTER TABLE worship_song_arrangements ADD active boolean DEFAULT true");
   await db.query("UPDATE service_events SET positions=positions || $1::jsonb WHERE id=$2",[JSON.stringify([
     {contactId:people[0],name:"Second duty"},
     {contactId:people[2],sourceAssigneeName:"Name hidden in ChurchTools"},
@@ -48,7 +48,19 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   }
   const lists=await loadStaffSongLists(db,dept,[eventId]);
   assert.equal(lists.size,1);
-  assert.equal(lists.get(people[0]+":").get(eventId).length,2);
+  const lines = result => result.get(people[0]+":").get(eventId);
+  assert.deepEqual(lines(lists),["Hymn · Acoustic · G · 105 BPM · 6/8","Hymn · D · 90 BPM · 6/8"]);
+  await db.query("SAVEPOINT song_email_defaults");
+  await db.query("UPDATE worship_songs SET default_arrangement_id=$1 WHERE id=$2",[arrangement,song]);
+  await db.query("UPDATE worship_song_arrangements SET time_signature='3/4' WHERE id=$1",[arrangement]);
+  await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([
+    {songId:song},{songId:song,arrangementId:foreign},{songId:song,songRestricted:true},{songId:song,isSectionHeading:true}
+  ]),eventId]);
+  assert.deepEqual(lines(await loadStaffSongLists(db,dept,[eventId])),["Hymn · Acoustic · G · 105 BPM · 3/4","Hymn · D · 90 BPM · 6/8"]);
+  await db.query("UPDATE worship_song_arrangements SET active=false WHERE id=$1",[arrangement]);
+  assert.deepEqual(lines(await loadStaffSongLists(db,dept,[eventId])),Array(2).fill("Hymn · D · 90 BPM · 6/8"));
+  await db.query("ROLLBACK TO SAVEPOINT song_email_defaults");
+  console.log("PASS staff email keys, BPM, meter, default and foreign arrangements, restricted songs and headings");
   // Recheck the current roster under the delivery lock after a preview.
   for (const [index,remaining] of [[3,1],[8,0]]) {
     await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=$2",[eventId,index]);
