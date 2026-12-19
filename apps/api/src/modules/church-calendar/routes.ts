@@ -1842,9 +1842,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       .header("X-Calendar-Image-Revision", file.revision).send(file.content);
   });
 
-  app.post<{ Body: AppointmentInput & { newImage?: CalendarImageUpload; seriesAdjustments?: NewCalendarSeriesAdjustmentsInput; createEventTemplateId?: string; roleSlotCounts?: StaffingRoleSlotCount[]; newResourceBookings?: ResourceSelection[]; newSignupGroup?: { templateGroupId?: string; throughDate?: string; leadDays?: number; autoPublish?: boolean; deactivateAfterDays?: number } } }>("/api/modules/church-calendar/appointments", { bodyLimit: calendarImageUploadBodyLimit, schema: { body: {
+  app.post<{ Body: AppointmentInput & { requireUnlinkedCalendar?: boolean; newImage?: CalendarImageUpload; seriesAdjustments?: NewCalendarSeriesAdjustmentsInput; createEventTemplateId?: string; roleSlotCounts?: StaffingRoleSlotCount[]; newResourceBookings?: ResourceSelection[]; newSignupGroup?: { templateGroupId?: string; throughDate?: string; leadDays?: number; autoPublish?: boolean; deactivateAfterDays?: number } } }>("/api/modules/church-calendar/appointments", { bodyLimit: calendarImageUploadBodyLimit, schema: { body: {
     type: "object", additionalProperties: false, required: ["calendarId", "title", "startsAt", "endsAt"],
-    properties: { newImage: calendarImageUploadSchema, seriesAdjustments: newCalendarSeriesAdjustmentsSchema, newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
+    properties: { requireUnlinkedCalendar: { type: "boolean" }, newImage: calendarImageUploadSchema, seriesAdjustments: newCalendarSeriesAdjustmentsSchema, newSignupGroup: { type: "object", additionalProperties: false, properties: { templateGroupId: { type: "string", format: "uuid" }, throughDate: { type: "string", format: "date" }, leadDays: signupLeadDaysSchema, autoPublish: { type: "boolean" }, deactivateAfterDays: signupDeactivateDaysSchema } }, newResourceBookings: resourceSelectionListSchema, roleSlotCounts: roleSlotCountsSchema, createEventTemplateId: { type: "string", format: "uuid" }, calendarId: { type: "string", format: "uuid" }, title: { type: "string", minLength: 1, maxLength: 160 }, subtitle: { type: "string", maxLength: 240 }, ...calendarDescriptionProperties, startsAt: { type: "string", minLength: 16, maxLength: 25 }, endsAt: { type: "string", minLength: 16, maxLength: 25 }, allDay: { type: "boolean" }, place: { type: "string", maxLength: 200 }, url: { type: "string", maxLength: 1000 }, internalOnly: { type: "boolean" }, tags: { type: "array", maxItems: 30, items: { type: "string", maxLength: 40 } }, recurrence: { type: ["object", "null"] }, linkedEventId: { type: ["string", "null"], format: "uuid" }, resourceBookingIds: { type: "array", maxItems: 10, items: { type: "string", format: "uuid" } }, signupGroupId: { type: ["string", "null"], format: "uuid" }, responsibleContactId: { type: ["string", "null"], format: "uuid" }, timeZone: { type: ["string", "null"], maxLength: 80 } },
   } } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -1982,12 +1982,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       if (normalized.linkedEventId) {
         const activeEvent = await client.query(
-          "SELECT 1 FROM service_events WHERE id=$1 AND department_id=$2 AND cancelled_at IS NULL FOR SHARE",
+          // Serialize editor requests before checking for an existing link in a fresh statement.
+          "SELECT 1 FROM service_events WHERE id=$1 AND department_id=$2 AND cancelled_at IS NULL FOR NO KEY UPDATE",
           [normalized.linkedEventId, departmentId],
         );
         if (!activeEvent.rowCount) {
           await client.query("ROLLBACK");
           return responseError(reply, 409, "The linked event is no longer available.");
+        }
+        if (request.body.requireUnlinkedCalendar) {
+          const links = await loadServiceEventCalendarLinks(client, departmentId, normalized.linkedEventId,
+            userId(request), hasGroupVisibility(request));
+          if (links.some(link => link.calendarId === normalized.calendarId.toLowerCase())) {
+            await client.query("ROLLBACK");
+            return responseError(reply, 409, "This event is already linked to the selected calendar.");
+          }
         }
       }
       if (normalized.responsibleContactId) {

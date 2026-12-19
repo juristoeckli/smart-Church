@@ -203,7 +203,7 @@ try {
   try {
     const base="/api/modules/church-calendar/";
     const create = changes => calendarApp.inject({method:"POST",url:base+"appointments",payload:{
-      calendarId:publicId, linkedEventId:savedEvent, title:"Saved service", startsAt:"2026-12-13T10:00:00",
+      calendarId:publicId, requireUnlinkedCalendar:true, linkedEventId:savedEvent, title:"Saved service", startsAt:"2026-12-13T10:00:00",
       endsAt:"2026-12-13T11:15:00", allDay:false, place:"Hall", internalOnly:true, ...changes,
     }});
     const invalid = await create({linkedEventId:randomUUID()});
@@ -219,6 +219,9 @@ try {
     assert.equal(result.statusCode,201,result.body);
     const appointment=result.json().id;
     assert.ok(appointment);
+    const duplicate=await create({});
+    assert.equal(duplicate.statusCode,409,duplicate.body);
+    assert.match(duplicate.json().error,/already linked/);
     assert.equal(published.length,1);
     const links=await calendarApp.inject({url:base+"service-events/"+savedEvent+"/calendar-links"});
     assert.equal(links.statusCode,200,links.body);
@@ -228,6 +231,12 @@ try {
     const index=await calendarApp.inject({url:base+"service-events/calendar-index"});
     assert.equal(index.statusCode,200,index.body);
     assert.ok(index.json().links.some(row=>row.eventId===savedEvent&&row.calendarId===publicId),index.body);
+    const extra=await create({requireUnlinkedCalendar:false,title:"Separate rehearsal"});
+    assert.equal(extra.statusCode,201,extra.body);
+    await db.query("UPDATE church_calendar_appointments SET archived_at=now() WHERE linked_event_id=$1",[savedEvent]);
+    const replacement=await create({});
+    assert.equal(replacement.statusCode,201,replacement.body);
+    console.log("PASS duplicate editor link rejection, intentional extra appointments and archived link replacement");
     console.log("PASS calendar creation, read-only, cancelled and missing event rejection, event links and calendar index");
   } finally { await calendarApp.close(); }
 } finally {

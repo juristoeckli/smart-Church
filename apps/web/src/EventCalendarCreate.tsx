@@ -5,8 +5,8 @@ import { formatUserDate } from "./date-format";
 
 type Calendar = { id: string; name: string; canManage: boolean; scope: string };
 
-export function EventCalendarCreate({ event, departmentId, csrfToken, index, onCreated }: {
-  event: ServiceEvent; departmentId: string; csrfToken: string; index: EventCalendarIndex; onCreated: () => void;
+export function EventCalendarCreate({ event, departmentId, csrfToken, index, onRefresh }: {
+  event: ServiceEvent; departmentId: string; csrfToken: string; index: EventCalendarIndex; onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [calendars, setCalendars] = useState<Calendar[]>();
@@ -49,17 +49,18 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onC
       const response = await fetch("/api/modules/church-calendar/appointments", {
         method: "POST",
         headers: { "content-type": "application/json", "x-csrf-token": csrfToken, "x-department-id": departmentId },
-        body: JSON.stringify({ calendarId: target.id, linkedEventId: event.id, title: event.title,
+        body: JSON.stringify({ calendarId: target.id, requireUnlinkedCalendar: true, linkedEventId: event.id, title: event.title,
           startsAt: day + "T" + start + ":00", endsAt: endDay + "T" + end + ":00",
           allDay: Boolean(event.isAllDay), place: event.location, internalOnly: true }),
       });
       if (!response.ok) {
         const data = await response.json().catch(() => null);
+        if (response.status === 409) onRefresh();
         setError(data?.error || "Could not create the appointment.");
         return;
       }
       setCreated(target.name);
-      onCreated();
+      onRefresh();
     } catch {
       setError("Could not confirm creation. Check the calendar before trying again.");
     } finally { setBusy(false); }

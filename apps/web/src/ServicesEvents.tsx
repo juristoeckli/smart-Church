@@ -2320,7 +2320,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             savedDate={formatEventDate(editingEvent.eventDate)} />}
         {editingEvent && canManage && calendarIndex && eventsDepartmentId === departmentId && !editingEvent.cancelledAt &&
           <EventCalendarCreate key={"calendar:" + departmentId + ":" + editingEvent.id} event={editingEvent}
-            departmentId={departmentId} csrfToken={csrfToken} index={calendarIndex} onCreated={() => setCalendarRefresh(n => n + 1)} />}
+            departmentId={departmentId} csrfToken={csrfToken} index={calendarIndex} onRefresh={() => setCalendarRefresh(n => n + 1)} />}
         {editingEvent && canEmailStaff && eventsDepartmentId === departmentId && !isLoading && !loadError &&
           !editingEvent.cancelledAt && canEmailAssignedStaff([editingEvent], contacts) &&
           <ServiceStaffEmail key={"mail:" + departmentId + ":" + editingEvent.id} event={editingEvent}
