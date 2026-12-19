@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { registerMultiEventStaffing } from "../src/event-multi-event-staffing.ts";
 import Fastify from "fastify";
 import { registerStaffingSuggestions } from "../src/event-staffing-suggestions.ts";
 
@@ -32,6 +33,12 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
       return dept;
     }
   });
+  const manager=randomUUID();
+  registerMultiEventStaffing(app,{
+    pool:{connect:async()=>client}, available:()=>true, validateMutation:()=>true,
+    lockDepartmentForWrite:async()=>true, validateQualifications:async()=>null, validateCandidateGroup:async()=>null,
+    resolveScope:async request=>{ request.authenticatedUser={id:manager}; return dept; }
+  });
   try {
     const url="/api/events/"+target+"/staffing-suggestions?positions=0";
     assert.equal((await app.inject({url})).statusCode,403);
@@ -46,5 +53,26 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
       assert.equal(candidate.reasons.some(r=>r.code==="overlapping-duty"),Boolean(count));
     }
     console.log("PASS staffing ranking access, imported responses, workload and overlap privacy");
+    const staffingRoleId=randomUUID();
+    await db.query("ALTER TABLE service_staffing_roles ADD archived_at timestamp; ALTER TABLE event_position_responses ADD updated_at timestamp");
+    await db.query("INSERT INTO service_staffing_roles VALUES($1,$2,false,null)",[staffingRoleId,dept]);
+    await db.query("UPDATE service_events SET title='Sunday',room='Studio',positions=$1 WHERE id=ANY($2::uuid[])",
+      [JSON.stringify([{name:"Audio",staffingRoleId}]),[target,overlapping]]);
+    const preview=async(eventIds, expectedRevision)=>{
+      const res=await app.inject({method:"POST",url:"/api/events/staffing-bulk/"+(expectedRevision?"apply":"preview"),
+        payload:{contactId,staffingRoleId,eventIds,occupied:"skip",expectedRevision}});
+      assert.equal(res.statusCode,expectedRevision?409:200,res.body);
+      return res.json();
+    };
+    const both=await preview([target,overlapping]);
+    assert.deepEqual(both.rows.map(row=>[row.startTime,row.room,row.status]),[["00:00","Studio","ready"],["00:15","Studio","ineligible"]]);
+    assert.deepEqual(both.rows[1].reasons,["batch-overlap"]);
+    const later=await preview([overlapping]);
+    assert.equal(later.readyCount,1);
+    assert.notEqual(later.revision,both.revision);
+    await preview([overlapping],both.revision);
+    await db.query("UPDATE service_events SET room='Hall' WHERE id=$1",[overlapping]);
+    await preview([overlapping],later.revision);
+    console.log("PASS bulk preview overlap, subset, room and stale revision protection");
   } finally { await app.close(); }
 }

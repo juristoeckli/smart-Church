@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
 import { ServiceVolunteerOptions, type StaffingCandidateGroup } from "./ServiceVolunteerOptions";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "./staffing-role-candidates";
@@ -14,6 +14,11 @@ type PreviewRow = {
   eventId: string;
   title?: string;
   eventDate?: string;
+  startTime?: string;
+  endTime?: string;
+  allDay?: boolean;
+  location?: string;
+  room?: string;
   status: Status;
   positionIndex?: number;
   positions?: Array<{ positionIndex: number; name: string; contactName?: string; occupied: boolean }>;
@@ -21,6 +26,17 @@ type PreviewRow = {
 };
 type Preview = { revision: string; rows: PreviewRow[]; readyCount: number };
 type Applied = { applied: number; skipped: number };
+
+const exclusionLabels = {
+  en: ["Exclude", "Restore", "Excluded from this assignment"],
+  de: ["Ausschließen", "Wieder aufnehmen", "Von dieser Einteilung ausgeschlossen"],
+  fr: ["Exclure", "Rétablir", "Exclus de cette affectation"],
+  it: ["Escludi", "Ripristina", "Esclusi da questa assegnazione"],
+};
+function eventDetails(row: PreviewRow) {
+  const time = row.allDay ? translate("events.allDay") : [row.startTime, row.endTime].filter(Boolean).join("–");
+  return [row.eventDate && formatUserDate(row.eventDate), time, row.location, row.room].filter(Boolean).join(" · ");
+}
 
 const statusKey = {
   ready: "events.multiStaffReady", "missing-role": "events.multiStaffMissing", "choose-slot": "events.multiStaffChooseSlot",
@@ -66,10 +82,13 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
   const groupCandidates = useStaffingRoleCandidates(departmentId, groupsRequired);
   const filteredPeople = availablePeople.filter(person => groupCandidates.allowed(person.id) && (person.id === contactId || personName(person).toLocaleLowerCase()
     .includes(contactSearch.toLocaleLowerCase().trim())));
-  const input = { eventIds, staffingRoleId, contactId, occupied, confirm,
-    slotChoices: Object.entries(slots).map(([eventId, positionIndex]) => ({ eventId, positionIndex })) };
+  const [exclude, restore, excludedLabel] = exclusionLabels[getActiveLanguage()];
+  const [excluded, setExcluded] = useState<PreviewRow[]>([]);
+  const included = eventIds.filter(id => !excluded.some(row => row.eventId === id));
+  const input = { eventIds: included, staffingRoleId, contactId, occupied, confirm,
+    slotChoices: Object.entries(slots).filter(([id]) => included.includes(id)).map(([eventId, positionIndex]) => ({ eventId, positionIndex })) };
   const key = JSON.stringify(input);
-  const canReview = eventIds.length >= 2 && eventIds.length <= maxEvents && roleOptions.some(role => role.id === staffingRoleId)
+  const canReview = included.length > 0 && eventIds.length >= 2 && eventIds.length <= maxEvents && roleOptions.some(role => role.id === staffingRoleId)
     && availablePeople.some(contact => contact.id === contactId) && groupCandidates.allowed(contactId);
   const canApply = canReview && review?.key === key && review.result.readyCount > 0;
 
@@ -101,6 +120,7 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
       else if (kind === "apply" && "applied" in result) {
         setReview(undefined);
         setSlots({});
+        setExcluded([]);
         onApplied(result, keepSelection);
       } else throw new Error(translate("events.multiStaffFailed"));
     } catch (cause) {
@@ -159,11 +179,22 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
       </form>
       {error && <p role="alert" className="user-access-feedback user-access-feedback-error">{error}</p>}
+      {excluded.length > 0 && <section>
+        <strong>{excludedLabel} ({excluded.length})</strong>
+        <ul>{excluded.map(row => <li key={row.eventId}>
+          <span data-no-translate>{row.title} · {eventDetails(row)}</span>{" "}
+          <button className="button button-quiet" type="button" disabled={Boolean(busy)}
+            onClick={() => {
+              setReview(current => current && { ...current, key: "" });
+              setExcluded(current => current.filter(item => item.eventId !== row.eventId));
+            }}>{restore}</button>
+        </li>)}</ul>
+      </section>}
       {review && <>
         <div className="table-scroll"><table className="people-table">
           <thead><tr><th scope="col">{translate("events.gathering")}</th><th scope="col">{translate("events.multiStaffPosition")}</th><th scope="col">{translate("events.multiStaffResult")}</th></tr></thead>
-          <tbody>{review.result.rows.map(row => <tr key={row.eventId}>
-            <th scope="row">{row.title ?? translate("events.multiStaffUnavailable")}{row.eventDate && <small>{formatUserDate(row.eventDate)}</small>}</th>
+          <tbody>{review.result.rows.filter(row => included.includes(row.eventId)).map(row => <tr key={row.eventId}>
+            <th scope="row">{row.title ?? translate("events.multiStaffUnavailable")}{row.eventDate && <small data-no-translate>{eventDetails(row)}</small>}</th>
             <td>{row.positions && (row.positions.length > 1 || row.status === "choose-slot")
               ? <select aria-label={translate("events.multiStaffPosition") + " · " + (row.title ?? "")}
                   value={slots[row.eventId] ?? ""} disabled={Boolean(busy)} onChange={event => {
@@ -182,7 +213,13 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
                   </option>)}
                 </select> : row.positions?.[0] ? <>{row.positions[0].name}{row.positions[0].contactName && <small>{row.positions[0].contactName}</small>}</> : "—"}</td>
             <td>{translate(statusKey[row.status])}
-              {row.reasons?.map(reason => reasonKey[reason as keyof typeof reasonKey]).filter(Boolean).map((label, i) => <small key={i}>{translate(label)}</small>)}</td>
+              {row.reasons?.map(reason => reasonKey[reason as keyof typeof reasonKey]).filter(Boolean).map((label, i) => <small key={i}>{translate(label)}</small>)}
+              {row.title && <button className="button button-quiet" type="button" disabled={Boolean(busy) || included.length <= 1}
+                aria-label={[exclude, row.title, eventDetails(row)].join(" · ")}
+                onClick={() => {
+                  setReview(current => current && { ...current, key: "" });
+                  setExcluded(current => [...current, row]);
+                }}>{exclude}</button>}</td>
           </tr>)}</tbody>
         </table></div>
         <p role="status">{review.key === key

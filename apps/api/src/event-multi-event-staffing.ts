@@ -21,14 +21,14 @@ type Input = { eventIds: string[]; staffingRoleId: string; contactId: string; oc
 type Selection = Required<Input>;
 type ApplyInput = Input & { expectedRevision: string };
 type MarkedEvent = {
-  id: string; title: string; event_date: string; is_all_day: boolean; start_time: string; end_time: string | null;
+  id: string; title: string; location: string | null; room: string | null; event_date: string; is_all_day: boolean; start_time: string; end_time: string | null;
   cancelled_at: Date | null; source_system: string | null; positions: StoredServicePosition[];
   response_snapshot: unknown;
 };
 type SlotOption = { positionIndex: number; name: string; occupied: boolean; contactName?: string };
 type Status = "ready" | "missing-role" | "choose-slot" | "occupied" | "already-assigned" | "ineligible" | "unavailable";
 type Reason = "protected-slot" | "qualification" | "candidate-group" | "absence" | "overlap" | "batch-overlap" | "invalid-choice";
-type PreviewRow = { eventId: string; title?: string; eventDate?: string; status: Status; positionIndex?: number; positions?: SlotOption[]; reasons?: Reason[] };
+type PreviewRow = { eventId: string; title?: string; eventDate?: string; startTime?: string; endTime?: string; allDay?: boolean; location?: string; room?: string; status: Status; positionIndex?: number; positions?: SlotOption[]; reasons?: Reason[] };
 type Ready = { event: MarkedEvent; positionIndex: number };
 type ReplacedPosition = { position_index: number; contact_id: string };
 const uuid = { type: "string", format: "uuid" } as const;
@@ -99,7 +99,7 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
   );
   if (!volunteer.rowCount) return { error: "Choose an active volunteer from this location." } as const;
   const { rows: events } = await client.query<MarkedEvent>(`
-    SELECT event.id,event.title,event.event_date::text AS event_date,event.is_all_day,event.start_time::text,event.end_time::text,
+    SELECT event.id,event.title,event.location,event.room,event.event_date::text AS event_date,event.is_all_day,event.start_time::text,event.end_time::text,
            event.cancelled_at,event.source_system,COALESCE(event.positions,'[]'::jsonb) AS positions,
            COALESCE((SELECT jsonb_agg(jsonb_build_array(response.position_index,response.contact_id,response.status,
              extract(epoch FROM response.updated_at)) ORDER BY response.position_index)
@@ -126,7 +126,9 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
   const rows: PreviewRow[] = [];
   const ready: Ready[] = [];
   for (const event of events) {
-    const row: PreviewRow = { eventId: event.id, title: event.title, eventDate: event.event_date, status: "unavailable" };
+    const row: PreviewRow = { eventId: event.id, title: event.title, eventDate: event.event_date,
+      allDay: event.is_all_day, startTime: event.start_time?.slice(0,5), endTime: event.end_time?.slice(0,5),
+      location: event.location ?? undefined, room: event.room ?? undefined, status: "unavailable" };
     rows.push(row);
     if (event.source_system || event.cancelled_at) continue;
     const matches = event.positions.flatMap((position, index) => position.staffingRoleId?.toLowerCase() === staffingRoleId ? [index] : []);
