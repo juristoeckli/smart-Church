@@ -82,6 +82,7 @@ export function reconcileChurchToolsStaffing(
   let filled = 0;
   let adopted = 0;
   let responsesUpdated = 0;
+  let reopened = 0;
   function syncResponse(index: number, incoming: StoredChurchToolsStaffingPosition) {
     const saved = positions[index];
     const status = incoming.sourceResponseStatus;
@@ -145,8 +146,12 @@ export function reconcileChurchToolsStaffing(
       const vacant = !currentPosition.contactId && !currentPosition.sourceAssigneeName && !currentPosition.sourcePastorName
         && !currentPosition.guestAssigneeName && !currentPosition.assigneeName && !currentPosition.churchToolsStaffingConcealed;
       if (sameSlot && vacant && Boolean(candidate.unresolvedAssignee) !== Boolean(currentPosition.churchToolsUnresolvedAssignee)) {
-        const { churchToolsUnresolvedAssignee: _previous, ...slot } = currentPosition;
-        positions[index] = candidate.unresolvedAssignee ? { ...slot, churchToolsUnresolvedAssignee: true } : slot;
+        const { churchToolsUnresolvedAssignee: _previous, sourceResponseStatus: _stale, ...slot } = currentPosition;
+        if (!candidate.unresolvedAssignee && !hasVolunteer) reopened++;
+        positions[index] = candidate.unresolvedAssignee ? {
+          ...slot, churchToolsUnresolvedAssignee: true,
+          ...(position?.sourceResponseStatus ? { sourceResponseStatus: position.sourceResponseStatus } : {}),
+        } : slot;
         identityChanged = true;
       }
       if (matchingRole && position && hasVolunteer && vacant) {
@@ -227,7 +232,7 @@ export function reconcileChurchToolsStaffing(
     imported++;
   }
   const reviewRequired = Object.values(reviewReasons).reduce((total, count) => total + count, 0);
-  return { positions, imported, filled, redacted, adopted, responsesUpdated, reviewRequired, reviewReasons, concealedIndexes, identityChanged };
+  return { positions, imported, filled, redacted, adopted, responsesUpdated, reopened, reviewRequired, reviewReasons, concealedIndexes, identityChanged };
 }
 
 // Refresh only source-owned slots proven equivalent by their occurrence assignment ID.

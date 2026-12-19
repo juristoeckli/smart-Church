@@ -236,6 +236,50 @@ try {
   await query("UPDATE service_events SET positions='[]' WHERE id=$1",[target.id]);
   assert.equal((await unresolvedPage(1,filter)).reviewTotal,0);
   assert.equal((await unresolvedPage(1)).reviewTotal,52);
+  const refreshEvent = async (headers = {admin:"yes",csrf:"yes"}) =>
+    app.inject({method:"POST",url:"/api/modules/sync/churchtools/events/"+event+"/staffing",headers});
+  assert.equal((await refreshEvent({admin:"yes"})).statusCode,403);
+  assert.equal((await refreshEvent({csrf:"yes"})).statusCode,403);
+  const originalRoster = await roster(event);
+  const pastorIndex = originalRoster.findIndex(slot => slot.name === "Pastor");
+  assert.ok(pastorIndex >= 0);
+  const pastorSlot = originalRoster[pastorIndex];
+  const unresolvedRoster = originalRoster.map((slot,i) => i===pastorIndex ? {
+    name:slot.name,churchToolsManaged:true,churchToolsStaffingRef:slot.churchToolsStaffingRef,churchToolsUnresolvedAssignee:true
+  } : slot);
+  await query("UPDATE service_events SET positions=$2 WHERE id=$1",[event,JSON.stringify(unresolvedRoster)]);
+  events[0].eventServices[0] = {id:41,serviceId:1,personId:92401,isAccepted:false,isValid:true};
+  const missing = await refreshEvent();
+  assert.equal(missing.statusCode,200,missing.body);
+  assert.equal(missing.json().reviewReasons.unresolved,1);
+  assert.equal((await roster(event))[pastorIndex].churchToolsUnresolvedAssignee,true);
+  events[0].eventServices[0].person = {domainType:"person",domainAttributes:{firstName:"Recovered",lastName:"Pastor"}};
+  const recovered = await refreshEvent();
+  assert.equal(recovered.json().filled,1,recovered.body);
+  const resolvedSlot = (await roster(event))[pastorIndex];
+  assert.equal(resolvedSlot.sourceAssigneeName,"Recovered Pastor");
+  assert.equal(resolvedSlot.churchToolsUnresolvedAssignee,undefined);
+  assert.equal(resolvedSlot.contactId,undefined);
+  assert.equal(resolvedSlot.churchToolsStaffingRef,pastorSlot.churchToolsStaffingRef);
+  assert.ok(!JSON.stringify(resolvedSlot).includes("92401"));
+  events[0].eventServices[0].isAccepted=true;
+  const changed = await refreshEvent();
+  assert.equal(changed.json().responsesUpdated,1,changed.body);
+  assert.equal(changed.json().status,"updated");
+  assert.equal((await roster(event))[pastorIndex].sourceResponseStatus,"accepted");
+  assert.equal((await refreshEvent()).json().status,"current");
+  unresolvedRoster[pastorIndex].sourceResponseStatus = "accepted";
+  await query("UPDATE service_events SET positions=$2 WHERE id=$1",[event,JSON.stringify(unresolvedRoster)]);
+  events[0].eventServices[0] = {id:41,serviceId:1,isValid:true};
+  const reopened = await refreshEvent();
+  assert.equal(reopened.json().reopened,1,reopened.body);
+  assert.equal(reopened.json().status,"updated");
+  const vacancy = (await roster(event))[pastorIndex];
+  assert.equal(vacancy.sourceResponseStatus,undefined);
+  assert.equal(vacancy.churchToolsUnresolvedAssignee,undefined);
+  assert.equal((await refreshEvent()).json().status,"current");
+  console.log("PASS reopened vacancy clears obsolete acceptance and reports once");
+  console.log("PASS scoped event refresh, name-only recovery, status persistence and repeat");
   console.log("PASS unresolved event paging, privacy, connection scope and recovered assignments");
   console.log("PASS manual and scheduled staffing sync, paging, mixed roster, review persistence and failed sync recovery");
 } finally {
