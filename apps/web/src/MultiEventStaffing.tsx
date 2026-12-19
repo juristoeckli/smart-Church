@@ -24,6 +24,7 @@ type PreviewRow = {
   positionIndex?: number;
   positions?: Array<{ positionIndex: number; name: string; contactName?: string; response?: "pending" | "accepted" | "declined"; occupied: boolean }>;
   reasons?: string[];
+  overlappingEventIds?: string[];
 };
 type Preview = { revision: string; rows: PreviewRow[]; readyCount: number };
 type Applied = { applied: number; skipped: number };
@@ -88,6 +89,7 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
   const [confirm, setConfirm] = useState(false);
   const [keepSelection, setKeepSelection] = useState(true);
   const [slots, setSlots] = useState<Record<string, number>>({});
+  const [issuesOnly, setIssuesOnly] = useState(false);
   const [review, setReview] = useState<{ key: string; result: Preview }>();
   const [busy, setBusy] = useState<"preview" | "apply">();
   const [error, setError] = useState("");
@@ -116,7 +118,10 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
   const key = JSON.stringify(input);
   const canReview = included.length > 0 && eventIds.length >= 2 && included.length <= maxEvents && roleOptions.some(role => role.id === staffingRoleId)
     && availablePeople.some(contact => contact.id === contactId) && groupCandidates.allowed(contactId);
-  const canApply = canReview && review?.key === key && review.result.readyCount > 0;
+  const previewRows = review?.result.rows.filter(row => included.includes(row.eventId)) ?? [];
+  const needsReview = previewRows.filter(row => row.status !== "ready" || row.pendingSwaps);
+  const filteredReview = issuesOnly && needsReview.length > 0;
+  const canApply = !filteredReview && canReview && review?.key === key && review.result.readyCount > 0;
 
   function clearReview() {
     setSlots({});
@@ -151,7 +156,7 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
         if (kind === "apply" && response.status === 409) setReview(undefined);
         throw new Error(result.error ?? translate("events.multiStaffFailed"));
       }
-      if (kind === "preview" && "revision" in result) setReview({ key, result });
+      if (kind === "preview" && "revision" in result) { setIssuesOnly(false); setReview({ key, result }); }
       else if (kind === "apply" && "applied" in result) {
         setReview(undefined);
         setSlots({});
@@ -244,9 +249,14 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
         </li>)}</ul>
       </section>}
       {review && <>
+        {needsReview.length > 0 && <label><input type="checkbox" disabled={Boolean(busy)} checked={issuesOnly}
+          onChange={e => setIssuesOnly(e.target.checked)} />
+          {({ en: "Show only exceptions and pending swaps", de: "Nur Ausnahmen und offene Tauschanfragen", fr: "Exceptions et échanges en attente uniquement", it: "Solo eccezioni e scambi in sospeso" })[getActiveLanguage()]} ({needsReview.length}/{previewRows.length})
+        </label>}
+        {filteredReview && <p role="status">Show all dates to apply assignments.</p>}
         <div className="table-scroll"><table className="people-table">
           <thead><tr><th scope="col">{translate("events.gathering")}</th><th scope="col">{translate("events.multiStaffPosition")}</th><th scope="col">{translate("events.multiStaffResult")}</th></tr></thead>
-          <tbody>{review.result.rows.filter(row => included.includes(row.eventId)).map(row => <tr key={row.eventId}>
+          <tbody>{(filteredReview ? needsReview : previewRows).map(row => <tr key={row.eventId}>
             <th scope="row">{row.title ?? translate("events.multiStaffUnavailable")}{row.eventDate && <small data-no-translate>{eventDetails(row)}</small>}</th>
             <td>{row.positions && (row.positions.length > 1 || row.status === "choose-slot")
               ? <select aria-label={translate("events.multiStaffPosition") + " · " + (row.title ?? "")}
@@ -267,6 +277,17 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
                 </select> : row.positions?.[0] ? <>{row.positions[0].name}{row.positions[0].occupied && <small>{assignmentLabel(row.positions[0])}</small>}</> : "—"}</td>
             <td>{translate(statusKey[row.status])}
               {row.reasons?.map(reason => reasonKey[reason as keyof typeof reasonKey]).filter(Boolean).map((label, i) => <small key={i}>{translate(label)}</small>)}
+              {review.key === key && row.overlappingEventIds?.length ? <div>
+                <ul>{previewRows.filter(other => row.overlappingEventIds?.includes(other.eventId)).map(other =>
+                  <li key={other.eventId} data-no-translate>{other.title} · {eventDetails(other)}</li>)}</ul>
+                {row.reasons?.length === 1 && <button type="button" className="button button-quiet" disabled={Boolean(busy)}
+                  onClick={() => {
+                    setReview(undefined);
+                    setExcluded(current => [...current, ...previewRows.filter(other => row.overlappingEventIds?.includes(other.eventId))]);
+                  }}>
+                  {({ en: "Exclude conflicting dates", de: "Überschneidende Termine ausschließen", fr: "Exclure les dates en conflit", it: "Escludi date in conflitto" })[getActiveLanguage()]}
+                </button>}
+              </div> : null}
               {Boolean(row.pendingSwaps) && review.key === key && <small role="status">
                 {swapWarnings[getActiveLanguage()]} ({row.pendingSwaps})
               </small>}

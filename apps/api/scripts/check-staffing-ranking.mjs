@@ -69,7 +69,10 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     const both=await preview([target,overlapping]);
     assert.deepEqual(both.rows.map(row=>[row.startTime,row.room,row.status]),[["00:00","Studio","ready"],["00:15","Studio","ineligible"]]);
     assert.deepEqual(both.rows[1].reasons,["batch-overlap"]);
+    assert.deepEqual(both.rows[1].overlappingEventIds,[target]);
+    assert.equal(both.rows[0].overlappingEventIds,undefined);
     const later=await preview([overlapping]);
+    assert.equal(later.rows[0].overlappingEventIds,undefined);
     assert.equal(later.readyCount,1);
     assert.notEqual(later.revision,both.revision);
     await preview([overlapping],both.revision);

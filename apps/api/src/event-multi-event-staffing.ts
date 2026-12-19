@@ -28,7 +28,7 @@ type MarkedEvent = {
 type SlotOption = { positionIndex: number; name: string; occupied: boolean; response?: "pending" | "accepted" | "declined"; contactName?: string };
 type Status = "ready" | "missing-role" | "choose-slot" | "occupied" | "already-assigned" | "ineligible" | "unavailable";
 type Reason = "protected-slot" | "qualification" | "candidate-group" | "absence" | "overlap" | "batch-overlap" | "invalid-choice";
-type PreviewRow = { eventId: string; title?: string; eventDate?: string; startTime?: string; endTime?: string; allDay?: boolean; location?: string; room?: string; pendingSwaps?: number; status: Status; positionIndex?: number; positions?: SlotOption[]; reasons?: Reason[] };
+type PreviewRow = { eventId: string; title?: string; eventDate?: string; startTime?: string; endTime?: string; allDay?: boolean; location?: string; room?: string; pendingSwaps?: number; status: Status; positionIndex?: number; positions?: SlotOption[]; overlappingEventIds?: string[]; reasons?: Reason[] };
 type Ready = { event: MarkedEvent; positionIndex: number };
 type ReplacedPosition = { position_index: number; contact_id: string };
 const uuid = { type: "string", format: "uuid" } as const;
@@ -191,7 +191,11 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
     const availability = await staffingAssignmentAvailability(client, departmentId, event.id, contactId);
     if (availability?.absent) reasons.push("absence");
     if (availability?.overlap) reasons.push("overlap");
-    if (ready.some(candidate => overlapsSelection(candidate.event, event))) reasons.push("batch-overlap");
+    const overlapping = ready.filter(candidate => overlapsSelection(candidate.event, event));
+    if (overlapping.length) {
+      reasons.push("batch-overlap");
+      row.overlappingEventIds = overlapping.map(candidate => candidate.event.id);
+    }
     if (reasons.length || !availability) {
       row.status = "ineligible";
       if (reasons.length) row.reasons = reasons;
