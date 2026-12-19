@@ -21,3 +21,29 @@ globalThis.window = {sessionStorage:{getItem: key=>key==="team"?focus:"teams:bad
 assert.equal(readTeamPreference("team"),focus);
 assert.equal(readTeamPreference("invalid"),"");
 console.log("PASS combined run-sheet team filters, session preferences and unavailable columns");
+
+const { registerHooks } = await import("node:module");
+const hook = registerHooks({
+  resolve(specifier, context, next) {
+    return next(specifier === "./service-exports" ? "./service-exports.ts" : specifier, context);
+  }
+});
+const { agendaPdfRows } = await import("../src/print-agenda-view.ts");
+hook.deregister();
+const row = (...values) => ({ cells: values.map(innerText => ({innerText, colSpan:1})) });
+const cue = "Check the platform monitor before the reading.";
+const long = Array(58).fill(cue).join(" ");
+const header = row("Time","Duration","Item","Responsible","Audio","Video");
+const sheet = agendaPdfRows({rows:[header,row("10:00","5 min","Reading","Sam",long,"Close shot")]}, "Team notes");
+assert.equal(sheet.keepRows,true);
+assert.equal(sheet.headings.length,5);
+assert.equal(sheet.rows.filter(r=>r.cells[1]).length,1);
+for (const {cells} of sheet.rows) {
+  assert.equal(cells[0],"10:00");
+  assert.equal(cells[2],"Reading");
+  assert.equal(cells[3],"Sam");
+}
+assert.equal(sheet.rows.slice(0,-1).map(r=>r.cells[4].detail[0]).join(" "),long);
+assert.deepEqual(sheet.rows.at(-1).cells[4],{main:"Video",detail:["Close shot"]});
+assert.equal(agendaPdfRows({rows:[header,row("10:00","5 min","Reading","Sam",cue,"Cut")]}, "Notes").headings.length,6);
+console.log("PASS long cues retain time, item, people and all sentences without duplicating duration");

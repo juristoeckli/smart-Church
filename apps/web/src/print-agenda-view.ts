@@ -16,27 +16,64 @@ export function downloadAgendaView(table: HTMLTableElement, title: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+// Group long cues without truncating words or splitting a surrogate pair.
+function cueParts(note: string) {
+  const parts: string[] = [];
+  let part = "";
+  const sentences = note.split(/(?<=[.!?。！？])(?=\s)|(?<=\n)/u);
+  const tokens = sentences.flatMap(sentence => sentence.length <= 420
+    ? [sentence] : sentence.match(/\S+|[^\S\n]+|\n/gu) ?? []);
+  for (const token of tokens) {
+    if (part && (part.length + token.length > 420 || part.split("\n").length > 10)) {
+      if (part.trim()) parts.push(part.trim());
+      part = "";
+    }
+    part += token;
+  }
+  if (part.trim()) parts.push(part.trim());
+  return parts;
+}
+
 export function agendaPdfRows(table: HTMLTableElement, notesHeading: string) {
   const [header, ...body] = Array.from(table.rows);
   const text = (row: HTMLTableRowElement) => Array.from(row.cells, cell => cell.innerText.trim());
   const labels = text(header);
-  const combine = labels.length > 6;
+  const combine = labels.length > 6 || body.some(row => Array.from(row.cells).slice(4)
+    .some(cell => cell.innerText.length > 420 || cell.innerText.split("\n").length > 10));
   const headings = combine ? [...labels.slice(0, 4), notesHeading] : labels;
   const widths = headings.length === 6 ? ["9%", "10%", "25%", "16%", "20%", "20%"]
     : headings.length === 5 ? ["9%", "10%", "30%", "18%", "33%"] : ["10%", "12%", "48%", "30%"];
-  const rows = body.map(row => {
+  const rows: ({ section: string } | { cells: (string | {main: string; detail: string[]})[] })[] = [];
+  for (const row of body) {
     if (row.cells.length === 1 && row.cells[0].colSpan > 1) {
       const heading = row.cells[0];
-      return { section: heading.children.length > 1
+      rows.push({ section: heading.children.length > 1
         ? Array.from(heading.children, child => (child as HTMLElement).innerText.trim()).filter(Boolean).join(" · ")
-        : heading.innerText.trim() };
+        : heading.innerText.trim() });
+      continue;
     }
     const cells = text(row);
-    if (!combine) return { cells };
-    const notes = cells.slice(4).flatMap((note, i) => note ? [labels[i + 4] + "\n" + note] : []);
-    return { cells: [...cells.slice(0, 4), notes.join("\n\n")] };
-  });
-  return { headings, widths, rows };
+    if (!combine) {
+      rows.push({ cells });
+      continue;
+    }
+    const notes = cells.slice(4).flatMap((note, i) => {
+      const parts = cueParts(note);
+      return parts.map((part, index) => ({
+        main: labels[i + 4] + (parts.length > 1 ? " (" + (index + 1) + "/" + parts.length + ")" : ""),
+        detail: [part],
+      }));
+    });
+    if (!notes.length) rows.push({ cells: [...cells.slice(0, 4), ""] });
+    notes.forEach((note, index) => rows.push({
+      cells: [cells[0], index ? "" : cells[1], index ? cells[2].split("\n")[0] : cells[2], cells[3], note],
+    }));
+  }
+  // pdfmake cannot paginate an oversized unbreakable row.
+  const keepRows = combine && rows.every(row => ("section" in row ? [row.section] : row.cells)
+    .every(cell => typeof cell === "string" ? cell.length < 240 && cell.split("\n").length < 8
+      : cell.main.length < 160 && cell.detail[0].length <= 420));
+  return { headings, widths, rows, keepRows };
 }
 
 export async function downloadAgendaViewPdf(table: HTMLTableElement, title: string, context: string, notesHeading: string) {

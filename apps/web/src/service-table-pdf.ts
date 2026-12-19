@@ -6,6 +6,7 @@ import type { Content, Table, TableCell, TDocumentDefinitions } from "pdfmake/in
 type ServiceTablePdfCell = string | { main: string; detail?: string[] };
 
 interface ServiceTablePdfOptions {
+  keepRows?: boolean;
   title: string;
   context?: string[];
   notice?: string;
@@ -24,7 +25,7 @@ function pdfText(text: string) {
   return text.split(musicSymbols).map((part, index) => index % 2 ? { text: part, font: "NotoMusic" } : part);
 }
 
-async function serviceTablePdf({ title, context, notice, headings, widths, rows }: ServiceTablePdfOptions) {
+async function serviceTablePdf({ title, context, notice, headings, widths, rows, keepRows }: ServiceTablePdfOptions) {
   const ink = "#17251D";
   const body: TableCell[][] = [
     headings.map(text => ({ text: pdfText(text), bold: true, fillColor: "#EAF0EB" })),
@@ -51,7 +52,7 @@ async function serviceTablePdf({ title, context, notice, headings, widths, rows 
       ...(notice ? [{ text: pdfText(notice), bold: true, color: "#A32E2E" }] : []),
       {
         margin: [0, 9, 0, 0],
-        table: { headerRows: 1, widths: widths ?? headings.map(() => `${100 / headings.length}%`), body },
+        table: { headerRows: 1, dontBreakRows: keepRows, widths: widths ?? headings.map(() => `${100 / headings.length}%`), body },
         layout: {
           hLineWidth: () => 0.5,
           vLineWidth: () => 0.5,
