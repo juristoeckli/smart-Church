@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { getActiveLanguage } from "./i18n";
 import { ArrowDown, ArrowUp, Pencil, Plus, X } from "lucide-react";
 
 type Column = { key: string; label: string };
@@ -9,6 +10,13 @@ type AgendaRow = { itemId?: string; section?: string; isHeading?: boolean; time:
   title: string; item: ReactNode; responsibility: ReactNode };
 type Edit = { itemId: string; key: string; baseNote: string | null; value: string };
 
+const viewLabels = {
+  en: ["My view", "All columns", "Only items with notes", "No matching notes."],
+  de: ["Meine Ansicht", "Alle Spalten", "Nur Punkte mit Notizen", "Keine passenden Notizen."],
+  fr: ["Ma vue", "Toutes les colonnes", "Éléments avec notes uniquement", "Aucune note correspondante."],
+  it: ["La mia vista", "Tutte le colonne", "Solo elementi con note", "Nessuna nota corrispondente."],
+};
+
 const maximumColumns = 20;
 const noteKey = (id: string, key: string) => id + ":" + key;
 
@@ -16,6 +24,9 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
   eventId: string; departmentId: string; csrfToken: string;
   rows: AgendaRow[]; t: (message: string) => string;
 }) {
+  const [focus, setFocus] = useState("");
+  const [notesOnly, setNotesOnly] = useState(false);
+  const [view, all, withNotes, empty] = viewLabels[getActiveLanguage()];
   const [payload, setPayload] = useState<NotesPayload>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -74,6 +85,36 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
   const working = busy || loading;
   const managingColumns = working || Boolean(edit);
   const canManage = payload?.canManage === true;
+  const choicesForView = [
+    ...columns.map(column => ({ id: "local:" + column.key, label: column.label })),
+    ...importedColumns.map(label => ({ id: "import:" + label, label: label + " · ChurchTools" })),
+  ];
+  const selected = choicesForView.some(choice => choice.id === focus) ? focus : "";
+  const local = columns.filter(column => !selected || selected === "local:" + column.key);
+  const imported = importedColumns.filter(label => !selected || selected === "import:" + label);
+  const span = 4 + local.length + imported.length;
+  const filtered = notesOnly && choicesForView.length > 0;
+  const visible = new Set<number>();
+  const sectionTitles = new Map<number, string>();
+  let heading: number | undefined;
+  let section: string | undefined;
+  if (filtered) for (const [index, row] of rows.entries()) {
+    if (row.isHeading) {
+      heading = index;
+      section = undefined;
+      continue;
+    }
+    // Older plans attach the section label to the first item, which may be filtered out.
+    if (row.section) section = row.section;
+    const id = row.itemId;
+    if (!id || !(local.some(column => notes.has(noteKey(id, column.key)))
+      || imported.some(label => importedCells.has(noteKey(id, label))))) continue;
+    if (heading !== undefined) visible.add(heading);
+    if (section) sectionTitles.set(index, section);
+    visible.add(index);
+    heading = undefined;
+    section = undefined;
+  }
 
   async function save(url: string, body: Record<string, unknown>) {
     setBusy(true);
@@ -153,26 +194,35 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
           onClick={() => saveColumns(null)}>{t("Show columns with notes automatically")}</button>}
       </div>
     </details>}
+    {choicesForView.length > 0 && <div className="form-actions">
+      <label>{view}<select value={selected} disabled={managingColumns} onChange={event => setFocus(event.target.value)}>
+        <option value="">{all}</option>
+        {choicesForView.map(choice => <option key={choice.id} value={choice.id} data-no-translate>{choice.label}</option>)}
+      </select></label>
+      <label><input type="checkbox" checked={notesOnly} disabled={managingColumns}
+        onChange={event => setNotesOnly(event.target.checked)} />{withNotes}</label>
+    </div>}
+    {filtered && !visible.size && <p role="status">{empty}</p>}
     <div className="event-agenda-table-scroll" tabIndex={0} role="region" aria-label={t("Run-sheet table")}>
       <table className="event-agenda-table">
         <thead><tr>
           <th scope="col">{t("Time")}</th><th scope="col">{t("Duration")}</th><th scope="col">{t("Item")}</th><th scope="col">{t("Responsible")}</th>
-          {columns.map(column => <th key={column.key} scope="col" className="event-agenda-category-cell">{column.label}</th>)}
-          {importedColumns.map(label => <th key={"import:" + label} scope="col" className="event-agenda-category-cell">
+          {local.map(column => <th key={column.key} scope="col" className="event-agenda-category-cell">{column.label}</th>)}
+          {imported.map(label => <th key={"import:" + label} scope="col" className="event-agenda-category-cell">
             {label}<small>{t("Imported from ChurchTools")}</small>
           </th>)}
         </tr></thead>
-        <tbody>{rows.map((row, index) => row.isHeading
+        <tbody>{rows.map((row, index) => filtered && !visible.has(index) ? null : row.isHeading
           ? <tr className="event-agenda-table-section" key={row.itemId ?? index}>
-              <th colSpan={4 + columns.length + importedColumns.length} scope="row">
+              <th colSpan={span} scope="row">
                 <span>{row.title}</span><span className="event-agenda-heading-duration">{row.duration}</span>
               </th>
             </tr>
           : <Fragment key={row.itemId ?? index}>
-          {row.section && <tr className="event-agenda-table-section"><th colSpan={4 + columns.length + importedColumns.length}>{row.section}</th></tr>}
+          {(filtered ? sectionTitles.has(index) : row.section) && <tr className="event-agenda-table-section"><th colSpan={span}>{filtered ? sectionTitles.get(index) : row.section}</th></tr>}
           <tr>
             <td>{row.time}</td><td>{row.duration}</td><th scope="row">{row.item}</th><td>{row.responsibility}</td>
-            {columns.map(({ key, label }) => {
+            {local.map(({ key, label }) => {
               const itemId = row.itemId;
               const note = itemId ? notes.get(noteKey(itemId, key)) : undefined;
               const active = edit?.itemId === itemId && edit?.key === key ? edit : undefined;
@@ -195,7 +245,7 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
                 </>}
               </td>;
             })}
-            {importedColumns.map(label => <td key={"import:" + label} className="event-agenda-category-cell">
+            {imported.map(label => <td key={"import:" + label} className="event-agenda-category-cell">
               {row.itemId && importedCells.get(noteKey(row.itemId, label))?.map((note, noteIndex) => <p key={noteIndex}>{note}</p>)}
             </td>)}
           </tr>
