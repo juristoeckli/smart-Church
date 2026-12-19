@@ -26,7 +26,7 @@ import { assertCoreMfaExportAvailable, coreMfaColumns, coreMfaSnapshotVersion, h
   protectCoreMfaAccount, protectExistingCoreMfa, restoreExistingCoreMfa, verifyCoreMfaAccount, withoutCoreMfa } from "./core-mfa-replication.js";
 import { collectCoreConfidentiality, coreConfidentialitySnapshotVersion, normalizeCoreConfidentiality,
   protectCoreConfidentiality, restoreCoreConfidentiality, validateCoreConfidentialityTarget, verifyCoreConfidentiality, type CoreConfidentialitySnapshot } from "./core-confidentiality-replication.js";
-import { collectCorePrivacyConsent, corePrivacyConsentSnapshotVersion, coreConsentMetadataAdapterVersion, coreConsentMetadataSnapshotVersion, normalizeCorePrivacyConsent,
+import { collectCorePrivacyConsent, corePrivacyConsentSnapshotVersion, coreConsentMetadataSnapshotVersion, normalizeCorePrivacyConsent,
   protectCorePrivacyConsent, readLocalPrivacyConsentRecords, restoreCorePrivacyConsent, validateCorePrivacyConsentTarget,
   verifyCorePrivacyConsent, type CorePrivacyConsentSnapshot } from "./core-privacy-consent-replication.js";
 import { collectCoreGuardianSupport, coreGuardianSupportSnapshotVersion, normalizeCoreGuardianSupport,
@@ -164,10 +164,37 @@ function validParticipantUpdateSnapshot(tables: CoreSnapshot["tables"], departme
   return true;
 }
 
+const pinVersion = 102;
+
+function normalizeContactPin(row: Record<string, unknown>, version: number, department: string, open?: (value: string) => string) {
+  const { sealedPin, ...contact } = row;
+  let { map_latitude: lat, map_longitude: lon } = contact;
+  if (version < pinVersion) {
+    if (lat != null || lon != null || sealedPin !== undefined) throw new Error("Unexpected legacy location.");
+    lat = lon = null;
+  } else if (open) {
+    if (typeof sealedPin !== "string" || lat !== undefined || lon !== undefined) throw new Error("Unprotected contact location.");
+    const pin = JSON.parse(open(sealedPin));
+    if (pin.kind !== "contact-pin" || pin.department !== department || pin.id !== row.id) throw new Error("Incorrect location owner.");
+    lat = pin.lat;
+    lon = pin.lon;
+  } else if (sealedPin !== undefined) throw new Error("Unexpected location envelope.");
+  if (lat !== null || lon !== null) {
+    if (row.department_id !== department || typeof lat !== "number" || typeof lon !== "number"
+      || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat)>90 || Math.abs(lon)>180) throw new Error("Invalid contact location.");
+  }
+  return { ...contact, map_latitude: lat, map_longitude: lon, postal_address: row.postal_address ?? {}, archived_at: row.archived_at ?? null };
+}
+
+async function protectExistingPins(client: Pick<PoolClient, "query">, department: string, version: number) {
+  if (version < pinVersion && (await client.query("SELECT 1 FROM contacts WHERE department_id=$1 AND map_latitude IS NOT NULL LIMIT 1",[department])).rowCount)
+    throw new Error("A legacy snapshot cannot replace existing People map locations.");
+}
+
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > coreConsentMetadataSnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > pinVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -440,7 +467,8 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     ...row, expires_on: row.expires_on ?? null, ...Object.fromEntries(verificationFields.map(field => [field, row[field] ?? null])),
   }));
   tables.event_volunteer_absences = (tables.event_volunteer_absences ?? []).map((row) => ({ ...row, starts_at: row.starts_at ?? null, ends_at: row.ends_at ?? null }));
-  tables.contacts = (tables.contacts ?? []).map((row) => ({ ...row, postal_address: row.postal_address ?? {}, archived_at: row.archived_at ?? null }));
+  try { tables.contacts = (tables.contacts ?? []).map(row => normalizeContactPin(row,snapshot.version,snapshot.sourceDepartmentId,openDutyCalendarHash)); }
+  catch { return null; }
   if (snapshot.version >= 43 && snapshot.tables.service_events.some(row => !row || typeof row.agenda_locked !== "boolean")) return null;
   if (snapshot.version >= 44 && snapshot.tables.service_events.some(row => !Array.isArray(row.churchtools_responsible_contact_ids))) return null;
   if (snapshot.version >= 45 && snapshot.tables.service_events.some(row => !Array.isArray(row.additional_responsible_contact_ids))) return null;
@@ -804,7 +832,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
   const confidentiality = await collectCoreConfidentiality(client, departmentId, tables.app_users ?? []);
   const privacyConsent = await collectCorePrivacyConsent(client,departmentId,tables.contacts ?? [],tables.app_users ?? []);
   const guardianSupport = await collectCoreGuardianSupport(client,departmentId,tables.contacts ?? [],tables.app_users ?? [],tables.department_memberships ?? []);
-  return { version: coreConsentMetadataSnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables, confidentiality, privacyConsent, guardianSupport };
+  return { version: pinVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables, confidentiality, privacyConsent, guardianSupport };
 }
 
 const dependentModuleRecords = [
@@ -898,7 +926,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: coreConsentMetadataAdapterVersion,
+    schemaVersion: "93",
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const { count, mfaReady } = await countRecords(pool, departmentId);
@@ -923,7 +951,10 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       return { ...snapshot, ...(snapshot.confidentiality ? { confidentiality: protectCoreConfidentiality(snapshot.confidentiality,snapshot.sourceDepartmentId,seal) } : {}),
         ...(snapshot.privacyConsent ? { privacyConsent: protectCorePrivacyConsent(snapshot.privacyConsent,snapshot.sourceDepartmentId,seal) } : {}),
         ...(snapshot.guardianSupport ? { guardianSupport: protectCoreGuardianSupport(snapshot.guardianSupport,snapshot.sourceDepartmentId,seal) } : {}),
-        tables: { ...snapshot.tables, app_users: accounts, personal_duty_calendar_subscriptions: subscriptions.map(row => ({
+        tables: { ...snapshot.tables, app_users: accounts,
+          contacts: snapshot.version < pinVersion ? snapshot.tables.contacts : snapshot.tables.contacts?.map(({map_latitude: lat,map_longitude: lon,...row}) => ({
+            ...row, sealedPin: seal(JSON.stringify({kind:"contact-pin",department:snapshot.sourceDepartmentId,id:row.id,lat,lon})),
+          })), personal_duty_calendar_subscriptions: subscriptions.map(row => ({
         ...row, token_hash: { sealed: seal(String(row.token_hash)) },
       })) } };
     },
@@ -935,6 +966,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
     async validateRestoreTarget(client, departmentId, input, replication) {
       await protectExistingStaffingRoleSubscriptions(client, departmentId, (input as CoreSnapshot | undefined)?.version ?? 0);
       await protectExistingGroupVisibility(client, departmentId, (input as CoreSnapshot | undefined)?.version ?? 0);
+      await protectExistingPins(client, departmentId, (input as CoreSnapshot | undefined)?.version ?? 0);
       const snapshot = input as CoreSnapshot | undefined;
       await protectExistingCoreMfa(client, departmentId, snapshot?.version ?? 0, snapshot?.tables?.app_users ?? []);
       let confidentiality: CoreConfidentialitySnapshot | undefined;
@@ -960,6 +992,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       if (!snapshot) throw new Error("The core site snapshot is incomplete or unsupported.");
       await protectExistingStaffingRoleSubscriptions(client, targetDepartmentId, snapshot.version);
       await protectExistingGroupVisibility(client, targetDepartmentId, snapshot.version);
+      await protectExistingPins(client, targetDepartmentId, snapshot.version);
       const tables = snapshot.tables;
       await protectExistingCoreMfa(client, targetDepartmentId, snapshot.version, tables.app_users ?? []);
       await validateCoreConfidentialityTarget(client,targetDepartmentId,snapshot.version,snapshot.confidentiality,true);

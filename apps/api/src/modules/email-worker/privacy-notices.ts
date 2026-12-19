@@ -1,30 +1,15 @@
 import {createHash,randomUUID} from "node:crypto";
-import type {FastifyInstance,FastifyReply,FastifyRequest} from "fastify";
-import type {AuthenticatedUser} from "@smart-church/contracts";
-import type {Pool,PoolClient} from "pg";
+import type {FastifyInstance} from "fastify";
+import type {PoolClient} from "pg";
 import type {ModuleServerContext} from "../module-sdk.js";
-import {validatePrivacyConsentBrowserSession} from "../../privacy-consent.js";
 import {EmailDeliveryError} from "./service.js";
 
 type Db=Pick<PoolClient,"query">;
-type Settings={enabled:boolean;revision:number;updatedAt:string|null};
-type Context={
-  getDatabase:()=>{pool:Pool;installationId:string}|null;
-  currentBrowserUser:(request:FastifyRequest)=>Promise<AuthenticatedUser|null>;
-  browserSessionHash:(request:FastifyRequest)=>string|null;
-  validateMutation:(request:FastifyRequest,reply:FastifyReply)=>boolean;
-};
 type Subject={departmentId:string;contactId?:string;userId?:string;email:string|null};
 const normalizedEmail=(value:string|null|undefined)=>value?.trim().toLowerCase()??"";
 const emailHash=(value:string)=>createHash("sha256").update(value).digest("hex");
 const demo=()=>process.env.SMART_CHURCH_DEMO_MODE==="1";
 function validEmail(value:string){return value.length<=254&&/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(value);}
-
-async function readSettings(db:Db,installationId:string):Promise<Settings>{
-  const {rows:[row]}=await db.query<{enabled:boolean;revision:number;updated_at:Date}>(
-    "SELECT enabled,revision,updated_at FROM installation_privacy_notice_settings WHERE installation_id=$1",[installationId]);
-  return row?{enabled:row.enabled,revision:row.revision,updatedAt:row.updated_at.toISOString()}:{enabled:false,revision:0,updatedAt:null};
-}
 
 /** Called exclusively inside the native subject creation transaction. */
 export async function enqueuePrivacyNotice(db:Db,{departmentId,contactId,userId,email}:Subject):Promise<void>{
@@ -39,55 +24,6 @@ export async function enqueuePrivacyNotice(db:Db,{departmentId,contactId,userId,
         SELECT 1 FROM app_users u WHERE u.id=$4 AND NOT u.is_service_user AND NOT u.is_demo_account AND NOT u.support_managed))
       ON CONFLICT DO NOTHING`,
     [randomUUID(),departmentId,contactId??null,userId??null,emailHash(recipient)]);
-}
-
-export function registerPrivacyNoticeRoutes(app:FastifyInstance,context:Context){
-  async function admin(request:FastifyRequest,reply:FastifyReply){
-    reply.header("Cache-Control","no-store");
-    const store=context.getDatabase(),hash=context.browserSessionHash(request);
-    if(!store){reply.code(503).send({error:"Privacy notice settings are unavailable."});return null;}
-    const user=hash?await context.currentBrowserUser(request):null;
-    if(!hash||!user||user.isServiceUser||user.mustChangePassword||user.confidentialityRequired
-        ||(user.role!=="server_admin"&&!user.serverPermissions.includes("server_manage"))){
-      reply.code(403).send({error:"A current administrator browser session is required."});return null;
-    }
-    return {...store,hash,user};
-  }
-  app.get("/api/admin/privacy-notice",async(request,reply)=>{
-    const state=await admin(request,reply);
-    if(!state)return reply;
-    return readSettings(state.pool,state.installationId);
-  });
-  app.put<{Body:{enabled:boolean;expectedRevision:number}}>("/api/admin/privacy-notice",{
-    schema:{body:{type:"object",additionalProperties:false,required:["enabled","expectedRevision"],properties:{
-      enabled:{type:"boolean"},expectedRevision:{type:"integer",minimum:0,maximum:2147483647},
-    }}},
-  },async(request,reply)=>{
-    const state=await admin(request,reply);
-    if(!state||!context.validateMutation(request,reply))return reply;
-    const client=await state.pool.connect();
-    try{
-      await client.query("BEGIN");
-      await client.query("SELECT id FROM installations WHERE id=$1 AND is_current FOR UPDATE",[state.installationId]);
-      if(!await validatePrivacyConsentBrowserSession(client,state.user.id,state.hash,true)){
-        await client.query("ROLLBACK");return reply.code(403).send({error:"A current administrator browser session is required."});
-      }
-      const prior=await readSettings(client,state.installationId);
-      if(prior.revision!==request.body.expectedRevision){
-        await client.query("ROLLBACK");return reply.code(409).send({error:"Settings changed. Reload before saving."});
-      }
-      if(prior.enabled!==request.body.enabled){
-        if(prior.revision===2147483647){await client.query("ROLLBACK");return reply.code(409).send({error:"Settings cannot be revised further."});}
-        await client.query(
-          `INSERT INTO installation_privacy_notice_settings(installation_id,enabled,revision)
-            VALUES($1,$2,$3) ON CONFLICT(installation_id) DO UPDATE
-            SET enabled=EXCLUDED.enabled,revision=EXCLUDED.revision,updated_at=clock_timestamp()`,
-          [state.installationId,request.body.enabled,prior.revision+1]);
-      }
-      const settings=await readSettings(client,state.installationId);
-      await client.query("COMMIT");return settings;
-    }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
-  });
 }
 
 /** Keep the single notification history for a merged native person.

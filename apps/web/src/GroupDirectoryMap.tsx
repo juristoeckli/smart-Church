@@ -6,6 +6,12 @@ import "./group-directory-map.css";
 type GroupPin = NonNullable<ChurchGroup["meetingPin"]>;
 
 export function GroupDirectoryMap({ groups, onGroup }: { groups: ChurchGroup[]; onGroup: (group: ChurchGroup) => void }) {
+  return <PinMap groups={groups} onGroup={onGroup} allowTiles />;
+}
+
+export function PinMap<T extends { id:string; name:string; meetingPin?: {latitude:number; longitude:number} | null }>({
+  groups, onGroup, allowTiles, people = false
+}: {groups:T[]; onGroup:(item:T)=>void; allowTiles:boolean; people?:boolean}) {
   const pins = useMemo(() => groups.flatMap(group => group.meetingPin ? [{ item: group, point: worldPoint(group.meetingPin) }] : []), [groups]);
   const [basemap, setBasemap] = useState(false);
   const [tileError, setTileError] = useState(false);
@@ -25,30 +31,30 @@ export function GroupDirectoryMap({ groups, onGroup }: { groups: ChurchGroup[]; 
     return () => observer.disconnect();
   }, [hasPins]);
 
-  if (!hasPins) return <p className="community-empty">No meeting pins match these group filters.</p>;
+  if (!hasPins) return <p className="community-empty">{people ? "No people on this page have a map pin." : "No meeting pins match these group filters."}</p>;
   const { width, height } = viewport;
   const pinKey = pins.map(({ item, point }) => `${item.id}:${point.x}:${point.y}`).join(";");
   const view = adjusted?.pinKey === pinKey ? adjusted.view : fitPins(pins.map(pin => pin.point), width, height);
   const setManualView = (changed: MapView | null) => setAdjusted(changed ? { pinKey, view: changed } : null);
   const cluster = clusterMapPins(pins, view, width, height);
   const selected = pins.filter(pin => selectedIds.has(pin.item.id));
-  const tiles = basemap && width && height ? visibleTiles(view, width, height) : [];
+  const tiles = allowTiles && basemap && width && height ? visibleTiles(view, width, height) : [];
   const zoom = (difference: number) => setManualView(normalizeView(view.center, view.zoom + difference));
   function startDrag(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || (event.target as Element).closest("button, a")) return;
     drag.current = { x: event.clientX, y: event.clientY, initial: view };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
-  return <section className="groups-map" aria-label="Group meeting map">
+  return <section className="groups-map" aria-label={people ? "People map" : "Group meeting map"}>
     <div className="community-inline-actions">
-      <span aria-live="polite">{pins.length} {pins.length === 1 ? "pinned group" : "pinned groups"}</span>
-      <button type="button" className="button button-secondary" onClick={() => { setTileError(false); setBasemap(!basemap); }}>
+      <span aria-live="polite">{pins.length} {people ? (pins.length === 1 ? "pinned person" : "pinned people") : pins.length === 1 ? "pinned group" : "pinned groups"}</span>
+      {allowTiles && <button type="button" className="button button-secondary" onClick={() => { setTileError(false); setBasemap(!basemap); }}>
         {basemap ? "Hide basemap" : "Load OpenStreetMap basemap"}
-      </button>
+      </button>}
       <button type="button" className="button button-secondary" onClick={() => { setManualView(null); setSelectedIds(new Set()); }}>Fit pins</button>
     </div>
-    {!basemap && <p className="community-empty">Loading the basemap shares the viewed map region with OpenStreetMap.</p>}
-    <div ref={canvas} className="groups-map-canvas" tabIndex={0} role="region" aria-label="Interactive group map. Use arrow keys to pan, plus and minus to zoom."
+    {allowTiles && !basemap && <p className="community-empty">Loading the basemap shares the viewed map region with OpenStreetMap.</p>}
+    <div ref={canvas} className="groups-map-canvas" tabIndex={0} role="region" aria-label="Interactive map. Use arrow keys to pan, plus and minus to zoom."
       onPointerDown={startDrag} onLostPointerCapture={() => { drag.current = null; }} onPointerMove={event => {
         if (drag.current) setManualView(panMap(drag.current.initial, event.clientX - drag.current.x, event.clientY - drag.current.y));
       }} onKeyDown={event => {
@@ -63,7 +69,7 @@ export function GroupDirectoryMap({ groups, onGroup }: { groups: ChurchGroup[]; 
           onError={() => setTileError(true)} style={{ left: tile.left, top: tile.top }} />)}
       </div>
       {cluster.map(marker => <button className="groups-map-marker" type="button" key={marker.key} style={{ left: marker.x, top: marker.y }}
-        aria-label={marker.items.length === 1 ? marker.items[0].name : `${marker.items.length} groups in this cluster`}
+        aria-label={marker.items.length === 1 ? marker.items[0].name : `${marker.items.length} ${people ? "people" : "groups"} in this cluster`}
         onClick={() => {
           if (marker.items.length === 1) onGroup(marker.items[0]);
           else setSelectedIds(new Set(marker.items.map(group => group.id)));
@@ -76,10 +82,10 @@ export function GroupDirectoryMap({ groups, onGroup }: { groups: ChurchGroup[]; 
         © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors
       </div>}
     </div>
-    {tileError && basemap && <p role="status">The basemap is temporarily unavailable. Meeting pins are still shown.</p>}
-    {selected.length > 1 && <section className="groups-map-cluster" aria-label="Groups in selected cluster">
+    {tileError && basemap && <p role="status">The basemap is temporarily unavailable. Pins are still shown.</p>}
+    {selected.length > 1 && <section className="groups-map-cluster" aria-label="Selected cluster">
       <div className="community-inline-actions">
-        <strong>{selected.length} groups near this point</strong>
+        <strong>{selected.length} {people ? "people" : "groups"} near this point</strong>
         <button className="button button-secondary" type="button" onClick={() => {
           const focused = fitPins(selected.map(pin => pin.point), width, height);
           setManualView(normalizeView(focused.center, Math.max(focused.zoom, view.zoom + 1)));

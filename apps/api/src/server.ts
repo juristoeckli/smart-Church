@@ -87,7 +87,7 @@ import type { AuthStatus, AuthenticatedUser, Contact, ContactRelationship, Creat
 import { closeDatabase, departmentId, departmentName, initializeDatabase, installationId, pool } from "./database.js";
 import { confidentialityRequired, registerConfidentialityRoutes, sendConfidentialityRequired } from "./confidentiality-declaration.js";
 import { registerPrivacyConsentAdminRoutes, readScopedPrivacyConsentMethods } from "./privacy-consent.js";
-import { registerPrivacyNoticeRoutes } from "./modules/email-worker/privacy-notices.js";
+import { registerPrivacySwitches } from "./privacy-switches.js";
 import { registerPrivacyConsentPromptRoutes } from "./privacy-consent-prompt.js";
 import { registerSupportAdministrationRoutes } from "./support-administration.js";
 import { VideoWorkerSupervisor } from "./modules/video-steffisburg/worker-supervisor.js";
@@ -786,7 +786,7 @@ app.addHook("preHandler", async (request, reply) => {
   const publicWebsiteForm = request.method === "POST" && (websiteContactFormSubmissionPath.test(requestPath) || websitePrivateContactPath.test(requestPath) || websitePageUnlockPath.test(requestPath));
   if (!publicWebsiteForm && new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase()) && pool && databaseReady) {
     const path = new URL(request.url, "http://localhost").pathname;
-    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/") || path === "/api/admin/confidentiality" || path === "/api/admin/privacy-consent" || path.startsWith("/api/admin/privacy-consent-methods") || path === "/api/admin/privacy-notice" || path.startsWith("/api/admin/support-access") || path.startsWith("/api/admin/legal-documents");
+    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/") || path === "/api/admin/confidentiality" || path === "/api/admin/privacy-consent" || path.startsWith("/api/admin/privacy-consent-methods") || path === "/api/admin/privacy-notice" || path === "/api/admin/people-map" || path.startsWith("/api/admin/support-access") || path.startsWith("/api/admin/legal-documents");
     const replicatedAccountWrite = path === "/api/auth/change-password" || path === "/api/auth/preferences";
     const redundancyControl = path.startsWith("/api/modules/sync/federation/redundancy/");
     const externalWebhook = path === "/api/webhooks/resend";
@@ -2145,7 +2145,7 @@ const privacyConsentRouteContext = {
   validateMutation: validModuleMutation,
 };
 registerPrivacyConsentAdminRoutes(app, privacyConsentRouteContext);
-registerPrivacyNoticeRoutes(app, privacyConsentRouteContext);
+registerPrivacySwitches(app, privacyConsentRouteContext);
 registerPrivacyConsentPromptRoutes(app, {
   ...privacyConsentRouteContext,
   activeDepartment: (request,reply) => activeDepartmentId(request,reply),

@@ -82,6 +82,7 @@ function reportSections(departmentId:string,contactId:string,actorId:string,gran
       c.postal_address->>'street' AS street,c.postal_address->>'additionalLine' AS "additionalLine",
       c.postal_address->>'city' AS city,c.postal_address->>'region' AS region,
       c.postal_address->>'postalCode' AS "postalCode",c.postal_address->>'country' AS country,
+      c.map_latitude AS "mapLatitude",c.map_longitude AS "mapLongitude",
       c.created_at AS "createdAt",c.updated_at AS "updatedAt",c.archived_at AS "archivedAt",c.source_system AS "sourceSystem"
       FROM contacts c WHERE c.department_id=$1 AND c.id=$2` },
     { id:"customFields",values:[...person,manager],notice:manager?undefined:"managerFieldsHidden",sql:`SELECT f.label,f.field_type AS type,f.active,v.value,v.updated_at AS "updatedAt"

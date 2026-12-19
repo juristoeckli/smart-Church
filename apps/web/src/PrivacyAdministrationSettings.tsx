@@ -177,6 +177,7 @@ export function PrivacyAdministrationSettings({ language, refreshCsrfToken, onPo
     <ConsentPolicySettings language={language} refreshCsrfToken={refreshCsrfToken} />
     <ConsentMethodSettings language={language} refreshCsrfToken={refreshCsrfToken} />
     <PrivacyNoticeSettings language={language} refreshCsrfToken={refreshCsrfToken} />
+    <PrivacyNoticeSettings peopleMap language={language} refreshCsrfToken={refreshCsrfToken} />
     {(legalError || declarationError) && <><p role="alert">{labels.loadError}</p><button type="button" className="button button-secondary" onClick={() => setLoadVersion(value => value + 1)}>{labels.retry}</button></>}
   </section>;
 }
