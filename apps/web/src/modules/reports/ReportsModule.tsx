@@ -4,6 +4,8 @@ import type { ModuleContext } from "../../module-registry";
 import { ChartTypeOptions, DesignerChart } from "./DesignerChart";
 import { ReportAxisFields } from "./ReportAxisFields";
 import type { ReportChartType } from "./report-chart-data";
+import { getActiveLanguage } from "../../i18n";
+import { songReportMonths } from "./song-report-months";
 import "./reports.css";
 
 type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
@@ -394,6 +396,15 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
         <h2>Choose a report</h2>
         <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("milestones", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); setResult(null); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
         {selected && <p className="reports-description">{selected.description}</p>}
+        {(reportKey === "worship-ccli-usage" || reportKey === "worship-song-usage") && <div className="form-actions">
+          {songReportMonths(department.timeZone, getActiveLanguage()).map(({ label, from, to }) =>
+            <button key={from} type="button" className="button button-secondary" disabled={running}
+              aria-pressed={filters.from === from && filters.to === to}
+              onClick={() => {
+                setFilters(current => ({ ...current, from, to }));
+                setResult(null);
+              }}>{label}</button>)}
+        </div>}
         {["people-directory", "people-consent-history", "people-status-changes", "people-first-contact-trend", "people-membership-growth", "group-growth", "group-type-development", "group-meeting-attendance", "group-attendance-by-role", "group-meeting-feedback", "group-lifecycle", "event-attendance", "event-recorded-facts-monthly", "event-staffing", "event-absence-conflicts", "event-service-plan", "event-registration-summary", "event-registration-details", "check-in-trend", "visitor-follow-up", "worship-song-usage", "worship-ccli-usage", "resource-bookings", "resource-utilization", "finance-account-summary", "finance-donor-giving"].includes(reportKey) && <div className="reports-date-filters"><label>From<input required={reportKey === "event-absence-conflicts" || reportKey === "group-growth" || reportKey === "people-membership-growth"} type="date" value={filters.from ?? ""} onChange={(event) => setFilter("from", event.target.value)} /></label><label>To<input required={reportKey === "event-absence-conflicts" || reportKey === "group-growth" || reportKey === "people-membership-growth"} type="date" value={filters.to ?? ""} onChange={(event) => setFilter("to", event.target.value)} /></label></div>}
         {reportKey === "people-membership-growth" && <p className="reports-description">
           Counts use the site's time zone and stop at the last selected day of each month. Unknown includes active profiles whose historical status has no consistent audit evidence.
