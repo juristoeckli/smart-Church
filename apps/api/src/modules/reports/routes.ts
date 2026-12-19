@@ -614,9 +614,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     // Navigation belongs to the report view. Keep it out of exported cells.
     const eventLinks = rows.length && rows.every(row => typeof row.eventRef === "string")
       ? rows.map(row => row.eventRef as string) : undefined;
-    if (eventLinks) rows = rows.map(({ eventRef: _event, ...cells }) => cells);
+    const songLinks = rows.some(row => typeof row.songRef === "string")
+      ? rows.map(row => typeof row.songRef === "string" ? row.songRef : null) : undefined;
+    if (eventLinks || songLinks) rows = rows.map(({ eventRef: _event, songRef: _song, ...cells }) => cells);
     return { reportKey, title: catalog.find((item) => item.key === reportKey)!.title,
-      generatedAt: new Date().toISOString(), columns, rows, ...(eventLinks ? { eventLinks } : {}) };
+      generatedAt: new Date().toISOString(), columns, rows, ...(eventLinks ? { eventLinks } : {}), ...(songLinks ? { songLinks } : {}) };
   }
 
   app.get("/api/modules/reports/catalog", async (request, reply) => {

@@ -39,13 +39,13 @@ export const ccliSongUsageSql = `WITH entries AS (
       END
       AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}
   )
-  SELECT title AS "songTitle", authors, ccli_number AS "ccliNumber",
+  SELECT song_id AS "songRef",title AS "songTitle", authors, ccli_number AS "ccliNumber",
     count(DISTINCT event_id)::int AS events,max(event_date)::text AS "latestUse",
     (count(DISTINCT event_id) FILTER (WHERE reviewed))::int AS "reviewedEvents"
   FROM entries GROUP BY song_id,title,authors,ccli_number ORDER BY lower(title),song_id LIMIT 5001`;
 
 export const overallSongUsageSql = `WITH entries AS (${songEntries()})
-  SELECT title AS "songTitle",count(*)::int AS uses,max(event_date)::text AS "latestUse"
+  SELECT song_id AS "songRef",title AS "songTitle",count(*)::int AS uses,max(event_date)::text AS "latestUse"
   FROM entries GROUP BY song_id,title ORDER BY uses DESC,title,song_id LIMIT 2000`;
 
 export const servicePlanReportSql = `WITH policy AS (
@@ -57,6 +57,7 @@ export const servicePlanReportSql = `WITH policy AS (
     CASE WHEN scope.restricted THEN 'Restricted song' ELSE plan.value->>'title' END AS "itemTitle",
     CASE WHEN scope.restricted OR NULLIF(plan.value->>'songId','') IS NULL THEN ''
       ELSE COALESCE(song.title,plan.value->>'title') END AS "songTitle",
+    CASE WHEN NOT scope.restricted THEN song.id END AS "songRef",
     CASE WHEN NOT scope.restricted THEN arrangement.name END AS arrangement,
     CASE WHEN NOT scope.restricted THEN COALESCE(NULLIF(trim(arrangement.musical_key),''),song.default_key) END AS "musicalKey",
     CASE WHEN NOT scope.restricted THEN COALESCE(arrangement.bpm,song.bpm) END AS bpm,
@@ -112,7 +113,7 @@ export function calendarSongUsageSql(appointments: boolean, generations: boolean
   const calendarLinks = eventCommunityCalendarLinksSql(appointments, generations);
   return `WITH entries AS (${songEntries()}), relevant_events AS (SELECT DISTINCT event_id FROM entries),
     calendar_links AS (${calendarLinks})
-    SELECT entries.title AS "songTitle",COALESCE(calendar_links.calendar_name,'No community calendar') AS "calendar",
+    SELECT entries.song_id AS "songRef",entries.title AS "songTitle",COALESCE(calendar_links.calendar_name,'No community calendar') AS "calendar",
       location.name AS campus,count(*)::int AS uses,max(entries.event_date)::text AS "latestUse"
     FROM entries JOIN departments location ON location.id=$1
     LEFT JOIN calendar_links ON calendar_links.event_id=entries.event_id

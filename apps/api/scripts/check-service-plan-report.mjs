@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
-export async function checkServicePlanReport(db, reports, dept, eventId, worksheet, people) {
+export async function checkServicePlanReport(db, reports, dept, eventId, worksheet, people, reportMember) {
   const song = randomUUID(), arrangement = randomUUID(), foreign = randomUUID();
   await db.query(`
-    ALTER TABLE service_events ADD time_plan jsonb;
-    CREATE TEMP TABLE worship_songs(id uuid, department_id uuid, title text, default_key text, bpm int, time_signature text);
+    ALTER TABLE service_events ADD time_plan jsonb, ADD song_usage_review jsonb;
+    CREATE TEMP TABLE worship_songs(id uuid, department_id uuid, title text, default_key text, bpm int, time_signature text, authors text, ccli_number text);
     CREATE TEMP TABLE worship_song_arrangements(id uuid,song_id uuid,name text,musical_key text,bpm int,time_signature text);
     CREATE TEMP TABLE worship_song_category_settings(department_id uuid,enabled boolean);
     CREATE TEMP TABLE worship_song_category_assignments(department_id uuid,song_id uuid,category_id uuid);
@@ -16,6 +16,9 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     CREATE TEMP TABLE church_groups(id uuid,department_id uuid);
     CREATE TEMP TABLE group_members(group_id uuid,contact_id uuid,status text);
   `);
+  await db.query("INSERT INTO app_users VALUES($1,true)",[reportMember]);
+  await db.query("INSERT INTO department_memberships VALUES($1,$2,'member',null)",[dept,reportMember]);
+  await db.query("INSERT INTO worship_song_category_assignments VALUES($1,$2,gen_random_uuid())",[dept,song]);
   await db.query("INSERT INTO worship_songs VALUES($1,$2,'Hymn','D',90,'6/8')",[song,dept]);
   await db.query(`INSERT INTO worship_song_arrangements VALUES
     ($1,$2,'Acoustic','G',105,''),($3,gen_random_uuid(),'Other song','C',99,'3/4')`,[arrangement,song,foreign]);
@@ -31,6 +34,8 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   };
   const result=(await run()).json();
   assert.deepEqual(result.eventLinks,[eventId,eventId,eventId]);
+  assert.deepEqual(result.songLinks,[null,song,song]);
+  assert.ok(!JSON.stringify(result.rows).includes(song));
   assert.equal(result.rows[0].songTitle,"");
   assert.deepEqual(result.rows.slice(1).map(r=>[r.songTitle,r.arrangement,r.musicalKey,r.bpm,r.meter]),
     [["Hymn","Acoustic","G",105,"6/8"],["Hymn",null,"D",90,"6/8"]]);
@@ -46,10 +51,20 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.ok(declined.includes("Alex Guest"));
   await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=3 AND contact_id=$2",[eventId,people[0]]);
   assert.match(sheet,/Acoustic/);
-  assert.ok(!sheet.includes(eventId));
+  assert.ok(!sheet.includes(eventId) && !sheet.includes(song));
   assert.doesNotMatch(sheet,/Other song/);
+  await db.query("UPDATE service_events SET event_date='2020-03-01' WHERE id=$1",[eventId]);
+  for (const key of ["worship-song-usage","worship-ccli-usage"]) {
+    const response=await reports.inject({url:"/api/modules/reports/run?reportKey="+key+"&from=2020-03-01&to=2020-03-01",headers:{manager:"yes"}});
+    assert.equal(response.statusCode,200,response.body);
+    assert.deepEqual(response.json().songLinks,[song],key+response.body);
+    assert.equal(response.json().rows[0].songTitle,"Hymn");
+    assert.ok(!JSON.stringify(response.json().rows).includes(song));
+  }
+  await db.query("UPDATE service_events SET event_date='2027-03-01' WHERE id=$1",[eventId]);
   await db.query("INSERT INTO worship_song_category_settings VALUES ($1,true)",[dept]);
   for(const text of [(await run()).body,await excel()]){
+    assert.ok(!text.includes(song) && !text.includes("songLinks"));
     assert.match(text,/Restricted song/);
     assert.doesNotMatch(text,/Hymn|Acoustic|Opening song|Guitar intro|Reprise|6\/8/);
   }

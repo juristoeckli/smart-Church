@@ -14,7 +14,7 @@ import { registerModuleRoutes } from "../src/modules/event-absences/routes.ts";
 assert.ok(process.env.ABSENCE_TEST_DATABASE_URL);
 const db = new pg.Client({ connectionString: process.env.ABSENCE_TEST_DATABASE_URL });
 const app = Fastify();
-const dept = randomUUID(), other = randomUUID(), service = randomUUID();
+const reportMember = randomUUID(), dept = randomUUID(), other = randomUUID(), service = randomUUID();
 await db.connect();
 try {
   await db.query(`
@@ -175,12 +175,13 @@ try {
     registerReports(reports, {
       pool: { query(sql, args) {
         // Module discovery normally checks public tables. This test uses temporary tables.
-        if (sql.includes("AS \"absenceConflicts\"")) return {rows:[{absenceConflicts:true,eventRegistrations:true,eventServicePlan:true}]};
+        if (sql.includes("to_regclass('public.worship_song_arrangements') IS NOT NULL AS present")) return {rows:[{present:true}]};
+        if (sql.includes("AS \"absenceConflicts\"")) return {rows:[{absenceConflicts:true,eventRegistrations:true,eventServicePlan:true,worship:true}]};
         return db.query(sql,args);
       } },
       activation:{isEnabled:()=>false}, isDatabaseReady:()=>true, validateMutation:()=>true,
       resolveDepartmentId(request) {
-        request.authenticatedUser={id:randomUUID()};
+        request.authenticatedUser={id:reportMember};
         request.activeDepartmentModulePermissions={reports:[request.headers.manage ? "manage" : "view"]};
         request.activeDepartmentPermissions=request.headers.manager ? ["events_manage",...(request.headers.people?["people_view_private"]:[])] : [];
         return dept;
@@ -286,7 +287,7 @@ try {
       }
       return sheet;
     }
-    await checkServicePlanReport(db,reports,dept,rosterId,worksheet,people);
+    await checkServicePlanReport(db,reports,dept,rosterId,worksheet,people,reportMember);
     const staffingBook=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&format=xlsx",headers:{manager:"yes"}});
     assert.equal(staffingBook.statusCode,200);
     const staffingSheet=worksheet(staffingBook.rawPayload);
