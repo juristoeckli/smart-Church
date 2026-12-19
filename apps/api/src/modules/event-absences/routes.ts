@@ -1,4 +1,6 @@
 import { identifiableAssignmentSql, staffingPrivacyLabels } from "../churchtools-sync/visible-staffing.js";
+import { canonicalTimeZone } from "../../calendar-time.js";
+import { volunteerEventWindow } from "../../volunteer-absence-time.js";
 import { readDutyConflicts } from "../../event-absence-conflicts.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -274,10 +276,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   const calendarPageSize = 25;
-  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; eventId?: string; awayOn?: string } }>("/api/modules/event-absences/team-calendar", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; eventId?: string; overlaps?: boolean; awayOn?: string } }>("/api/modules/event-absences/team-calendar", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: date, to: date, category: { type: "string", maxLength: 80 }, q: { type: "string", maxLength: 120 },
-      awayOn: date, eventId: uuid,
+      awayOn: date, eventId: uuid, overlaps: { type: "boolean" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / calendarPageSize) },
     } } },
   }, async (request, reply) => {
@@ -291,6 +293,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
     if (awayOn !== undefined && (!isIsoDate(awayOn) || awayOn < from || awayOn > to))
       return reply.code(400).send({ error: "Select a day within the calendar period." });
+
+    let window: ReturnType<typeof volunteerEventWindow> | undefined;
+    if (request.query.overlaps) {
+      if (!request.query.eventId || from !== to) return reply.code(400).send({ error: "Select one event and its date." });
+      const { rows: [service] } = await pool!.query(`SELECT e.is_all_day, d.time_zone,
+          to_char(e.start_time,'HH24:MI:SS') AS start, to_char(e.end_time,'HH24:MI:SS') AS finish
+        FROM service_events e JOIN departments d ON d.id=e.department_id
+        WHERE e.department_id=$1 AND e.id=$2 AND e.event_date=$3::date AND e.cancelled_at IS NULL`,
+        [departmentId, request.query.eventId, from]);
+      if (!service) return reply.code(404).send({ error: "Event not found for this date." });
+      const zone = canonicalTimeZone(service.time_zone);
+      if (zone) window = volunteerEventWindow(from, service.is_all_day, service.start, service.finish, zone);
+      if (!window?.startsAtUtc) return reply.code(409).send({ error: "Service time is unavailable." });
+    }
 
     // UNION collapses duplicate all-day records across the two absence sources.
     // Timed absences use a half-open window in the location's time zone.
@@ -308,7 +324,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          WHERE a.department_id=$1 AND (
            (a.starts_at IS NULL AND a.starts_on <= $3::date AND a.ends_on >= $2::date)
            OR (a.ends_at > ($2::date::timestamp AT TIME ZONE d.time_zone)
-             AND a.starts_at < (($3::date + 1)::timestamp AT TIME ZONE d.time_zone)))
+             AND a.starts_at < (($3::date + 1)::timestamp AT TIME ZONE d.time_zone)
+             AND ($12::timestamptz IS NULL OR (a.ends_at > $12 AND
+               CASE WHEN $13::timestamptz IS NULL THEN a.starts_at <= $12 ELSE a.starts_at < $13 END))))
       ), assignments AS (
         SELECT person.id, lower(trim(slot.item->>'category')) AS key, min(trim(slot.item->>'category')) AS label
           FROM service_events event
@@ -353,7 +371,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             ORDER BY starts_on,ends_on,starts_at,ends_at)
         ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
       [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize, awayOn ?? null,
-        request.query.eventId ?? null, ...staffingPrivacyLabels]);
+        request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
     return { daily: result.daily, total: result.total, categories: result.categories, people: result.people.slice(0, calendarPageSize), hasMore: result.people.length > calendarPageSize };
   });
 

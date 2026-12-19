@@ -196,6 +196,14 @@ try {
     [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
   const localConflicts = await conflicts({calendar:"true",from:"2027-01-31",to:"2027-01-31"});
   assert.deepEqual(localConflicts.map(row=>row.startTime),["00:30"]);
+  const eventDay={from:"2027-01-31",to:"2027-01-31",overlaps:"true"};
+  await read(eventDay,400);
+  await read({...eventDay,eventId:service},404);
+  const {rows:adjacent}=await db.query("SELECT id FROM service_events WHERE event_date='2027-01-31' ORDER BY start_time");
+  for (const [i,{id}] of adjacent.entries()) {
+    assert.equal((await read({...eventDay,eventId:id})).total,i===1?1:0);
+    assert.equal((await read({...eventDay,eventId:id,overlaps:"false"})).total,1);
+  }
   await db.query(`CREATE TEMP TABLE saved_report_definitions(id uuid,department_id uuid,owner_user_id uuid,
     report_key text,name text,filters jsonb,share_scope text,updated_at timestamptz DEFAULT now())`);
   const reports = Fastify();
