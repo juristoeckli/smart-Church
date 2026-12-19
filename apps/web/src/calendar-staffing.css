@@ -1,0 +1,16 @@
+.schedule-calendar-event .calendar-staffing {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.schedule-calendar-event .calendar-staffing.is-open {
+  border-inline-start: 3px solid currentColor;
+  padding-inline-start: 4px;
+}
+.schedule-calendar-event .calendar-staffing.is-cancelled {
+  text-transform: uppercase;
+}

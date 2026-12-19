@@ -1,5 +1,29 @@
-import type { ServiceEvent } from "@smart-church/contracts";
-import { translate } from "./i18n";
+import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
+import { getActiveLanguage, translate } from "./i18n";
+import { matchesTeamStaffing } from "./staffing-directory";
+import "./calendar-staffing.css";
+
+const labels = {
+  en: ["Needs cover", "Awaiting response", "Cancelled"],
+  de: ["Ersatz gesucht", "Antwort ausstehend", "Abgesagt"],
+  fr: ["À pourvoir", "En attente", "Annulé"],
+  it: ["Da coprire", "In attesa", "Annullato"],
+};
+
+export function CalendarStaffing({ event, matches }: {
+  event: ServiceEvent; matches?: (position: ServicePosition) => boolean;
+}) {
+  const [cover, waiting, cancelled] = labels[getActiveLanguage()];
+  if (event.cancelledAt) return <span className="calendar-staffing is-cancelled">{cancelled}</span>;
+  if (!matches) return null;
+  const roles = event.positions?.filter(matches) ?? [];
+  const gaps = roles.filter(role => matchesTeamStaffing(role, "cover"));
+  const pending = roles.filter(role => matchesTeamStaffing(role, "awaiting"));
+  return <>
+    {gaps.length > 0 && <span className="calendar-staffing is-open" title={gaps.map(role => role.name).join(", ")}>{cover} · {gaps.length}</span>}
+    {pending.length > 0 && <span className="calendar-staffing" title={pending.map(role => role.name).join(", ")}>{waiting} · {pending.length}</span>}
+  </>;
+}
 
 export function OwnCalendarDuty({ event }: { event: ServiceEvent }) {
   if (event.cancelledAt) return null;
