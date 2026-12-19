@@ -1,5 +1,5 @@
 import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 import { activeDefaultArrangementId } from "./worship-song-filters";
 
 export function formatArrangementDuration(seconds: number | null | undefined) {
@@ -39,6 +39,35 @@ export function servicePlanSongPatch(item: ServicePlanItem, song: WorshipSong | 
     ...servicePlanArrangementPatch(item, song, activeDefaultArrangementId(song)),
     ...(!song && item.durationMinutes === 0 ? { durationMinutes: undefined } : {}),
   };
+}
+
+const fillLabels = {
+  en: "Fill missing song durations",
+  de: "Fehlende Lieddauern ergänzen",
+  fr: "Compléter les durées manquantes des chants",
+  it: "Completa le durate mancanti dei canti",
+};
+
+export function fillMissingSongDurations(plan: ServicePlanItem[], songs: readonly WorshipSong[]) {
+  const catalog = new Map(songs.map(song => [song.id, song]));
+  return plan.map(item => {
+    if (item.isSectionHeading || item.songRestricted || !item.songId || item.durationMinutes != null) return item;
+    const song = catalog.get(item.songId);
+    const duration = arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
+    return duration?.minutes ? { ...item, durationMinutes: duration.minutes } : item;
+  });
+}
+
+export function FillSongDurations({ plan, songs, onFill }: {
+  plan: ServicePlanItem[];
+  songs: readonly WorshipSong[];
+  onFill: () => void;
+}) {
+  const next = fillMissingSongDurations(plan, songs);
+  const count = next.filter((item, index) => item !== plan[index]).length;
+  return count ? <button type="button" className="button button-secondary" onClick={onFill}>
+    {fillLabels[getActiveLanguage()]} ({count})
+  </button> : null;
 }
 
 export function UseArrangementDuration({ item, songs, onUse }: {

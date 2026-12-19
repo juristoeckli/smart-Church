@@ -76,7 +76,7 @@ import { EventAgendaDelete } from "./EventAgendaDelete";
 import { useSongReviewFilter } from "./useSongReviewFilter";
 import { EventSongUsageReview } from "./EventSongUsageReview";
 import { CalendarStaffing, OwnCalendarDuty } from "./OwnCalendarDuty";
-import { servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
+import { FillSongDurations, fillMissingSongDurations, servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
 import { ServiceProjectionExports } from "./ServiceProjectionExports";
 import { ownCalendarAbsenceForDate, useOwnCalendarAbsences } from "./own-calendar-absences";
 import { servicePlanLinkUrl } from "./service-plan-link";
@@ -2558,6 +2558,10 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <CopyEventAgenda key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
               targetId={editingEvent?.id} date={draftEventDate} today={today} formatTime={eventTimeLabel}
               onCopy={(plan) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(""); }} />}
+          {canManage && eventsDepartmentId === departmentId && worshipSongsDepartment === departmentId &&
+            !editingEvent?.cancelledAt && !editingEvent?.importedFrom && !editingEvent?.agendaStatus?.locked &&
+            <FillSongDurations plan={timePlan} songs={worshipSongs}
+              onFill={() => setTimePlan(current => fillMissingSongDurations(current, worshipSongs))} />}
           {timePlan.length ? <div className="service-timeplan-list">{timePlan.map((item, index) => item.isSectionHeading
             ? <div className="service-timeplan-item service-timeplan-heading" key={item.agendaItemId ?? index} {...runSheetOrdering.row(index)}>
                 <ServicePlanHeadingEditor item={item} duration={draftHeadingDurations.get(index) ?? 0}
