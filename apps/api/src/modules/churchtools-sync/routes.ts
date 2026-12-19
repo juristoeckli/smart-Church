@@ -4007,7 +4007,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const previous = current.positions ?? [];
         const result = reconcileChurchToolsStaffing(previous, incoming, current.source_system === "churchtools",
           current.verified_provenance ? { instanceUrl: config.instance_url, sourceEventId: event.source_id } : undefined);
-        const { imported, reviewRequired, concealedIndexes } = result;
+        const { imported, filled, reviewRequired, concealedIndexes } = result;
         if (catalogUnavailable && !incoming.some(candidate => candidate.position) && !concealedIndexes.length) {
           await db.query("ROLLBACK");
           return reply.code(502).send({ code: "role_catalog_unavailable",
@@ -4025,13 +4025,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           if (stale.rowCount) redacted = new Set([...stale.rows.map(row => row.position_index),
             ...concealedIndexes.filter(index => result.positions[index] !== previous[index])]).size;
         }
-        if (imported || result.redacted || result.adopted || result.identityChanged) {
+        if (imported || filled || result.redacted || result.adopted || result.identityChanged) {
           await db.query("UPDATE service_events SET positions=$3::jsonb,updated_at=now() WHERE id=$1 AND department_id=$2",
             [eventId, dept, JSON.stringify(result.positions)]);
         }
         await db.query("COMMIT");
-        const status = imported || redacted ? "updated" : reviewRequired ? "review_required" : candidates.length ? "current" : "no_visible_staffing";
-        return { imported, redacted, reviewRequired, catalog, status };
+        const status = imported || filled || redacted ? "updated" : reviewRequired ? "review_required" : candidates.length ? "current" : "no_visible_staffing";
+        return { imported, filled, redacted, reviewRequired, catalog, status };
       } catch (error) {
         await db.query("ROLLBACK");
         throw error;

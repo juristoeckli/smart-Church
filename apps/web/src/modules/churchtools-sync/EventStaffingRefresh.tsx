@@ -2,6 +2,7 @@ import { useState } from "react";
 
 type StaffingRefreshResult = {
   imported?: number;
+  filled?: number;
   redacted?: number;
   reviewRequired?: number;
   catalog?: "complete" | "limited";
@@ -39,20 +40,23 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
       }
 
       const added = result.imported ?? 0;
+      const filled = result.filled ?? 0;
       const redacted = result.redacted ?? 0;
       const review = result.reviewRequired ?? 0;
       const updates: string[] = [];
       if (added) updates.push(t("Added {count} ChurchTools staffing positions.").replace("{count}", String(added)));
+      if (filled) updates.push(t("Filled {count} existing ChurchTools staffing positions.").replace("{count}", String(filled)));
       if (redacted) updates.push(t("Updated {count} positions with concealed assignees.").replace("{count}", String(redacted)));
       if (review) updates.push(t("Some ChurchTools staffing positions need review ({count}).").replace("{count}", String(review)));
       if (result.catalog === "limited") {
         updates.push(t("ChurchTools returned an incomplete role catalog. Some positions may be missing details."));
       }
       if (result.status === "current" && !updates.length) updates.push(t("All visible ChurchTools staffing positions are already represented."));
-      if (result.status === "no_visible_staffing" || !result.status && !added) {
+      if (result.status === "no_visible_staffing" || !result.status && !added && !filled) {
         updates.push(t("ChurchTools returned no visible staffing positions for this event."));
       }
-      if (added || redacted) await onRefreshed();
+      // A scheduled sync or another administrator may have updated this event already.
+      await onRefreshed();
       setMessages(updates);
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("Could not refresh ChurchTools staffing."));

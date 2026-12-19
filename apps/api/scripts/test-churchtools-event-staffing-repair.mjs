@@ -31,6 +31,29 @@ const oldBand = {
 };
 const band = { ref: ref(10), concealed: false, position: { name: "Band", category: "Music", contactId } };
 const pastor = { ref: ref(11), concealed: false, position: { name: "Pastor", sourceAssigneeName: "Visible Pastor" } };
+const vacant = { name: "Band", category: "Music", churchToolsStaffingRef: band.ref, qualificationIds };
+const vacantPastor = { name: "Pastor", churchToolsStaffingRef: pastor.ref };
+const accepted = { ...band, position: { ...band.position, sourceResponseStatus: "accepted", churchToolsStaffingServiceRef: "music" } };
+const fill = reconcileChurchToolsStaffing([vacant, vacantPastor], [accepted, pastor], true, scope);
+assert.equal(fill.filled, 2);
+assert.equal(fill.imported, 0);
+assert.equal(fill.reviewRequired, 0);
+assert.equal(fill.positions[0].contactId, contactId);
+assert.equal(fill.positions[0].sourceResponseStatus, "accepted");
+assert.equal(fill.positions[0].churchToolsStaffingServiceRef, "music");
+assert.deepEqual(fill.positions[0].qualificationIds, qualificationIds);
+assert.equal(fill.positions[1].sourceAssigneeName, "Visible Pastor");
+assert.equal(reconcileChurchToolsStaffing(fill.positions, [accepted, pastor], true, scope).filled, 0);
+assert.equal(reconcileChurchToolsStaffing([vacant], [accepted, accepted], true, scope).filled, 0);
+assert.equal(reconcileChurchToolsStaffing([vacant], [accepted], false, scope).filled, 0);
+assert.equal(reconcileChurchToolsStaffing([{ ...vacant, churchToolsManaged: true }], [accepted], false, scope).filled, 1);
+for (const override of [{ name: "Audio" }, { category: "Other" }, { guestAssigneeName: "Guest" },
+  { sourceAssigneeName: "Other" }, { churchToolsStaffingServiceRef: "other" }, { churchToolsStaffingConcealed: true }]) {
+  const kept = reconcileChurchToolsStaffing([{ ...vacant, ...override }], [accepted], true, scope);
+  assert.equal(kept.filled, 0);
+  assert.equal(kept.reviewRequired, 1);
+  assert.equal(kept.positions[0].contactId, undefined);
+}
 const oldRoster = [local, oldBand];
 const untouchedRoster = structuredClone(oldRoster);
 const first = reconcileChurchToolsStaffing(oldRoster, [band, pastor], false, scope);

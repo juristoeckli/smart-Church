@@ -78,6 +78,7 @@ export function reconcileChurchToolsStaffing(
   const unmatched: ChurchToolsStaffingCandidate[] = [];
   const concealedIndexes: number[] = [];
   let redacted = 0;
+  let filled = 0;
   let adopted = 0;
   let reviewRequired = 0;
   let identityChanged = false;
@@ -117,12 +118,37 @@ export function reconcileChurchToolsStaffing(
         identityChanged = true;
       }
     } else {
-      const confirmed = position && !candidate.unresolvedAssignee && sameRole(currentPosition, position)
-        && label(currentPosition.category) === label(position.category) && sameVisibleAssignee(currentPosition, position);
+      if (currentPosition.churchToolsStaffingServiceRef && position?.churchToolsStaffingServiceRef
+        && currentPosition.churchToolsStaffingServiceRef !== position.churchToolsStaffingServiceRef) {
+        reviewRequired++;
+        continue;
+      }
+      const matchingRole = position && !candidate.unresolvedAssignee && sameRole(currentPosition, position)
+        && label(currentPosition.category) === label(position.category);
+      // A stable source assignment can acquire a volunteer after the initial import.
+      // Only fill a genuinely empty slot. Never infer identity from the role name.
+      const visibleName = label(position?.sourceAssigneeName);
+      const hasVolunteer = position && (position.contactId || visibleName)
+        && !position.churchToolsStaffingConcealed && visibleName !== label(concealedChurchToolsAssigneeLabel);
+      const vacant = !currentPosition.contactId && !currentPosition.sourceAssigneeName && !currentPosition.sourcePastorName
+        && !currentPosition.guestAssigneeName && !currentPosition.assigneeName && !currentPosition.churchToolsStaffingConcealed;
+      if (matchingRole && position && hasVolunteer && vacant) {
+        const { sourceResponseStatus: _oldStatus, responseStatus: _oldResponse, ...slot } = currentPosition;
+        positions[index] = {
+          ...slot,
+          ...(position.contactId ? { contactId: position.contactId } : {}),
+          ...(visibleName ? { sourceAssigneeName: position.sourceAssigneeName } : {}),
+          ...(position.sourceResponseStatus ? { sourceResponseStatus: position.sourceResponseStatus } : {}),
+          ...(position.churchToolsStaffingServiceRef ? { churchToolsStaffingServiceRef: position.churchToolsStaffingServiceRef } : {}),
+        };
+        filled++;
+      }
+      const confirmed = matchingRole && position && sameVisibleAssignee(positions[index], position);
+      if (hasVolunteer && !confirmed) reviewRequired++;
       const nextServiceRef = confirmed ? position.churchToolsStaffingServiceRef : undefined;
       if (currentPosition.churchToolsStaffingServiceRef !== nextServiceRef
         || (confirmed && currentPosition.churchToolsStaffingConcealed)) {
-        const { churchToolsStaffingServiceRef: _serviceRef, churchToolsStaffingConcealed, ...role } = currentPosition;
+        const { churchToolsStaffingServiceRef: _serviceRef, churchToolsStaffingConcealed, ...role } = positions[index];
         positions[index] = {
           ...role,
           ...(!confirmed && churchToolsStaffingConcealed ? { churchToolsStaffingConcealed } : {}),
@@ -176,7 +202,7 @@ export function reconcileChurchToolsStaffing(
     positions.push({ ...position, churchToolsManaged: true, ...(ref ? { churchToolsStaffingRef: ref } : {}) });
     imported++;
   }
-  return { positions, imported, redacted, adopted, reviewRequired, concealedIndexes, identityChanged };
+  return { positions, imported, filled, redacted, adopted, reviewRequired, concealedIndexes, identityChanged };
 }
 
 // Refresh only source-owned slots proven equivalent by their occurrence assignment ID.
