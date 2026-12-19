@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, Database, RefreshCw, Trash2 } from "lucide-react";
 import { formatUserDate } from "../../date-format";
+import { personStatusLabels, type PersonStatuses, type StatusTarget } from "./person-status-labels";
 import { personLocationLabels } from "./person-location-labels";
 import { getActiveLanguage } from "../../i18n";
 import { translateModuleMessage } from "../translations";
@@ -31,10 +32,10 @@ type SyncStatus = {
   groupCount: number;
   serviceCount: number;
   resourceCount: number;
-  migration?: { includePersonLocations?: boolean; page: number; total: number; created: number; updated: number; skipped: number; failed?: number; failedRecords?: Array<{ area: string; sourceId: string }>; complete: boolean; previewAt: string; startDate: string; endDate: string } | null;
+  migration?: { includePersonStatuses?: boolean; includePersonLocations?: boolean; page: number; total: number; created: number; updated: number; skipped: number; failed?: number; failedRecords?: Array<{ area: string; sourceId: string }>; complete: boolean; previewAt: string; startDate: string; endDate: string } | null;
 };
 type StaffingSyncSummary = { positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number };
-type ChurchToolsMigrationPreview = { personLocations?: {addresses:number; pins:number; invalid:number}; complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; locationAddressAvailable?: boolean; locationPinAvailable?: boolean; locationInvalid?: boolean; unmappedFields?: string[] }> };
+type ChurchToolsMigrationPreview = { previewAt?: string; personStatuses?: PersonStatuses; personLocations?: {addresses:number; pins:number; invalid:number}; complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; personStatusName?: string; personStatusTarget?: StatusTarget; locationAddressAvailable?: boolean; locationPinAvailable?: boolean; locationInvalid?: boolean; unmappedFields?: string[] }> };
 
 function shiftUtcYear(years: number) {
   const date = new Date(); date.setUTCFullYear(date.getUTCFullYear() + years); return date.toISOString().slice(0, 10);
@@ -60,9 +61,21 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
   const [migrationStartDate, setMigrationStartDate] = useState(() => shiftUtcYear(-5));
   const [migrationEndDate, setMigrationEndDate] = useState(() => shiftUtcYear(5));
   const [migrationPreview, setMigrationPreview] = useState<ChurchToolsMigrationPreview | null>(null);
+  const statusLabels = personStatusLabels();
+  const [includePersonStatuses, setIncludePersonStatuses] = useState(false);
+  const [statusChoices, setStatusChoices] = useState<PersonStatuses | null>(null);
+  const [needsPreview, setNeedsPreview] = useState(false);
+  const statusMismatch = Boolean(status?.migration?.includePersonStatuses) !== includePersonStatuses;
   const locationLabels = personLocationLabels();
   const [includePersonLocations, setIncludePersonLocations] = useState(false);
   const locationMismatch = Boolean(status?.migration?.includePersonLocations) !== includePersonLocations;
+  const [reviewedAt, setReviewedAt] = useState<string>();
+  const stalePreview = !!reviewedAt && reviewedAt !== status?.migration?.previewAt;
+  const migrationBlocked = stalePreview || needsPreview || statusMismatch || locationMismatch;
+  function invalidatePreview() {
+    setMigrationPreview(null);
+    setNeedsPreview(true);
+  }
   const [includeBookingHistory, setIncludeBookingHistory] = useState(false);
   const [includeSongCatalog, setIncludeSongCatalog] = useState(false);
   const [includeEventAgendas, setIncludeEventAgendas] = useState(false);
@@ -105,10 +118,17 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setChangingConnection(departmentId); setFeedback(""); setError("");
     try {
-      await request("/api/modules/sync/churchtools", "PUT", { instanceUrl, ...(loginToken.trim() ? { loginToken: loginToken.trim() } : {}) });
+      const migrationOnly = new FormData(event.currentTarget).has("migrationOnly");
+      const saved = await request<{enabled?:boolean}>("/api/modules/sync/churchtools", "PUT", { instanceUrl, migrationOnly, ...(loginToken.trim() ? { loginToken: loginToken.trim() } : {}) });
       if (currentDepartment.current !== departmentId) return;
       setConnectionRevision(current => current + 1);
       setLoginToken("");
+      if (migrationOnly || saved.enabled === false) {
+        setStaffingResult(undefined);
+        await load();
+        setFeedback(statusLabels.pausedSaved);
+        return;
+      }
       await runSync();
       setFeedback(t("ChurchTools connection saved and the first sync is complete.")); await load();
     } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not save ChurchTools settings.")); await load(); }
@@ -122,21 +142,37 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
     finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    setReviewedAt(undefined);
+    setIncludePersonStatuses(false);
+    setStatusChoices(null);
+    setNeedsPreview(false);
+    setMigrationPreview(null);
+  }, [departmentId, connectionRevision, status?.instanceUrl]);
+
   async function previewMigration() {
-    setBusy(true); setFeedback(""); setError(""); setMigrationPreview(null);
+    setBusy(true); setFeedback(""); setError(""); invalidatePreview();
     try {
-      const result = await request<ChurchToolsMigrationPreview>("/api/modules/sync/churchtools/migration-preview", "POST", { startDate: migrationStartDate, endDate: migrationEndDate, includePersonLocations, includeBookingHistory, includeSongCatalog, includeEventAgendas, includeAgendaGroupNotes, includeMembershipDetails, includeMembershipCustomFields });
+      const result = await request<ChurchToolsMigrationPreview>("/api/modules/sync/churchtools/migration-preview", "POST", { startDate: migrationStartDate, endDate: migrationEndDate, includePersonLocations, includePersonStatuses,
+        ...(includePersonStatuses && statusChoices?.definitions.length ? {
+          personStatusMappings: statusChoices.definitions.map(({sourceId, name, isMember, target}) => ({sourceId, name, isMember, target})),
+        } : {}), includeBookingHistory, includeSongCatalog, includeEventAgendas, includeAgendaGroupNotes, includeMembershipDetails, includeMembershipCustomFields });
+      if (currentDepartment.current !== departmentId) return;
+      if (includePersonStatuses && !Array.isArray(result.personStatuses?.definitions)) throw new Error(statusLabels.missing);
       if (!result.complete || !Array.isArray(result.sample)) throw new Error(t("ChurchTools did not return a complete migration preview."));
+      setReviewedAt(result.previewAt);
+      setStatusChoices(result.personStatuses ?? null);
+      setNeedsPreview(false);
       setMigrationPreview(result); await load();
     } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not preview the ChurchTools migration.")); }
     finally { setBusy(false); }
   }
 
   async function importMigration(restart = false) {
-    if (!status?.migration?.previewAt || locationMismatch) return;
+    if (!status?.migration?.previewAt || migrationBlocked || currentDepartment.current !== departmentId) return;
     setBusy(true); setFeedback(""); setError("");
     try {
-      const result = await request<{ migration?: NonNullable<SyncStatus["migration"]> }>("/api/modules/sync/churchtools/migration", "POST", { includePersonLocations, ...(restart ? { restart: true } : {}) });
+      const result = await request<{ migration?: NonNullable<SyncStatus["migration"]> }>("/api/modules/sync/churchtools/migration", "POST", { expectedPreviewAt: status.migration.previewAt, includePersonLocations, includePersonStatuses, ...(restart ? { restart: true } : {}) });
       if (!result.migration) throw new Error(t("ChurchTools did not return migration progress."));
       await load(); setFeedback(t(result.migration.complete ? "ChurchTools migration is complete." : "Migration batch complete. Continue to resume."));
     } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not import the ChurchTools migration batch.")); await load(); }
@@ -194,6 +230,10 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
         <label>{t("ChurchTools site URL")}<input type="url" required placeholder="https://my-church.church.tools" value={instanceUrl} onChange={(event) => setInstanceUrl(event.target.value)} /></label>
         <label>{t("ChurchTools Login token")}<input type="password" autoComplete="new-password" placeholder={status?.configured ? t("Leave blank to keep the saved token") : t("Paste a Login token")} value={loginToken} onChange={(event) => setLoginToken(event.target.value)} /></label>
         <p className="sync-help">{t("Create a Login token in ChurchTools API settings with read access to people, groups and group memberships, events, and resources. The token is stored encrypted on the server and is never sent back to this screen.")}</p>
+        <label><input type="checkbox" name="migrationOnly" disabled={busy}
+          key={departmentId+"|"+status?.configured+"|"+status?.enabled}
+          defaultChecked={Boolean(status?.configured && !status.enabled)} /> {statusLabels.migrationOnly}</label>
+        <small className="sync-help">{statusLabels.pausedHelp}</small>
         <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy || (!loginToken.trim() && !status?.configured)}><Check size={15} />{busy ? t("Verifying…") : t("Save and verify")}</button></div>
       </form>
       {feedback && <p className="sync-feedback" role="status"><Check size={15} />{feedback}</p>}
@@ -211,7 +251,36 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
     {settingsPanel && status?.configured && <section className="directory-card sync-settings-card">
       <div className="directory-heading"><div><h2>{t("One-time ChurchTools migration")}</h2><p>{t("Preview and import people, groups, services/events, and resources into this location. Imported records stay editable and are not tied to scheduled sync.")}</p></div></div>
       <p className="sync-help">{t("Matching uses stable ChurchTools IDs. Email, name, and event matches are flagged for review instead of merged. Group import adds linked members and keeps local memberships. Person fields and relationship records returned by ChurchTools are stored in a private read-only profile.")}</p>
-      <div className="form-row"><label>{t("From")}<input type="date" value={migrationStartDate} max={migrationEndDate} onChange={(event) => { setMigrationStartDate(event.target.value); setMigrationPreview(null); }} /></label><label>{t("Through")}<input type="date" value={migrationEndDate} min={migrationStartDate} onChange={(event) => { setMigrationEndDate(event.target.value); setMigrationPreview(null); }} /></label></div>
+      <div className="form-row"><label>{t("From")}<input type="date" disabled={busy} value={migrationStartDate} max={migrationEndDate} onChange={(event) => { setMigrationStartDate(event.target.value); invalidatePreview(); }} /></label><label>{t("Through")}<input type="date" disabled={busy} value={migrationEndDate} min={migrationStartDate} onChange={(event) => { setMigrationEndDate(event.target.value); invalidatePreview(); }} /></label></div>
+      <label><input type="checkbox" disabled={busy} checked={includePersonStatuses} onChange={event => {
+        setIncludePersonStatuses(event.target.checked);
+        setStatusChoices(null);
+        setMigrationPreview(null);
+      }} /> {statusLabels.option}</label>
+      <small className="sync-help">{statusLabels.help}</small>
+      {includePersonStatuses && statusChoices && <fieldset className="sync-connection-form" disabled={busy}>
+        <legend>{statusLabels.title}</legend>
+        {statusChoices.definitions.map(choice => <label key={choice.sourceId}>
+          {choice.name} (#{choice.sourceId}, {choice.count})
+          <select value={choice.target} onChange={event => {
+            const target = event.currentTarget.value as StatusTarget;
+            setStatusChoices({...statusChoices, definitions: statusChoices.definitions.map(row =>
+              row.sourceId === choice.sourceId ? {...row, target} : row)});
+            invalidatePreview();
+          }}>
+            {(["member","visitor","skip"] as const).map(target =>
+              <option key={target} value={target}>{statusLabels[target]}</option>)}
+          </select>
+        </label>)}
+        <small>{statusLabels.unmapped} ({statusChoices.unmapped})</small>
+        <button type="button" className="button button-secondary" onClick={() => {
+          setStatusChoices(null);
+          invalidatePreview();
+        }}>{statusLabels.reset}</button>
+      </fieldset>}
+      {(stalePreview || needsPreview || (status.migration?.previewAt && statusMismatch)) && <small role="status" className="sync-help">
+        {!stalePreview && !needsPreview && status.migration?.includePersonStatuses ? statusLabels.resume : statusLabels.refresh}
+      </small>}
       <label><input type="checkbox" disabled={busy} checked={includePersonLocations} onChange={event => {
         setIncludePersonLocations(event.target.checked);
         setMigrationPreview(null);
@@ -220,28 +289,29 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false }: {
       {status.migration?.previewAt && locationMismatch && <small role="status" className="sync-help">
         {status.migration.includePersonLocations ? locationLabels.resume : locationLabels.refresh}
       </small>}
-      <label><input type="checkbox" checked={includeBookingHistory} onChange={(event) => { setIncludeBookingHistory(event.target.checked); setMigrationPreview(null); }} /> {t("Include read-only booking history in this date range")}</label>
-      <label><input type="checkbox" checked={includeSongCatalog} onChange={(event) => { setIncludeSongCatalog(event.target.checked); setMigrationPreview(null); }} /> {t("Include worship song and arrangement metadata")}</label>
+      <label><input type="checkbox" disabled={busy} checked={includeBookingHistory} onChange={(event) => { setIncludeBookingHistory(event.target.checked); invalidatePreview(); }} /> {t("Include read-only booking history in this date range")}</label>
+      <label><input type="checkbox" disabled={busy} checked={includeSongCatalog} onChange={(event) => { setIncludeSongCatalog(event.target.checked); invalidatePreview(); }} /> {t("Include worship song and arrangement metadata")}</label>
       {includeSongCatalog && <small className="sync-help">{t("The import includes song categories visible to the ChurchTools token. Songs and arrangements become available to worship catalog users at this location.")}</small>}
-      <label><input type="checkbox" checked={includeEventAgendas} onChange={(event) => { setIncludeEventAgendas(event.target.checked); if (!event.target.checked) setIncludeAgendaGroupNotes(false); setMigrationPreview(null); }} /> {t("Include detailed service plans from event agendas")}</label>
+      <label><input type="checkbox" disabled={busy} checked={includeEventAgendas} onChange={(event) => { setIncludeEventAgendas(event.target.checked); if (!event.target.checked) setIncludeAgendaGroupNotes(false); invalidatePreview(); }} /> {t("Include detailed service plans from event agendas")}</label>
       {includeEventAgendas && <small className="sync-help">{t("Choose a date range with up to 500 events. Imported agenda items appear with the service plan. Include the worship catalog to link songs and arrangements that have yet to be imported.")}</small>}
-      {includeEventAgendas && <label><input type="checkbox" checked={includeAgendaGroupNotes} onChange={(event) => { setIncludeAgendaGroupNotes(event.target.checked); setMigrationPreview(null); }} /> {t("Include restricted service-group notes")}</label>}
-      <label><input type="checkbox" checked={includeMembershipDetails} onChange={(event) => { setIncludeMembershipDetails(event.target.checked); setIncludeMembershipCustomFields(false); setMigrationPreview(null); }} /> {t("Include detailed group memberships")}</label>
+      {includeEventAgendas && <label><input type="checkbox" disabled={busy} checked={includeAgendaGroupNotes} onChange={(event) => { setIncludeAgendaGroupNotes(event.target.checked); invalidatePreview(); }} /> {t("Include restricted service-group notes")}</label>}
+      <label><input type="checkbox" disabled={busy} checked={includeMembershipDetails} onChange={(event) => { setIncludeMembershipDetails(event.target.checked); setIncludeMembershipCustomFields(false); invalidatePreview(); }} /> {t("Include detailed group memberships")}</label>
       {includeMembershipDetails && <small className="sync-help">{t("The import uses memberships visible to the ChurchTools token. Remarks, planned exits and waiting-list positions are available in Sync settings to site administrators.")}</small>}
-      {includeMembershipDetails && <label><input type="checkbox" checked={includeMembershipCustomFields} onChange={(event) => { setIncludeMembershipCustomFields(event.target.checked); setMigrationPreview(null); }} /> {t("Archive visible custom membership fields for site administrators")}</label>}
+      {includeMembershipDetails && <label><input type="checkbox" disabled={busy} checked={includeMembershipCustomFields} onChange={(event) => { setIncludeMembershipCustomFields(event.target.checked); invalidatePreview(); }} /> {t("Archive visible custom membership fields for site administrators")}</label>}
       <div className="community-inline-actions"><button className="button button-secondary" type="button" onClick={() => void previewMigration()} disabled={busy || !migrationStartDate || !migrationEndDate}><RefreshCw size={15} />{busy ? t("Loading preview…") : t("Preview migration")}</button></div>
       {migrationPreview && <div className="sync-connection-form" aria-live="polite"><div className="sync-feedback"><strong><span>{t("Migration preview")}</span> · {migrationPreview.startDate} – {migrationPreview.endDate}</strong><span>{migrationPreview.total} <span>{t("source records")}</span> · {migrationPreview.create} <span>{t("new")}</span> · {migrationPreview.update} <span>{t("linked updates")}</span> · {migrationPreview.review} <span>{t("conflicts")}</span> · {migrationPreview.invalid} <span>{t("invalid")}</span></span><small>{migrationPreview.unmappedFields} <span>{t("source fields are not mapped.")}</span></small></div>{migrationPreview.personLocations && <div className="sync-feedback">
         <strong>{locationLabels.summary}</strong>
         <span>{migrationPreview.personLocations.addresses} {locationLabels.addresses} · {migrationPreview.personLocations.pins} {locationLabels.pins} · {migrationPreview.personLocations.invalid} {locationLabels.invalid}</span>
       </div>}{migrationPreview.sample.map((item, index) => <div className="sync-feedback" key={`${item.area}-${item.name}-${item.date ?? ""}-${index}`}><strong>{t(item.name || item.area)}</strong><span>{t(item.area)}{item.date ? ` · ${item.date}` : ""}{item.email ? ` · ${item.email}` : ""}{item.relationshipsCount ? ` · ${item.relationshipsCount} ${t("relationship records")}` : ""} · {t(item.action.replaceAll("_", " "))}</span>{item.area === "person" && (item.locationAddressAvailable || item.locationPinAvailable || item.locationInvalid) &&
         <small>{[item.locationAddressAvailable && locationLabels.address, item.locationPinAvailable && locationLabels.pin, item.locationInvalid && locationLabels.warning].filter(Boolean).join(" · ")}</small>}
-      {item.unmappedFields?.length ? <small>{t("Unsupported ChurchTools plan fields: {fields}").replace("{fields}", item.unmappedFields.join(", "))}</small> : null}</div>)}<small className="sync-help">{t("Only the first 40 records are shown. The saved snapshot is encrypted; each import request processes at most 50 records and can resume after a reload.")}</small><button className="button button-primary" type="button" onClick={() => void importMigration()} disabled={busy || locationMismatch || !migrationPreview.complete || migrationPreview.create + migrationPreview.update === 0}><Check size={15} />{busy ? t("Importing…") : t("Import reviewed records")}</button></div>}
+      {item.personStatusTarget && <small>{item.personStatusName || statusLabels.unmapped} → {statusLabels[item.personStatusTarget]}</small>}
+      {item.unmappedFields?.length ? <small>{t("Unsupported ChurchTools plan fields: {fields}").replace("{fields}", item.unmappedFields.join(", "))}</small> : null}</div>)}<small className="sync-help">{t("Only the first 40 records are shown. The saved snapshot is encrypted; each import request processes at most 50 records and can resume after a reload.")}</small><button className="button button-primary" type="button" onClick={() => void importMigration()} disabled={busy || migrationBlocked || !migrationPreview.complete || migrationPreview.create + migrationPreview.update === 0}><Check size={15} />{busy ? t("Importing…") : t("Import reviewed records")}</button></div>}
       {migrationPreview?.bookingHistory && <p className="sync-help">{migrationPreview.bookingHistory.series} {t("booking records")} · {migrationPreview.bookingHistory.occurrences} {t("occurrences")} · {migrationPreview.bookingHistory.anonymized} {t("anonymized")}</p>}
       {migrationPreview?.songCatalog && <p className="sync-help">{migrationPreview.songCatalog.songs} {t("songs found")} · {migrationPreview.songCatalog.arrangements} {t("arrangements found")} · {migrationPreview.songCatalog.conflicts} {t("song conflicts")}</p>}
       {migrationPreview?.eventAgendas && <p className="sync-help">{migrationPreview.eventAgendas.available} {t("event agendas found")} · {migrationPreview.eventAgendas.missing} {t("missing")} · {migrationPreview.eventAgendas.forbidden} {t("permission denied")} · {migrationPreview.eventAgendas.skipped} {t("skipped")} · {migrationPreview.eventAgendas.songSelections} {t("song selections found")}</p>}
       {migrationPreview?.agendaGroupNotes && <p className="sync-help">{migrationPreview.agendaGroupNotes.eligible} {t("restricted service-group notes eligible")} · {migrationPreview.agendaGroupNotes.skipped} {t("skipped")}</p>}
       {migrationPreview?.groupMemberships && <p className="sync-help">{migrationPreview.groupMemberships.members} {t("membership records")} · {migrationPreview.groupMemberships.withRestrictedDetails} {t("with restricted details")} · {migrationPreview.groupMemberships.concealed} {t("concealed by ChurchTools")} · {migrationPreview.groupMemberships.unknownRoles} {t("unknown roles")} · {migrationPreview.groupMemberships.eligibleCustomFields} {t("custom field values eligible")} · {migrationPreview.groupMemberships.excludedCustomFields} {t("custom field values excluded")}</p>}
-      {status.migration && <div className="sync-feedback" aria-live="polite"><strong>{t("Migration progress")}</strong><span>{status.migration.complete ? t("Complete") : <>{status.migration.page} {t("of")} {status.migration.total} <span>{t("records processed")}</span></>} · {status.migration.created} <span>{t("created")}</span> · {status.migration.updated} <span>{t("updated")}</span> · {status.migration.skipped} <span>{t("skipped")}</span> · {status.migration.failed ?? 0} <span>{t("failed")}</span></span>{!status.migration.complete && status.migration.previewAt && <button className="button button-secondary" type="button" onClick={() => void importMigration()} disabled={busy || locationMismatch}>{t("Continue migration")}</button>}{Boolean(status.migration.failed) && <><small><span>{t("Failed source records:")}</span> {(status.migration.failedRecords ?? []).map((record) => `${t(record.area)} ${record.sourceId}`).join(", ")}</small><button className="button button-secondary" type="button" onClick={() => void importMigration(true)} disabled={busy || locationMismatch}>{t("Retry migration")}</button></>}</div>}
+      {status.migration && <div className="sync-feedback" aria-live="polite"><strong>{t("Migration progress")}</strong><span>{status.migration.complete ? t("Complete") : <>{status.migration.page} {t("of")} {status.migration.total} <span>{t("records processed")}</span></>} · {status.migration.created} <span>{t("created")}</span> · {status.migration.updated} <span>{t("updated")}</span> · {status.migration.skipped} <span>{t("skipped")}</span> · {status.migration.failed ?? 0} <span>{t("failed")}</span></span>{!status.migration.complete && status.migration.previewAt && <button className="button button-secondary" type="button" onClick={() => void importMigration()} disabled={busy || migrationBlocked}>{t("Continue migration")}</button>}{Boolean(status.migration.failed) && <><small><span>{t("Failed source records:")}</span> {(status.migration.failedRecords ?? []).map((record) => `${t(record.area)} ${record.sourceId}`).join(", ")}</small><button className="button button-secondary" type="button" onClick={() => void importMigration(true)} disabled={busy || migrationBlocked}>{t("Retry migration")}</button></>}</div>}
     </section>}
     {settingsPanel && status?.configured && <BookingHistory key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} revision={`${status.migration?.previewAt ?? ""}|${status.migration?.page ?? 0}`} t={t} />}
     {settingsPanel && status?.configured && <CalendarSeriesImport key={`${departmentId}|${status.instanceUrl}`} departmentId={departmentId} csrfToken={csrfToken} t={t} />}

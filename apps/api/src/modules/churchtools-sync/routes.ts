@@ -54,6 +54,7 @@ import { confirmsPublicStructureEdge, groupSourceGuid, groupSourceId, readStruct
 import { importChurchToolsGroupVisibility, normalizeChurchToolsInstanceUrl as normalizeUrl, readChurchToolsGroupPublicProjection, readChurchToolsGroupStatuses, readChurchToolsGroupVisibility } from "./group-visibility-import.js";
 import { isSafeGroupParent, lockGroupHierarchy } from "../../group-hierarchy-parent.js";
 import { churchToolsPersonStatus, churchToolsPersonTags } from "./person-classification.js";
+import { personStatusMappingsSchema, preparePersonStatuses, reviewedNewStatus, type PersonStatusMapping } from "./person-status-migration.js";
 import { fillPersonLocation, readPersonLocation } from "./person-location.js";
 import { churchToolsPrivacyConsentObservation, enrichChurchToolsPrivacyConsentProfile, importChurchToolsPrivacyConsent } from "./privacy-consent-import.js";
 
@@ -1643,7 +1644,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             let localId: string;
             if (found.rowCount) {
               localId = found.rows[0].id;
-              await db.query("UPDATE contacts SET first_name=$3,last_name=$4,email=$5,phone=$6,status='member',source_system='churchtools',source_id=$7,updated_at=now() WHERE id=$1 AND department_id=$2", [localId, departmentId, first, last, email, phone, sourceId]);
+              await db.query("UPDATE contacts SET first_name=$3,last_name=$4,email=$5,phone=$6,source_system='churchtools',source_id=$7,updated_at=now() WHERE id=$1 AND department_id=$2", [localId, departmentId, first, last, email, phone, sourceId]);
             } else {
               const inserted = await db.query<{ id: string }>("INSERT INTO contacts (id,department_id,first_name,last_name,email,phone,status,source_system,source_id) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,'member','churchtools',$6) RETURNING id", [departmentId, first, last, email, phone, sourceId]);
               localId = inserted.rows[0].id;
@@ -1889,11 +1890,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
     }
 
     if (integration === "churchtools") {
-    routes.post<{ Body: { startDate: string; endDate: string; includePersonLocations?: boolean; includeBookingHistory?: boolean; includeSongCatalog?: boolean; includeEventAgendas?: boolean; includeAgendaGroupNotes?: boolean; includeMembershipDetails?: boolean; includeMembershipCustomFields?: boolean } }>("/api/modules/sync/churchtools/migration-preview", { schema: { body: { type: "object", additionalProperties: false, required: ["startDate", "endDate"], properties: { startDate: { type: "string", format: "date" }, endDate: { type: "string", format: "date" }, includePersonLocations: { type: "boolean" }, includeBookingHistory: { type: "boolean" }, includeSongCatalog: { type: "boolean" }, includeEventAgendas: { type: "boolean" }, includeAgendaGroupNotes: { type: "boolean" }, includeMembershipDetails: { type: "boolean" }, includeMembershipCustomFields: { type: "boolean" } } } } }, async (request, reply) => {
+    routes.post<{ Body: { startDate: string; endDate: string; includePersonStatuses?: boolean; personStatusMappings?: PersonStatusMapping[]; includePersonLocations?: boolean; includeBookingHistory?: boolean; includeSongCatalog?: boolean; includeEventAgendas?: boolean; includeAgendaGroupNotes?: boolean; includeMembershipDetails?: boolean; includeMembershipCustomFields?: boolean } }>("/api/modules/sync/churchtools/migration-preview", { schema: { body: { type: "object", additionalProperties: false, required: ["startDate", "endDate"], properties: { startDate: { type: "string", format: "date" }, endDate: { type: "string", format: "date" }, includePersonStatuses: { type: "boolean" }, personStatusMappings: personStatusMappingsSchema, includePersonLocations: { type: "boolean" }, includeBookingHistory: { type: "boolean" }, includeSongCatalog: { type: "boolean" }, includeEventAgendas: { type: "boolean" }, includeAgendaGroupNotes: { type: "boolean" }, includeMembershipDetails: { type: "boolean" }, includeMembershipCustomFields: { type: "boolean" } } } } }, async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
       if (running.has(dept)) return reply.code(409).send({ error: "Wait for the scheduled ChurchTools sync to finish before previewing a migration." });
       const config = await settings(dept); if (!config) return reply.code(404).send({ error: "Configure ChurchTools before preparing a migration." });
       if (request.body.startDate > request.body.endDate) return reply.code(400).send({ error: "The migration start date must be on or before its end date." });
+      if (request.body.personStatusMappings?.length && !request.body.includePersonStatuses)
+        return reply.code(400).send({ error: "Enable People status mapping before selecting targets." });
       if (request.body.includeAgendaGroupNotes && !request.body.includeEventAgendas) return reply.code(400).send({ error: "Select event agendas before including restricted service-group notes." });
       if (request.body.includeMembershipCustomFields && !request.body.includeMembershipDetails) return reply.code(400).send({ error: "Select detailed memberships before including custom membership values." });
       running.add(dept);
@@ -2020,9 +2023,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           const approvalValue = resource.requiresApproval ?? resource.requires_approval ?? resource.approvalRequired ?? resource.mustBeConfirmed;
           return { sourceId: idOf(resource), name: firstText(resource.name, resource.title, resource.resourceName).slice(0, 120), category: resourceCategory(resource), description: firstText(resource.description, resource.note, resource.information).slice(0, 1000), location: firstText(resource.location?.name, resource.location, resource.place?.name, resource.place).slice(0, 160), capacity: Number.isInteger(capacityValue) && capacityValue > 0 && capacityValue <= 10000 ? capacityValue : null, requiresApproval: approvalValue === true || approvalValue === 1 || approvalValue === "1", active: resource.active !== false && resource.archived !== true && resource.isArchived !== true };
         });
-        const consentMasterdata=peopleResult.items.some(person=>person.privacyPolicyAgreementDate&&
+        const consentMasterdata=request.body.includePersonStatuses || peopleResult.items.some(person=>person.privacyPolicyAgreementDate&&
           (!person.privacyPolicyAgreementType||!person.privacyPolicyAgreementWho))
           ? await get(config.instance_url,token,"person/masterdata").catch(()=>null) : null;
+        const statusReview = request.body.includePersonStatuses
+          ? preparePersonStatuses(consentMasterdata, request.body.personStatusMappings) : null;
         const records: JsonObject[] = [
           ...peopleResult.items.map((person) => {
             const sourceId = idOf(person);
@@ -2035,7 +2040,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               ...(location ? { includePersonLocations: true, locationAddressAvailable: !!location.address,
                 locationPinAvailable: !!location.pin, locationInvalid: location.invalid } : {}),
               ...(typeof person.id === "number" && Number.isSafeInteger(person.id) && person.id > 0
-              ? { personInstanceUrl: config.instance_url } : {}), firstName: firstText(person.firstName, person.first_name, person.firstname, person.givenName), lastName: firstText(person.lastName, person.last_name, person.lastname, person.familyName), email: firstText(person.email, person.emailAddress) || null, phone: firstText(person.mobile, person.phonePrivate, person.phoneWork, person.phone) || null, sourceProfile: { ...sourceProfile, relationships }, relationshipsCount: relationships.length, privacyConsentAvailable:Boolean(consent), unmappedFields: Object.keys(person).filter((key) => !["id", "firstName", "first_name", "firstname", "givenName", "lastName", "last_name", "lastname", "familyName", "email", "emailAddress", "mobile", "phonePrivate", "phoneWork", "phone",...(location?.mapped ?? []),...(consent?["privacyPolicyAgreementDate","privacyPolicyAgreementType","privacyPolicyAgreementTypeId","privacyPolicyAgreementWho","privacyPolicyAgreementWhoId"]:[])].includes(key)) };
+              ? { personInstanceUrl: config.instance_url } : {}), firstName: firstText(person.firstName, person.first_name, person.firstname, person.givenName), lastName: firstText(person.lastName, person.last_name, person.lastname, person.familyName), email: firstText(person.email, person.emailAddress) || null, phone: firstText(person.mobile, person.phonePrivate, person.phoneWork, person.phone) || null, sourceProfile: { ...sourceProfile, relationships }, relationshipsCount: relationships.length, privacyConsentAvailable:Boolean(consent), unmappedFields: Object.keys(person).filter((key) => !["id", "firstName", "first_name", "firstname", "givenName", "lastName", "last_name", "lastname", "familyName", "email", "emailAddress", "mobile", "phonePrivate", "phoneWork", "phone",...(location?.mapped ?? []),...(statusReview ? ["statusId"] : []),...(consent?["privacyPolicyAgreementDate","privacyPolicyAgreementType","privacyPolicyAgreementTypeId","privacyPolicyAgreementWho","privacyPolicyAgreementWhoId"]:[])].includes(key)) };
           }),
           ...groupsResult.items.map((group, groupIndex) => {
             const visibility = visibilityObservations[groupIndex];
@@ -2086,7 +2091,15 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           if (record.area === "person") {
             if (linkedPeople.has(String(record.sourceId))) { record.action = "update"; update += 1; }
             else if (record.email && emailSet.has(String(record.email).toLocaleLowerCase())) { record.action = "review_email_conflict"; review += 1; }
-            else { record.action = "create"; create += 1; }
+            else {
+              if (statusReview) {
+                Object.assign(record, statusReview.classify(record.sourceProfile, record.sourceId));
+                if (record.personStatusTarget === "skip") {
+                  record.action = "review_person_status"; review += 1; continue;
+                }
+              }
+              record.action = "create"; create += 1;
+            }
           } else if (record.area === "group") {
             if (groupsBySource.has(String(record.sourceId))) { record.action = "update"; update += 1; }
             else if (groupsByName.has(String(record.name).toLocaleLowerCase())) { record.action = "review_name_conflict"; review += 1; }
@@ -2127,9 +2140,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         if (agendaGroupNotes && Buffer.byteLength(serializedSnapshot) > 40 * 1024 * 1024) return reply.code(413).send({ error: "The restricted agenda notes migration preview exceeds 40 MiB. Narrow the event date range." });
         if (membershipRoles && Buffer.byteLength(serializedSnapshot) > 40 * 1024 * 1024) return reply.code(413).send({ error: "The detailed membership migration preview exceeds 40 MiB. Use a ChurchTools token scoped to fewer groups." });
         const encryptedSnapshot = encrypt(serializedSnapshot);
-        const saved = await pool!.query(`INSERT INTO churchtools_migration_snapshots (department_id,encrypted_snapshot,start_date,end_date,preview_at,page,total,created_count,updated_count,skipped_count,complete,updated_at,include_person_locations)
-          VALUES ($1,$2,$3,$4,now(),0,$5,0,0,0,FALSE,now(),$6) ON CONFLICT (department_id) DO UPDATE SET include_person_locations=EXCLUDED.include_person_locations,encrypted_snapshot=EXCLUDED.encrypted_snapshot,start_date=EXCLUDED.start_date,end_date=EXCLUDED.end_date,preview_at=now(),page=0,total=EXCLUDED.total,created_count=0,updated_count=0,skipped_count=0,failed_count=0,failed_records='[]'::jsonb,complete=FALSE,migration_running=FALSE,migration_started_at=NULL,updated_at=now()
-          WHERE churchtools_migration_snapshots.migration_running=FALSE OR churchtools_migration_snapshots.migration_started_at < now()-interval '15 minutes'`, [dept, encryptedSnapshot, request.body.startDate, request.body.endDate, records.length, request.body.includePersonLocations === true]);
+        const saved = await pool!.query(`INSERT INTO churchtools_migration_snapshots (department_id,encrypted_snapshot,start_date,end_date,preview_at,page,total,created_count,updated_count,skipped_count,complete,updated_at,include_person_locations,include_person_statuses)
+          VALUES ($1,$2,$3,$4,now(),0,$5,0,0,0,FALSE,now(),$6,$7) ON CONFLICT (department_id) DO UPDATE SET include_person_statuses=EXCLUDED.include_person_statuses,include_person_locations=EXCLUDED.include_person_locations,encrypted_snapshot=EXCLUDED.encrypted_snapshot,start_date=EXCLUDED.start_date,end_date=EXCLUDED.end_date,preview_at=now(),page=0,total=EXCLUDED.total,created_count=0,updated_count=0,skipped_count=0,failed_count=0,failed_records='[]'::jsonb,complete=FALSE,migration_running=FALSE,migration_started_at=NULL,updated_at=now()
+          WHERE churchtools_migration_snapshots.migration_running=FALSE OR churchtools_migration_snapshots.migration_started_at < now()-interval '15 minutes' RETURNING preview_at`, [dept, encryptedSnapshot, request.body.startDate, request.body.endDate, records.length, request.body.includePersonLocations === true, !!statusReview]);
         if (!saved.rowCount) return reply.code(409).send({ error: "Another migration batch is already running for this location." });
         reply.header("Cache-Control", "private, no-store");
         const eventAgendas = detailedAgendas && {
@@ -2156,17 +2169,24 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           pins: records.filter(record=>record.locationPinAvailable === true).length,
           invalid: records.filter(record=>record.locationInvalid === true).length,
         } : undefined;
-        return { complete: true, personLocations, total: records.length, create, update, review, invalid, unmappedFields, startDate: request.body.startDate, endDate: request.body.endDate, eventAgendas, agendaGroupNotes, groupMemberships, songCatalog: songCatalog && { songs: songCatalog.length, arrangements: songCatalog.reduce((total, song) => total + song.arrangements.length, 0), conflicts: records.filter((record) => record.action === "review_song_conflict").length }, bookingHistory: bookingHistory && { series: bookingHistory.length, occurrences: bookingHistory.reduce((total, booking) => total + booking.occurrences.length, 0), anonymized: bookingHistory.filter((booking) => booking.anonymized).length }, sample: records.slice(0, 40).map((record) => ({ area: record.area, name: record.area === "person" ? `${record.firstName} ${record.lastName}`.trim() : record.name ?? record.title, email: record.email, date: record.date, action: record.action, ...(record.area === "group" && record.groupVisibilityReview === true ? { sourceVisibility: record.sourceVisibility, sourceLifecycle: record.sourceLifecycle } : {}), ...(record.area === "person" && record.includePersonLocations === true ? {
+        return { complete: true, previewAt: saved.rows[0].preview_at, personStatuses: statusReview?.summary, personLocations, total: records.length, create, update, review, invalid, unmappedFields, startDate: request.body.startDate, endDate: request.body.endDate, eventAgendas, agendaGroupNotes, groupMemberships, songCatalog: songCatalog && { songs: songCatalog.length, arrangements: songCatalog.reduce((total, song) => total + song.arrangements.length, 0), conflicts: records.filter((record) => record.action === "review_song_conflict").length }, bookingHistory: bookingHistory && { series: bookingHistory.length, occurrences: bookingHistory.reduce((total, booking) => total + booking.occurrences.length, 0), anonymized: bookingHistory.filter((booking) => booking.anonymized).length }, sample: records.slice(0, 40).map((record) => ({ area: record.area, name: record.area === "person" ? `${record.firstName} ${record.lastName}`.trim() : record.name ?? record.title, email: record.email, date: record.date, action: record.action, ...(record.area === "group" && record.groupVisibilityReview === true ? { sourceVisibility: record.sourceVisibility, sourceLifecycle: record.sourceLifecycle } : {}), ...(record.area === "person" && record.personStatusTarget ? {
+            personStatusName: record.personStatusName, personStatusTarget: record.personStatusTarget,
+          } : {}), ...(record.area === "person" && record.includePersonLocations === true ? {
             locationAddressAvailable: record.locationAddressAvailable, locationPinAvailable: record.locationPinAvailable, locationInvalid: record.locationInvalid,
           } : {}), ...(record.area === "person" && Number(record.relationshipsCount) > 0 ? { relationshipsCount: Number(record.relationshipsCount) } : {}), ...(Array.isArray(record.unmappedFields) && record.unmappedFields.length ? { unmappedFields: record.unmappedFields.slice(0, 8) } : {}) })) };
       } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not prepare the ChurchTools migration preview." }); }
       finally { running.delete(dept); }
     });
-    routes.post<{ Body?: { restart?: boolean; includePersonLocations?: boolean } }>("/api/modules/sync/churchtools/migration", async (request, reply) => {
+    routes.post<{ Body?: { restart?: boolean; includePersonStatuses?: boolean; expectedPreviewAt?: string; includePersonLocations?: boolean } }>("/api/modules/sync/churchtools/migration", async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
       if (running.has(dept)) return reply.code(409).send({ error: "Another ChurchTools operation is running for this location." });
-      const snapshotResult = await pool!.query<{ include_person_locations: boolean; encrypted_snapshot: string; preview_at: string; page: number; total: number; created_count: number; updated_count: number; skipped_count: number; failed_count: number; failed_records: Array<{ area: string; sourceId: string }>; complete: boolean }>("SELECT include_person_locations,encrypted_snapshot,preview_at::text,page,total,created_count,updated_count,skipped_count,failed_count,failed_records,complete FROM churchtools_migration_snapshots WHERE department_id=$1", [dept]);
+      const snapshotResult = await pool!.query<{ include_person_statuses: boolean; include_person_locations: boolean; encrypted_snapshot: string; preview_at: string; page: number; total: number; created_count: number; updated_count: number; skipped_count: number; failed_count: number; failed_records: Array<{ area: string; sourceId: string }>; complete: boolean }>("SELECT include_person_statuses,include_person_locations,encrypted_snapshot,preview_at::text,page,total,created_count,updated_count,skipped_count,failed_count,failed_records,complete FROM churchtools_migration_snapshots WHERE department_id=$1", [dept]);
       const saved = snapshotResult.rows[0]; if (!saved) return reply.code(409).send({ error: "Run a complete ChurchTools migration preview before importing." });
+      if (saved.include_person_statuses !== (request.body?.includePersonStatuses === true))
+        return reply.code(409).send({error:"Confirm the status mapping option from the saved preview or prepare a new preview."});
+      if ((saved.include_person_statuses || request.body?.expectedPreviewAt !== undefined)
+        && request.body?.expectedPreviewAt !== new Date(saved.preview_at).toISOString())
+        return reply.code(409).send({error:"The saved preview changed. Refresh it before importing."});
       if (saved.include_person_locations !== (request.body?.includePersonLocations === true))
         return reply.code(409).send({error:"Confirm the location option from the saved preview or prepare a new preview."});
       const pageBefore = request.body?.restart ? 0 : saved.page;
@@ -2253,14 +2273,16 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 if (collision.rowCount) { batchSkipped += 1; page += 1; continue; }
               }
               if (linked.rowCount) {
-                await db.query("UPDATE contacts SET first_name=$3,last_name=$4,email=$5,phone=$6,status='member',churchtools_profile=$7::jsonb,updated_at=now() WHERE id=$1 AND department_id=$2", [linked.rows[0].id, dept, record.firstName || "ChurchTools", record.lastName || `Person ${sourceId}`, record.email, record.phone, JSON.stringify(record.sourceProfile ?? {})]);
+                await db.query("UPDATE contacts SET first_name=$3,last_name=$4,email=$5,phone=$6,churchtools_profile=$7::jsonb,updated_at=now() WHERE id=$1 AND department_id=$2", [linked.rows[0].id, dept, record.firstName || "ChurchTools", record.lastName || `Person ${sourceId}`, record.email, record.phone, JSON.stringify(record.sourceProfile ?? {})]);
                 await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'person',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, linked.rows[0].id]);
                 if (linked.rows[0].source_system === null || (linked.rows[0].source_system === "churchtools" && linked.rows[0].source_id === sourceId)) {
                   await recordPersonSource(linked.rows[0].id);
                 }
                 batchUpdated += 1;
               } else {
-                const inserted = await db.query<{ id: string }>("INSERT INTO contacts (id,department_id,first_name,last_name,email,phone,status,churchtools_profile) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,'member',$6::jsonb) ON CONFLICT DO NOTHING RETURNING id", [dept, record.firstName || "ChurchTools", record.lastName || `Person ${sourceId}`, record.email, record.phone, JSON.stringify(record.sourceProfile ?? {})]);
+                const newStatus = saved.include_person_statuses ? reviewedNewStatus(record) : "member";
+                if (!newStatus) { batchSkipped += 1; page += 1; continue; }
+                const inserted = await db.query<{ id: string }>("INSERT INTO contacts (id,department_id,first_name,last_name,email,phone,status,churchtools_profile) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$7,$6::jsonb) ON CONFLICT DO NOTHING RETURNING id", [dept, record.firstName || "ChurchTools", record.lastName || `Person ${sourceId}`, record.email, record.phone, JSON.stringify(record.sourceProfile ?? {}), newStatus]);
                 if (inserted.rowCount) {
                   await db.query("INSERT INTO churchtools_migration_links (department_id,area,source_id,local_record_id) VALUES ($1,'person',$2,$3) ON CONFLICT (department_id,area,source_id) DO UPDATE SET local_record_id=EXCLUDED.local_record_id", [dept, sourceId, inserted.rows[0].id]);
                   await recordPersonSource(inserted.rows[0].id);
@@ -2509,7 +2531,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           await db.query("UPDATE churchtools_migration_snapshots SET page=$2,created_count=$3,updated_count=$4,skipped_count=$5,failed_count=$6,failed_records=$7::jsonb,complete=$8,updated_at=now() WHERE department_id=$1", [dept, page, created, updated, skipped, failed, JSON.stringify(combinedFailures), complete]);
           await db.query("COMMIT");
           if (groupVisibilityChanged) deps.realtime.publish("core:groups:changed", dept, { action: "group-visibility-changed" });
-          return { migration: { includePersonLocations: saved.include_person_locations, page, total: snapshot.length, created, updated, skipped, failed, failedRecords: combinedFailures, complete, processedThisBatch: batch.length } };
+          return { migration: { previewAt: new Date(saved.preview_at).toISOString(), includePersonStatuses: saved.include_person_statuses, includePersonLocations: saved.include_person_locations, page, total: snapshot.length, created, updated, skipped, failed, failedRecords: combinedFailures, complete, processedThisBatch: batch.length } };
         } catch (error) { await db.query("ROLLBACK"); throw error; } finally { db.release(); }
       } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "The ChurchTools migration batch failed." }); }
       finally { if (reserved) await pool!.query("UPDATE churchtools_migration_snapshots SET migration_running=FALSE,migration_started_at=NULL,updated_at=now() WHERE department_id=$1", [dept]).catch(() => {}); running.delete(dept); }
@@ -3871,20 +3893,22 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const dept = await department(request, reply, true); if (!dept) return reply;
       const result = await pool!.query("SELECT s.instance_url,s.enabled,s.sync_interval_minutes,s.last_sync_at,s.last_sync_error,(SELECT count(*)::int FROM contacts c WHERE c.department_id=s.department_id AND c.source_system='churchtools') AS people_count,(SELECT count(*)::int FROM church_groups g WHERE g.department_id=s.department_id AND g.source_system='churchtools') AS group_count,(SELECT count(*)::int FROM service_events e WHERE e.department_id=s.department_id AND e.source_system='churchtools') AS service_count,(SELECT count(*)::int FROM bookable_resources r WHERE r.department_id=s.department_id AND r.source_system='churchtools') AS resource_count FROM churchtools_sync_settings s WHERE s.department_id=$1", [dept]);
       const row = result.rows[0];
-      const migrationResult = await pool!.query<{ page: number; total: number; created_count: number; updated_count: number; skipped_count: number; failed_count: number; failed_records: Array<{ area: string; sourceId: string }>; complete: boolean; preview_at: Date | string; start_date: string; end_date: string; include_person_locations: boolean }>("SELECT include_person_locations,page,total,created_count,updated_count,skipped_count,failed_count,failed_records,complete,preview_at,start_date::text,end_date::text FROM churchtools_migration_snapshots WHERE department_id=$1", [dept]);
+      const migrationResult = await pool!.query<{ page: number; total: number; created_count: number; updated_count: number; skipped_count: number; failed_count: number; failed_records: Array<{ area: string; sourceId: string }>; complete: boolean; preview_at: Date | string; start_date: string; end_date: string; include_person_statuses: boolean; include_person_locations: boolean }>("SELECT include_person_statuses,include_person_locations,page,total,created_count,updated_count,skipped_count,failed_count,failed_records,complete,preview_at,start_date::text,end_date::text FROM churchtools_migration_snapshots WHERE department_id=$1", [dept]);
       const migration = migrationResult.rows[0];
-      return row ? { configured: true, instanceUrl: row.instance_url, enabled: row.enabled, syncIntervalMinutes: row.sync_interval_minutes, lastSyncAt: row.last_sync_at, lastSyncError: row.last_sync_error, peopleCount: row.people_count, groupCount: row.group_count, serviceCount: row.service_count, resourceCount: row.resource_count, migration: migration ? { includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null } : { configured: false, enabled: false, syncIntervalMinutes: 60, peopleCount: 0, groupCount: 0, serviceCount: 0, resourceCount: 0, migration: migration ? { includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null };
+      return row ? { configured: true, instanceUrl: row.instance_url, enabled: row.enabled, syncIntervalMinutes: row.sync_interval_minutes, lastSyncAt: row.last_sync_at, lastSyncError: row.last_sync_error, peopleCount: row.people_count, groupCount: row.group_count, serviceCount: row.service_count, resourceCount: row.resource_count, migration: migration ? { includePersonStatuses: migration.include_person_statuses, includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null } : { configured: false, enabled: false, syncIntervalMinutes: 60, peopleCount: 0, groupCount: 0, serviceCount: 0, resourceCount: 0, migration: migration ? { includePersonStatuses: migration.include_person_statuses, includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null };
     });
-    routes.put<{ Body: { instanceUrl: string; loginToken?: string } }>("/api/modules/sync/churchtools", { schema: { body: { type: "object", additionalProperties: false, required: ["instanceUrl"], properties: { instanceUrl: { type: "string", minLength: 10, maxLength: 255 }, loginToken: { type: "string", maxLength: 2048 } } } } }, async (request, reply) => {
+    routes.put<{ Body: { instanceUrl: string; loginToken?: string; migrationOnly?: boolean } }>("/api/modules/sync/churchtools", { schema: { body: { type: "object", additionalProperties: false, required: ["instanceUrl"], properties: { instanceUrl: { type: "string", minLength: 10, maxLength: 255 }, migrationOnly: { type: "boolean" }, loginToken: { type: "string", maxLength: 2048 } } } } }, async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
       let base: string; try { base = normalizeUrl(request.body.instanceUrl); } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Invalid URL." }); }
       const old = await settings(dept);
       let token = request.body.loginToken?.trim();
+      if (!token && old && old.instance_url !== base) return reply.code(400).send({ error: "Enter a new login token when changing ChurchTools sites." });
       if (!token && old) try { token = decrypt(old.encrypted_login_token); } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Re-enter the token." }); }
       try { await testLogin(base, token ?? ""); } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "ChurchTools connection failed." }); }
       let encrypted: string; try { encrypted = encrypt(token!); } catch (error) { return reply.code(503).send({ error: error instanceof Error ? error.message : "Token encryption is unavailable." }); }
-      await pool!.query("INSERT INTO churchtools_sync_settings (department_id,instance_url,encrypted_login_token,enabled) VALUES ($1,$2,$3,true) ON CONFLICT (department_id) DO UPDATE SET instance_url=EXCLUDED.instance_url,encrypted_login_token=EXCLUDED.encrypted_login_token,enabled=true,last_sync_error=NULL,updated_at=now()", [dept, base, encrypted]);
-      return { saved: true, instanceUrl: base };
+      const enabled = request.body.migrationOnly !== true;
+      await pool!.query("INSERT INTO churchtools_sync_settings (department_id,instance_url,encrypted_login_token,enabled) VALUES ($1,$2,$3,$4) ON CONFLICT (department_id) DO UPDATE SET instance_url=EXCLUDED.instance_url,encrypted_login_token=EXCLUDED.encrypted_login_token,enabled=EXCLUDED.enabled,last_sync_error=NULL,updated_at=now()", [dept, base, encrypted, enabled]);
+      return { saved: true, instanceUrl: base, enabled };
     });
     routes.post<{ Params: { id: string } }>("/api/modules/sync/churchtools/events/:id/staffing", {
       schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
