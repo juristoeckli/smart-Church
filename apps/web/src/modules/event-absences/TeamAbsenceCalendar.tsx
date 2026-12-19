@@ -12,7 +12,8 @@ type Calendar = {
   categories: string[]; hasMore: boolean;
   daily?: Record<string, number>; total?: number;
 };
-type Props = { departmentId: string; timeZone: string; revision: number };
+type Props = { departmentId: string; timeZone: string; revision: number;
+  onConflicts?: (from: string, to: string, category: string, person: string) => void };
 
 function dayLabel(period: Period, day: string, time: Intl.DateTimeFormat, away: string) {
   if (!period.startsAtUtc || !period.endsAtUtc) return away;
@@ -29,7 +30,7 @@ export function TeamAbsenceCalendar(props: Props) {
   </details>;
 }
 
-function CalendarBody({ departmentId, timeZone, revision }: Props) {
+function CalendarBody({ departmentId, timeZone, revision, onConflicts }: Props) {
   const language = getActiveLanguage();
   const t = calendarLabels[language];
   const summary = {
@@ -102,6 +103,10 @@ function CalendarBody({ departmentId, timeZone, revision }: Props) {
       <button className="button button-secondary" type="button" onClick={() => move(today)}>{t.today}</button>
       <button className="button button-secondary" type="button" aria-label={t.later} onClick={() => move(shift(from,days))}><ChevronRight size={16} /></button>
       <strong>{formatUserDate(from)} – {formatUserDate(to)}</strong><small>{timeZone}</small>
+      {onConflicts && !!data?.people.length && <button type="button" className="button button-secondary"
+        onClick={() => onConflicts(awayOn || from, awayOn || to, category, query)}>
+        {{ en: "View duty conflicts", de: "Dienstkonflikte anzeigen", fr: "Voir les conflits de service", it: "Mostra conflitti di servizio" }[language]}
+      </button>}
     </div>
     {awayOn && <div className="event-absence-actions">
       <strong>{t.away} · {formatUserDate(awayOn)}{data?.daily && " · " + (data.daily[awayOn] ?? 0)}</strong>

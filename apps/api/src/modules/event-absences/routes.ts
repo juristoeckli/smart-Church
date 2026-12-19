@@ -356,9 +356,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   const conflictPageSize = 50;
   const legacyConflictLimit = 5000;
-  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number } }>("/api/modules/event-absences/role-conflicts", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; calendar?: boolean } }>("/api/modules/event-absences/role-conflicts", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: date, to: date, category: { type: "string", maxLength: 80 }, q: { type: "string", maxLength: 120 },
+      calendar: { type: "boolean" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / conflictPageSize) },
     } } },
   }, async (request, reply) => {
@@ -422,12 +423,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          ) absence ON true
         WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
           AND ($4::text IS NULL OR lower(trim(role_item.value->>'category'))=lower($4))
+          AND (NOT $9::boolean OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') <> 'declined')
           AND ($6::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($6))>0
-            OR strpos(lower(event.title),lower($6))>0 OR strpos(lower(role_item.value->>'name'),lower($6))>0
-            OR strpos(lower(role_item.value->>'category'),lower($6))>0)
+            OR (NOT $9::boolean AND (strpos(lower(event.title),lower($6))>0 OR strpos(lower(role_item.value->>'name'),lower($6))>0
+            OR strpos(lower(role_item.value->>'category'),lower($6))>0)))
         ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name,event.id,role_item.position_number,absence.id
         LIMIT $7 OFFSET $8`,
-      [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit + 1, offset],
+      [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit + 1, offset, request.query.calendar === true],
     );
     reply.header(page === undefined ? "X-Smart-Church-Results-Truncated" : "X-Smart-Church-Has-More", String(result.rows.length > limit));
     return result.rows.slice(0, limit);

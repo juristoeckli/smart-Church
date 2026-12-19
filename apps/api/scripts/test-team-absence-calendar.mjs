@@ -104,6 +104,20 @@ try {
   await db.query(`INSERT INTO event_volunteer_absences(department_id,contact_id,starts_on,ends_on,starts_at,ends_at)
     VALUES ($1,$2,'2027-01-03','2027-01-04','2027-01-03T22:30:00Z','2027-01-04T01:00:00Z')`, [dept, people[25]]);
   assert.deepEqual((await read({from:"2027-01-03",to:"2027-01-04"})).daily, {"2027-01-03":1,"2027-01-04":1});
+  await db.query(`ALTER TABLE service_events ADD title text DEFAULT 'Staff15 event', ADD is_all_day boolean DEFAULT true,
+    ADD start_time time, ADD end_time time;
+    UPDATE service_events SET event_date='2027-01-01' WHERE event_date='2027-01-18'`);
+  const conflicts = async (filters, manager=true) => {
+    const query = new URLSearchParams({from:"2027-01-01",to:"2027-01-01",page:"1",...filters});
+    const result = await app.inject({method:"GET",url:"/api/modules/event-absences/role-conflicts?"+query,headers:manager?{manager:"yes"}:{}});
+    assert.equal(result.statusCode,manager?200:403,result.body);
+    return result.json();
+  };
+  assert.equal((await conflicts({q:"Staff15"})).length,5);
+  assert.equal((await conflicts({calendar:"true",q:"Staff15"})).length,0);
+  assert.equal((await conflicts({calendar:"true"})).length,4);
+  assert.equal((await conflicts({calendar:"true",category:"audio",q:"staff00"})).length,2);
+  await conflicts({calendar:"true"},false);
   console.log("PASS team absence calendar access, privacy, location boundaries, paging, timed absences and category filters");
 } finally {
   await app.close();
