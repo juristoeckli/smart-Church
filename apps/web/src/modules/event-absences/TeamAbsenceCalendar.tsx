@@ -12,7 +12,7 @@ type Calendar = {
   categories: string[]; hasMore: boolean;
   daily?: Record<string, number>; total?: number;
 };
-type Props = { departmentId: string; timeZone: string; revision: number;
+type Props = { initialDate?: string; departmentId: string; timeZone: string; revision: number;
   onConflicts?: (from: string, to: string, category: string, person: string) => void };
 
 function dayLabel(period: Period, day: string, time: Intl.DateTimeFormat, away: string) {
@@ -23,14 +23,14 @@ function dayLabel(period: Period, day: string, time: Intl.DateTimeFormat, away: 
 }
 
 export function TeamAbsenceCalendar(props: Props) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(props.initialDate));
   return <details className="event-absences-panel team-calendar" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{calendarLabels[getActiveLanguage()].title}</summary>
     {open && <CalendarBody {...props} />}
   </details>;
 }
 
-function CalendarBody({ departmentId, timeZone, revision, onConflicts }: Props) {
+function CalendarBody({ initialDate, departmentId, timeZone, revision, onConflicts }: Props) {
   const language = getActiveLanguage();
   const t = calendarLabels[language];
   const summary = {
@@ -40,8 +40,8 @@ function CalendarBody({ departmentId, timeZone, revision, onConflicts }: Props) 
     it: ["Persone assenti nel periodo", "I totali giornalieri includono le assenze parziali e tutte le pagine dei risultati."],
   }[language];
   const today = absenceDay(timeZone);
-  const [from, setFrom] = useState(today);
-  const [days, setDays] = useState(7);
+  const [from, setFrom] = useState(initialDate ?? today);
+  const [days, setDays] = useState(initialDate ? 1 : 7);
   const [awayOn, setAwayOn] = useState("");
   const allDays = { en: "Show all days", de: "Alle Tage anzeigen", fr: "Afficher tous les jours", it: "Mostra tutti i giorni" }[language];
   const [page, setPage] = useState(1);
@@ -88,7 +88,7 @@ function CalendarBody({ departmentId, timeZone, revision, onConflicts }: Props) 
     <form className="event-absences-range" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); setPage(1); }}>
       <label>{t.from}<input type="date" value={from} max="9999-12-01" onChange={event => move(event.target.value)} /></label>
       <label>{t.period}<select value={days} onChange={event => { setDays(Number(event.target.value)); setAwayOn(""); setPage(1); }}>
-        {[7,14,31].map(value => <option key={value}>{value}</option>)}
+        {[1,7,14,31].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <label>{t.category}<select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}>
         <option value="">{t.all}</option>

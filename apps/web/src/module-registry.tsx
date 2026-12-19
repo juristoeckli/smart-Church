@@ -18,6 +18,7 @@ export type CheckInAppointmentNavigation = CheckInAppointmentTarget & { accountI
 export type DirectorySearchNavigation = { query: string; requestId: number; onHandled: (requestId: number) => void };
 
 export interface ModuleContext {
+  absenceEvent?: { id: string; title: string; eventDate: string };
   language: UserLanguage;
   department: DepartmentProfile;
   departmentId: string;

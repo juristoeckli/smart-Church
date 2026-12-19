@@ -29,7 +29,7 @@ export function EventAbsencesModule(context: ModuleContext) {
   return <EventAbsencesPanel key={context.departmentId} {...context} />;
 }
 
-function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEntity }: ModuleContext) {
+function EventAbsencesPanel({ absenceEvent, department, departmentId, csrfToken, onNavigateEntity }: ModuleContext) {
   const [absences, setAbsences] = useState<Absence[]>([]);
   const conflictPanel = useRef<HTMLElement>(null);
   const [calendarScope, setCalendarScope] = useState(false);
@@ -45,8 +45,8 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
   const [appliedCategory, setAppliedCategory] = useState("");
   const [categories, setCategories] = useState<string[]>([]);
   const [canManage, setCanManage] = useState(false);
-  const [from, setFrom] = useState(() => absenceDay(department.timeZone));
-  const [to, setTo] = useState(() => addAbsenceDays(from, 60));
+  const [from, setFrom] = useState(() => absenceEvent?.eventDate ?? absenceDay(department.timeZone));
+  const [to, setTo] = useState(() => absenceEvent?.eventDate ?? addAbsenceDays(from, 60));
   const [draft, setDraft] = useState(() => newAbsenceDraft(department.timeZone));
   const [privateNote, setPrivateNote] = useState("");
   const [editingId, setEditingId] = useState("");
@@ -197,7 +197,11 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
         </div>}</article>)}</div> : <p className="event-absences-empty">You have not recorded any unavailable dates.</p>}
       </section>
     </div>
-    {canManage && <TeamAbsenceCalendar departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision}
+    {canManage && absenceEvent && onNavigateEntity && <button type="button" className="button button-secondary"
+      onClick={() => onNavigateEntity("event", absenceEvent.id)}>
+      ← <span data-no-translate>{absenceEvent.title} · {formatUserDate(absenceEvent.eventDate)}</span>
+    </button>}
+    {canManage && <TeamAbsenceCalendar initialDate={absenceEvent?.eventDate} departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision}
       onConflicts={(start, end, team, person) => {
         setFrom(start); setTo(end); setCategory(team); setAppliedCategory(team);
         setSearch(person); setAppliedSearch(person); setPage(1); setCalendarScope(true);
