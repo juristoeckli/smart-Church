@@ -120,6 +120,20 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
     && availablePeople.some(contact => contact.id === contactId) && groupCandidates.allowed(contactId);
   const previewRows = review?.result.rows.filter(row => included.includes(row.eventId)) ?? [];
   const needsReview = previewRows.filter(row => row.status !== "ready" || row.pendingSwaps);
+  const swapDates = previewRows.filter(row => row.pendingSwaps);
+  const [skipExceptions, skipSwaps] = {
+    en: ["Exclude exceptions and pending swaps", "Exclude dates with pending swaps"],
+    de: ["Ausnahmen und offene Tauschanfragen ausschließen", "Termine mit offenen Tauschanfragen ausschließen"],
+    fr: ["Exclure les exceptions et les échanges en attente", "Exclure les dates avec échanges en attente"],
+    it: ["Escludi eccezioni e scambi in sospeso", "Escludi date con scambi in sospeso"],
+  }[getActiveLanguage()];
+  function excludeReviewed(rows: PreviewRow[]) {
+    if (busy || review?.key !== key || rows.length >= included.length) return;
+    setExcluded(current => [...current, ...rows]);
+    setIssuesOnly(false);
+    setReview(undefined);
+    setError("");
+  }
   const filteredReview = issuesOnly && needsReview.length > 0;
   const canApply = !filteredReview && canReview && review?.key === key && review.result.readyCount > 0;
 
@@ -249,6 +263,16 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
         </li>)}</ul>
       </section>}
       {review && <>
+        {review.key === key && needsReview.length > 0 && <div className="actions">
+          {needsReview.length < included.length && <button className="button button-secondary" type="button"
+            disabled={Boolean(busy)} onClick={() => excludeReviewed(needsReview)}>
+            {skipExceptions} ({needsReview.length})
+          </button>}
+          {swapDates.length > 0 && swapDates.length < needsReview.length && <button className="button button-secondary" type="button"
+            disabled={Boolean(busy)} onClick={() => excludeReviewed(swapDates)}>
+            {skipSwaps} ({swapDates.length})
+          </button>}
+        </div>}
         {needsReview.length > 0 && <label><input type="checkbox" disabled={Boolean(busy)} checked={issuesOnly}
           onChange={e => setIssuesOnly(e.target.checked)} />
           {({ en: "Show only exceptions and pending swaps", de: "Nur Ausnahmen und offene Tauschanfragen", fr: "Exceptions et échanges en attente uniquement", it: "Solo eccezioni e scambi in sospeso" })[getActiveLanguage()]} ({needsReview.length}/{previewRows.length})
