@@ -215,6 +215,27 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
       assert.equal((await scoped(direct)).statusCode,400);
       console.log("PASS CCLI calendar permissions, direct links, generation, duplicates and unavailable filters");
     } finally { setServerModuleEnabled("church-calendar",enabled); }
+    await db.query(`
+      CREATE TEMP TABLE worship_song_categories(id uuid,department_id uuid,name text);
+      ALTER TABLE department_memberships ADD permissions text[] DEFAULT '{}';
+      ALTER TABLE worship_song_category_member_grants ADD permission text DEFAULT 'view';
+      ALTER TABLE worship_song_category_group_grants ADD permission text DEFAULT 'view';
+    `);
+    const category = (await db.query("SELECT category_id FROM worship_song_category_assignments WHERE song_id=$1",[song])).rows[0].category_id;
+    const deniedCategory = randomUUID();
+    await db.query("INSERT INTO worship_song_categories VALUES ($1,$2,'Choir'),($3,$2,'Private')",[category,dept,deniedCategory]);
+    await db.query("INSERT INTO worship_song_category_member_grants(department_id,category_id,user_id) VALUES($1,$2,$3)",[dept,category,reportMember]);
+    const categories = await reports.inject({url:"/api/modules/reports/song-categories",headers:{manager:"yes"}});
+    assert.deepEqual(categories.json(),[{id:category,name:"Choir"}]);
+    const byCategory = "&songCategoryId="+category;
+    assert.deepEqual((await catalog(byCategory)).json().songLinks,[song]);
+    assert.deepEqual((await catalog(byCategory+"&missingCcli=yes")).json().rows,[]);
+    assert.equal((await catalog("&songCategoryId="+deniedCategory)).statusCode,400);
+    assert.equal((await catalog("&songCategoryId=bad")).statusCode,400);
+    const categoryBook = worksheet((await catalog(byCategory+"&format=xlsx")).rawPayload);
+    assert.match(categoryBook,/Hymn/);
+    assert.doesNotMatch(categoryBook,/Unused hymn/);
+    assert.deepEqual((await drill(song,{songCategoryId:category})).map(row=>row.id),[eventId]);
     const result = await catalog();
     assert.equal(result.statusCode,200,result.body);
     assert.deepEqual(result.json().songLinks,[song,unused]);
@@ -230,6 +251,11 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
       method:"POST",url:"/api/modules/reports/ccli-selection?format=xlsx",headers:{manager:"yes"},
       payload:{filters:{from:"2020-03-01",to:"2020-03-01",includeUnusedSongs:"yes",...filters},songIds},
     });
+    assert.equal((await selection([song],{songCategoryId:category})).statusCode,200);
+    assert.equal((await selection([unused],{songCategoryId:category})).statusCode,409);
+    await db.query("DELETE FROM worship_song_category_member_grants WHERE category_id=$1",[category]);
+    assert.equal((await catalog(byCategory)).statusCode,400);
+    console.log("PASS CCLI category options, access revocation, combined filters and workbook");
     const chosen = await selection([unused]);
     assert.equal(chosen.statusCode,200,chosen.body.slice(0,130));
     const selectedBook = worksheet(chosen.rawPayload);

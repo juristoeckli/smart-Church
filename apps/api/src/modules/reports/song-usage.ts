@@ -52,16 +52,20 @@ function ccliEntries(includeUnused: boolean, filtered: boolean, calendar?: Calen
           THEN interval '1 day' ELSE interval '0' END) AT TIME ZONE COALESCE(zone.name,'UTC') <= statement_timestamp()
       END
       AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}
-    ${singleSong ? (calendar ? "AND song.id=$8::uuid" : "AND song.id=$7::uuid") : ""}
+    ${singleSong ? (calendar ? "AND song.id=$9::uuid" : "AND song.id=$8::uuid") : ""}
     ${catalog}
   )${calendar ? `, relevant_events AS (SELECT DISTINCT event_id FROM entries WHERE event_id IS NOT NULL),
     calendar_links AS (${eventCommunityCalendarLinksSql(calendar.appointments, calendar.generations)})` : ""}
   , matches AS (SELECT * FROM entries
   ${filtered ? `WHERE ($5::text IS NULL OR strpos(lower(title), lower($5)) > 0
     OR strpos(lower(authors), lower($5)) > 0 OR strpos(lower(ccli_number), lower($5)) > 0)
-    AND (NOT $6::boolean OR NULLIF(btrim(ccli_number),'') IS NULL)` : ""}
+    AND (NOT $6::boolean OR NULLIF(btrim(ccli_number),'') IS NULL)
+    AND ($7::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM worship_song_category_assignments assignment
+      WHERE assignment.department_id=$1 AND assignment.song_id=entries.song_id AND assignment.category_id=$7
+    ))` : ""}
   ${calendar ? `${filtered ? "AND" : "WHERE"} (event_id IS NULL OR event_id IN (
-    SELECT event_id FROM calendar_links WHERE calendar_id=$7::uuid))` : ""}
+    SELECT event_id FROM calendar_links WHERE calendar_id=$8::uuid))` : ""}
   )`;
 }
 
@@ -79,7 +83,7 @@ export function ccliEventsSql(calendar?: CalendarTables, reviewedOnly = false) {
     FROM (SELECT DISTINCT event_id,reviewed FROM matches ${reviewedOnly ? "WHERE reviewed" : ""}) used
     JOIN service_events event ON event.id=used.event_id AND event.department_id=$1
     ORDER BY event.event_date DESC,event.start_time DESC,event.id
-    LIMIT 51 OFFSET ${calendar ? "$9" : "$8"}::int`;
+    LIMIT 51 OFFSET ${calendar ? "$10" : "$9"}::int`;
 }
 
 export const ccliSongUsageSql = ccliReportSql(false);
