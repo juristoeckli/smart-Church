@@ -1,3 +1,5 @@
+import { responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
+import { ResponsiblePeople } from "./StaffingPerson";
 import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { csvCell, printHtml } from "./service-exports";
@@ -8,9 +10,9 @@ import { LiveRunSheetShortcut } from "./LiveRunSheet";
 import { DutyReminderTime } from "./DutyReminderTime";
 
 type Category = { key: string; name: string };
-type Role = { index: number; name: string; assignee: string; status: string; description?: string;
+type Role = { contactId?: string; index: number; name: string; assignee: string; status: string; description?: string;
   confirmedReminderAt?: string; unansweredReminderAt?: string; };
-type MatrixRow = { event: ServiceEvent; date: string; time: string; location: string; responsible: string; roles: Map<string, Role[]> };
+type MatrixRow = { event: ServiceEvent; date: string; time: string; location: string; responsible: string; people: ReturnType<typeof responsiblePeople>; roles: Map<string, Role[]> };
 type Matrix = { categories: Category[]; rows: MatrixRow[] };
 
 export function buildStaffingMatrix(
@@ -21,7 +23,7 @@ export function buildStaffingMatrix(
   formatTime: (event: ServiceEvent) => string,
   settings: ReadonlyMap<string, { name: string; sortOrder: number }> = new Map(),
 ): Matrix {
-  const names = new Map(contacts.map((person) => [person.id, `${person.firstName} ${person.lastName}`]));
+  const names = staffingDirectory(contacts);
   const categories = new Map<string, string>();
   const rows = events.flatMap((event) => {
     const roles = new Map<string, Role[]>();
@@ -30,18 +32,16 @@ export function buildStaffingMatrix(
       const category = position.category?.trim() ?? "";
       const key = category.toLowerCase();
       if (!categories.has(key)) categories.set(key, settings.get(key)?.name ?? (category || "No role category"));
-      const assignee = names.get(position.contactId ?? "") ?? position.assigneeName ?? (position.contactId ? "Assigned person unavailable" : "");
-      const status = position.responseStatus === "accepted" ? "Confirmed"
-        : position.responseStatus === "declined" ? "Declined" : position.contactId ? "Requested" : assignee ? "Assigned" : "Unfilled";
-      const role = { index, name: position.name, assignee, status, description: position.staffingRoleDescription,
+      const role = { index, name: position.name, ...staffingAssignment(position, names), description: position.staffingRoleDescription,
         confirmedReminderAt: position.lastConfirmedReminderEmailSentAt, unansweredReminderAt: position.lastUnansweredReminderEmailSentAt };
       const current = roles.get(key);
       if (current) current.push(role);
       else roles.set(key, [role]);
     });
     if (roles.size === 0) return [];
+    const people = responsiblePeople(event, names);
     return [{ event, date: formatDate(event.eventDate), time: formatTime(event), location: [event.location, event.room].filter(Boolean).join(" · "),
-      responsible: names.get(event.responsibleContactId ?? "") ?? "", roles }];
+      people, responsible: people.map(person => person.name).join(", "), roles }];
   });
   return { categories: [...categories].map(([key, name]) => ({ key, name })).sort((a, b) =>
     (settings.get(a.key)?.sortOrder ?? 0) - (settings.get(b.key)?.sortOrder ?? 0) || a.name.localeCompare(b.name)), rows };
@@ -92,7 +92,8 @@ export function CompareStaffingEvent({ event, checked, onToggle }: {
   </label>;
 }
 
-export function StaffingRosterMatrix({ matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
+export function StaffingRosterMatrix({ openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
+  openPerson?: (id: string) => void;
   matrix: Matrix;
   location: string;
   today: string;
@@ -143,11 +144,13 @@ export function StaffingRosterMatrix({ matrix, location, today, onOpenEvent, onO
           </div>
           <small>{[row.date, row.time, row.location].filter(Boolean).join(" · ")}</small>
           <CompareStaffingEvent event={row.event} checked={markedEvents.has(row.event.id)} onToggle={onToggleMarked} />
-          {row.responsible && <small>Responsible: {row.responsible}</small>}
+          {row.responsible && <small>Responsible: <ResponsiblePeople people={row.people} openPerson={openPerson} /></small>}
           {row.event.cancelledAt && <small>Cancelled</small>}
         </th>
         {matrix.categories.map(({ key }) => <td key={key}>{row.roles.has(key) ? <ul>
-          {row.roles.get(key)?.map((role) => <li key={role.index}><strong title={role.description}>{role.name}</strong><small>{roleSummary(role)}</small><DutyReminderTime confirmedAt={role.confirmedReminderAt} unansweredAt={role.unansweredReminderAt} />{role.description && <small className="staffing-role-description">{role.description}</small>}</li>)}
+          {row.roles.get(key)?.map((role) => <li key={role.index}><strong title={role.description}>{role.name}</strong><small>{role.contactId && openPerson
+            ? <><button className="staffing-person-link" type="button" data-no-translate onClick={() => openPerson(role.contactId!)}>{role.assignee}</button> · {role.status}</>
+            : roleSummary(role)}</small><DutyReminderTime confirmedAt={role.confirmedReminderAt} unansweredAt={role.unansweredReminderAt} />{role.description && <small className="staffing-role-description">{role.description}</small>}</li>)}
         </ul> : "—"}</td>)}
       </tr>)}</tbody>
     </table></div>
