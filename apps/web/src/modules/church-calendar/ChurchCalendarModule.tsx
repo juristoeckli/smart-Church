@@ -41,7 +41,8 @@ import { appointmentRecurrenceFromDraft, captureAppointmentTemplateTiming, match
 import { StaffingRoleSlotCounts } from "../../StaffingRoleSlotCounts";
 import { applyServiceRoleSlotCounts, eventDescriptionPlainText, type CalendarTemplateCreationSettings, type EventDescriptionReference, type PublicRegistrationEvent, type ServicePosition, type StaffingRoleSlotCount, type StaffingRoleSlotDefinition } from "@smart-church/contracts";
 import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "../../staffing-role-candidates";
-import { translateFor } from "../../i18n";
+import { translate, translateFor } from "../../i18n";
+import { canClaimServiceDuty, claimServiceDuty } from "../../service-duty-claim";
 import { publicText } from "../../public-translations";
 import { calendarRoleCounts, calendarSlotKeys } from "./calendar-role-slots";
 
@@ -187,6 +188,33 @@ function CalendarStaffing({ eventId, headers, realtime, csrfToken, onSaved }: {
   eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
 }) {
   const [needsAttention, setNeedsAttention] = useState(false);
+  const [claimNotice,setClaimNotice] = useState("");
+  const [claiming,setClaiming] = useState<number>();
+  const claimPending = useRef(false);
+  async function claim(position: ServicePosition & { slot: number }) {
+    if (claimPending.current || !csrfToken || !position.canClaim) return;
+    claimPending.current = true;
+    setClaiming(position.slot);
+    setClaimNotice("");
+    try {
+      const result = await claimServiceDuty(eventId,position.slot,position,headers["x-department-id"],csrfToken);
+      if (result.ok || result.status === 409) {
+        setPositions(rows => rows?.map(row => row.slot === position.slot ? { ...row, canClaim: false } : row));
+        setRetry(value => value+1);
+        onSaved();
+      }
+      if (result.ok) setClaimNotice(translate("events.selfClaimDone"));
+      else {
+        const problem = await result.json().catch(() => null);
+        setClaimNotice(problem?.error || translate(result.status === 409 ? "events.selfClaimConflict" : "events.selfClaimFailed"));
+      }
+    } catch {
+      setClaimNotice(translate("events.selfClaimFailed"));
+    } finally {
+      claimPending.current = false;
+      setClaiming(undefined);
+    }
+  }
   const [open, setOpen] = useState(false);
   const [retry, setRetry] = useState(0);
   const [positions, setPositions] = useState<(ServicePosition & { slot: number })[] | null>();
@@ -220,7 +248,7 @@ function CalendarStaffing({ eventId, headers, realtime, csrfToken, onSaved }: {
       if (controller.signal.aborted) return;
       const event = events.find(row => row.id === eventId);
       setPositions(event ? (event.positions ?? []).map((position,slot) => ({
-        ...position, slot, canRespond: !!position.canRespond && !event.importedFrom && !event.cancelledAt,
+        ...position, slot, canClaim: canClaimServiceDuty(event,position), canRespond: !!position.canRespond && !event.importedFrom && !event.cancelledAt,
       })).filter(position => position.name.trim()) : null);
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
     return () => controller.abort();
@@ -232,6 +260,7 @@ function CalendarStaffing({ eventId, headers, realtime, csrfToken, onSaved }: {
     if (!event.currentTarget.open) setPositions(undefined);
   }}>
     <summary className="church-calendar-signup-link">Service team</summary>
+    {open && claimNotice && <div role="status">{claimNotice}</div>}
     {open && (positions === null ? <div role="status">Staffing unavailable. <button type="button" onClick={() => setRetry(retry+1)}>Retry staffing</button></div>
       : !positions ? <div role="status">Loading team…</div>
       : !positions.length ? <div>No visible positions for this service.</div>
@@ -248,6 +277,11 @@ function CalendarStaffing({ eventId, headers, realtime, csrfToken, onSaved }: {
         return <div key={JSON.stringify([position.slot,position.name,position.contactId,position.responseStatus])}>
           <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>
           <div>{name || (position.contactId ? "Assigned" : "Unassigned")}{position.responseStatus && " · " + position.responseStatus}</div>
+          {position.canClaim && csrfToken && <button type="button" className="button button-secondary"
+            disabled={claiming !== undefined} onClick={() => void claim(position)}
+            aria-label={translate("events.selfClaimRole").replace("{position}", () => position.name)}>
+            {translate(claiming === position.slot ? "events.selfClaimPending" : "events.selfClaimAction")}
+          </button>}
           {position.canRespond && <CalendarDutyResponse position={position} slot={position.slot} eventId={eventId}
             headers={headers} csrfToken={csrfToken} onSaved={() => { setRetry(value => value+1); onSaved(); }} />}
         </div>;

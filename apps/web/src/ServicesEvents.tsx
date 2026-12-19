@@ -25,6 +25,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, Clipboa
 import { eventDescriptionPlainText, scheduleServicePlan, servicePlanHeadingDurations, type EventDescriptionReference, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate, translateFor, type TranslationKey } from "./i18n";
+import { canClaimServiceDuty, claimServiceDuty } from "./service-duty-claim";
 import { ServicePositionResponse, UndoDutyResponseButton, preservePositionResponses } from "./ServicePositionResponse";
 import { DutyAcceptanceForm, DutyDeclineForm } from "./DutyDeclineForm";
 import { ModuleTranslationHost, translateModuleText, type DirectorySearchNavigation } from "./module-registry";
@@ -1456,8 +1457,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }
 
   function claimButton(event: ServiceEvent, position: ServicePosition, index: number) {
-    if (!csrfToken || !position.canClaim || !position.staffingRoleId || position.contactId || position.assigneeName
-      || position.guestAssigneeName || position.churchToolsManaged || event.cancelledAt || event.importedFrom) return null;
+    if (!csrfToken || !canClaimServiceDuty(event,position)) return null;
     const key = event.id + ":" + index;
     const busy = claimingPositions.has(key);
     return <button className="button button-secondary" type="button" disabled={busy}
@@ -1473,12 +1473,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     pendingClaims.current.set(key, controller);
     setClaimingPositions(current => new Set([...current, key]));
     try {
-      const response = await fetch("/api/events/" + encodeURIComponent(event.id) + "/positions/" + index + "/claim", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
-        body: JSON.stringify({ expectedPositionName: position.name, staffingRoleId: position.staffingRoleId }),
-        signal: controller.signal,
-      });
+      const response = await claimServiceDuty(event.id,index,position,departmentId,csrfToken,controller.signal);
       if (controller.signal.aborted) return;
       const result = await response.json().catch(() => null) as { status?: string; error?: string } | null;
       if (controller.signal.aborted) return;
