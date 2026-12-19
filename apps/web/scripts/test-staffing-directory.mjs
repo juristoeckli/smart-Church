@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const morning = { eventDate: "2027-06-12", startTime: "10:00", endTime: "11:00" };
 const evening = { ...morning, startTime: "18:00", endTime: "19:00" };
@@ -41,6 +41,15 @@ assert.deepEqual(eventPreachers({ positions: [
   { name: "Preacher", contactId: "2", sourceResponseStatus: "declined" },
   { name: "Predigt Video", contactId: "2" }
 ] }, names), ["Pat Example", "Guest"]);
+const shared = { responsibleContactIds: ["1", "2", "1"] };
+assert.ok(matchesResponsibility(shared, "shared", names));
+assert.ok(matchesResponsibility(shared, "2", names));
+assert.ok(!matchesResponsibility(shared, "unavailable", names));
+assert.ok(!matchesResponsibility({ responsibleContactIds: ["1", "1"] }, "shared", names));
+assert.ok(matchesResponsibility({ responsibleContactIds: ["1", "3"] }, "unavailable", names));
+assert.ok(matchesResponsibility({ responsibleContactId: "unknown" }, "assigned", names));
+assert.ok(!matchesResponsibility({ responsibleContactId: "unknown" }, "unassigned", names));
+assert.ok(matchesResponsibility({ responsibleContactIds: [], responsibleContactId: "1" }, "unassigned", names));
 const people = responsiblePeople({ responsibleContactId:"2", responsibleContactIds:["1","2","1","3","unknown"] }, names);
 assert.deepEqual(people, [{id:"1",name:"Pat Example"},{id:"2",name:"Sam Test"}]);
 assert.deepEqual(responsiblePeople({ responsibleContactId:"2" }, names), [people[1]]);

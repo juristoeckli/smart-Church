@@ -4,6 +4,25 @@ export function responsibleIdsForEvent(event: ServiceEvent) {
   return [...new Set(event.responsibleContactIds ?? (event.responsibleContactId ? [event.responsibleContactId] : []))];
 }
 
+export const responsibilityFilters = [
+  ["unassigned", "No responsible person"],
+  ["assigned", "Has a responsible person"],
+  ["shared", "Multiple responsible people"],
+  ["unavailable", "Unavailable responsible contact"],
+] as const;
+
+export function matchesResponsibility(event: ServiceEvent, filter: string, directory: ReadonlyMap<string, string>) {
+  if (!filter) return true;
+  const ids = responsibleIdsForEvent(event);
+  switch (filter) {
+    case "unassigned": return ids.length === 0;
+    case "assigned": return ids.length > 0;
+    case "shared": return ids.length > 1;
+    case "unavailable": return ids.some(id => !directory.get(id));
+    default: return ids.includes(filter);
+  }
+}
+
 export function staffingDirectory(contacts: readonly Contact[]) {
   return new Map(contacts.filter(contact => !contact.archivedAt).map(contact =>
     [contact.id, [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim()]));

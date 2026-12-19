@@ -1,7 +1,7 @@
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -1264,7 +1264,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const presetKey = "smart-church:staffing-filters:" + JSON.stringify([accountId, departmentId]);
   function presetAvailable(row: StaffingPreset) {
     if (isChurchToolsRosterFilter(row.staffing) && !allowRosterReview) return false;
-    if (row.responsible && row.responsible !== "unassigned" && !responsibleContacts.some(person => person.id === row.responsible)) return false;
+    if (row.responsible && !responsibilityFilters.some(([value]) => value === row.responsible) && !responsibleContacts.some(person => person.id === row.responsible)) return false;
     if (row.category && !columnOptions.some(option => (option.key || UNCATEGORIZED_ROLE_FILTER) === row.category)) return false;
     if (!row.role) return true;
     const own = row.staffing === "mine" || row.staffing === "requested";
@@ -1297,8 +1297,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     return summary ? <small className="event-gathering-leaders" title={summary} data-no-translate>{summary}</small> : null;
   }
   const responsibleName = (event: ServiceEvent) => responsiblePeople(event, staffNames).map(person => person.name).join(", ");
-  const responsibleMatches = (event: ServiceEvent) => !canManage || !responsibleFilter
-    || (responsibleFilter === "unassigned" ? responsibleIdsForEvent(event).length === 0 : responsibleIdsForEvent(event).includes(responsibleFilter));
+  const responsibleMatches = (event: ServiceEvent) => !canManage || matchesResponsibility(event, responsibleFilter, staffNames);
   useEffect(() => setResponsibleFilter(""), [departmentId]);
   const comparisonAvailable = scheduleView === "list" || scheduleView === "roster";
   const comparingStaffing = comparisonAvailable && staffingComparison.onlyMarked;
@@ -2249,7 +2248,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           {columnOptions.length > 0 && !roleCategoryFilter && !showMyDuties && (scheduleView === "list" || scheduleView === "roster") &&
             <StaffingColumnPreferences options={columnOptions} preferences={staffingColumnPreferences} t={translateEventText}
               onSaved={() => setShowHiddenStaffingColumns(false)} />}
-          {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option><option value="unassigned">No responsible person</option>{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
+          {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option>{responsibilityFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
           {showStatus && hasScheduleFilters && <button type="button" className="button button-secondary event-clear-filters"
             onClick={clearScheduleFilters}>{({
               en: "Clear filters (keep dates)", de: "Filter löschen (Zeitraum behalten)",
