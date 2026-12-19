@@ -104,6 +104,15 @@ try {
   assert.deepEqual(hidden[0], local);
   assert.equal(hidden[1].contactId, undefined);
   assert.equal(hidden[1].sourceAssigneeName, concealedChurchToolsAssigneeLabel);
+  assert.equal((await refresh()).status, "current");
+  delete assignment.person;
+  Object.assign(assignment, { personId: 42, personName: "Fixture Pastor" });
+  const visible = await refresh();
+  assert.equal(visible.filled, 1);
+  assert.equal(visible.status, "updated");
+  assert.deepEqual(await roster(), filled);
+  assert.equal((await refresh()).status, "current");
+  console.log("PASS newly visible ChurchTools pastor after concealment and idempotent refresh");
   console.log("PASS mounted staffing refresh, permissions, fill, repeat, concealment and local slot preservation");
 } finally {
   globalThis.fetch = originalFetch;

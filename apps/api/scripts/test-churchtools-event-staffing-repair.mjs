@@ -131,6 +131,24 @@ const repeatedShield = reconcileChurchToolsStaffing(redacted.positions, [shield,
 assert.deepEqual(repeatedShield.positions, redacted.positions);
 assert.equal(repeatedShield.redacted, 0);
 
+const staleGuest = { ...redacted.positions[1], guestAssigneeName: "Stale guest" };
+const sanitized = reconcileChurchToolsStaffing([staleGuest], [shield], false, scope);
+assert.equal(sanitized.redacted, 1);
+assert.deepEqual(sanitized.positions, [redacted.positions[1]]);
+const visibleBand = { ...band, position: { ...band.position, sourceAssigneeName: "Current musician", sourceResponseStatus: "accepted" } };
+const restored = reconcileChurchToolsStaffing(redacted.positions, [visibleBand, pastor], false, scope);
+assert.equal(restored.filled, 1);
+assert.equal(restored.reviewRequired, 0);
+assert.equal(restored.positions[1].churchToolsStaffingConcealed, undefined);
+assert.equal(restored.positions[1].sourceAssigneeName, "Current musician");
+assert.equal(restored.positions[1].sourceResponseStatus, "accepted");
+assert.deepEqual(restored.positions[0], local);
+for (const candidates of [[band], [visibleBand, shield], [{ ...visibleBand, identityConflict: true }],
+  [{ ...visibleBand, position: { ...visibleBand.position, category: "Other" } }],
+  [{ ...visibleBand, unresolvedAssignee: true }]]) {
+  const blocked = reconcileChurchToolsStaffing(redacted.positions, candidates, false, scope);
+  assert.deepEqual(blocked.positions[1], redacted.positions[1]);
+}
 const submitted = [
   { ...local, name: "Greeting" },
   { name: "Band", category: " Music ", contactId, swapAllowed: false, qualificationIds: [...qualificationIds].reverse() },

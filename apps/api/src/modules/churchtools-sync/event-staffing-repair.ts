@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { concealedChurchToolsAssigneeLabel } from "./event-assignee.js";
+import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./event-assignee.js";
 import { churchToolsAgendaSourceId } from "./event-agenda.js";
 
 export type StoredChurchToolsStaffingPosition = Record<string, unknown> & {
@@ -118,11 +118,11 @@ export function reconcileChurchToolsStaffing(
     const currentPosition = current[index];
     if (concealed) {
       const { contactId, sourceAssigneeName, sourcePastorName, sourceResponseStatus, churchToolsAgendaGroup,
-        assigneeName, responseStatus, churchToolsStaffingServiceRef, churchToolsStaffingConcealed, churchToolsUnresolvedAssignee: _unresolved, ...role } = currentPosition;
+        assigneeName, guestAssigneeName, responseStatus, churchToolsStaffingServiceRef, churchToolsStaffingConcealed, churchToolsUnresolvedAssignee: _unresolved, ...role } = currentPosition;
       const currentSourceStatus = position?.sourceResponseStatus;
       concealedIndexes.push(index);
       if (contactId || sourceAssigneeName !== concealedChurchToolsAssigneeLabel || sourcePastorName || sourceResponseStatus !== currentSourceStatus
-        || churchToolsAgendaGroup || assigneeName || responseStatus) {
+        || churchToolsAgendaGroup || assigneeName || guestAssigneeName || responseStatus) {
         positions[index] = { ...role, churchToolsStaffingConcealed: true, sourceAssigneeName: concealedChurchToolsAssigneeLabel,
           ...(currentSourceStatus ? { sourceResponseStatus: currentSourceStatus } : {}) };
         redacted++;
@@ -156,7 +156,14 @@ export function reconcileChurchToolsStaffing(
         } : slot;
         identityChanged = true;
       }
-      if (matchingRole && position && hasVolunteer && vacant) {
+      // A previous privacy marker has no identity to reuse. Only accept the current
+      // source assignment after a unique reference match and an explicit visible name.
+      const newlyVisible = currentPosition.churchToolsStaffingConcealed === true
+        && currentPosition.sourceAssigneeName === concealedChurchToolsAssigneeLabel
+        && !currentPosition.contactId && !currentPosition.guestAssigneeName && !currentPosition.assigneeName
+        && !currentPosition.sourcePastorName && !candidate.identityConflict && !position?.churchToolsUnresolvedAssignee
+        && visibleName && visibleName !== label(unresolvedChurchToolsAssigneeLabel);
+      if (matchingRole && position && hasVolunteer && (vacant || newlyVisible)) {
         const { sourceResponseStatus: _oldStatus, responseStatus: _oldResponse, ...slot } = positions[index];
         positions[index] = {
           ...slot,
