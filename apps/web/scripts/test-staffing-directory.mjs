@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const names = staffingDirectory([
   {id:"1", firstName:"Pat", lastName:"Example"},
@@ -29,4 +29,13 @@ for (const [position, expected] of [
 ]) {
   assert.deepEqual(Object.keys(teamStaffingFilters).filter(filter => matchesTeamStaffing(position, filter)), expected);
 }
+const service = { title: "Gottesdienst", eventDate: "2026-11-29", room: "Saal", location: "Zürich",
+  description: "Advent", pastorNames: ["René Müller"], responsibleContactIds: ["2", "3"],
+  positions: [{ name: "Audio", category: "Technik", contactId: "1", assigneeName: "Name hidden in ChurchTools" },
+    { name: "Band", guestAssigneeName: "Élodie Weiß" }] };
+const search = (query, event = service) => matchesEventSearch(event, names, eventSearchTerms(query), "Worship", "29.11.2026");
+for (const query of ["MULLER rene", "sam technik", "Elodie weiss band", "29.11.2026 Saal",
+  "2026-11-29", "audio Zurich", "Worship Advent", "  "]) assert.ok(search(query), query);
+for (const query of ["Pat Example", "Archived", "ChurchTools", "Advent missing"]) assert.ok(!search(query), query);
+assert.ok(search("Pat Example", { ...service, positions: [{ name: "Audio", contactId: "1" }] }));
 console.log("PASS roster contacts, multiple responsibles, archived contacts, concealed names and guest status");

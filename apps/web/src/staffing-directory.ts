@@ -25,6 +25,29 @@ export function staffingAssignment(position: ServicePosition, directory: Readonl
   return { assignee, contactId, status };
 }
 
+function searchText(value: string) {
+  return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ß", "ss");
+}
+
+export function eventSearchTerms(query: string) {
+  return searchText(query).split(/\s+/).filter(Boolean);
+}
+
+export function matchesEventSearch(event: ServiceEvent, directory: ReadonlyMap<string, string>,
+  terms: readonly string[], kind: string, displayDate: string) {
+  if (!terms.length) return true;
+  const fields = [event.title, event.description, kind, event.location, event.room, event.eventDate, displayDate,
+    ...(event.pastorNames ?? []), ...responsiblePeople(event, directory).map(person => person.name)];
+  for (const position of event.positions ?? []) {
+    fields.push(position.name, position.category);
+    // Use the displayed identity only. A concealed assignment can still carry a linked contact ID.
+    const { assignee } = staffingAssignment(position, directory);
+    if (assignee !== "Name hidden in ChurchTools" && assignee !== "Assigned person unavailable") fields.push(assignee);
+  }
+  const text = searchText(fields.filter(Boolean).join(" "));
+  return terms.every(term => text.includes(term));
+}
+
 export const teamStaffingFilters = {
   unfilled: "Unfilled roles only",
   cover: "Needs cover (unfilled or declined)",

@@ -1,5 +1,5 @@
 import { VolunteerWorkload } from "./VolunteerWorkload";
-import { responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingDirectory, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -1014,17 +1014,17 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const detailsPlanSchedule = detailsEvent && !detailsEvent.isAllDay ? scheduleServicePlan(detailsEvent.timePlan ?? [], detailsEvent.startTime) : null;
   const upcomingEvents = useMemo(() => events.filter((event) => event.eventDate >= today), [events, today]);
   const thisMonthCount = events.filter((event) => event.eventDate.startsWith(currentMonth) && event.eventDate >= today).length;
+  const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
   const filteredEvents = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase();
+    const terms = eventSearchTerms(query);
     const filtered = events.filter((event) => {
       const matchesFilter = scheduleView === "attendance" || filter === "all" || (filter === "upcoming" ? event.eventDate >= today : event.eventDate < today);
-      const matchesQuery = !normalizedQuery || [event.title, event.location, eventKindLabel(event.kind), event.description]
-        .some((value) => value?.toLocaleLowerCase().includes(normalizedQuery));
+      const matchesQuery = !terms.length || matchesEventSearch(event, staffNames, terms, eventKindLabel(event.kind), formatEventDate(event.eventDate));
       return matchesFilter && matchesQuery && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)
         && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [events, filter, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
+  }, [events, staffNames, filter, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
   const staffingCategories = new Map(staffingCategoryDirectory.categories.map(category => [category.key, category]));
   const assignedCategoryNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -1064,7 +1064,6 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     && (!teamFilter || matchesTeamStaffing(position, teamFilter))
     && (!showMyDuties || Boolean(position.canRespond))
     && (!showMyRequests || (position.responseStatus ?? "pending") === "pending");
-  const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
   const responsibleContacts = useMemo(() => {
     const responsibleIds = new Set(events.flatMap(responsibleIdsForEvent));
     return contacts.filter((contact) => responsibleIds.has(contact.id) && !contact.archivedAt);
