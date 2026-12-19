@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, X } from "lucide-react";
-import { servicePlanSongDetails } from "./service-plan-song-details";
+import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 import type { Contact, ServiceEvent, WorshipSong } from "@smart-church/contracts";
 import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
@@ -14,7 +14,8 @@ import { getActiveLanguage, translate } from "./i18n";
 function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[], songs: WorshipSong[], teamNotes: ReturnType<typeof useLiveTeamNotes>, openPerson?: (id: string) => void, openSong?: LiveRunSheetProps["openSong"]) {
   if (item.isSectionHeading || item.songRestricted) return null;
   const song = item.songId ? songs.find(candidate => candidate.id === item.songId) : undefined;
-  const arrangement = song?.arrangements.find(candidate => candidate.id === item.arrangementId);
+  const arrangement = planArrangement(song, item.arrangementId);
+  const { chart, audio } = rehearsalLinks(song, arrangement);
   const notes = teamNotes.forItem(item.agendaItemId);
   const roles = effectiveServicePlanRoles(item);
   const people = servicePlanPeople(item, event.positions ?? [], contacts);
@@ -22,10 +23,10 @@ function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number],
   return notes.length || roles.length || people.length || text || song || item.notes?.trim() ? <small>
     {song && <span style={{ display: "block" }}>
       {openSong ? <button type="button" className="staffing-person-link" data-no-translate
-        onClick={() => openSong(song.id, arrangement?.id)}>{servicePlanSongDetails(song, arrangement)}</button>
+        onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement)}</button>
         : <span data-no-translate>{servicePlanSongDetails(song, arrangement)}</span>}
-      {arrangement?.chartUrl?.startsWith("https://") && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
-      {arrangement?.audioUrl?.startsWith("https://") && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
+      {chart && <> · <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
+      {audio && <> · <a href={audio} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
     </span>}
     {roles.length > 0 && <> · Roles: {roles.join(", ")}</>}
     {people.length > 0 && <> · People: <ServicePlanPeople people={people} openPerson={openPerson} /></>}

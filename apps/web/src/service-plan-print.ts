@@ -1,4 +1,4 @@
-import { servicePlanSongDetails } from "./service-plan-song-details";
+import { planArrangement, servicePlanSongDetails } from "./service-plan-song-details";
 import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type WorshipSong } from "@smart-church/contracts";
 import { effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
 import { printHtml } from "./service-exports";
@@ -47,7 +47,7 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
       return [{ section: `${title} · ${label} ${duration}` }];
     }
     const song = item.songRestricted || !item.songId ? undefined : songById.get(item.songId);
-    const arrangement = song?.arrangements.find((candidate) => candidate.id === item.arrangementId);
+    const arrangement = planArrangement(song, item.arrangementId);
     const songDetails = song ? [servicePlanSongDetails(song, arrangement), song.authors].filter(Boolean).join(" · ") : "";
     const roles = effectiveServicePlanRoles(item);
     const assignedNames = [...new Set([...roles.flatMap((role) => assigneesForRole?.(role) ?? []), ...(responsiblesForItem?.(item) ?? [])])];

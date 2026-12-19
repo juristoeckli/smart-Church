@@ -1,21 +1,12 @@
 import { WorshipFiles } from "./WorshipFiles";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
-import { activeDefaultArrangementId } from "./worship-song-filters";
 import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { useState } from "react";
 import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { getActiveLanguage, translate } from "./i18n";
 import { runSheetSections } from "./live-run-sheet-schedule";
-import { servicePlanSongDetails } from "./service-plan-song-details";
-
-function rehearsalUrl(value?: string) {
-  if (!value) return undefined;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
-  } catch { return undefined; }
-}
+import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 
 const songListLabels = {
   en: ["Print song list", "Export songs (CSV)", "Section", "Item", "Allow pop-ups to print this list."],
@@ -45,8 +36,7 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     if (!item.songId || item.isSectionHeading || item.songRestricted) return [];
     const song = catalog.get(item.songId);
     if (!song) return [];
-    const arrangementId = item.arrangementId ?? activeDefaultArrangementId(song);
-    const arrangement = song.arrangements.find(option => option.id === arrangementId);
+    const arrangement = planArrangement(song, item.arrangementId);
     return [{ item, index, song, arrangement, people: responsibility(item), length: formatArrangementDuration(arrangement?.durationSeconds) }];
   });
   if (!entries.length) return null;
@@ -82,8 +72,7 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
       const context = [timeAt(item, index), item.durationMinutes != null && item.durationMinutes + " " + translate("events.minuteSuffix"),
         sections.get(item), item.title !== song.title && item.title].filter(Boolean);
       const active = song.active && arrangement?.active ? arrangement : undefined;
-      const chart = rehearsalUrl(active?.chartUrl);
-      const audio = rehearsalUrl(active?.audioUrl);
+      const { chart, audio } = rehearsalLinks(song, active);
       const readOnly = { departmentId, csrfToken: "", canManage: false, canUpload: false };
       return <li key={item.agendaItemId ?? index}>
         {context.length > 0 && <div data-no-translate>{context.join(" · ")}</div>}

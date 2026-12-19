@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
-import { servicePlanSongDetails } from "../src/service-plan-song-details.ts";
+import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "../src/service-plan-song-details.ts";
 import { servicePlanPeople, servicePlanRoleAssignees, servicePlanResponsibilityText } from "../src/service-plan-responsibility-ui.ts";
 
 const hymn = {title:"Hymn", defaultKey:"C", bpm:90, timeSignature:"6/8"};
 assert.equal(servicePlanSongDetails(hymn), "Hymn · Key: C · 90 BPM · 6/8");
 assert.equal(servicePlanSongDetails(hymn, {name:"Acoustic",key:"D",bpm:110}), "Hymn · Acoustic · Key: D · 110 BPM · 6/8");
 assert.equal(servicePlanSongDetails(hymn, {name:"Band",timeSignature:"4/4"}), "Hymn · Band · Key: C · 90 BPM · 4/4");
+
+const choir = {id:"choir",name:"Choir",active:true,key:"F",chartUrl:"https://example.invalid/chart",audioUrl:"https://guest@example.invalid/audio"};
+const band = {id:"band",name:"Band",active:true,key:"E",audioUrl:"http://example.invalid/audio"};
+const song = {...hymn, active:true, arrangements:[choir,band], defaultArrangementId:"choir"};
+assert.equal(planArrangement(song),choir);
+assert.equal(planArrangement(song,"band"),band);
+assert.equal(planArrangement(song,"removed"),undefined);
+assert.deepEqual(rehearsalLinks(song,choir),{chart:choir.chartUrl,audio:undefined});
+assert.equal(rehearsalLinks(song,band).audio,undefined);
+assert.deepEqual(rehearsalLinks({...song,active:false},choir),{});
+choir.active=false;
+assert.equal(planArrangement(song),undefined);
+assert.equal(planArrangement(song,"choir"),choir);
+assert.deepEqual(rehearsalLinks(song,choir),{});
+console.log("PASS explicit and default arrangements, missing and archived selections and rehearsal links");
 
 const contacts = ["a", "b", "c", "d", "e"].map(id => ({
   id, firstName: ["a","b"].includes(id) ? "Sam" : "Private " + id, archivedAt: id === "c" ? "2025-12-01" : undefined,
