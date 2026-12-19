@@ -2203,7 +2203,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
         <EventSongUsageReview key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
-      {hasSongSequence && <EventSongSequence key={detailsEvent.id} plan={detailsEvent.timePlan ?? []}
+      {hasSongSequence && <EventSongSequence key={detailsEvent.id} title={detailsEvent.title}
+        context={[formatEventDate(detailsEvent.eventDate), eventTimeLabel(detailsEvent), departmentTimeZone, detailsEvent.location, detailsEvent.room].filter(Boolean).join(" · ")}
+        plan={detailsEvent.timePlan ?? []}
         songs={sequenceSongs} timeAt={detailsItemTime} openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} />}
       <EventPositionStaffNotes event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
