@@ -1,5 +1,6 @@
 // STAFFING_TEST_DATABASE_URL=... node --import tsx scripts/test-churchtools-staffing-run.mjs
 // Use a disposable PostgreSQL database. All fixture tables are session-local.
+import { churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
 import assert from "node:assert/strict";
 import { createCipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import Fastify from "fastify";
@@ -7,6 +8,12 @@ import pg from "pg";
 import { registerModuleRoutes } from "../src/modules/churchtools-sync/routes.ts";
 import { churchToolsStaffingRef } from "../src/modules/churchtools-sync/event-staffing-repair.ts";
 
+assert.equal(churchToolsAssigneeName({ name:"  Sound   TEAM " },"Sound Team"),"");
+assert.equal(churchToolsAssigneeName({ name:"Solo" },""),"");
+assert.equal(churchToolsAssigneeName({ name:"Guest" },"Band"),"Guest");
+assert.equal(churchToolsAssigneeName({ personName:"Visible", person:{icon:"user-shield",domainType:"person",domainAttributes:{firstName:"Hidden"}} },"Audio"),concealedChurchToolsAssigneeLabel);
+assert.equal(churchToolsAssigneeName({ person:{domainType:"group",domainAttributes:{firstName:"Hidden"}} },"Audio"),"");
+assert.equal(churchToolsAssigneeName({ person:{firstName:{},lastName:"Smith"} },"Audio"),"Smith");
 assert.ok(process.env.STAFFING_TEST_DATABASE_URL);
 const db = new pg.Client({ connectionString: process.env.STAFFING_TEST_DATABASE_URL });
 const app = Fastify();
@@ -53,7 +60,7 @@ try {
   }
   const events = [101,102].map(id => ({ id, startDate: new Date().toISOString(), name: "Service " + id, eventServices: [
     { id: 41, serviceId: 1, name: "Test Pastor", isValid: true },
-    { id: 42, serviceId: 2, name: "Test Tech", isValid: true },
+    { id: 42, serviceId: 2, person: { domainType: "person", domainAttributes: { firstName: "Test", lastName: "Tech" } }, isValid: true },
   ] }));
   globalThis.fetch = async url => {
     const { pathname, origin, searchParams } = new URL(url);
@@ -110,6 +117,7 @@ try {
   assert.equal(staffing.reviewEvents[0].id, second);
   const roster = async id => (await query("SELECT positions FROM service_events WHERE id=$1", [id])).rows[0].positions;
   assert.equal((await roster(event)).length, 2);
+  assert.ok((await roster(event)).some(position => position.sourceAssigneeName === "Test Tech"));
   const mixed = await roster(second);
   assert.equal(mixed.length, 2);
   assert.deepEqual(mixed[0], local);

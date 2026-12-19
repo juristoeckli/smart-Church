@@ -13,7 +13,7 @@ import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGrou
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
-import { concealedChurchToolsAssigneeLabel, isConcealedChurchToolsPerson } from "./event-assignee.js";
+import { churchToolsAssigneeName, isConcealedChurchToolsPerson } from "./event-assignee.js";
 import { readEventIndex } from "./event-index.js";
 import { churchToolsStaffingAssignmentId, churchToolsStaffingRef, reconcileChurchToolsStaffing, reviewManagedChurchToolsStaffing, uniqueChurchToolsStaffingRefs,
   type ChurchToolsStaffingCandidate, type StoredChurchToolsStaffingPosition } from "./event-staffing-repair.js";
@@ -1400,12 +1400,7 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
     const personId = concealed ? undefined : item.personId ?? domainPersonId ?? item.person?.id;
     const inlineCategory = firstText(item.serviceGroupName, item.serviceGroup?.name, item.service?.serviceGroup?.name);
     const category = (inlineCategory || firstText(serviceRoles.get(serviceId)?.category)).slice(0, 80);
-    const sourceAssigneeName = concealed ? concealedChurchToolsAssigneeLabel : firstText(
-      item.personName, item.person?.name, item.person?.displayName,
-      item.person?.domainType === "person" ? item.person.title : undefined,
-      [item.person?.firstName, item.person?.lastName].filter(Boolean).join(" "),
-      roleName ? item.name : undefined,
-    ).slice(0, 160);
+    const sourceAssigneeName = churchToolsAssigneeName(item, roleName);
     const sourceResponseStatus = (personId || sourceAssigneeName) && typeof item.isAccepted === "boolean"
       ? (item.isAccepted ? "accepted" : "pending") as "accepted" | "pending" : undefined;
     const assignmentId = churchToolsStaffingAssignmentId(item.id);
