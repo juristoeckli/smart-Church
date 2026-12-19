@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { registerMultiEventStaffing } from "../src/event-multi-event-staffing.ts";
+import { syncEventPositionResponses } from "../src/event-position-response-sync.ts";
 import Fastify from "fastify";
 import { registerStaffingSuggestions } from "../src/event-staffing-suggestions.ts";
 
@@ -36,6 +37,7 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
   const manager=randomUUID();
   registerMultiEventStaffing(app,{
     pool:{connect:async()=>client}, available:()=>true, validateMutation:()=>true,
+    syncResponses:syncEventPositionResponses,
     lockDepartmentForWrite:async()=>true, validateQualifications:async()=>null, validateCandidateGroup:async()=>null,
     resolveScope:async request=>{ request.authenticatedUser={id:manager}; return dept; }
   });
@@ -58,10 +60,10 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     await db.query("INSERT INTO service_staffing_roles VALUES($1,$2,false,null)",[staffingRoleId,dept]);
     await db.query("UPDATE service_events SET title='Sunday',room='Studio',positions=$1 WHERE id=ANY($2::uuid[])",
       [JSON.stringify([{name:"Audio",staffingRoleId}]),[target,overlapping]]);
-    const preview=async(eventIds, expectedRevision)=>{
+    const preview=async(eventIds, expectedRevision, expectedStatus=expectedRevision?409:200, confirm=false)=>{
       const res=await app.inject({method:"POST",url:"/api/events/staffing-bulk/"+(expectedRevision?"apply":"preview"),
-        payload:{contactId,staffingRoleId,eventIds,occupied:"skip",expectedRevision}});
-      assert.equal(res.statusCode,expectedRevision?409:200,res.body);
+        payload:{contactId,staffingRoleId,eventIds,occupied:"skip",expectedRevision,confirm}});
+      assert.equal(res.statusCode,expectedStatus,res.body);
       return res.json();
     };
     const both=await preview([target,overlapping]);
@@ -74,5 +76,40 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     await db.query("UPDATE service_events SET room='Hall' WHERE id=$1",[overlapping]);
     await preview([overlapping],later.revision);
     console.log("PASS bulk preview overlap, subset, room and stale revision protection");
+    await db.query(`
+      ALTER TABLE service_events ADD updated_at timestamptz;
+      ALTER TABLE event_position_responses ADD responded_at timestamptz, ADD last_confirmed_reminder_email_sent_at timestamptz,
+        ADD last_unanswered_reminder_email_sent_at timestamptz;
+      ALTER TABLE event_staffing_request_history ADD id uuid, ADD contact_name text, ADD position_index int,
+        ADD position_name text, ADD origin text, ADD decline_reason text, ADD confirmation_comment text;
+      ALTER TABLE service_staffing_roles ADD category text;
+      ALTER TABLE department_memberships ADD permissions text[];
+      ALTER TABLE app_users ADD is_service_user boolean, ADD must_change_password boolean, ADD can_change_password boolean;
+      CREATE TEMP TABLE service_staffing_role_watch_jobs(department_id uuid,user_id uuid,staffing_role_id uuid,event_id uuid,
+        category_key text,source_service_ref text,mode text,due_at timestamptz);
+      CREATE TEMP TABLE service_staffing_role_subscriptions(department_id uuid,user_id uuid,staffing_role_id uuid,mode text);
+      CREATE TEMP TABLE service_staffing_categories(department_id uuid, category_key text,member_visible boolean);
+    `);
+    const fresh=await preview([overlapping]);
+    assert.deepEqual(await preview([overlapping],fresh.revision,200),{applied:1,skipped:0});
+    await preview([overlapping],fresh.revision);
+    const assignments=await db.query("SELECT id,positions FROM service_events WHERE id=ANY($1::uuid[]) ORDER BY start_time",[[target,overlapping]]);
+    assert.deepEqual(assignments.rows.map(row=>row.positions[0].contactId),[undefined,contactId]);
+    const history=await db.query("SELECT event_id,status,origin FROM event_staffing_request_history WHERE contact_id=$1",[contactId]);
+    assert.deepEqual(history.rows,[{event_id:overlapping,status:"pending",origin:"roster"}]);
+    assert.deepEqual((await preview([target])).rows[0].reasons,["overlap"]);
+    await db.query("UPDATE service_events SET start_time='03:00',end_time='04:00' WHERE id=$1",[target]);
+    const direct=await preview([target],undefined,200,true);
+    await preview([target],direct.revision,409,false);
+    await preview([target],direct.revision,200,true);
+    const replies=await db.query("SELECT event_id,status,responded_at IS NOT NULL AS answered FROM event_position_responses WHERE contact_id=$1 ORDER BY status",[contactId]);
+    assert.deepEqual(replies.rows,[{event_id:target,status:"accepted",answered:true},{event_id:overlapping,status:"pending",answered:false}]);
+    for (const flag of ["churchToolsStaffingConcealed","churchToolsUnresolvedAssignee"]) {
+      await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([{name:"Audio",staffingRoleId,contactId,[flag]:true}]),target]);
+      const protectedRow=(await preview([target])).rows[0];
+      assert.deepEqual(protectedRow.reasons,["protected-slot"]);
+      assert.equal(protectedRow.positions[0].contactName,undefined);
+    }
+    console.log("PASS bulk apply request, confirmation, history, exclusion, replay and protected role privacy");
   } finally { await app.close(); }
 }

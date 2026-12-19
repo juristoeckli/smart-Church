@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { staffingAssignmentAvailability } from "./event-staffing-suggestions.js";
 
-export type StoredServicePosition = ServicePosition & { churchToolsAgendaGroup?: unknown };
+export type StoredServicePosition = ServicePosition & { churchToolsAgendaGroup?: unknown; churchToolsStaffingConcealed?: boolean; churchToolsUnresolvedAssignee?: boolean };
 
 type Dependencies = {
   pool: Pool | null;
@@ -61,6 +61,7 @@ function normalizeSelection(input: Input): Selection | undefined {
 
 export function isSourceManagedServicePosition(position?: StoredServicePosition) {
   return Boolean(position && (position.churchToolsManaged || position.churchToolsAgendaGroup
+    || position.churchToolsStaffingConcealed || position.churchToolsUnresolvedAssignee
     || position.sourceAssigneeName || position.sourcePastorName || position.sourceResponseStatus));
 }
 
@@ -138,7 +139,8 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
     }
     row.positions = matches.map(positionIndex => {
       const position = event.positions[positionIndex];
-      const contactName = position.contactId ? names.get(position.contactId.toLowerCase()) : position.guestAssigneeName;
+      const contactName = isSourceManagedServicePosition(position) ? undefined
+        : position.contactId ? names.get(position.contactId.toLowerCase()) : position.guestAssigneeName;
       return { positionIndex, name: position.name, occupied: Boolean(position.contactId || position.guestAssigneeName || isSourceManagedServicePosition(position)),
         ...(contactName ? { contactName } : {}) };
     });
