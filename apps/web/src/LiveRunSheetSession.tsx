@@ -22,7 +22,8 @@ function Countdown({ sample }: { sample: LiveSample }) {
   return <p role="timer">{display} {remaining >= 0 ? "remaining" : "over planned time"}</p>;
 }
 
-export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManage, children }: {
+export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManage, renderActiveDetails, children }: {
+  renderActiveDetails?: (index: number, title: string) => ReactNode;
   eventId: string; departmentId: string; csrfToken: string; canManage: boolean; children: ReactNode;
 }) {
   const [sample, setSample] = useState<LiveSample | null>(null);
@@ -117,7 +118,7 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
     {actionError && <p role="alert">{actionError}</p>}
     {sample?.status.requiresFinalization && <p role="status">{translate("events.liveRequiresFinalization")}</p>}
     {active && sample ? <>
-      <p role="status">{active.mode === "paused" ? "Paused" : "Live"} · <strong>{active.title}</strong></p>
+      <p role="status">{active.mode === "paused" ? "Paused" : "Live"} · <strong>{active.title}</strong>{renderActiveDetails?.(active.index, active.title)}</p>
       {Boolean(active.includedSongs?.length) && <div>
         <p>{translate("events.liveIncludedSongs")}</p>
         <ul>{active.includedSongs?.map((title, index) => <li key={index}>{title}</li>)}</ul>

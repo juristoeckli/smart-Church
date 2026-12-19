@@ -11,20 +11,51 @@ export function effectiveServicePlanRoles(item: Pick<ServicePlanItem, "position"
   });
 }
 
-export function servicePlanContactNames(item: Pick<ServicePlanItem, "responsibleContactIds">, contacts: Contact[]): string[] {
-  return (item.responsibleContactIds ?? []).flatMap((id) => {
-    const contact = contacts.find((candidate) => candidate.id.toLowerCase() === id.toLowerCase());
-    return contact ? [`${contact.firstName} ${contact.lastName}`.trim()] : [];
+type PlanPerson = { id?: string; name: string };
+
+function directPeople(item: Pick<ServicePlanItem, "responsibleContactIds">, contacts: Contact[]): PlanPerson[] {
+  return (item.responsibleContactIds ?? []).flatMap(id => {
+    const contact = contacts.find(candidate => !candidate.archivedAt && candidate.id.toLowerCase() === id.toLowerCase());
+    const name = contact && [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim();
+    return contact && name ? [{ id: contact.id, name }] : [];
   });
 }
 
-export function servicePlanRoleAssignees(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[]): string[] {
-  return effectiveServicePlanRoles(item).flatMap((role) => positions.flatMap((position) => {
-    if (position.name.trim().toLocaleLowerCase() !== role.toLocaleLowerCase()) return [];
-    const contact = contacts.find((candidate) => candidate.id === position.contactId);
-    const name = contact ? `${contact.firstName} ${contact.lastName}`.trim() : position.assigneeName ?? position.sourceAssigneeName;
-    return name ? [name] : [];
-  }));
+export function servicePlanContactNames(item: Pick<ServicePlanItem, "responsibleContactIds">, contacts: Contact[]) {
+  return directPeople(item, contacts).map(person => person.name);
+}
+
+function rolePeople(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[]): PlanPerson[] {
+  const people: PlanPerson[] = [];
+  for (const role of effectiveServicePlanRoles(item)) {
+    for (const position of positions) {
+      if (position.name.trim().toLocaleLowerCase() !== role.toLocaleLowerCase() || position.responseStatus === "declined") continue;
+      const hidden = "Name hidden in ChurchTools";
+      if (position.assigneeName === hidden || position.sourceAssigneeName === hidden) {
+        people.push({ name: hidden });
+        continue;
+      }
+      const contact = contacts.find(candidate => candidate.id === position.contactId);
+      if (contact?.archivedAt) continue;
+      const name = contact && [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim();
+      const fallback = position.assigneeName?.trim() || position.guestAssigneeName?.trim() || position.sourceAssigneeName?.trim();
+      if (contact && name) people.push({ id: contact.id, name });
+      else if (fallback) people.push({ name: fallback });
+    }
+  }
+  return people;
+}
+
+export function servicePlanRoleAssignees(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[]) {
+  return rolePeople(item, positions, contacts).map(person => person.name);
+}
+
+export function servicePlanPeople(item: ServicePlanItem, positions: ServicePosition[], contacts: Contact[]) {
+  const unique = new Map<string, PlanPerson>();
+  for (const person of [...rolePeople(item, positions, contacts), ...directPeople(item, contacts)]) {
+    unique.set(person.id ? "id:" + person.id : "text:" + person.name, person);
+  }
+  return [...unique.values()];
 }
 
 export function servicePlanResponsibilityText(item: ServicePlanItem, assigneesForRole?: (role: string) => string[]) {

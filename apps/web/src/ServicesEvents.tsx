@@ -32,7 +32,8 @@ import { translationsForModule } from "./modules/translations";
 import { mergeModuleTranslationOverrides } from "./modules/ui-translation-overrides";
 import { WorshipPlanning } from "./WorshipPlanning";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
-import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { ServicePlanPeople } from "./ServicePlanPeople";
+import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { EventAgendaGroupNotes } from "./EventAgendaGroupNotes";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
@@ -2043,7 +2044,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         calendarIndex={calendarIndex} usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
         onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setWorshipAgendaEventId(undefined); if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
 
-      {liveRunSheetEvent && <LiveRunSheetDialog key={departmentId + ":" + liveRunSheetEvent.id} event={liveRunSheetEvent}
+      {liveRunSheetEvent && <LiveRunSheetDialog openPerson={onOpenStaffProfile} key={departmentId + ":" + liveRunSheetEvent.id} event={liveRunSheetEvent}
         contacts={contacts} timeZone={departmentTimeZone} departmentId={departmentId} csrfToken={csrfToken} canManage={canManage}
         onClose={() => setLiveRunSheet(undefined)} />}
       {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>{!detailsEvent.cancelledAt && (detailsEvent.churchToolsSavedAttachmentSource ||
@@ -2143,7 +2144,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && Boolean(detailsEvent.timePlan?.length) &&
         <ServiceProjectionExports key={departmentId + ":" + detailsEvent.id} event={projectionEvent ?? detailsEvent} departmentId={departmentId}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
-      {!detailsEvent.cancelledAt && <LiveRunSheet key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
+      {!detailsEvent.cancelledAt && <LiveRunSheet openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
       {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
         eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
@@ -2157,14 +2158,14 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           ? `${timing.dayOffset ? `${timing.dayOffset > 0 ? "+" : ""}${timing.dayOffset}d ` : ""}${timing.startTime}`
           : translateEventText(item.timing === "before-service" ? "Before service" : "Service");
         const roles = effectiveServicePlanRoles(item);
-        const assignees = [...new Set([...servicePlanRoleAssignees(item, detailsEvent.positions ?? [], contacts), ...servicePlanContactNames(item, contacts)])];
+        const assignees = servicePlanPeople(item, detailsEvent.positions ?? [], contacts);
         const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts));
         return { itemId: item.agendaItemId, title: item.title, section, time, isHeading: item.isSectionHeading,
           duration: item.isSectionHeading ? formatHeadingDuration(detailsHeadingDurations.get(index) ?? 0)
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",
           item: <><strong>{item.title}</strong>{item.notes && <small>{item.notes}</small>}{song && <small>{servicePlanSongDetails(song, arrangement)}</small>}</>,
           responsibility: <>{roles.length > 0 && <span>{roles.join(", ")}</span>}
-            {assignees.length > 0 && <small>{assignees.join(", ")}</small>}{responsibilityText && <small>{responsibilityText}</small>}</>,
+            {assignees.length > 0 && <small><ServicePlanPeople people={assignees} openPerson={onOpenStaffProfile} /></small>}{responsibilityText && <small>{responsibilityText}</small>}</>,
         };
       })} />}</section>}{Boolean(detailsEvent.assetIds?.length) && <p className="event-details-summary">{translate("events.assets").replace("{assets}", resources.filter((resource) => detailsEvent.assetIds!.includes(resource.id)).map((resource) => resource.name).join(", "))}</p>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}>{translate("events.close")}</button>{canManage && !detailsEvent.importedFrom && <button className="button button-primary" type="button" onClick={() => { const event = detailsEvent; setDetailsEvent(null); setAttachmentNavigation(null); openEditModal(event); }}><Pencil size={14} />{translate("events.editEvent").replace("{title}", detailsEvent.title)}</button>}{canManage && !detailsEvent.importedFrom && <button className="button button-secondary" type="button" onClick={() => detailsEvent.cancelledAt ? void restoreEvent(detailsEvent) : openEventCancellation(detailsEvent)}>{detailsEvent.cancelledAt ? "Restore event" : "Cancel event"}</button>}</div></section></div>}
       {cancellationEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEventCancellation(); }}>
