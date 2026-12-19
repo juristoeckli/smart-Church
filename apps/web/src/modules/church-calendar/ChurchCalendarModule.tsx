@@ -171,10 +171,34 @@ function savedCalendarSelection(key?: string): string[] | null {
   } catch { return null; }
 }
 
-function CalendarStaffing({ eventId, headers }: { eventId: string; headers: Record<string,string> }) {
+function CalendarStaffing({ eventId, headers, realtime }: {
+  eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
+}) {
+  const [needsAttention, setNeedsAttention] = useState(false);
   const [open, setOpen] = useState(false);
   const [retry, setRetry] = useState(0);
   const [positions, setPositions] = useState<ServicePosition[] | null>();
+  useEffect(() => {
+    if (!open) return;
+    let timer: number | undefined;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setRetry(value => value + 1), 180);
+    };
+    const subscriptions = ["core:data:changed", "core:services:changed", "core:contacts:changed", "core:groups:changed", "module:churchtools-sync:changed"]
+      .map(topic => realtime?.subscribe(topic, event => {
+        if (event.departmentId && event.departmentId !== headers["x-department-id"]) return;
+        const payload = event.payload;
+        if (payload && typeof payload === "object" && "eventId" in payload && typeof payload.eventId === "string" && payload.eventId !== eventId) return;
+        refresh();
+      }));
+    window.addEventListener("focus", refresh);
+    return () => {
+      subscriptions.forEach(unsubscribe => unsubscribe?.());
+      window.removeEventListener("focus", refresh);
+      window.clearTimeout(timer);
+    };
+  }, [open, realtime, headers, eventId]);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
@@ -188,6 +212,8 @@ function CalendarStaffing({ eventId, headers }: { eventId: string; headers: Reco
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
     return () => controller.abort();
   }, [eventId, headers, open, retry]);
+  const attention = positions?.filter(row => row.responseStatus === "declined" || row.responseStatus === "pending"
+    || !(row.assigneeName || row.guestAssigneeName || row.contactId)) ?? [];
   return <details onToggle={event => {
     setOpen(event.currentTarget.open);
     if (!event.currentTarget.open) setPositions(undefined);
@@ -196,13 +222,21 @@ function CalendarStaffing({ eventId, headers }: { eventId: string; headers: Reco
     {open && (positions === null ? <div role="status">Staffing unavailable. <button type="button" onClick={() => setRetry(retry+1)}>Retry staffing</button></div>
       : !positions ? <div role="status">Loading team…</div>
       : !positions.length ? <div>No visible positions for this service.</div>
-      : positions.map((position,index) => {
+      : <>
+        <div>
+          <button type="button" aria-pressed={needsAttention} onClick={() => setNeedsAttention(value => !value)}>
+            {needsAttention ? "Show all positions" : "Unassigned, declined or pending"} ({needsAttention ? positions.length : attention.length})
+          </button>
+          <button type="button" onClick={() => setRetry(value => value+1)}>Refresh team</button>
+          {needsAttention && !attention.length && <p role="status">No outstanding positions.</p>}
+        </div>
+        {(needsAttention ? attention : positions).map((position,index) => {
         const name = position.assigneeName || position.guestAssigneeName;
         return <div key={index}>
           <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>
           <div>{name || (position.contactId ? "Assigned" : "Unassigned")}{position.responseStatus && " · " + position.responseStatus}</div>
         </div>;
-      }))}
+      })}</>)}
   </details>;
 }
 
@@ -1337,7 +1371,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {showBookingSummary && canOpenCheckIn(item) && <button type="button" className="church-calendar-event-link"
         aria-label={"Open Check-in for " + item.title} onClick={() => openCheckIn(item)}>Open Check-in</button>}
       {item.linkedEventCancelled && <span className="church-calendar-signup-link">Linked event cancelled</span>}
-      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} />}
+      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} />}
       {linkedEventId && onNavigateEntity && <button type="button" className="church-calendar-event-link" aria-label={`Open event for ${item.title}`} onClick={() => onNavigateEntity("event", linkedEventId)}>Open linked event</button>}
     </>;
   }
