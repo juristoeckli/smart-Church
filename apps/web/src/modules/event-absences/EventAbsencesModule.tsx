@@ -29,7 +29,7 @@ export function EventAbsencesModule(context: ModuleContext) {
   return <EventAbsencesPanel key={context.departmentId} {...context} />;
 }
 
-function EventAbsencesPanel({ absenceEvent, department, departmentId, csrfToken, onNavigateEntity }: ModuleContext) {
+function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departmentId, csrfToken, onNavigateEntity }: ModuleContext) {
   const [absences, setAbsences] = useState<Absence[]>([]);
   const conflictPanel = useRef<HTMLElement>(null);
   const [onlyEvent, setOnlyEvent] = useState(Boolean(absenceEvent));
@@ -245,7 +245,9 @@ function EventAbsencesPanel({ absenceEvent, department, departmentId, csrfToken,
         <div>{conflict.isAllDay ? translate("events.allDay") : [conflict.startTime, conflict.endTime].filter(Boolean).join("–")}</div>
       </td><td>{onNavigateEntity ? <button className="button button-quiet" type="button" onClick={() => onNavigateEntity("event", conflict.eventId)}>{conflict.eventTitle}</button> : conflict.eventTitle}
         <div data-no-translate>{[conflict.location, conflict.room].filter(Boolean).join(" · ")}</div>
-      </td><td>{conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
+      </td><td>{onOpenEventRole && conflict.roleNumber ? <button type="button" className="button button-quiet"
+        onClick={() => onOpenEventRole(conflict.eventId, { roleNumber: conflict.roleNumber!, role: conflict.role, contactId: conflict.contactId })}>
+        <span data-no-translate>{conflict.role}</span></button> : conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
         {(conflict.periods?.length ? conflict.periods : [conflict]).map((period, index) =>
           <div key={index}>{periodLabel(period, time)}{period.reason && <> · {reasons[period.reason]}</>}</div>)}
       </td> : <><td>{periodLabel(conflict, time)}</td><td>{conflict.reason ? reasons[conflict.reason] : "—"}</td></>}</tr>)}</tbody></table></div> : !conflictsLoading && !conflictsError && <p className="event-absences-empty">No assigned role conflicts match these filters.</p>}

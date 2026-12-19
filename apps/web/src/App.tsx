@@ -364,7 +364,7 @@ function WorkspaceApp() {
   useEffect(() => {
     if (page !== modulePage("event-absences")) setAbsenceOrigin(undefined);
   }, [page]);
-  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number; openAttachments?: boolean; openDuties?: boolean } | null>(null);
+  const [pendingEventNavigation, setPendingEventNavigation] = useState<{ id: string; requestId: number; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean } | null>(null);
   const [pendingResourceNavigation, setPendingResourceNavigation] = useState<{ id: string; requestId: number } | null>(null);
   const [pendingDirectorySearch, setPendingDirectorySearch] = useState<{ destination: FullSearchDestination; departmentId: string; query: string; requestId: number } | null>(null);
   const finishDirectorySearch = useCallback((requestId: number) => {
@@ -2037,6 +2037,11 @@ function WorkspaceApp() {
     setPage(modulePage(groupPostsDestination.id));
   } : undefined;
   const moduleContext = {
+    onOpenEventRole: page === modulePage("event-absences") && canManageEventAbsences
+      ? (id: string, roleTarget: import("./module-registry").EventRoleTarget) => {
+          setPendingEventNavigation({ id, requestId: ++entityNavigationRequestId.current, roleTarget });
+          setPage("Services & events");
+        } : undefined,
     absenceEvent: page === modulePage("event-absences") && canManageEventAbsences && absenceOrigin?.departmentId === department.id ? absenceOrigin : undefined,
     language: activeLanguage,
     department,
