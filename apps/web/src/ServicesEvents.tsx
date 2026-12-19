@@ -47,6 +47,7 @@ import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
 import { VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./VolunteerAvailability";
+import { AttendanceFilters, emptyAttendanceFilters } from "./AttendanceFilters";
 import { AttendanceTrends } from "./AttendanceTrends";
 import { MissingAttendance } from "./MissingAttendance";
 import { EventDateRangeControls, rangeLabel } from "./EventDateRangeControls";
@@ -821,9 +822,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const [filter, setFilter] = useState<EventFilter>("upcoming");
   const [customRange, setCustomRange] = useState<EventDateRange>();
   useEffect(() => setCustomRange(undefined), [departmentId]);
-  const [attendanceFrom, setAttendanceFrom] = useState("");
-  const [attendanceTo, setAttendanceTo] = useState("");
-  useEffect(() => { setAttendanceFrom(""); setAttendanceTo(""); }, [departmentId]);
+  const [attendanceFilters, setAttendanceFilters] = useState(emptyAttendanceFilters);
+  const { from: attendanceFrom, to: attendanceTo } = attendanceFilters;
+  useEffect(() => setAttendanceFilters(emptyAttendanceFilters), [departmentId]);
   const [roleCategoryFilter, setRoleCategoryFilter] = useState("");
   const [calendarFilter, setCalendarFilter] = useState("");
   const [appointmentTags, setAppointmentTags] = useState(() => new Set<string>());
@@ -1124,12 +1125,19 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     : [];
   const staffingMatrix = canManage && scheduleView === "roster" && eventsDepartmentId === departmentId
     ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel, staffingCategories) : null;
+  const attendanceLocations = useMemo(() => scheduleView === "attendance" && eventsDepartmentId === departmentId
+    ? [...new Set(events.map(event => event.location?.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : [],
+    [scheduleView, events, eventsDepartmentId, departmentId]);
+  const attendanceScope = scheduleView === "attendance" && eventsDepartmentId === departmentId
+    ? filteredEvents.filter(event => (!attendanceFilters.kind || event.kind === attendanceFilters.kind)
+      && (!attendanceFilters.location || event.location?.trim() === attendanceFilters.location))
+    : [];
   const attendanceDatesInvalid = Boolean(attendanceFrom && attendanceTo && attendanceFrom > attendanceTo);
-  const attendanceEvents = attendanceDatesInvalid ? [] : filterAttendanceDates(filteredEvents, attendanceFrom, attendanceTo);
+  const attendanceEvents = attendanceDatesInvalid ? [] : filterAttendanceDates(attendanceScope, attendanceFrom, attendanceTo);
   const attendanceCounts = sumAttendance(attendanceEvents);
   const priorFrom = attendanceFrom && previousYearDate(attendanceFrom);
   const priorTo = attendanceTo && previousYearDate(attendanceTo);
-  const priorAttendanceEvents = !attendanceDatesInvalid && priorFrom && priorTo ? filterAttendanceDates(filteredEvents, priorFrom, priorTo) : null;
+  const priorAttendanceEvents = !attendanceDatesInvalid && priorFrom && priorTo ? filterAttendanceDates(attendanceScope, priorFrom, priorTo) : null;
   const priorAttendanceCounts = priorAttendanceEvents?.length ? sumAttendance(priorAttendanceEvents) : null;
   const calendarDays = useMemo(() => {
     const [year, month] = calendarMonth.split("-").map(Number);
@@ -1624,8 +1632,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
 
   function downloadAttendanceReport() {
     const rows = [
-      [translate("events.date"), translate("events.gathering"), translate("events.type"), translate("events.adults"), translate("events.children"), translate("events.total"), translate("events.recordedAt")],
-      ...attendanceEvents.map((event) => [event.eventDate, event.title, eventKindLabel(event.kind), String(event.attendanceAdults ?? 0), String(event.attendanceChildren ?? 0), String((event.attendanceAdults ?? 0) + (event.attendanceChildren ?? 0)), event.attendanceRecordedAt ? formatUserDate(event.attendanceRecordedAt, true) : ""]),
+      [translate("events.date"), translate("events.gathering"), translate("events.type"), translate("events.adults"), translate("events.children"), translate("events.total"), translate("events.recordedAt"), translate("events.locationBuilding")],
+      ...attendanceEvents.map((event) => [event.eventDate, event.title, eventKindLabel(event.kind), String(event.attendanceAdults ?? 0), String(event.attendanceChildren ?? 0), String((event.attendanceAdults ?? 0) + (event.attendanceChildren ?? 0)), event.attendanceRecordedAt ? formatUserDate(event.attendanceRecordedAt, true) : "", event.location]),
     ];
     const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -1990,10 +1998,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           <StaffingRosterMatrix openPerson={onOpenStaffProfile} matrix={staffingMatrix} location={departmentLocation} today={today} onOpenEvent={setDetailsEvent} onOpenLiveRunSheet={openLiveRunSheet} onNotice={onNotice} markedEvents={staffingComparison.marked} onToggleMarked={toggleStaffingEvent} /></>) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={matchingResponsibleEvents} contacts={contacts} matchesCategory={roleCategoryMatches} onOpenEvent={setDetailsEvent} />) : scheduleView === "attendance" ? <div className="attendance-report">
           <div className="attendance-report-heading">
             <div>
-              <div className="form-row">
-                <label>Attendance from<input type="date" value={attendanceFrom} onChange={(event) => setAttendanceFrom(event.target.value)} /></label>
-                <label>Attendance through<input type="date" value={attendanceTo} onChange={(event) => setAttendanceTo(event.target.value)} /></label>
-              </div>
+              <AttendanceFilters today={today} kinds={eventKinds} locations={attendanceLocations}
+                filters={attendanceFilters} onChange={setAttendanceFilters} />
               {attendanceDatesInvalid ? <p role="alert">The start date must be on or before the end date.</p> : <>
                 <p>{translate("events.attendanceReportSummary").replace("{gatherings}", String(attendanceEvents.length)).replace("{visits}", String(attendanceCounts.adults + attendanceCounts.children))} · {translate("events.adults")}: {attendanceCounts.adults} · {translate("events.children")}: {attendanceCounts.children}</p>
                 {priorAttendanceEvents && !isLoading && !loadError && <p>
@@ -2008,7 +2014,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           {eventsDepartmentId === departmentId && !attendanceDatesInvalid && !isLoading && !loadError &&
             <AttendanceTrends current={attendanceEvents} previous={priorAttendanceEvents} />}
           {canManage && eventsDepartmentId === departmentId && !attendanceDatesInvalid && !isLoading && !loadError &&
-            <MissingAttendance key={departmentId} events={filteredEvents} today={today} from={attendanceFrom} to={attendanceTo}
+            <MissingAttendance key={departmentId} events={attendanceScope} today={today} from={attendanceFrom} to={attendanceTo}
               responsible={responsibleName} onOpen={setDetailsEvent} onRecord={openAttendance} />}
           <div className="table-scroll"><table className="people-table event-table attendance-report-table"><thead><tr><th>{translate("events.date")}</th><th>{translate("events.gathering")}</th><th>{translate("events.type")}</th><th>{translate("events.adults")}</th><th>{translate("events.children")}</th><th>{translate("events.total")}</th><th>{translate("events.recordedAt")}</th></tr></thead><tbody>
             {attendanceEvents.map((event) => <tr key={event.id}><td>{formatEventDate(event.eventDate)}</td><td><button className="event-name-trigger" type="button" onClick={() => setDetailsEvent(event)}>{event.title}</button></td><td>{eventKindLabel(event.kind)}</td><td>{event.attendanceAdults ?? 0}</td><td>{event.attendanceChildren ?? 0}</td><td>{(event.attendanceAdults ?? 0) + (event.attendanceChildren ?? 0)}</td><td>{event.attendanceRecordedAt ? formatUserDate(event.attendanceRecordedAt, true) : "—"}</td></tr>)}

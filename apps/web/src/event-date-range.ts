@@ -1,9 +1,9 @@
 export type EventDateRange = { from: string; to: string };
 
-export function schedulePeriod(today: string, period: "week" | "month" | "nextMonth"): EventDateRange {
+export function schedulePeriod(today: string, period: "week" | "month" | "nextMonth" | "previousMonth"): EventDateRange {
   const start = new Date(today + "T00:00:00Z");
   if (period === "week") start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
-  else start.setUTCMonth(start.getUTCMonth() + Number(period === "nextMonth"), 1);
+  else start.setUTCMonth(start.getUTCMonth() + Number(period === "nextMonth") - Number(period === "previousMonth"), 1);
   const end = new Date(start);
   if (period === "week") end.setUTCDate(start.getUTCDate() + 6);
   else end.setUTCMonth(start.getUTCMonth() + 1, 0);
