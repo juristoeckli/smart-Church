@@ -38,6 +38,21 @@ export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: st
   return usage;
 }
 
+/** Count a service once even when multiple matching versions were scheduled. */
+export function matchingArrangementUsage(usage: ReadonlyMap<string, SongUsageEvent[]>, allowed: ReadonlyMap<string, ReadonlySet<string>>) {
+  const result = new Map<string, SongUsageEvent[]>();
+  for (const [songId, versions] of allowed) {
+    const history = usage.get(songId);
+    if (!history || !versions.size) continue;
+    const matches = history.flatMap(event => {
+      const arrangements = event.arrangements.filter(id => id !== undefined && versions.has(id));
+      return arrangements.length ? [{ ...event, arrangements }] : [];
+    });
+    if (matches.length) result.set(songId, matches);
+  }
+  return result;
+}
+
 export function usageArrangementNames(song: WorshipSong, event: SongUsageEvent) {
   return event.arrangements.flatMap(id => {
     const arrangement = id && song.arrangements.find(item => item.id === id);

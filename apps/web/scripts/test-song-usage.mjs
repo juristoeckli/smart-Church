@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildWorshipSongUsage, songUsageRows } from "../src/worship-song-usage.ts";
+import { buildWorshipSongUsage, matchingArrangementUsage, songUsageRows } from "../src/worship-song-usage.ts";
 import { csvCell } from "../src/service-exports.ts";
 
 const song = { id: "a", title: "Song", authors: "Writer", ccliNumber: "123", arrangements: [
@@ -34,6 +34,15 @@ assert.deepEqual(songUsageRows([song], combined).map(row => row.slice(3, 5)), [
   [4, "2026-04-01"], [4, today], [4, today], [4, "2026-03-02"],
 ]);
 assert.deepEqual(buildWorshipSongUsage(future, today, { from: "2026-04-02", includeUpcoming: true }).get("a").map(row => row.id), ["outside"]);
+const mixed = buildWorshipSongUsage([...events,
+  { ...event, id: "unknown", timePlan: [{ songId: "a" }] },
+  { ...event, id: "band", timePlan: [{ songId: "a", arrangementId: "1" }] },
+], today, null);
+const exact = matchingArrangementUsage(mixed, new Map([["a", new Set(["2"])]]));
+assert.deepEqual(exact.get("a").map(row => row.id), ["later", "first"]);
+assert.deepEqual(songUsageRows([song], exact).map(row => [row[3], row[7]]), [[2, "Acoustic"], [2, "Acoustic"]]);
+assert.equal(matchingArrangementUsage(mixed, new Map([["a", new Set(["3"])]])).has("a"), false);
+assert.equal(mixed.get("a").find(row => row.id === "first").arrangements.length, 3);
 const upcoming = period => buildWorshipSongUsage(future, today, period, true).get("a")?.map(row => row.id);
 assert.deepEqual(upcoming(30), ["early", "today", "last"]);
 assert.deepEqual(upcoming(null), ["early", "today", "last", "outside"]);

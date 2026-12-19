@@ -18,7 +18,7 @@ import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingS
 import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 import { csvCell } from "./service-exports";
-import { buildWorshipSongUsage, songUsageRows, usageArrangementNames } from "./worship-song-usage";
+import { buildWorshipSongUsage, matchingArrangementUsage, songUsageRows, usageArrangementNames } from "./worship-song-usage";
 import { activeDefaultArrangementId, availableSongArrangements, collectAgendaSongs, songFilterKey, songMatchesArrangementFilters, worshipArrangementSourceName } from "./worship-song-filters";
 import { openServicePlanPrint } from "./service-plan-print";
 import { useAgendaTemplateCalendars } from "./service-plan-template-metadata";
@@ -74,6 +74,13 @@ const upcomingLabels = {
   de: ["Ab heute", "Nächste 30 Tage", "Nächste 90 Tage", "Zukünftiger Zeitraum", "Eingeplant", "In diesem Zeitraum nicht eingeplant", "Als Nächstes geplant", "Geplante Einsätze ({count})", "Liedplanung exportieren"],
   fr: ["À partir d’aujourd’hui", "30 prochains jours", "90 prochains jours", "Période à venir", "Planifié", "Non planifié sur cette période", "Prochaine utilisation", "À venir ({count})", "Exporter les chants prévus"],
   it: ["Da oggi", "Prossimi 30 giorni", "Prossimi 90 giorni", "Periodo futuro", "In programma", "Non in programma nel periodo", "Prossimo utilizzo", "In programma ({count})", "Esporta brani in programma"],
+};
+
+const exactUsageLabels = {
+  en: "Count only scheduled arrangements matching the key and source filters",
+  de: "Nur eingeplante Arrangements zählen, die den Filtern für Tonart und Quelle entsprechen",
+  fr: "Compter uniquement les arrangements programmés correspondant aux filtres de tonalité et de source",
+  it: "Conta solo gli arrangiamenti programmati che corrispondono ai filtri di tonalità e fonte",
 };
 
 const combinedUsageLabels = {
@@ -187,7 +194,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
   const rangeLabels = combinedUsageLabels[getActiveLanguage()];
   const customUsage = combined || periodValue === "custom";
   const usageRangeInvalid = customUsage && usageFrom !== "" && usageTo !== "" && usageFrom > usageTo;
-  const usage = useMemo(() => {
+  const [exactUsage, setExactUsage] = useState(false);
+  const songUsage = useMemo(() => {
     if (!usageEvents || usageRangeInvalid) return undefined;
     const period = customUsage ? { from: usageFrom, to: usageTo, includeUpcoming: combined } : periodValue === "all" ? null : Number(periodValue);
     const events = usageCalendar || usageAppointmentTags.size ? usageEvents.filter(event =>
@@ -307,6 +315,13 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
     const byId = new Map(songs.map(song => [song.id, song]));
     return [...planned.keys()].flatMap(id => { const song = byId.get(id); return song ? [song] : []; });
   }, [songs, songStatus, planned]);
+  const usage = useMemo(() => {
+    if (!songUsage || !exactUsage || (!keyFilter && !sourceFilter)) return songUsage;
+    const allowed = new Map(activeSongs.map(song => [
+      song.id, new Set(availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).map(item => item.id)),
+    ] as const));
+    return matchingArrangementUsage(songUsage, allowed);
+  }, [songUsage, exactUsage, activeSongs, planned, keyFilter, sourceFilter]);
   const arrangementFilters = useMemo(() => {
     const keys = new Map<string, string>();
     const sources = new Map<string, string>();
@@ -652,6 +667,10 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
           </select></label>}
         </div>}
         {!songDraft && usageEvents && <div className="form-row">
+          {(keyFilter || sourceFilter) && <label className="qualification-manager-active">
+            <input type="checkbox" checked={exactUsage} onChange={event => setExactUsage(event.currentTarget.checked)} />
+            {exactUsageLabels[getActiveLanguage()]}
+          </label>}
           <EventCalendarFilter index={calendarIndex} value={usageCalendar} onChange={setUsageCalendar} songUsage />
           <AppointmentTagFilter index={calendarIndex} calendar={usageCalendar} value={usageAppointmentTags} onChange={setUsageAppointmentTags} songUsage />
           <label>{translate("events.songUsagePeriod")}<select value={usagePeriod} onChange={event => {
