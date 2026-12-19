@@ -1752,12 +1752,25 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
+  const eventOnlyStaffing = (event: ServiceEvent) => !event.positions?.length &&
+    (event.pastorNames?.some(name => name.trim()) || Boolean(responsibleName(event)));
+  const hasReportRows = scheduleView === "list" && dutyRosterEvents.some(event =>
+    eventOnlyStaffing(event) || event.positions?.some(dutyPositionMatches));
+  function reportAssignments(event: ServiceEvent) {
+    if (eventOnlyStaffing(event)) return [{ category: "", role: "", assignee: "", response: "" }];
+    return orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position))
+      .map(({ position }) => {
+        const { assignee, status } = staffingAssignment(position, staffNames);
+        return { category: position.category?.trim() ?? "", role: position.name,
+          assignee: staffingPlaceholder(assignee) ?? assignee, response: status };
+      });
+  }
+
   function downloadStaffingReport() {
     const rows = [
       ["Date", "Event", "Type", "Start", "Location", "Responsible person", "Role category", "Role", "Assigned person", "Response", "Room", "Event status", "Pastor"],
-      ...dutyRosterEvents.flatMap((event) => orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position)).map(({ position }) => {
-        const { assignee, status: response } = staffingAssignment(position, staffNames);
-        return [event.eventDate, event.title, eventKindLabel(event.kind), event.isAllDay ? "All day" : event.startTime, event.location, responsibleName(event), position.category?.trim() ?? "", position.name, staffingPlaceholder(assignee) ?? assignee, response, event.room ?? "", event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? ""];
+      ...dutyRosterEvents.flatMap((event) => reportAssignments(event).map(({ category, role, assignee, response }) => {
+        return [event.eventDate, event.title, eventKindLabel(event.kind), event.isAllDay ? "All day" : event.startTime, event.location, responsibleName(event), category, role, assignee, response, event.room ?? "", event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? ""];
       })),
     ];
     const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
@@ -1813,9 +1826,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }
 
   function printStaffingReport() {
-    const rows = dutyRosterEvents.flatMap((event) => orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position)).map(({ position }) => {
-      const { assignee, status: response } = staffingAssignment(position, staffNames);
-      return `<tr><td>${printHtml(formatEventDate(event.eventDate))}</td><td>${printHtml(event.title)}${event.cancelledAt ? " <strong class=\"cancelled\">Cancelled</strong>" : ""}</td><td>${printHtml(event.isAllDay ? "All day" : event.startTime)}</td><td>${printHtml(event.location)}${event.room ? ` · ${printHtml(event.room)}` : ""}</td><td>${printHtml(responsibleName(event))}</td><td>${printHtml(position.category?.trim() ?? "")}</td><td>${printHtml(position.name)}</td><td>${printHtml(staffingPlaceholder(assignee) ?? assignee)}</td><td>${printHtml(response)}</td><td>${printHtml(event.pastorNames?.join(", ") ?? "")}</td></tr>`;
+    const rows = dutyRosterEvents.flatMap((event) => reportAssignments(event).map(({ category, role, assignee, response }) => {
+      return `<tr><td>${printHtml(formatEventDate(event.eventDate))}</td><td>${printHtml(event.title)}${event.cancelledAt ? " <strong class=\"cancelled\">Cancelled</strong>" : ""}</td><td>${printHtml(event.isAllDay ? "All day" : event.startTime)}</td><td>${printHtml(event.location)}${event.room ? ` · ${printHtml(event.room)}` : ""}</td><td>${printHtml(responsibleName(event))}</td><td>${printHtml(category)}</td><td>${printHtml(role)}</td><td>${printHtml(assignee)}</td><td>${printHtml(response)}</td><td>${printHtml(event.pastorNames?.join(", ") ?? "")}</td></tr>`;
     }));
     if (rows.length === 0) return;
     const popup = window.open("", "_blank", "width=1000,height=750");
@@ -2098,7 +2110,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           {eventsDepartmentId === departmentId && <button className="button button-secondary" type="button" onClick={() => setDutyPreferencesOpen(true)}>{translateEventText("My duty preferences")}</button>}
           {onOpenAbsenceConflicts && <button className="button button-secondary" type="button" onClick={() => onOpenAbsenceConflicts()}>Absence conflicts</button>}
           {showMyDuties && scheduleView === "list" && <OwnDutyExports rows={ownDutyRows} departmentLocation={departmentLocation} pendingOnly={showMyRequests} onNotice={onNotice} />}
-          {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={downloadStaffingReport} disabled={!dutyRosterEvents.some((event) => (event.positions ?? []).some(dutyPositionMatches))}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={printStaffingReport} disabled={!dutyRosterEvents.some((event) => (event.positions ?? []).some(dutyPositionMatches))}><Printer size={15} />Print staffing</button></>}
+          {canManage && scheduleView === "list" && <><button className="button button-secondary" type="button" onClick={downloadStaffingReport} disabled={!hasReportRows}><Download size={15} />Export staffing</button><button className="button button-secondary" type="button" onClick={printStaffingReport} disabled={!hasReportRows}><Printer size={15} />Print staffing</button></>}
         </div>
 
 
