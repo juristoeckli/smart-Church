@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
+import { conflictingVolunteerSlots } from "./staffing-directory";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
@@ -70,7 +71,9 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
-export function MultiEventStaffing({ coverageRoleId, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+  schedule: ServiceEvent[];
+  onOpenSlot: (event: ServiceEvent, index: number) => void;
   coverageRoleId?: string;
   eventIds: readonly string[];
   markedEvents: ServiceEvent[];
@@ -120,6 +123,12 @@ export function MultiEventStaffing({ coverageRoleId, eventIds, markedEvents, rol
   const canReview = included.length > 0 && eventIds.length >= 2 && included.length <= maxEvents && roleOptions.some(role => role.id === staffingRoleId)
     && availablePeople.some(contact => contact.id === contactId) && groupCandidates.allowed(contactId);
   const previewRows = review?.result.rows.filter(row => included.includes(row.eventId)) ?? [];
+  const conflicts = new Map<string, ReturnType<typeof conflictingVolunteerSlots>>();
+  if (review?.key === key) for (const row of previewRows) {
+    if (!row.reasons?.includes("overlap")) continue;
+    const target = markedEvents.find(item => item.id === row.eventId);
+    if (target) conflicts.set(row.eventId, conflictingVolunteerSlots(target, schedule, contactId));
+  }
   const needsReview = previewRows.filter(row => row.status !== "ready" || row.pendingSwaps);
   const firstVacancies = previewRows.flatMap(row => {
     if (row.status !== "choose-slot" || slots[row.eventId] !== undefined) return [];
@@ -322,6 +331,12 @@ export function MultiEventStaffing({ coverageRoleId, eventIds, markedEvents, rol
                 </select> : row.positions?.[0] ? <>{row.positions[0].name}{row.positions[0].occupied && <small>{assignmentLabel(row.positions[0])}</small>}</> : "—"}</td>
             <td>{translate(statusKey[row.status])}
               {row.reasons?.map(reason => reasonKey[reason as keyof typeof reasonKey]).filter(Boolean).map((label, i) => <small key={i}>{translate(label)}</small>)}
+              {conflicts.get(row.eventId)?.map(({ event, slot }) => <div key={event.id + ":" + slot.roleNumber}>
+                <button type="button" className="staffing-person-link" disabled={Boolean(busy)} data-no-translate
+                  onClick={() => onOpenSlot(event, slot.roleNumber - 1)}>
+                  {[eventDetails({ ...event, allDay: event.isAllDay }), event.title, slot.category, slot.role].filter(Boolean).join(" · ")}
+                </button>
+              </div>)}
               {review.key === key && row.overlappingEventIds?.length ? <div>
                 <ul>{previewRows.filter(other => row.overlappingEventIds?.includes(other.eventId)).map(other =>
                   <li key={other.eventId} data-no-translate>{other.title} · {eventDetails(other)}</li>)}</ul>

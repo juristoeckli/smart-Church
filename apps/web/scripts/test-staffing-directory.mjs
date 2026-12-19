@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const names = staffingDirectory([
   {id:"1", firstName:"Pat", lastName:"Example"},
@@ -84,6 +84,14 @@ assert.deepEqual(visibleDutySlots({positions: [
   {contactId:"1", roleNumber:2, role:"Audio", category:"Tech"},
   {contactId:"1", roleNumber:4, role:"Moderation", category:"Stage"},
 ]);
+const collision = conflictingVolunteerSlots(active, [
+  active, { ...overlap, positions: [
+    {name:"Private",contactId:"1",sourceAssigneeName:"Name hidden in ChurchTools"},
+    {name:"Audio",contactId:"1"}, {name:"Video",contactId:"2"},
+    {name:"Band",contactId:"1",sourceResponseStatus:"declined"},
+  ] }, { ...overlap, id:"adjacent",startTime:"01:00",positions:[{name:"Other",contactId:"1"}] },
+], "1");
+assert.deepEqual(collision.map(({event,slot}) => [event.id,slot.roleNumber,slot.role]), [["other",2,"Audio"]]);
 const selectedDuties = new Map([["1", new Set(["old"])]]);
 const conflicts = overlappingDuties([overlap, active, { ...overlap, id:"adjacent", startTime:"01:00" },
   { ...overlap, id:"private", positions:[{contactId:"1",assigneeName:"Name hidden in ChurchTools"}] },

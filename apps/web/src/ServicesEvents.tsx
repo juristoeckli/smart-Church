@@ -2197,7 +2197,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             )}
           </>}
           {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length >= 2 &&
-            <MultiEventStaffing key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
+            <MultiEventStaffing schedule={events} onOpenSlot={openRosterSlot} key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
               markedEvents={events.filter(item => staffingComparison.marked.has(item.id))}
               roles={staffingRoleCatalog.roles} contacts={contacts} groups={staffingGroups} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
               onApplied={(result, keepSelection) => {
@@ -2220,7 +2220,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;
             const ids = dates.map(item => item.id).sort();
-            return <MultiEventStaffing key={JSON.stringify([departmentId, roleId, ...ids])} coverageRoleId={role.id}
+            return <MultiEventStaffing schedule={events} onOpenSlot={openRosterSlot} key={JSON.stringify([departmentId, roleId, ...ids])} coverageRoleId={role.id}
               eventIds={ids} markedEvents={dates} roles={[role]} contacts={contacts} groups={staffingGroups}
               departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
               onApplied={result => {

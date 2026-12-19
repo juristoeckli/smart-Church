@@ -92,6 +92,18 @@ function visibleDuties(event: ServiceEvent) {
   return visibleDutySlots(event).map(slot => slot.contactId);
 }
 
+export function conflictingVolunteerSlots(target: ServiceEvent, events: ServiceEvent[], contactId: string) {
+  if (!contactId || target.cancelledAt) return [];
+  const [start, end] = eventWindow(target);
+  return events.flatMap(event => {
+    if (event.id === target.id || event.cancelledAt) return [];
+    const [from, until] = eventWindow(event);
+    if (!(from < end && start < until)) return [];
+    return visibleDutySlots(event).filter(slot => slot.contactId === contactId && slot.role)
+      .map(slot => ({ event, slot }));
+  });
+}
+
 export function overlappingDuties(events: ServiceEvent[], selected: ReadonlyMap<string, ReadonlySet<string>>) {
   type Slot = { event: ServiceEvent; start: number; end: number };
   const slots: Slot[] = [];
