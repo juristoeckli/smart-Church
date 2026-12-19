@@ -4214,6 +4214,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         if (imported || filled || result.redacted || result.adopted || result.contactsLinked || result.responsesUpdated || result.identityChanged) {
           await db.query("UPDATE service_events SET positions=$3::jsonb,updated_at=now() WHERE id=$1 AND department_id=$2",
             [eventId, dept, JSON.stringify(result.positions)]);
+          await queueChurchToolsMappedStaffingWatchChanges(db, {
+            departmentId: dept, eventId, previous, next: result.positions,
+          });
         }
         await db.query("COMMIT");
         const status = imported || filled || redacted || result.contactsLinked || result.reopened || result.responsesUpdated ? "updated" : reviewRequired ? "review_required" : candidates.length ? "current" : "no_visible_staffing";

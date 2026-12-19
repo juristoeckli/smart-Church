@@ -52,7 +52,9 @@ try {
     assert.ok(data, url);
     return Response.json({ data });
   };
-  const query = db.query.bind(db);
+  // Resolve the production availability probe against this isolated session's mapping table.
+  const query = (sql, params) => db.query(sql.replace("public.churchtools_event_staffing_role_mappings",
+    "pg_temp.churchtools_event_staffing_role_mappings"),params);
   registerModuleRoutes(app, {
     pool: { query, connect: async () => ({ query, release() {} }) },
     isDatabaseReady: () => true,
@@ -82,10 +84,36 @@ try {
   assert.equal(calls, 0);
   assert.equal((await refresh()).imported, 1);
   assert.equal((await roster())[1].contactId, undefined);
+  const serviceRef = (await roster())[1].churchToolsStaffingServiceRef;
+  assert.ok(serviceRef);
+  const role = randomUUID(), subscriber = randomUUID(), restricted = randomUUID();
+  await db.query(`
+    ALTER TABLE service_events ADD event_date date DEFAULT CURRENT_DATE+2, ADD is_all_day boolean DEFAULT false, ADD start_time time DEFAULT '10:00';
+    CREATE TEMP TABLE churchtools_event_staffing_role_mappings(department_id uuid,instance_url text,source_service_ref text,staffing_role_id uuid);
+    CREATE TEMP TABLE service_staffing_roles(department_id uuid,id uuid,category text,archived_at timestamptz);
+    CREATE TEMP TABLE service_staffing_role_subscriptions(department_id uuid,user_id uuid,staffing_role_id uuid,mode text);
+    CREATE TEMP TABLE service_staffing_role_watch_jobs(department_id uuid,user_id uuid,staffing_role_id uuid,event_id uuid,
+      category_key text,source_service_ref text,mode text,due_at timestamptz);
+    CREATE TEMP TABLE departments(id uuid,time_zone text);
+    CREATE TEMP TABLE service_staffing_categories(department_id uuid,category_key text,member_visible boolean);
+    CREATE TEMP TABLE department_memberships(department_id uuid,user_id uuid,role text,permissions text[]);
+    CREATE TEMP TABLE app_users(id uuid,is_enabled boolean,is_service_user boolean,must_change_password boolean,can_change_password boolean);
+  `);
+  await query("INSERT INTO churchtools_event_staffing_role_mappings VALUES($1,$2,$3,$4)",[dept,instance,serviceRef,role]);
+  await query("INSERT INTO service_staffing_roles VALUES($1,$2,'Team',NULL)",[dept,role]);
+  await query("INSERT INTO departments VALUES($1,'Europe/Zurich')",[dept]);
+  await query("INSERT INTO service_staffing_categories VALUES($1,'team',false)",[dept]);
+  for (const id of [subscriber,restricted]) {
+    await query("INSERT INTO app_users VALUES($1,true,false,false,true)",[id]);
+    await query("INSERT INTO department_memberships VALUES($1,$2,$3,'{}')",[dept,id,id===subscriber?"site_admin":"member"]);
+    await query("INSERT INTO service_staffing_role_subscriptions VALUES($1,$2,$3,'instant')",[dept,id,role]);
+  }
+  const jobs = async () => (await query("SELECT user_id,event_id,source_service_ref FROM service_staffing_role_watch_jobs")).rows;
   Object.assign(assignment, { personId: 42, personName: "Fixture Pastor", isAccepted: true });
   const update = await refresh();
   assert.equal(update.filled, 1);
   assert.equal(update.status, "updated");
+  assert.deepEqual(await jobs(),[{user_id:subscriber,event_id:event,source_service_ref:serviceRef}]);
   const filled = await roster();
   assert.equal(filled.length, 2);
   assert.equal(filled[1].contactId, person);
@@ -112,6 +140,15 @@ try {
   assert.equal(visible.status, "updated");
   assert.deepEqual(await roster(), filled);
   assert.equal((await refresh()).status, "current");
+  assert.equal((await jobs()).length,1,"repeat, conflicts, concealment and visibility restoration stay silent");
+  assignment.isAccepted=false;
+  assert.equal((await refresh()).responsesUpdated,1);
+  assert.equal((await jobs()).length,2);
+  await query("UPDATE service_staffing_roles SET archived_at=now()");
+  assignment.isAccepted=true;
+  assert.equal((await refresh()).responsesUpdated,1);
+  assert.equal((await jobs()).length,2,"retired role does not notify");
+  console.log("PASS manual refresh queues mapped changes for eligible subscribers only");
   console.log("PASS newly visible ChurchTools pastor after concealment and idempotent refresh");
   console.log("PASS mounted staffing refresh, permissions, fill, repeat, concealment and local slot preservation");
 } finally {
