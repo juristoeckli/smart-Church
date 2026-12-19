@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { servicePlanSongDetails } from "../src/service-plan-song-details.ts";
 import { servicePlanPeople, servicePlanRoleAssignees, servicePlanResponsibilityText } from "../src/service-plan-responsibility-ui.ts";
+
+const hymn = {title:"Hymn", defaultKey:"C", bpm:90, timeSignature:"6/8"};
+assert.equal(servicePlanSongDetails(hymn), "Hymn · Key: C · 90 BPM · 6/8");
+assert.equal(servicePlanSongDetails(hymn, {name:"Acoustic",key:"D",bpm:110}), "Hymn · Acoustic · Key: D · 110 BPM · 6/8");
+assert.equal(servicePlanSongDetails(hymn, {name:"Band",timeSignature:"4/4"}), "Hymn · Band · Key: C · 90 BPM · 4/4");
 
 const contacts = ["a", "b", "c", "d", "e"].map(id => ({
   id, firstName: ["a","b"].includes(id) ? "Sam" : "Private " + id, archivedAt: id === "c" ? "2025-12-01" : undefined,

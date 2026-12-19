@@ -1,4 +1,5 @@
-import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
+import { servicePlanSongDetails } from "./service-plan-song-details";
+import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type WorshipSong } from "@smart-church/contracts";
 import { effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
 import { printHtml } from "./service-exports";
 
@@ -21,12 +22,7 @@ export function servicePlanSectionHeading(plan: ServicePlanItem[], index: number
   return section !== previous ? section ?? "Unsectioned items" : undefined;
 }
 
-export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipSongArrangement): string {
-  const key = arrangement?.key || song.defaultKey;
-  const bpm = arrangement?.bpm ?? song.bpm;
-  const meter = arrangement?.timeSignature || song.timeSignature;
-  return [song.title, arrangement?.name, key && `Key: ${key}`, bpm && `${bpm} BPM`, meter].filter(Boolean).join(" · ");
-}
+export { servicePlanSongDetails };
 type ServicePlanPrintRow = { section: string } | {
   number: number; start: string; minutes: string | number; title: string; notes?: string;
   roles: string; assignedNames: string; responsibilityText?: string; songDetails: string;
