@@ -255,7 +255,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
           t("ChurchTools staffing: {named} named, {idOnly} ID only, {hidden} hidden, {vacant} vacant. Responses: {accepted} accepted, {pending} pending."))}</p>}
         {staffingSummary.unmatchedPositions && staffingSummary.mixedEventsForReview
           ? <p>{mixedRosterNotice(staffingSummary.unmatchedPositions, staffingSummary.mixedEventsForReview)}</p> : null}
-        <StaffingReviewEvents unresolved key={"unresolved:" + departmentId + ":" + status?.lastSyncAt}
+        <StaffingReviewEvents unresolved repair={{ csrfToken, t }} key={"unresolved:" + departmentId + ":" + status?.lastSyncAt}
           departmentId={departmentId} initial={{}} onOpenEvent={onOpenEvent} reload={load} />
         <StaffingReviewEvents key={departmentId + ":" + status?.lastSyncAt + ":" + Boolean(staffingResult)} departmentId={departmentId}
           initial={staffingSummary} onOpenEvent={onOpenEvent} lastSyncAt={status?.lastSyncAt} reload={load} />

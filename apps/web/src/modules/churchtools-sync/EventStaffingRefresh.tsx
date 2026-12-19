@@ -14,7 +14,8 @@ type StaffingRefreshResult = {
   code?: string;
 };
 
-export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t }: {
+export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t, disabled, eventLabel, onBusy, onMessages }: {
+  disabled?: boolean; eventLabel?: string; onBusy?: (busy: boolean) => void; onMessages?: (messages: string[]) => void;
   eventId: string;
   departmentId: string;
   csrfToken: string;
@@ -26,7 +27,8 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
   const [error, setError] = useState("");
 
   async function refresh() {
-    if (busy) return;
+    if (busy || disabled) return;
+    onBusy?.(true);
     setBusy(true);
     setMessages([]);
     setError("");
@@ -61,17 +63,19 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
         updates.push(t("ChurchTools returned no visible staffing positions for this event."));
       }
       // A scheduled sync or another administrator may have updated this event already.
+      onMessages?.(updates);
       await onRefreshed();
-      setMessages(updates);
+      if (!onMessages) setMessages(updates);
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("Could not refresh ChurchTools staffing."));
     } finally {
+      onBusy?.(false);
       setBusy(false);
     }
   }
 
   return <div className="stack">
-    <button type="button" className="button button-secondary" disabled={busy}
+    <button type="button" className="button button-secondary" disabled={busy || disabled} aria-label={eventLabel ? t("Refresh ChurchTools staffing") + " · " + eventLabel : undefined}
       onClick={() => void refresh()}>{t(busy ? "Refreshing staffing…" : "Refresh ChurchTools staffing")}</button>
     {messages.length > 0 && <ul role="status">{messages.map(message => <li key={message}>{message}</li>)}</ul>}
     {error && <p role="alert">{error}</p>}

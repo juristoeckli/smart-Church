@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { EventStaffingRefresh } from "./EventStaffingRefresh";
 import { formatUserDate } from "../../date-format";
 import { getActiveLanguage } from "../../i18n";
 
@@ -14,7 +15,8 @@ const labels = {
 const roleLabels = { en: "Role", de: "Dienst", fr: "Rôle", it: "Ruolo" };
 const unresolvedLabels = { en: "Events with unresolved assignees", de: "Anlässe mit ungeklärten Zuweisungen", fr: "Événements avec des affectations non résolues", it: "Eventi con assegnazioni non risolte" };
 
-export function StaffingReviewEvents({ unresolved = false, departmentId, initial, onOpenEvent, lastSyncAt, reload }: {
+export function StaffingReviewEvents({ unresolved = false, repair, departmentId, initial, onOpenEvent, lastSyncAt, reload }: {
+  repair?: { csrfToken: string; t: (message: string) => string };
   unresolved?: boolean; departmentId: string; initial: Page; onOpenEvent?: (id: string) => void;
   lastSyncAt?: string | null; reload: () => Promise<void>;
 }) {
@@ -24,6 +26,8 @@ export function StaffingReviewEvents({ unresolved = false, departmentId, initial
   const [role, setRole] = useState("");
   const [date, setDate] = useState("");
   const [applied, setApplied] = useState("");
+  const [repairing,setRepairing] = useState(false);
+  const [notice,setNotice] = useState<{ title: string; messages: string[] }>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const pending = useRef<AbortController | null>(null);
@@ -63,10 +67,11 @@ export function StaffingReviewEvents({ unresolved = false, departmentId, initial
     }
   }
   if (!unresolved && !initial.reviewEvents?.length) return null;
-  return <details onToggle={event => { if (unresolved && event.currentTarget.open) void move(1); }}>
+  return <details onToggle={event => { if (unresolved && !repairing && event.currentTarget.open) void move(1); }}>
     <summary>{unresolved ? unresolvedLabels[getActiveLanguage()] : t.events}{unresolved && !current ? "" : " · " + (events.length ? `${start + 1}–${start + events.length} / ${total}` : 0)}</summary>
     <form className="form-actions" onSubmit={event => {
       event.preventDefault();
+      if (repairing || loading) return;
       const params = new URLSearchParams();
       if (title.trim()) params.set("reviewTitle", title.trim());
       if (unresolved && role.trim()) params.set("reviewRole", role.trim());
@@ -76,24 +81,33 @@ export function StaffingReviewEvents({ unresolved = false, departmentId, initial
       <label>{t.title}<input type="search" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
       {unresolved && <label>{roleLabels[getActiveLanguage()]}<input type="search" maxLength={160} value={role} onChange={event => setRole(event.target.value)} /></label>}
       <label>{t.date}<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
-      <button type="submit" className="button button-secondary" disabled={loading}>{t.search}</button>
-      <button type="button" className="button button-secondary" disabled={loading} onClick={() => {
+      <button type="submit" className="button button-secondary" disabled={loading || repairing}>{t.search}</button>
+      <button type="button" className="button button-secondary" disabled={loading || repairing} onClick={() => {
         setTitle(""); setRole(""); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
         if (unresolved) void move(1,"");
       }}>{t.clear}</button>
     </form>
     {!events.length && !loading && !failed && <p role="status">{t.empty}</p>}
     {(page > 1 || total > 50) && <div className="form-actions">
-      <button type="button" className="button button-secondary" disabled={loading || page === 1} onClick={() => void move(page - 1)}>{t.previous}</button>
-      <button type="button" className="button button-secondary" disabled={loading || start + events.length >= total} onClick={() => void move(page + 1)}>{t.next}</button>
+      <button type="button" className="button button-secondary" disabled={loading || repairing || page === 1} onClick={() => void move(page - 1)}>{t.previous}</button>
+      <button type="button" className="button button-secondary" disabled={loading || repairing || start + events.length >= total} onClick={() => void move(page + 1)}>{t.next}</button>
     </div>}
     {failed && <p role="alert">{t.error}</p>}
-    <ul aria-busy={loading}>{events.map(event => {
+    {notice && <div role="status"><strong data-no-translate>{notice.title}</strong>
+      {notice.messages.map(message => <p key={message}>{message}</p>)}</div>}
+    <ul aria-busy={loading || repairing}>{events.map(event => {
       const label = <span data-no-translate>{formatUserDate(event.date)} {event.time} · {event.title} ({event.unmatched})
         {unresolved && event.roles?.length ? <small> · {event.roles.map(item => item.count > 1 ? item.name + " × " + item.count : item.name).join(", ")}</small> : null}
       </span>;
       return <li key={event.id}>{onOpenEvent ? <button className="button button-secondary" type="button"
-        onClick={() => onOpenEvent(event.id)}>{label}</button> : label}</li>;
+        onClick={() => onOpenEvent(event.id)}>{label}</button> : label}
+        {unresolved && repair?.csrfToken && <EventStaffingRefresh eventId={event.id} departmentId={departmentId}
+          csrfToken={repair.csrfToken} t={repair.t} disabled={loading || repairing}
+          eventLabel={event.title + " " + event.date + " " + event.time}
+          onBusy={busy => { setRepairing(busy); if (busy) setNotice(undefined); }}
+          onMessages={messages => setNotice({title:event.title + " · " + formatUserDate(event.date) + " " + event.time,messages})}
+          onRefreshed={() => move(page,applied)} />}
+      </li>;
     })}</ul>
   </details>;
 }
