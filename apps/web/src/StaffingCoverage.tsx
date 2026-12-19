@@ -46,14 +46,20 @@ export function coverageRows(matrix: StaffingMatrix) {
   });
 }
 
-export type CoveragePlanner = (roleId: string, events: ServiceEvent[]) => ReactNode;
+export type CoveragePlanner = (roleId: string, events: ServiceEvent[], fixedSlots?: Record<string, number>) => ReactNode;
+
+function editableRole(event: ServiceEvent, index: number) {
+  const slot = event.positions?.[index];
+  if (!slot?.staffingRoleId || event.importedFrom || event.cancelledAt || slot.churchToolsManaged || slot.canEditAssignment !== true
+    || slot.guestAssigneeName || slot.sourceAssigneeName || slot.sourcePastorName) return;
+  return slot.staffingRoleId.toLowerCase();
+}
 
 export function coverageGroups(gaps: { event: ServiceEvent; index: number }[]) {
   const groups = new Map<string, Map<string, ServiceEvent>>();
   for (const { event, index } of gaps) {
-    const slot = event.positions?.[index];
-    if (!slot?.staffingRoleId || event.importedFrom || event.cancelledAt || slot.churchToolsManaged || slot.canEditAssignment === false) continue;
-    const id = slot.staffingRoleId.toLowerCase();
+    const id = editableRole(event, index);
+    if (!id) continue;
     if (!groups.has(id)) groups.set(id, new Map());
     groups.get(id)!.set(event.id, event);
   }
@@ -65,6 +71,7 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
   matrix: StaffingMatrix; onOpenSlot: (event: ServiceEvent, index: number) => void; onNotice: (message: string) => void;
 }) {
   const [expanded, setExpanded] = useState(new Set<string>());
+  const [choices, setChoices] = useState(new Map<string, string>());
   const [byEvent, setByEvent] = useState(false);
   const [filter, setFilter] = useState("gaps");
   const rows = coverageRows(matrix);
@@ -78,9 +85,20 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
       if (!label || (filter === "gaps" ? role.status === "Requested" : role.status !== filter)) return [];
       return [{
         event: row.event, index: role.index,
+        roleId: role.status === "Requested" ? undefined : editableRole(row.event, role.index),
+        token: JSON.stringify([role.index, role.name, role.status, row.event.positions?.[role.index]?.contactId]),
         cells: [row.date, row.time, row.event.title, row.location, category.name, role.name, role.index + 1, label],
       }];
     }))) : [];
+  const [choose, hint, clear] = {
+    en: ["Select", "Select one position per event for the same role in at least two events to preview assignments.", "Clear selection"],
+    de: ["Auswählen", "Für die Vorschau denselben Dienst in mindestens zwei Anlässen wählen. Pro Anlass einen Platz auswählen.", "Auswahl löschen"],
+    fr: ["Choisir", "Sélectionnez un poste par événement pour le même rôle dans au moins deux événements pour obtenir un aperçu.", "Effacer la sélection"],
+    it: ["Seleziona", "Seleziona una posizione per evento per lo stesso ruolo in almeno due eventi per vedere l’anteprima.", "Cancella selezione"],
+  }[getActiveLanguage()];
+  const selectionKey = (item: typeof details[number]) => JSON.stringify([item.roleId, item.event.id]);
+  const selected = details.filter(item => item.roleId && choices.get(selectionKey(item)) === item.token);
+  const selectable = renderPlanner && details.some(item => item.roleId);
   const headings = byEvent ? [date, time, eventTitle, location, columns[0], columns[1], slot, status] : columns;
   const reportTitle = byEvent ? detailTitle + " · " + (statuses.get(filter) ?? columns[8]) : title;
   const report = byEvent ? details : rows;
@@ -111,19 +129,36 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }
     <summary>{title} · {columns[8]} ({rows.reduce((sum, row) => sum + row.gaps.length, 0)})</summary>
     <p>{help}</p>
     <div className="staffing-roster-tools">
-      <label><input type="checkbox" checked={byEvent} onChange={e => { setByEvent(e.target.checked); setExpanded(new Set()); }} /> {detailTitle}</label>
-      {byEvent && <label>{status}<select value={filter} onChange={e => setFilter(e.target.value)}>
+      <label><input type="checkbox" checked={byEvent} onChange={e => { setChoices(new Map()); setByEvent(e.target.checked); setExpanded(new Set()); }} /> {detailTitle}</label>
+      {byEvent && <label>{status}<select value={filter} onChange={e => { setFilter(e.target.value); setChoices(new Map()); }}>
         <option value="gaps">{columns[8]}</option>
         {[...statuses].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>}
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={exportCsv}>{byEvent ? exportDetails : download}</button>
       <button type="button" className="button button-secondary" disabled={!report.length} onClick={printReport}>{byEvent ? printDetails : print}</button>
     </div>
+    {selectable && <>
+      <p>{hint}</p>
+      {!!selected.length && <button className="button button-secondary" type="button" onClick={() => setChoices(new Map())}>{clear} ({selected.length})</button>}
+      {coverageGroups(selected).map(([roleId, events]) => {
+        const fixed = Object.fromEntries(selected.filter(item => item.roleId === roleId).map(item => [item.event.id, item.index]));
+        return <Fragment key={roleId}>{renderPlanner(roleId, [...events.values()], fixed)}</Fragment>;
+      })}
+    </>}
     {byEvent ? !details.length ? <p role="status">{empty}</p> : <div className="table-scroll">
       <table className="people-table">
         <caption>{reportTitle} ({details.length})</caption>
-        <thead><tr>{headings.map((column, i) => <th key={i} scope="col">{column}</th>)}</tr></thead>
+        <thead><tr>{selectable && <th scope="col">{choose}</th>}{headings.map((column, i) => <th key={i} scope="col">{column}</th>)}</tr></thead>
         <tbody>{details.map(row => <tr key={row.event.id + ":" + row.index}>
+          {selectable && <td>{row.roleId && <input type="checkbox"
+            aria-label={[choose, row.cells[2], row.cells[0], row.cells[5], "#" + (row.index + 1)].join(" · ")}
+            checked={choices.get(selectionKey(row)) === row.token}
+            onChange={e => {
+              const next = new Map(choices);
+              if (e.target.checked) next.set(selectionKey(row), row.token);
+              else next.delete(selectionKey(row));
+              setChoices(next);
+            }} />}</td>}
           {row.cells.map((value, i) => <td key={i} data-no-translate>{i === 2
             ? <button type="button" className="staffing-person-link" aria-label={[value, row.cells[0], row.cells[5], "#" + (row.index + 1)].join(" · ")}
                 onClick={() => onOpenSlot(row.event, row.index)}>{value}</button>

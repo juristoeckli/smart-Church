@@ -2314,11 +2314,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <StaffingRosterMatrix renderPlanner={(roleId, dates) => {
+          <StaffingRosterMatrix renderPlanner={(roleId, dates, fixedSlots) => {
             const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
             if (!role) return null;
             const ids = dates.map(item => item.id).sort();
-            return <MultiEventStaffing schedule={events} onOpenSlot={openRosterSlot} key={JSON.stringify([departmentId, roleId, ...ids])} coverageRoleId={role.id}
+            return <MultiEventStaffing schedule={events} onOpenSlot={openRosterSlot} key={JSON.stringify([departmentId, roleId, fixedSlots, ...ids])} coverageRoleId={role.id} fixedSlots={fixedSlots}
               eventIds={ids} markedEvents={dates} roles={[role]} contacts={contacts} groups={staffingGroups}
               departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
               onApplied={result => {

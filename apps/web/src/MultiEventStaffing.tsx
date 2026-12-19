@@ -71,10 +71,11 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
-export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixedSlots, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
   schedule: ServiceEvent[];
   onOpenSlot: (event: ServiceEvent, index: number) => void;
   coverageRoleId?: string;
+  fixedSlots?: Record<string, number>;
   eventIds: readonly string[];
   markedEvents: ServiceEvent[];
   roles: readonly ServiceStaffingRole[];
@@ -92,7 +93,8 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, event
   const [occupied, setOccupied] = useState<OccupiedMode>(coverageRoleId ? "cover" : "skip");
   const [confirm, setConfirm] = useState(false);
   const [keepSelection, setKeepSelection] = useState(true);
-  const [slots, setSlots] = useState<Record<string, number>>({});
+  const [manualSlots, setSlots] = useState<Record<string, number>>({});
+  const slots = fixedSlots ?? manualSlots;
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [review, setReview] = useState<{ key: string; result: Preview }>();
   const [busy, setBusy] = useState<"preview" | "apply">();
@@ -315,7 +317,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, event
             <td>{row.positions && (row.positions.length > 1 || row.status === "choose-slot")
               ? <select aria-label={translate("events.multiStaffPosition") + " · " + (row.title ?? "")}
                   value={row.status === "already-assigned" ? row.positionIndex ?? "" : slots[row.eventId] ?? (review.key === key ? row.positionIndex : undefined) ?? ""}
-                  disabled={Boolean(busy) || row.status === "already-assigned"} onChange={event => {
+                  disabled={Boolean(fixedSlots) || Boolean(busy) || row.status === "already-assigned"} onChange={event => {
                     const value = event.currentTarget.value;
                     setSlots(current => {
                       const next = { ...current };
