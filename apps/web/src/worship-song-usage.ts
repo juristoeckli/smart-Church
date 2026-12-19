@@ -2,7 +2,7 @@ import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
 
 type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime"> & { arrangements: (string | undefined)[] };
 
-export type SongUsageRange = { from?: string; to?: string };
+export type SongUsageRange = { from?: string; to?: string; includeUpcoming?: boolean };
 
 export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: string, period: number | SongUsageRange | null, upcoming = false) {
   let range: SongUsageRange = {};
@@ -16,7 +16,7 @@ export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: st
   const usage = new Map<string, SongUsageEvent[]>();
   const seen = new Set<string>();
   for (const event of events) {
-    if (event.cancelledAt || (upcoming ? event.eventDate < today : event.eventDate >= today) || seen.has(event.id)) continue;
+    if (event.cancelledAt || (upcoming ? event.eventDate < today : !range.includeUpcoming && event.eventDate >= today) || seen.has(event.id)) continue;
     if ((from && event.eventDate < from) || (to && event.eventDate > to)) continue;
     seen.add(event.id);
     const bySong = new Map<string, Set<string | undefined>>();

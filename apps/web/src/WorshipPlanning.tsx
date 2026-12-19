@@ -76,6 +76,13 @@ const upcomingLabels = {
   it: ["Da oggi", "Prossimi 30 giorni", "Prossimi 90 giorni", "Periodo futuro", "In programma", "Non in programma nel periodo", "Prossimo utilizzo", "In programma ({count})", "Esporta brani in programma"],
 };
 
+const combinedUsageLabels = {
+  en: ["Date range including past and upcoming services", "Services ({count})", "Latest service"],
+  de: ["Zeitraum mit vergangenen und kommenden Gottesdiensten", "Gottesdienste ({count})", "Letzter Termin"],
+  fr: ["Période incluant les cultes passés et à venir", "Cultes ({count})", "Date la plus récente"],
+  it: ["Intervallo con culti passati e futuri", "Culti ({count})", "Data più recente"],
+};
+
 const usageExport = {
   en: ["Export song usage", "Song", "Authors", "CCLI", "Total services", "Date", "Time", "Event", "Arrangements"],
   de: ["Liedverwendung exportieren", "Lied", "Autoren", "CCLI", "Veranstaltungen insgesamt", "Datum", "Uhrzeit", "Veranstaltung", "Arrangements"],
@@ -176,16 +183,18 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
   const future = upcomingLabels[getActiveLanguage()];
   const upcoming = usagePeriod.startsWith("next-");
   const periodValue = usagePeriod.replace(/^next-/, "");
-  const customUsage = periodValue === "custom";
+  const combined = usagePeriod === "combined";
+  const rangeLabels = combinedUsageLabels[getActiveLanguage()];
+  const customUsage = combined || periodValue === "custom";
   const usageRangeInvalid = customUsage && usageFrom !== "" && usageTo !== "" && usageFrom > usageTo;
   const usage = useMemo(() => {
     if (!usageEvents || usageRangeInvalid) return undefined;
-    const period = customUsage ? { from: usageFrom, to: usageTo } : periodValue === "all" ? null : Number(periodValue);
+    const period = customUsage ? { from: usageFrom, to: usageTo, includeUpcoming: combined } : periodValue === "all" ? null : Number(periodValue);
     const events = usageCalendar || usageAppointmentTags.size ? usageEvents.filter(event =>
       eventMatchesCalendar(calendarIndex, usageCalendar, event.id)
       && eventMatchesAppointmentTags(calendarIndex, usageCalendar, usageAppointmentTags, event.id)) : usageEvents;
     return buildWorshipSongUsage(events, today, period, upcoming);
-  }, [usageEvents, today, periodValue, upcoming, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
+  }, [usageEvents, today, periodValue, upcoming, combined, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -652,16 +661,17 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
             <option value="all">{translate("events.songUsageAllPast")}</option><option value="90">{translate("events.songUsage90")}</option>
             <option value="365">{translate("events.songUsage365")}</option>
             <option value="custom">{translate("events.songUsageCustom")}</option>
+            <option value="combined">{rangeLabels[0]}</option>
             <option value="next-all">{future[0]}</option><option value="next-30">{future[1]}</option>
             <option value="next-90">{future[2]}</option><option value="next-custom">{future[3]}</option>
           </select></label>
           <label>{translate("events.songUsage")}<select disabled={usageRangeInvalid} value={usageFilter} onChange={event => { setUsageFilter(event.target.value); setLinkedSongId(""); }}>
-            <option value="all">{translate("events.songUsageAny")}</option><option value="used">{(upcoming ? future[4] : translate("events.songUsageScheduled"))}</option>
-            <option value="unused">{(upcoming ? future[5] : translate("events.songUsageUnused"))}</option>
+            <option value="all">{translate("events.songUsageAny")}</option><option value="used">{(combined || upcoming ? future[4] : translate("events.songUsageScheduled"))}</option>
+            <option value="unused">{(combined || upcoming ? future[5] : translate("events.songUsageUnused"))}</option>
           </select></label>
           {!planned && <label>{translate("events.songUsageOrder")}<select disabled={usageRangeInvalid} value={usageOrder} onChange={event => setUsageOrder(event.target.value)}>
             <option value="name">{translate("events.songTitle")}</option><option value="most">{translate("events.songUsageMost")}</option>
-            <option value="recent">{(upcoming ? future[6] : translate("events.songUsageRecent"))}</option>
+            <option value="recent">{(combined ? rangeLabels[2] : upcoming ? future[6] : translate("events.songUsageRecent"))}</option>
           </select></label>}
           {canManage && <button type="button" className="button button-secondary" disabled={!usage || !filteredSongs.length}
             onClick={downloadSongUsage}>{upcoming ? future[8] : usageExportLabel}</button>}
@@ -772,11 +782,11 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
             if (event.currentTarget.open) setExpandedUsage(song.id);
             else setExpandedUsage(current => current === song.id ? undefined : current);
           }} open={expandedUsage === song.id}>
-            <summary>{(upcoming ? future[7] : translate("events.songUsageCount")).replace("{count}", String(history.length))} · {formatUserDate(history[0].eventDate)}</summary>
+            <summary>{(combined ? rangeLabels[1] : upcoming ? future[7] : translate("events.songUsageCount")).replace("{count}", String(history.length))} · {formatUserDate(history[0].eventDate)}</summary>
             {expandedUsage === song.id && <ul>{history.map(event => <li key={event.id}><button className="button button-quiet" type="button"
               onClick={() => onOpenUsageEvent(event.id)}>{formatUserDate(event.eventDate)} {event.startTime} · {event.title}</button>
               <small data-no-translate>{usageArrangementNames(song, event).join(" · ")}</small></li>)}</ul>}
-          </details> : <small>{(upcoming ? future[5] : translate("events.songUsageUnused"))}</small>)}
+          </details> : <small>{(combined || upcoming ? future[5] : translate("events.songUsageUnused"))}</small>)}
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {accessCategories.length > 0 && <small>{translate("events.songAccessCategories")} · {accessCategories.join(", ")}</small>}
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}

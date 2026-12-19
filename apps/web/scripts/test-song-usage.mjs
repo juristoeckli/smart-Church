@@ -28,6 +28,12 @@ const future = [
   { ...event, id: "outside", eventDate: "2026-04-02" },
   { ...event, id: "cancelledFuture", cancelledAt: today, eventDate: "2026-03-04" },
 ];
+const combined = buildWorshipSongUsage(future, today, { from: "2026-03-02", to: "2026-04-01", includeUpcoming: true });
+assert.deepEqual(combined.get("a").map(row => row.id), ["last", "today", "early", "later"]);
+assert.deepEqual(songUsageRows([song], combined).map(row => row.slice(3, 5)), [
+  [4, "2026-04-01"], [4, today], [4, today], [4, "2026-03-02"],
+]);
+assert.deepEqual(buildWorshipSongUsage(future, today, { from: "2026-04-02", includeUpcoming: true }).get("a").map(row => row.id), ["outside"]);
 const upcoming = period => buildWorshipSongUsage(future, today, period, true).get("a")?.map(row => row.id);
 assert.deepEqual(upcoming(30), ["early", "today", "last"]);
 assert.deepEqual(upcoming(null), ["early", "today", "last", "outside"]);
