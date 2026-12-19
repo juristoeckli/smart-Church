@@ -27,6 +27,11 @@ export function teamIds(focus: string): string[] {
   } catch { return []; }
 }
 
+export function teamFocus(choices: { id: string }[]) {
+  if (!choices.length) return "";
+  return choices.length === 1 ? choices[0].id : "teams:" + JSON.stringify(choices.map(choice => choice.id));
+}
+
 export function teamSelection(choices: { id: string; label: string }[], focus: string) {
   const wanted = new Set(teamIds(focus));
   const selected = choices.filter(choice => wanted.has(choice.id));
