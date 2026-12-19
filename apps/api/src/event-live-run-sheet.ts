@@ -137,13 +137,20 @@ function status(row: EventRow, plan: ServicePlanItem[], segments: LiveSegment[],
   const position = active ? segmentPosition(segments, active.index) : -1;
   const segment = segments[position];
   const next = segments[position + 1];
-  const includedSongs = segment
-    ? plan.slice(segment.start, segment.anchor).concat(plan.slice(segment.anchor + 1, segment.end))
-      .filter(item => !item.isSectionHeading).map(item => item.title)
-    : [];
+  function cues(group?: LiveSegment) {
+    if (!group) return [];
+    return plan.slice(group.start, group.end).flatMap((item, offset) => {
+      const index = group.start + offset;
+      if (index === group.anchor || item.isSectionHeading) return [];
+      return [item.songRestricted ? { title: item.title } : { title: item.title, index, agendaItemId: item.agendaItemId }];
+    });
+  }
+  const songCues = cues(segment);
+  const nextSongCues = cues(next);
   return { revision: state?.revision ?? null, canControl, requiresFinalization: eligible && !canControl, active: active && segment ? {
     mode: active.mode, index: segment.anchor, title: plan[segment.anchor].title,
-    ...(includedSongs.length ? { includedSongs } : {}),
+    ...(songCues.length ? { includedSongs: songCues.map(song => song.title), songCues } : {}),
+    ...(nextSongCues.length ? { nextSongCues } : {}),
     previous: position > 0, nextTitle: next ? plan[next.anchor].title : null,
     agendaItemId: plan[segment.anchor].agendaItemId,
     ...(next ? { nextIndex: next.anchor, nextAgendaItemId: plan[next.anchor].agendaItemId } : {}),

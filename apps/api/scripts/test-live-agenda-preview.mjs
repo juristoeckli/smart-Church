@@ -10,6 +10,7 @@ const plan = [
   { title: "Private song", songId: randomUUID(), durationMinutes: 0 },
   { title: "Section", isSectionHeading: true },
   { title: "Reading", durationMinutes: 10 },
+  { title: "Chorus", songId: randomUUID(), durationMinutes: 0 },
 ].map(item => ({ ...item, agendaItemId: randomUUID() }));
 const active = { mode: "paused", index: 0, startedAt: Date.now(), remainingMs: null };
 const row = { time_plan: plan, event_date: "2026-12-20", start_time: "10:00", time_zone: "UTC",
@@ -19,7 +20,8 @@ registerLiveRunSheetRoutes(app, {
   resolveScope(request) { request.authenticatedUser = { id: randomUUID() }; return dept; },
   pool: { async query(sql) {
     if (sql.includes("FROM service_events event")) return { rows: [row] };
-    if (sql.includes("FROM worship_song_category_settings")) return { rows: [{ enabled: true }] };
+    if (sql.startsWith("SELECT enabled FROM worship_song_category_settings")) return { rows: [{ enabled: true }] };
+    if (sql.includes("FROM worship_songs song")) return { rows: [{ id: plan[4].songId }] };
     return { rows: [] };
   } },
 });
@@ -34,8 +36,14 @@ try {
   assert.equal(first.agendaItemId, plan[0].agendaItemId);
   assert.equal(first.nextIndex, 3);
   assert.equal(first.nextAgendaItemId, plan[3].agendaItemId);
+  assert.deepEqual(first.songCues, [{ title: "Restricted song" }]);
+  assert.deepEqual(first.includedSongs, ["Restricted song"]);
+  assert.deepEqual(first.nextSongCues, [{ title: "Chorus", index: 4, agendaItemId: plan[4].agendaItemId }]);
   active.index = 3;
   const last = await read();
+  assert.deepEqual(last.songCues, first.nextSongCues);
+  assert.equal(last.nextSongCues, undefined);
+  assert.deepEqual(last.includedSongs, ["Chorus"]);
   assert.equal(last.nextTitle, null);
   assert.equal(last.nextIndex, undefined);
   assert.equal(last.nextAgendaItemId, undefined);

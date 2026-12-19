@@ -102,6 +102,8 @@ export interface ServiceEventFactsPeriod {
 
 
 export type LiveRunSheetAction = "start" | "previous" | "next" | "pause" | "resume" | "stop";
+export type LiveSongCue = { title: string; index?: number; agendaItemId?: string };
+
 export type LiveRunSheetStatus = {
   revision: string | null;
   canControl: boolean;
@@ -111,6 +113,8 @@ export type LiveRunSheetStatus = {
     index: number;
     title: string;
     includedSongs?: string[];
+    songCues?: LiveSongCue[];
+    nextSongCues?: LiveSongCue[];
     previous: boolean;
     nextTitle: string | null;
     nextIndex?: number;

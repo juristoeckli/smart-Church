@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { LiveRunSheetAction, LiveRunSheetStatus } from "@smart-church/contracts";
+import type { LiveRunSheetAction, LiveRunSheetStatus, LiveSongCue } from "@smart-church/contracts";
 import { translate } from "./i18n";
 
 type LiveSample = { status: LiveRunSheetStatus; receivedAt: number };
@@ -30,6 +30,16 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
   const [connectionError, setConnectionError] = useState("");
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
+  function renderSongs(songs?: LiveSongCue[]) {
+    if (!songs?.length) return null;
+    return <div>
+      <p>{translate("events.liveIncludedSongs")}</p>
+      <ul>{songs.map(({ title, index, agendaItemId }, order) => <li key={agendaItemId ?? order}>
+        <span data-no-translate>{title}</span>
+        {index !== undefined && renderItemDetails?.(index, title, agendaItemId)}
+      </li>)}</ul>
+    </div>;
+  }
   const changeInProgress = useRef<AbortController | null>(null);
   const requestVersion = useRef(0);
   const path = "/api/events/" + eventId + "/live-run-sheet";
@@ -119,14 +129,12 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
     {sample?.status.requiresFinalization && <p role="status">{translate("events.liveRequiresFinalization")}</p>}
     {active && sample ? <>
       <p role="status">{active.mode === "paused" ? "Paused" : "Live"} · <strong>{active.title}</strong>{renderItemDetails?.(active.index, active.title, active.agendaItemId)}</p>
-      {Boolean(active.includedSongs?.length) && <div>
-        <p>{translate("events.liveIncludedSongs")}</p>
-        <ul>{active.includedSongs?.map((title, index) => <li key={index}>{title}</li>)}</ul>
-      </div>}
+      {renderSongs(active.songCues ?? active.includedSongs?.map(title => ({ title })))}
       <Countdown sample={sample} />
       {scheduleStatus && <p role="status">{scheduleStatus}</p>}
       <p>{active.nextTitle ? <>Next · <strong>{active.nextTitle}</strong>
         {active.nextIndex !== undefined && renderItemDetails?.(active.nextIndex, active.nextTitle, active.nextAgendaItemId)}</> : "Last run-sheet item."}</p>
+      {renderSongs(active.nextSongCues)}
       {canControl && <div className="button-row" role="group" aria-label="Live run sheet controls">
         <button type="button" disabled={busy || !active.previous} onClick={() => void command("previous")}>Previous</button>
         <button type="button" disabled={busy || !active.nextTitle} onClick={() => void command("next")}>Next</button>
