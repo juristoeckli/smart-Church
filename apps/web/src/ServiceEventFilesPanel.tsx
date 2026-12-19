@@ -3,11 +3,16 @@ import { getActiveLanguage } from "./i18n";
 import { Download, Paperclip, Plus, X } from "lucide-react";
 
 type EventFile = { id: string; title: string; fileName: string };
-type FileLists = { attached: EventFile[]; available?: EventFile[] };
+type FileLists = { attached: EventFile[]; hasMore?: boolean; available?: EventFile[] };
 type SameDayReview = { reviewHash: string; events: { id: string; title: string; startTime: string; allDay: boolean }[] };
 
 export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canManage, initiallyOpen = false, savedDate }: { savedDate?: string; departmentId: string; csrfToken: string; eventId: string; canManage: boolean; initiallyOpen?: boolean }) {
   const [open, setOpen] = useState(initiallyOpen);
+  const [page, setPage] = useState(1);
+  const [previous, next, pageLabel] = {
+    en: ["Previous files", "Next files", "Page"], de: ["Vorherige Dateien", "Weitere Dateien", "Seite"],
+    fr: ["Fichiers précédents", "Fichiers suivants", "Page"], it: ["File precedenti", "File successivi", "Pagina"],
+  }[getActiveLanguage()];
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<FileLists | null>(null);
@@ -27,20 +32,22 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
     const debounce = window.setTimeout(() => {
       void (async () => {
         try {
-          const query = canManage ? "?" + new URLSearchParams({ search: search.trim() }) : "";
+          const query = canManage ? "?" + new URLSearchParams({ search: search.trim(), page: String(page) }) : "";
           const response = await fetch(path + query, {
             headers: { "x-department-id": departmentId }, signal: controller.signal,
           });
           const result = await response.json() as FileLists & { error?: string };
           if (!response.ok) throw new Error(result.error ?? "Could not load event attachments.");
-          if (!controller.signal.aborted) setData(result);
+          if (controller.signal.aborted) return;
+          if (canManage && page > 1 && !result.available?.length) setPage(page - 1);
+          else setData(result);
         } catch (cause) {
           if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not load event attachments.");
         }
       })();
     }, canManage && search ? 200 : 0);
     return () => { window.clearTimeout(debounce); controller.abort(); };
-  }, [canManage, departmentId, open, path, refresh, search]);
+  }, [canManage, departmentId, open, page, path, refresh, search]);
 
   useEffect(() => { reviewHeading.current?.focus(); }, [review]);
 
@@ -139,7 +146,7 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
         </button>}
         {canManage && sameDayControls(file)}
       </li>)}</ul> : <p>No accessible files are attached.</p>)}
-      {canManage && <><label>Find a stored file<input type="search" maxLength={120} value={search} onChange={(event) => setSearch(event.target.value)}
+      {canManage && <><label>Find a stored file<input type="search" maxLength={120} value={search} disabled={Boolean(busyId)} onChange={(event) => { setPage(1); setReview(null); setSearch(event.target.value); }}
         placeholder="Search by title or filename" /></label>
       {availableFiles.length ? <ul>{availableFiles.map((file) => <li key={file.id}>
         <span>{file.title} · {file.fileName}</span>
@@ -147,7 +154,14 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
           <Plus size={14} /> Attach
         </button>
         {sameDayControls(file)}
-      </li>)}</ul> : data && <p>No available files match.</p>}</>}
+      </li>)}</ul> : data && <p>No available files match.</p>}
+      {data && (page > 1 || data.hasMore) && <div className="form-actions">
+        <button type="button" className="button button-secondary" disabled={Boolean(busyId) || page === 1}
+          onClick={() => { setReview(null); setPage(page - 1); }}>{previous}</button>
+        <span role="status">{pageLabel} {page}</span>
+        <button type="button" className="button button-secondary" disabled={Boolean(busyId) || !data.hasMore}
+          onClick={() => { setReview(null); setPage(page + 1); }}>{next}</button>
+      </div>}</>}
     </div>}
   </section>;
 }

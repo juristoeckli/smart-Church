@@ -61,9 +61,9 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
     return id;
   }
 
-  app.get<{ Params: { id: string }; Querystring: { search?: string } }>("/api/events/:id/files", {
+  app.get<{ Params: { id: string }; Querystring: { search?: string; page?: number } }>("/api/events/:id/files", {
     schema: { params: eventParams, querystring: { type: "object", additionalProperties: false, properties: {
-      search: { type: "string", maxLength: 120 },
+      search: { type: "string", maxLength: 120 }, page: { type: "integer", minimum: 1, maximum: 21474836 },
     } } },
   }, async (request, reply) => {
     const dept = await department(request, reply);
@@ -78,12 +78,13 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
     ), selected AS (
       SELECT * FROM eligible WHERE attached
       UNION ALL
-      (SELECT * FROM eligible WHERE NOT attached ORDER BY title,id LIMIT 100)
+      (SELECT * FROM eligible WHERE NOT attached ORDER BY title,id LIMIT 101 OFFSET $7)
     )
     SELECT COALESCE((SELECT jsonb_agg(selected ORDER BY title,id) FROM selected),'[]'::jsonb) AS files FROM readable`,
-    [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, request.params.id, canManageEventFiles(request), request.query.search?.trim() ?? ""]);
+    [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, request.params.id, canManageEventFiles(request), request.query.search?.trim() ?? "", ((request.query.page ?? 1) - 1) * 100]);
     if (!visible) return reply.code(404).send({ error: "Active local event not found." });
-    return { attached: visible.files.filter(file => file.attached), available: visible.files.filter(file => !file.attached) };
+    const available = visible.files.filter(file => !file.attached);
+    return { attached: visible.files.filter(file => file.attached), available: available.slice(0, 100), hasMore: available.length > 100 };
   });
 
   app.get<{ Params: { id: string } }>("/api/events/:id/files/same-day-events", { schema: { params: eventParams } }, async (request, reply) => {
