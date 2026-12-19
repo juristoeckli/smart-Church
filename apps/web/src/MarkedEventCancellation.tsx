@@ -4,19 +4,30 @@ import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 
 const labels = {
-  en: ["Cancel marked events", "Only the dates listed below will be cancelled. The reason is included in cancellation notices.", "Skipped imported or already cancelled events", "Cancellation reason", "Confirm cancellation", "Select at most 50 eligible events.", "Could not cancel the events. Refresh the schedule before trying again."],
-  de: ["Markierte Anlässe absagen", "Nur die aufgeführten Termine werden abgesagt. Der Grund steht in den Absagen.", "Importierte oder bereits abgesagte Anlässe übersprungen", "Grund der Absage", "Absage bestätigen", "Höchstens 50 mögliche Anlässe auswählen.", "Absage fehlgeschlagen. Bitte den Plan aktualisieren und erneut versuchen."],
-  fr: ["Annuler les événements sélectionnés", "Seules les dates ci-dessous seront annulées. Le motif figurera dans les notifications.", "Événements importés ou déjà annulés ignorés", "Motif", "Confirmer l’annulation", "Sélectionnez au maximum 50 événements admissibles.", "Échec de l’annulation. Actualisez le calendrier avant de réessayer."],
-  it: ["Annulla eventi selezionati", "Saranno annullate solo le date elencate. Il motivo sarà incluso negli avvisi.", "Eventi importati o già annullati ignorati", "Motivo", "Conferma annullamento", "Seleziona al massimo 50 eventi idonei.", "Annullamento non riuscito. Aggiorna il calendario prima di riprovare."],
+  en: ["Cancel marked events", "Only the checked dates will be cancelled. The reason is included in cancellation notices.", "Skipped imported or already cancelled events", "Cancellation reason", "Confirm cancellation", "Select at most 50 eligible events.", "Could not cancel the events. Refresh the schedule before trying again."],
+  de: ["Markierte Anlässe absagen", "Nur die angekreuzten Termine werden abgesagt. Der Grund steht in den Absagen.", "Importierte oder bereits abgesagte Anlässe übersprungen", "Grund der Absage", "Absage bestätigen", "Höchstens 50 mögliche Anlässe auswählen.", "Absage fehlgeschlagen. Bitte den Plan aktualisieren und erneut versuchen."],
+  fr: ["Annuler les événements sélectionnés", "Seules les dates cochées seront annulées. Le motif figurera dans les notifications.", "Événements importés ou déjà annulés ignorés", "Motif", "Confirmer l’annulation", "Sélectionnez au maximum 50 événements admissibles.", "Échec de l’annulation. Actualisez le calendrier avant de réessayer."],
+  it: ["Annulla eventi selezionati", "Saranno annullate solo le date selezionate. Il motivo sarà incluso negli avvisi.", "Eventi importati o già annullati ignorati", "Motivo", "Conferma annullamento", "Seleziona al massimo 50 eventi idonei.", "Annullamento non riuscito. Aggiorna il calendario prima di riprovare."],
 };
 
 type Target = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime">;
 
-export function MarkedEventCancellation({ events, departmentId, csrfToken, onCancelled }: {
+export function MarkedEventCancellation({ events, visibleIds, departmentId, csrfToken, onCancelled }: {
+  visibleIds: readonly string[];
   events: ServiceEvent[]; departmentId: string; csrfToken: string;
   onCancelled: (ids: string[], cancelledAt: string, reason: string) => void;
 }) {
   const [preview, setPreview] = useState<Target[]>([]);
+  const [checked, setChecked] = useState(new Set<string>());
+  const visible = new Set(visibleIds);
+  const selected = preview.filter(item => checked.has(item.id));
+  const invalid = selected.length < 2 || selected.length > 50;
+  const [outside, minimum] = {
+    en: ["Outside current filters", "Check at least two dates."],
+    de: ["Ausserhalb der aktuellen Filter", "Mindestens zwei Termine auswählen."],
+    fr: ["Hors des filtres actuels", "Cochez au moins deux dates."],
+    it: ["Fuori dai filtri attuali", "Seleziona almeno due date."],
+  }[getActiveLanguage()];
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,19 +43,19 @@ export function MarkedEventCancellation({ events, departmentId, csrfToken, onCan
   if (!preview.length && eligible.length < 2) return null;
 
   async function submit() {
-    if (busy || !reason.trim() || preview.length < 2) return;
+    if (busy || !reason.trim() || invalid) return;
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/events/" + encodeURIComponent(preview[0].id) + "/cancel", {
+      const response = await fetch("/api/events/" + encodeURIComponent(selected[0].id) + "/cancel", {
         method: "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
-        body: JSON.stringify({ reason: reason.trim(), scope: "selected", selectedEvents: preview }),
+        body: JSON.stringify({ reason: reason.trim(), scope: "selected", selectedEvents: selected }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || failure);
       if (!result.cancelled || !result.cancelledAt || !Array.isArray(result.cancelledEventIds)
-        || result.cancelledEventIds.length !== preview.length || !preview.every(item => result.cancelledEventIds.includes(item.id))) throw new Error(failure);
+        || result.cancelledEventIds.length !== selected.length || !selected.every(item => result.cancelledEventIds.includes(item.id))) throw new Error(failure);
       if (!active.current) return;
       dialog.current?.close();
       onCancelled(result.cancelledEventIds, result.cancelledAt, reason.trim());
@@ -54,27 +65,37 @@ export function MarkedEventCancellation({ events, departmentId, csrfToken, onCan
   }
 
   return <>
-    <button type="button" className="button button-secondary" disabled={eligible.length > 50} onClick={() => {
+    <button type="button" className="button button-secondary" onClick={() => {
       setError("");
       setReason("");
+      setChecked(new Set(eligible.filter(item => visible.has(item.id)).map(item => item.id)));
       setPreview(eligible.map(({ id, title, eventDate, startTime }) => ({ id, title, eventDate, startTime }))
         .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)));
     }}>{title} ({eligible.length})</button>
-    {eligible.length > 50 && <small>{limit}</small>}
     {preview.length > 0 && <dialog ref={dialog} className="modal" aria-labelledby="marked-cancel-title"
       onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => setPreview([])}>
-      <h2 id="marked-cancel-title">{title} ({preview.length})</h2>
+      <h2 id="marked-cancel-title">{title} ({selected.length}/{preview.length})</h2>
       <p>{warning}</p>
       {events.length > preview.length && <p>{skipped} · {events.length - preview.length}</p>}
-      <ol style={{ maxHeight: "32vh", overflowY: "auto" }}>{preview.map(item => <li key={item.id} data-no-translate>
-        {formatUserDate(item.eventDate)} · {item.startTime} · {item.title}
+      <ol style={{ maxHeight: "32vh", overflowY: "auto" }}>{preview.map(item => <li key={item.id}>
+        <label><input type="checkbox" disabled={busy} checked={checked.has(item.id)} onChange={event => {
+          const next = new Set(checked);
+          if (event.currentTarget.checked) next.add(item.id);
+          else next.delete(item.id);
+          setChecked(next);
+          setError("");
+        }} />
+          <span data-no-translate>{formatUserDate(item.eventDate)} · {item.startTime} · {item.title}</span>
+          {!visible.has(item.id) && <strong> · {outside}</strong>}
+        </label>
       </li>)}</ol>
+      {invalid && <p role="status">{selected.length < 2 ? minimum : limit}</p>}
       <form onSubmit={event => { event.preventDefault(); void submit(); }}>
         <label>{reasonLabel}<textarea required maxLength={1000} rows={3} disabled={busy} value={reason} onChange={event => setReason(event.target.value)} /></label>
         {error && <p role="alert">{error}</p>}
         <div className="form-actions">
           <button className="button button-secondary" type="button" disabled={busy} onClick={() => { dialog.current?.close(); setPreview([]); }}>{translate("events.close")}</button>
-          <button className="button button-primary" type="submit" disabled={busy || !reason.trim()}>{confirm} ({preview.length})</button>
+          <button className="button button-primary" type="submit" disabled={busy || invalid || !reason.trim()}>{confirm} ({selected.length})</button>
         </div>
       </form>
     </dialog>}

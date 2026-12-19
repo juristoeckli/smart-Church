@@ -2125,7 +2125,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <small role="status">{outsideLabel} · {outsideCount}</small>}
           {comparisonAvailable && staffingComparison.marked.size > 0 && <>
             {canManage && !isLoading && !loadError && eventsDepartmentId === departmentId && csrfToken &&
-              <MarkedEventCancellation key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
+              <MarkedEventCancellation visibleIds={visibleRosterIds} key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
                 events={events.filter(item => staffingComparison.marked.has(item.id))}
                 departmentId={departmentId} csrfToken={csrfToken} onCancelled={(ids, cancelledAt, reason) => {
                   const cancelled = new Set(ids);
@@ -2134,7 +2134,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
                     return item.sharedAgendaSourceId && cancelled.has(item.sharedAgendaSourceId) ? { ...item, sharedAgendaSourceId: undefined } : item;
                   }));
                   setScheduleRevision(current => current + 1);
-                  setStaffingComparison({ marked: new Set(), onlyMarked: false });
+                  setStaffingComparison(current => ({
+                    marked: new Set([...current.marked].filter(id => !cancelled.has(id))), onlyMarked: false,
+                  }));
                   onNotice(`Cancelled ${ids.length} gatherings.`);
                 }} />}
             {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
