@@ -118,6 +118,24 @@ try {
   assert.equal((await conflicts({calendar:"true"})).length,4);
   assert.equal((await conflicts({calendar:"true",category:"audio",q:"staff00"})).length,2);
   await conflicts({calendar:"true"},false);
+  await db.query(`INSERT INTO event_volunteer_absences(department_id,contact_id,starts_on,ends_on)
+    VALUES ($1,$2,'2027-01-01','2027-01-03')`, [dept,people[0]]);
+  const grouped = await conflicts({calendar:"true",category:"Audio"});
+  assert.equal(grouped.length,2);
+  assert.equal(new Set(grouped.map(row => row.roleNumber)).size,2);
+  for (const row of grouped) {
+    assert.deepEqual(row.periods.map(period => period.absenceEndsOn), ["2027-01-01","2027-01-03"]);
+    assert.deepEqual(row.periods.map(period => period.reason), ["illness",null]);
+    assert.ok(!JSON.stringify(row).includes("do not disclose"));
+  }
+  assert.equal((await conflicts({category:"Audio"})).length,4);
+  await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify(Array(51).fill(positions[0])),service]);
+  const page1 = await conflicts({calendar:"true"});
+  const page2 = await conflicts({calendar:"true",page:"2"});
+  assert.equal(page1.length,50);
+  assert.equal(page2.length,1);
+  assert.equal(page2[0].roleNumber,51);
+  assert.equal(page2[0].periods.length,2);
   console.log("PASS team absence calendar access, privacy, location boundaries, paging, timed absences and category filters");
 } finally {
   await app.close();

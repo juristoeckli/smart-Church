@@ -9,7 +9,18 @@ import { StaffAbsencePanel } from "./StaffAbsencePanel";
 import "./event-absences.css";
 
 type Absence = AbsenceRecord & { privateNote: string };
-type RoleConflict = { eventId: string; eventDate: string; eventTitle: string; role: string; category?: string | null; roleNumber?: number; contactId: string; personName: string; responseStatus: string; absenceId: string; absenceStartsOn: string; absenceEndsOn: string; absenceStartsAtUtc?: string | null; absenceEndsAtUtc?: string | null; reason: Reason | null };
+type ConflictPeriod = {
+  absenceStartsOn: string; absenceEndsOn: string;
+  absenceStartsAtUtc?: string | null; absenceEndsAtUtc?: string | null; reason: Reason | null;
+};
+
+function periodLabel(period: ConflictPeriod, time: Intl.DateTimeFormat) {
+  return period.absenceStartsAtUtc && period.absenceEndsAtUtc
+    ? time.formatRange(new Date(period.absenceStartsAtUtc), new Date(period.absenceEndsAtUtc))
+    : period.absenceStartsOn + " – " + period.absenceEndsOn;
+}
+
+type RoleConflict = ConflictPeriod & { periods?: ConflictPeriod[] | null; eventId: string; eventDate: string; eventTitle: string; role: string; category?: string | null; roleNumber?: number; contactId: string; personName: string; responseStatus: string; absenceId: string };
 
 export function EventAbsencesModule(context: ModuleContext) {
   return <EventAbsencesPanel key={context.departmentId} {...context} />;
@@ -215,7 +226,10 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
       </form></div>
       {validConflictRange && conflictsError && <p className="event-absences-message is-error" role="alert">{conflictsError}</p>}
       {validConflictRange && conflictsLoading && <p role="status">Loading staffing conflicts…</p>}
-      {!validConflictRange ? <p className="event-absences-empty">Choose a valid date range.</p> : conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th><th>Unavailable</th><th>Reason</th></tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{conflict.eventDate}</td><td>{onNavigateEntity ? <button className="button button-quiet" type="button" onClick={() => onNavigateEntity("event", conflict.eventId)}>{conflict.eventTitle}</button> : conflict.eventTitle}</td><td>{conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td><td>{conflict.absenceStartsAtUtc && conflict.absenceEndsAtUtc ? time.formatRange(new Date(conflict.absenceStartsAtUtc), new Date(conflict.absenceEndsAtUtc)) : conflict.absenceStartsOn + " – " + conflict.absenceEndsOn}</td><td>{conflict.reason ? reasons[conflict.reason] : "—"}</td></tr>)}</tbody></table></div> : !conflictsLoading && !conflictsError && <p className="event-absences-empty">No assigned role conflicts match these filters.</p>}
+      {!validConflictRange ? <p className="event-absences-empty">Choose a valid date range.</p> : conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th>{calendarScope ? <th>Unavailable · Reason</th> : <><th>Unavailable</th><th>Reason</th></>}</tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{conflict.eventDate}</td><td>{onNavigateEntity ? <button className="button button-quiet" type="button" onClick={() => onNavigateEntity("event", conflict.eventId)}>{conflict.eventTitle}</button> : conflict.eventTitle}</td><td>{conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
+        {(conflict.periods?.length ? conflict.periods : [conflict]).map((period, index) =>
+          <div key={index}>{periodLabel(period, time)}{period.reason && <> · {reasons[period.reason]}</>}</div>)}
+      </td> : <><td>{periodLabel(conflict, time)}</td><td>{conflict.reason ? reasons[conflict.reason] : "—"}</td></>}</tr>)}</tbody></table></div> : !conflictsLoading && !conflictsError && <p className="event-absences-empty">No assigned role conflicts match these filters.</p>}
       {validConflictRange && (page > 1 || hasMoreConflicts) && <nav className="event-absence-actions" aria-label="Conflict pages">
         <button className="button button-secondary" type="button" disabled={conflictsLoading || page === 1} onClick={() => setPage(current => current - 1)}>Previous</button>
         <span>Page {page}</span>

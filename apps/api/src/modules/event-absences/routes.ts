@@ -396,7 +396,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               role_item.value->>'name' AS role,NULLIF(trim(role_item.value->>'category'),'') AS category,role_item.position_number::int AS "roleNumber",person.id AS "contactId",concat_ws(' ',person.first_name,person.last_name) AS "personName",
               COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') AS "responseStatus",absence.id AS "absenceId",absence.starts_on::text AS "absenceStartsOn",
               absence.ends_on::text AS "absenceEndsOn",absence.reason,
-              absence.starts_at AS "absenceStartsAtUtc",absence.ends_at AS "absenceEndsAtUtc"
+              absence.starts_at AS "absenceStartsAtUtc",absence.ends_at AS "absenceEndsAtUtc", absence.periods
          FROM service_events event
          CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS role_item(value,position_number)
          JOIN contacts person ON person.department_id=event.department_id
@@ -404,6 +404,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
          LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=(role_item.position_number-1)::int AND response.contact_id=person.id
          LEFT JOIN jsonb_to_recordset($5::jsonb) AS event_window(id uuid,starts_at timestamptz,ends_at timestamptz) ON event_window.id=event.id
          JOIN LATERAL (
+           SELECT matched.*,
+             json_agg(json_build_object('absenceStartsOn',starts_on::text,'absenceEndsOn',ends_on::text,
+               'absenceStartsAtUtc',starts_at,'absenceEndsAtUtc',ends_at,'reason',reason))
+               FILTER (WHERE $9::boolean) OVER (ORDER BY starts_on,ends_on,starts_at,ends_at,id
+                 ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS periods
+           FROM (
            SELECT personal.id,personal.starts_on,personal.ends_on,personal.reason,NULL::timestamptz AS starts_at,NULL::timestamptz AS ends_at
              FROM event_person_absences personal
             WHERE personal.department_id=event.department_id AND personal.contact_id=person.id AND personal.status='active'
@@ -420,6 +426,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               )) OR (volunteer.starts_at IS NOT NULL AND volunteer.ends_at>event_window.starts_at
                 AND (CASE WHEN event_window.ends_at IS NULL THEN volunteer.starts_at<=event_window.starts_at
                   ELSE volunteer.starts_at<event_window.ends_at END)))
+           ) matched
+           ORDER BY starts_on,ends_on,starts_at,ends_at,id
+           LIMIT CASE WHEN $9::boolean THEN 1 END
          ) absence ON true
         WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
           AND ($4::text IS NULL OR lower(trim(role_item.value->>'category'))=lower($4))
