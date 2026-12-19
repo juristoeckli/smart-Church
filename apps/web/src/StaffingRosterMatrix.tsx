@@ -95,11 +95,12 @@ export function CompareStaffingEvent({ event, checked, onToggle }: {
   </label>;
 }
 
-export function StaffingRosterMatrix({ onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
+export function StaffingRosterMatrix({ renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
   openPerson?: (id: string) => void;
   matrix: StaffingMatrix;
   location: string;
   today: string;
+  renderPlanner?: import("./StaffingCoverage").CoveragePlanner;
   onOpenSlot: (event: ServiceEvent, index: number) => void;
   onOpenEvent: (event: ServiceEvent) => void;
   onOpenLiveRunSheet: (event: ServiceEvent) => void;
@@ -162,6 +163,6 @@ export function StaffingRosterMatrix({ onOpenSlot, openPerson, matrix, location,
         </ul> : "—"}</td>)}
       </tr>)}</tbody>
     </table></div>
-    <StaffingCoverage matrix={matrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
+    <StaffingCoverage renderPlanner={renderPlanner} matrix={matrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
   </section>;
 }

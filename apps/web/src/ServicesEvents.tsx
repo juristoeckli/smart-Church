@@ -2216,7 +2216,18 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <StaffingRosterMatrix onOpenSlot={openRosterSlot} openPerson={onOpenStaffProfile} matrix={staffingMatrix} location={departmentLocation} today={today} onOpenEvent={setDetailsEvent} onOpenLiveRunSheet={openLiveRunSheet} onNotice={onNotice} markedEvents={staffingComparison.marked} onToggleMarked={toggleStaffingEvent} /></>) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload history={events} today={today} scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={matchingResponsibleEvents} contacts={contacts} matchesCategory={matchesRole} onOpenEvent={(event, target) => {
+          <StaffingRosterMatrix renderPlanner={(roleId, dates) => {
+            const role = staffingRoleCatalog.roles.find(item => !item.archivedAt && item.id.toLowerCase() === roleId);
+            if (!role) return null;
+            const ids = dates.map(item => item.id).sort();
+            return <MultiEventStaffing key={JSON.stringify([departmentId, roleId, ...ids])} coverageRoleId={role.id}
+              eventIds={ids} markedEvents={dates} roles={[role]} contacts={contacts} groups={staffingGroups}
+              departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
+              onApplied={result => {
+                onNotice(translate("events.multiStaffApplied").replace("{applied}", String(result.applied)).replace("{skipped}", String(result.skipped)));
+                void loadEvents();
+              }} />;
+          }} onOpenSlot={openRosterSlot} openPerson={onOpenStaffProfile} matrix={staffingMatrix} location={departmentLocation} today={today} onOpenEvent={setDetailsEvent} onOpenLiveRunSheet={openLiveRunSheet} onNotice={onNotice} markedEvents={staffingComparison.marked} onToggleMarked={toggleStaffingEvent} /></>) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload history={events} today={today} scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={matchingResponsibleEvents} contacts={contacts} matchesCategory={matchesRole} onOpenEvent={(event, target) => {
               if (target) setRoleJump({ id: event.id, target });
               setDetailsEvent(event);
             }} />) : scheduleView === "attendance" ? <div className="attendance-report">

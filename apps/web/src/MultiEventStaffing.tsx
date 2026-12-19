@@ -70,7 +70,8 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
-export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+export function MultiEventStaffing({ coverageRoleId, eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+  coverageRoleId?: string;
   eventIds: readonly string[];
   markedEvents: ServiceEvent[];
   roles: readonly ServiceStaffingRole[];
@@ -82,10 +83,10 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
   onApplied: (result: Applied, keepSelection: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [staffingRoleId, setStaffingRoleId] = useState("");
+  const [staffingRoleId, setStaffingRoleId] = useState(coverageRoleId ?? "");
   const [contactId, setContactId] = useState("");
   const [contactSearch, setContactSearch] = useState("");
-  const [occupied, setOccupied] = useState<OccupiedMode>("skip");
+  const [occupied, setOccupied] = useState<OccupiedMode>(coverageRoleId ? "cover" : "skip");
   const [confirm, setConfirm] = useState(false);
   const [keepSelection, setKeepSelection] = useState(true);
   const [slots, setSlots] = useState<Record<string, number>>({});
@@ -193,13 +194,15 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
   }
 
   return <details className="event-multi-staffing" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="button button-secondary">{translate("events.multiStaffOpen")}</summary>
+    <summary className="button button-secondary">{coverageRoleId
+      ? [coverLabels[getActiveLanguage()], roleOptions.find(role => role.id === coverageRoleId)?.name, eventIds.length].join(" · ")
+      : translate("events.multiStaffOpen")}</summary>
     {open && <div className="event-multi-staffing-body">
       <form onSubmit={submit}>
         <p>{translate("events.multiStaffSelection").replace("{count}", String(eventIds.length))}</p>
         {included.length > maxEvents && <p role="status">{translate("events.multiStaffLimit").replace("{count}", String(maxEvents))}</p>}
         <fieldset disabled={Boolean(busy)} className="event-multi-staffing-fields">
-          <label>{translate("events.multiStaffRole")}<select required value={staffingRoleId} onChange={event => {
+          <label>{translate("events.multiStaffRole")}<select required disabled={Boolean(coverageRoleId)} value={staffingRoleId} onChange={event => {
             setStaffingRoleId(event.currentTarget.value); setContactId(""); clearReview();
           }}>
             <option value="">{translate("events.multiStaffChooseRole")}</option>
@@ -220,7 +223,7 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
           }}>
             <option value="skip">{translate("events.multiStaffSkip")}</option>
             <option value="cover">{coverLabels[getActiveLanguage()]}</option>
-            <option value="replace">{translate("events.multiStaffReplace")}</option>
+            {!coverageRoleId && <option value="replace">{translate("events.multiStaffReplace")}</option>}
           </select></label>
           <label>{translate("events.multiStaffOutcome")}<select value={confirm ? "confirmed" : "requested"} onChange={event => {
             setConfirm(event.currentTarget.value === "confirmed"); setReview(undefined);
@@ -228,8 +231,8 @@ export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, gr
             <option value="requested">{translate("events.multiStaffRequest")}</option>
             <option value="confirmed">{translate("events.multiStaffConfirm")}</option>
           </select></label>
-          <label className="qualification-manager-active"><input type="checkbox" checked={keepSelection}
-            onChange={event => setKeepSelection(event.currentTarget.checked)} />{translate("events.multiStaffKeep")}</label>
+          {!coverageRoleId && <label className="qualification-manager-active"><input type="checkbox" checked={keepSelection}
+            onChange={event => setKeepSelection(event.currentTarget.checked)} />{translate("events.multiStaffKeep")}</label>}
         </fieldset>
         <details className="event-staffing-dates">
           <summary>{translate("events.gathering")} ({included.length}/{eventIds.length})</summary>

@@ -1,3 +1,4 @@
+import { Fragment, useState, type ReactNode } from "react";
 import { getActiveLanguage } from "./i18n";
 import { csvCell, printHtml } from "./service-exports";
 import type { StaffingMatrix } from "./StaffingRosterMatrix";
@@ -38,9 +39,25 @@ export function coverageRows(matrix: StaffingMatrix) {
   });
 }
 
-export function StaffingCoverage({ matrix, onOpenSlot, onNotice }: {
+export type CoveragePlanner = (roleId: string, events: ServiceEvent[]) => ReactNode;
+
+export function coverageGroups(gaps: { event: ServiceEvent; index: number }[]) {
+  const groups = new Map<string, Map<string, ServiceEvent>>();
+  for (const { event, index } of gaps) {
+    const slot = event.positions?.[index];
+    if (!slot?.staffingRoleId || event.importedFrom || event.cancelledAt || slot.churchToolsManaged || slot.canEditAssignment === false) continue;
+    const id = slot.staffingRoleId.toLowerCase();
+    if (!groups.has(id)) groups.set(id, new Map());
+    groups.get(id)!.set(event.id, event);
+  }
+  return [...groups].filter(([, events]) => events.size >= 2);
+}
+
+export function StaffingCoverage({ matrix, onOpenSlot, onNotice, renderPlanner }: {
+  renderPlanner?: CoveragePlanner;
   matrix: StaffingMatrix; onOpenSlot: (event: ServiceEvent, index: number) => void; onNotice: (message: string) => void;
 }) {
+  const [expanded, setExpanded] = useState(new Set<string>());
   const rows = coverageRows(matrix);
   if (!rows.length) return null;
   const [title, help, download, print, ...columns] = copy[getActiveLanguage()];
@@ -76,13 +93,26 @@ export function StaffingCoverage({ matrix, onOpenSlot, onNotice }: {
     </div>
     <div className="table-scroll"><table className="people-table">
       <thead><tr>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
-      <tbody>{rows.map(row => <tr key={row.key}>
+      <tbody>{rows.map(row => <Fragment key={row.key}><tr>
         {row.cells.slice(0,-1).map((value, i) => <td key={i} data-no-translate>{value}</td>)}
-        <td>{row.gaps.length ? <details><summary>{row.gaps.length}</summary>
+        <td>{row.gaps.length ? <details onToggle={event => {
+          const open = event.currentTarget.open;
+          setExpanded(current => {
+            const next = new Set(current);
+            if (open) next.add(row.key);
+            else next.delete(row.key);
+            return next;
+          });
+        }}><summary>{row.gaps.length}</summary>
           {row.gaps.map(gap => <button type="button" className="staffing-person-link" data-no-translate
             key={gap.event.id + ":" + gap.index} onClick={() => onOpenSlot(gap.event, gap.index)}>{gap.label}</button>)}
         </details> : 0}</td>
-      </tr>)}</tbody>
+      </tr>
+        {expanded.has(row.key) && renderPlanner && coverageGroups(row.gaps).map(([roleId, events]) => {
+          const planner = renderPlanner(roleId, [...events.values()]);
+          return planner && <tr key={roleId}><td colSpan={columns.length}>{planner}</td></tr>;
+        })}
+      </Fragment>)}</tbody>
     </table></div>
   </details>;
 }
