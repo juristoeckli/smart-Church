@@ -1,0 +1,125 @@
+import { useState } from "react";
+import { Download, Printer } from "lucide-react";
+import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
+import { formatUserDate } from "./date-format";
+import { getActiveLanguage } from "./i18n";
+import { buildWorkload } from "./event-workload";
+import { csvCell, printHtml } from "./service-exports";
+
+const labels = {
+  en: {
+    title: "Volunteer workload", from: "From date", to: "Through date", search: "Volunteer, role or category", all: "All responses",
+    Confirmed: "Confirmed", Requested: "Requested", Declined: "Declined", Assigned: "Assigned",
+    export: "Export workload", print: "Print workload", profile: "Open profile", reset: "Reset filters",
+    blocked: "Allow pop-ups to print the workload.", invalid: "Choose an end date on or after the start date.",
+    help: "Cancelled events are excluded. Assignments without a linked contact are listed separately.",
+    empty: "No volunteer assignments match these filters.", count: "Assignments",
+    columns: ["Volunteer", "Date", "Event", "Role category", "Role", "Response"],
+  },
+  de: {
+    title: "Auslastung der Mitarbeitenden", from: "Von", to: "Bis", search: "Person, Dienst oder Kategorie", all: "Alle Antworten",
+    Confirmed: "Bestätigt", Requested: "Angefragt", Declined: "Abgelehnt", Assigned: "Eingeteilt",
+    export: "Auslastung exportieren", print: "Auslastung drucken", profile: "Profil öffnen", reset: "Filter zurücksetzen",
+    blocked: "Erlaube Pop-ups zum Drucken.", invalid: "Das Enddatum darf nicht vor dem Startdatum liegen.",
+    help: "Abgesagte Veranstaltungen sind ausgeschlossen. Dienste ohne verknüpften Kontakt werden einzeln aufgeführt.",
+    empty: "Keine passenden Dienste.", count: "Einteilungen",
+    columns: ["Person", "Datum", "Veranstaltung", "Dienstkategorie", "Dienst", "Antwort"],
+  },
+  fr: {
+    title: "Charge des bénévoles", from: "Du", to: "Au", search: "Bénévole, rôle ou catégorie", all: "Toutes les réponses",
+    Confirmed: "Confirmé", Requested: "Demandé", Declined: "Refusé", Assigned: "Attribué",
+    export: "Exporter la charge", print: "Imprimer la charge", profile: "Ouvrir le profil", reset: "Réinitialiser les filtres",
+    blocked: "Autorisez les fenêtres contextuelles pour imprimer.", invalid: "La date de fin doit suivre ou égaler la date de début.",
+    help: "Les événements annulés sont exclus. Les affectations sans contact lié sont affichées séparément.",
+    empty: "Aucune affectation ne correspond aux filtres.", count: "Affectations",
+    columns: ["Bénévole", "Date", "Événement", "Catégorie", "Rôle", "Réponse"],
+  },
+  it: {
+    title: "Carico dei volontari", from: "Dal", to: "Al", search: "Volontario, ruolo o categoria", all: "Tutte le risposte",
+    Confirmed: "Confermato", Requested: "Richiesto", Declined: "Rifiutato", Assigned: "Assegnato",
+    export: "Esporta carico", print: "Stampa carico", profile: "Apri profilo", reset: "Reimposta filtri",
+    blocked: "Consenti le finestre a comparsa per stampare.", invalid: "La data finale non può precedere quella iniziale.",
+    help: "Gli eventi annullati sono esclusi. Gli incarichi senza contatto collegato sono elencati separatamente.",
+    empty: "Nessun incarico corrisponde ai filtri.", count: "Incarichi",
+    columns: ["Volontario", "Data", "Evento", "Categoria", "Ruolo", "Risposta"],
+  },
+};
+const statuses = ["Confirmed", "Requested", "Declined", "Assigned"] as const;
+const emptyFilters = { fromDate: "", toDate: "", query: "", status: "" };
+
+export function VolunteerWorkload({ events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
+  events: ServiceEvent[]; contacts: Contact[]; matchesCategory: (position: ServicePosition) => boolean;
+  onOpenEvent: (event: ServiceEvent) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
+}) {
+  const [filters, setFilters] = useState(emptyFilters);
+  const { fromDate, toDate, query, status } = filters;
+  const t = labels[getActiveLanguage()];
+  const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
+  const people = buildWorkload(events, contacts, matchesCategory, filters);
+  const total = people.reduce((sum, person) => sum + person.rows.length, 0);
+
+  function reportRows(print: boolean) {
+    return people.flatMap(person => person.rows.map(({event, role, category, status}) =>
+      [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status]]));
+  }
+
+  function exportWorkload() {
+    const csv = "\uFEFF" + [t.columns, ...reportRows(false)].map(row => row.map(csvCell).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "volunteer-workload.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  function printWorkload() {
+    const popup = window.open("", "_blank", "width=1000,height=750");
+    if (!popup) return onNotice(t.blocked);
+    popup.opener = null;
+    popup.document.open();
+    popup.document.write(`<!doctype html><html lang="${getActiveLanguage()}"><head><meta charset="utf-8">
+      <title>${printHtml(t.title)}</title><style>
+      body{font:12px/1.5 Arial,sans-serif;margin:1.5rem}table{width:100%;border-collapse:collapse}
+      th,td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid #ccc;overflow-wrap:anywhere}
+      tr{break-inside:avoid}th{border-bottom:2px solid #333}
+      </style></head><body><h1>${printHtml(t.title)}</h1><p>${printHtml(t.count)} · ${total}</p>
+      <table><thead><tr>${t.columns.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
+      <tbody>${reportRows(true).map(row => "<tr>" + row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table>
+      </body></html>`);
+    popup.document.close();
+    popup.focus();
+    popup.print();
+  }
+
+  return <section className="event-workload" aria-label={t.title}>
+    <div className="form-row">
+      <label>{t.from}<input type="date" value={fromDate} max={toDate || undefined} onChange={e => setFilters({...filters, fromDate:e.target.value})} /></label>
+      <label>{t.to}<input type="date" value={toDate} min={fromDate || undefined} onChange={e => setFilters({...filters, toDate:e.target.value})} /></label>
+      <label>{t.search}<input type="search" value={query} onChange={e => setFilters({...filters, query:e.target.value})} /></label>
+      <label>{t.columns[5]}<select value={status} onChange={e => setFilters({...filters, status:e.target.value})}>
+        <option value="">{t.all}</option>{statuses.map(key => <option key={key} value={key}>{t[key]}</option>)}
+      </select></label>
+    </div>
+    <div className="form-actions">
+      <button className="button button-secondary" type="button" onClick={() => setFilters(emptyFilters)}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
+      <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
+    </div>
+    {invalidRange && <p role="alert">{t.invalid}</p>}
+    <p>{t.help}</p>
+    <p role="status">{t.count} · {total}</p>
+    {!total ? <p className="empty-state">{t.empty}</p> : people.map(person => <details key={person.id}>
+      <summary><strong data-no-translate>{person.name}</strong>
+        <span>{person.confirmed} {t.Confirmed} · {person.requested} {t.Requested} · {person.declined} {t.Declined}{person.assigned > 0 && <> · {person.assigned} {t.Assigned}</>}</span>
+      </summary>
+      {person.contactId && openPerson && <button className="button button-secondary" type="button" onClick={() => openPerson(person.contactId!)}>{t.profile}</button>}
+      <ul>{person.rows.map(({ event, role, category, status, index }) => <li key={event.id + ":" + index}>
+        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(event)}>{event.title}</button>
+        <span>{formatUserDate(event.eventDate)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
+      </li>)}</ul>
+    </details>)}
+  </section>;
+}

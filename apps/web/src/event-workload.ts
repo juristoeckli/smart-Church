@@ -1,0 +1,54 @@
+import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
+
+type Assignment = {
+  event: ServiceEvent;
+  role: string;
+  category: string;
+  status: "Confirmed" | "Requested" | "Declined" | "Assigned";
+  index: number;
+};
+type Volunteer = { id: string; contactId?: string; name: string; rows: Assignment[] };
+
+export function buildWorkload(
+  events: ServiceEvent[], contacts: Contact[], matchesCategory: (position: ServicePosition) => boolean,
+  filters: { fromDate: string; toDate: string; query: string; status: string },
+) {
+  const { fromDate, toDate, status } = filters;
+  const query = filters.query.trim().toLowerCase();
+  const names = new Map(contacts.map(contact => [contact.id, [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim()]));
+  const volunteers = new Map<string, Volunteer>();
+  for (const event of events) {
+    if (event.cancelledAt || (fromDate && event.eventDate < fromDate) || (toDate && event.eventDate > toDate)) continue;
+    for (const [index, position] of (event.positions ?? []).entries()) {
+      if (!matchesCategory(position) || !position.name.trim()) continue;
+      const { contactId, responseStatus } = position;
+      const display = position.assigneeName?.trim() || position.guestAssigneeName?.trim();
+      if (display === "Name hidden in ChurchTools" || (!contactId && !display)) continue;
+      const state = responseStatus === "accepted" ? "Confirmed" : responseStatus === "declined" ? "Declined"
+        : contactId || responseStatus === "pending" ? "Requested" : "Assigned";
+      if (status && status !== state) continue;
+
+      // A text label is not an identity, even when another slot has the same name.
+      const id = contactId || "slot:" + event.id + ":" + index;
+      const volunteer: Volunteer = volunteers.get(id) ?? {
+        id, ...(contactId && names.has(contactId) ? { contactId } : {}),
+        name: (contactId && names.get(contactId)) || display || "Unknown volunteer", rows: [],
+      };
+      volunteer.rows.push({ event, role: position.name, category: position.category?.trim() ?? "", status: state, index });
+      volunteers.set(id, volunteer);
+    }
+  }
+  return Array.from(volunteers.values()).flatMap(person => {
+    const rows = !query || person.name.toLowerCase().includes(query) ? person.rows
+      : person.rows.filter(row => row.role.toLowerCase().includes(query) || row.category.toLowerCase().includes(query));
+    if (!rows.length) return [];
+    return [{
+      ...person, rows,
+      confirmed: rows.filter(row => row.status === "Confirmed").length,
+      requested: rows.filter(row => row.status === "Requested").length,
+      declined: rows.filter(row => row.status === "Declined").length,
+      assigned: rows.filter(row => row.status === "Assigned").length,
+    }];
+  }).sort((a, b) => (b.confirmed + b.requested + b.assigned) - (a.confirmed + a.requested + a.assigned)
+    || a.name.localeCompare(b.name));
+}
