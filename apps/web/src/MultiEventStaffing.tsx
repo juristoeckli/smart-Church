@@ -19,6 +19,7 @@ type PreviewRow = {
   allDay?: boolean;
   location?: string;
   room?: string;
+  pendingSwaps?: number;
   status: Status;
   positionIndex?: number;
   positions?: Array<{ positionIndex: number; name: string; contactName?: string; occupied: boolean }>;
@@ -27,6 +28,12 @@ type PreviewRow = {
 type Preview = { revision: string; rows: PreviewRow[]; readyCount: number };
 type Applied = { applied: number; skipped: number };
 
+const swapWarnings = {
+  en: "Pending swaps that will be cancelled",
+  de: "Offene Tauschanfragen, die storniert werden",
+  fr: "Demandes d’échange en attente qui seront annulées",
+  it: "Richieste di scambio in sospeso che saranno annullate",
+};
 const exclusionLabels = {
   en: ["Exclude", "Restore", "Excluded from this assignment"],
   de: ["Ausschließen", "Wieder aufnehmen", "Von dieser Einteilung ausgeschlossen"],
@@ -214,6 +221,9 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
                 </select> : row.positions?.[0] ? <>{row.positions[0].name}{row.positions[0].contactName && <small>{row.positions[0].contactName}</small>}</> : "—"}</td>
             <td>{translate(statusKey[row.status])}
               {row.reasons?.map(reason => reasonKey[reason as keyof typeof reasonKey]).filter(Boolean).map((label, i) => <small key={i}>{translate(label)}</small>)}
+              {Boolean(row.pendingSwaps) && review.key === key && <small role="status">
+                {swapWarnings[getActiveLanguage()]} ({row.pendingSwaps})
+              </small>}
               {row.title && <button className="button button-quiet" type="button" disabled={Boolean(busy) || included.length <= 1}
                 aria-label={[exclude, row.title, eventDetails(row)].join(" · ")}
                 onClick={() => {

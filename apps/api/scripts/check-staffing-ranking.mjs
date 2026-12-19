@@ -60,9 +60,9 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     await db.query("INSERT INTO service_staffing_roles VALUES($1,$2,false,null)",[staffingRoleId,dept]);
     await db.query("UPDATE service_events SET title='Sunday',room='Studio',positions=$1 WHERE id=ANY($2::uuid[])",
       [JSON.stringify([{name:"Audio",staffingRoleId}]),[target,overlapping]]);
-    const preview=async(eventIds, expectedRevision, expectedStatus=expectedRevision?409:200, confirm=false)=>{
+    const preview=async(eventIds, expectedRevision, expectedStatus=expectedRevision?409:200, confirm=false, replacement)=>{
       const res=await app.inject({method:"POST",url:"/api/events/staffing-bulk/"+(expectedRevision?"apply":"preview"),
-        payload:{contactId,staffingRoleId,eventIds,occupied:"skip",expectedRevision,confirm}});
+        payload:{contactId:replacement??contactId,staffingRoleId,eventIds,occupied:replacement?"replace":"skip",expectedRevision,confirm}});
       assert.equal(res.statusCode,expectedStatus,res.body);
       return res.json();
     };
@@ -104,6 +104,32 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     await preview([target],direct.revision,200,true);
     const replies=await db.query("SELECT event_id,status,responded_at IS NOT NULL AS answered FROM event_position_responses WHERE contact_id=$1 ORDER BY status",[contactId]);
     assert.deepEqual(replies.rows,[{event_id:target,status:"accepted",answered:true},{event_id:overlapping,status:"pending",answered:false}]);
+    const replacement=randomUUID(), partner=randomUUID();
+    await db.query("INSERT INTO contacts(id,department_id,first_name) VALUES($1,$2,'Replacement'),($3,$2,'Partner')",[replacement,dept,partner]);
+    await db.query("UPDATE service_events SET positions=positions || $1::jsonb WHERE id=$2",
+      [JSON.stringify([{name:"Video",contactId:partner}]),target]);
+    await db.query("INSERT INTO event_position_responses(event_id,position_index,contact_id,status) VALUES($1,1,$2,'accepted')",[target,partner]);
+    await db.query(`CREATE TEMP TABLE event_position_swap_requests(
+      id uuid DEFAULT gen_random_uuid(),event_id uuid,target_event_id uuid,from_position_index int,to_position_index int,
+      requester_contact_id uuid,target_contact_id uuid,status text,responded_at timestamptz)`);
+    await db.query(`INSERT INTO event_position_swap_requests(event_id,target_event_id,from_position_index,to_position_index,requester_contact_id,target_contact_id,status)
+      VALUES ($1,null,0,1,$3,$4,'pending'),($2,$1,1,0,$4,$3,'pending'),($1,$2,1,0,$4,$3,'pending'),($1,null,0,1,$3,$4,'declined')`,
+      [target,overlapping,contactId,partner]);
+    const replace=async(revision,status=200)=>preview([target],revision,status,false,replacement);
+    const before=await replace();
+    assert.equal(before.rows[0].pendingSwaps,2);
+    assert.ok(!JSON.stringify(before).includes(partner));
+    await db.query("UPDATE event_position_swap_requests SET id=gen_random_uuid() WHERE status='pending'");
+    await replace(before.revision,409);
+    const refreshed=await replace();
+    assert.deepEqual(await replace(refreshed.revision),{applied:1,skipped:0});
+    const changes=await db.query("SELECT status,responded_at IS NOT NULL AS answered FROM event_position_swap_requests ORDER BY status");
+    assert.deepEqual(changes.rows.map(r=>[r.status,r.answered]),[["cancelled",true],["cancelled",true],["declined",false],["pending",false]]);
+    const retained=await db.query("SELECT contact_id,status FROM event_position_responses WHERE event_id=$1 ORDER BY position_index",[target]);
+    assert.deepEqual(retained.rows,[{contact_id:replacement,status:"pending"},{contact_id:partner,status:"accepted"}]);
+    const transitions=await db.query("SELECT contact_id,status FROM event_staffing_request_history WHERE event_id=$1 ORDER BY status",[target]);
+    assert.deepEqual(transitions.rows.map(r=>[r.contact_id,r.status]),[[contactId,"accepted"],[replacement,"pending"],[contactId,"reassigned"]]);
+    console.log("PASS replacement preview, changed swaps, cross-event cancellation, retained responses and history");
     for (const flag of ["churchToolsStaffingConcealed","churchToolsUnresolvedAssignee"]) {
       await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([{name:"Audio",staffingRoleId,contactId,[flag]:true}]),target]);
       const protectedRow=(await preview([target])).rows[0];

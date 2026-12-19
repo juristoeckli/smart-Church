@@ -28,7 +28,7 @@ type MarkedEvent = {
 type SlotOption = { positionIndex: number; name: string; occupied: boolean; contactName?: string };
 type Status = "ready" | "missing-role" | "choose-slot" | "occupied" | "already-assigned" | "ineligible" | "unavailable";
 type Reason = "protected-slot" | "qualification" | "candidate-group" | "absence" | "overlap" | "batch-overlap" | "invalid-choice";
-type PreviewRow = { eventId: string; title?: string; eventDate?: string; startTime?: string; endTime?: string; allDay?: boolean; location?: string; room?: string; status: Status; positionIndex?: number; positions?: SlotOption[]; reasons?: Reason[] };
+type PreviewRow = { eventId: string; title?: string; eventDate?: string; startTime?: string; endTime?: string; allDay?: boolean; location?: string; room?: string; pendingSwaps?: number; status: Status; positionIndex?: number; positions?: SlotOption[]; reasons?: Reason[] };
 type Ready = { event: MarkedEvent; positionIndex: number };
 type ReplacedPosition = { position_index: number; contact_id: string };
 const uuid = { type: "string", format: "uuid" } as const;
@@ -184,8 +184,26 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
   }
   const foundIds = new Set(events.map(event => event.id));
   for (const eventId of eventIds) if (!foundIds.has(eventId)) rows.push({ eventId, status: "unavailable" });
+  const replacements = ready.flatMap(({ event, positionIndex }) => {
+    const previous = event.positions[positionIndex].contactId;
+    return previous ? [{ event_id: event.id, position_index: positionIndex, contact_id: previous }] : [];
+  });
+  const swaps = replacements.length ? (await client.query<{ id: string; event_id: string }>(`
+    SELECT swap.id, changed.event_id
+    FROM event_position_swap_requests swap
+    JOIN jsonb_to_recordset($1::jsonb) changed(event_id uuid,position_index integer,contact_id uuid)
+      ON (swap.event_id=changed.event_id AND swap.from_position_index=changed.position_index
+          AND swap.requester_contact_id=changed.contact_id)
+      OR (COALESCE(swap.target_event_id,swap.event_id)=changed.event_id AND swap.to_position_index=changed.position_index
+          AND swap.target_contact_id=changed.contact_id)
+    WHERE swap.status='pending'
+    ORDER BY swap.id, changed.event_id ${lock ? "FOR UPDATE OF swap" : ""}`, [JSON.stringify(replacements)])).rows : [];
+  for (const row of rows) {
+    const count = swaps.filter(swap => swap.event_id === row.eventId).length;
+    if (count) row.pendingSwaps = count;
+  }
   const revision = createHash("sha256").update(JSON.stringify([
-    departmentId, userId, selection, events, rows,
+    departmentId, userId, selection, events, rows, swaps,
   ])).digest("hex");
   return { ready, preview: { revision, rows, readyCount: ready.length } } as const;
 }
