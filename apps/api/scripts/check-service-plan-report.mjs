@@ -68,5 +68,22 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.match(text,/Restricted song/);
     assert.doesNotMatch(text,/Hymn|Acoustic|Opening song|Guitar intro|Reprise|6\/8/);
   }
+  await db.query("BEGIN");
+  await db.query("UPDATE service_events SET start_time='00:05',is_all_day=false,time_plan=$1 WHERE id=$2",[JSON.stringify([
+    {title:"Setup",timing:"before-service",isSectionHeading:true},
+    {title:"Sound check",timing:"before-service",durationMinutes:15},
+    {title:"Opening",timing:"service",isSectionHeading:true,sectionDurationSeconds:125},
+    {title:"Greeting",timing:"service",durationMinutes:3},
+    {title:"Talk",timing:"service",sourceOffsetMinutes:12,durationMinutes:15}
+  ]),eventId]);
+  const timed=(await run()).json().rows;
+  assert.deepEqual(timed.map(r=>[r.itemNumber,r.section,r.startTime,r.sectionDuration]),[
+    [null,"Setup","","Total 15 min"],[1,"Setup","-1d 23:50",""],
+    [null,"Opening","","Planned 2 min 5 sec"],[2,"Opening","00:05",""],[3,"Opening","00:17",""]
+  ]);
+  assert.equal(timed[1].phase,"Before service");
+  assert.ok(!("offsetMinutes" in timed[4]));
+  assert.match(await excel(),/Planned 2 min 5 sec/);
+  await db.query("ROLLBACK");
   console.log("PASS service plan report event links, arrangement selection, fallback and restricted Excel");
 }

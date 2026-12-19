@@ -3,7 +3,7 @@ import { absenceConflictReport } from "../../event-absence-conflicts.js";
 import { withChoiceDefinitionWrite } from "../people-records/choice-rename.js";
 import { peopleMembershipGrowthSql } from "./people-membership-growth.js";
 import { worshipSongCategoryAccessEnabled } from "../../worship-song-category-access.js";
-import { calendarSongUsageSql, ccliSongUsageSql, overallSongUsageSql, servicePlanReportSql } from "./song-usage.js";
+import { calendarSongUsageSql, ccliSongUsageSql, overallSongUsageSql, scheduledReportRows, servicePlanReportSql } from "./song-usage.js";
 import { eventCommunityCalendarTablesSql } from "./event-community-calendars.js";
 import { groupTypeDevelopmentSql, historicalGroupTypeOptionsSql } from "./group-type-development.js";
 import { monthlyRecordedFactsSql } from "./monthly-recorded-facts.js";
@@ -459,12 +459,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (result.rows.length > 10000) throw new Error("Choose a shorter date range or filter by role category or person. More than 10,000 duties matched.");
       rows = result.rows;
     } else if (reportKey === "event-service-plan") {
-      columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "location", label: "Location" }, { key: "itemNumber", label: "Order" }, { key: "startTime", label: "Start time" }, { key: "durationMinutes", label: "Duration (minutes)" }, { key: "itemTitle", label: "Plan item" }, { key: "songTitle", label: "Song" },
+      columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "location", label: "Location" }, { key: "phase", label: "Phase" }, { key: "section", label: "Section" }, { key: "sectionDuration", label: "Section duration" }, { key: "itemNumber", label: "Order" }, { key: "startTime", label: "Start time" }, { key: "durationMinutes", label: "Duration (minutes)" }, { key: "itemTitle", label: "Plan item" }, { key: "songTitle", label: "Song" },
         { key: "arrangement", label: "Arrangement" }, { key: "musicalKey", label: "Key" }, { key: "bpm", label: "BPM" },
         { key: "meter", label: "Time signature" }, { key: "position", label: "Roles" }, { key: "responsible", label: "Responsible people" }, { key: "notes", label: "Notes" }];
       const result = await db.query(servicePlanReportSql, [departmentId, filters.from ?? null, filters.to ?? null, actorId, ...staffingLabels]);
       if (result.rows.length > 10000) throw new Error("Choose a shorter date range. More than 10,000 service plan items matched.");
-      rows = result.rows;
+      rows = scheduledReportRows(result.rows);
     } else if (reportKey === "event-registration-summary") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "capacity", label: "Capacity" }, { key: "registered", label: "Registered" }, { key: "waitlisted", label: "Waitlisted" }, { key: "cancelled", label: "Cancelled" }, { key: "checkedIn", label: "Checked in" }, { key: "remaining", label: "Remaining places" }];
       const result = await db.query(

@@ -1,3 +1,4 @@
+import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem } from "@smart-church/contracts";
 import { worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
 import { eventCommunityCalendarLinksSql } from "./event-community-calendars.js";
 
@@ -48,11 +49,56 @@ export const overallSongUsageSql = `WITH entries AS (${songEntries()})
   SELECT song_id AS "songRef",title AS "songTitle",count(*)::int AS uses,max(event_date)::text AS "latestUse"
   FROM entries GROUP BY song_id,title ORDER BY uses DESC,title,song_id LIMIT 2000`;
 
+type PlanRow = Record<string, string | number | boolean | null>;
+
+export function scheduledReportRows(rows: PlanRow[]): PlanRow[] {
+  const events = new Map<string, PlanRow[]>();
+  for (const row of rows) {
+    const id = String(row.eventRef);
+    if (!events.has(id)) events.set(id, []);
+    events.get(id)!.push(row);
+  }
+  return [...events.values()].flatMap(group => {
+    const items = group.map((row): ServicePlanItem => ({
+      title: String(row.itemTitle ?? ""),
+      timing: row.phase === "service" || row.phase === "before-service" ? row.phase : undefined,
+      isSectionHeading: row.heading ? true : undefined,
+      sectionDurationSeconds: typeof row.planned === "number" ? row.planned : undefined,
+      durationMinutes: typeof row.durationMinutes === "number" ? row.durationMinutes : undefined,
+      sourceOffsetMinutes: typeof row.offsetMinutes === "number" ? row.offsetMinutes : undefined
+    }));
+    const times = scheduleServicePlan(items, String(group[0].eventStart ?? ""));
+    const totals = servicePlanHeadingDurations(items);
+    let number = 0;
+    let section = "";
+    return group.map(({ eventStart, heading, planned, offsetMinutes, phase, ...row }, i) => {
+      if (i && items[i - 1].timing !== items[i].timing) section = "";
+      if (heading) section = items[i].title;
+      const time = times?.[i];
+      const prefix = time?.dayOffset ? (time.dayOffset > 0 ? "+" : "") + time.dayOffset + "d " : "";
+      const seconds = totals.get(i) ?? 0;
+      return {
+        ...row, itemNumber: heading ? null : ++number,
+        section: row.section || section,
+        phase: phase === "before-service" ? "Before service" : phase === "service" ? "Service" : "",
+        startTime: heading ? "" : time ? prefix + time.startTime : row.startTime,
+        sectionDuration: heading ? (planned == null ? "Total " : "Planned ") + Math.floor(seconds / 60) + " min"
+          + (seconds % 60 ? " " + seconds % 60 + " sec" : "") : ""
+      };
+    });
+  });
+}
+
 export const servicePlanReportSql = `WITH policy AS (
     SELECT EXISTS (SELECT 1 FROM worship_song_category_settings WHERE department_id=$1 AND enabled) AS governed
   )
   SELECT event.id AS "eventRef",event.event_date::text AS "eventDate",event.title AS "eventTitle",event.location,
-    plan.position_number::int AS "itemNumber",COALESCE(plan.value->>'startTime','') AS "startTime",
+    CASE WHEN NOT event.is_all_day THEN to_char(event.start_time,'HH24:MI') END AS "eventStart",
+    plan.value->>'timing' AS phase, plan.value->>'isSectionHeading'='true' AS heading,
+    CASE WHEN plan.value->>'sectionDurationSeconds' ~ '^[0-9]{1,9}$' THEN (plan.value->>'sectionDurationSeconds')::int END AS planned,
+    CASE WHEN plan.value->>'sourceOffsetMinutes' ~ '^-?[0-9]{1,6}$' THEN (plan.value->>'sourceOffsetMinutes')::int END AS "offsetMinutes",
+    CASE WHEN NOT scope.restricted THEN plan.value->>'section' END AS section,
+    COALESCE(plan.value->>'startTime','') AS "startTime",
     CASE WHEN plan.value->>'durationMinutes' ~ '^[0-9]{1,4}$' THEN (plan.value->>'durationMinutes')::int END AS "durationMinutes",
     CASE WHEN scope.restricted THEN 'Restricted song' ELSE plan.value->>'title' END AS "itemTitle",
     CASE WHEN scope.restricted OR NULLIF(plan.value->>'songId','') IS NULL THEN ''
