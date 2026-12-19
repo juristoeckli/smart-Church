@@ -1251,6 +1251,26 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     : [];
   const staffingMatrix = canManage && scheduleView === "roster" && eventsDepartmentId === departmentId
     ? buildStaffingMatrix(dutyRosterEvents, contacts, dutyPositionMatches, formatEventDate, eventTimeLabel, staffingCategories) : null;
+  const visibleRosterIds = comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId
+    ? (staffingMatrix ? staffingMatrix.rows.map(row => row.event.id) : dutyRosterEvents.map(event => event.id)) : [];
+  const visibleMarked = visibleRosterIds.filter(id => staffingComparison.marked.has(id)).length;
+  const outsideCount = staffingComparison.marked.size - visibleMarked;
+  const [markVisible, unmarkVisible, outsideLabel] = {
+    en: ["Mark visible events", "Unmark visible events", "Marked outside this view"],
+    de: ["Sichtbare Anlässe markieren", "Sichtbare Markierungen aufheben", "Ausserhalb dieser Ansicht markiert"],
+    fr: ["Sélectionner les événements visibles", "Désélectionner les événements visibles", "Sélectionnés hors de cette vue"],
+    it: ["Seleziona gli eventi visibili", "Deseleziona gli eventi visibili", "Selezionati fuori da questa vista"],
+  }[getActiveLanguage()];
+  function changeVisibleMarks(select: boolean) {
+    setStaffingComparison(current => {
+      const marked = new Set(current.marked);
+      for (const id of visibleRosterIds) {
+        if (select) marked.add(id);
+        else marked.delete(id);
+      }
+      return { marked, onlyMarked: select && current.onlyMarked };
+    });
+  }
   const attendanceLocations = useMemo(() => scheduleView === "attendance" && eventsDepartmentId === departmentId
     ? [...new Set(events.map(event => event.location?.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : [],
     [scheduleView, events, eventsDepartmentId, departmentId]);
@@ -2096,6 +2116,12 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <StaffingColumnPreferences options={columnOptions} preferences={staffingColumnPreferences} t={translateEventText}
               onSaved={() => setShowHiddenStaffingColumns(false)} />}
           {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option><option value="unassigned">No responsible person</option>{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
+          {visibleRosterIds.length > visibleMarked && <button className="button button-secondary" type="button"
+            onClick={() => changeVisibleMarks(true)}>{markVisible} ({visibleRosterIds.length - visibleMarked})</button>}
+          {visibleMarked > 0 && <button className="button button-secondary" type="button"
+            onClick={() => changeVisibleMarks(false)}>{unmarkVisible} ({visibleMarked})</button>}
+          {comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId && outsideCount > 0 &&
+            <small role="status">{outsideLabel} · {outsideCount}</small>}
           {comparisonAvailable && staffingComparison.marked.size > 0 && <>
             {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
               <MarkedStaffingRefresh key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
