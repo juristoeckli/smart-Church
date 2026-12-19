@@ -1,29 +1,32 @@
-import type { ServiceEvent, ServicePosition } from "@smart-church/contracts";
+import { StaffingPerson } from "./StaffingPerson";
+import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { ArrowRight } from "lucide-react";
 import { formatUserDate } from "./date-format";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 import { staffingCategoryKey, useStaffingCategories } from "./StaffingCategorySettings";
 
 const previewSize = 6;
 
-function RosterRows({ positions }: { positions: ServicePosition[] }) {
+type Directory = { contacts: readonly Contact[]; openPerson?: (id: string) => void };
+function RosterRows({ positions, contacts, openPerson }: Directory & { positions: ServicePosition[] }) {
   return <dl className="home-upcoming-staffing-roles">
     {positions.map((position, index) => {
       const status = position.responseStatus;
-      const assigned = Boolean(position.assigneeName || position.contactId);
+      const assigned = Boolean(position.assigneeName || position.guestAssigneeName || position.contactId);
       return <div key={index}>
         <dt>{position.name}</dt>
         <dd>
-          {position.assigneeName && <span>{position.assigneeName}</span>}
-          <small>{translate(status === "accepted" ? "events.accepted" : status === "declined" ? "events.declined"
-            : assigned ? "events.awaitingResponse" : "events.unassigned")}</small>
+          {assigned && <StaffingPerson person={position.contactId ? contacts.find(person => person.id === position.contactId) : undefined}
+            position={position} openPerson={openPerson} />}
+          {(!assigned || status || position.contactId) && <small>{translate(status === "accepted" ? "events.accepted" : status === "declined" ? "events.declined"
+            : assigned ? "events.awaitingResponse" : "events.unassigned")}</small>}
         </dd>
       </div>;
     })}
   </dl>;
 }
 
-export function HomeUpcomingStaffing({ departmentId, events, today, timeZone, onOpenEvent, onOpenSchedule }: {
+export function HomeUpcomingStaffing({ contacts, openPerson, departmentId, events, today, timeZone, onOpenEvent, onOpenSchedule }: Directory & {
   departmentId: string;
   events: readonly ServiceEvent[];
   today: string;
@@ -32,7 +35,13 @@ export function HomeUpcomingStaffing({ departmentId, events, today, timeZone, on
   onOpenSchedule: () => void;
 }) {
   const directory = useStaffingCategories(departmentId);
-  if (directory.loading || directory.error) return null;
+  if (directory.loading) return null;
+  if (directory.error) return <section className="directory-card community-upcoming-card">
+    <h2>{translate("overview.upcomingStaffing")}</h2>
+    <button type="button" className="button button-secondary" onClick={directory.retry}>
+      {{ en: "Retry loading staffing", de: "Dienste erneut laden", fr: "Recharger les services", it: "Ricarica i servizi" }[getActiveLanguage()]}
+    </button>
+  </section>;
   const hidden = new Set(directory.categories.filter(category => category.hiddenByDefault).map(category => category.key));
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
   const roster = events.flatMap(event => {
@@ -58,10 +67,10 @@ export function HomeUpcomingStaffing({ departmentId, events, today, timeZone, on
             <small>{event.isAllDay ? translate("overview.allDay") : event.startTime + (event.endTime ? "–" + event.endTime : "")}</small>
           </div>
         </button>
-        <RosterRows positions={positions.slice(0, previewSize)} />
+        <RosterRows contacts={contacts} openPerson={openPerson} positions={positions.slice(0, previewSize)} />
         {positions.length > previewSize && <details>
           <summary>{translate("overview.moreStaffingRoles").replace("{count}", String(positions.length - previewSize))}</summary>
-          <RosterRows positions={positions.slice(previewSize)} />
+          <RosterRows contacts={contacts} openPerson={openPerson} positions={positions.slice(previewSize)} />
         </details>}
       </li>)}
     </ul>

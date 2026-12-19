@@ -81,7 +81,7 @@ async function loadHomeBookings(departmentId: string, signal?: AbortSignal) {
   return response.ok ? await response.json() as HomeBookings : null;
 }
 
-export function Overview({ departments, openBirthdayPeople, departmentId, departmentLocation, timeZone, contacts, csrfToken, canManageSite, onNavigate, onOpenWiki, onOpenBooking, onOpenGroupCalendar, onOpenEvent, onOpenFollowupProfile, onOpenFollowups, onOpenWebsite, onOpenAbsences, canJoinGroups }: {
+export function Overview({ departments, openBirthdayPeople, departmentId, departmentLocation, timeZone, contacts, csrfToken, canManageSite, onNavigate, onOpenStaffProfile, onOpenWiki, onOpenBooking, onOpenGroupCalendar, onOpenEvent, onOpenFollowupProfile, onOpenFollowups, onOpenWebsite, onOpenAbsences, canJoinGroups }: {
   departments: DepartmentProfile[];
   openBirthdayPeople: (id: string) => void;
   departmentId: string;
@@ -91,6 +91,7 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
   csrfToken: string;
   canManageSite: boolean;
   onNavigate: (page: OverviewPage) => void;
+  onOpenStaffProfile?: (id: string) => void;
   onOpenWiki?: (id: string) => void;
   onOpenBooking: (id: string) => void;
   onOpenGroupCalendar: () => void;
@@ -286,7 +287,7 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
     upcomingDuties: <HomeUpcomingDuties departmentId={departmentId} revision={dutiesRevision} onOpenEvent={onOpenEvent}
       onOpenSchedule={() => onNavigate("Services & events")} />,
     upcomingStaffing: events.some(event => !event.cancelledAt && event.eventDate >= today && event.positions?.some(position => position.name.trim()))
-      ? <HomeUpcomingStaffing departmentId={departmentId} events={events} today={today} timeZone={timeZone} onOpenEvent={onOpenEvent}
+      ? <HomeUpcomingStaffing contacts={contacts} openPerson={onOpenStaffProfile} departmentId={departmentId} events={events} today={today} timeZone={timeZone} onOpenEvent={onOpenEvent}
         onOpenSchedule={() => onNavigate("Services & events")} /> : null,
     stats: <section className="stat-grid community-overview-stats" aria-label={translate("overview.sectionLabel")}>
       {stats.map(({ label, value, detail, icon: Icon, page }) => <button className="stat-card community-stat-card" type="button" key={label} onClick={() => onNavigate(page)}><div className="stat-icon stat-icon-green"><Icon size={19} /></div><div className="stat-content"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div><ArrowRight className="community-stat-arrow" size={15} /></button>)}
