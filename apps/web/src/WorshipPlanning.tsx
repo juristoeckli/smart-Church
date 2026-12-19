@@ -96,7 +96,7 @@ function SongArrangementDetails({ song, initialArrangementId, arrangements, file
   const selected = arrangements.find(arrangement => arrangement.id === selectedId)
     ?? arrangements.find(arrangement => arrangement.id === defaultId) ?? arrangements[0];
   const listArrangements = showAll && arrangements.length > 1;
-  const metadata = listArrangements ? "" : arrangementMetadata(song, selected, arrangements.length === 1);
+  const metadata = listArrangements ? "" : arrangementMetadata(song, selected, showAll && arrangements.length === 1);
   const arrangementLabel = `${translate("events.arrangement")} · ${song.title}`;
 
   return <>
@@ -106,13 +106,14 @@ function SongArrangementDetails({ song, initialArrangementId, arrangements, file
           onClick={() => setSelectedId(arrangement.id)}>{arrangementMetadata(song, arrangement, true)}
           {arrangement.id === defaultId ? " · " + translate("events.worshipDefaultArrangement") : ""}</button>
       </li>)}
-    </ul> : arrangements.length > 1 && <label>{translate("events.arrangement")}
+    </ul> : arrangements.length > 1 && <details>
+      <summary>{translate("events.arrangement")}</summary>
       <select aria-label={arrangementLabel} value={selected?.id}
         onChange={event => setSelectedId(event.currentTarget.value)}>
         {arrangements.map(arrangement => <option key={arrangement.id} value={arrangement.id}>{arrangement.name}
           {arrangement.id === defaultId ? " · " + translate("events.worshipDefaultArrangement") : ""}</option>)}
       </select>
-    </label>}
+    </details>}
     {(metadata || selected?.chartUrl || selected?.audioUrl) && <small aria-live="polite">
       {metadata}
       {selected?.chartUrl && <>{metadata && " · "}<a href={selected.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
