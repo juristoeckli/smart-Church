@@ -50,6 +50,12 @@ assert.deepEqual(imported.map(p => [p.name,p.confirmed,p.requested,p.declined]),
 
 const people = run();
 assert.equal(people.length, 6);
+assert.deepEqual([people[0].dutyDates, people[0].dutyEvents], [1, 1]);
+const [multiple] = buildWorkload([event, { ...event, id: "second" },
+  { ...event, id: "next", eventDate: "2026-12-06" }], contacts, p => p.contactId === "a",
+  { fromDate: "", toDate: "", query: "", status: "" });
+assert.deepEqual([multiple.dutyDates, multiple.dutyEvents, multiple.confirmed], [2, 3, 3]);
+assert.equal(run({ status: "Declined" })[0].dutyDates, 0);
 assert.equal(new Set(people.map(p => p.id)).size, 6);
 assert.equal(people[0].contactId, "a");
 assert.deepEqual(people[0].rows.map(row => row.index), [0, 1, 2]);

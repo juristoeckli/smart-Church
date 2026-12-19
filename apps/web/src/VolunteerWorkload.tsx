@@ -68,13 +68,23 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   const people = buildWorkload(events, contacts, matchesCategory, filters);
   const total = people.reduce((sum, person) => sum + person.rows.length, 0);
 
+  const [summary, setSummary] = useState(false);
+  const [summaryLabel, dateLabel, eventLabel, explanation] = {
+    en: ["Summarize by volunteer", "Duty dates", "Events", "Dates and events count each service date or event once and exclude declined duties."],
+    de: ["Nach Mitarbeitenden zusammenfassen", "Einsatztage", "Anlässe", "Jeder Tag und Anlass zählt einmal. Abgelehnte Dienste zählen nicht mit."],
+    fr: ["Regrouper par bénévole", "Jours de service", "Événements", "Chaque jour et événement compte une seule fois, hors services refusés."],
+    it: ["Raggruppa per volontario", "Giorni di servizio", "Eventi", "Ogni giorno ed evento conta una sola volta, esclusi i turni rifiutati."],
+  }[getActiveLanguage()];
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, t.Confirmed, t.Requested, t.Assigned, t.Declined] : t.columns;
   function reportRows(print: boolean) {
+    if (summary) return people.map(person => [person.name, person.dutyDates, person.dutyEvents, person.confirmed,
+      person.requested, person.assigned, person.declined].map(String));
     return people.flatMap(person => person.rows.map(({event, role, category, status}) =>
       [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status]]));
   }
 
   function exportWorkload() {
-    const csv = "\uFEFF" + [t.columns, ...reportRows(false)].map(row => row.map(csvCell).join(",")).join("\r\n");
+    const csv = "\uFEFF" + [columns, ...reportRows(false)].map(row => row.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
@@ -96,7 +106,8 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       th,td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid #ccc;overflow-wrap:anywhere}
       tr{break-inside:avoid}th{border-bottom:2px solid #333}
       </style></head><body><h1>${printHtml(t.title)}</h1><p>${printHtml(t.count)} · ${total}</p>
-      <table><thead><tr>${t.columns.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
+      ${summary ? "<p>" + printHtml(explanation) + "</p>" : ""}
+      <table><thead><tr>${columns.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
       <tbody>${reportRows(true).map(row => "<tr>" + row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table>
       </body></html>`);
     popup.document.close();
@@ -113,6 +124,8 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
         <option value="">{t.all}</option>{statuses.map(key => <option key={key} value={key}>{t[key]}</option>)}
       </select></label>
     </div>
+    <label><input type="checkbox" checked={summary} onChange={event => setSummary(event.target.checked)} /> {summaryLabel}</label>
+    {summary && <p>{explanation}</p>}
     <div className="form-actions">
       <button className="button button-secondary" type="button" onClick={() => setFilters(emptyFilters)}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
@@ -131,7 +144,18 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     </details>
     <p>{t.help}</p>
     <p role="status">{t.count} · {total}</p>
-    {!total ? <p className="empty-state">{t.empty}</p> : people.map(person => <details key={person.id}>
+    {!total ? <p className="empty-state">{t.empty}</p> : summary ? <div className="table-scroll">
+      <table className="people-table">
+        <thead><tr>{columns.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <tbody>{people.map(person => <tr key={person.id}>
+          <th scope="row" data-no-translate>{person.contactId && openPerson
+            ? <button type="button" className="staffing-person-link" onClick={() => openPerson(person.contactId!)}>{person.name}</button>
+            : person.name}</th>
+          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td><td>{person.confirmed}</td>
+          <td>{person.requested}</td><td>{person.assigned}</td><td>{person.declined}</td>
+        </tr>)}</tbody>
+      </table>
+    </div> : people.map(person => <details key={person.id}>
       <summary><strong data-no-translate>{person.name}</strong>
         <span>{person.confirmed} {t.Confirmed} · {person.requested} {t.Requested} · {person.declined} {t.Declined}{person.assigned > 0 && <> · {person.assigned} {t.Assigned}</>}</span>
       </summary>

@@ -65,8 +65,11 @@ export function buildWorkload(
     const rows = !query || person.name.toLowerCase().includes(query) ? person.rows
       : person.rows.filter(row => row.role.toLowerCase().includes(query) || row.category.toLowerCase().includes(query));
     if (!rows.length) return [];
+    const active = rows.filter(row => row.status !== "Declined");
     return [{
       ...person, rows,
+      dutyDates: new Set(active.map(row => row.event.eventDate)).size,
+      dutyEvents: new Set(active.map(row => row.event.id)).size,
       confirmed: rows.filter(row => row.status === "Confirmed").length,
       requested: rows.filter(row => row.status === "Requested").length,
       declined: rows.filter(row => row.status === "Declined").length,
