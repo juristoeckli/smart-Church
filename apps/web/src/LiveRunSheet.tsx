@@ -6,7 +6,7 @@ import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
-import { runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet } from "./live-run-sheet-schedule";
+import { runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { viewLabels, type NoteView } from "./agenda-note-view";
 import { getActiveLanguage, translate } from "./i18n";
@@ -117,6 +117,11 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
   const { current, next, minutesLeft } = scheduledRunSheetProgress(rows, localMinutesFromEventDate(clock, now, event.eventDate));
   const groups = scheduledSongGroups(event.timePlan);
   const sections = runSheetSections(event.timePlan);
+  const untimed = untimedRunSheetItems(event.timePlan, rows);
+  const untimedLabel = {
+    en: "Items without a scheduled time", de: "Punkte ohne feste Uhrzeit",
+    fr: "Éléments sans horaire fixe", it: "Elementi senza orario fisso",
+  }[getActiveLanguage()];
   function details(item: NonNullable<ServiceEvent["timePlan"]>[number]) {
     const section = sections.get(item);
     return <>
@@ -146,12 +151,20 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
       return item && item.title === title && (!agendaItemId || item.agendaItemId === agendaItemId) ? details(item) : null;
     }}
     canManage={canManage && hasLiveRunSheet(event)}>
+    {(!untimed.length || current || next) && <>
     <p>Scheduled times · {timeZone}</p>
     <p role="status">{current ? <>Current item{scheduledLabel(current) && ` · ${scheduledLabel(current)}`} · <strong>{current.item.title}</strong>{details(current.item)}</> : "No timed item is scheduled now."}</p>
     {includedSongs(current)}
     {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
     {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{details(next.item)}</p> : <p>No later timed item.</p>}
     {includedSongs(next)}
+    </>}
+    {untimed.length > 0 && <section aria-label={untimedLabel}>
+      <p>{untimedLabel}</p>
+      <ol>{untimed.map((item, index) => <li key={item.agendaItemId ?? index}>
+        <strong data-no-translate>{item.title}</strong>{details(item)}
+      </li>)}</ol>
+    </section>}
   </LiveRunSheetSession></>;
   if (expanded) return session;
   return <details onToggle={(change) => setOpen(change.currentTarget.open)}>

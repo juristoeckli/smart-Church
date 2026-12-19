@@ -25,6 +25,12 @@ export function scheduledSongGroups(plan: ServicePlanItem[]) {
   return groups;
 }
 
+export function untimedRunSheetItems(plan: ServicePlanItem[], rows: TimedRunSheetItem[]) {
+  const timed = new Set(rows.filter(row => !isZeroDurationSong(row.item)).map(row => row.item));
+  return liveSegments(plan).flatMap(({ start, anchor, end }) => timed.has(plan[anchor])
+    ? [] : plan.slice(start, end).filter(item => !item.isSectionHeading));
+}
+
 export function scheduledRunSheetProgress(items: TimedRunSheetItem[], minute: number) {
   const current = items.find((entry) => entry.start <= minute && minute < entry.end);
   const next = items.find((entry) => entry.start > minute && !isZeroDurationSong(entry.item));
