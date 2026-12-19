@@ -1,21 +1,29 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 
-const widgets = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "upcomingStaffing", "currentPosts", "homeLinks", "personalFollowups", "churchProfile"] as const;
+const widgets = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "upcomingStaffing", "currentPosts", "homeLinks", "personalFollowups", "churchProfile", "staffAbsences", "openGroups"] as const;
 type Widget = typeof widgets[number];
-type Layout = { order: Widget[]; visible: Widget[] };
-type StoredLayout = { widget_order: unknown; visible_widgets: unknown };
-const builtIn: Layout = { order: [...widgets], visible: [...widgets] };
-const beforeProfile = widgets.filter(widget => widget !== "churchProfile");
+type Layout = { order: Widget[]; visible: Widget[]; columnBreaks?: number[] };
+type StoredLayout = { widget_order: unknown; visible_widgets: unknown; column_breaks?: unknown };
+const builtIn: Layout = { order: [...widgets], visible: [...widgets], columnBreaks: [] };
+const singleColumnWidgets = widgets.filter(widget => widget !== "openGroups" && widget !== "staffAbsences");
+const beforeProfile = singleColumnWidgets.filter(widget => widget !== "churchProfile");
 const previousWidgets = beforeProfile.filter(widget => widget !== "upcomingStaffing");
 const originalWidgets = previousWidgets.filter(widget => widget !== "upcomingDuties");
 const widgetOrder = (accepted: readonly Widget[]) => ({
   type: "array", minItems: accepted.length, maxItems: accepted.length, uniqueItems: true, items: { type: "string", enum: accepted },
 } as const);
 const schema = { body: { type: "object", additionalProperties: false, required: ["order", "visible"], properties: {
-  order: { anyOf: [widgetOrder(widgets), widgetOrder(beforeProfile), widgetOrder(previousWidgets), widgetOrder(originalWidgets)] },
+  order: { anyOf: [widgetOrder(widgets), widgetOrder(singleColumnWidgets), widgetOrder(beforeProfile), widgetOrder(previousWidgets), widgetOrder(originalWidgets)] },
+  columnBreaks: { type: "array", maxItems: 2, items: { type: "integer", minimum: 0, maximum: widgets.length } },
   visible: { type: "array", maxItems: widgets.length, uniqueItems: true, items: { type: "string", enum: widgets } },
 } } } as const;
+
+export function validColumnBreaks(order: unknown, breaks: unknown): breaks is number[] {
+  return Array.isArray(order) && Array.isArray(breaks) && breaks.length <= 2
+    && breaks.every((position, i) => Number.isInteger(position) && position >= 0 && position <= order.length
+      && (i === 0 || position >= breaks[i-1]));
+}
 
 function knownWidgets(input: unknown): Widget[] {
   return Array.isArray(input) ? input.filter((entry): entry is Widget => widgets.includes(entry)) : [];
@@ -28,15 +36,16 @@ function normalizeLayout(row: StoredLayout | null, fallback: Layout): Layout {
   const missing = fallback.order.filter((widget) => !order.includes(widget));
   return {
     order: [...new Set([...order, ...missing])],
+    columnBreaks: validColumnBreaks(order, row.column_breaks) ? row.column_breaks : [],
     visible: [...new Set([...visible, ...missing.filter((widget) => fallback.visible.includes(widget))])],
   };
 }
 
 async function readLayout(client: Pick<PoolClient, "query">, departmentId: string, userId: string) {
   const { rows: [row] } = await client.query<{ personal: StoredLayout | null; location: StoredLayout | null }>(
-    `SELECT (SELECT jsonb_build_object('widget_order',widget_order,'visible_widgets',visible_widgets)
+    `SELECT (SELECT jsonb_build_object('widget_order',widget_order,'visible_widgets',visible_widgets,'column_breaks',column_breaks)
                FROM overview_widget_preferences WHERE department_id=$1 AND user_id=$2) AS personal,
-            (SELECT jsonb_build_object('widget_order',widget_order,'visible_widgets',visible_widgets)
+            (SELECT jsonb_build_object('widget_order',widget_order,'visible_widgets',visible_widgets,'column_breaks',column_breaks)
                FROM overview_location_layouts WHERE department_id=$1) AS location`,
     [departmentId, userId],
   );
@@ -62,6 +71,8 @@ export function registerHomeLayout(app: FastifyInstance, dependencies: {
     if (!dependencies.validateMutation(request, reply)) return reply;
     const departmentId = await dependencies.department(request, reply);
     if (!departmentId) return reply;
+    if (layout && !validColumnBreaks(layout.order, layout.columnBreaks ?? []))
+      return reply.code(400).send({ error: "Choose ordered column boundaries inside this layout." });
     const userId = request.authenticatedUser!.id;
     if (siteDefault && (request.activeDepartmentRole !== "site_admin" || request.headers.authorization)) {
       return reply.code(403).send({ error: "A site administrator browser session is required to edit the default layout." });
@@ -86,16 +97,16 @@ export function registerHomeLayout(app: FastifyInstance, dependencies: {
       }
       if (siteDefault) {
         if (layout) await client.query(
-          `INSERT INTO overview_location_layouts(department_id,widget_order,visible_widgets) VALUES($1,$2::jsonb,$3::jsonb)
-           ON CONFLICT(department_id) DO UPDATE SET widget_order=EXCLUDED.widget_order,visible_widgets=EXCLUDED.visible_widgets`,
-          [departmentId, JSON.stringify(layout.order), JSON.stringify(layout.visible)],
+          `INSERT INTO overview_location_layouts(department_id,widget_order,visible_widgets,column_breaks) VALUES($1,$2::jsonb,$3::jsonb,$4::jsonb)
+           ON CONFLICT(department_id) DO UPDATE SET widget_order=EXCLUDED.widget_order,visible_widgets=EXCLUDED.visible_widgets,column_breaks=EXCLUDED.column_breaks`,
+          [departmentId, JSON.stringify(layout.order), JSON.stringify(layout.visible), JSON.stringify(layout.columnBreaks ?? [])],
         );
         else await client.query("DELETE FROM overview_location_layouts WHERE department_id=$1", [departmentId]);
       } else if (layout) await client.query(
-        `INSERT INTO overview_widget_preferences(department_id,user_id,widget_order,visible_widgets)
-         VALUES($1,$2,$3::jsonb,$4::jsonb)
-         ON CONFLICT(department_id,user_id) DO UPDATE SET widget_order=EXCLUDED.widget_order,visible_widgets=EXCLUDED.visible_widgets,updated_at=now()`,
-        [departmentId, userId, JSON.stringify(layout.order), JSON.stringify(layout.visible)],
+        `INSERT INTO overview_widget_preferences(department_id,user_id,widget_order,visible_widgets,column_breaks)
+         VALUES($1,$2,$3::jsonb,$4::jsonb,$5::jsonb)
+         ON CONFLICT(department_id,user_id) DO UPDATE SET widget_order=EXCLUDED.widget_order,visible_widgets=EXCLUDED.visible_widgets,column_breaks=EXCLUDED.column_breaks,updated_at=now()`,
+        [departmentId, userId, JSON.stringify(layout.order), JSON.stringify(layout.visible), JSON.stringify(layout.columnBreaks ?? [])],
       );
       else await client.query("DELETE FROM overview_widget_preferences WHERE department_id=$1 AND user_id=$2", [departmentId, userId]);
 

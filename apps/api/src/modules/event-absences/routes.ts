@@ -76,6 +76,36 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       [randomUUID(), departmentId, absenceId, actorId, action, JSON.stringify(details)]);
   }
 
+  // Same absence source as manager People search. Volunteer-only availability is
+  // visible to managers only in the separate role-conflicts workflow.
+  app.get<{ Querystring: { page?: number } }>("/api/modules/event-absences/home", {
+    schema: { querystring: { type: "object", additionalProperties: false, properties: {
+      page: { type: "integer", minimum: 1, maximum: 2147483647 },
+    } } },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await managerSite(request, reply);
+    if (!departmentId) return reply;
+    const limit = 6;
+    const { rows: [data] } = await pool!.query<{
+      from: string; through: string; entries: { displayName: string; startsOn: string; endsOn: string }[];
+    }>(`WITH local_day AS (
+         SELECT (current_timestamp AT TIME ZONE time_zone)::date AS today FROM departments WHERE id=$1
+       )
+       SELECT today::text AS "from", (today+13)::text AS through,
+         ARRAY(SELECT json_build_object('displayName',concat_ws(' ',person.first_name,person.last_name),
+                    'startsOn',absence.starts_on::text,'endsOn',absence.ends_on::text)
+           FROM event_person_absences absence
+           JOIN contacts person ON person.department_id=absence.department_id AND person.id=absence.contact_id
+           WHERE absence.department_id=$1 AND person.archived_at IS NULL AND absence.status='active'
+             AND absence.starts_on<=today+13 AND absence.ends_on>=today
+           ORDER BY absence.starts_on,absence.ends_on,person.last_name,person.first_name,absence.id
+           LIMIT $2 OFFSET $3) AS entries
+       FROM local_day`, [departmentId, limit+1, ((request.query.page ?? 1)-1)*limit]);
+    if (!data) return reply.code(404).send({error:"Location not found."});
+    return { from: data.from, through: data.through, hasMore: data.entries.length>limit, rows: data.entries.slice(0,limit) };
+  });
+
   app.get("/api/modules/event-absences/bootstrap", async (request, reply) => {
     reply.header("Cache-Control", "private, no-store");
     const departmentId = await site(request, reply);

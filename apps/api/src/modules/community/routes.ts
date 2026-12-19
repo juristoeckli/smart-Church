@@ -33,6 +33,7 @@ import { createGroupWithdrawalReceipt, registerPublicGroupWithdrawal } from "./g
 import { normalizeGroupTagIds, registerGroupTags } from "./group-tags.js";
 import { ageGroupIdsSchema, registerGroupAudiences, targetGroupIdSchema } from "./group-audiences.js";
 import { registerGroupCategories } from "./group-categories.js";
+import { registerOpenGroups } from "./open-groups.js";
 import { registerGroupFavorites } from "./group-favorites.js";
 import { registerGroupTypes, readActiveGroupType } from "./group-types.js";
 import { isRequiredGroupLeaderError, requiredGroupLeaderMessage } from "./group-type-leadership.js";
@@ -120,6 +121,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     registerGroupCategories(routes, dependencies, department);
     registerGroupAudiences(routes, dependencies, department);
     registerGroupFavorites(routes, dependencies, department);
+    registerOpenGroups(routes, dependencies, department);
     registerGroupInfoFields(routes, dependencies, department);
     registerGroupTypes(routes, dependencies, department);
     registerGroupTypeRoles(routes, dependencies, department);
@@ -773,7 +775,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       if (!departmentId) return reply;
       const result = await pool!.query(
         `SELECT signup.id,signup.group_id AS "groupId",signup.first_name AS "firstName",signup.last_name AS "lastName",signup.email,
-                  signup.status,signup.answer_snapshot AS "answers",signup.consent_evidence AS "consentEvidence",signup.created_at AS "createdAt",
+                  signup.status,signup.contact_id IS NOT NULL AS "linkedApplication",signup.answer_snapshot AS "answers",signup.consent_evidence AS "consentEvidence",signup.created_at AS "createdAt",
                   COALESCE(type_role.name,form.default_role,'Member') AS "defaultRole"
            FROM group_join_requests signup
            JOIN church_groups grp ON grp.id=signup.group_id AND grp.department_id=signup.department_id
@@ -803,12 +805,12 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         const group = await client.query<{ id: string; source_system: string | null }>("SELECT id,source_system FROM church_groups WHERE id=$1 AND department_id=$2 FOR UPDATE", [request.params.id, departmentId]);
         if (!group.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Group not found." }); }
         if (group.rows[0].source_system === "churchtools" || group.rows[0].source_system === "elvanto") { await client.query("ROLLBACK"); return reply.code(403).send({ error: "This group is managed by an external sync." }); }
-        const joinRequest = await client.query<{ id: string; first_name: string; last_name: string; email: string; consent_evidence: unknown }>(
-          "SELECT id,first_name,last_name,email,consent_evidence FROM group_join_requests WHERE id=$1 AND group_id=$2 AND department_id=$3 AND status='pending' FOR UPDATE",
+        const joinRequest = await client.query<{ id: string; first_name: string; last_name: string; email: string; contact_id: string | null; consent_evidence: unknown }>(
+          "SELECT id,first_name,last_name,email,contact_id,consent_evidence FROM group_join_requests WHERE id=$1 AND group_id=$2 AND department_id=$3 AND status='pending' FOR UPDATE",
           [request.params.requestId, request.params.id, departmentId],
         );
         if (!joinRequest.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This join request is no longer pending." }); }
-        let contactId: string | null = null;
+        let contactId: string | null = joinRequest.rows[0].contact_id;
         const { decision } = request.body;
         const evidence = joinRequest.rows[0].consent_evidence == null ? null : normalizePrivacyConsentEvidence(joinRequest.rows[0].consent_evidence);
         if (decision !== "declined") {
@@ -817,7 +819,15 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           const findMembership = async (personId: string) => (await client.query<{ status: string }>(
             "SELECT status FROM group_members WHERE group_id=$1 AND contact_id=$2 FOR UPDATE", [request.params.id, personId],
           )).rows[0];
-          if (request.body.contactId) {
+          if (contactId) {
+            const linked = await client.query(
+              "SELECT 1 FROM contacts WHERE id=$1 AND department_id=$2 AND archived_at IS NULL AND lower(trim(email))=lower($3) FOR SHARE",
+              [contactId, departmentId, joinRequest.rows[0].email]);
+            if (!linked.rowCount || (request.body.contactId && request.body.contactId !== contactId)) {
+              await client.query("ROLLBACK");
+              return reply.code(409).send({ error: "This linked application must be reviewed for the original active person." });
+            }
+          } else if (request.body.contactId) {
             const selected = await client.query<{ id: string }>("SELECT id FROM contacts WHERE id=$1 AND department_id=$2 AND lower(email)=lower($3)", [request.body.contactId, departmentId, joinRequest.rows[0].email]);
             if (!selected.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose a directory person with the same email address, or leave this blank to create a visitor record." }); }
             contactId = selected.rows[0].id;
@@ -973,135 +983,6 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       realtime.publish("core:groups:changed", groupDepartmentId, { action: "join-requested" });
       return reply.header("Cache-Control", "private, no-store").code(201).send({ status: "pending" as const, withdrawalToken: receipt.secret });
     });
-
-    routes.post<{ Params: { token: string }; Body: { formRevision?: string; answers?: Record<string, string> } & SignupConsentInput }>("/api/public/group-signups/:token/connected", { schema: {
-      params: { type: "object", required: ["token"], properties: { token: { type: "string", format: "uuid" } } },
-      body: { type: "object", additionalProperties: false, properties: { ...signupAnswerFields,...publicConsentInputProperties } },
-    } }, async (request, reply) => {
-      if (!isDatabaseReady() || !pool || !dependencies.authenticate) return reply.code(503).send({ error: "Group registration is temporarily unavailable." });
-      if (request.headers.authorization) return reply.code(403).send({ error: "Use a personal browser session to join this group." });
-      if (!await dependencies.authenticate(request, reply) || !validateMutation(request, reply)) return reply;
-      const actor = request.authenticatedUser;
-      if (!actor || actor.isServiceUser || !actor.email) return reply.code(403).send({ error: "Use your personal, linked account to join this group." });
-      reply.header("cache-control", "private, no-store");
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        const group = (await client.query<{ id: string; department_id: string }>(
-          `SELECT id,department_id FROM church_groups WHERE public_signup_token=$1 AND public_signup_enabled=true
-            AND status='active' AND source_system IS NULL FOR UPDATE`, [request.params.token],
-        )).rows[0];
-        if (!group) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "Registration is closed for this group." }); }
-        if (!await dependencies.lockDepartmentForWrite(client, group.department_id)) {
-          await client.query("ROLLBACK");
-          return reply.code(423).send({ error: "This group's location is read-only while it is a redundancy standby or fenced site." });
-        }
-        const policy = await readPrivacyConsentPolicy(client,group.department_id,true);
-        const form = await readSignupForm(client, group.department_id, group.id);
-        if (!form.policy.connectedAdmission || form.policy.defaultRole.trim().toLowerCase() !== "member") {
-          await client.query("ROLLBACK");
-          return reply.code(409).send({ error: "This group uses reviewed applications. Submit a regular request to join." });
-        }
-        if (signupState(form.policy.opensAt, form.policy.closesAt) !== "open") {
-          await client.query("ROLLBACK");
-          return reply.code(409).send({ code: "group_signup_window_closed", error: "This group is not accepting applications right now." });
-        }
-        const captured = captureSignupAnswers(form, request.body.formRevision, request.body.answers);
-        if ("error" in captured) {
-          await client.query("ROLLBACK");
-          return reply.code(captured.status).send({ error: captured.error });
-        }
-        const person = (await client.query<{ id: string; first_name: string; last_name: string; email: string }>(
-          `SELECT person.id,person.first_name,person.last_name,lower(trim(person.email)) AS email
-             FROM department_memberships membership
-             JOIN contacts person ON person.id=membership.contact_id AND person.department_id=membership.department_id
-            WHERE membership.department_id=$1 AND membership.user_id=$2 AND person.archived_at IS NULL
-              AND lower(trim(person.email))=lower(trim($3::text))
-            FOR SHARE OF membership,person`,
-          [group.department_id, actor.id, actor.email],
-        )).rows[0];
-        if (!person) {
-          await client.query("ROLLBACK");
-          return reply.code(403).send({ error: "Your account is not linked to an eligible person in this location. Submit a regular request instead." });
-        }
-        const member = (await client.query<{ status: string }>(
-          "SELECT status FROM group_members WHERE group_id=$1 AND contact_id=$2 FOR UPDATE", [group.id, person.id],
-        )).rows[0];
-        if (member?.status === "active") {
-          await client.query("COMMIT");
-          return { status: "approved" };
-        }
-        if (member) {
-          await client.query("ROLLBACK");
-          return reply.code(409).send({ error: "You already have a membership or waitlist place. Ask a group manager before changing it." });
-        }
-        let birthDate: string | undefined;
-        if (policy.publicRequired) {
-          const { rows: [accountDate] } = await client.query<{ birthDate: string | null }>(
-            "SELECT birthday::text AS \"birthDate\" FROM app_users WHERE id=$1 AND is_enabled AND NOT is_service_user FOR SHARE",[actor.id],
-          );
-          const { rows: [storage] } = await client.query<{ available: boolean }>(
-            "SELECT to_regclass('public.people_record_person_dates') IS NOT NULL AS available",
-          );
-          const personDate = storage?.available ? (await client.query<{ birthDate: string }>(
-            "SELECT date_value::text AS \"birthDate\" FROM people_record_person_dates WHERE department_id=$1 AND contact_id=$2 AND date_kind='birth_date' FOR SHARE",
-            [group.department_id,person.id],
-          )).rows[0]?.birthDate : undefined;
-          if (accountDate?.birthDate && personDate && accountDate.birthDate!==personDate) {
-            await client.query("ROLLBACK");
-            return reply.code(409).send({error:"Your account and linked person have different birth dates. Submit a regular request for review."});
-          }
-          birthDate = personDate ?? accountDate?.birthDate ?? undefined;
-          if (!birthDate) {
-            await client.query("ROLLBACK");
-            return reply.code(409).send({error:"Your linked account has no birth date. Submit a regular request for review."});
-          }
-        }
-        const evidence = capturePublicConsent(policy,{consentRevision:request.body.consentRevision,consentAccepted:request.body.consentAccepted,birthDate},
-          await consentCivilDate(client,group.department_id),"group-form");
-        const waiting = await client.query(
-          `SELECT 1 FROM group_members member JOIN contacts person ON person.id=member.contact_id AND person.department_id=$2
-            WHERE member.group_id=$1 AND member.status='waitlist' LIMIT 1`, [group.id, group.department_id],
-        );
-        const defaultTypeRole = await readAssignableGroupTypeRole(client, group.department_id, group.id);
-        const capacityError = await checkGroupAdmissionCapacity(client, group.department_id, group.id, "active", "Member", form.policy);
-        if (waiting.rowCount || capacityError) {
-          await client.query("ROLLBACK");
-          return reply.code(409).send({ error: "Immediate admission is unavailable. Submit a regular request for review." });
-        }
-        const pending = await client.query(
-          "SELECT 1 FROM group_join_requests WHERE group_id=$1 AND department_id=$2 AND lower(email)=$3 AND status='pending'",
-          [group.id, group.department_id, person.email],
-        );
-        if (pending.rowCount) {
-          await client.query("ROLLBACK");
-          return reply.code(409).send({ error: "An application from this email is already awaiting review." });
-        }
-        await client.query("SELECT set_config('smart_church.actor_id',$1,true)", [actor.id]);
-        const inserted = await client.query(
-          `INSERT INTO group_members(group_id,contact_id,role,status,joined_on)
-           VALUES($1,$2,'Member','active',CURRENT_DATE) ON CONFLICT(group_id,contact_id) DO NOTHING RETURNING contact_id`,
-          [group.id, person.id],
-        );
-        if (!inserted.rowCount) {
-          await client.query("ROLLBACK");
-          return reply.code(409).send({ error: "Your membership changed. Reload the signup form." });
-        }
-        if (defaultTypeRole) await replaceGroupMemberTypeRoles(client, group.department_id, group.id,
-          [{ contactId: person.id, groupTypeRoleId: defaultTypeRole.id }]);
-        await client.query(
-          `INSERT INTO group_join_requests(id,department_id,group_id,first_name,last_name,email,status,contact_id,answer_snapshot,reviewed_at,consent_evidence)
-           VALUES($1,$2,$3,$4,$5,$6,'approved',$7,$8::jsonb,now(),$9::jsonb)`,
-          [randomUUID(), group.department_id, group.id, person.first_name, person.last_name, person.email, person.id, JSON.stringify(captured.saved),evidence ? JSON.stringify(evidence) : null],
-        );
-        if (evidence) await recordPrivacyConsent(client,{departmentId:group.department_id,contactId:person.id,source:"group-signup",actorUserId:actor.id,evidence});
-        await client.query("COMMIT");
-        realtime.publish("core:groups:changed", group.department_id, { action: "connected-member-admitted" });
-        return reply.code(201).send({ status: "approved" });
-      } catch (error) { await client.query("ROLLBACK"); if (error instanceof PrivacyConsentError) return reply.code(error.status).send({error:error.message}); throw error; }
-      finally { client.release(); }
-    });
-
 
     routes.get<{ Params: { id: string } }>("/api/groups/:id/meetings", { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } }, async (request, reply) => {
       const departmentId = await department(request, reply);

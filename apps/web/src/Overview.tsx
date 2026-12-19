@@ -1,8 +1,12 @@
+import { HomeLayoutEditor, homeColumns, type HomeLayout } from "./HomeLayoutEditor";
+import { HomeStaffAbsences, staffAbsenceLabels } from "./HomeStaffAbsences";
+import { HomeOpenGroups } from "./HomeOpenGroups";
+import { openGroupLabels } from "./home-open-groups-labels";
 import { HomeBirthdays } from "./HomeBirthdays";
 import { HomeChurchProfile } from "./HomeChurchProfile";
 import { HomePersonalFollowups } from "./HomePersonalFollowups";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowRight, ArrowUp, Building2, CalendarDays, ContactRound, Settings2, UsersRound, X } from "lucide-react";
+import { ArrowRight, Building2, CalendarDays, ContactRound, Settings2, UsersRound, X } from "lucide-react";
 import type { BookableResource, ChurchGroup, Contact, DepartmentProfile, ServiceEvent } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { HomeDutyRequests } from "./HomeDutyRequests";
@@ -21,26 +25,29 @@ type GroupAppointment = { appointmentId: string; occurrenceStartAt: string; occu
 type ResourceBooking = { id: string; resourceName: string; location: string; purpose: string; requesterName: string; startsAt: string; endsAt: string; isIntakeRequest?: boolean };
 type HomeBookings = { current: ResourceBooking[]; pending: ResourceBooking[] | null };
 type RecentEventFact = { eventDate: string; title: string; adults: number; children: number; checkedIn: number; firstTimeVisitors: number };
-const dashboardWidgetIds = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "upcomingStaffing", "currentPosts", "homeLinks", "personalFollowups", "churchProfile"] as const;
+const dashboardWidgetIds = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "upcomingStaffing", "currentPosts", "homeLinks", "personalFollowups", "churchProfile", "staffAbsences", "openGroups"] as const;
 type DashboardWidgetId = typeof dashboardWidgetIds[number];
-const defaultDashboardWidgets = { order: [...dashboardWidgetIds], visible: [...dashboardWidgetIds] };
-type WidgetLayout = typeof defaultDashboardWidgets;
+type WidgetLayout = HomeLayout<DashboardWidgetId>;
+const defaultDashboardWidgets: WidgetLayout = { order: [...dashboardWidgetIds], visible: [...dashboardWidgetIds], columnBreaks: [] };
 type DashboardSettings = WidgetLayout & { source: "personal" | "location"; locationDefault: WidgetLayout };
 
 function readWidgetLayout(value: unknown): WidgetLayout {
   if (!value || typeof value !== "object") return defaultDashboardWidgets;
-  const layout = value as { order?: unknown; visible?: unknown };
+  const layout = value as { order?: unknown; visible?: unknown; columnBreaks?: unknown };
   const known = (entry: unknown): entry is DashboardWidgetId => typeof entry === "string" && dashboardWidgetIds.includes(entry as DashboardWidgetId);
   const order = Array.isArray(layout.order) ? layout.order.filter(known) : [];
   const visible = Array.isArray(layout.visible) ? layout.visible.filter(known) : [];
-  return { order: [...new Set([...order, ...dashboardWidgetIds])], visible: [...new Set(visible)] };
+  const cuts = layout.columnBreaks;
+  const columnBreaks = Array.isArray(cuts) && cuts.length <= 2
+    && cuts.every((n,i) => Number.isInteger(n) && n >= 0 && n <= order.length && (!i || n >= cuts[i-1])) ? cuts : [];
+  return { order: [...new Set([...order, ...dashboardWidgetIds])], visible: [...new Set(visible)], columnBreaks };
 }
 
 function readDashboardSettings(value: unknown): DashboardSettings {
   const data = value as { source?: string; locationDefault?: unknown } | undefined;
   return { ...readWidgetLayout(value), source: data?.source === "personal" ? "personal" : "location", locationDefault: readWidgetLayout(data?.locationDefault) };
 }
-const dashboardWidgetLabels: Record<DashboardWidgetId, TranslationKey> = {
+const dashboardWidgetLabels: Record<Exclude<DashboardWidgetId, "staffAbsences" | "openGroups">, TranslationKey> = {
   stats: "overview.widgetStats", events: "overview.widgetEvents", birthdays: "overview.widgetBirthdays",
   anniversaries: "overview.widgetAnniversaries", groupAppointments: "overview.widgetGroupAppointments",
   currentBookings: "overview.widgetCurrentBookings", resourceApprovals: "overview.resourceApprovals", recentEventFacts: "overview.widgetRecentEventFacts",
@@ -71,7 +78,7 @@ async function loadHomeBookings(departmentId: string, signal?: AbortSignal) {
   return response.ok ? await response.json() as HomeBookings : null;
 }
 
-export function Overview({ departments, openBirthdayPeople, departmentId, departmentLocation, timeZone, contacts, csrfToken, canManageSite, onNavigate, onOpenBooking, onOpenGroupCalendar, onOpenEvent, onOpenFollowupProfile, onOpenFollowups, onOpenWebsite }: {
+export function Overview({ departments, openBirthdayPeople, departmentId, departmentLocation, timeZone, contacts, csrfToken, canManageSite, onNavigate, onOpenBooking, onOpenGroupCalendar, onOpenEvent, onOpenFollowupProfile, onOpenFollowups, onOpenWebsite, onOpenAbsences, canJoinGroups }: {
   departments: DepartmentProfile[];
   openBirthdayPeople: (id: string) => void;
   departmentId: string;
@@ -86,9 +93,12 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
   onOpenEvent: (id: string) => void;
   onOpenFollowupProfile?: (id: string) => void;
   onOpenFollowups?: () => void;
+  onOpenAbsences?: () => void;
+  canJoinGroups?: boolean;
   onOpenWebsite?: (section: "identity" | "branding" | "settings") => void;
 }) {
   const [events, setEvents] = useState<ServiceEvent[]>([]);
+  const [groupRevision, setGroupRevision] = useState(0);
   const [groups, setGroups] = useState<ChurchGroup[]>([]);
   const [resources, setResources] = useState<BookableResource[]>([]);
   const [anniversaries, setAnniversaries] = useState<UpcomingAnniversary[] | null>(null);
@@ -175,7 +185,7 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
     void readOverviewList("/api/groups", setGroups);
     void readOverviewList("/api/resources", setResources);
     return () => controller.abort();
-  }, [departmentId, timeZone, today]);
+  }, [departmentId, timeZone, today, groupRevision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -213,7 +223,7 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
       const response = await fetch(`/api/modules/notifications/home-widgets${dashboardScope === "location" ? "/defaults" : ""}`, {
         method: reset ? "DELETE" : "PUT",
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, ...(!reset ? { "content-type": "application/json" } : {}) },
-        body: reset ? undefined : JSON.stringify({ order: dashboardDraft.order, visible: dashboardDraft.visible }),
+        body: reset ? undefined : JSON.stringify({ order: dashboardDraft.order, visible: dashboardDraft.visible, columnBreaks: dashboardDraft.columnBreaks }),
       });
       const result = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "Could not save dashboard preferences.");
@@ -250,17 +260,22 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
   }
 
   const recordedFacts = recentEventFacts?.filter((event) => event.checkedIn > 0 || event.adults > 0 || event.children > 0).slice(0, 5);
-  const availableWidgets = dashboardDraft.order.filter(id => id !== "churchProfile" || onOpenWebsite);
-  function moveWidget(id: DashboardWidgetId, destination: DashboardWidgetId) {
-    setDashboardDraft(current => {
-      const order = [...current.order];
-      const from = order.indexOf(id), to = order.indexOf(destination);
-      if (from < 0 || to < 0) return current;
-      [order[from], order[to]] = [order[to], order[from]];
-      return { ...current, order };
-    });
+  function available(id: DashboardWidgetId) {
+    if (id === "churchProfile") return !!onOpenWebsite;
+    if (id === "staffAbsences") return !!onOpenAbsences;
+    if (id === "openGroups") return !!canJoinGroups;
+    return true;
+  }
+  function widgetLabel(id: DashboardWidgetId) {
+    if (id === "staffAbsences") return staffAbsenceLabels[getActiveLanguage()].title;
+    if (id === "openGroups") return openGroupLabels().title;
+    return translate(dashboardWidgetLabels[id]);
   }
   const widgetContent: Record<DashboardWidgetId, ReactNode> = {
+    staffAbsences: onOpenAbsences ? <HomeStaffAbsences departmentId={departmentId} openAbsences={onOpenAbsences} /> : null,
+    openGroups: canJoinGroups ? <HomeOpenGroups departmentId={departmentId} csrfToken={csrfToken} onChanged={()=>{
+      setGroups([]); setGroupAppointments(null); setGroupRevision(current=>current+1);
+    }} /> : null,
     churchProfile: onOpenWebsite ? <HomeChurchProfile departmentId={departmentId} onOpenWebsite={onOpenWebsite} /> : null,
     personalFollowups: onOpenFollowupProfile && onOpenFollowups
       ? <HomePersonalFollowups key={departmentId} departmentId={departmentId} openProfile={onOpenFollowupProfile} openOverview={onOpenFollowups} /> : null,
@@ -296,7 +311,7 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
       {approvalFeedback && <p className="community-empty" role="status">{approvalFeedback}</p>}
     </section>,
     homeLinks: <HomeLinks key={departmentId} departmentId={departmentId} csrfToken={csrfToken} canEdit={canManageSite} />,
-    currentPosts: <HomeCurrentPosts key={departmentId} departmentId={departmentId} />,
+    currentPosts: <HomeCurrentPosts key={departmentId+":"+groupRevision} departmentId={departmentId} />,
     recentEventFacts: <>{recentEventFacts && <section className="directory-card community-upcoming-card">
       <div className="directory-heading"><div><h2>{translate("overview.recentEventFacts")}</h2><p>{translate("overview.recentEventFactsHelp")}</p></div><button className="button button-secondary" type="button" onClick={() => onNavigate("Services & events")}>{translate("overview.openCalendar")} <ArrowRight size={14} /></button></div>
       {recordedFacts?.length ? <div className="community-upcoming-list">{recordedFacts.map((event, index) => <div className="community-upcoming-item" key={`${event.eventDate}:${event.title}:${index}`}><span className="community-upcoming-date">{formatUserDate(event.eventDate)}</span><div><strong>{event.title}</strong><small>{attendanceSummary([event])}</small></div></div>)}</div> : <p className="community-empty">{translate("overview.noRecentEventFacts")}</p>}
@@ -312,16 +327,25 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
   return <>
     <div className={`demo-notice ${error ? "demo-notice-error" : ""}`}><span className="demo-dot" />{error ? translateModuleUiOverrideMessage("core-admin", getActiveLanguage(), error) : translate("overview.churchAt").replace("{location}", departmentLocation)}</div>
     <HomeWelcome departmentId={departmentId} csrfToken={csrfToken} canEdit={canManageSite}
-      actions={<button className="button button-secondary" type="button" disabled={!dashboardLoaded} onClick={() => { chooseDashboardScope("personal"); setDashboardSettingsOpen(true); }}><Settings2 size={15} />{translate("overview.customizeHome")}</button>} />
-    {dashboardLoaded && dashboardWidgets.order.map((id) => dashboardWidgets.visible.includes(id) && widgetContent[id] != null ? <div key={id}>{widgetContent[id]}</div> : null)}
-    {dashboardFeedback && <p role="status" className="community-empty">{dashboardFeedback}</p>}
-    {dashboardSettingsOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDashboardSettingsOpen(false)}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="overview-dashboard-settings-title"><div className="modal-heading"><div><span className="eyebrow">{translate("overview.eyebrow")}</span><h2 id="overview-dashboard-settings-title">{translate("overview.customizeHome")}</h2></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setDashboardSettingsOpen(false)}><X size={19} /></button></div>{canManageSite && <div className="dashboard-layout-scope" role="group" aria-label={translate("overview.customizeHome")}>
+      actions={<button className="button button-secondary" type="button" disabled={!dashboardLoaded} onClick={() => { setDashboardFeedback(""); chooseDashboardScope("personal"); setDashboardSettingsOpen(true); }}><Settings2 size={15} />{translate("overview.customizeHome")}</button>} />
+    {dashboardLoaded && <div className="home-widget-grid">
+      <div className="home-widget-columns" data-count={dashboardWidgets.columnBreaks.length+1}>
+        {homeColumns(dashboardWidgets).map((column,index)=><div className="home-widget-column" key={index}>
+          {column.map(id=>dashboardWidgets.visible.includes(id) && widgetContent[id] ? <div key={id}>{widgetContent[id]}</div> : null)}
+        </div>)}
+      </div>
+    </div>}
+    {!dashboardSettingsOpen && dashboardFeedback && <p role="status" className="community-empty">{dashboardFeedback}</p>}
+    {dashboardSettingsOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDashboardSettingsOpen(false)}><section className="modal event-details-modal home-layout-dialog" role="dialog" aria-modal="true" aria-labelledby="overview-dashboard-settings-title"><div className="modal-heading"><div><span className="eyebrow">{translate("overview.eyebrow")}</span><h2 id="overview-dashboard-settings-title">{translate("overview.customizeHome")}</h2></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setDashboardSettingsOpen(false)}><X size={19} /></button></div>{canManageSite && <div className="dashboard-layout-scope" role="group" aria-label={translate("overview.customizeHome")}>
       <button className="button button-secondary" type="button" disabled={dashboardSaving} aria-pressed={dashboardScope === "personal"} onClick={() => chooseDashboardScope("personal")}>{translate("overview.personalLayout")}</button>
       <button className="button button-secondary" type="button" disabled={dashboardSaving} aria-pressed={dashboardScope === "location"} onClick={() => chooseDashboardScope("location")}>{translate("overview.locationLayout")}</button>
       </div>}
       <p>{translate(dashboardScope === "location" ? "overview.locationLayoutHelp" : "overview.customizeHomeHelp")}</p>
       {dashboardScope === "personal" && <p>{translate(dashboardWidgets.source === "personal" ? "overview.usingPersonalLayout" : "overview.usingLocationLayout")}</p>}
-      <div className="dashboard-widget-settings">{availableWidgets.map((id, index) => <div className="dashboard-widget-setting" key={id}><label><input type="checkbox" checked={dashboardDraft.visible.includes(id)} disabled={dashboardSaving} onChange={(event) => setDashboardDraft((current) => ({ ...current, visible: event.target.checked ? [...current.visible, id] : current.visible.filter((visibleId) => visibleId !== id) }))} /><span>{translate(dashboardWidgetLabels[id])}</span></label><span><button className="icon-button" type="button" aria-label={translate("overview.moveWidgetUp")} disabled={dashboardSaving || index === 0} onClick={() => moveWidget(id, availableWidgets[index - 1])}><ArrowUp size={16} /></button><button className="icon-button" type="button" aria-label={translate("overview.moveWidgetDown")} disabled={dashboardSaving || index === availableWidgets.length - 1} onClick={() => moveWidget(id, availableWidgets[index + 1])}><ArrowDown size={16} /></button></span></div>)}</div><div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setDashboardSettingsOpen(false)}>{translate("events.cancel")}</button>{(dashboardScope === "location" || dashboardWidgets.source === "personal") && <button className="button button-secondary" type="button" disabled={dashboardSaving} onClick={() => void saveDashboardWidgets(true)}>{translate(dashboardScope === "location" ? "overview.restoreBuiltInLayout" : "overview.restoreLocationLayout")}</button>}
+      <HomeLayoutEditor layout={dashboardDraft} change={setDashboardDraft} label={widgetLabel}
+        available={available} disabled={dashboardSaving} />
+      {dashboardFeedback && <p role="alert">{dashboardFeedback}</p>}
+      <div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setDashboardSettingsOpen(false)}>{translate("events.cancel")}</button>{(dashboardScope === "location" || dashboardWidgets.source === "personal") && <button className="button button-secondary" type="button" disabled={dashboardSaving} onClick={() => void saveDashboardWidgets(true)}>{translate(dashboardScope === "location" ? "overview.restoreBuiltInLayout" : "overview.restoreLocationLayout")}</button>}
       <button className="button button-primary" type="button" disabled={dashboardSaving} onClick={() => void saveDashboardWidgets()}>{dashboardSaving ? translate("events.saving") : translate("events.saveChanges")}</button></div></section></div>}
     {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDetailsEvent(null)}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="overview-event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{detailsEvent.kind === "service" ? translate("overview.service") : detailsEvent.kind}</span><h2 id="overview-event-details-title">{detailsEvent.title}</h2></div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => setDetailsEvent(null)}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatUserDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{detailsEvent.isAllDay ? translate("events.allDay") : `${detailsEvent.startTime}${detailsEvent.endTime ? `–${detailsEvent.endTime}` : ""}`}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div></dl>{detailsEvent.description && <p className="event-details-description">{detailsEvent.description}</p>}<div className="form-actions"><button className="button button-secondary" type="button" onClick={() => setDetailsEvent(null)}>{translate("events.close")}</button><button className="button button-primary" type="button" onClick={() => { setDetailsEvent(null); onNavigate("Services & events"); }}>{translate("overview.openCalendar")} <ArrowRight size={14} /></button></div></section></div>}
     <footer className="page-footer"><span>{translate("overview.footer")}</span><span>© 2026 Smart Church</span></footer>
