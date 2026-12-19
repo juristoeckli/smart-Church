@@ -1,5 +1,6 @@
 import { calendarBookingChoices, updateCalendarSeriesResources } from "../src/modules/church-calendar/booking-choices.ts";
 import { myServiceDutiesSql } from "../src/modules/church-calendar/my-service-duties.ts";
+import { upcomingDutyClaimSql } from "../src/event-duty-claim.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -123,6 +124,19 @@ try {
   await db.query("UPDATE service_events SET cancelled_at=now() WHERE id=$1",[event]);
   assert.deepEqual(await duties(viewer),[]);
   console.log("PASS personal service assignments, local and imported responses, viewer isolation and cancellation");
+  const cutoff = await db.query(`
+    WITH event AS (
+      SELECT at_time::date AS event_date, at_time::time AS start_time, all_day AS is_all_day, label
+      FROM (VALUES
+        (timezone('Europe/Zurich',now()) - interval '1 minute',false,'started'),
+        (timezone('Europe/Zurich',now()) + interval '1 hour',false,'future'),
+        (timezone('Europe/Zurich',now()),true,'today'),
+        (timezone('Europe/Zurich',now()) + interval '1 day',true,'tomorrow')
+      ) AS cases(at_time,all_day,label)
+    )
+    SELECT label FROM event WHERE ${upcomingDutyClaimSql("event","$1")} ORDER BY label`,[dept]);
+  assert.deepEqual(cutoff.rows.map(row=>row.label),["future","tomorrow"]);
+  console.log("PASS local service time cutoff for open and all-day duties");
 } finally {
   await db.query("ROLLBACK");
   await db.end();

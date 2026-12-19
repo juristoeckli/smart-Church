@@ -61,11 +61,12 @@ type LinkedResourceBooking = {
   leadInMinutes: number; cleanupMinutes: number; timeMismatch?: boolean; canManageStatus?: boolean; canEditLink?: boolean;
 };
 const dutyFilters = {
-  all: "All appointments", mine: "My service assignments", pending: "My pending responses",
+  all: "All appointments", open: "Open roles for me", mine: "My service assignments", pending: "My pending responses",
   accepted: "My accepted assignments", declined: "My declined assignments",
 };
 type DutyFilter = keyof typeof dutyFilters;
 function dutyText(item: Appointment, filter: DutyFilter) {
+  if (filter === "open") return item.openRoles?.join(" · ") ?? "";
   return item.myDuties?.filter(role => filter === "all" || filter === "mine" || role.status === filter)
     .map(role => role.name + " (" + role.status + ")").join(" · ") ?? "";
 }
@@ -86,6 +87,7 @@ type Appointment = {
   reminder?: { minutesBefore?: number; clockTime?: string; clockTimeZone?: string; delivered: boolean } | null;
   resourceBookings?: LinkedResourceBooking[];
   resourceWindow?: { startsAt: string; endsAt: string } | null;
+  openRoles?: string[];
   myDuties?: { name: string; status: "pending" | "accepted" | "declined" }[];
   linkedEventCancelled?: boolean; eventRegistration?: EventRegistration | null;
   imageUrl?: string | null; signupGroupId?: string | null; signupGroupName?: string | null; signupToken?: string | null;
@@ -597,7 +599,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const headers = useMemo(() => ({ "x-department-id": departmentId }), [departmentId]);
   const mutationHeaders = useMemo(() => ({ ...headers, "x-csrf-token": csrfToken, "content-type": "application/json" }), [headers, csrfToken]);
   const range = useMemo(() => getRange(anchor, view), [anchor, view]);
-  const printScope = JSON.stringify([departmentId, accountId, range.from, range.to, queryTimeZone, meetingRequests, showTimeGrid]);
+  const [dutyFilter, setDutyFilter] = useState<DutyFilter>("all");
+  useEffect(() => setDutyFilter("all"), [accountId, departmentId]);
+  const showOpenRoles = dutyFilter === "open";
+  const printScope = JSON.stringify([departmentId, accountId, showOpenRoles, range.from, range.to, queryTimeZone, meetingRequests, showTimeGrid]);
 
   const loadVersion = useRef(0);
   const groupAccessVersion = useRef(0);
@@ -606,7 +611,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     const version = ++loadVersion.current;
     setLoading(true); setLoadedPrintScope(""); setError("");
     try {
-      const [calendarRows, eventRows, choiceRows] = await Promise.all([
+      const [calendarRows, eventRows, choiceRows, openings] = await Promise.all([
         api<Calendar[]>("/api/modules/church-calendar/calendars", { headers }),
         api<Appointment[]>(`/api/modules/church-calendar/appointments?${new URLSearchParams({
           from: range.from, to: range.to, displayTimeZone: queryTimeZone,
@@ -614,6 +619,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           ...(meetingRequests === "all" ? {} : { meetingRequests }),
         })}`, { headers }),
         api<ChoiceSet>("/api/modules/church-calendar/choices", { headers }),
+        showOpenRoles ? api<{id: string; roles: string[]}[]>("/api/events?openDuties=true", { headers }) : undefined,
       ]);
       if (version !== loadVersion.current) return;
       if (recheckSelection.current === visibilityScope) {
@@ -626,7 +632,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         }
       }
       setLoadedCalendars({ scope: visibilityScope, rows: calendarRows });
-      setAppointments(eventRows);
+      const roles = new Map(openings?.map(event => [event.id,event.roles]));
+      setAppointments(openings ? eventRows.map(item => item.linkedEventId && !item.linkedEventCancelled
+        ? { ...item, openRoles: roles.get(item.linkedEventId) } : item) : eventRows);
       setLoadedPrintScope(printScope);
       setChoices(choiceRows);
     } catch (reason) {
@@ -634,7 +642,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     } finally {
       if (version === loadVersion.current) setLoading(false);
     }
-  }, [headers, printScope, range.from, range.to, queryTimeZone, meetingRequests, rememberCalendarSelection, showTimeGrid, visibilityScope]);
+  }, [headers, printScope, showOpenRoles, range.from, range.to, queryTimeZone, meetingRequests, rememberCalendarSelection, showTimeGrid, visibilityScope]);
 
   const recheckGroupAccess = useEffectEvent(() => {
     groupAccessVersion.current += 1;
@@ -754,8 +762,6 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const filteredTagOptions = [...tagOptions]
     .filter(([key, label]) => !tagQuery || key.includes(tagQuery) || label.toLowerCase().includes(tagQuery) || selectedTags?.has(key))
     .sort((left, right) => left[1].localeCompare(right[1], language));
-  const [dutyFilter, setDutyFilter] = useState<DutyFilter>("all");
-  useEffect(() => setDutyFilter("all"), [accountId, departmentId]);
   const taggedAppointments = selectedTags?.size
     ? calendarAppointments.filter(({ tags }) => tags.some((tag) => selectedTags.has(tag.toLowerCase())))
     : calendarAppointments;
@@ -763,8 +769,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const listQuery = listSearchText.trim().normalize("NFC").toLowerCase();
   const listMatches = (value: string | undefined) => value?.normalize("NFC").toLowerCase().includes(listQuery);
   const displayedAppointments = view === "list" && listQuery
-    ? visibleAppointments.filter(({ title, subtitle, place, calendarName, tags }) =>
-      [title, subtitle, place, calendarName].some(listMatches)
+    ? visibleAppointments.filter(({ title, subtitle, place, calendarName, tags, openRoles }) =>
+      [title, subtitle, place, calendarName, ...(openRoles ?? [])].some(listMatches)
       || tags.some((tag) => listMatches(tag) || listMatches(definitionsByKey.get(tag.toLowerCase())?.name)))
     : visibleAppointments;
 
@@ -1424,7 +1430,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {showBookingSummary && canOpenCheckIn(item) && <button type="button" className="church-calendar-event-link"
         aria-label={"Open Check-in for " + item.title} onClick={() => openCheckIn(item)}>Open Check-in</button>}
       {item.linkedEventCancelled && <span className="church-calendar-signup-link">Linked event cancelled</span>}
-      {item.myDuties?.length ? <strong>My service roles · {dutyText(item,dutyFilter)}</strong> : null}
+      {dutyFilter === "open" && item.openRoles?.length ? <strong>Open roles · {dutyText(item,dutyFilter)}</strong> : null}
+      {dutyFilter !== "open" && item.myDuties?.length ? <strong>My service roles · {dutyText(item,dutyFilter)}</strong> : null}
       {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} csrfToken={csrfToken} onSaved={() => { void load(); }} />}
       {linkedEventId && onNavigateEntity && <button type="button" className="church-calendar-event-link" aria-label={`Open event for ${item.title}`} onClick={() => onNavigateEntity("event", linkedEventId)}>Open linked event</button>}
     </>;

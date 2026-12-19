@@ -4168,9 +4168,9 @@ app.delete<{ Params: { id: string } }>("/api/contacts/:id", {
   }
 });
 
-app.get<{ Querystring: { eventId?: string } }>("/api/events", {
-  schema: { querystring: { type: "object", properties: { eventId: { type: "string", format: "uuid" } } } },
-}, async (request, reply): Promise<ServiceEvent[] | { error: string }> => {
+app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/events", {
+  schema: { querystring: { type: "object", properties: { eventId: { type: "string", format: "uuid" }, openDuties: { type: "boolean" } } } },
+}, async (request, reply): Promise<ServiceEvent[] | { id: string; roles: string[] }[] | { error: string }> => {
   reply.header("Cache-Control", "private, no-store");
   if (!databaseReady || !pool) {
     return reply.code(503).send({ error: "Configure DATABASE_URL to enable saved services and events." });
@@ -4192,6 +4192,7 @@ app.get<{ Querystring: { eventId?: string } }>("/api/events", {
             (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count
        FROM service_events
       WHERE department_id = $1 AND ($3::uuid IS NULL OR id=$3)
+        ${request.query.openDuties ? "AND source_system IS NULL AND cancelled_at IS NULL AND (" + upcomingDutyClaimSql("service_events", "$1") + ")" : ""}
       ORDER BY event_date, start_time, title`,
     [selectedDepartmentId, request.activeDepartmentRole === "site_admin" && isServerModuleEnabled("churchtools-sync"), request.query.eventId ?? null],
   );
@@ -4247,7 +4248,7 @@ app.get<{ Querystring: { eventId?: string } }>("/api/events", {
     && !request.authenticatedUser.isServiceUser && !request.headers.authorization
     ? await readSelfClaimStaffingRoles(pool, selectedDepartmentId, currentContactId) : new Map<string, string>();
   const songAccess = await readWorshipAgendaSongAccess(pool, selectedDepartmentId, request.authenticatedUser!.id, result.rows.map(row => row.time_plan ?? []));
-  return result.rows.map((row) => {
+  const visibleEvents = result.rows.map((row) => {
     const event = mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], songAccess, row.id),
       asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
     const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
@@ -4315,6 +4316,11 @@ app.get<{ Querystring: { eventId?: string } }>("/api/events", {
         timePlan: redactStaffingAgenda(visibleEvent.timePlan ?? [], visibleEvent.positions ?? [], visibleStaffing),
       } : {}), pastorNames, positions };
   });
+  if (request.query.openDuties) return visibleEvents.flatMap(event => {
+    const roles = event.positions.filter(position => position.canClaim).map(position => position.name);
+    return roles.length ? [{ id: event.id, roles }] : [];
+  });
+  return visibleEvents;
 });
 
 async function lockServiceSeries(client: PoolClient, departmentId: string, seriesId: string) {
