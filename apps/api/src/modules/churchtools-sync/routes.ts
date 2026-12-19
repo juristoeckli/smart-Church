@@ -3909,8 +3909,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const booking = JSON.parse(decrypt(result.rows[0].encrypted_snapshot)) as ChurchToolsBookingHistory;
       return reply.header("Cache-Control", "private, no-store").send({ booking });
     });
-    routes.get<{ Querystring: { reviewPage?: number } }>("/api/modules/sync/churchtools", {
-      schema: { querystring: { type: "object", properties: { reviewPage: { type: "integer", minimum: 1, maximum: 400 } } } },
+    routes.get<{ Querystring: { reviewPage?: number; reviewTitle?: string; reviewDate?: string } }>("/api/modules/sync/churchtools", {
+      schema: { querystring: { type: "object", properties: { reviewPage: { type: "integer", minimum: 1, maximum: 400 },
+        reviewTitle: { type: "string", maxLength: 200 }, reviewDate: { type: "string", format: "date" } } } },
     }, async (request, reply) => {
       reply.header("Cache-Control", "private, no-store");
       const dept = await department(request, reply, true); if (!dept) return reply;
@@ -3928,12 +3929,15 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           JOIN churchtools_service_event_provenance p ON p.event_id=e.id AND p.department_id=e.department_id
             AND p.instance_url=$3
           WHERE e.cancelled_at IS NULL
+            AND ($5::text = '' OR strpos(lower(e.title), lower($5)) > 0)
+            AND ($6::text IS NULL OR e.event_date::text = $6)
         ), selected AS (
           SELECT * FROM visible ORDER BY date,time,id LIMIT 50 OFFSET $4
         )
         SELECT (SELECT count(*)::int FROM visible) AS total,
           COALESCE(jsonb_agg(selected ORDER BY date,time,id),'[]'::jsonb) AS events FROM selected`,
-          [dept, JSON.stringify(staffing.reviewEvents), row.instance_url, ((request.query.reviewPage ?? 1) - 1) * 50]);
+          [dept, JSON.stringify(staffing.reviewEvents), row.instance_url, ((request.query.reviewPage ?? 1) - 1) * 50,
+            request.query.reviewTitle?.trim() ?? "", request.query.reviewDate ?? null]);
         staffing.reviewEvents = page.events;
         staffing.reviewTotal = page.total;
       }

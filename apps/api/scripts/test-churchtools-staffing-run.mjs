@@ -158,7 +158,7 @@ try {
   // The original second event is cancelled. A foreign location and an outdated
   // ChurchTools connection must not take slots or contribute to the review total.
   const visible = Array.from({ length: 53 }, (_, index) => ({
-    id: randomUUID(), date: index % 3, hour: 9 + index % 2, unmatched: 1 + index % 4,
+    id: randomUUID(), date: index === 52 ? 4 : index % 3, hour: 9 + index % 2, unmatched: 1 + index % 4,
   }));
   const seeded = [
     ...visible,
@@ -188,6 +188,15 @@ try {
     assert.deepEqual(entries(summary.reviewEvents), entries(expected.slice((page - 1) * 50, page * 50)));
   }
   assert.equal((await reviewPage(0)).statusCode, 400);
+  const target = (await reviewPage(2)).json().staffing.reviewEvents.at(-1);
+  assert.equal(target.title, "Review 52");
+  const filter = "&reviewTitle=" + encodeURIComponent(target.title.toUpperCase()) + "&reviewDate=" + target.date;
+  const matches = (await reviewPage("1" + filter)).json().staffing;
+  assert.equal(matches.reviewTotal, 1);
+  assert.deepEqual(matches.reviewEvents, [target]);
+  assert.equal((await reviewPage("1&reviewTitle=%25")).json().staffing.reviewTotal, 0);
+  assert.equal((await reviewPage("1&reviewTitle=Review")).json().staffing.reviewTotal, 53);
+  assert.equal((await reviewPage("1&reviewDate=invalid")).statusCode, 400);
   console.log("PASS manual and scheduled staffing sync, paging, mixed roster, review persistence and failed sync recovery");
 } finally {
   globalThis.fetch = originalFetch;

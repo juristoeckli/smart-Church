@@ -5,10 +5,10 @@ import { getActiveLanguage } from "../../i18n";
 export type ReviewEvent = { id: string; title: string; date: string; time: string; unmatched: number };
 type Page = { reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 const labels = {
-  en: { previous: "Previous", next: "Next", error: "Could not load events. Try again.", events: "Events" },
-  de: { previous: "Zurück", next: "Weiter", error: "Veranstaltungen konnten nicht geladen werden. Bitte erneut versuchen.", events: "Veranstaltungen" },
-  fr: { previous: "Précédent", next: "Suivant", error: "Impossible de charger les événements. Réessayez.", events: "Événements" },
-  it: { previous: "Indietro", next: "Avanti", error: "Impossibile caricare gli eventi. Riprova.", events: "Eventi" },
+  en: { title: "Title", date: "Date", search: "Search", clear: "Clear", empty: "No matching events.", previous: "Previous", next: "Next", error: "Could not load events. Try again.", events: "Events" },
+  de: { title: "Titel", date: "Datum", search: "Suchen", clear: "Zurücksetzen", empty: "Keine passenden Veranstaltungen.", previous: "Zurück", next: "Weiter", error: "Veranstaltungen konnten nicht geladen werden. Bitte erneut versuchen.", events: "Veranstaltungen" },
+  fr: { title: "Titre", date: "Date", search: "Rechercher", clear: "Effacer", empty: "Aucun événement correspondant.", previous: "Précédent", next: "Suivant", error: "Impossible de charger les événements. Réessayez.", events: "Événements" },
+  it: { title: "Titolo", date: "Data", search: "Cerca", clear: "Azzera", empty: "Nessun evento trovato.", previous: "Indietro", next: "Avanti", error: "Impossibile caricare gli eventi. Riprova.", events: "Eventi" },
 };
 
 export function StaffingReviewEvents({ departmentId, initial, onOpenEvent, lastSyncAt, reload }: {
@@ -17,6 +17,9 @@ export function StaffingReviewEvents({ departmentId, initial, onOpenEvent, lastS
 }) {
   const t = labels[getActiveLanguage()];
   const [current, setCurrent] = useState<{ page: number; data: Page }>();
+  const [title, setTitle] = useState("");
+  const [date, setDate] = useState("");
+  const [applied, setApplied] = useState("");
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const pending = useRef<AbortController | null>(null);
@@ -26,24 +29,25 @@ export function StaffingReviewEvents({ departmentId, initial, onOpenEvent, lastS
   const total = data.reviewTotal ?? events.length;
   const page = current?.page ?? 1;
   const start = (page - 1) * 50;
-  async function move(target: number) {
+  async function move(target: number, filters = applied) {
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
     setLoading(true);
     setFailed(false);
     try {
-      const response = await fetch("/api/modules/sync/churchtools?reviewPage=" + target, {
+      const response = await fetch("/api/modules/sync/churchtools?reviewPage=" + target + filters, {
         headers: { "x-department-id": departmentId }, signal: controller.signal, cache: "no-store",
       });
       if (!response.ok) throw new Error();
       const result = await response.json() as { staffing?: Page; lastSyncAt?: string | null };
       if (controller.signal.aborted) return;
-      if (result.lastSyncAt !== lastSyncAt || !result.staffing?.reviewEvents?.length) {
+      if (result.lastSyncAt !== lastSyncAt || !result.staffing || (!result.staffing.reviewEvents?.length && (target > 1 || !filters))) {
         setCurrent(undefined);
         await reload();
         return;
       }
+      setApplied(filters);
       setCurrent({ page: target, data: result.staffing });
     } catch {
       if (!controller.signal.aborted) setFailed(true);
@@ -51,9 +55,24 @@ export function StaffingReviewEvents({ departmentId, initial, onOpenEvent, lastS
       if (!controller.signal.aborted) setLoading(false);
     }
   }
-  if (!events.length) return null;
+  if (!initial.reviewEvents?.length) return null;
   return <details>
-    <summary>{t.events} · {start + 1}–{start + events.length} / {total}</summary>
+    <summary>{t.events} · {events.length ? `${start + 1}–${start + events.length} / ${total}` : 0}</summary>
+    <form className="form-actions" onSubmit={event => {
+      event.preventDefault();
+      const params = new URLSearchParams();
+      if (title.trim()) params.set("reviewTitle", title.trim());
+      if (date) params.set("reviewDate", date);
+      void move(1, params.size ? "&" + params.toString() : "");
+    }}>
+      <label>{t.title}<input type="search" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
+      <label>{t.date}<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
+      <button type="submit" className="button button-secondary" disabled={loading}>{t.search}</button>
+      <button type="button" className="button button-secondary" disabled={loading} onClick={() => {
+        setTitle(""); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
+      }}>{t.clear}</button>
+    </form>
+    {!events.length && !loading && !failed && <p role="status">{t.empty}</p>}
     {(page > 1 || total > 50) && <div className="form-actions">
       <button type="button" className="button button-secondary" disabled={loading || page === 1} onClick={() => void move(page - 1)}>{t.previous}</button>
       <button type="button" className="button button-secondary" disabled={loading || start + events.length >= total} onClick={() => void move(page + 1)}>{t.next}</button>
