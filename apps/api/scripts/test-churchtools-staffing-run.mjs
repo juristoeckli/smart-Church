@@ -1,6 +1,6 @@
 // STAFFING_TEST_DATABASE_URL=... node --import tsx scripts/test-churchtools-staffing-run.mjs
 // Use a disposable PostgreSQL database. All fixture tables are session-local.
-import { staffingBreakdown, churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
+import { staffingPersonIdentity, staffingBreakdown, churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
 import { myServiceDutiesSql } from "../src/modules/church-calendar/my-service-duties.ts";
 import assert from "node:assert/strict";
 import { createCipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
@@ -20,6 +20,12 @@ assert.deepEqual(staffingBreakdown([{positions:[
   {sourceConcealed:true,sourceAssigneeName:"Never disclosed"},
   {personId:"123",sourceResponseStatus:"pending"},{}
 ]}]),{named:1,idOnly:1,hidden:1,vacant:1,accepted:1,pending:1});
+assert.deepEqual(staffingPersonIdentity({personId:12,person:{domainType:"person",domainIdentifier:"12",id:99}}),{id:"12"});
+assert.deepEqual(staffingPersonIdentity({person_id:12}),{id:"12"});
+assert.deepEqual(staffingPersonIdentity({personId:12,person:{id:13}}),{conflict:true});
+assert.deepEqual(staffingPersonIdentity({personId:12,person:{icon:"user-shield",id:13}}),{});
+assert.deepEqual(staffingPersonIdentity({personId:12,person:{domainType:"group",id:12}}),{conflict:true});
+assert.deepEqual(staffingPersonIdentity({personId:Number.MAX_SAFE_INTEGER+1}),{conflict:true});
 assert.ok(process.env.STAFFING_TEST_DATABASE_URL);
 const db = new pg.Client({ connectionString: process.env.STAFFING_TEST_DATABASE_URL });
 const app = Fastify();
@@ -301,6 +307,20 @@ try {
   assert.equal(vacancy.sourceResponseStatus,undefined);
   assert.equal(vacancy.churchToolsUnresolvedAssignee,undefined);
   assert.equal((await refreshEvent()).json().status,"current");
+  events[0].eventServices[0] = {id:41,serviceId:1,personId:92401,isAccepted:true,isValid:true,
+    person:{domainType:"person",domainIdentifier:"92402",title:"Conflicting name"}};
+  const conflict = await refreshEvent();
+  assert.equal(conflict.json().reviewReasons.unresolved,1,conflict.body);
+  const disputed = (await roster(event))[pastorIndex];
+  assert.equal(disputed.churchToolsUnresolvedAssignee,true);
+  assert.equal(disputed.contactId,undefined);
+  assert.equal(disputed.sourceAssigneeName,undefined);
+  assert.equal(disputed.sourceResponseStatus,undefined);
+  assert.deepEqual(await personal(viewer),[]);
+  events[0].eventServices[0].person.domainIdentifier = "92401";
+  assert.equal((await refreshEvent()).json().filled,1);
+  assert.equal((await roster(event))[pastorIndex].contactId,recoveredContact);
+  console.log("PASS conflicting source identities held for review until corrected");
   console.log("PASS reopened vacancy clears obsolete acceptance and reports once");
   console.log("PASS scoped event refresh, name-only recovery, status persistence and repeat");
   console.log("PASS unresolved event paging, privacy, connection scope and recovered assignments");

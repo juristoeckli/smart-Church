@@ -13,7 +13,7 @@ import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGrou
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
-import { churchToolsAssigneeName, isConcealedChurchToolsPerson, staffingBreakdown, unresolvedAssignment } from "./event-assignee.js";
+import { churchToolsAssigneeName, isConcealedChurchToolsPerson, staffingBreakdown, staffingPersonIdentity, unresolvedAssignment } from "./event-assignee.js";
 import { readEventIndex } from "./event-index.js";
 import { churchToolsStaffingAssignmentId, churchToolsStaffingRef, reconcileChurchToolsStaffing, reviewManagedChurchToolsStaffing, uniqueChurchToolsStaffingRefs,
   type ChurchToolsStaffingCandidate, type StoredChurchToolsStaffingPosition } from "./event-staffing-repair.js";
@@ -1396,11 +1396,10 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
       if (serviceId) throw new ChurchToolsStaffingCatalogError(message);
       throw new Error(message);
     }
-    const domainPersonId = item.person?.domainType === "person" ? item.person.domainIdentifier : undefined;
-    const personId = concealed ? undefined : item.personId ?? domainPersonId ?? item.person?.id;
+    const { id: personId, conflict } = staffingPersonIdentity(item);
     const inlineCategory = firstText(item.serviceGroupName, item.serviceGroup?.name, item.service?.serviceGroup?.name);
     const category = (inlineCategory || firstText(serviceRoles.get(serviceId)?.category)).slice(0, 80);
-    const sourceAssigneeName = churchToolsAssigneeName(item, roleName);
+    const sourceAssigneeName = conflict ? "" : churchToolsAssigneeName(item, roleName);
     const sourceResponseStatus = (personId || sourceAssigneeName) && typeof item.isAccepted === "boolean"
       ? (item.isAccepted ? "accepted" : "pending") as "accepted" | "pending" : undefined;
     const assignmentId = churchToolsStaffingAssignmentId(item.id);
@@ -1411,8 +1410,8 @@ function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: M
     const conflictingServiceIds = scalarServiceId && nestedServiceId && scalarServiceId !== nestedServiceId;
     const stableServiceId = invalidServiceId || conflictingServiceIds ? null : scalarServiceId ?? nestedServiceId;
     const watchMetadataVerified = allowWatchIdentity || (inlineRoleName && inlineCategory);
-    const sourceServiceId = watchMetadataVerified && visibleRoleName && !concealed ? stableServiceId : null;
-    return [{ name, sourceAssignmentId, ...(sourceServiceId ? { sourceServiceId } : {}), ...(concealed ? { sourceConcealed: true } : {}),
+    const sourceServiceId = watchMetadataVerified && visibleRoleName && !concealed && !conflict ? stableServiceId : null;
+    return [{ name, sourceAssignmentId, ...(conflict ? { churchToolsUnresolvedAssignee: true as const } : {}), ...(sourceServiceId ? { sourceServiceId } : {}), ...(concealed ? { sourceConcealed: true } : {}),
       ...(category ? { category } : {}), ...(personId ? { personId: String(personId) } : {}),
       ...(sourceAssigneeName ? { sourceAssigneeName } : {}), ...(sourceResponseStatus ? { sourceResponseStatus } : {}) }];
   });
@@ -2439,7 +2438,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                   ...(assignmentRef ? { churchToolsStaffingRef: assignmentRef } : {}),
                   ...(verifiedEvent && instanceUrl ? churchToolsStaffingIdentity(instanceUrl, position,
                     !position.personId || contactId || position.sourceAssigneeName ? assignmentRef : undefined) : {}),
-                  ...unresolvedAssignment(position.personId, contactId, position.sourceAssigneeName),
+                  ...(position.churchToolsUnresolvedAssignee ? { churchToolsUnresolvedAssignee: true } : unresolvedAssignment(position.personId, contactId, position.sourceAssigneeName)),
                   ...(position.sourceAssigneeName ? { sourceAssigneeName: position.sourceAssigneeName } : {}),
                   ...(position.sourceResponseStatus ? { sourceResponseStatus: position.sourceResponseStatus } : {}),
                   ...(contactId ? { contactId } : {}), ...proof };
@@ -4075,7 +4074,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           if (!position) return { ref, concealed };
           const { personId, sourceAssignmentId: _privateId, sourceServiceId, sourceConcealed, ...role } = position;
           const contactId = personId ? contactIds.get(personId) : undefined;
-          return { ref, concealed, unresolvedAssignee: Boolean(personId && !contactId && !role.sourceAssigneeName),
+          return { ref, concealed, unresolvedAssignee: Boolean(role.churchToolsUnresolvedAssignee || (personId && !contactId && !role.sourceAssigneeName)),
             position: { ...role, ...(contactId ? { contactId } : {}),
               ...churchToolsStaffingIdentity(config.instance_url, { sourceServiceId, sourceConcealed }, ref) } };
         });
