@@ -49,6 +49,16 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   const lists=await loadStaffSongLists(db,dept,[eventId]);
   assert.equal(lists.size,1);
   assert.equal(lists.get(people[0]+":").get(eventId).length,2);
+  // Recheck the current roster under the delivery lock after a preview.
+  for (const [index,remaining] of [[3,1],[8,0]]) {
+    await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=$2",[eventId,index]);
+    await db.query("INSERT INTO event_position_responses VALUES($1,$2,$3,'declined')",[eventId,index,people[0]]);
+    const updated=await loadEventStaffMail(db,dept,[eventId],true);
+    assert.equal(updated.get(eventId).staffIds.size,remaining);
+    assert.equal((await loadStaffSongLists(db,dept,[eventId])).size,remaining);
+  }
+  await db.query("UPDATE service_events SET cancelled_at=now() WHERE id=$1",[eventId]);
+  assert.equal((await loadEventStaffMail(db,dept,[eventId],true)).size,0);
   await db.query("ROLLBACK");
   console.log("PASS staff email preview and delivery eligibility, concealed and declined duties, duplicate roles and song lists");
   const result=(await run()).json();
