@@ -4168,7 +4168,9 @@ app.delete<{ Params: { id: string } }>("/api/contacts/:id", {
   }
 });
 
-app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error: string }> => {
+app.get<{ Querystring: { eventId?: string } }>("/api/events", {
+  schema: { querystring: { type: "object", properties: { eventId: { type: "string", format: "uuid" } } } },
+}, async (request, reply): Promise<ServiceEvent[] | { error: string }> => {
   reply.header("Cache-Control", "private, no-store");
   if (!databaseReady || !pool) {
     return reply.code(503).send({ error: "Configure DATABASE_URL to enable saved services and events." });
@@ -4189,9 +4191,9 @@ app.get("/api/events", async (request, reply): Promise<ServiceEvent[] | { error:
             (SELECT display_name FROM app_users WHERE id=service_events.cancelled_by) AS cancelled_by_name,
             (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count
        FROM service_events
-      WHERE department_id = $1
+      WHERE department_id = $1 AND ($3::uuid IS NULL OR id=$3)
       ORDER BY event_date, start_time, title`,
-    [selectedDepartmentId, request.activeDepartmentRole === "site_admin" && isServerModuleEnabled("churchtools-sync")],
+    [selectedDepartmentId, request.activeDepartmentRole === "site_admin" && isServerModuleEnabled("churchtools-sync"), request.query.eventId ?? null],
   );
   const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
   const canReadReminderTime = canManageRegistrations && Boolean(request.authenticatedUser && !request.authenticatedUser.isServiceUser && !request.headers.authorization);

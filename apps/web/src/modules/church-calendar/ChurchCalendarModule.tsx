@@ -171,6 +171,41 @@ function savedCalendarSelection(key?: string): string[] | null {
   } catch { return null; }
 }
 
+function CalendarStaffing({ eventId, headers }: { eventId: string; headers: Record<string,string> }) {
+  const [open, setOpen] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [positions, setPositions] = useState<ServicePosition[] | null>();
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setPositions(undefined);
+    api<Array<{ id: string; positions?: ServicePosition[] }>>("/api/events?eventId=" + encodeURIComponent(eventId), {
+      headers, signal: controller.signal
+    }).then(events => {
+      if (controller.signal.aborted) return;
+      const event = events.find(row => row.id === eventId);
+      setPositions(event ? (event.positions ?? []).filter(position => position.name.trim()) : null);
+    }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
+    return () => controller.abort();
+  }, [eventId, headers, open, retry]);
+  return <details onToggle={event => {
+    setOpen(event.currentTarget.open);
+    if (!event.currentTarget.open) setPositions(undefined);
+  }}>
+    <summary className="church-calendar-signup-link">Service team</summary>
+    {open && (positions === null ? <div role="status">Staffing unavailable. <button type="button" onClick={() => setRetry(retry+1)}>Retry staffing</button></div>
+      : !positions ? <div role="status">Loading team…</div>
+      : !positions.length ? <div>No visible positions for this service.</div>
+      : positions.map((position,index) => {
+        const name = position.assigneeName || position.guestAssigneeName;
+        return <div key={index}>
+          <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>
+          <div>{name || (position.contactId ? "Assigned" : "Unassigned")}{position.responseStatus && " · " + position.responseStatus}</div>
+        </div>;
+      }))}
+  </details>;
+}
+
 function BookingWindow({ booking }: { booking: LinkedResourceBooking }) {
   const { startsAt, endsAt, locationZone, leadInMinutes, cleanupMinutes } = booking;
   if (!startsAt || !endsAt || !locationZone) return null;
@@ -1302,6 +1337,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {showBookingSummary && canOpenCheckIn(item) && <button type="button" className="church-calendar-event-link"
         aria-label={"Open Check-in for " + item.title} onClick={() => openCheckIn(item)}>Open Check-in</button>}
       {item.linkedEventCancelled && <span className="church-calendar-signup-link">Linked event cancelled</span>}
+      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} />}
       {linkedEventId && onNavigateEntity && <button type="button" className="church-calendar-event-link" aria-label={`Open event for ${item.title}`} onClick={() => onNavigateEntity("event", linkedEventId)}>Open linked event</button>}
     </>;
   }
