@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Contact, ServiceEvent } from "@smart-church/contracts";
+import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { eventSearchTerms } from "./staffing-directory";
 
@@ -29,9 +29,9 @@ type Preview = {
 
 const maxStaffRecipients = 100;
 
-function staffAssignments(events: ServiceEvent[]) {
+function staffAssignments(events: ServiceEvent[], matches?: (position: ServicePosition) => boolean) {
   return events.filter(event => !event.cancelledAt).flatMap(event => (event.positions ?? []).flatMap(role =>
-    role.contactId && (role.responseStatus ?? role.sourceResponseStatus) !== "declined" && ![role.assigneeName, role.guestAssigneeName, role.sourceAssigneeName, role.sourcePastorName]
+    (!matches || matches(role)) && role.contactId && (role.responseStatus ?? role.sourceResponseStatus) !== "declined" && ![role.assigneeName, role.guestAssigneeName, role.sourceAssigneeName, role.sourcePastorName]
       .some(name => name?.trim() === "Name hidden in ChurchTools" || name?.trim() === "Assigned in ChurchTools (name unavailable)")
       ? [{ event, contactId: role.contactId, name: role.name, response: role.responseStatus ?? role.sourceResponseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
 }
@@ -51,7 +51,8 @@ function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
 }
 
-export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, fromEditor }: {
+export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, rosterMatches, fromEditor }: {
+  rosterMatches?: (position: ServicePosition) => boolean;
   event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[]; fromEditor?: boolean;
 }) {
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
@@ -85,7 +86,9 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     const selectedEvent = availableEvents.find((candidate) => candidate.id === id);
     return selectedEvent ? [selectedEvent] : [];
   });
-  const assignments = staffAssignments(selectedEvents);
+  const [limitToRoster, setLimitToRoster] = useState(true);
+  const matchPosition = limitToRoster ? rosterMatches : undefined;
+  const assignments = staffAssignments(selectedEvents, matchPosition);
   const assigned = new Set(assignments.map(role => role.contactId));
   const recipients = contacts.filter(person => assigned.has(person.id) && !person.archivedAt);
   const recipientIds = new Set(recipients.map(person => person.id));
@@ -175,7 +178,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
       const candidate = availableEvents.find((item) => item.id === id);
       return candidate ? [candidate] : [];
     });
-    const nextAssigned = assignedStaffIds(nextEvents);
+    const nextAssigned = new Set(staffAssignments(nextEvents, matchPosition).map(role => role.contactId));
     const eligible = new Set(contacts.filter((person) => nextAssigned.has(person.id) && !person.archivedAt).map((person) => person.id));
     setSelected((current) => current.filter((id) => eligible.has(id)));
     setPreview(undefined);
@@ -301,6 +304,23 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           </details>}
         </div>
         <small>{selectedEventIds.length} of 10 events selected. Recipients are assigned, non-declined staff on these events.</small>
+        {rosterMatches && <label>
+          <input type="checkbox" checked={limitToRoster} onChange={change => {
+            setLimitToRoster(change.target.checked);
+            setSelected([]);
+            setPreview(undefined);
+            setRecipientQuery("");
+            setRoleFilter("");
+            setRoleCategory("");
+            setResponseFilter("");
+          }} />
+          {({
+            en: "Only staff matching the roster filters. Changing this clears recipient selections.",
+            de: "Nur Mitarbeitende gemäß Dienstplanfilter. Eine Änderung löscht die Empfängerauswahl.",
+            fr: "Limiter aux filtres du planning. Toute modification efface la sélection des destinataires.",
+            it: "Solo incarichi filtrati nel piano. La modifica azzera la selezione dei destinatari.",
+          })[getActiveLanguage()]}
+        </label>}
         {recipients.length > 0 && <div className="form-row">
           <label>{labels[0]}<input type="search" value={recipientQuery}
             onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} onChange={e => setRecipientQuery(e.target.value)} /></label>

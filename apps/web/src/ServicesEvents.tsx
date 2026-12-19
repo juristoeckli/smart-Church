@@ -877,7 +877,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }
   const [calendarMonth, setCalendarMonth] = useState(() => departmentDateString(departmentTimeZone).slice(0, 7));
   const [detailsEvent, setDetailsEvent] = useState<ServiceEvent | null>(null);
-  const [rosterMail, setRosterMail] = useState<{ department: string; ids: string[] }>();
+  const [rosterMail, setRosterMail] = useState<{ department: string; ids: string[]; matches: (position: ServicePosition) => boolean }>();
   useEffect(() => {
     if (!detailsEvent || rosterMail?.department !== departmentId || rosterMail.ids[0] !== detailsEvent.id) {
       setRosterMail(undefined);
@@ -2075,7 +2075,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
                 ? <small role="status">{translate("events.markedMailLimit")}</small>
                 : canEmailAssignedStaff(markedMailEvents, contacts)
                   ? <button type="button" className="button button-secondary" onClick={() => {
-                    setRosterMail({ department: departmentId, ids: markedMailEvents.map(item => item.id) });
+                    setRosterMail({ department: departmentId, ids: markedMailEvents.map(item => item.id), matches: dutyPositionMatches });
                     setDetailsEvent(markedMailEvents[0]);
                   }}><Mail size={15} />{translate("events.markedMail")} ({markedMailEvents.length})</button>
                   : <small role="status">{translate("events.markedMailEmpty")}</small>
@@ -2199,6 +2199,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           void loadEvents();
         }} />{onOpenCalendarAppointment && <ServiceEventCalendarLinks key={detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} onOpen={onOpenCalendarAppointment} onOpenSignupGroup={onOpenSignupGroup} />}{canEmailStaff && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && <ServiceStaffEmail key={departmentId + ":" + detailsEvent.id}
         event={detailsEvent} events={events} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} agendaRequestId={staffAgendaRequestId}
+        rosterMatches={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.matches : undefined}
         initialEventIds={rosterMail?.department === departmentId && rosterMail.ids[0] === detailsEvent.id ? rosterMail.ids : undefined} />}{onOpenEventChat && !detailsEvent.cancelledAt && !detailsEvent.importedFrom && <ServiceEventChat key={departmentId + ":" + detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id} csrfToken={csrfToken} canInvite={canInviteEventChat} onOpen={onOpenEventChat} />}{canManage && !detailsEvent.cancelledAt && <EventVolunteerAvailabilityWarning key={`${departmentId}:${detailsEvent.id}`} departmentId={departmentId} eventId={detailsEvent.id} t={(message) => translateModuleText(message, eventTranslations, getActiveLanguage())} />}{canManage && <ServiceEventFactsPanel key={"facts:" + departmentId + ":" + detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} eventDate={detailsEvent.eventDate} />}{detailsEvent.cancelledAt && <p className="event-details-summary"><strong>Cancelled</strong> · {detailsEvent.cancellationReason || "No reason provided"} · {new Date(detailsEvent.cancelledAt).toLocaleString()}{detailsEvent.cancelledBy ? ` · by ${detailsEvent.cancelledBy}` : ""}</p>}{(detailsEvent.description || detailsEvent.descriptionMarkdown) && <EventDescription className="event-details-description"
         source={detailsEvent.descriptionMarkdown} fallback={detailsEvent.description} referenceLabels={detailReferenceLabels}
         onOpenReference={onOpenDescriptionReference ? reference => {
