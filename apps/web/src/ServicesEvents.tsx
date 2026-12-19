@@ -1,5 +1,5 @@
 import { VolunteerWorkload } from "./VolunteerWorkload";
-import { hasEmptyChurchToolsRoster, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -1587,7 +1587,18 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }
 
   async function restoreEvent(event: ServiceEvent) {
-    if (!window.confirm(`Restore “${event.title}” and reopen its registrations and volunteer responses?`)) return;
+    const [question, warning, roomLabel, assetLabel, personLabel] = {
+      en: ["Restore this event and reopen registrations and volunteer responses?", "Possible conflicts in the loaded schedule", "Room", "Equipment", "Volunteer"],
+      de: ["Anlass wiederherstellen und Anmeldungen und Dienstantworten öffnen?", "Mögliche Konflikte im geladenen Plan", "Raum", "Material", "Mitarbeitende"],
+      fr: ["Rétablir cet événement et rouvrir les inscriptions et réponses des bénévoles ?", "Conflits possibles dans le calendrier chargé", "Salle", "Matériel", "Bénévole"],
+      it: ["Ripristinare l’evento e riaprire iscrizioni e risposte dei volontari?", "Possibili conflitti nel calendario caricato", "Sala", "Attrezzatura", "Volontario"],
+    }[getActiveLanguage()];
+    const conflicts = restoreConflicts(event, events).map(item => [
+      formatEventDate(item.event.eventDate), eventTimeLabel(item.event), item.event.title,
+      item.sameRoom && roomLabel, item.asset && assetLabel, item.volunteer && personLabel,
+    ].filter(Boolean).join(" · "));
+    if (!window.confirm([question, [formatEventDate(event.eventDate), eventTimeLabel(event), event.title].join(" · "),
+      ...(conflicts.length ? ["", warning, ...conflicts] : [])].join("\n"))) return;
     try {
       const response = await fetch(`/api/events/${event.id}/restore`, {
         method: "POST",
@@ -1598,6 +1609,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       const updated = { ...event, cancelledAt: undefined, cancellationReason: undefined };
       setEvents((current) => current.map((item) => item.id === event.id ? updated : item));
       setDetailsEvent((current) => current?.id === event.id ? updated : current);
+      setScheduleRevision(current => current + 1);
       onNotice(`${event.title} was restored.`);
     } catch (error) {
       onNotice(error instanceof Error ? error.message : "Could not restore this event.");

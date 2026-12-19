@@ -71,6 +71,39 @@ export function matchesEventSearch(event: ServiceEvent, directory: ReadonlyMap<s
   return terms.every(term => text.includes(term));
 }
 
+// Compare local calendar minutes, independent of the browser's time zone or daylight saving changes.
+function eventWindow(event: ServiceEvent) {
+  const day = Date.parse(event.eventDate + "T00:00:00Z") / 60000;
+  const minute = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  if (event.isAllDay) return [day, day + 1440];
+  const start = day + minute(event.startTime);
+  const end = event.endTime ? day + minute(event.endTime) : start;
+  return [start, end < start ? end + 1440 : end === start ? start + 1 : end];
+}
+
+function visibleDuties(event: ServiceEvent) {
+  return (event.positions ?? []).flatMap(position =>
+    position.contactId && !isStaffingPlaceholder(staffingLabel(position))
+      && (position.responseStatus ?? position.sourceResponseStatus) !== "declined" ? [position.contactId] : []);
+}
+
+export function restoreConflicts(event: ServiceEvent, events: ServiceEvent[]) {
+  const [start, end] = eventWindow(event);
+  const volunteers = new Set(visibleDuties(event));
+  const assets = new Set(event.assetIds);
+  const normalize = (label?: string) => label?.normalize("NFC").trim().toLowerCase() ?? "";
+  const room = normalize(event.room);
+  return events.flatMap(other => {
+    if (other.cancelledAt || other.id === event.id) return [];
+    const [from, until] = eventWindow(other);
+    if (!(from < end && start < until)) return [];
+    const sameRoom = Boolean(room && room === normalize(other.room) && normalize(event.location) === normalize(other.location));
+    const asset = Boolean(other.assetIds?.some(id => assets.has(id)));
+    const volunteer = visibleDuties(other).some(id => volunteers.has(id));
+    return sameRoom || asset || volunteer ? [{ event: other, sameRoom, asset, volunteer }] : [];
+  });
+}
+
 export function hasEmptyChurchToolsRoster(event: ServiceEvent) {
   return !event.cancelledAt && (event.importedFrom === "churchtools" || Boolean(event.churchToolsAttachmentSource))
     && !event.positions?.some(position => position.name.trim());

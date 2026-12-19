@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { hasEmptyChurchToolsRoster, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const names = staffingDirectory([
   {id:"1", firstName:"Pat", lastName:"Example"},
@@ -65,6 +65,15 @@ assert.ok(!hasEmptyChurchToolsRoster({ importedFrom: "churchtools", positions: [
 assert.ok(!hasEmptyChurchToolsRoster({ positions: [] }));
 assert.ok(search("heavy snow", { ...service, cancelledAt: "2026-01-01", cancellationReason: "Heavy overnight snow" }));
 assert.ok(!search("heavy snow", { ...service, cancellationReason: "Heavy overnight snow" }));
+const restoring = { id: "old", cancelledAt: "x", eventDate: "2026-12-31", startTime: "23:00", endTime: "01:00",
+  room: "Hall", location: "Main", assetIds: ["projector"], positions: [{ contactId: "1" }] };
+const overlap = { id: "other", eventDate: "2027-01-01", startTime: "00:15", room: " hall ", location: "main",
+  assetIds: ["projector"], positions: [{contactId: "1"}] };
+assert.deepEqual(restoreConflicts(restoring, [overlap]), [{event:overlap, sameRoom:true, asset:true, volunteer:true}]);
+assert.equal(restoreConflicts(restoring, [{...overlap, startTime:"01:00"}, {...overlap, cancelledAt:"x"},
+  {...overlap, location:"Remote", assetIds:[], positions:[{contactId:"1", sourceResponseStatus:"declined"}]},
+  {...overlap, room:"", assetIds:[], positions:[{contactId:"1", sourceAssigneeName:"Name hidden in ChurchTools"}]}]).length, 0);
+assert.equal(restoreConflicts(restoring, [{...overlap, isAllDay:true}]).length, 1);
 const unavailable = "Assigned in ChurchTools (name unavailable)";
 const imported = { ...service, pastorNames: [], positions: [
   {name:"Pastor",sourcePastorName:"René Keller",sourceResponseStatus:"accepted"},
