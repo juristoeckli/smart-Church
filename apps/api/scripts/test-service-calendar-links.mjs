@@ -1,7 +1,20 @@
+import { linkedServiceTiming } from "../src/modules/church-calendar/my-service-duties.ts";
 import assert from "node:assert/strict";
 import { calendarLinksForService } from "../src/modules/church-calendar/service-event-calendar-index.ts";
 
 import { bookingCoverage } from "../src/modules/church-calendar/booking-choices.ts";
+
+const timing = {service_date:"2026-12-06", service_start:"00:30", service_end:"01:30",service_all_day:false,registration_time_zone:"Europe/Zurich"};
+const occurrence = {startsAtUtc:"2026-12-05T23:30:00Z",endsAtUtc:"2026-12-06T00:30:00Z"};
+const compare = overrides => linkedServiceTiming({...timing,...overrides},"2026-12-05T23:30",false,occurrence).mismatch;
+assert.equal(compare({}),null);
+assert.equal(compare({service_date:"2026-12-13"}),"date");
+assert.equal(compare({service_start:"00:45"}),"time");
+assert.equal(compare({service_end:"02:00"}),"time");
+assert.equal(compare({service_end:null}),null);
+assert.equal(compare({service_all_day:true}),"time");
+assert.equal(linkedServiceTiming({...timing,service_all_day:true},"2026-12-06T00:00",true,null).mismatch,null);
+console.log("PASS linked service date, time, all-day and midnight comparisons");
 
 const reservation = { starts_at: new Date("2026-12-06T09:00Z"), ends_at: new Date("2026-12-06T11:00Z") };
 const coverage = (start, end) => bookingCoverage(reservation, { startsAtUtc: start, endsAtUtc: end });

@@ -1,4 +1,4 @@
-import { myServiceDutiesSql, type CalendarDuty } from "./my-service-duties.js";
+import { linkedServiceTiming, myServiceDutiesSql, type CalendarDuty, type LinkedServiceTiming } from "./my-service-duties.js";
 import { bookingCoverage, calendarBookingChoices, updateCalendarSeriesResources } from "./booking-choices.js";
 import { searchCalendarEvents } from "./service-event-calendar-index.js";
 import { buildServiceEventCalendarIndex, calendarLinksForService, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
@@ -1255,10 +1255,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ...appointments.map((row) => row.linked_event_id),
       ...exceptions.rows.filter((row) => !row.cancelled).map((row) => row.overrides?.linkedEventId),
     ].filter((id): id is string => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)).map((id) => id.toLowerCase()))];
-    const linkedEvents = new Map(!infoScreen && eventIds.length ? (await context.pool.query<PublicRegistrationWindow & {
+    const linkedEvents = new Map(!infoScreen && eventIds.length ? (await context.pool.query<PublicRegistrationWindow & LinkedServiceTiming & {
       id: string; cancelled: boolean; token: string | null; waitlist_count: number; my_duties: CalendarDuty[];
     }>(
       `SELECT event.id,event.cancelled_at IS NOT NULL AS cancelled,${myServiceDutiesSql} AS my_duties,
+              event.event_date::text AS service_date,event.is_all_day AS service_all_day,
+              to_char(event.start_time,'HH24:MI') AS service_start,to_char(event.end_time,'HH24:MI') AS service_end,
               CASE WHEN event.registration_enabled AND event.cancelled_at IS NULL THEN event.registration_token END AS token,
               event.registration_capacity,event.registration_waitlist_mode,event.registration_opens_at,event.registration_closes_at,
               ${registrationStateSql} AS registration_state,${registrationTimeZoneSql} AS registration_time_zone,
@@ -1389,6 +1391,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           allDay, place: override.place ?? row.place, url: override.url ?? row.url,
           internalOnly, tags: override.tags ?? row.tags,
           recurrence: row.recurrence, linkedEventId: linkedEvent?.id ?? null, linkedEventCancelled: linkedEvent?.cancelled ?? false, eventRegistration,
+          ...(linkedEvent ? { serviceTiming: linkedServiceTiming(linkedEvent,startAt,allDay,instants) } : {}),
           ...(linkedEvent?.my_duties?.length ? { myDuties: linkedEvent.my_duties } : {}),
           ...(myMeetingResponse ? { myMeetingResponse } : {}),
           resourceBookingIds: seriesBookings.filter(booking => booking.can_edit_link).map((booking) => booking.resource_booking_id), resourceBookings,

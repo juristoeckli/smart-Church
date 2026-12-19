@@ -1,3 +1,27 @@
+import { appointmentWallTime } from "../../calendar-time.js";
+
+export type LinkedServiceTiming = {
+  service_date: string; service_start: string; service_end: string | null;
+  service_all_day: boolean; registration_time_zone: string;
+};
+
+export function linkedServiceTiming(event: LinkedServiceTiming, occurrence: string, allDay: boolean,
+  instants: { startsAtUtc: string; endsAtUtc: string } | null) {
+  const zone = event.registration_time_zone;
+  const localStart = instants ? appointmentWallTime(Date.parse(instants.startsAtUtc),zone) : occurrence;
+  const localEnd = instants ? appointmentWallTime(Date.parse(instants.endsAtUtc),zone) : null;
+  const dateChanged = localStart.slice(0,10) !== event.service_date;
+  const timeChanged = allDay !== event.service_all_day || (!allDay && (!localEnd
+    || event.service_start !== localStart.slice(11,16)
+    || (event.service_end !== null && event.service_date + "T" + event.service_end !== localEnd.slice(0,16))));
+  return {
+    date: event.service_date, timeZone: zone,
+    start: event.service_all_day ? null : event.service_start,
+    end: event.service_all_day ? null : event.service_end,
+    mismatch: dateChanged ? "date" : timeChanged ? "time" : null,
+  };
+}
+
 export type CalendarDuty = { name: string; status: "accepted" | "declined" | "pending" };
 
 // Correlated with the linked event, scoped to the signed-in department member.

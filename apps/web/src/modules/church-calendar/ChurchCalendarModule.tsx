@@ -65,6 +65,9 @@ const dutyFilters = {
   accepted: "My accepted assignments", declined: "My declined assignments",
 };
 type DutyFilter = keyof typeof dutyFilters;
+function serviceTimeLabel(timing: NonNullable<Appointment["serviceTiming"]>) {
+  return [timing.date, timing.start ? [timing.start,timing.end].filter(Boolean).join("–") : "All day", timing.timeZone].join(" · ");
+}
 function dutyText(item: Appointment, filter: DutyFilter) {
   if (filter === "open") return item.openRoles?.join(" · ") ?? "";
   return item.myDuties?.filter(role => filter === "all" || filter === "mine" || role.status === filter)
@@ -87,6 +90,7 @@ type Appointment = {
   reminder?: { minutesBefore?: number; clockTime?: string; clockTimeZone?: string; delivered: boolean } | null;
   resourceBookings?: LinkedResourceBooking[];
   resourceWindow?: { startsAt: string; endsAt: string } | null;
+  serviceTiming?: { date: string; start: string | null; end: string | null; timeZone: string; mismatch: "date" | "time" | null };
   openRoles?: string[];
   myDuties?: { name: string; status: "pending" | "accepted" | "declined" }[];
   linkedEventCancelled?: boolean; eventRegistration?: EventRegistration | null;
@@ -1379,7 +1383,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       calendarNames: calendars.filter((calendar) => selectedCalendarIds.includes(calendar.id)).map(({ name }) => name),
       appointments: displayedAppointments.map((item) => ({
         date: displayStart(item).slice(0, 10), time: timeLabel(item), title: item.displayTitle ?? item.title,
-        subtitle: [item.subtitle, dutyFilter !== "all" && dutyText(item,dutyFilter)].filter(Boolean).join(" · "), calendarName: item.calendarName, place: item.place, recurring: Boolean(item.recurrence),
+        subtitle: [item.subtitle, dutyFilter !== "all" && dutyText(item,dutyFilter), item.serviceTiming?.mismatch && "Linked service " + serviceTimeLabel(item.serviceTiming)].filter(Boolean).join(" · "), calendarName: item.calendarName, place: item.place, recurring: Boolean(item.recurrence),
       })),
     });
     const preview = window.open("", "_blank");
@@ -1429,6 +1433,10 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {showBookingSummary && bookings.length > 0 && <BookingSummary bookings={bookings} />}
       {showBookingSummary && canOpenCheckIn(item) && <button type="button" className="church-calendar-event-link"
         aria-label={"Open Check-in for " + item.title} onClick={() => openCheckIn(item)}>Open Check-in</button>}
+      {item.serviceTiming && !item.linkedEventCancelled && <div>
+        {item.serviceTiming.mismatch && <strong>Different service {item.serviceTiming.mismatch}. Responses and claims apply to the linked service. </strong>}
+        <small>Linked service · {serviceTimeLabel(item.serviceTiming)}</small>
+      </div>}
       {item.linkedEventCancelled && <span className="church-calendar-signup-link">Linked event cancelled</span>}
       {dutyFilter === "open" && item.openRoles?.length ? <strong>Open roles · {dutyText(item,dutyFilter)}</strong> : null}
       {dutyFilter !== "open" && item.myDuties?.length ? <strong>My service roles · {dutyText(item,dutyFilter)}</strong> : null}
