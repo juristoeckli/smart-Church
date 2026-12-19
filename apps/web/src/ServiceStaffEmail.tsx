@@ -3,6 +3,13 @@ import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { getActiveLanguage, translate } from "./i18n";
 import { eventSearchTerms } from "./staffing-directory";
 
+const reviewLabels = {
+  en: ["Review selected recipients", "Remove", "Outside current filters"],
+  de: ["Ausgewählte Empfänger prüfen", "Entfernen", "Außerhalb der aktuellen Filter"],
+  fr: ["Vérifier les destinataires sélectionnés", "Retirer", "Hors des filtres actuels"],
+  it: ["Verifica destinatari selezionati", "Rimuovi", "Fuori dai filtri attuali"],
+};
+
 const filterLabels = {
   en: ["Name or role", "Response", "All responses", "Confirmed", "Awaiting response", "No matching staff.", "Reset filters"],
   de: ["Name oder Dienst", "Antwort", "Alle Antworten", "Zugesagt", "Antwort ausstehend", "Keine passenden Mitarbeitenden.", "Filter zurücksetzen"],
@@ -24,8 +31,9 @@ const maxStaffRecipients = 100;
 
 function staffAssignments(events: ServiceEvent[]) {
   return events.filter(event => !event.cancelledAt).flatMap(event => (event.positions ?? []).flatMap(role =>
-    role.contactId && role.responseStatus !== "declined" && role.assigneeName !== "Name hidden in ChurchTools"
-      ? [{ contactId: role.contactId, name: role.name, response: role.responseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
+    role.contactId && role.responseStatus !== "declined" && ![role.assigneeName, role.sourceAssigneeName, role.sourcePastorName]
+      .some(name => name === "Name hidden in ChurchTools" || name === "Assigned in ChurchTools (name unavailable)")
+      ? [{ event, contactId: role.contactId, name: role.name, response: role.responseStatus ?? role.sourceResponseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
 }
 
 function assignedStaffIds(events: ServiceEvent[]) {
@@ -89,15 +97,23 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const effectiveCategory = categories.has(roleCategory) ? roleCategory : "";
   const terms = eventSearchTerms(recipientQuery);
   const eligiblePeople = new Map(recipients.map(person => [person.id, person]));
+  const [review, remove, outside] = reviewLabels[getActiveLanguage()];
+  const duties = new Map<string, string[]>();
   const matches = new Map<string, Set<string>>();
   for (const role of assignments) {
     const person = eligiblePeople.get(role.contactId);
-    if (!person || (effectiveCategory && categoryKey(role.category) !== effectiveCategory)
+    if (!person) continue;
+    const statusLabel = labels[role.response === "accepted" ? 3 : 4];
+    const description = [eventLabel(role.event), role.category, role.name, statusLabel].filter(Boolean).join(" · ");
+    const list = duties.get(person.id) ?? [];
+    list.push(description);
+    duties.set(person.id, list);
+    if ((effectiveCategory && categoryKey(role.category) !== effectiveCategory)
       || (responseFilter && role.response !== responseFilter)) continue;
     const text = eventSearchTerms([person.firstName, person.lastName, role.name, role.category].join(" ")).join(" ");
     if (!terms.every(term => text.includes(term))) continue;
     const roles = matches.get(person.id) ?? new Set<string>();
-    roles.add(role.name + " · " + labels[role.response === "accepted" ? 3 : 4]);
+    roles.add(selectedEvents.length > 1 ? description : role.name + " · " + statusLabel);
     matches.set(person.id, roles);
   }
   const shown = recipients.filter(person => matches.has(person.id));
@@ -302,6 +318,20 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}
             onChange={change => changeRecipients([person.id], change.currentTarget.checked)} /><span data-no-translate>{person.firstName} {person.lastName} · {[...matches.get(person.id)!].join(", ")}</span>
         </label>)}{recipients.length > 0 && !shown.length && <p role="status">{labels[5]}</p>}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
+        {personIds.length > 0 && <details className="event-staff-email-review">
+          <summary>{review} ({personIds.length})</summary>
+          <ul>{personIds.map(id => {
+            const person = eligiblePeople.get(id)!;
+            const name = [person.firstName, person.lastName].filter(Boolean).join(" ");
+            return <li key={id}>
+              <strong data-no-translate>{name}</strong>
+              {!shownIds.has(id) && <small> · {outside}</small>}
+              <button type="button" className="button button-quiet" aria-label={remove + " · " + name}
+                disabled={busy} onClick={() => changeRecipients([id], false)}>{remove}</button>
+              <ul>{duties.get(id)?.map((duty, index) => <li key={index} data-no-translate>{duty}</li>)}</ul>
+            </li>;
+          })}</ul>
+        </details>}
         <label>Subject<input ref={titleField} required maxLength={120} value={title} onFocus={() => { placeholderTarget.current = "subject"; }}
           onChange={(change) => { setTitle(change.target.value); setPreview(undefined); }} /></label>
         <label>Message<textarea ref={bodyField} required maxLength={2000} value={body} onFocus={() => { placeholderTarget.current = "message"; }}
