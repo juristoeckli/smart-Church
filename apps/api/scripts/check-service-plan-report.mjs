@@ -33,8 +33,8 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.equal(res.statusCode,200,res.body);
     return res;
   };
-  await db.query("BEGIN");
   await db.query("ALTER TABLE worship_songs ADD active boolean DEFAULT true, ADD default_arrangement_id uuid; ALTER TABLE worship_song_arrangements ADD active boolean DEFAULT true");
+  await db.query("BEGIN");
   await db.query("UPDATE service_events SET positions=positions || $1::jsonb WHERE id=$2",[JSON.stringify([
     {contactId:people[0],name:"Second duty"},
     {contactId:people[2],sourceAssigneeName:"Name hidden in ChurchTools"},
@@ -94,6 +94,24 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.ok(!declined.includes("Staff00"));
   assert.ok(declined.includes("Alex Guest"));
   await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=3 AND contact_id=$2",[eventId,people[0]]);
+  await db.query("BEGIN");
+  await db.query("UPDATE worship_songs SET default_arrangement_id=$1 WHERE id=$2",[arrangement,song]);
+  const restrictedItem={songId:song,title:"Private hymn",position:"Secret part",responsibleContactIds:[people[0]],notes:"Secret notes",songRestricted:true};
+  await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([{title:"Default",songId:song},restrictedItem]),eventId]);
+  const planned=(await run()).json().rows;
+  assert.equal(planned[0].arrangement,"Acoustic");
+  assert.equal(planned[0].musicalKey,"G");
+  assert.equal(planned[1].itemTitle,"Restricted song");
+  assert.doesNotMatch(JSON.stringify(planned[1]),/Secret|Private hymn|Staff00|Acoustic|Hymn/);
+  assert.doesNotMatch(await excel(),/Secret|Private hymn|Staff00/);
+  await db.query("UPDATE service_events SET event_date='2020-03-01',time_plan=$1 WHERE id=$2",[JSON.stringify([restrictedItem,{title:"Heading",songId:song,isSectionHeading:true}]),eventId]);
+  for (const key of ["worship-song-usage","worship-ccli-usage"]) {
+    const response=await reports.inject({url:"/api/modules/reports/run?reportKey="+key+"&from=2020-03-01&to=2020-03-01",headers:{manager:"yes"}});
+    assert.equal(response.statusCode,200,response.body);
+    assert.deepEqual(response.json().rows,[]);
+  }
+  await db.query("ROLLBACK");
+  console.log("PASS default arrangement in plans, restricted item privacy in JSON and Excel, automatic usage exclusions");
   assert.match(sheet,/Acoustic/);
   assert.ok(!sheet.includes(eventId) && !sheet.includes(song));
   assert.doesNotMatch(sheet,/Other song/);

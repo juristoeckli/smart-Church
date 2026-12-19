@@ -9,6 +9,7 @@ function songEntries() {
   JOIN worship_songs song ON song.department_id=event.department_id AND song.id=CASE
     WHEN item.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (item.value->>'songId')::uuid END
   WHERE event.department_id=$1 AND ($2::date IS NULL OR event.event_date >= $2::date)
+    AND item.value->>'songRestricted' IS DISTINCT FROM 'true' AND item.value->>'isSectionHeading' IS DISTINCT FROM 'true'
     AND ($3::date IS NULL OR event.event_date <= $3::date)
     AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}`;
 }
@@ -23,6 +24,7 @@ export const ccliSongUsageSql = `WITH entries AS (
       SELECT item.value->>'songId' AS song_id
       FROM jsonb_array_elements(CASE WHEN event.song_usage_review IS NULL AND jsonb_typeof(event.time_plan)='array'
         THEN event.time_plan ELSE '[]'::jsonb END) item(value)
+      WHERE item.value->>'songRestricted' IS DISTINCT FROM 'true' AND item.value->>'isSectionHeading' IS DISTINCT FROM 'true'
       UNION ALL
       SELECT reviewed.value AS song_id
       FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(event.song_usage_review->'songIds')='array'
@@ -127,17 +129,19 @@ export const servicePlanReportSql = `WITH policy AS (
     CASE WHEN NOT scope.restricted THEN COALESCE(NULLIF(trim(arrangement.time_signature),''),song.time_signature) END AS meter,
     CASE WHEN NOT scope.restricted THEN plan.value->>'responsibilityText' END AS instructions,
     CASE WHEN NOT scope.restricted AND plan.value ? 'responsibilityText' THEN team.names END AS "roleNames",
-    COALESCE(team.roles,'') AS position, COALESCE(team.people,'') AS responsible, CASE WHEN scope.restricted THEN '' ELSE COALESCE(plan.value->>'notes','') END AS notes
+    CASE WHEN scope.restricted THEN '' ELSE COALESCE(team.roles,'') END AS position,
+    CASE WHEN scope.restricted THEN '' ELSE COALESCE(team.people,'') END AS responsible, CASE WHEN scope.restricted THEN '' ELSE COALESCE(plan.value->>'notes','') END AS notes
   FROM service_events event CROSS JOIN policy
   CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END)
     WITH ORDINALITY AS plan(value,position_number)
   LEFT JOIN worship_songs song ON song.department_id=event.department_id AND song.id=CASE
     WHEN plan.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (plan.value->>'songId')::uuid END
   LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id
-    AND arrangement.id::text=lower(plan.value->>'arrangementId')
+    AND CASE WHEN plan.value->>'arrangementId' IS NULL THEN arrangement.active AND arrangement.id=song.default_arrangement_id
+      ELSE arrangement.id::text=lower(plan.value->>'arrangementId') END
   CROSS JOIN LATERAL (
-    SELECT policy.governed AND (NULLIF(plan.value->>'songId','') IS NOT NULL OR NULLIF(plan.value->>'arrangementId','') IS NOT NULL)
-      AND (song.id IS NULL OR NOT ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}) AS restricted
+    SELECT COALESCE(plan.value->>'songRestricted'='true',false) OR (policy.governed AND (NULLIF(plan.value->>'songId','') IS NOT NULL OR NULLIF(plan.value->>'arrangementId','') IS NOT NULL)
+      AND (song.id IS NULL OR NOT ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")})) AS restricted
   ) scope
   CROSS JOIN LATERAL (
     WITH roles AS (
@@ -154,9 +158,11 @@ export const servicePlanReportSql = `WITH policy AS (
       UNION ALL
       SELECT roles.role,roles.seq,slot.num,COALESCE(c.id::text,'slot-'||slot.num),
         CASE WHEN slot.value->>'churchToolsStaffingConcealed'='true'
-            OR $5::text IN (slot.value->>'sourceAssigneeName',slot.value->>'sourcePastorName') THEN $5
+            OR $5::text IN (trim(slot.value->>'sourceAssigneeName'),trim(slot.value->>'sourcePastorName'),
+              trim(slot.value->>'guestAssigneeName'),trim(slot.value->>'assigneeName')) THEN $5
           WHEN slot.value->>'churchToolsUnresolvedAssignee'='true'
-            OR $6::text IN (slot.value->>'sourceAssigneeName',slot.value->>'sourcePastorName') THEN $6
+            OR $6::text IN (trim(slot.value->>'sourceAssigneeName'),trim(slot.value->>'sourcePastorName'),
+              trim(slot.value->>'guestAssigneeName'),trim(slot.value->>'assigneeName')) THEN $6
           ELSE COALESCE(NULLIF(trim(concat_ws(' ',c.first_name,c.last_name)),''),
             NULLIF(trim(slot.value->>'guestAssigneeName'),''),NULLIF(trim(slot.value->>'sourceAssigneeName'),''),
             trim(slot.value->>'sourcePastorName')) END
