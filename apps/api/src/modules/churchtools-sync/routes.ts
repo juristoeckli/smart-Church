@@ -4220,7 +4220,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         }
         await db.query("COMMIT");
         const status = imported || filled || redacted || result.contactsLinked || result.reopened || result.responsesUpdated ? "updated" : reviewRequired ? "review_required" : candidates.length ? "current" : "no_visible_staffing";
-        return { imported, filled, redacted, ...(result.contactsLinked ? { contactsLinked: result.contactsLinked } : {}), ...(result.reopened ? { reopened: result.reopened } : {}), ...(result.responsesUpdated ? { responsesUpdated: result.responsesUpdated } : {}), reviewRequired, ...(reviewRequired ? { reviewReasons: result.reviewReasons } : {}), catalog, status };
+        return { sourcePositions: candidates.length, savedPositions: result.positions.length,
+          imported, filled, redacted, ...(result.contactsLinked ? { contactsLinked: result.contactsLinked } : {}), ...(result.reopened ? { reopened: result.reopened } : {}), ...(result.responsesUpdated ? { responsesUpdated: result.responsesUpdated } : {}), reviewRequired, ...(reviewRequired ? { reviewReasons: result.reviewReasons } : {}), catalog, status };
       } catch (error) {
         await db.query("ROLLBACK");
         throw error;

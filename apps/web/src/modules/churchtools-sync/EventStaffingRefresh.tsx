@@ -1,7 +1,9 @@
-import { staffingReviewReasons } from "./staffing-review";
+import { staffingPositionCounts, staffingReviewReasons } from "./staffing-review";
 import { useState } from "react";
 
 type StaffingRefreshResult = {
+  sourcePositions?: number;
+  savedPositions?: number;
   imported?: number;
   filled?: number;
   contactsLinked?: number;
@@ -47,6 +49,9 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   if (result.status === "current" && !updates.length) updates.push(t("All visible ChurchTools staffing positions are already represented."));
   if (result.status === "no_visible_staffing" || !result.status && !added && !filled && !result.contactsLinked && !result.reopened && !result.responsesUpdated) {
     updates.push(t("ChurchTools returned no visible staffing positions for this event."));
+  }
+  if (typeof result.sourcePositions === "number" && typeof result.savedPositions === "number") {
+    updates.push(staffingPositionCounts(result.sourcePositions, result.savedPositions));
   }
   return updates;
 }

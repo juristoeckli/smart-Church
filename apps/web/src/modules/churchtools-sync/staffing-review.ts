@@ -1,5 +1,14 @@
 import { getActiveLanguage } from "../../i18n";
 
+export function staffingPositionCounts(source: number, saved: number) {
+  return {
+    en: `Positions returned by ChurchTools (${source}) · Total event positions including local roles (${saved})`,
+    de: `Von ChurchTools gelieferte Positionen (${source}) · Positionen inklusive lokaler Dienste (${saved})`,
+    fr: `Postes renvoyés par ChurchTools (${source}) · Total des postes, rôles locaux inclus (${saved})`,
+    it: `Posizioni restituite da ChurchTools (${source}) · Totale posizioni inclusi i ruoli locali (${saved})`,
+  }[getActiveLanguage()];
+}
+
 const messages = {
   en: {
     capacity: "Local roster limit of 40 positions reached",

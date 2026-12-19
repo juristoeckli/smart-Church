@@ -111,6 +111,8 @@ try {
   const jobs = async () => (await query("SELECT user_id,event_id,source_service_ref FROM service_staffing_role_watch_jobs")).rows;
   Object.assign(assignment, { personId: 42, personName: "Fixture Pastor", isAccepted: true });
   const update = await refresh();
+  assert.equal(update.sourcePositions, 1);
+  assert.equal(update.savedPositions, (await roster()).length);
   assert.equal(update.filled, 1);
   assert.equal(update.status, "updated");
   assert.deepEqual(await jobs(),[{user_id:subscriber,event_id:event,source_service_ref:serviceRef}]);
