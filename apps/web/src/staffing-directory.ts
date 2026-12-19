@@ -38,7 +38,7 @@ export function staffingAssignment(position: ServicePosition, directory: Readonl
 export function eventPreachers(event: ServiceEvent, directory: ReadonlyMap<string, string>) {
   const preachers = new Set<string>();
   for (const position of event.positions ?? []) {
-    if (position.responseStatus === "declined" ||
+    if ((position.responseStatus ?? position.sourceResponseStatus) === "declined" ||
       !/^(?:predigt|(?:gast[ -]?)?prediger(?:[/:*]?in|\(in\))?|(?:guest )?preacher|sermon|prédication|prédicateur|prédicatrice|predicazione|predicatore|predicatrice)$/iu.test(position.name.trim().normalize("NFC"))) continue;
     const label = staffingLabel(position);
     if (isStaffingPlaceholder(label)) continue;

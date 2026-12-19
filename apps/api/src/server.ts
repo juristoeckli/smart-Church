@@ -1,4 +1,5 @@
-import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
+import { serviceEventPastors } from "./service-event-pastors.js";
+import { validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { Readable } from "node:stream";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { creationConsentProperties, csvCreationConsentProperties, creationConsentRequirements, normalizeCsvCreationConsent, prepareCreationConsent, writeCreationConsent, PrivacyConsentError, type CreationConsentInput } from "./person-creation-consent.js";
@@ -31,7 +32,7 @@ import { registerServiceEventFilesRoutes } from "./service-event-files.js";
 import { activeChurchToolsAttachmentLinkSql } from "./modules/churchtools-sync/event-attachments.js";
 import { churchToolsSavedAttachmentEvents } from "./modules/churchtools-sync/event-attachment-copies.js";
 import { identifiableAssignment } from "./modules/churchtools-sync/visible-staffing.js";
-import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/event-assignee.js";
+import { unresolvedChurchToolsAssigneeLabel, visibleEventAssignment } from "./modules/churchtools-sync/event-assignee.js";
 import { preserveUnchangedChurchToolsStaffing } from "./modules/churchtools-sync/event-staffing-repair.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
 import { registerUpcomingDuties } from "./event-upcoming-duties.js";
@@ -1092,11 +1093,11 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
       churchToolsStaffingServiceRef: _serviceRef, churchToolsStaffingConcealed: _concealed, churchToolsUnresolvedAssignee,
       watchableStaffingRoleId: _watchRole, sourceAssignmentId: _sourceAssignmentId, canClaim: _claim, responseUndo: _undo, canCommentOnConfirmation: _confirmationComment,
       lastConfirmedReminderEmailSentAt: _lastConfirmedReminder, lastUnansweredReminderEmailSentAt: _lastUnansweredReminder, ...position
-    }: StoredServicePosition & ChurchToolsStaffingWatchPosition & { sourceAssignmentId?: string; churchToolsUnresolvedAssignee?: boolean }) => ({
+    }: StoredServicePosition & ChurchToolsStaffingWatchPosition & { sourceAssignmentId?: string; churchToolsUnresolvedAssignee?: boolean }) => visibleEventAssignment({
       ...(churchToolsUnresolvedAssignee && !position.contactId && !position.sourceAssigneeName && !position.sourcePastorName
         ? { assigneeName: unresolvedChurchToolsAssigneeLabel } : {}),
       ...position, ...(position.guestAssigneeName ? { assigneeName: position.guestAssigneeName } : {}),
-    })),
+    }, _concealed)),
     timePlan: row.time_plan ?? [],
     ...(row.shared_agenda_source_id ? { sharedAgendaSourceId: row.shared_agenda_source_id } : {}),
     agendaStatus: { locked: row.agenda_locked === true },
@@ -4228,9 +4229,7 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
         ...(roleDetails?.description ? { staffingRoleDescription: roleDetails.description } : {}),
         ...(roleDetails?.sort_order != null ? { staffingRoleSortOrder: roleDetails.sort_order } : {}) };
     });
-    const pastorNames = [...new Set(positions.flatMap((position) =>
-      isPastorServiceRole(position.name) && position.assigneeName
-      && (position.contactId || (position.assigneeName !== concealedChurchToolsAssigneeLabel && position.assigneeName !== unresolvedChurchToolsAssigneeLabel)) ? [position.assigneeName] : []))];
+    const pastorNames = serviceEventPastors(positions);
     const canViewAttachments = !row.source_system && !row.cancelled_at && linkedContact.rows[0]?.active_contact
       && positions.some((position, index) => position.canRespond && position.responseStatus !== "declined"
         && identifiableAssignment(row.positions?.[index]));

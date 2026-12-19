@@ -20,6 +20,7 @@ assert.deepEqual(eventPreachers({ positions: [
   { name: "Predigt", contactId: "2", sourceAssigneeName: "Name hidden in ChurchTools" },
   { name: "Sermon", assigneeName: "Assigned in ChurchTools (name unavailable)" },
   { name: "Preacher", contactId: "2", responseStatus: "declined" },
+  { name: "Preacher", contactId: "2", sourceResponseStatus: "declined" },
   { name: "Predigt Video", contactId: "2" }
 ] }, names), ["Pat Example", "Guest"]);
 const people = responsiblePeople({ responsibleContactId:"2", responsibleContactIds:["1","2","1","3","unknown"] }, names);

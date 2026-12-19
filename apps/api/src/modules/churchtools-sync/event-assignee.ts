@@ -2,6 +2,16 @@ export const concealedChurchToolsAssigneeLabel = "Name hidden in ChurchTools";
 
 export const unresolvedChurchToolsAssigneeLabel = "Assigned in ChurchTools (name unavailable)";
 
+// A stale local link must never override a ChurchTools privacy marker in an event response.
+export function visibleEventAssignment<T extends {
+  contactId?: string; guestAssigneeName?: string; sourceAssigneeName?: string; sourcePastorName?: string; assigneeName?: string;
+}>(position: T, concealed?: boolean) {
+  if (!concealed && ![position.sourceAssigneeName, position.sourcePastorName, position.assigneeName, position.guestAssigneeName]
+    .some(label => label?.trim() === concealedChurchToolsAssigneeLabel)) return position;
+  const { contactId, guestAssigneeName, sourcePastorName, ...role } = position;
+  return { ...role, sourceAssigneeName: concealedChurchToolsAssigneeLabel, assigneeName: concealedChurchToolsAssigneeLabel };
+}
+
 export function unresolvedAssignment(personId: unknown, contactId: unknown, name: unknown) {
   return personId && !contactId && !name ? { churchToolsUnresolvedAssignee: true as const } : {};
 }
