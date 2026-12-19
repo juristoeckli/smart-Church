@@ -94,6 +94,7 @@ export function LiveRunSheetDialog({ onClose, ...props }: LiveRunSheetProps & { 
 
 export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = [], contacts, timeZone, departmentId, csrfToken, canManage, expanded = false }: LiveRunSheetProps & { expanded?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [showCues, setShowCues] = useState(false);
   const visible = expanded || open;
   const teamNotes = useLiveTeamNotes(event, departmentId, visible, noteView.focus);
   const [view, all] = viewLabels[getActiveLanguage()];
@@ -173,9 +174,9 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
       </li>)}</ol>
     </section>}
   </LiveRunSheetSession>
-    {teamNotes.choices.length > 0 && <details>
+    {teamNotes.choices.length > 0 && <details open={showCues} onToggle={event => setShowCues(event.currentTarget.open)}>
       <summary>{cueLabel} ({cues.length})</summary>
-      {cues.length === 0 ? <p>{viewLabels[getActiveLanguage()][3]}</p> : <ol>
+      {showCues && (cues.length === 0 ? <p>{viewLabels[getActiveLanguage()][3]}</p> : <ol>
         {cues.map(item => {
           const row = rows.find(entry => entry.item === item);
           return <li key={item.agendaItemId}>
@@ -183,7 +184,7 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
             <strong data-no-translate>{item.title}</strong>{details(item)}
           </li>;
         })}
-      </ol>}
+      </ol>)}
     </details>}
   </>;
   if (expanded) return session;
