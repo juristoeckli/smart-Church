@@ -51,8 +51,8 @@ function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
 }
 
-export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds }: {
-  event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[];
+export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds, fromEditor }: {
+  event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[]; fromEditor?: boolean;
 }) {
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -269,6 +269,12 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   if (!canCompose) return null;
   return <details className="event-details-section event-staff-email" ref={composer}>
     <summary>Email assigned staff</summary>
+    {fromEditor && <p role="note">{({
+      en: "Email uses saved assignments. Save staffing changes first to update recipients. Sending email does not save this draft.",
+      de: "Die Empfängerliste basiert auf gespeicherten Diensten. Speichere Änderungen zuerst, um die Liste zu aktualisieren. Der Versand speichert diesen Entwurf nicht.",
+      fr: "Les destinataires correspondent aux affectations enregistrées. Enregistrez les modifications pour actualiser la liste. L’envoi ne sauvegarde pas ce brouillon.",
+      it: "I destinatari dipendono dagli incarichi salvati. Salva le modifiche per aggiornare la lista. L’invio non salva questa bozza.",
+    })[getActiveLanguage()]}</p>}
     <form onSubmit={(submitEvent) => { submitEvent.preventDefault(); void submit(false); }}>
       <fieldset disabled={busy}>
         <legend>Events and recipients</legend>
