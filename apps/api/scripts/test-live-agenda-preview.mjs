@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import Fastify from "fastify";
+import { registerLiveRunSheetRoutes } from "../src/event-live-run-sheet.ts";
+
+const app = Fastify();
+const event = randomUUID(), dept = randomUUID();
+const plan = [
+  { title: "Reading", durationMinutes: 5 },
+  { title: "Private song", songId: randomUUID(), durationMinutes: 0 },
+  { title: "Section", isSectionHeading: true },
+  { title: "Reading", durationMinutes: 10 },
+].map(item => ({ ...item, agendaItemId: randomUUID() }));
+const active = { mode: "paused", index: 0, startedAt: Date.now(), remainingMs: null };
+const row = { time_plan: plan, event_date: "2026-12-20", start_time: "10:00", time_zone: "UTC",
+  live_run_sheet: { revision: randomUUID(), active, planHash: createHash("sha256").update(JSON.stringify(plan)).digest("hex") } };
+registerLiveRunSheetRoutes(app, {
+  available: () => true,
+  resolveScope(request) { request.authenticatedUser = { id: randomUUID() }; return dept; },
+  pool: { async query(sql) {
+    if (sql.includes("FROM service_events event")) return { rows: [row] };
+    if (sql.includes("FROM worship_song_category_settings")) return { rows: [{ enabled: true }] };
+    return { rows: [] };
+  } },
+});
+async function read() {
+  const result = await app.inject({ method: "GET", url: "/api/events/" + event + "/live-run-sheet" });
+  assert.equal(result.statusCode, 200, result.body);
+  assert.ok(!result.body.includes("Private song"));
+  return result.json().active;
+}
+try {
+  const first = await read();
+  assert.equal(first.agendaItemId, plan[0].agendaItemId);
+  assert.equal(first.nextIndex, 3);
+  assert.equal(first.nextAgendaItemId, plan[3].agendaItemId);
+  active.index = 3;
+  const last = await read();
+  assert.equal(last.nextTitle, null);
+  assert.equal(last.nextIndex, undefined);
+  assert.equal(last.nextAgendaItemId, undefined);
+  console.log("PASS live agenda preview skips headings and included songs and preserves item identity");
+} finally { await app.close(); }

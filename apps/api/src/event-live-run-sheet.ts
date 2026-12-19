@@ -145,6 +145,8 @@ function status(row: EventRow, plan: ServicePlanItem[], segments: LiveSegment[],
     mode: active.mode, index: segment.anchor, title: plan[segment.anchor].title,
     ...(includedSongs.length ? { includedSongs } : {}),
     previous: position > 0, nextTitle: next ? plan[next.anchor].title : null,
+    agendaItemId: plan[segment.anchor].agendaItemId,
+    ...(next ? { nextIndex: next.anchor, nextAgendaItemId: plan[next.anchor].agendaItemId } : {}),
     remainingMs: remainingTime(active, now),
     scheduleOffsetMs: active.index === segment.anchor ? scheduleOffset(row, plan, active) : null,
   } : null };

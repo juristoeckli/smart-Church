@@ -113,6 +113,9 @@ export type LiveRunSheetStatus = {
     includedSongs?: string[];
     previous: boolean;
     nextTitle: string | null;
+    nextIndex?: number;
+    agendaItemId?: string;
+    nextAgendaItemId?: string;
     remainingMs: number | null;
     scheduleOffsetMs: number | null;
   } | null;

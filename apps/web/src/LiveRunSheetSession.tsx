@@ -22,8 +22,8 @@ function Countdown({ sample }: { sample: LiveSample }) {
   return <p role="timer">{display} {remaining >= 0 ? "remaining" : "over planned time"}</p>;
 }
 
-export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManage, renderActiveDetails, children }: {
-  renderActiveDetails?: (index: number, title: string) => ReactNode;
+export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManage, renderItemDetails, children }: {
+  renderItemDetails?: (index: number, title: string, agendaItemId?: string) => ReactNode;
   eventId: string; departmentId: string; csrfToken: string; canManage: boolean; children: ReactNode;
 }) {
   const [sample, setSample] = useState<LiveSample | null>(null);
@@ -118,14 +118,15 @@ export function LiveRunSheetSession({ eventId, departmentId, csrfToken, canManag
     {actionError && <p role="alert">{actionError}</p>}
     {sample?.status.requiresFinalization && <p role="status">{translate("events.liveRequiresFinalization")}</p>}
     {active && sample ? <>
-      <p role="status">{active.mode === "paused" ? "Paused" : "Live"} · <strong>{active.title}</strong>{renderActiveDetails?.(active.index, active.title)}</p>
+      <p role="status">{active.mode === "paused" ? "Paused" : "Live"} · <strong>{active.title}</strong>{renderItemDetails?.(active.index, active.title, active.agendaItemId)}</p>
       {Boolean(active.includedSongs?.length) && <div>
         <p>{translate("events.liveIncludedSongs")}</p>
         <ul>{active.includedSongs?.map((title, index) => <li key={index}>{title}</li>)}</ul>
       </div>}
       <Countdown sample={sample} />
       {scheduleStatus && <p role="status">{scheduleStatus}</p>}
-      <p>{active.nextTitle ? <>Next · <strong>{active.nextTitle}</strong></> : "Last run-sheet item."}</p>
+      <p>{active.nextTitle ? <>Next · <strong>{active.nextTitle}</strong>
+        {active.nextIndex !== undefined && renderItemDetails?.(active.nextIndex, active.nextTitle, active.nextAgendaItemId)}</> : "Last run-sheet item."}</p>
       {canControl && <div className="button-row" role="group" aria-label="Live run sheet controls">
         <button type="button" disabled={busy || !active.previous} onClick={() => void command("previous")}>Previous</button>
         <button type="button" disabled={busy || !active.nextTitle} onClick={() => void command("next")}>Next</button>

@@ -9,13 +9,15 @@ import { scheduledRunSheetProgress, timedRunSheet } from "./live-run-sheet-sched
 import { translate } from "./i18n";
 
 function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[], openPerson?: (id: string) => void) {
+  if (item.isSectionHeading || item.songRestricted) return null;
   const roles = effectiveServicePlanRoles(item);
   const people = servicePlanPeople(item, event.positions ?? [], contacts);
   const text = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
-  return roles.length || people.length || text ? <small>
+  return roles.length || people.length || text || item.notes?.trim() ? <small>
     {roles.length > 0 && <> · Roles: {roles.join(", ")}</>}
     {people.length > 0 && <> · People: <ServicePlanPeople people={people} openPerson={openPerson} /></>}
     {text && <> · {text}</>}
+    {item.notes?.trim() && <span data-no-translate style={{ display: "block", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.notes}</span>}
   </small> : null;
 }
 
@@ -93,9 +95,9 @@ export function LiveRunSheet({ event, openPerson, contacts, timeZone, department
   if (!event.timePlan?.some(item => !item.isSectionHeading) || event.cancelledAt) return null;
   const { current, next, minutesLeft } = scheduledRunSheetProgress(rows, localMinutesFromEventDate(clock, now, event.eventDate));
   const session = visible && <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
-    renderActiveDetails={(index, title) => {
+    renderItemDetails={(index, title, agendaItemId) => {
       const item = event.timePlan?.[index];
-      return item && item.title === title ? servicePlanDetails(item, event, contacts, openPerson) : null;
+      return item && item.title === title && (!agendaItemId || item.agendaItemId === agendaItemId) ? servicePlanDetails(item, event, contacts, openPerson) : null;
     }}
     canManage={canManage && hasLiveRunSheet(event)}>
     <p>Scheduled times · {timeZone}</p>
