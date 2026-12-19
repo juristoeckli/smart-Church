@@ -8,11 +8,11 @@ import "./team-calendar.css";
 
 type Calendar = {
   people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
-  categories: string[]; hasMore: boolean;
+  roles?: string[]; categories: string[]; hasMore: boolean;
   daily?: Record<string, number>; total?: number;
 };
 type Props = { initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
-  onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string) => void };
+  onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string, role?: string) => void };
 
 export function TeamAbsenceCalendar(props: Props) {
   const [open, setOpen] = useState(Boolean(props.initialDate));
@@ -43,6 +43,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
   const [awayOn, setAwayOn] = useState("");
   const allDays = { en: "Show all days", de: "Alle Tage anzeigen", fr: "Afficher tous les jours", it: "Mostra tutti i giorni" }[language];
   const [page, setPage] = useState(1);
+  const [role, setRole] = useState("");
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -50,7 +51,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
   const [result, setResult] = useState<{ key: string; data?: Calendar }>();
   const dates = Array.from({ length: days }, (_, i) => shift(from, i));
   const to = dates[days - 1];
-  const parameters = new URLSearchParams({ from, to, ...(eventOnly && eventId ? { eventId, ...(overlaps && days === 1 ? { overlaps: "true" } : {}) } : {}), page: String(page), ...(awayOn ? { awayOn } : {}), ...(category ? { category } : {}), ...(query ? { q: query } : {}) }).toString();
+  const parameters = new URLSearchParams({ from, to, ...(eventOnly && eventId ? { eventId, ...(overlaps && days === 1 ? { overlaps: "true" } : {}) } : {}), page: String(page), ...(awayOn ? { awayOn } : {}), ...(role ? { role } : {}), ...(category ? { category } : {}), ...(query ? { q: query } : {}) }).toString();
   const key = JSON.stringify([departmentId, parameters, revision, retry]);
   useEffect(() => {
     const controller = new AbortController();
@@ -98,11 +99,18 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
       <label>{t.period}<select value={days} onChange={event => { setDays(Number(event.target.value)); setAwayOn(""); setPage(1); }}>
         {[1,7,14,31].map(value => <option key={value}>{value}</option>)}
       </select></label>
-      <label>{t.category}<select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}>
+      <label>{t.category}<select value={category} onChange={event => { setCategory(event.target.value); setRole(""); setPage(1); }}>
         <option value="">{t.all}</option>
         {[...new Set([...(data?.categories ?? []), category])].filter(Boolean).map(name =>
           <option key={name} data-no-translate value={name}>{name}</option>)}
       </select></label>
+      <label>{{en:"Staff role", de:"Dienst", fr:"Rôle", it:"Ruolo"}[language]}
+        <select value={role} onChange={event => { setRole(event.target.value); setPage(1); }}>
+          <option value="">{t.all}</option>
+          {[...new Set([...(data?.roles ?? []), role])].filter(Boolean).map(name =>
+            <option key={name} data-no-translate value={name}>{name}</option>)}
+        </select>
+      </label>
       <label>{t.person}<input type="search" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} /></label>
       <button className="button button-secondary" type="submit">{t.apply}</button>
     </form>
@@ -112,7 +120,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
       <button className="button button-secondary" type="button" aria-label={t.later} onClick={() => move(shift(from,days))}><ChevronRight size={16} /></button>
       <strong>{formatUserDate(from)} – {formatUserDate(to)}</strong><small>{timeZone}</small>
       {onConflicts && !!data?.people.length && <button type="button" className="button button-secondary"
-        onClick={() => onConflicts(awayOn || from, awayOn || to, category, query, eventOnly)}>
+        onClick={() => onConflicts(awayOn || from, awayOn || to, category, query, eventOnly, undefined, role)}>
         {{ en: "View duty conflicts", de: "Dienstkonflikte anzeigen", fr: "Voir les conflits de service", it: "Mostra conflitti di servizio" }[language]}
       </button>}
     </div>
@@ -146,7 +154,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
                 return <td key={day}>{onConflicts && unique.length > 0 && personName && personName.length <= 120
                   ? <button type="button" className="team-calendar-conflict" title={searchDuty}
                       aria-label={[searchDuty, personName, formatUserDate(day), ...unique].join(" · ")}
-                      onClick={() => onConflicts(day, day, category, personName, eventOnly, person.dayKeys?.[day])}>{content}</button>
+                      onClick={() => onConflicts(day, day, category, personName, eventOnly, person.dayKeys?.[day], role)}>{content}</button>
                   : content}</td>;
               })}
             </tr>)}</tbody>

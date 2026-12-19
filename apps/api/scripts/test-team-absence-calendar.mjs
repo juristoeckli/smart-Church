@@ -73,6 +73,14 @@ try {
   const scoped = await read({eventId:service});
   assert.deepEqual(scoped.people.map(p=>p.displayName),["Test Staff00","Test Staff02"]);
   assert.equal(scoped.total,2);
+  const monitors = await read({eventId:service, category:"Audio", role:"monITOR"});
+  assert.deepEqual(monitors.roles, ["Monitor","Role"]);
+  assert.equal(monitors.total,1);
+  assert.deepEqual(monitors.people[0].duties.map(item=>item.role),["Monitor"]);
+  assert.deepEqual((await read({category:"Audio",role:"Camera"})).daily,{});
+  assert.equal((await read({role:"Camera"})).total,1);
+  assert.equal((await read({role:"Cam"})).total,0);
+  await read({role:"Camera"},403,false);
   assert.deepEqual(scoped.people[0].duties.map(duty=>duty.role),["Role","Camera","Monitor"]);
   assert.deepEqual((await read({eventId:service,category:"Video"})).people[0].duties,
     [{role:"Camera",category:"Video",accepted:false}]);
@@ -149,6 +157,9 @@ try {
   assert.equal((await conflicts({calendar:"true"})).length,4);
   assert.equal((await conflicts({calendar:"true",category:"audio",q:"staff00"})).length,2);
   await conflicts({calendar:"true"},false);
+  assert.deepEqual((await conflicts({calendar:"true",role:"MONITOR",category:"Audio"})).map(row=>row.role), ["Monitor"]);
+  assert.deepEqual(await conflicts({calendar:"true",role:"Camera",category:"Audio"}),[]);
+  console.log("PASS absence calendar and conflicts match category and exact role on the same assignment");
   const dayKey = scoped.people[0].dayKeys["2027-01-01"];
   assert.match(dayKey, /^[0-9a-f]{64}$/);
   assert.notEqual(dayKey, scoped.people[1].dayKeys["2027-01-01"]);

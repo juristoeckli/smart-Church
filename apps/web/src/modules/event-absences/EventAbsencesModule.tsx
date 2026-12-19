@@ -34,6 +34,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
   const conflictPanel = useRef<HTMLElement>(null);
   const [onlyEvent, setOnlyEvent] = useState(Boolean(absenceEvent));
   const eventId = onlyEvent ? absenceEvent?.id : undefined;
+  const [calendarRole, setCalendarRole] = useState("");
   const [dayKey, setDayKey] = useState<string>();
   const [calendarScope, setCalendarScope] = useState(false);
   const [conflicts, setConflicts] = useState<RoleConflict[]>([]);
@@ -89,7 +90,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
     setConflictsLoading(true);
     setConflictsError("");
     const parameters = new URLSearchParams({ from, to, page: String(page),
-      ...(eventId ? { eventId } : {}), ...(calendarScope ? { calendar: "true", ...(dayKey ? { dayKey } : {}) } : {}), ...(appliedCategory ? { category: appliedCategory } : {}), ...(appliedSearch ? { q: appliedSearch } : {}) });
+      ...(eventId ? { eventId } : {}), ...(calendarScope ? { calendar: "true", ...(calendarRole ? { role: calendarRole } : {}), ...(dayKey ? { dayKey } : {}) } : {}), ...(appliedCategory ? { category: appliedCategory } : {}), ...(appliedSearch ? { q: appliedSearch } : {}) });
     void (async () => {
       try {
         const response = await fetch(`/api/modules/event-absences/role-conflicts?${parameters}`, {
@@ -111,7 +112,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
       } finally { if (!controller.signal.aborted) setConflictsLoading(false); }
     })();
     return () => controller.abort();
-  }, [eventId, calendarScope, dayKey, appliedCategory, appliedSearch, canManage, conflictRevision, from, headers, page, to]);
+  }, [eventId, calendarScope, calendarRole, dayKey, appliedCategory, appliedSearch, canManage, conflictRevision, from, headers, page, to]);
 
   function stopEditing() {
     setEditingId("");
@@ -206,7 +207,8 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
       ← <span data-no-translate>{absenceEvent.title} · {formatUserDate(absenceEvent.eventDate)}</span>
     </button>}
     {canManage && <TeamAbsenceCalendar eventId={absenceEvent?.id} initialDate={absenceEvent?.eventDate} departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision}
-      onConflicts={(start, end, team, person, eventOnly, key) => {
+      onConflicts={(start, end, team, person, eventOnly, key, role) => {
+        setCalendarRole(role ?? "");
         setDayKey(key);
         setOnlyEvent(eventOnly);
         setFrom(start); setTo(end); setCategory(team); setAppliedCategory(team);
@@ -220,6 +222,11 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
         void loadMine().catch(cause => setError(cause instanceof Error ? cause.message : "Could not load absences."));
       }} />}
     {canManage && <section ref={conflictPanel} tabIndex={-1} className="event-absences-panel event-absence-conflicts">
+      {calendarRole && <p><span data-no-translate>{calendarRole}</span>{" "}
+        <button className="button button-secondary" type="button" onClick={() => { setCalendarRole(""); setPage(1); }}>
+          {{en:"Show all roles", de:"Alle Dienste anzeigen", fr:"Afficher tous les rôles", it:"Mostra tutti i ruoli"}[getActiveLanguage()]}
+        </button>
+      </p>}
       {dayKey && <p role="status">{{
         en: "Selected calendar person only", de: "Nur die ausgewählte Person im Kalender",
         fr: "Uniquement la personne sélectionnée dans le calendrier", it: "Solo la persona selezionata nel calendario",
@@ -230,7 +237,7 @@ function EventAbsencesPanel({ onOpenEventRole, absenceEvent, department, departm
         fr: "Vue calendrier · Recherche par personne, services refusés exclus",
         it: "Vista calendario · Ricerca per persona, incarichi rifiutati esclusi",
       }[getActiveLanguage()]} <button type="button" className="button button-secondary"
-        onClick={() => { setCalendarScope(false); setDayKey(undefined); setPage(1); }}>
+        onClick={() => { setCalendarScope(false); setCalendarRole(""); setDayKey(undefined); setPage(1); }}>
         {{ en: "Use general search", de: "Allgemeine Suche", fr: "Recherche générale", it: "Ricerca generale" }[getActiveLanguage()]}
       </button></p>}
       <div className="event-conflict-heading"><div><h2><AlertTriangle size={17} /> Assigned volunteers unavailable</h2><p>This view identifies assignments that overlap an active absence. It never changes the roster.</p></div><form className="event-absences-range" onSubmit={applyConflictFilters}>
