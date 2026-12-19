@@ -13,7 +13,7 @@ const hooks = registerHooks({
   },
 });
 const { scheduleServicePlan, servicePlanHeadingDurations, validServicePlanHeading, validServicePlanTiming } = await import("../../../packages/contracts/src/index.ts");
-const { scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet } = await import("../src/live-run-sheet-schedule.ts");
+const { runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet } = await import("../src/live-run-sheet-schedule.ts");
 hooks.deregister();
 
 const segmentPlan = [
@@ -25,6 +25,18 @@ const segmentPlan = [
   { title: "Set", startTime: "10:15", durationMinutes: 10 },
   { title: "Closing", songId: "s1", durationMinutes: 0 },
 ];
+const sections = runSheetSections(segmentPlan);
+assert.equal(sections.get(segmentPlan[1]), undefined);
+assert.equal(sections.get(segmentPlan[4]), undefined);
+assert.equal(sections.get(segmentPlan[5]), "Heading");
+assert.equal(sections.get(segmentPlan[6]), "Heading");
+const phases = [
+  { title: "Setup", isSectionHeading: true, timing: "before-service" },
+  { title: "Welcome", timing: "service" },
+  { title: "Welcome", timing: "service", section: " Opening " },
+];
+assert.equal(runSheetSections(phases).get(phases[1]), undefined);
+assert.equal(runSheetSections(phases).get(phases[2]), "Opening");
 const groups = scheduledSongGroups(segmentPlan);
 assert.deepEqual(groups.get(segmentPlan[1]), [segmentPlan[0], segmentPlan[2], segmentPlan[4]]);
 assert.deepEqual(groups.get(segmentPlan[5]), [segmentPlan[6]]);

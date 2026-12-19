@@ -1,6 +1,21 @@
 import { liveSegments, isZeroDurationSong, type ServicePlanItem, type TimedRunSheetItem } from "@smart-church/contracts";
 export { timedRunSheet } from "@smart-church/contracts";
 
+export function runSheetSections(plan: readonly ServicePlanItem[]) {
+  const sections = new Map<ServicePlanItem, string>();
+  let heading: string | undefined;
+  for (const [index, item] of plan.entries()) {
+    if (item.timing !== plan[index - 1]?.timing) heading = undefined;
+    if (item.isSectionHeading) {
+      heading = item.title.trim();
+      continue;
+    }
+    const section = item.section?.trim() || heading;
+    if (section && !item.songRestricted) sections.set(item, section);
+  }
+  return sections;
+}
+
 export function scheduledSongGroups(plan: ServicePlanItem[]) {
   const groups = new Map<ServicePlanItem, ServicePlanItem[]>();
   for (const { start, anchor, end } of liveSegments(plan)) {
