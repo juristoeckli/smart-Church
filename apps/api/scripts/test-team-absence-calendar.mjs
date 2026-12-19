@@ -2,6 +2,7 @@
 // Use a disposable PostgreSQL database. All tables are session-local.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { checkStaffingRanking } from "./check-staffing-ranking.mjs";
 import Fastify from "fastify";
 import { registerPersonServiceWorkload } from "../src/modules/people-records/person-service-workload.ts";
 import { checkServicePlanReport } from "./check-service-plan-report.mjs";
@@ -344,7 +345,23 @@ try {
     assert.equal(candidate.absent,i===1);
     assert.equal(await staffingLineupHasUnavailableCandidates(db,dept,duty.id,[people[25]]),i===1);
   }
+  const target = duties.rows[0].id, overlapping = duties.rows[1].id;
+  await db.query("UPDATE service_events SET start_time='00:15' WHERE id=$1",[overlapping]);
+  const checkOverlap = async (visible) => {
+    assert.equal((await staffingAssignmentAvailability(db,dept,target,people[25])).overlap,visible);
+    assert.equal(await staffingLineupHasUnavailableCandidates(db,dept,target,[people[25]]),visible);
+    assert.equal((await absenceConflictReport(db,dept,"2027-01-31","2027-01-31")).length,visible?1:0);
+    assert.equal((await conflicts({calendar:"true",from:"2027-01-31",to:"2027-01-31"})).length,visible?1:0);
+  };
+  await checkOverlap(true);
+  for (const flags of [{churchToolsStaffingConcealed:true},{churchToolsUnresolvedAssignee:true},
+    {sourcePastorName:"Name hidden in ChurchTools"},{sourceAssigneeName:"Assigned in ChurchTools (name unavailable)"}]) {
+    await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([{name:"Audio",contactId:people[25],...flags}]),overlapping]);
+    await checkOverlap(false);
+  }
+  console.log("PASS concealed and unresolved staffing excluded from overlap checks, calendar conflicts and reports");
   console.log("PASS staffing suggestions, single assignments and lineup timing at local day boundaries");
+  await checkStaffingRanking(db,dept,target,overlapping);
   console.log("PASS team absence calendar access, privacy, location boundaries, paging, timed absences and category filters");
 } finally {
   await app.close();

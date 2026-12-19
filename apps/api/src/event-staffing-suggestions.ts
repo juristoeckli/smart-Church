@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { ServicePosition } from "@smart-church/contracts";
+import { identifiableAssignmentSql } from "./modules/churchtools-sync/visible-staffing.js";
+import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/event-assignee.js";
 import { canonicalTimeZone } from "./calendar-time.js";
 import { isServerModuleEnabled } from "./modules/module-sdk.js";
 import { volunteerEventWindow } from "./volunteer-absence-time.js";
@@ -106,12 +108,13 @@ async function candidateAvailability(client: PoolClient, departmentId: string, e
           WHERE duty.department_id=$1 AND duty.id<>$2 AND duty.event_date=bounds.event_date
             AND duty.cancelled_at IS NULL AND LOWER(slot.item->>'contactId')=person.id::text
             AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending')<>'declined'
+            AND ${identifiableAssignmentSql("slot.item", "$10", "$11")}
             AND ${overlappingDuty}
       ) AS overlap
       FROM contacts person CROSS JOIN bounds
      WHERE person.department_id=$1 AND person.id=ANY($4::uuid[]) AND person.archived_at IS NULL`,
     [departmentId, eventId, event.date, contactIds, event.allDay, event.start, event.end,
-      window?.startsAtUtc ?? null, window?.endsAtUtc ?? null]);
+      window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel]);
   return rows;
 }
 
@@ -185,6 +188,7 @@ async function staffingSignals(client: PoolClient, departmentId: string, eventId
          AND response.contact_id::text=LOWER(slot.item->>'contactId')
        WHERE other.cancelled_at IS NULL AND NULLIF(slot.item->>'contactId','') IS NOT NULL
          AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending')<>'declined'
+         AND ${identifiableAssignmentSql("slot.item", "$15", "$16")}
          AND NOT (other.id=$2 AND (slot.ordinal-1)=ANY($12::int[]))
     ), workloads AS (
       SELECT duty.person_id,
@@ -259,6 +263,7 @@ async function staffingSignals(client: PoolClient, departmentId: string, eventId
     departmentId, eventId, event.date, [...requiredQualifications],
     JSON.stringify([...roleCounts].map(([role_id, amount]) => ({ role_id, amount }))), groupId ?? null,
     window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, event.allDay, event.start, event.end, indices, [...replacedVolunteers], viewerId,
+    concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel,
   ]);
   return rows;
 }

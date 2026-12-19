@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from "pg";
+import { identifiableAssignmentSql } from "./modules/churchtools-sync/visible-staffing.js";
+import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/event-assignee.js";
 import { canonicalTimeZone } from "./calendar-time.js";
 import { volunteerEventWindow } from "./volunteer-absence-time.js";
 
@@ -43,6 +45,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
        JOIN departments location ON location.id=event.department_id
        CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS role_item(value,position_number)
        JOIN contacts person ON person.department_id=event.department_id
+        AND ${identifiableAssignmentSql("role_item.value", "$10", "$11")}
         AND person.id::text=role_item.value->>'contactId' AND person.archived_at IS NULL
        LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=(role_item.position_number-1)::int AND response.contact_id=person.id
        LEFT JOIN jsonb_to_recordset($5::jsonb) AS event_window(id uuid,starts_at timestamptz,ends_at timestamptz) ON event_window.id=event.id
@@ -85,7 +88,8 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
           OR strpos(lower(event.location),lower($6))>0 OR strpos(lower(event.room),lower($6))>0)))
       ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name,event.id,role_item.position_number,absence.id
       LIMIT $7 OFFSET $8`,
-    [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit, offset, calendar],
+    [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit, offset, calendar,
+      concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel],
   );
   return result.rows;
 }
