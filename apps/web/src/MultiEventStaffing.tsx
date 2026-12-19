@@ -131,6 +131,32 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
     const target = markedEvents.find(item => item.id === row.eventId);
     if (target) conflicts.set(row.eventId, conflictingVolunteerSlots(target, schedule, contactId));
   }
+  function existingAssignment(row: PreviewRow) {
+    if (review?.key !== key || row.status !== "already-assigned" || row.positionIndex === undefined) return null;
+    const service = markedEvents.find(item => item.id === row.eventId);
+    if (!service) return null;
+    const selected = slots[row.eventId];
+    const existing = row.positionIndex;
+    const [currentLabel, skippedLabel] = {
+      en: ["Existing assignment", "Selected position left unchanged"],
+      de: ["Bestehende Einteilung", "Ausgewählter Platz bleibt unverändert"],
+      fr: ["Affectation existante", "Poste sélectionné inchangé"],
+      it: ["Incarico esistente", "Posizione selezionata invariata"],
+    }[getActiveLanguage()];
+    function slotLink(index: number, label: string) {
+      const position = row.positions?.find(item => item.positionIndex === index);
+      if (!position || !service?.positions?.[index]) return null;
+      return <div><button type="button" className="staffing-person-link" disabled={Boolean(busy)}
+        onClick={() => onOpenSlot(service, index)}>
+        {label} · <span data-no-translate>{position.name} #{index + 1}</span>
+        {position.occupied && <small>{assignmentLabel(position)}</small>}
+      </button></div>;
+    }
+    return <>
+      {slotLink(existing, currentLabel)}
+      {selected !== undefined && selected !== existing && slotLink(selected, skippedLabel)}
+    </>;
+  }
   const needsReview = previewRows.filter(row => row.status !== "ready" || row.pendingSwaps);
   const firstVacancies = previewRows.flatMap(row => {
     if (row.status !== "choose-slot" || slots[row.eventId] !== undefined) return [];
@@ -316,7 +342,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
             <th scope="row">{row.title ?? translate("events.multiStaffUnavailable")}{row.eventDate && <small data-no-translate>{eventDetails(row)}</small>}</th>
             <td>{row.positions && (row.positions.length > 1 || row.status === "choose-slot")
               ? <select aria-label={translate("events.multiStaffPosition") + " · " + (row.title ?? "")}
-                  value={row.status === "already-assigned" ? row.positionIndex ?? "" : slots[row.eventId] ?? (review.key === key ? row.positionIndex : undefined) ?? ""}
+                  value={slots[row.eventId] ?? (review.key === key ? row.positionIndex : undefined) ?? ""}
                   disabled={Boolean(fixedSlots) || Boolean(busy) || row.status === "already-assigned"} onChange={event => {
                     const value = event.currentTarget.value;
                     setSlots(current => {
@@ -332,6 +358,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
                   </option>)}
                 </select> : row.positions?.[0] ? <>{row.positions[0].name}{row.positions[0].occupied && <small>{assignmentLabel(row.positions[0])}</small>}</> : "—"}</td>
             <td>{translate(statusKey[row.status])}
+              {existingAssignment(row)}
               {row.reasons?.map(reason => reasonKey[reason as keyof typeof reasonKey]).filter(Boolean).map((label, i) => <small key={i}>{translate(label)}</small>)}
               {conflicts.get(row.eventId)?.map(({ event, slot }) => <div key={event.id + ":" + slot.roleNumber}>
                 <button type="button" className="staffing-person-link" disabled={Boolean(busy)} data-no-translate
