@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
+import { checkServicePlanReport } from "./check-service-plan-report.mjs";
 import { inflateRawSync } from "node:zlib";
 import { registerModuleRoutes as registerReports } from "../src/modules/reports/routes.ts";
 import { absenceConflictReport } from "../src/event-absence-conflicts.ts";
@@ -174,7 +175,7 @@ try {
     registerReports(reports, {
       pool: { query(sql, args) {
         // Module discovery normally checks public tables. This test uses temporary tables.
-        if (sql.includes("AS \"absenceConflicts\"")) return {rows:[{absenceConflicts:true,eventRegistrations:true}]};
+        if (sql.includes("AS \"absenceConflicts\"")) return {rows:[{absenceConflicts:true,eventRegistrations:true,eventServicePlan:true}]};
         return db.query(sql,args);
       } },
       activation:{isEnabled:()=>false}, isDatabaseReady:()=>true, validateMutation:()=>true,
@@ -285,6 +286,7 @@ try {
       }
       return sheet;
     }
+    await checkServicePlanReport(db,reports,dept,rosterId,worksheet);
     const staffingBook=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&format=xlsx",headers:{manager:"yes"}});
     assert.equal(staffingBook.statusCode,200);
     const staffingSheet=worksheet(staffingBook.rawPayload);

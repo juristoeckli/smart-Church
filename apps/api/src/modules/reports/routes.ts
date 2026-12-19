@@ -169,7 +169,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               to_regclass('public.group_meetings') IS NOT NULL AND to_regclass('public.group_meeting_feedback_templates') IS NOT NULL AND to_regclass('public.group_meeting_feedback_responses') IS NOT NULL AND to_regclass('public.group_meeting_feedback_attendee_submissions') IS NOT NULL AS "groupFeedback",
               to_regclass('public.group_hierarchy_history') IS NOT NULL AS "groupLifecycle",
               (SELECT count(*)=4 FROM information_schema.columns WHERE table_schema='public' AND table_name='church_groups' AND column_name=ANY(ARRAY['parent_group_id','status','starts_on','ends_on'])) AS "groupHierarchy",
-              to_regclass('public.service_events') IS NOT NULL AND to_regclass('public.worship_songs') IS NOT NULL AS "eventServicePlan",
+              to_regclass('public.service_events') IS NOT NULL AND to_regclass('public.worship_songs') IS NOT NULL AND to_regclass('public.worship_song_arrangements') IS NOT NULL AS "eventServicePlan",
               (${recordedEventFactsSchemaAvailableSql}) AS "monthlyFacts",
               to_regclass('public.service_events') IS NOT NULL AND to_regclass('public.event_registrations') IS NOT NULL AS "eventRegistrations",
               to_regclass('public.worship_songs') IS NOT NULL AND to_regclass('public.service_events') IS NOT NULL AS worship,
@@ -458,8 +458,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (result.rows.length > 10000) throw new Error("Choose a shorter date range or filter by role category or person. More than 10,000 duties matched.");
       rows = result.rows;
     } else if (reportKey === "event-service-plan") {
-      columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "location", label: "Location" }, { key: "itemNumber", label: "Order" }, { key: "startTime", label: "Start time" }, { key: "durationMinutes", label: "Duration (minutes)" }, { key: "itemTitle", label: "Plan item" }, { key: "songTitle", label: "Song" }, { key: "position", label: "Role category" }, { key: "notes", label: "Notes" }];
+      columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "location", label: "Location" }, { key: "itemNumber", label: "Order" }, { key: "startTime", label: "Start time" }, { key: "durationMinutes", label: "Duration (minutes)" }, { key: "itemTitle", label: "Plan item" }, { key: "songTitle", label: "Song" },
+        { key: "arrangement", label: "Arrangement" }, { key: "musicalKey", label: "Key" }, { key: "bpm", label: "BPM" },
+        { key: "meter", label: "Time signature" }, { key: "position", label: "Role category" }, { key: "notes", label: "Notes" }];
       const result = await db.query(servicePlanReportSql, [departmentId, filters.from ?? null, filters.to ?? null, actorId]);
+      if (result.rows.length > 10000) throw new Error("Choose a shorter date range. More than 10,000 service plan items matched.");
       rows = result.rows;
     } else if (reportKey === "event-registration-summary") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "capacity", label: "Capacity" }, { key: "registered", label: "Registered" }, { key: "waitlisted", label: "Waitlisted" }, { key: "cancelled", label: "Cancelled" }, { key: "checkedIn", label: "Checked in" }, { key: "remaining", label: "Remaining places" }];
