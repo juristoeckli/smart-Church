@@ -276,10 +276,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   const calendarPageSize = 25;
-  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending"; q?: string; page?: number; eventId?: string; overlaps?: boolean; awayOn?: string } }>("/api/modules/event-absences/team-calendar", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; role?: string; response?: "accepted" | "pending"; q?: string; page?: number; eventId?: string; overlaps?: boolean; awayOn?: string; conflicts?: boolean } }>("/api/modules/event-absences/team-calendar", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: date, to: date, category: { type: "string", maxLength: 80 }, role: { type: "string", maxLength: 160 }, response: { type: "string", enum: ["accepted", "pending"] }, q: { type: "string", maxLength: 120 },
-      awayOn: date, eventId: uuid, overlaps: { type: "boolean" },
+      awayOn: date, eventId: uuid, conflicts: { type: "boolean" }, overlaps: { type: "boolean" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / calendarPageSize) },
     } } },
   }, async (request, reply) => {
@@ -310,7 +310,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
     // UNION collapses duplicate all-day records across the two absence sources.
     // Timed absences use a half-open window in the location's time zone.
-    const { rows: [result] } = await pool!.query<{ people: unknown[]; roles: string[]; categories: string[]; daily: Record<string, number>; total: number }>(`
+    const { rows: [result] } = await pool!.query<{ people: { dayKeys: Record<string, string> }[]; roles: string[]; categories: string[]; daily: Record<string, number>; total: number }>(`
       WITH ranges AS (
         SELECT contact_id, starts_on, ends_on, NULL::timestamptz AS starts_at, NULL::timestamptz AS ends_at
           FROM event_person_absences
@@ -385,7 +385,23 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
       [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize, awayOn ?? null,
         request.query.eventId ?? null, ...staffingPrivacyLabels, window?.startsAtUtc ?? null, window?.endsAtUtc ?? null, request.query.role?.trim() || null, request.query.response ?? null]);
-    return { daily: result.daily, total: result.total, roles: result.roles, categories: result.categories, people: result.people.slice(0, calendarPageSize), hasMore: result.people.length > calendarPageSize };
+    const people = result.people.slice(0, calendarPageSize);
+    const calendar = { daily: result.daily, total: result.total, roles: result.roles, categories: result.categories,
+      people, hasMore: result.people.length > calendarPageSize };
+    if (!request.query.conflicts || !people.length) return calendar;
+    const calendarKeys = people.flatMap(person => Object.values(person.dayKeys));
+    const rows = await readDutyConflicts(pool!, departmentId, from, to, {
+      calendarKeys, category, q, role: request.query.role, response: request.query.response,
+      eventId: request.query.eventId, calendar: true, limit: 5001, offset: 0,
+    });
+    if (rows.length > 5000) return { ...calendar, conflictsTruncated: true };
+    const conflicts: Record<string, { role: string; category: string | null; start: string | null; accepted: boolean }[]> = {};
+    for (const row of rows) {
+      if (!row.calendarKey) continue;
+      (conflicts[row.calendarKey] ??= []).push({ role: row.role, category: row.category,
+        start: row.startTime, accepted: row.responseStatus === "accepted" });
+    }
+    return { ...calendar, conflicts };
   });
 
   const conflictPageSize = 50;

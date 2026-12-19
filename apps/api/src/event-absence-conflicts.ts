@@ -6,13 +6,13 @@ import { volunteerEventWindow } from "./volunteer-absence-time.js";
 
 type Period = { absenceStartsOn: string; absenceEndsOn: string; absenceStartsAtUtc: string | null; absenceEndsAtUtc: string | null; reason: string | null };
 type DutyConflict = {
-  eventId: string; eventDate: string; eventTitle: string; isAllDay: boolean; startTime: string | null; endTime: string | null;
+  calendarKey?: string; eventId: string; eventDate: string; eventTitle: string; isAllDay: boolean; startTime: string | null; endTime: string | null;
   location: string | null; room: string | null; role: string; category: string | null; personName: string;
   responseStatus: string; periods: Period[] | null;
 };
 
 export async function readDutyConflicts(db: Pool | PoolClient, departmentId: string, from: string, to: string,
-  { eventId, dayKey, role, response, category, q, calendar, limit, offset }: { response?: "pending" | "accepted"; role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number; offset: number }) {
+  { eventId, dayKey, calendarKeys, role, response, category, q, calendar, limit, offset }: { calendarKeys?: string[]; response?: "pending" | "accepted"; role?: string; eventId?: string; dayKey?: string; category?: string; q?: string; calendar: boolean; limit: number; offset: number }) {
   const { rows: timedEvents } = await db.query<{ id: string; date: string; allDay: boolean; from: string | null; to: string | null; zone: string }>(`
     SELECT event.id,event.event_date::text AS date,event.is_all_day AS "allDay",
            to_char(event.start_time,'HH24:MI:SS') AS "from",to_char(event.end_time,'HH24:MI:SS') AS "to",location.time_zone AS zone
@@ -34,7 +34,8 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
     return window.startsAtUtc ? [{ id: event.id, starts_at: window.startsAtUtc, ends_at: window.endsAtUtc }] : [];
   });
   const result = await db.query<DutyConflict>(
-    `SELECT event.id AS "eventId",event.event_date::text AS "eventDate",event.title AS "eventTitle",
+    `SELECT CASE WHEN $16::text[] IS NOT NULL THEN encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || event.event_date::text,'UTF8')),'hex') END AS "calendarKey",
+            event.id AS "eventId",event.event_date::text AS "eventDate",event.title AS "eventTitle",
             event.is_all_day AS "isAllDay",event.location,event.room,
             CASE WHEN NOT event.is_all_day THEN to_char(event.start_time,'HH24:MI') END AS "startTime",
             CASE WHEN NOT event.is_all_day THEN to_char(event.end_time,'HH24:MI') END AS "endTime",
@@ -86,6 +87,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
         AND (NOT $9::boolean OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') <> 'declined')
         AND ($15::text IS NULL OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending')=$15)
         AND ($14::text IS NULL OR lower(trim(role_item.value->>'name'))=lower($14))
+        AND ($16::text[] IS NULL OR encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || event.event_date::text,'UTF8')),'hex')=ANY($16))
         AND ($13::text IS NULL OR encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || $2::date::text,'UTF8')),'hex')=$13)
         AND ($6::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($6))>0
           OR (NOT $9::boolean AND (strpos(lower(event.title),lower($6))>0 OR strpos(lower(role_item.value->>'name'),lower($6))>0
@@ -94,7 +96,7 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
       ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name,event.id,role_item.position_number,absence.id
       LIMIT $7 OFFSET $8`,
     [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit, offset, calendar,
-      concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel, eventId ?? null, dayKey ?? null, role?.trim() || null, response ?? null],
+      concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel, eventId ?? null, dayKey ?? null, role?.trim() || null, response ?? null, calendarKeys ?? null],
   );
   return result.rows;
 }

@@ -189,6 +189,13 @@ try {
     await db.query("UPDATE contacts SET last_name='Staff02' WHERE id=$1", [people[2]]);
   }
   console.log("PASS same-name conflict selection, invalid lookup and manager access");
+  const grid = await read({conflicts:"true",eventId:service,role:"Monitor",category:"Audio"});
+  assert.deepEqual(grid.conflicts[dayKey],[{role:"Monitor",category:"Audio",start:null,accepted:false}]);
+  assert.equal(Object.keys(grid.conflicts).length,1);
+  assert.deepEqual((await read({conflicts:"true",page:2})).conflicts,{});
+  assert.equal((await read({eventId:service})).conflicts,undefined);
+  await read({conflicts:"true"},403,false);
+  console.log("PASS optional calendar conflicts use visible page keys and exclude private fields");
   const concurrentService=randomUUID();
   await db.query("INSERT INTO service_events (id,department_id,event_date,positions) VALUES ($1,$2,'2027-01-01',$3)",
     [concurrentService,dept,JSON.stringify([{contactId:people[0],category:"Audio",name:"Monitor"}])]);

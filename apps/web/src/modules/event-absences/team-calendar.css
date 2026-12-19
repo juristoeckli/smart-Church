@@ -13,6 +13,7 @@
 .team-calendar td span { display: block; background: rgba(229,149,42,.18); padding: .25rem .45rem; border-inline-start: 3px solid #d98d24; border-radius: .25rem; }
 .team-calendar-conflict { width: 100%; background: transparent; color: inherit; font: inherit; border: 0; padding: 0; text-align: inherit; cursor: pointer; }
 .team-calendar-conflict:hover, .team-calendar-conflict:focus-visible { text-decoration: underline; }
+.team-calendar td small { display: block; margin-top: .25rem; white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
 .team-calendar td span + span { margin-top: .25rem; }
 @media (max-width: 560px) {
   .team-calendar table th:first-child { min-width: 6rem; max-width: 7.5rem; }
