@@ -908,7 +908,15 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }, [descriptionChanged, isModalOpen]);
   const [isWorshipLibraryOpen, setIsWorshipLibraryOpen] = useState(false);
   const [dutyPreferencesOpen, setDutyPreferencesOpen] = useState(false);
-  const [agendaSong, setAgendaSong] = useState<{ id: string; arrangementId?: string }>();
+  const [agendaSong, setAgendaSong] = useState<{ id: string; arrangementId?: string; returnToLive?: boolean }>();
+  function openServiceSong(eventId: string, id: string, arrangementId?: string, returnToLive = false) {
+    setAgendaSong({ id, arrangementId, returnToLive });
+    setWorshipAgendaEventId(eventId);
+    setLiveRunSheet(undefined);
+    setDetailsEvent(null);
+    setAttachmentNavigation(null);
+    setIsWorshipLibraryOpen(true);
+  }
   const [worshipAgendaEventId, setWorshipAgendaEventId] = useState<string>();
   const worshipAgenda = eventsDepartmentId === departmentId ? events.find(event => event.id === worshipAgendaEventId) : undefined;
   const [newWorshipTemplate, setNewWorshipTemplate] = useState<Omit<ServicePlanTemplate, "id">>();
@@ -2086,9 +2094,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         close={() => setDutyPreferencesOpen(false)} t={translateEventText} />}
       {qualificationManagerOpen && canManage && <VolunteerQualificationSettings departmentId={departmentId} csrfToken={csrfToken} today={today} contacts={contacts} qualifications={volunteerQualifications} onChanged={() => loadVolunteerQualifications()} onClose={() => setQualificationManagerOpen(false)} />}{isWorshipLibraryOpen && <WorshipPlanning key={departmentId} csrfToken={csrfToken} today={today} agenda={worshipAgenda} initialAgendaSong={worshipAgenda ? agendaSong : undefined} worshipFileAccess={worshipFileAccess} canLookupSongSelect={canLookupSongSelect} canViewChurchToolsArrangementFiles={canViewChurchToolsArrangementFiles}
         calendarIndex={calendarIndex} usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
-        onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
+        onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); if (worshipAgenda && agendaSong?.returnToLive && !worshipAgenda.cancelledAt && hasLiveRunSheet(worshipAgenda)) setLiveRunSheet({ departmentId, eventId: worshipAgenda.id }); else if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
 
-      {liveRunSheetEvent && <LiveRunSheetDialog songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + liveRunSheetEvent.id} event={liveRunSheetEvent}
+      {liveRunSheetEvent && <LiveRunSheetDialog openSong={(id, arrangementId) => openServiceSong(liveRunSheetEvent.id, id, arrangementId, true)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + liveRunSheetEvent.id} event={liveRunSheetEvent}
         contacts={contacts} timeZone={departmentTimeZone} departmentId={departmentId} csrfToken={csrfToken} canManage={canManage}
         onClose={() => setLiveRunSheet(undefined)} />}
       {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>{!detailsEvent.cancelledAt && (detailsEvent.churchToolsSavedAttachmentSource ||
@@ -2188,7 +2196,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && Boolean(detailsEvent.timePlan?.length) &&
         <ServiceProjectionExports key={departmentId + ":" + detailsEvent.id} event={projectionEvent ?? detailsEvent} departmentId={departmentId}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
-      {!detailsEvent.cancelledAt && <LiveRunSheet songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
+      {!detailsEvent.cancelledAt && <LiveRunSheet openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
       {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
         eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
@@ -2212,10 +2220,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           duration: item.isSectionHeading ? formatHeadingDuration(detailsHeadingDurations.get(index) ?? 0)
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",
           item: <><strong>{item.title}</strong>{item.notes && <small>{item.notes}</small>}{song && <small><button type="button" className="staffing-person-link" data-no-translate onClick={() => {
-            setAgendaSong({ id: song.id, arrangementId: item.arrangementId });
-            setWorshipAgendaEventId(detailsEvent.id);
-            setDetailsEvent(null); setAttachmentNavigation(null);
-            setIsWorshipLibraryOpen(true);
+            openServiceSong(detailsEvent.id, song.id, item.arrangementId);
           }}>{servicePlanSongDetails(song, arrangement)}</button></small>}</>,
           responsibility: <>{roles.length > 0 && <span>{roles.join(", ")}</span>}
             {assignees.length > 0 && <small><ServicePlanPeople people={assignees} openPerson={onOpenStaffProfile} /></small>}{responsibilityText && <small>{responsibilityText}</small>}</>,
