@@ -63,6 +63,8 @@ assert.ok(hasEmptyChurchToolsRoster({ churchToolsAttachmentSource: true, positio
 assert.ok(!hasEmptyChurchToolsRoster({ importedFrom: "churchtools", cancelledAt: "2026-01-01" }));
 assert.ok(!hasEmptyChurchToolsRoster({ importedFrom: "churchtools", positions: [{name:"Audio"}] }));
 assert.ok(!hasEmptyChurchToolsRoster({ positions: [] }));
+assert.ok(search("heavy snow", { ...service, cancelledAt: "2026-01-01", cancellationReason: "Heavy overnight snow" }));
+assert.ok(!search("heavy snow", { ...service, cancellationReason: "Heavy overnight snow" }));
 const unavailable = "Assigned in ChurchTools (name unavailable)";
 const imported = { ...service, pastorNames: [], positions: [
   {name:"Pastor",sourcePastorName:"René Keller",sourceResponseStatus:"accepted"},

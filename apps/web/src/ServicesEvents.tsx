@@ -1114,8 +1114,19 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const detailsHeadingDurations = servicePlanHeadingDurations(detailsEvent?.timePlan ?? []);
   const draftHeadingDurations = servicePlanHeadingDurations(timePlan);
   const detailsPlanSchedule = detailsEvent && !detailsEvent.isAllDay ? scheduleServicePlan(detailsEvent.timePlan ?? [], detailsEvent.startTime) : null;
-  const upcomingEvents = useMemo(() => events.filter((event) => event.eventDate >= today), [events, today]);
-  const thisMonthCount = events.filter((event) => event.eventDate.startsWith(currentMonth) && event.eventDate >= today).length;
+  const upcomingEvents = useMemo(() => events.filter(event => !event.cancelledAt && event.eventDate >= today)
+    .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)), [events, today]);
+  const thisMonthCount = upcomingEvents.filter(event => event.eventDate.startsWith(currentMonth)).length;
+  const [eventStatus, setEventStatus] = useState("");
+  const showStatus = scheduleView === "list" || scheduleView === "roster" || scheduleView === "month";
+  const activeStatus = showStatus ? eventStatus : "";
+  const [statusLabel, allStatuses, scheduledLabel, cancelledLabel] = {
+    en: ["Event status", "All events", "Not cancelled", "Cancelled"],
+    de: ["Terminstatus", "Alle Anlässe", "Nicht abgesagt", "Abgesagt"],
+    fr: ["État de l’événement", "Tous les événements", "Non annulés", "Annulés"],
+    it: ["Stato evento", "Tutti gli eventi", "Non annullati", "Annullati"],
+  }[getActiveLanguage()];
+  useEffect(() => setEventStatus(""), [departmentId]);
   const range = useMemo(() => customRange ?? schedulePeriod(today, "month"), [customRange, today]);
   const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
   const { ids: reviewIds, control: reviewControl, refresh: refreshReviews } = useSongReviewFilter(
@@ -1123,6 +1134,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const filteredEvents = useMemo(() => {
     const terms = eventSearchTerms(query);
     const filtered = events.filter((event) => {
+      if (activeStatus && Boolean(event.cancelledAt) !== (activeStatus === "cancelled")) return false;
       if (reviewIds && !reviewIds.has(event.id)) return false;
       const matchesFilter = scheduleView === "attendance" || filter === "all" || (filter === "range" ? withinScheduleRange(event.eventDate, range) : filter === "upcoming" ? event.eventDate >= today : event.eventDate < today);
       const matchesQuery = !terms.length || matchesEventSearch(event, staffNames, terms, eventKindLabel(event.kind), formatEventDate(event.eventDate));
@@ -1130,7 +1142,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
+  }, [activeStatus, reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
   const staffingCategories = new Map(staffingCategoryDirectory.categories.map(category => [category.key, category]));
   const assignedCategoryNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -2074,7 +2086,12 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       <section className="directory-card">
         <div className="directory-heading"><div><h2>{translate("events.schedule")}</h2><p>{translate("events.scheduleDescription")}</p></div></div>
         <div className="directory-toolbar event-toolbar">
-          <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{reviewControl}{canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { if (staffingFilter === "emptyChurchTools") setStaffingFilter("all"); setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
+          <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{showStatus && <label className="event-role-category-filter">{statusLabel}
+            <select value={eventStatus} onChange={event => setEventStatus(event.target.value)}>
+              <option value="">{allStatuses}</option><option value="scheduled">{scheduledLabel}</option>
+              <option value="cancelled">{cancelledLabel}</option>
+            </select>
+          </label>}{reviewControl}{canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { if (staffingFilter === "emptyChurchTools") setStaffingFilter("all"); setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
           <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
           <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} />
           {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
