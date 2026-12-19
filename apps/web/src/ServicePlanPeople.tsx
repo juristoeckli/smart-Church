@@ -1,4 +1,5 @@
 import type { servicePlanPeople } from "./service-plan-responsibility-ui";
+import { staffingPlaceholder } from "./StaffingPerson";
 import "./staffing-person.css";
 
 export function ServicePlanPeople({ people, openPerson }: {
@@ -8,6 +9,6 @@ export function ServicePlanPeople({ people, openPerson }: {
     <span key={id ?? "text:" + name} data-no-translate>{index > 0 && ", "}
       {id && openPerson
         ? <button type="button" className="staffing-person-link" onClick={() => openPerson(id)}>{name}</button>
-        : name}
+        : staffingPlaceholder(name) ?? name}
     </span>)}</>;
 }

@@ -31,8 +31,10 @@ function rolePeople(item: ServicePlanItem, positions: ServicePosition[], contact
     for (const position of positions) {
       if (position.name.trim().toLocaleLowerCase() !== role.toLocaleLowerCase() || position.responseStatus === "declined") continue;
       const hidden = "Name hidden in ChurchTools";
-      if (position.assigneeName === hidden || position.sourceAssigneeName === hidden) {
-        people.push({ name: hidden });
+      const unavailable = "Assigned in ChurchTools (name unavailable)";
+      const labels = [position.assigneeName?.trim(), position.sourceAssigneeName?.trim()];
+      if (labels.includes(hidden) || labels.includes(unavailable)) {
+        people.push({ name: labels.includes(hidden) ? hidden : unavailable });
         continue;
       }
       const contact = contacts.find(candidate => candidate.id === position.contactId);

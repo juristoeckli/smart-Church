@@ -1,6 +1,6 @@
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
-import { ResponsiblePeople, StaffingPerson } from "./StaffingPerson";
+import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
 import { EventRegistrationQr } from "./EventRegistrationQr";
@@ -1690,10 +1690,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       cancelled: Boolean(event.cancelledAt),
       responsible: responsibleName(event),
       responsiblesForItem: (item: ServicePlanItem) => servicePlanContactNames(item, contacts),
-      assigneesForRole: (role: string) => (event.positions ?? []).filter((position) => position.name === role).flatMap((position) => {
-        const { assignee } = staffingAssignment(position, staffNames);
-        return assignee ? [assignee] : [];
-      }),
+      assigneesForRole: (role: string) => servicePlanRoleAssignees({ title: event.title, position: role }, event.positions ?? [], contacts)
+        .map(name => staffingPlaceholder(name) ?? name),
     };
   }
 
@@ -2193,7 +2191,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           : translateEventText(item.timing === "before-service" ? "Before service" : "Service");
         const roles = effectiveServicePlanRoles(item);
         const assignees = servicePlanPeople(item, detailsEvent.positions ?? [], contacts);
-        const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts));
+        const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
         return { itemId: item.agendaItemId, title: item.title, section, time, isHeading: item.isSectionHeading,
           duration: item.isSectionHeading ? formatHeadingDuration(detailsHeadingDurations.get(index) ?? 0)
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock3, X } from "lucide-react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
+import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
@@ -10,7 +11,7 @@ import { translate } from "./i18n";
 function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[], openPerson?: (id: string) => void) {
   const roles = effectiveServicePlanRoles(item);
   const people = servicePlanPeople(item, event.positions ?? [], contacts);
-  const text = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, event.positions ?? [], contacts));
+  const text = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
   return roles.length || people.length || text ? <small>
     {roles.length > 0 && <> · Roles: {roles.join(", ")}</>}
     {people.length > 0 && <> · People: <ServicePlanPeople people={people} openPerson={openPerson} /></>}
