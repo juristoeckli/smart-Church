@@ -4,6 +4,16 @@ import { formatUserDate } from "../../date-format";
 import { getActiveLanguage } from "../../i18n";
 
 export type ReviewEvent = { id: string; title: string; date: string; time: string; unmatched: number; roles?: { name: string; count: number }[] | null };
+export type ReviewService = Pick<ReviewEvent, "id" | "date" | "time" | "title">;
+
+export function ReviewServiceLink({ event, onOpenEvent, children }: {
+  event: ReviewService; onOpenEvent?: (id: string) => void; children?: React.ReactNode;
+}) {
+  const label = <span data-no-translate>{formatUserDate(event.date)} {event.time} · {event.title}{children}</span>;
+  return onOpenEvent ? <button className="button button-secondary" type="button"
+    onClick={() => onOpenEvent(event.id)}>{label}</button> : label;
+}
+
 const reviewLabels = {
   en: { total: "Assignments without names", top: "Most frequent roles (up to 20)", exact: "Exact role" },
   de: { total: "Einsätze ohne Namen", top: "Häufigste Rollen (bis zu 20)", exact: "Exakte Rolle" },
@@ -122,11 +132,9 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
     {notice && <div role="status"><strong data-no-translate>{notice.title}</strong>
       {notice.messages.map(message => <p key={message}>{message}</p>)}</div>}
     <ul aria-busy={loading || repairing}>{events.map(event => {
-      const label = <span data-no-translate>{formatUserDate(event.date)} {event.time} · {event.title} ({event.unmatched})
+      return <li key={event.id}><ReviewServiceLink event={event} onOpenEvent={onOpenEvent}> ({event.unmatched})
         {unresolved && event.roles?.length ? <small> · {event.roles.map(item => item.count > 1 ? item.name + " × " + item.count : item.name).join(", ")}</small> : null}
-      </span>;
-      return <li key={event.id}>{onOpenEvent ? <button className="button button-secondary" type="button"
-        onClick={() => onOpenEvent(event.id)}>{label}</button> : label}
+      </ReviewServiceLink>
         {unresolved && repair?.csrfToken && <EventStaffingRefresh eventId={event.id} departmentId={departmentId}
           csrfToken={repair.csrfToken} t={repair.t} disabled={loading || repairing}
           eventLabel={event.title + " " + event.date + " " + event.time}
