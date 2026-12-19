@@ -11,7 +11,7 @@ type ReportDefinition = { key: ReportKey; title: string; description: string; pe
 type ReportColumn = { key: string; label: string };
 type ReportResult = { reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
 type GroupOption = { id: string; name: string };
-type Filters = { dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string };
+type Filters = { dutyState?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string };
 type ScheduleStatus = "ready" | "unavailable" | "failed" | "too_large";
 const scheduleStatusLabels: Record<ScheduleStatus, string> = { ready: "Ready", unavailable: "Report unavailable", failed: "Failed", too_large: "Result too large" };
 type ScheduleFields = { notifyWhenReady?: boolean | null; scheduleDays?: 1 | 7 | null; nextRunAt?: string | null; lastRunAt?: string | null; lastRunStatus?: ScheduleStatus | null; runHistory?: { ranAt: string; status: ScheduleStatus }[] | null };
@@ -392,7 +392,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
     </> : definitions.length === 0 ? <p className="reports-empty">No reports are available for your permissions. Ask an administrator for Reports access and the relevant People, Groups, Events or Finance permissions.</p> : <div className="reports-layout">
       <section className="reports-panel">
         <h2>Choose a report</h2>
-        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("milestones", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setResult(null); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
+        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("milestones", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); setResult(null); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
         {selected && <p className="reports-description">{selected.description}</p>}
         {["people-directory", "people-consent-history", "people-status-changes", "people-first-contact-trend", "people-membership-growth", "group-growth", "group-type-development", "group-meeting-attendance", "group-attendance-by-role", "group-meeting-feedback", "group-lifecycle", "event-attendance", "event-recorded-facts-monthly", "event-staffing", "event-absence-conflicts", "event-service-plan", "event-registration-summary", "event-registration-details", "check-in-trend", "visitor-follow-up", "worship-song-usage", "worship-ccli-usage", "resource-bookings", "resource-utilization", "finance-account-summary", "finance-donor-giving"].includes(reportKey) && <div className="reports-date-filters"><label>From<input required={reportKey === "event-absence-conflicts" || reportKey === "group-growth" || reportKey === "people-membership-growth"} type="date" value={filters.from ?? ""} onChange={(event) => setFilter("from", event.target.value)} /></label><label>To<input required={reportKey === "event-absence-conflicts" || reportKey === "group-growth" || reportKey === "people-membership-growth"} type="date" value={filters.to ?? ""} onChange={(event) => setFilter("to", event.target.value)} /></label></div>}
         {reportKey === "people-membership-growth" && <p className="reports-description">
@@ -430,6 +430,18 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           <p>Based on audited changes for existing groups. Reversed changes within a period cancel out. The first and last periods can be partial.</p>
         </>}
         {(reportKey === "event-absence-conflicts" || reportKey === "event-staffing") && <div className="reports-filters">
+          {reportKey === "event-staffing" && <label>Duty status<select value={filters.dutyState ?? ""}
+            onChange={event => { setFilter("dutyState", event.target.value); setResult(null); }}>
+            <option value="">All duties including cancelled events</option>
+            <option value="cover">Needs cover (unfilled or declined)</option>
+            <option value="unfilled">Unfilled</option>
+            <option value="requested">Awaiting response</option>
+            <option value="confirmed">Confirmed</option>
+            <option value="declined">Declined</option>
+            <option value="assigned">Assigned without a request</option>
+            <option value="unresolved">ChurchTools assignments with missing names</option>
+            <option value="cancelled">Cancelled events only</option>
+          </select></label>}
           <label>Role category<input type="search" maxLength={80} placeholder="Exact category" value={filters.dutyCategory ?? ""}
             onChange={event => { setFilter("dutyCategory", event.target.value); setResult(null); }} /></label>
           <label>Assigned person<input type="search" maxLength={80} placeholder="Name contains" value={filters.dutyPerson ?? ""}

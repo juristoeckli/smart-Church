@@ -1,4 +1,4 @@
-import { eventStaffingSql, staffingLabels } from "./event-staffing.js";
+import { dutyStates, eventStaffingSql, staffingLabels } from "./event-staffing.js";
 import { absenceConflictReport } from "../../event-absence-conflicts.js";
 import { withChoiceDefinitionWrite } from "../people-records/choice-rename.js";
 import { peopleMembershipGrowthSql } from "./people-membership-growth.js";
@@ -21,7 +21,7 @@ import { groupGrowthSql, validGroupGrowthRange } from "./group-growth.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 
 type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-leaders" | "group-hierarchy" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
-type ReportFilters = { dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; milestones?: "5"; songBreakdown?: "calendar" };
+type ReportFilters = { dutyState?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; milestones?: "5"; songBreakdown?: "calendar" };
 type ReportRow = Record<string, string | number | boolean | null>;
 type SavedReport = { id: string; report_key: ReportKey; name: string; filters: ReportFilters; owner_user_id: string; updated_at: Date | string; share_scope: "private" | "department"; can_edit: boolean; schedule_days: number | null; notify_when_ready: boolean; next_run_at: Date | null; last_run_at: Date | null; last_run_status: string | null; run_history: { ranAt: string; status: string }[] };
 
@@ -87,8 +87,13 @@ function validDate(value: unknown) {
 function normalizeFilters(input: unknown, reportKey: ReportKey): ReportFilters | string {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
   const value = input as Record<string, unknown>;
-  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "milestones", "songBreakdown", "dutyCategory", "dutyPerson"].includes(key)) return "This report includes an unsupported filter.";
+  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "milestones", "songBreakdown", "dutyCategory", "dutyPerson", "dutyState"].includes(key)) return "This report includes an unsupported filter.";
   const filters: ReportFilters = {};
+  if (value.dutyState !== undefined && value.dutyState !== "") {
+    if (reportKey !== "event-staffing" || typeof value.dutyState !== "string" || !dutyStates.includes(value.dutyState))
+      return "Choose a valid duty status.";
+    filters.dutyState = value.dutyState;
+  }
   for (const key of ["dutyCategory", "dutyPerson"] as const) {
     const text = value[key];
     if (text === undefined || text === "") continue;
@@ -449,7 +454,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         { key: "person", label: "Assigned person" }, { key: "response", label: "Response" },
       ];
       const result = await db.query(eventStaffingSql, [departmentId, filters.from ?? null, filters.to ?? null,
-        filters.dutyCategory ?? null, filters.dutyPerson ?? null, ...staffingLabels]);
+        filters.dutyCategory ?? null, filters.dutyPerson ?? null, ...staffingLabels, filters.dutyState ?? null]);
       if (result.rows.length > 10000) throw new Error("Choose a shorter date range or filter by role category or person. More than 10,000 duties matched.");
       rows = result.rows;
     } else if (reportKey === "event-service-plan") {
@@ -624,7 +629,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return reply.header("Cache-Control","private, no-store").send(result.rows.map(row => row.label));
   });
   app.get<{ Querystring: ExportFormatQuery & ReportFilters & { reportKey?: ReportKey } }>("/api/modules/reports/run", {
-    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, dutyCategory: { type: "string", maxLength: 80 }, dutyPerson: { type: "string", maxLength: 80 }, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, milestones: { type: "string", enum: ["5"] }, songBreakdown: { type: "string", enum: ["calendar"] } } } },
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, dutyState: { type: "string", enum: dutyStates }, dutyCategory: { type: "string", maxLength: 80 }, dutyPerson: { type: "string", maxLength: 80 }, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, milestones: { type: "string", enum: ["5"] }, songBreakdown: { type: "string", enum: ["calendar"] } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;

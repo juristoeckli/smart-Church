@@ -231,6 +231,18 @@ try {
     assert.equal((await staffing("&dutyPerson=Staff01")).length,0);
     assert.equal((await staffing("&dutyCategory=tech&dutyPerson=TaY")).length,1);
     assert.equal((await staffing("&dutyPerson=Guest")).length,1);
+    await db.query(`INSERT INTO service_events(id,department_id,event_date,cancelled_at,positions)
+      VALUES(gen_random_uuid(),$1,'2027-03-01',now(),$2),(gen_random_uuid(),$1,'2027-03-01',NULL,$3)`,
+      [dept,JSON.stringify([{name:"Cancelled role"}]),JSON.stringify([{name:"Camera",sourceAssigneeName:"Sam",sourceResponseStatus:"declined"}])]);
+    for (const [state,count] of Object.entries({cover:2,unfilled:1,requested:3,confirmed:1,declined:1,assigned:3,unresolved:1,cancelled:1})) {
+      const matches=await staffing("&dutyState="+state);
+      assert.equal(matches.length,count,state);
+      assert.ok(matches.every(row=>row.cancelled===(state==="cancelled")));
+    }
+    assert.deepEqual((await staffing("&dutyState=cover&dutyCategory=Tech")).map(row=>row.role),["Video"]);
+    assert.deepEqual((await staffing("&dutyState=assigned")).map(row=>row.role),["Audio","Keys","Speaker"]);
+    assert.deepEqual((await staffing("&dutyState=unresolved")).map(row=>row.role),["Keys"]);
+    await runFiltered("&dutyState=cover",400);
     console.log("PASS staffing report imported names, guests, open slots, hidden assignments and stale replies");
     const save = await reports.inject({method:"POST",url:"/api/modules/reports/saved",headers:{manager:"yes",manage:"yes"},
       payload:{reportKey:"event-absence-conflicts",name:"Audio team",filters:{from:"2027-01-01",to:"2027-01-01",dutyCategory:" Audio ",dutyPerson:" Staff00 "}}});
