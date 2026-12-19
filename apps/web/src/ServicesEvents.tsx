@@ -1,5 +1,5 @@
 import { VolunteerWorkload } from "./VolunteerWorkload";
-import { responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -512,7 +512,7 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
   const [error, setError] = useState("");
   const matchesCategory = (position: ServicePosition) => categoryFilter === "" || (categoryFilter === UNCATEGORIZED_ROLE_FILTER ? !position.category?.trim() : position.category?.trim().toLocaleLowerCase() === categoryFilter.toLocaleLowerCase());
   const unfilled = (event.positions ?? []).map((position, positionIndex) => ({ position, positionIndex }))
-    .filter(({ position, positionIndex }) => !position.contactId && !position.assigneeName && !position.guestAssigneeName && matchesCategory(position) && (directRoleIndex === undefined || positionIndex === directRoleIndex));
+    .filter(({ position, positionIndex }) => !position.contactId && !staffingLabel(position) && matchesCategory(position) && (directRoleIndex === undefined || positionIndex === directRoleIndex));
   const targetPosition = directRoleIndex === undefined ? undefined : event.positions?.[directRoleIndex];
   const isReplacement = replacement;
   const selectedPositions = isReplacement && targetPosition ? [targetPosition]
@@ -663,7 +663,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
   const assignable = (canManage || event.canFillEventRoles) && !event.importedFrom && !event.cancelledAt;
   const lineupCategories = [...new Map(positions.flatMap(position => {
     const category = position.category?.trim();
-    return category && !position.contactId && !position.assigneeName && !position.guestAssigneeName ? [[staffingCategoryKey(category), category] as const] : [];
+    return category && !position.contactId && !staffingLabel(position) ? [[staffingCategoryKey(category), category] as const] : [];
   }))].sort((first, second) => first[1].localeCompare(second[1]));
   const selectedLineupCategory = lineupCategories.find(([key]) => key === lineupCategoryKey) ?? lineupCategories[0];
 
@@ -694,15 +694,20 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     <ul>{orderStaffingPositions(positions).map(({ position, index }) => {
       if (!position.name) return null;
       const person = contacts.find((contact) => contact.id === position.contactId);
+      const response = position.responseStatus ?? position.sourceResponseStatus;
+      const responseLabel = response === "accepted" ? translate("events.accepted")
+        : response === "declined" ? translate("events.declined")
+        : response === "pending" || position.contactId ? translate("events.awaitingResponse") : "";
       return <li key={index}>
         <strong title={position.staffingRoleDescription}>{position.name}</strong>
         <StaffingPerson person={person} position={position} openPerson={props.onOpenStaffProfile} />
+        {(position.category || responseLabel) && <small className="staffing-role-description">{[position.category, responseLabel].filter(Boolean).join(" · ")}</small>}
         {position.staffingRoleDescription && <small className="staffing-role-description">{position.staffingRoleDescription}</small>}
         {canManage && <DutyReminderTime confirmedAt={position.lastConfirmedReminderEmailSentAt}
           unansweredAt={position.lastUnansweredReminderEmailSentAt} />}
         {props.renderClaim(position, index)}
         {props.renderUndo(position, index)}
-        {assignable && !position.contactId && !position.assigneeName && !position.guestAssigneeName && <button className="button button-secondary" type="button"
+        {assignable && !position.contactId && !staffingLabel(position) && <button className="button button-secondary" type="button"
           aria-expanded={roleIndex === index && assignmentMode === "fill"} aria-label={"Fill role " + position.name}
           onClick={() => { if (roleIndex === index && assignmentMode === "fill") setRoleIndex(undefined); else { setAssignmentMode("fill"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : "Fill role"}</button>}
         {assignable && position.canEditAssignment && (position.contactId || position.guestAssigneeName) && <button className="button button-secondary" type="button"

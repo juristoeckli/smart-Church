@@ -1,3 +1,4 @@
+import { staffingLabel } from "./staffing-directory";
 import { StaffingPerson } from "./StaffingPerson";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { ArrowRight } from "lucide-react";
@@ -11,8 +12,8 @@ type Directory = { contacts: readonly Contact[]; openPerson?: (id: string) => vo
 function RosterRows({ positions, contacts, openPerson }: Directory & { positions: ServicePosition[] }) {
   return <dl className="home-upcoming-staffing-roles">
     {positions.map((position, index) => {
-      const status = position.responseStatus;
-      const assigned = Boolean(position.assigneeName || position.guestAssigneeName || position.contactId);
+      const status = position.responseStatus ?? position.sourceResponseStatus;
+      const assigned = Boolean(staffingLabel(position) || position.contactId);
       return <div key={index}>
         <dt>{position.name}</dt>
         <dd>

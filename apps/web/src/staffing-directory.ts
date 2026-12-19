@@ -20,7 +20,7 @@ function isStaffingPlaceholder(value?: string) {
   return value === "Name hidden in ChurchTools" || value === "Assigned in ChurchTools (name unavailable)";
 }
 
-function staffingLabel(position: ServicePosition) {
+export function staffingLabel(position: ServicePosition) {
   const labels = [position.assigneeName, position.guestAssigneeName, position.sourceAssigneeName, position.sourcePastorName]
     .map(value => value?.trim());
   return labels.find(isStaffingPlaceholder) || labels.find(Boolean);
