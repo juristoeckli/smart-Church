@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const morning = { eventDate: "2027-06-12", startTime: "10:00", endTime: "11:00" };
 const evening = { ...morning, startTime: "18:00", endTime: "19:00" };
@@ -77,6 +77,16 @@ for (const query of ["MULLER rene", "sam technik", "Elodie weiss band", "29.11.2
   "2026-11-29", "audio Zurich", "Worship Advent", "  "]) assert.ok(search(query), query);
 for (const query of ["Pat Example", "Archived", "ChurchTools", "Advent missing"]) assert.ok(!search(query), query);
 assert.ok(search("Pat Example", { ...service, positions: [{ name: "Audio", contactId: "1" }] }));
+const incomplete = { pastorNames: [], positions: [
+  { name:"Pastor", sourcePastorName:"Sam" }, { name:"Pastor", guestAssigneeName:"Sam" },
+  { name:"Pfarrer", contactId:"p" }, { name:"Pastor", responseStatus:"declined", sourceAssigneeName:"Declined" },
+  { name:"Pastor", contactId:"secret", sourceAssigneeName:"Name hidden in ChurchTools" },
+  { name:"Audio", sourceAssigneeName:"Mixer" },
+] };
+assert.deepEqual(withVisiblePastors(incomplete, new Map([["p","Pat"],["secret","Hidden"]]), isPastorServiceRole).pastorNames, ["Sam","Pat"]);
+assert.deepEqual(incomplete.pastorNames, []);
+const complete = { ...incomplete, pastorNames: ["Server"] };
+assert.equal(withVisiblePastors(complete, new Map(), isPastorServiceRole), complete);
 const missingLead = (positions, extra = {}) => missingChurchToolsPreaching(
   { kind:"service", importedFrom:"churchtools", positions, ...extra }, new Map([["p", "Pastor"]]), isPastorServiceRole);
 assert.ok(missingLead([{name:"Audio", sourceAssigneeName:"Alex"}]));

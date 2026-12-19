@@ -1,7 +1,7 @@
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -810,7 +810,9 @@ function MyDutyRequests({ event, onRespond }: { event: ServiceEvent; onRespond: 
 }
 
 export function ServicesEvents({ departmentId, accountId, departmentLocation, departmentTimeZone, csrfToken, contacts, canManage, canConfigureDutyReminders = false, worshipFileAccess, canViewChurchToolsAttachments = false, canViewChurchToolsArrangementFiles = false, canLookupSongSelect = false, onOpenCcliReport, canEmailStaff, canInviteEventChat, onOpenStaffProfile, onOpenAbsenceConflicts, onOpenEventChat, onOpenCalendarAppointment, onOpenSignupGroup, onOpenDescriptionReference, onNotice, linkedSongNavigation, songSearchNavigation, onLinkedSongHandled, linkedEventNavigation, onLinkedEventHandled }: { departmentId: string; accountId?: string; departmentLocation: string; departmentTimeZone: string; csrfToken: string; contacts: Contact[]; canManage: boolean; canConfigureDutyReminders?: boolean; worshipFileAccess?: { canUpload: boolean }; canViewChurchToolsAttachments?: boolean; canViewChurchToolsArrangementFiles?: boolean; canLookupSongSelect?: boolean; onOpenCcliReport?: () => void; canEmailStaff?: boolean; canInviteEventChat?: boolean; onOpenStaffProfile?: (id: string) => void; onOpenAbsenceConflicts?: (origin?: { id: string; title: string; eventDate: string }) => void; onOpenEventChat?: (conversationId: string) => void; onOpenCalendarAppointment?: (target: import("./module-registry").CalendarAppointmentTarget) => void; onOpenSignupGroup?: (groupId: string) => void; onOpenDescriptionReference?: (reference: EventDescriptionReference) => void; onNotice: (message: string) => void; linkedSongNavigation?: { id: string; requestId: number } | null; songSearchNavigation?: DirectorySearchNavigation; onLinkedSongHandled?: (requestId: number) => void; linkedEventNavigation?: { id: string; requestId: number; roleTarget?: import("./module-registry").EventRoleTarget; openAttachments?: boolean; openDuties?: boolean } | null; onLinkedEventHandled?: (requestId: number) => void }) {
-  const [events, setEvents] = useState<ServiceEvent[]>([]);
+  const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
+  const [eventRecords, setEvents] = useState<ServiceEvent[]>([]);
+  const events = useMemo(() => eventRecords.map(event => withVisiblePastors(event, staffNames, isPastorServiceRole)), [eventRecords, staffNames]);
   const staffingRoleWatches = useEventStaffingSubscriptions(departmentId, accountId, csrfToken);
   const [positionSwaps, setPositionSwaps] = useState<EventPositionSwap[]>([]);
   const [claimingPositions, setClaimingPositions] = useState<ReadonlySet<string>>(() => new Set());
@@ -886,7 +888,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     rememberScheduleView(accountId, departmentId, allowed);
   }
   const [calendarMonth, setCalendarMonth] = useState(() => departmentDateString(departmentTimeZone).slice(0, 7));
-  const [detailsEvent, setDetailsEvent] = useState<ServiceEvent | null>(null);
+  const [detailsRecord, setDetailsEvent] = useState<ServiceEvent | null>(null);
+  const detailsEvent = useMemo(() => detailsRecord && withVisiblePastors(detailsRecord, staffNames, isPastorServiceRole), [detailsRecord, staffNames]);
   const [rosterMail, setRosterMail] = useState<{ department: string; ids: string[]; matches: (position: ServicePosition) => boolean }>();
   useEffect(() => {
     if (!detailsEvent || rosterMail?.department !== departmentId || rosterMail.ids[0] !== detailsEvent.id) {
@@ -1152,7 +1155,6 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }[getActiveLanguage()];
   useEffect(() => setEventStatus(""), [departmentId]);
   const range = useMemo(() => customRange ?? schedulePeriod(today, "month"), [customRange, today]);
-  const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
   const { ids: reviewIds, control: reviewControl, refresh: refreshReviews, active: reviewActive, clear: clearReview } = useSongReviewFilter(
     canManage && scheduleView === "list" && eventsDepartmentId === departmentId ? departmentId : "", events, () => setFilter("all"));
   const filteredEvents = useMemo(() => {

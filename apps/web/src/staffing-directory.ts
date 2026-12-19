@@ -182,15 +182,23 @@ export function isChurchToolsRosterFilter(value: string): value is "emptyChurchT
   return value === "emptyChurchTools" || value === "missingPreaching";
 }
 
+export function withVisiblePastors(event: ServiceEvent, directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
+  const supplied = event.pastorNames?.filter(name => name.trim() && !isStaffingPlaceholder(name.trim()));
+  if (supplied?.length) return supplied.length === event.pastorNames?.length ? event : { ...event, pastorNames: supplied };
+  const names = new Set<string>();
+  for (const position of event.positions ?? []) {
+    if (!isPastor(position.name) || (position.responseStatus ?? position.sourceResponseStatus) === "declined") continue;
+    const label = staffingLabel(position);
+    if (isStaffingPlaceholder(label)) continue;
+    const name = (position.contactId && directory.get(position.contactId)) || label;
+    if (name) names.add(name);
+  }
+  return names.size || event.pastorNames?.length ? { ...event, pastorNames: [...names] } : event;
+}
+
 export function missingChurchToolsPreaching(event: ServiceEvent, directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
   if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return false;
-  if (event.pastorNames?.some(name => name.trim() && !isStaffingPlaceholder(name.trim()))) return false;
-  return !event.positions?.some(position => {
-    if (!isPastor(position.name) && !isPreachingRole(position.name)) return false;
-    const label = staffingLabel(position);
-    if (isStaffingPlaceholder(label) || (position.responseStatus ?? position.sourceResponseStatus) === "declined") return false;
-    return Boolean(label || (position.contactId && directory.get(position.contactId)));
-  });
+  return !withVisiblePastors(event, directory, isPastor).pastorNames?.length && !eventPreachers(event, directory).length;
 }
 
 export function hasEmptyChurchToolsRoster(event: ServiceEvent) {
