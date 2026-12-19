@@ -38,6 +38,7 @@ type SyncStatus = {
   migration?: { includePersonStatuses?: boolean; includePersonLocations?: boolean; page: number; total: number; created: number; updated: number; skipped: number; failed?: number; failedRecords?: Array<{ area: string; sourceId: string }>; complete: boolean; previewAt: string; startDate: string; endDate: string } | null;
 };
 type StaffingSyncSummary = { positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
+  breakdown?: { named: number; idOnly: number; hidden: number; vacant: number; accepted: number; pending: number };
   reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 type ChurchToolsMigrationPreview = { previewAt?: string; personStatuses?: PersonStatuses; personLocations?: {addresses:number; pins:number; invalid:number}; complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; personStatusName?: string; personStatusTarget?: StatusTarget; locationAddressAvailable?: boolean; locationPinAvailable?: boolean; locationInvalid?: boolean; unmappedFields?: string[] }> };
 
@@ -249,6 +250,9 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
           .replace("{positions}", String(staffingSummary.positions))
           .replace("{staffed}", String(staffingSummary.eventsWithPositions))
           .replace("{checked}", String(staffingSummary.eventsChecked))}</p>
+        {staffingSummary.breakdown && <p>{Object.entries(staffingSummary.breakdown).reduce(
+          (message,[key,count]) => message.replace("{" + key + "}",String(count)),
+          t("ChurchTools staffing: {named} named, {idOnly} ID only, {hidden} hidden, {vacant} vacant. Responses: {accepted} accepted, {pending} pending."))}</p>}
         {staffingSummary.unmatchedPositions && staffingSummary.mixedEventsForReview
           ? <p>{mixedRosterNotice(staffingSummary.unmatchedPositions, staffingSummary.mixedEventsForReview)}</p> : null}
         <StaffingReviewEvents key={departmentId + ":" + status?.lastSyncAt + ":" + Boolean(staffingResult)} departmentId={departmentId}

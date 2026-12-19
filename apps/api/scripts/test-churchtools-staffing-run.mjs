@@ -1,6 +1,6 @@
 // STAFFING_TEST_DATABASE_URL=... node --import tsx scripts/test-churchtools-staffing-run.mjs
 // Use a disposable PostgreSQL database. All fixture tables are session-local.
-import { churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
+import { staffingBreakdown, churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
 import assert from "node:assert/strict";
 import { createCipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import Fastify from "fastify";
@@ -14,6 +14,11 @@ assert.equal(churchToolsAssigneeName({ name:"Guest" },"Band"),"Guest");
 assert.equal(churchToolsAssigneeName({ personName:"Visible", person:{icon:"user-shield",domainType:"person",domainAttributes:{firstName:"Hidden"}} },"Audio"),concealedChurchToolsAssigneeLabel);
 assert.equal(churchToolsAssigneeName({ person:{domainType:"group",domainAttributes:{firstName:"Hidden"}} },"Audio"),"");
 assert.equal(churchToolsAssigneeName({ person:{firstName:{},lastName:"Smith"} },"Audio"),"Smith");
+assert.deepEqual(staffingBreakdown([{positions:[
+  {sourceAssigneeName:"Volunteer",sourceResponseStatus:"accepted"},
+  {sourceConcealed:true,sourceAssigneeName:"Never disclosed"},
+  {personId:"123",sourceResponseStatus:"pending"},{}
+]}]),{named:1,idOnly:1,hidden:1,vacant:1,accepted:1,pending:1});
 assert.ok(process.env.STAFFING_TEST_DATABASE_URL);
 const db = new pg.Client({ connectionString: process.env.STAFFING_TEST_DATABASE_URL });
 const app = Fastify();
@@ -59,7 +64,7 @@ try {
     await db.query("INSERT INTO churchtools_service_event_provenance VALUES($1,$2,$3,$4)", [dept, id, sourceId, instance]);
   }
   const events = [101,102].map(id => ({ id, startDate: new Date().toISOString(), name: "Service " + id, eventServices: [
-    { id: 41, serviceId: 1, name: "Test Pastor", isValid: true },
+    { id: 41, serviceId: 1, name: "Test Pastor", isAccepted: false, isValid: true },
     { id: 42, serviceId: 2, person: { domainType: "person", domainAttributes: { firstName: "Test", lastName: "Tech" } }, isValid: true },
   ] }));
   globalThis.fetch = async url => {
@@ -112,6 +117,7 @@ try {
   assert.deepEqual(pages, [1, 2]);
   assert.equal(staffing.eventsChecked, 2);
   assert.equal(staffing.positions, 4);
+  assert.deepEqual(staffing.breakdown,{named:4,idOnly:0,hidden:0,vacant:0,accepted:0,pending:2});
   assert.equal(staffing.unmatchedPositions, 1);
   assert.equal(staffing.mixedEventsForReview, 1);
   assert.equal(staffing.reviewEvents[0].id, second);
@@ -139,6 +145,7 @@ try {
   assert.equal(typeof tick, "function");
   const priorPageCount = pages.length;
   events[1].eventServices[0].name = "Scheduled Pastor";
+  events[1].eventServices[0].isAccepted = true;
   await query("UPDATE churchtools_sync_settings SET last_sync_attempt_at=now()-interval '2 hours', last_staffing_summary=NULL");
   tick();
   for (let attempt = 0; attempt < 150; attempt++) {
@@ -148,6 +155,8 @@ try {
   }
   assert.deepEqual(pages.slice(priorPageCount), [1, 2]);
   assert.equal((await roster(second))[1].sourceAssigneeName, "Scheduled Pastor");
+  assert.equal((await roster(second))[1].sourceResponseStatus,"accepted");
+  assert.deepEqual((await settings()).breakdown,{named:4,idOnly:0,hidden:0,vacant:0,accepted:1,pending:1});
   assert.equal((await settings()).reviewEvents[0].title, "Current title");
   assert.deepEqual((await roster(second))[0], local);
   tick();

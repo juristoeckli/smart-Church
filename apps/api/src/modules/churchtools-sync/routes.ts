@@ -13,7 +13,7 @@ import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGrou
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
-import { churchToolsAssigneeName, isConcealedChurchToolsPerson, unresolvedAssignment } from "./event-assignee.js";
+import { churchToolsAssigneeName, isConcealedChurchToolsPerson, staffingBreakdown, unresolvedAssignment } from "./event-assignee.js";
 import { readEventIndex } from "./event-index.js";
 import { churchToolsStaffingAssignmentId, churchToolsStaffingRef, reconcileChurchToolsStaffing, reviewManagedChurchToolsStaffing, uniqueChurchToolsStaffingRefs,
   type ChurchToolsStaffingCandidate, type StoredChurchToolsStaffingPosition } from "./event-staffing-repair.js";
@@ -1887,6 +1887,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             positions: activeServices.reduce((count, event) => count + event.positions.length, 0),
             eventsWithPositions: activeServices.filter(event => event.positions.length > 0).length,
             eventsChecked: activeServices.length,
+            breakdown: staffingBreakdown(activeServices),
           };
           // Persist counts and IDs with the roster. Resolve current local event titles when viewing settings.
           await db.query(`UPDATE churchtools_sync_settings SET last_sync_at=clock_timestamp(),last_sync_error=NULL,
