@@ -28,11 +28,15 @@ export function staffingDirectory(contacts: readonly Contact[]) {
     [contact.id, [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim()]));
 }
 
-export function responsiblePeople(event: ServiceEvent, directory: ReadonlyMap<string, string>) {
-  return responsibleIdsForEvent(event).flatMap(id => {
+export function responsiblePeople(event: ServiceEvent, directory: ReadonlyMap<string, string>, unavailableLabel?: string) {
+  const ids = responsibleIdsForEvent(event);
+  const people: { id?: string; name: string }[] = ids.flatMap(id => {
     const name = directory.get(id);
     return name ? [{ id, name }] : [];
   });
+  const missing = ids.length - people.length;
+  if (missing && unavailableLabel) people.push({ name: unavailableLabel + " (" + missing + ")" });
+  return people;
 }
 
 function isStaffingPlaceholder(value?: string) {

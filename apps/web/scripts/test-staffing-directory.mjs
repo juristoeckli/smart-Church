@@ -53,6 +53,9 @@ assert.ok(matchesResponsibility({ responsibleContactIds: [], responsibleContactI
 const people = responsiblePeople({ responsibleContactId:"2", responsibleContactIds:["1","2","1","3","unknown"] }, names);
 assert.deepEqual(people, [{id:"1",name:"Pat Example"},{id:"2",name:"Sam Test"}]);
 assert.deepEqual(responsiblePeople({ responsibleContactId:"2" }, names), [people[1]]);
+assert.deepEqual(responsiblePeople({ responsibleContactIds:["1","3","unknown","3"] }, names, "Unavailable"),
+  [people[0], { name:"Unavailable (2)" }]);
+assert.deepEqual(responsiblePeople({ responsibleContactId:"unknown" }, names, "Unavailable"), [{ name:"Unavailable (1)" }]);
 assert.deepEqual(responsiblePeople({ responsibleContactId:"2", responsibleContactIds:[] }, names), []);
 const role = values => staffingAssignment({name:"Audio", ...values}, names);
 assert.equal(role({ guestAssigneeName:"Guest" }).status, "Assigned");

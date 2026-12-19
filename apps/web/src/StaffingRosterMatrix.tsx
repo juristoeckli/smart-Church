@@ -23,6 +23,7 @@ export function buildStaffingMatrix(
   formatDate: (date: string) => string,
   formatTime: (event: ServiceEvent) => string,
   settings: ReadonlyMap<string, { name: string; sortOrder: number }> = new Map(),
+  unavailableLabel?: string,
 ): StaffingMatrix {
   const names = staffingDirectory(contacts);
   const categories = new Map<string, string>();
@@ -39,7 +40,7 @@ export function buildStaffingMatrix(
       if (current) current.push(role);
       else roles.set(key, [role]);
     });
-    const people = responsiblePeople(event, names);
+    const people = responsiblePeople(event, names, unavailableLabel);
     // ChurchTools may supply event-level names without individual service positions.
     // Never bring back rows whose positions were excluded by the active filters.
     if (!roles.size && (event.positions?.length || (!people.length && !event.pastorNames?.some(name => name.trim())))) return [];

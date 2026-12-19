@@ -17,10 +17,10 @@ export function staffingPlaceholder(name?: string) {
 }
 
 export function ResponsiblePeople({ people, openPerson }: {
-  people: { id: string; name: string }[]; openPerson?: (id: string) => void;
+  people: { id?: string; name: string }[]; openPerson?: (id: string) => void;
 }) {
-  return <>{people.map(({ id, name }, index) => <span key={id} data-no-translate>
-    {index > 0 && ", "}{openPerson
+  return <>{people.map(({ id, name }, index) => <span key={id ?? "unavailable"} data-no-translate>
+    {index > 0 && ", "}{id && openPerson
       ? <button type="button" className="staffing-person-link" onClick={() => openPerson(id)}>{name}</button>
       : name}
   </span>)}</>;
