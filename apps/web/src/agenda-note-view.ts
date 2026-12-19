@@ -14,8 +14,27 @@ export function readTeamPreference(key: string) {
   if (!key) return "";
   try {
     const value = window.sessionStorage.getItem(key) ?? "";
-    return /^(local|import):.+/u.test(value) ? value : "";
+    return teamIds(value).length ? value : "";
   } catch { return ""; }
+}
+
+export function teamIds(focus: string): string[] {
+  const valid = (id: unknown): id is string => typeof id === "string" && /^(local|import):.+/u.test(id);
+  if (!focus.startsWith("teams:")) return valid(focus) ? [focus] : [];
+  try {
+    const ids: unknown = JSON.parse(focus.slice(6));
+    return Array.isArray(ids) && ids.every(valid) ? [...new Set<string>(ids)] : [];
+  } catch { return []; }
+}
+
+export function teamSelection(choices: { id: string; label: string }[], focus: string) {
+  const wanted = new Set(teamIds(focus));
+  const selected = choices.filter(choice => wanted.has(choice.id));
+  return {
+    missing: Boolean(focus && (!wanted.size || selected.length !== wanted.size)),
+    includes: (id: string) => !focus || wanted.has(id),
+    label: selected.map(choice => choice.label).join(" + "),
+  };
 }
 
 export function noteChoices(columns: { key: string; label: string }[], imported: string[]) {

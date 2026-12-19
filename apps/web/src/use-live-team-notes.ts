@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { noteChoices } from "./agenda-note-view";
+import { noteChoices, teamSelection } from "./agenda-note-view";
 import type { ServiceEvent } from "@smart-church/contracts";
 
 type Note = { itemId: string; category: string; categoryKey?: string; note: string };
@@ -38,17 +38,17 @@ export function useLiveTeamNotes(event: ServiceEvent, departmentId: string, visi
   const imported = [...new Set((data?.importedNotes ?? []).map(n => n.category))].sort((a,b) => a.localeCompare(b));
   const choices = noteChoices(columns, imported);
   const active = focus;
-  const missing = Boolean(focus && !choices.some(choice => choice.id === focus));
+  const selection = teamSelection(choices, focus);
   return {
-    choices, active, missing, loaded: Boolean(data),
+    choices, active, missing: selection.missing, label: selection.label, loaded: Boolean(data),
     unavailable: Boolean(scope && snapshot?.scope === scope && !data),
     forItem(id?: string) {
       if (!id || !data) return [];
       const local = data.notes.filter(n => n.itemId === id);
-      const selected = columns.filter(c => !active || active === "local:" + c.key).flatMap(column => local
+      const selected = columns.filter(c => selection.includes("local:" + c.key)).flatMap(column => local
         .filter(n => (n.categoryKey ?? n.category.toLowerCase()) === column.key)
         .map(n => ({ ...n, category: column.label })));
-      return [...selected, ...(data.importedNotes ?? []).filter(n => n.itemId === id && (!active || active === "import:" + n.category))].filter(n => n.note.trim());
+      return [...selected, ...(data.importedNotes ?? []).filter(n => n.itemId === id && selection.includes("import:" + n.category))].filter(n => n.note.trim());
     },
   };
 }

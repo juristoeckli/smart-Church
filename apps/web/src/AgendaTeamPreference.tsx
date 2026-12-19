@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { getActiveLanguage } from "./i18n";
-import { readTeamPreference, type NoteView } from "./agenda-note-view";
+import { readTeamPreference, teamIds, type NoteView } from "./agenda-note-view";
 
 const labels = {
   en: ["Use this team for other events in this tab", "Clear default team", "Team unavailable for this event"],
@@ -24,6 +24,28 @@ export function useTeamPreference(accountId: string | undefined, departmentId: s
 }
 
 export function unavailableTeam() { return labels[getActiveLanguage()][2]; }
+
+export function AgendaTeamPicker({ view, choices, disabled }: {
+  view: NoteView; choices: { id: string; label: string }[]; disabled?: boolean;
+}) {
+  if (choices.length < 2) return null;
+  const wanted = new Set(teamIds(view.focus));
+  const selected = choices.filter(choice => !view.focus || wanted.has(choice.id));
+  return <details>
+    <summary>{{ en: "Choose teams", de: "Teams auswählen", fr: "Choisir les équipes", it: "Scegli squadre" }[getActiveLanguage()]} · {selected.length}</summary>
+    {choices.map(choice => {
+      const checked = !view.focus || wanted.has(choice.id);
+      return <label key={choice.id} className="event-all-day-toggle">
+        <input type="checkbox" checked={checked} disabled={disabled || (checked && selected.length === 1)}
+          onChange={event => {
+            const next = choices.filter(item => item.id === choice.id ? event.currentTarget.checked : !view.focus || wanted.has(item.id));
+            view.setFocus(next.length === 1 ? next[0].id : "teams:" + JSON.stringify(next.map(item => item.id)));
+          }} />
+        <span data-no-translate>{choice.label}</span>
+      </label>;
+    })}
+  </details>;
+}
 
 export function AgendaTeamPreference({ view, missing }: { view: NoteView; missing: boolean }) {
   if (!view.remember) return null;

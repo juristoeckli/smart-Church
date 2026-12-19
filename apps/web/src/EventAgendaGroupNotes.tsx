@@ -1,5 +1,5 @@
-import { AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
-import { noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
+import { AgendaTeamPicker, AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
+import { teamSelection, noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
 import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
 import { Fragment, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage } from "./i18n";
@@ -106,10 +106,11 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
   const managingColumns = working || Boolean(edit);
   const canManage = payload?.canManage === true;
   const choicesForView = noteChoices(columns, importedColumns);
-  const missing = Boolean(focus && !choicesForView.some(choice => choice.id === focus));
+  const selection = teamSelection(choicesForView, focus);
+  const missing = selection.missing;
   const selected = focus;
-  const local = columns.filter(column => !selected || selected === "local:" + column.key);
-  const imported = importedColumns.filter(label => !selected || selected === "import:" + label);
+  const local = columns.filter(column => selection.includes("local:" + column.key));
+  const imported = importedColumns.filter(label => selection.includes("import:" + label));
   const span = 4 + local.length + imported.length;
   const filtered = notesOnly && choicesForView.length > 0;
   const visible = new Set<number>();
@@ -221,9 +222,11 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
     {choicesForView.length > 0 && <div className="form-actions">
       <label>{view}<select value={selected} disabled={managingColumns} onChange={event => setFocus(event.target.value)}>
         {missing && <option value={focus} disabled>{unavailableTeam()}</option>}
+        {!missing && focus.startsWith("teams:") && <option value={focus} data-no-translate>{selection.label}</option>}
         <option value="">{all}</option>
         {choicesForView.map(choice => <option key={choice.id} value={choice.id} data-no-translate>{choice.label}</option>)}
       </select></label>
+      <AgendaTeamPicker view={noteView} choices={choicesForView} disabled={managingColumns} />
       {!managingColumns && <AgendaTeamPreference view={noteView} missing={missing} />}
       <label><input type="checkbox" checked={notesOnly} disabled={managingColumns}
         onChange={event => setNotesOnly(event.target.checked)} />{withNotes}</label>
@@ -231,19 +234,19 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
         disabled={managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
           if (table.current) setBlocked(!printAgendaView(table.current, title,
-            [context, choicesForView.find(choice => choice.id === selected)?.label ?? all, filtered && withNotes].filter(Boolean).join(" · ")));
+            [context, selection.label || all, filtered && withNotes].filter(Boolean).join(" · ")));
         }}>{print}</button>
       <button className="button button-secondary" type="button"
         disabled={loading || managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
-          if (table.current) downloadAgendaView(table.current, [title, context, choicesForView.find(choice => choice.id === selected)?.label ?? all].join("-"));
+          if (table.current) downloadAgendaView(table.current, [title, context, selection.label || all].join("-"));
         }}>{downloadLabels[getActiveLanguage()]}</button>
       <button className="button button-secondary" type="button"
         disabled={pdfState === "working" || loading || managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
           if (!table.current) return;
           setPdfState("working");
-          const subtitle = [context, choicesForView.find(choice => choice.id === selected)?.label ?? all, filtered && withNotes]
+          const subtitle = [context, selection.label || all, filtered && withNotes]
             .filter(Boolean).join(" · ");
           void downloadAgendaViewPdf(table.current, title, subtitle, pdfNotes)
             .then(() => setPdfState("idle"), () => setPdfState("failed"));
