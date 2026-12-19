@@ -1814,7 +1814,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 if (mixed.unmatched && !event.cancelled) {
                   unmatchedPositions += mixed.unmatched;
                   mixedEventsForReview++;
-                  if (reviewEvents.length < 50) reviewEvents.push({
+                  reviewEvents.push({
                     id: migrated.id, title: migrated.title, date: migrated.date, time: migrated.time, unmatched: mixed.unmatched,
                   });
                 }
@@ -1901,7 +1901,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
         if (groupVisibilityChanged) deps.realtime.publish("core:groups:changed", departmentId, { action: "group-visibility-changed" });
-        return { people: people.length, groups: groups.length, services: services.length, resources: resources.length, staffing };
+        return { people: people.length, groups: groups.length, services: services.length, resources: resources.length,
+          staffing: { ...staffing, reviewEvents: reviewEvents.slice(0, 50), reviewTotal: reviewEvents.length } };
       } catch (error) {
         await statusError(departmentId, error instanceof Error ? error.message : "Sync failed.");
         throw error;
@@ -3908,7 +3909,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const booking = JSON.parse(decrypt(result.rows[0].encrypted_snapshot)) as ChurchToolsBookingHistory;
       return reply.header("Cache-Control", "private, no-store").send({ booking });
     });
-    routes.get("/api/modules/sync/churchtools", async (request, reply) => {
+    routes.get<{ Querystring: { reviewPage?: number } }>("/api/modules/sync/churchtools", {
+      schema: { querystring: { type: "object", properties: { reviewPage: { type: "integer", minimum: 1, maximum: 400 } } } },
+    }, async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
       const dept = await department(request, reply, true); if (!dept) return reply;
       const result = await pool!.query("SELECT s.instance_url,s.enabled,s.sync_interval_minutes,s.last_sync_at,s.last_staffing_summary,s.last_sync_error,(SELECT count(*)::int FROM contacts c WHERE c.department_id=s.department_id AND c.source_system='churchtools') AS people_count,(SELECT count(*)::int FROM church_groups g WHERE g.department_id=s.department_id AND g.source_system='churchtools') AS group_count,(SELECT count(*)::int FROM service_events e WHERE e.department_id=s.department_id AND e.source_system='churchtools') AS service_count,(SELECT count(*)::int FROM bookable_resources r WHERE r.department_id=s.department_id AND r.source_system='churchtools') AS resource_count FROM churchtools_sync_settings s WHERE s.department_id=$1", [dept]);
       const row = result.rows[0];
@@ -3916,15 +3920,22 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const migration = migrationResult.rows[0];
       const staffing = row?.last_staffing_summary;
       if (staffing?.reviewEvents?.length) {
-        const { rows } = await pool!.query(`SELECT e.id, e.title, e.event_date::text AS date,
+        const { rows: [page] } = await pool!.query(`WITH visible AS (
+          SELECT e.id, e.title, e.event_date::text AS date,
             CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time, item.unmatched
           FROM jsonb_to_recordset($2::jsonb) AS item(id uuid, unmatched integer)
           JOIN service_events e ON e.id=item.id AND e.department_id=$1
           JOIN churchtools_service_event_provenance p ON p.event_id=e.id AND p.department_id=e.department_id
             AND p.instance_url=$3
-          WHERE e.cancelled_at IS NULL ORDER BY e.event_date,e.start_time,e.id LIMIT 50`,
-          [dept, JSON.stringify(staffing.reviewEvents), row.instance_url]);
-        staffing.reviewEvents = rows;
+          WHERE e.cancelled_at IS NULL
+        ), selected AS (
+          SELECT * FROM visible ORDER BY date,time,id LIMIT 50 OFFSET $4
+        )
+        SELECT (SELECT count(*)::int FROM visible) AS total,
+          COALESCE(jsonb_agg(selected ORDER BY date,time,id),'[]'::jsonb) AS events FROM selected`,
+          [dept, JSON.stringify(staffing.reviewEvents), row.instance_url, ((request.query.reviewPage ?? 1) - 1) * 50]);
+        staffing.reviewEvents = page.events;
+        staffing.reviewTotal = page.total;
       }
       return row ? { configured: true, staffing, instanceUrl: row.instance_url, enabled: row.enabled, syncIntervalMinutes: row.sync_interval_minutes, lastSyncAt: row.last_sync_at, lastSyncError: row.last_sync_error, peopleCount: row.people_count, groupCount: row.group_count, serviceCount: row.service_count, resourceCount: row.resource_count, migration: migration ? { includePersonStatuses: migration.include_person_statuses, includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null } : { configured: false, enabled: false, syncIntervalMinutes: 60, peopleCount: 0, groupCount: 0, serviceCount: 0, resourceCount: 0, migration: migration ? { includePersonStatuses: migration.include_person_statuses, includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null };
     });

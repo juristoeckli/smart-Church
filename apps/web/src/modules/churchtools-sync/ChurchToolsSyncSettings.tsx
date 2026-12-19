@@ -1,3 +1,4 @@
+import { StaffingReviewEvents, type ReviewEvent } from "./StaffingReviewEvents";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, Database, RefreshCw, Trash2 } from "lucide-react";
 import { formatUserDate } from "../../date-format";
@@ -37,7 +38,7 @@ type SyncStatus = {
   migration?: { includePersonStatuses?: boolean; includePersonLocations?: boolean; page: number; total: number; created: number; updated: number; skipped: number; failed?: number; failedRecords?: Array<{ area: string; sourceId: string }>; complete: boolean; previewAt: string; startDate: string; endDate: string } | null;
 };
 type StaffingSyncSummary = { positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
-  reviewEvents?: { id: string; title: string; date: string; time: string; unmatched: number }[] };
+  reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 type ChurchToolsMigrationPreview = { previewAt?: string; personStatuses?: PersonStatuses; personLocations?: {addresses:number; pins:number; invalid:number}; complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; personStatusName?: string; personStatusTarget?: StatusTarget; locationAddressAvailable?: boolean; locationPinAvailable?: boolean; locationInvalid?: boolean; unmappedFields?: string[] }> };
 
 function shiftUtcYear(years: number) {
@@ -250,14 +251,8 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
           .replace("{checked}", String(staffingSummary.eventsChecked))}</p>
         {staffingSummary.unmatchedPositions && staffingSummary.mixedEventsForReview
           ? <p>{mixedRosterNotice(staffingSummary.unmatchedPositions, staffingSummary.mixedEventsForReview)}</p> : null}
-        {Boolean(staffingSummary.reviewEvents?.length) && <details>
-          <summary>{staffingSummary.reviewEvents?.length} / {staffingSummary.mixedEventsForReview} · {t("Events")}</summary>
-          <ul>{staffingSummary.reviewEvents?.map(event => {
-            const label = <span data-no-translate>{formatUserDate(event.date)} {event.time} · {event.title} ({event.unmatched})</span>;
-            return <li key={event.id}>{onOpenEvent ? <button className="button button-secondary" type="button"
-              onClick={() => onOpenEvent(event.id)}>{label}</button> : label}</li>;
-          })}</ul>
-        </details>}
+        <StaffingReviewEvents key={departmentId + ":" + status?.lastSyncAt + ":" + Boolean(staffingResult)} departmentId={departmentId}
+          initial={staffingSummary} onOpenEvent={onOpenEvent} lastSyncAt={status?.lastSyncAt} reload={load} />
         {Boolean(staffingSummary.skippedAmbiguousRoster) && <p>{t("Skipped {count} event matches that had local staffing, an existing ChurchTools link, or multiple matching local events.")
           .replace("{count}", String(staffingSummary.skippedAmbiguousRoster))}</p>}
         {staffingSummary.eventsChecked > 0 && <p>{t("If you expected more roles, check the ChurchTools account’s event and service-group visibility.")}</p>}

@@ -155,6 +155,39 @@ try {
   assert.deepEqual(await roster(second), savedRoster);
   await query("UPDATE service_events SET cancelled_at=now() WHERE id=$1", [second]);
   assert.deepEqual((await settings()).reviewEvents, []);
+  // The original second event is cancelled. A foreign location and an outdated
+  // ChurchTools connection must not take slots or contribute to the review total.
+  const visible = Array.from({ length: 53 }, (_, index) => ({
+    id: randomUUID(), date: index % 3, hour: 9 + index % 2, unmatched: 1 + index % 4,
+  }));
+  const seeded = [
+    ...visible,
+    { id: randomUUID(), date: 0, hour: 8, department: randomUUID(), unmatched: 1 },
+    { id: randomUUID(), date: 0, hour: 8, instance: "https://previous.example.test", unmatched: 1 },
+  ];
+  for (const [index, row] of seeded.entries()) {
+    const location = row.department ?? dept;
+    await query("INSERT INTO service_events(id,department_id,title,event_date,start_time,is_all_day) VALUES($1,$2,$3,CURRENT_DATE+$4::int,make_time($5::int,0,0),false)",
+      [row.id, location, "Review " + index, row.date, row.hour]);
+    await query("INSERT INTO churchtools_service_event_provenance VALUES($1,$2,$3,$4)",
+      [location, row.id, String(index + 300), row.instance ?? instance]);
+  }
+  const reviewEvents = [{ id: second, unmatched: 1 }, ...seeded.map(({ id, unmatched }) => ({ id, unmatched }))];
+  await query("UPDATE churchtools_sync_settings SET last_staffing_summary=$1::jsonb WHERE department_id=$2", [
+    JSON.stringify({ ...saved, reviewEvents, mixedEventsForReview: reviewEvents.length,
+      unmatchedPositions: reviewEvents.reduce((sum, item) => sum + item.unmatched, 0) }), dept,
+  ]);
+  const expected = visible.sort((a, b) => a.date - b.date || a.hour - b.hour || a.id.localeCompare(b.id));
+  const reviewPage = page => app.inject({ method: "GET", url: "/api/modules/sync/churchtools?reviewPage=" + page, headers: { admin: "yes" } });
+  for (const page of [1, 2]) {
+    const result = await reviewPage(page);
+    assert.equal(result.statusCode, 200, result.body);
+    const summary = result.json().staffing;
+    assert.equal(summary.reviewTotal, expected.length);
+    const entries = rows => rows.map(({ id, unmatched }) => ({ id, unmatched }));
+    assert.deepEqual(entries(summary.reviewEvents), entries(expected.slice((page - 1) * 50, page * 50)));
+  }
+  assert.equal((await reviewPage(0)).statusCode, 400);
   console.log("PASS manual and scheduled staffing sync, paging, mixed roster, review persistence and failed sync recovery");
 } finally {
   globalThis.fetch = originalFetch;
