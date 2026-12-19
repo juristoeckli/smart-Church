@@ -1897,9 +1897,19 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               }
               continue;
             }
-            const found = await db.query<{ id: string; positions: StoredChurchToolsStaffingPosition[] }>(
-              "SELECT id,positions FROM service_events WHERE department_id=$1 AND source_system='churchtools' AND source_id=$2 FOR UPDATE",
+            const found = await db.query<{ id: string; positions: StoredChurchToolsStaffingPosition[]; already_linked: boolean }>(
+              `SELECT e.id,e.positions,EXISTS (
+                 SELECT 1 FROM churchtools_service_event_provenance p
+                 WHERE p.event_id=e.id AND p.department_id=e.department_id
+               ) AS already_linked
+               FROM service_events e WHERE e.department_id=$1 AND e.source_system='churchtools' AND e.source_id=$2 FOR UPDATE OF e`,
               [departmentId, event.sourceId]);
+            // The verified source pair was handled above. Never let a legacy ID
+            // overwrite a migrated event tied to another source or connection.
+            if (found.rows.some(row => row.already_linked)) {
+              skippedAmbiguousRoster++;
+              continue;
+            }
             const data = [departmentId, event.title.slice(0, 160), event.date, event.isAllDay ?? false, event.start, event.end, event.location.slice(0, 160), event.description, event.room.slice(0, 160), JSON.stringify(positions), event.hasEmbeddedAgenda ? JSON.stringify(event.timePlan) : null, event.sourceId];
             if (found.rowCount) {
               await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=$11::jsonb,time_plan=COALESCE($12::jsonb,time_plan),updated_at=now() WHERE id=$1 AND department_id=$2", [found.rows[0].id, departmentId, ...data.slice(1, 11)]);

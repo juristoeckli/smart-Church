@@ -378,6 +378,11 @@ try {
   assert.deepEqual((await settings()).emptyRosterEvents,[]);
   await runRoster();
   assert.deepEqual((await settings()).emptyRosterEvents,[]);
+  globalThis.fetch=normalSource;
+  await runRoster();
+  assert.equal((await settings()).skippedAmbiguousRoster,1);
+  assert.deepEqual(await roster(event),beforeEmpty);
+  assert.equal((await refreshEvent()).statusCode,404);
   await query("UPDATE churchtools_service_event_provenance SET instance_url=$2 WHERE event_id=$1",[event,instance]);
   await query("UPDATE service_events SET source_system=null,source_id=null WHERE id=$1",[event]);
   reads=0;
