@@ -2083,6 +2083,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           </>}
           {canManage && comparisonAvailable && eventsDepartmentId === departmentId && markedStaffingEventIds.length >= 2 &&
             <MultiEventStaffing key={departmentId + ":" + markedStaffingEventIds.join(",")} eventIds={markedStaffingEventIds}
+              markedEvents={events.filter(item => staffingComparison.marked.has(item.id))}
               roles={staffingRoleCatalog.roles} contacts={contacts} groups={staffingGroups} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
               onApplied={(result, keepSelection) => {
                 if (!keepSelection) setStaffingComparison({ marked: new Set(), onlyMarked: false });

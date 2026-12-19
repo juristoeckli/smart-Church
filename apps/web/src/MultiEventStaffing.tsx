@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import type { Contact } from "@smart-church/contracts";
+import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
 import type { ServiceStaffingRole } from "./StaffingRoleCatalog";
@@ -52,7 +52,7 @@ const exclusionLabels = {
   fr: ["Exclure", "Rétablir", "Exclus de cette affectation"],
   it: ["Escludi", "Ripristina", "Esclusi da questa assegnazione"],
 };
-function eventDetails(row: PreviewRow) {
+function eventDetails(row: Pick<PreviewRow, "eventDate" | "startTime" | "endTime" | "allDay" | "location" | "room">) {
   const time = row.allDay ? translate("events.allDay") : [row.startTime, row.endTime].filter(Boolean).join("–");
   return [row.eventDate && formatUserDate(row.eventDate), time, row.location, row.room].filter(Boolean).join(" · ");
 }
@@ -69,8 +69,9 @@ const reasonKey = {
 } as const;
 const personName = (person: Contact) => [person.firstName, person.lastName].filter(Boolean).join(" ");
 
-export function MultiEventStaffing({ eventIds, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
+export function MultiEventStaffing({ eventIds, markedEvents, roles, contacts, groups, departmentId, csrfToken, t, onApplied }: {
   eventIds: readonly string[];
+  markedEvents: ServiceEvent[];
   roles: readonly ServiceStaffingRole[];
   contacts: readonly Contact[];
   groups: readonly StaffingCandidateGroup[];
@@ -96,6 +97,12 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
 
   const availablePeople = useMemo(() => contacts.filter(person => !person.archivedAt)
     .sort((a, b) => personName(a).localeCompare(personName(b)) || a.id.localeCompare(b.id)), [contacts]);
+  const dates = useMemo(() => [...markedEvents].sort((a,b) => a.eventDate.localeCompare(b.eventDate)
+    || a.startTime.localeCompare(b.startTime) || a.title.localeCompare(b.title)), [markedEvents]);
+  const rolesByEvent = new Map(dates.map(event => [event.id, new Set((event.positions ?? [])
+    .filter(position => position.name.trim() && position.staffingRoleId)
+    .map(position => position.staffingRoleId!.toLowerCase()))]));
+  const hasRole = (id: string, role: string) => rolesByEvent.get(id)?.has(role.toLowerCase());
   const roleOptions = roles.filter(role => !role.archivedAt);
   const groupsRequired = restrictedStaffingRoleIds([{ staffingRoleId }], roleOptions);
   const groupCandidates = useStaffingRoleCandidates(departmentId, groupsRequired);
@@ -107,7 +114,7 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
   const input = { eventIds: included, staffingRoleId, contactId, occupied, confirm,
     slotChoices: Object.entries(slots).filter(([id]) => included.includes(id)).map(([eventId, positionIndex]) => ({ eventId, positionIndex })) };
   const key = JSON.stringify(input);
-  const canReview = included.length > 0 && eventIds.length >= 2 && eventIds.length <= maxEvents && roleOptions.some(role => role.id === staffingRoleId)
+  const canReview = included.length > 0 && eventIds.length >= 2 && included.length <= maxEvents && roleOptions.some(role => role.id === staffingRoleId)
     && availablePeople.some(contact => contact.id === contactId) && groupCandidates.allowed(contactId);
   const canApply = canReview && review?.key === key && review.result.readyCount > 0;
 
@@ -115,6 +122,15 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
     setSlots({});
     setReview(undefined);
     setError("");
+  }
+
+  function chooseDates(ids: readonly string[]) {
+    const chosen = new Set(ids);
+    setExcluded(dates.filter(item => !chosen.has(item.id)).map(item => ({
+      eventId: item.id, title: item.title, eventDate: item.eventDate, startTime: item.startTime,
+      endTime: item.endTime, allDay: item.isAllDay, location: item.location, status: "unavailable",
+    })));
+    clearReview();
   }
 
   async function request(kind: "preview" | "apply") {
@@ -162,13 +178,13 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
     {open && <div className="event-multi-staffing-body">
       <form onSubmit={submit}>
         <p>{translate("events.multiStaffSelection").replace("{count}", String(eventIds.length))}</p>
-        {eventIds.length > maxEvents && <p role="status">{translate("events.multiStaffLimit").replace("{count}", String(maxEvents))}</p>}
+        {included.length > maxEvents && <p role="status">{translate("events.multiStaffLimit").replace("{count}", String(maxEvents))}</p>}
         <fieldset disabled={Boolean(busy)} className="event-multi-staffing-fields">
           <label>{translate("events.multiStaffRole")}<select required value={staffingRoleId} onChange={event => {
             setStaffingRoleId(event.currentTarget.value); setContactId(""); clearReview();
           }}>
             <option value="">{translate("events.multiStaffChooseRole")}</option>
-            {roleOptions.map(role => <option value={role.id} key={role.id}>{role.name}{role.category ? " · " + role.category : ""}</option>)}
+            {roleOptions.map(role => <option value={role.id} key={role.id}>{role.name}{role.category ? " · " + role.category : ""} ({dates.filter(item => hasRole(item.id, role.id)).length}/{dates.length})</option>)}
           </select></label>
           {groupCandidates.incomplete && <p role="status">{translate(groupCandidates.loading ? "events.strictGroupsLoading" : "events.strictGroupsUnavailable")} {!groupCandidates.loading && <button type="button" onClick={groupCandidates.retry}>{translate("events.strictGroupsRetry")}</button>}</p>}
           <label>{translate("events.multiStaffFindPerson")}<input type="search" value={contactSearch} maxLength={120}
@@ -196,6 +212,23 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
           <label className="qualification-manager-active"><input type="checkbox" checked={keepSelection}
             onChange={event => setKeepSelection(event.currentTarget.checked)} />{translate("events.multiStaffKeep")}</label>
         </fieldset>
+        <details className="event-staffing-dates">
+          <summary>{translate("events.gathering")} ({included.length}/{eventIds.length})</summary>
+          <fieldset disabled={Boolean(busy)}>
+            <button type="button" className="button button-quiet" onClick={() => chooseDates(eventIds)}>{restore} ({eventIds.length})</button>
+            <button type="button" className="button button-quiet" disabled={!staffingRoleId}
+              onClick={() => chooseDates(dates.filter(item => !item.cancelledAt && !item.importedFrom && hasRole(item.id, staffingRoleId)).map(item => item.id))}>
+              {({ en: "Only editable events with this role", de: "Nur bearbeitbare Termine mit diesem Dienst", fr: "Événements modifiables avec ce rôle", it: "Solo eventi modificabili con questo ruolo" })[getActiveLanguage()]}
+            </button>
+            {dates.map(item => <label key={item.id}>
+              <input type="checkbox" checked={included.includes(item.id)}
+                onChange={e => chooseDates(e.target.checked ? [...included, item.id] : included.filter(id => id !== item.id))} />
+              <span data-no-translate>{item.title} · {eventDetails({ ...item, allDay: item.isAllDay })}</span>
+              {(item.cancelledAt || item.importedFrom) ? <small>{translate("events.multiStaffUnavailable")}</small>
+                : staffingRoleId && !hasRole(item.id, staffingRoleId) && <small>{translate("events.multiStaffMissing")}</small>}
+            </label>)}
+          </fieldset>
+        </details>
         <button className="button button-secondary" type="submit" disabled={!canReview || Boolean(busy)}>{translate("events.multiStaffPreview")}</button>
       </form>
       {error && <p role="alert" className="user-access-feedback user-access-feedback-error">{error}</p>}
