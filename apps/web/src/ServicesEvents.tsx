@@ -47,6 +47,7 @@ import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
 import { VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./VolunteerAvailability";
+import { MissingAttendance } from "./MissingAttendance";
 import { EventDateRangeControls, rangeLabel } from "./EventDateRangeControls";
 import { schedulePeriod, withinScheduleRange, type EventDateRange } from "./event-date-range";
 import { buildStaffingMatrix, StaffingRosterMatrix, CompareStaffingEvent } from "./StaffingRosterMatrix";
@@ -1608,7 +1609,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     try {
       const response = await fetch(`/api/events/${attendanceEvent.id}/attendance`, {
         method: "PUT",
-        headers: { "content-type": "application/json", "x-department-id": departmentId },
+        headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
         body: JSON.stringify({ adults: Number(attendanceAdults), children: Number(attendanceChildren) }),
       });
       const result = await response.json() as { attendanceAdults?: number; attendanceChildren?: number; attendanceRecordedAt?: string; error?: string };
@@ -2003,8 +2004,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             </div>
             <button className="button button-secondary" type="button" onClick={downloadAttendanceReport} disabled={attendanceEvents.length === 0}><Download size={15} />{translate("events.exportAttendance")}</button>
           </div>
+          {canManage && eventsDepartmentId === departmentId && !attendanceDatesInvalid && !isLoading && !loadError &&
+            <MissingAttendance key={departmentId} events={filteredEvents} today={today} from={attendanceFrom} to={attendanceTo}
+              responsible={responsibleName} onOpen={setDetailsEvent} onRecord={openAttendance} />}
           <div className="table-scroll"><table className="people-table event-table attendance-report-table"><thead><tr><th>{translate("events.date")}</th><th>{translate("events.gathering")}</th><th>{translate("events.type")}</th><th>{translate("events.adults")}</th><th>{translate("events.children")}</th><th>{translate("events.total")}</th><th>{translate("events.recordedAt")}</th></tr></thead><tbody>
-            {attendanceEvents.map((event) => <tr key={event.id}><td>{formatEventDate(event.eventDate)}</td><td>{event.title}</td><td>{eventKindLabel(event.kind)}</td><td>{event.attendanceAdults ?? 0}</td><td>{event.attendanceChildren ?? 0}</td><td>{(event.attendanceAdults ?? 0) + (event.attendanceChildren ?? 0)}</td><td>{event.attendanceRecordedAt ? formatUserDate(event.attendanceRecordedAt, true) : "—"}</td></tr>)}
+            {attendanceEvents.map((event) => <tr key={event.id}><td>{formatEventDate(event.eventDate)}</td><td><button className="event-name-trigger" type="button" onClick={() => setDetailsEvent(event)}>{event.title}</button></td><td>{eventKindLabel(event.kind)}</td><td>{event.attendanceAdults ?? 0}</td><td>{event.attendanceChildren ?? 0}</td><td>{(event.attendanceAdults ?? 0) + (event.attendanceChildren ?? 0)}</td><td>{event.attendanceRecordedAt ? formatUserDate(event.attendanceRecordedAt, true) : "—"}</td></tr>)}
             {attendanceEvents.length === 0 && <tr><td colSpan={7} className="empty-state">{isLoading ? translate("events.loading") : translate("events.attendanceReportEmpty")}</td></tr>}
           </tbody></table></div>
         </div> : scheduleView === "month" ? <div className="schedule-calendar" aria-label={translate("events.calendarLabel")}>
