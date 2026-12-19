@@ -14,11 +14,12 @@ export const responsibilityFilters = [
 export function matchesResponsibility(event: ServiceEvent, filter: string, directory: ReadonlyMap<string, string>) {
   if (!filter) return true;
   const ids = responsibleIdsForEvent(event);
+  const count = ids.length + archivedCount(event);
   switch (filter) {
-    case "unassigned": return ids.length === 0;
-    case "assigned": return ids.length > 0;
-    case "shared": return ids.length > 1;
-    case "unavailable": return ids.some(id => !directory.get(id));
+    case "unassigned": return count === 0;
+    case "assigned": return count > 0;
+    case "shared": return count > 1;
+    case "unavailable": return count > ids.length || ids.some(id => !directory.get(id));
     default: return ids.includes(filter);
   }
 }
@@ -28,13 +29,17 @@ export function staffingDirectory(contacts: readonly Contact[]) {
     [contact.id, [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim()]));
 }
 
+function archivedCount(event: ServiceEvent) {
+  return (event.archivedResponsibles?.local ?? 0) + (event.archivedResponsibles?.synced ?? 0);
+}
+
 export function responsiblePeople(event: ServiceEvent, directory: ReadonlyMap<string, string>, unavailableLabel?: string) {
   const ids = responsibleIdsForEvent(event);
   const people: { id?: string; name: string }[] = ids.flatMap(id => {
     const name = directory.get(id);
     return name ? [{ id, name }] : [];
   });
-  const missing = ids.length - people.length;
+  const missing = ids.length - people.length + archivedCount(event);
   if (missing && unavailableLabel) people.push({ name: unavailableLabel + " (" + missing + ")" });
   return people;
 }

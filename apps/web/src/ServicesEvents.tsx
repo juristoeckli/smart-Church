@@ -1544,8 +1544,13 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       return Boolean(guest || (position.contactId && !draftRoleCandidates.allowed(position.contactId, required)));
     });
     if (invalidNewAssignment) { onNotice(translate("events.strictGroupsCheckSelection")); return; }
-    const responsibleIdsChanged = localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
+    const removeArchived = Boolean(editingEvent?.archivedResponsibles?.local && form.querySelector<HTMLInputElement>("[name=removeArchivedResponsibles]")?.checked);
+    const responsibleIdsChanged = removeArchived || localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
       || localResponsibleContactIds.some((id) => !initialLocalResponsibleContactIds.includes(id));
+    if (responsibleIdsChanged && editingEvent?.archivedResponsibles?.local && !removeArchived) {
+      onNotice({ en: "Confirm removal of archived contacts before changing responsible people.", de: "Bitte bestätige das Entfernen archivierter Kontakte vor dem Ändern der Verantwortlichen.", fr: "Confirmez le retrait des contacts archivés avant de modifier les responsables.", it: "Conferma la rimozione dei contatti archiviati prima di modificare i responsabili." }[getActiveLanguage()]);
+      return;
+    }
     const safeResponsibleIds = [...new Set(localResponsibleContactIds)].slice(0, 20);
     const { delegateStaffing = false, ...formPayload } = eventPayload(form, descriptionDraft);
     const includeDelegation = !editingEvent || Boolean(editingEvent.delegateStaffing) !== delegateStaffing;
@@ -2609,10 +2614,14 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} defaultValue={editingEvent?.location ?? departmentLocation} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
         <ServiceResponsiblePeopleFields contacts={contacts} ids={localResponsibleContactIds} onChange={setLocalResponsibleContactIds}
           help={translate("events.localResponsiblePeopleHint")}>
+          {Boolean(editingEvent?.archivedResponsibles?.local) && <label className="event-all-day-toggle">
+            <input type="checkbox" name="removeArchivedResponsibles" />
+            <span>{{ en: "Remove archived local contacts on save", de: "Archivierte lokale Kontakte beim Speichern entfernen", fr: "Retirer les contacts locaux archivés à l’enregistrement", it: "Rimuovi i contatti locali archiviati al salvataggio" }[getActiveLanguage()]} ({editingEvent?.archivedResponsibles?.local})</span>
+          </label>}
           {editingEvent && (() => {
             const localIds = new Set(localResponsibleIdsForEdit(editingEvent));
             const syncedIds = responsibleIdsForEvent(editingEvent).filter(id => !localIds.has(id));
-            const syncManagedNames = responsiblePeople({ ...editingEvent, responsibleContactIds: syncedIds }, staffNames, unavailableLabel)
+            const syncManagedNames = responsiblePeople({ ...editingEvent, responsibleContactIds: syncedIds, archivedResponsibles: { local: 0, synced: editingEvent.archivedResponsibles?.synced ?? 0 } }, staffNames, unavailableLabel)
               .map(person => person.name);
             return syncManagedNames.length ? <small>ChurchTools-synced: {syncManagedNames.join(", ")}</small> : null;
           })()}

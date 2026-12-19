@@ -41,6 +41,12 @@ assert.deepEqual(eventPreachers({ positions: [
   { name: "Preacher", contactId: "2", sourceResponseStatus: "declined" },
   { name: "Predigt Video", contactId: "2" }
 ] }, names), ["Pat Example", "Guest"]);
+const archivedOnly = { responsibleContactIds: [], archivedResponsibles: {local:1,synced:1} };
+assert.ok(matchesResponsibility(archivedOnly, "shared", names));
+assert.ok(matchesResponsibility(archivedOnly, "unavailable", names));
+assert.ok(!matchesResponsibility(archivedOnly, "unassigned", names));
+assert.deepEqual(responsiblePeople(archivedOnly, names, "Unavailable"), [{name:"Unavailable (2)"}]);
+assert.deepEqual(responsiblePeople(archivedOnly, names), []);
 const shared = { responsibleContactIds: ["1", "2", "1"] };
 assert.ok(matchesResponsibility(shared, "shared", names));
 assert.ok(matchesResponsibility(shared, "2", names));

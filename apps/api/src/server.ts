@@ -1,3 +1,4 @@
+import { archivedResponsiblesSql } from "./service-responsible-counts.js";
 import { serviceEventPastors } from "./service-event-pastors.js";
 import { validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { Readable } from "node:stream";
@@ -911,6 +912,7 @@ app.addHook("onClose", async () => { realtime.close(); });
 
 type ServiceEventRow = {
   responsible_contact_id?: string | null;
+  archived_responsibles?: ServiceEvent["archivedResponsibles"];
   responsible_contact_ids?: string[];
   local_responsible_contact_ids?: string[];
   delegate_staffing?: boolean;
@@ -1109,7 +1111,7 @@ function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
     registrationEnabled: row.registration_enabled ?? false,
     ...(row.registration_capacity ? { registrationCapacity: row.registration_capacity } : {}),
     ...(row.registration_waitlist_mode ? { registrationWaitlistMode: row.registration_waitlist_mode } : {}),
-    ...(row.responsible_contact_id ? { responsibleContactId: row.responsible_contact_id } : {}),
+    ...(row.responsible_contact_id && (!row.local_responsible_contact_ids || row.local_responsible_contact_ids.includes(row.responsible_contact_id)) ? { responsibleContactId: row.responsible_contact_id } : {}),
     ...(row.responsible_contact_ids ? { responsibleContactIds: row.responsible_contact_ids } : {}),
     ...(row.local_responsible_contact_ids ? { localResponsibleContactIds: row.local_responsible_contact_ids } : {}),
     ...(row.delegate_staffing !== undefined ? { delegateStaffing: row.delegate_staffing } : {}),
@@ -4103,6 +4105,7 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
   }
   const selectedDepartmentId = await activeDepartmentId(request, reply);
   if (!selectedDepartmentId) return reply;
+  const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
   const result = await pool.query<ServiceEventRow>(
     `SELECT id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
             CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
@@ -4113,6 +4116,7 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
               WHERE owner.id=service_events.shared_agenda_source_id AND owner.department_id=service_events.department_id),agenda_locked) AS agenda_locked, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
              registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id,
             ${serviceEventResponsiblesSql},delegate_staffing,fact_definition_ids,built_in_fact_keys,
+            CASE WHEN $4::boolean THEN ${archivedResponsiblesSql} END AS archived_responsibles,
             cancelled_at, cancellation_reason,
             (SELECT display_name FROM app_users WHERE id=service_events.cancelled_by) AS cancelled_by_name,
             (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count
@@ -4120,9 +4124,8 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
       WHERE department_id = $1 AND ($3::uuid IS NULL OR id=$3)
         ${request.query.openDuties ? "AND source_system IS NULL AND cancelled_at IS NULL AND (" + upcomingDutyClaimSql("service_events", "$1") + ")" : ""}
       ORDER BY event_date, start_time, title`,
-    [selectedDepartmentId, request.activeDepartmentRole === "site_admin" && isServerModuleEnabled("churchtools-sync"), request.query.eventId ?? null],
+    [selectedDepartmentId, request.activeDepartmentRole === "site_admin" && isServerModuleEnabled("churchtools-sync"), request.query.eventId ?? null, canManageRegistrations],
   );
-  const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
   const canReadReminderTime = canManageRegistrations && Boolean(request.authenticatedUser && !request.authenticatedUser.isServiceUser && !request.headers.authorization);
   const responseRows = result.rows.length ? await pool.query<{
     event_id: string; position_index: number; contact_id: string; status: "pending" | "accepted" | "declined";
@@ -4177,6 +4180,9 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
   const visibleEvents = result.rows.map((row) => {
     const event = mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], songAccess, row.id),
       asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
+    if (canManageRegistrations && row.archived_responsibles && (row.archived_responsibles.local || row.archived_responsibles.synced)) {
+      event.archivedResponsibles = row.archived_responsibles;
+    }
     const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
     const openLocalEvent = !row.source_system && !row.cancelled_at;
     const canClaimEventDuty = openLocalEvent && row.duty_claim_future && claimRoles.size > 0

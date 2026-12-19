@@ -1,5 +1,6 @@
 import { isServerModuleEnabled, setServerModuleEnabled } from "../src/modules/module-sdk.ts";
 import Fastify from "fastify";
+import { archivedResponsiblesSql } from "../src/service-responsible-counts.ts";
 import { registerEventSongUsageReviewRoutes } from "../src/event-song-usage-review.ts";
 import { loadEventStaffMail, loadStaffSongLists } from "../src/modules/notifications/event-staff-mail.ts";
 import assert from "node:assert/strict";
@@ -7,6 +8,16 @@ import { randomUUID } from "node:crypto";
 
 export async function checkServicePlanReport(db, reports, dept, eventId, worksheet, people, reportMember) {
   const song = randomUUID(), arrangement = randomUUID(), foreign = randomUUID();
+  const archived = await db.query(`WITH service_events AS (
+    SELECT $1::uuid AS department_id,$2::uuid AS responsible_contact_id,ARRAY[$2,$3,$4]::uuid[] AS additional_responsible_contact_ids,
+      ARRAY[$2,$5]::uuid[] AS churchtools_responsible_contact_ids
+  ), contacts(id,department_id,archived_at) AS (VALUES
+    ($2::uuid,$1::uuid,now()), ($3::uuid,$1::uuid,NULL), ($4::uuid,gen_random_uuid(),now()), ($5::uuid,$1::uuid,now()))
+    SELECT CASE WHEN manager THEN ${archivedResponsiblesSql} END AS counts
+    FROM service_events CROSS JOIN (VALUES(true),(false)) roles(manager) ORDER BY manager DESC`,
+    [dept,randomUUID(),randomUUID(),randomUUID(),randomUUID()]);
+  assert.deepEqual(archived.rows,[{counts:{local:1,synced:1}},{counts:null}]);
+  console.log("PASS archived responsible counts, duplicate, active, foreign and member exclusion");
   await db.query(`
     ALTER TABLE service_events ADD time_plan jsonb, ADD song_usage_review jsonb;
     CREATE TEMP TABLE worship_songs(id uuid, department_id uuid, title text, default_key text, bpm int, time_signature text, authors text, ccli_number text);

@@ -347,6 +347,7 @@ export interface ServicePlanTemplate {
 }
 
 export interface ServiceEvent extends ServiceEventFactSelection {
+  archivedResponsibles?: { local: number; synced: number };
   pastorNames?: string[];
   canManageAttachments?: boolean;
   canViewAttachments?: boolean;
