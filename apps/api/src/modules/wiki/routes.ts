@@ -378,7 +378,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return { restored: true };
   });
 
-  app.get<{ Querystring: { search?: string; categoryId?: string; categoryIds?: string; status?: string; hideRedirects?: string } }>("/api/modules/wiki/pages", async (request, reply) => {
+  app.get<{ Querystring: { search?: string; categoryId?: string; categoryIds?: string; status?: string; hideRedirects?: string; view?: string } }>("/api/modules/wiki/pages", async (request, reply) => {
     const departmentId = await site(request, reply);
     if (!departmentId) return reply;
     const status = isWikiManager(request) && request.query.status === "archived" ? "archived" : "active";
@@ -397,7 +397,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const userId = request.authenticatedUser!.id;
     const filterSongMatches = Boolean(search) && wikiManager && request.activeDepartmentRole !== "site_admin"
       && await worshipSongCategoryAccessEnabled(pool!, departmentId);
-    const pageLimit = 300;
+    const home = request.query.view === "home" && status === "active" && !search;
+    const pageLimit = home ? 6 : 300;
     const pages: WikiPageRow[] = [];
     for (let offset = 0; pages.length < pageLimit; offset += pageLimit) {
       const { rows } = await pool!.query<WikiPageRow>(
@@ -412,6 +413,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           ORDER BY page.is_homepage DESC,page.updated_at DESC,lower(page.title),page.id LIMIT $8 OFFSET $9`,
         [departmentId, status, categoryFilter, search, wikiManager, userId, request.query.hideRedirects === "true", pageLimit, offset],
       );
+      if (home) return reply.header("Cache-Control", "private, no-store").send(rows.map(row => ({
+        id: row.id, title: row.title, isHomepage: row.is_homepage, updatedAt: new Date(row.updated_at).toISOString(),
+      })));
       if (!filterSongMatches) return rows.map(pageDto);
       const candidates = rows.map(row => ({ row, references: wikiSongReferences(row.content_html) }));
       const referenced = candidates.filter(({ references }) => references.length);
