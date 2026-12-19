@@ -122,7 +122,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
     if (state === "worship-ccli-usage") onStateChange("");
   }, [state, onStateChange]);
   const [reportKey, setReportKey] = useState<ReportKey | "">("");
-  const [filters, setFilters] = useState<Filters>({});
+  const [filters, applyFilters] = useState<Filters>({});
   const [result, setResult] = useState<ReportResult | null>(null);
   const [usageSong, setUsageSong] = useState<{ id: string; column: string }>();
   const [selectedRows, setSelectedRows] = useState(new Set<number>());
@@ -264,21 +264,48 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
     return () => controller.abort();
   }, [request, reportKey]);
 
+  const activeReport = useRef<AbortController | null>(null);
+  useEffect(() => () => activeReport.current?.abort(), []);
+
+  function invalidateReport() {
+    activeReport.current?.abort();
+    activeReport.current = null;
+    setRunning(false);
+    setResult(null);
+    setUsageSong(undefined);
+    setSelectedRows(new Set());
+  }
+
+  function setFilters(next: Parameters<typeof applyFilters>[0]) {
+    invalidateReport();
+    applyFilters(next);
+  }
+
+  function startReport() {
+    invalidateReport();
+    const controller = new AbortController();
+    activeReport.current = controller;
+    setRunning(true);
+    return controller.signal;
+  }
+
   async function runReport() {
     if (!reportKey) return;
-    setRunning(true); setError(""); setMessage("");
+    const signal = startReport();
+    setError(""); setMessage("");
     try {
       const parameters = new URLSearchParams({ reportKey });
       for (const [key, value] of Object.entries(filters)) if (value) parameters.set(key, value);
       const url = "/api/modules/reports/run?" + parameters.toString();
-      const report = await request<ReportResult>(url);
+      const report = await request<ReportResult>(url, { signal });
+      if (signal.aborted) return;
       reportWorkbook.current = { url };
       ccliFilters.current = reportKey === "worship-ccli-usage" ? filters : null;
       setSelectedRows(new Set());
       setUsageSong(undefined);
       setResult(report);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "The report could not be generated."); }
-    finally { setRunning(false); }
+    } catch (reason) { if (!signal.aborted) setError(reason instanceof Error ? reason.message : "The report could not be generated."); }
+    finally { if (!signal.aborted) setRunning(false); }
   }
 
   function exportReportWorkbook() {
@@ -320,19 +347,23 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
   }
 
   async function openScheduledResult(item: SavedReport) {
+    const signal = startReport();
     setError("");
     try {
       const url = `/api/modules/reports/saved/${item.id}/scheduled-result`;
-      const report = await request<ReportResult>(url);
+      const report = await request<ReportResult>(url, { signal });
+      if (signal.aborted) return;
       reportWorkbook.current = { url };
       ccliFilters.current = null;
       setSelectedRows(new Set());
       setReportKey(item.reportKey);
-      setFilters(item.filters ?? {});
+      applyFilters(item.filters ?? {});
       setUsageSong(undefined);
       setResult(report);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not open the scheduled result.");
+      if (!signal.aborted) setError(reason instanceof Error ? reason.message : "Could not open the scheduled result.");
+    } finally {
+      if (!signal.aborted) setRunning(false);
     }
   }
 
@@ -384,7 +415,8 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
 
   async function previewDesigner() {
     const definition = definitionForDesigner(); if (!definition) return;
-    setDesignerRunning(true); setError(""); setMessage(""); setResult(null);
+    invalidateReport();
+    setDesignerRunning(true); setError(""); setMessage("");
     try {
       const url = "/api/modules/reports/designer/preview";
       const body = JSON.stringify({ definition });
@@ -496,14 +528,13 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
     </> : definitions.length === 0 ? <p className="reports-empty">No reports are available for your permissions. Ask an administrator for Reports access and the relevant People, Groups, Events or Finance permissions.</p> : <div className="reports-layout">
       <section className="reports-panel">
         <h2>Choose a report</h2>
-        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("includeUnusedSongs", ""); setFilter("songSearch", ""); setFilter("missingCcli", ""); setFilter("songCalendarId", ""); setFilter("milestones", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); setResult(null); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
+        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("includeUnusedSongs", ""); setFilter("songSearch", ""); setFilter("missingCcli", ""); setFilter("songCalendarId", ""); setFilter("milestones", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
         {selected && <p className="reports-description">{selected.description}</p>}
         {reportKey === "worship-ccli-usage" && <>
           {(songCalendars.length > 0 || filters.songCalendarId) && <label>
             {{ en: "Community calendar", de: "Gemeindekalender", fr: "Calendrier communautaire", it: "Calendario comunitario" }[getActiveLanguage()]}
             <select value={filters.songCalendarId ?? ""} disabled={running} onChange={event => {
               setFilter("songCalendarId", event.currentTarget.value);
-              setResult(null);
             }}>
               <option value="">{{ en: "All events", de: "Alle Anlässe", fr: "Tous les événements", it: "Tutti gli eventi" }[getActiveLanguage()]}</option>
               {filters.songCalendarId && !songCalendars.some(item => item.id === filters.songCalendarId) &&
@@ -515,10 +546,10 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           <label>{{ en: "Song, author or CCLI number", de: "Lied, Autor oder CCLI-Nummer",
             fr: "Chant, auteur ou numéro CCLI", it: "Brano, autore o numero CCLI" }[getActiveLanguage()]}
             <input type="search" disabled={running} maxLength={120} value={filters.songSearch ?? ""}
-              onChange={event => { setFilter("songSearch", event.currentTarget.value); setResult(null); }} />
+              onChange={event => { setFilter("songSearch", event.currentTarget.value); }} />
           </label>
           <label><input type="checkbox" disabled={running} checked={filters.missingCcli === "yes"}
-            onChange={event => { setFilter("missingCcli", event.currentTarget.checked ? "yes" : ""); setResult(null); }} />
+            onChange={event => { setFilter("missingCcli", event.currentTarget.checked ? "yes" : ""); }} />
             {{ en: "Only songs missing a CCLI number", de: "Nur Lieder ohne CCLI-Nummer",
               fr: "Chants sans numéro CCLI uniquement", it: "Solo brani senza numero CCLI" }[getActiveLanguage()]}
           </label>
@@ -526,7 +557,6 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
         {reportKey === "worship-ccli-usage" && <label>
           <input type="checkbox" disabled={running} checked={filters.includeUnusedSongs === "yes"} onChange={event => {
             setFilter("includeUnusedSongs", event.currentTarget.checked ? "yes" : "");
-            setResult(null);
           }} />
           {{ en: "Include active songs with no use in this period", de: "Aktive Lieder ohne Verwendung in diesem Zeitraum einschließen",
             fr: "Inclure les chants actifs non utilisés sur cette période", it: "Includi i brani attivi non utilizzati in questo periodo" }[getActiveLanguage()]}
@@ -537,7 +567,6 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
               aria-pressed={filters.from === from && filters.to === to}
               onClick={() => {
                 setFilters(current => ({ ...current, from, to }));
-                setResult(null);
               }}>{label}</button>)}
         </div>}
         {["people-directory", "people-consent-history", "people-status-changes", "people-first-contact-trend", "people-membership-growth", "group-growth", "group-type-development", "group-meeting-attendance", "group-attendance-by-role", "group-meeting-feedback", "group-lifecycle", "event-attendance", "event-recorded-facts-monthly", "event-staffing", "event-absence-conflicts", "event-service-plan", "event-registration-summary", "event-registration-details", "check-in-trend", "visitor-follow-up", "worship-song-usage", "worship-ccli-usage", "resource-bookings", "resource-utilization", "finance-account-summary", "finance-donor-giving"].includes(reportKey) && <div className="reports-date-filters"><label>From<input required={reportKey === "event-absence-conflicts" || reportKey === "group-growth" || reportKey === "people-membership-growth"} type="date" value={filters.from ?? ""} onChange={(event) => setFilter("from", event.target.value)} /></label><label>To<input required={reportKey === "event-absence-conflicts" || reportKey === "group-growth" || reportKey === "people-membership-growth"} type="date" value={filters.to ?? ""} onChange={(event) => setFilter("to", event.target.value)} /></label></div>}
@@ -545,7 +574,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           Counts use the site's time zone and stop at the last selected day of each month. Unknown includes active profiles whose historical status has no consistent audit evidence.
         </p>}
         {reportKey === "upcoming-anniversaries" && <label>Wedding anniversaries
-          <select value={filters.milestones ?? ""} onChange={event => { setFilter("milestones", event.target.value); setResult(null); }}>
+          <select value={filters.milestones ?? ""} onChange={event => { setFilter("milestones", event.target.value); }}>
             <option value="">All anniversaries</option>
             <option value="5">Every five years only</option>
           </select>
@@ -577,7 +606,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
         </>}
         {(reportKey === "event-absence-conflicts" || reportKey === "event-staffing") && <div className="reports-filters">
           {reportKey === "event-staffing" && <label>Duty status<select value={filters.dutyState ?? ""}
-            onChange={event => { setFilter("dutyState", event.target.value); setResult(null); }}>
+            onChange={event => { setFilter("dutyState", event.target.value); }}>
             <option value="">All duties including cancelled events</option>
             <option value="cover">Needs cover (unfilled or declined)</option>
             <option value="unfilled">Unfilled</option>
@@ -589,9 +618,9 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
             <option value="cancelled">Cancelled events only</option>
           </select></label>}
           <label>Role category<input type="search" maxLength={80} placeholder="Exact category" value={filters.dutyCategory ?? ""}
-            onChange={event => { setFilter("dutyCategory", event.target.value); setResult(null); }} /></label>
+            onChange={event => { setFilter("dutyCategory", event.target.value); }} /></label>
           <label>Assigned person<input type="search" maxLength={80} placeholder="Name contains" value={filters.dutyPerson ?? ""}
-            onChange={event => { setFilter("dutyPerson", event.target.value); setResult(null); }} /></label>
+            onChange={event => { setFilter("dutyPerson", event.target.value); }} /></label>
         </div>}
         {reportKey === "people-directory" && <label>Person status<select value={filters.status ?? ""} onChange={(event) => setFilter("status", event.target.value)}><option value="">All statuses</option><option value="member">Member</option><option value="visitor">Visitor</option></select></label>}
         {["group-roster", "group-leaders", "group-hierarchy", "group-growth", "group-meeting-attendance", "group-attendance-by-role", "group-meeting-feedback"].includes(reportKey) && <label>Group{reportKey === "group-roster" ? " (required)" : " (optional)"}<select required={reportKey === "group-roster"} value={filters.groupId ?? ""} onChange={(event) => setFilter("groupId", event.target.value)}><option value="">{reportKey === "group-roster" ? "Choose a group" : "All groups"}</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}
@@ -600,7 +629,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
         <button className="button button-primary" type="button" onClick={() => void runReport()} disabled={running || !reportKey || (reportKey === "event-absence-conflicts" && (!filters.from || !filters.to || filters.to < filters.from || Date.parse(`${filters.to}T00:00:00Z`) - Date.parse(`${filters.from}T00:00:00Z`) > 366 * 86_400_000))}><Play size={16} />{running ? "Running…" : "Run report"}</button>
         {canManageReports && reportKey && <form className="reports-save-form" onSubmit={(event) => void saveDefinition(event)}><label>Save this definition<input maxLength={120} value={savedName} onChange={(event) => setSavedName(event.target.value)} placeholder="e.g. Monthly visitor follow-up" /></label><label className="reports-share-option"><input type="checkbox" checked={shareSavedReport} onChange={(event) => setShareSavedReport(event.target.checked)} />Share with users authorized for this report</label><button className="button button-secondary" type="submit" disabled={!savedName.trim()}><Save size={15} />Save</button></form>}
       </section>
-      <aside className="reports-panel reports-saved"><h2>Saved reports</h2>{saved.length ? <ul>{saved.map((item) => <li key={item.id}><button type="button" className="reports-saved-open" onClick={() => { setReportKey(item.reportKey); setFilters(item.filters ?? {}); setResult(null); }}>{item.name}<small>{definitions.find((definition) => definition.key === item.reportKey)?.title} · {item.shareScope === "department" ? "Shared with report-authorized users" : "Private"}</small></button>{item.canEdit && <button className="reports-sharing-button" type="button" aria-label={item.shareScope === "department" ? `Make ${item.name} private` : `Share ${item.name}`} onClick={() => void setDefinitionSharing(item)}>{item.shareScope === "department" ? "Make private" : "Share"}</button>}{item.canEdit && <button className="reports-delete" type="button" aria-label={`Delete ${item.name}`} onClick={() => void deleteDefinition(item)}><Trash2 size={15} /></button>}</li>)}</ul> : <p className="reports-description">Saved report definitions will appear here.</p>}<ScheduleList items={saved.filter((item) => item.scheduleDays !== undefined && (canManageReports || item.scheduleDays || item.runHistory?.length))} canManage={canManageReports} onRefresh={refreshRunStatus} onChange={changeSchedule} onOpen={openScheduledResult} /></aside>
+      <aside className="reports-panel reports-saved"><h2>Saved reports</h2>{saved.length ? <ul>{saved.map((item) => <li key={item.id}><button type="button" className="reports-saved-open" onClick={() => { setReportKey(item.reportKey); setFilters(item.filters ?? {}); }}>{item.name}<small>{definitions.find((definition) => definition.key === item.reportKey)?.title} · {item.shareScope === "department" ? "Shared with report-authorized users" : "Private"}</small></button>{item.canEdit && <button className="reports-sharing-button" type="button" aria-label={item.shareScope === "department" ? `Make ${item.name} private` : `Share ${item.name}`} onClick={() => void setDefinitionSharing(item)}>{item.shareScope === "department" ? "Make private" : "Share"}</button>}{item.canEdit && <button className="reports-delete" type="button" aria-label={`Delete ${item.name}`} onClick={() => void deleteDefinition(item)}><Trash2 size={15} /></button>}</li>)}</ul> : <p className="reports-description">Saved report definitions will appear here.</p>}<ScheduleList items={saved.filter((item) => item.scheduleDays !== undefined && (canManageReports || item.scheduleDays || item.runHistory?.length))} canManage={canManageReports} onRefresh={refreshRunStatus} onChange={changeSchedule} onOpen={openScheduledResult} /></aside>
     </div>}
     {result && <section className="reports-results"><div className="reports-results-heading"><div><h2>{result.title}</h2><p>{result.rows.length} rows · generated {new Date(result.generatedAt).toLocaleString()}</p></div><div className="reports-export-actions"><button className="button button-secondary" type="button" onClick={downloadCsv}><Download size={16} />Export CSV</button><button className="button button-secondary" type="button" disabled={exportingWorkbook} onClick={exportReportWorkbook}>Export XLSX</button><button className="button button-secondary" type="button" onClick={() => downloadPrintableReport({ ...result, rows: exportRows })}>Print-ready HTML</button></div></div>
       {canSelectSongs && <div className="reports-export-actions">
