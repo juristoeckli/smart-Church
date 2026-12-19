@@ -739,6 +739,11 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         {assignable && position.canEditAssignment && (position.contactId || position.guestAssigneeName) && <button className="button button-secondary" type="button"
           aria-expanded={roleIndex === index && assignmentMode === "replace"} aria-label={position.guestAssigneeName ? translateEventText("Change guest") + " · " + position.name : "Change volunteer for " + position.name}
           onClick={() => { if (roleIndex === index && assignmentMode === "replace") setRoleIndex(undefined); else { setAssignmentMode("replace"); void openRoleAssignment(index); } }} disabled={loadingQualifications}>{loadingQualifications ? "Loading qualifications…" : position.guestAssigneeName ? translateEventText("Change guest") : "Change volunteer"}</button>}
+        {assignable && roleIndex === index && positions[roleIndex] && (assignmentMode === "replace" ? Boolean((positions[roleIndex].contactId || positions[roleIndex].guestAssigneeName) && positions[roleIndex].canEditAssignment) : !positions[roleIndex].contactId && !positions[roleIndex].assigneeName) && <div className="event-role-editor">
+      <EventBulkRoleAssignment {...props} key={`${roleIndex}:${assignmentMode}:${assignmentSnapshot?.contactId ?? assignmentSnapshot?.guestAssigneeName ?? ""}`} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex} replacement={assignmentMode === "replace"} expectedContactId={assignmentSnapshot?.contactId} expectedGuestAssigneeName={assignmentSnapshot?.guestAssigneeName} expectedStaffingRoleId={assignmentSnapshot?.staffingRoleId} expectedPositionName={assignmentSnapshot?.positionName}
+        onAssigned={(result) => { setRoleIndex(undefined); onAssigned(result); }} />
+          <button className="button button-secondary" type="button" onClick={e => { setRoleIndex(undefined); e.currentTarget.closest("li")?.focus(); }}>Cancel role assignment</button>
+        </div>}
       </li>;
     })}</ul>
     <EventStaffingSubscriptions positionRoles={positions} watch={props.roleWatches} />
@@ -753,11 +758,6 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         onApplied={result => { setRoleIndex(undefined); onAssigned(result); }} t={translateEventText} />
     </>}
     {qualificationError && <p role="alert">{qualificationError}</p>}
-    {assignable && roleIndex !== undefined && positions[roleIndex] && (assignmentMode === "replace" ? Boolean((positions[roleIndex].contactId || positions[roleIndex].guestAssigneeName) && positions[roleIndex].canEditAssignment) : !positions[roleIndex].contactId && !positions[roleIndex].assigneeName) && <>
-      <EventBulkRoleAssignment {...props} key={`${roleIndex}:${assignmentMode}:${assignmentSnapshot?.contactId ?? assignmentSnapshot?.guestAssigneeName ?? ""}`} canDelegate={!canManage && Boolean(event.canFillEventRoles)} qualifications={canManage ? props.qualifications : delegateQualifications} staffingGroups={canManage ? props.staffingGroups : []} categoryFilter="" directRoleIndex={roleIndex} replacement={assignmentMode === "replace"} expectedContactId={assignmentSnapshot?.contactId} expectedGuestAssigneeName={assignmentSnapshot?.guestAssigneeName} expectedStaffingRoleId={assignmentSnapshot?.staffingRoleId} expectedPositionName={assignmentSnapshot?.positionName}
-        onAssigned={(result) => { setRoleIndex(undefined); onAssigned(result); }} />
-      <button className="button button-secondary" type="button" onClick={() => setRoleIndex(undefined)}>Cancel role assignment</button>
-    </>}
     {canManage && !event.importedFrom && <EventDutyRequestHistory departmentId={props.departmentId} eventId={event.id} revision={event} t={translateEventText} />}
   </section></>;
 }
