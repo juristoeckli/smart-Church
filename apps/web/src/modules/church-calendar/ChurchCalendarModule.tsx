@@ -80,7 +80,7 @@ type Appointment = {
 };
 type ArchivedAppointment = { appointmentId: string; title: string; startsAt: string; calendarId: string; calendarName: string; calendarScope: Scope; ownerUserId: string | null };
 type ExtraDate = { startsAt: string; endsAt: string };
-type ChoiceSet = { registrationFormTemplates?: CalendarSignupTemplate[]; signupGroupsAvailable?: boolean; signupSchedulesAvailable?: boolean; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: Array<{ id: string; title: string; event_date: string }>; resourceBookings: Array<{ id: string; purpose: string; starts_at: string }>; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
+type ChoiceSet = { registrationFormTemplates?: CalendarSignupTemplate[]; signupGroupsAvailable?: boolean; signupSchedulesAvailable?: boolean; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: CalendarEventChoice[]; resourceBookings: Array<{ id: string; purpose: string; starts_at: string }>; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
 type PersonChoice = { id: string; name: string; qualificationIds?: string[] };
 type Draft = AppointmentTimingDraft & { calendarId: string; title: string; subtitle: string; description: string; descriptionMarkdown?: string | null; place: string; url: string; internalOnly: boolean; tags: string; linkedEventId: string; resourceBookingIds: string[]; signupGroupId: string; responsibleContactId: string };
 const initialDraft = (): Draft => ({ timeZone: "", calendarId: "", title: "", subtitle: "", description: "", startsAt: "", endsAt: "", allDay: false, place: "", url: "", internalOnly: false, tags: "", repeat: false, frequency: "weekly", interval: 1, weekdays: [], weekday: 0, weekOfMonth: 1, endsOn: "", count: "", manualDates: "", linkedEventId: "", resourceBookingIds: [], signupGroupId: "", responsibleContactId: "" });
@@ -167,6 +167,49 @@ function savedCalendarSelection(key?: string): string[] | null {
     const value: unknown = JSON.parse(stored);
     return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string" && Boolean(id)))] : null;
   } catch { return null; }
+}
+
+type CalendarEventChoice = { id: string; title: string; event_date: string; time?: string; location?: string; cancelled?: boolean };
+
+function CalendarEventPicker({ headers, initial, value, onChange }: {
+  headers: Record<string, string>; initial: CalendarEventChoice[]; value: string; onChange: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [page, setPage] = useState<{ items: CalendarEventChoice[]; current: CalendarEventChoice | null; more: boolean }>();
+  const [failed, setFailed] = useState(false);
+  const known = initial.find(row => row.id === value);
+  const search = !!query.trim() || offset > 0 || (!!value && !known);
+  useEffect(() => {
+    setPage(undefined);
+    setFailed(false);
+    if (!search) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ q: query.trim(), offset: String(offset), selected: value });
+      api<NonNullable<typeof page>>("/api/modules/church-calendar/event-choices?" + params, { headers })
+        .then(result => { if (active) setPage(result); })
+        .catch(() => { if (active) setFailed(true); });
+    }, 220);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [headers, search, query, offset, value, retry]);
+  const rows = search ? page?.items ?? [] : initial.slice(0, 50);
+  const current = known ?? page?.current;
+  const options = current && !rows.some(row => row.id === current.id) ? [current, ...rows] : rows;
+  return <>
+    <label>Find service/event<input type="search" maxLength={160} placeholder="Title, location, YYYY-MM-DD or HH:MM" value={query}
+      onChange={event => { setQuery(event.target.value); setOffset(0); }} /></label>
+    <label>Link service/event<select value={value} onChange={event => onChange(event.target.value)}>
+      <option value="">No linked event</option>
+      {value && !options.some(row => row.id === value) && <option value={value}>Current linked event</option>}
+      {options.map(row => <option key={row.id} value={row.id}>{[row.event_date, row.time, row.title, row.location, row.cancelled && "Cancelled"].filter(Boolean).join(" · ")}</option>)}
+    </select></label>
+    <span role="status">{failed ? "Event search failed" : search && !page ? "Finding events…" : rows.length ? "Events " + (offset + 1) + "–" + (offset + rows.length) : "No matching events"}</span>
+    {failed && <button type="button" onClick={() => setRetry(retry + 1)}>Retry event search</button>}
+    {offset > 0 && <button type="button" onClick={() => setOffset(offset - 50)}>Previous events</button>}
+    {(search ? page?.more : initial.length > 50) && <button type="button" onClick={() => setOffset(offset + 50)}>Next events</button>}
+  </>;
 }
 
 export function ChurchCalendarModule({ departmentId, accountId, csrfToken, department, canManageSite, language, realtime, onNavigateEntity, state, onStateChange, calendarAppointmentNavigation, onCalendarAppointmentOpened, onOpenCheckInAppointment }: ModuleContext) {
@@ -1502,7 +1545,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           if (keys.length < 30 && !keys.some((tag) => tag.toLowerCase() === key)) keys.push(key);
           return { ...current, tags: keys.join(", ") };
         });
-      }}><option value="">Choose a tag</option>{activeTagDefinitions.map((tag) => <option key={tag.key} value={tag.key}>{tag.name}</option>)}</select></label>}{!contributorDraft && <><label>Link service/event<select value={draft.linkedEventId} onChange={(event) => { selectAppointmentEventTemplate(event.target.value ? "" : undefined); setDraft({ ...draft, linkedEventId: event.target.value }); }}><option value="">No linked event</option>{choices.events.map((choice) => <option key={choice.id} value={choice.id}>{choice.event_date} · {choice.title}</option>)}</select></label>{canCreateEventWithAppointment && <><label>Create linked service event from template
+      }}><option value="">Choose a tag</option>{activeTagDefinitions.map((tag) => <option key={tag.key} value={tag.key}>{tag.name}</option>)}</select></label>}{!contributorDraft && <><CalendarEventPicker key={departmentId} headers={headers} initial={choices.events} value={draft.linkedEventId} onChange={id => { selectAppointmentEventTemplate(id ? "" : undefined); setDraft({ ...draft, linkedEventId: id }); }} />{canCreateEventWithAppointment && <><label>Create linked service event from template
         <select value={createEventTemplateId} onChange={(event) => selectAppointmentEventTemplate(event.target.value)}>
           <option value="">Appointment only</option>
           {draftTemplates.map(template => <option key={template.id} value={template.id}>

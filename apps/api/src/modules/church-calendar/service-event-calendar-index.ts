@@ -118,3 +118,13 @@ export function buildServiceEventCalendarIndex(occurrences: readonly ServiceEven
     })),
   };
 }
+
+export async function searchCalendarEvents(pool: Pick<Pool, "query">, departmentId: string, q: string, offset: number, selected: string) {
+  const page = await pool.query(
+    `SELECT id,title,event_date::text,to_char(start_time,'HH24:MI') AS time,location,cancelled_at IS NOT NULL AS cancelled FROM service_events
+     WHERE department_id=$1 AND strpos(lower(title || ' ' || location || ' ' || event_date::text || ' ' || to_char(start_time,'HH24:MI')),lower($2)) > 0
+     ORDER BY event_date DESC,start_time,title,id LIMIT 51 OFFSET $3`, [departmentId, q.trim(), Number(offset)]);
+  const current = selected ? (await pool.query(
+    `SELECT id,title,event_date::text,to_char(start_time,'HH24:MI') AS time,location,cancelled_at IS NOT NULL AS cancelled FROM service_events WHERE department_id=$1 AND id::text=$2`, [departmentId, selected])).rows[0] : null;
+  return { items: page.rows.slice(0, 50), more: page.rows.length > 50, current: current ?? null };
+}

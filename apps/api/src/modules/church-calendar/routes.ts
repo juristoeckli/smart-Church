@@ -1,3 +1,4 @@
+import { searchCalendarEvents } from "./service-event-calendar-index.js";
 import { buildServiceEventCalendarIndex, calendarLinksForService, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
 import { loadSelectedFactDefinitions } from "../../service-event-fact-selection.js";
 import { activeTemplateResponsibleContactIds, normalizeEventTemplateDefaults } from "../../service-event-template-defaults.js";
@@ -671,6 +672,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     querystring: { type: "object", additionalProperties: false, required: ["key"], properties: { key: { type: "string", minLength: 43, maxLength: 43, pattern: "^[A-Za-z0-9_-]+$" } } },
   } }, (request, reply) => serveCalendarFeed(reply, request.query.key, "subscription"));
 
+  app.get<{ Querystring: { q?: string; offset?: string; selected?: string } }>("/api/modules/church-calendar/event-choices", async (request, reply) => {
+    if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
+    const departmentId = await context.resolveDepartmentId(request, reply);
+    if (!departmentId) return reply;
+    const { q = "", offset = "0", selected = "" } = request.query;
+    if (typeof q !== "string" || q.length > 160 || typeof selected !== "string" || selected.length > 36 ||
+        typeof offset !== "string" || !/^\d{1,9}$/.test(offset)) return reply.code(400).send({ error: "Invalid event search" });
+    return searchCalendarEvents(context.pool, departmentId, q, Number(offset), selected);
+  });
+
   app.get("/api/modules/church-calendar/choices", async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     const departmentId = await context.resolveDepartmentId(request, reply);
@@ -688,7 +699,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            AND smart_church_group_visible(church_group.id,church_group.department_id,$2)
          ORDER BY church_group.name LIMIT 500`, [departmentId, userId(request)])).rows : [];
     const events = await context.pool.query<{ id: string; title: string; event_date: string }>(
-      "SELECT id,title,event_date::text FROM service_events WHERE department_id=$1 ORDER BY event_date DESC,title LIMIT 250", [departmentId]);
+      "SELECT id,title,event_date::text,to_char(start_time,'HH24:MI') AS time,location,cancelled_at IS NOT NULL AS cancelled FROM service_events WHERE department_id=$1 ORDER BY event_date DESC,start_time,title,id LIMIT 250", [departmentId]);
     const canSeeAllBookings = isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"));
     const bookings = await context.pool.query<{ id: string; purpose: string; starts_at: string }>(
       `SELECT id,purpose,to_char(starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at FROM resource_bookings WHERE department_id=$1 AND status='approved' AND starts_at >= now()-interval '90 days' AND ($3 OR requested_by=$2) ORDER BY starts_at LIMIT 250`, [departmentId, userId(request), canSeeAllBookings]);

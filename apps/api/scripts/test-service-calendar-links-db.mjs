@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
-import { calendarLinksForService, loadServiceEventCalendarLinks } from "../src/modules/church-calendar/service-event-calendar-index.ts";
+import { searchCalendarEvents, calendarLinksForService, loadServiceEventCalendarLinks } from "../src/modules/church-calendar/service-event-calendar-index.ts";
 
 const connectionString = process.env.CALENDAR_TEST_DATABASE_URL;
 if (!connectionString) throw Error("Set CALENDAR_TEST_DATABASE_URL to a disposable database.");
@@ -40,6 +40,23 @@ try {
   assert.equal(records[1].originalStartAt,"2026-12-06T10:00:00");
   assert.deepEqual(await loadServiceEventCalendarLinks(db,randomUUID(),event,viewer,true),[]);
   console.log("PASS PostgreSQL moved and all-day overrides, private calendars, cancellations and location isolation");
+  await db.query("ALTER TABLE service_events ADD title text, ADD location text, ADD start_time time");
+  await db.query("UPDATE service_events SET title='Evening',location='Hall',start_time='19:00',cancelled_at=now()");
+  await db.query("INSERT INTO service_events SELECT gen_random_uuid(),$1,'2027-01-01'::date+i,null,'Sunday','Chapel','10:00' FROM generate_series(1,260) i",[dept]);
+  const last = await searchCalendarEvents(db,dept,"",250,"");
+  assert.equal(last.items.length,11);
+  assert.equal(last.items.at(-1).id,event);
+  assert.equal(last.more,false);
+  const first = await searchCalendarEvents(db,dept,"chapel",0,event);
+  assert.equal(first.more,true);
+  assert.equal(first.items.length,50);
+  assert.equal(first.current.cancelled,true);
+  assert.equal(first.current.time,"19:00");
+  for (const term of ["evening","HALL","2026-12-13","19:00"]) {
+    assert.deepEqual((await searchCalendarEvents(db,dept,term,0,"")).items.map(row=>row.id),[event]);
+  }
+  assert.deepEqual(await searchCalendarEvents(db,randomUUID(),"",0,event),{ items:[],more:false,current:null });
+  console.log("PASS calendar event paging, search, pinned selection and department isolation");
 } finally {
   await db.query("ROLLBACK");
   await db.end();
