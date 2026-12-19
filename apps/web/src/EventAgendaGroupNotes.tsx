@@ -1,4 +1,5 @@
-import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { printAgendaView } from "./print-agenda-view";
+import { Fragment, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage } from "./i18n";
 import { ArrowDown, ArrowUp, Pencil, Plus, X } from "lucide-react";
 
@@ -10,6 +11,13 @@ type AgendaRow = { itemId?: string; section?: string; isHeading?: boolean; time:
   title: string; item: ReactNode; responsibility: ReactNode };
 type Edit = { itemId: string; key: string; baseNote: string | null; value: string };
 
+const printLabels = {
+  en: ["Print my view", "Allow pop-ups to print this view."],
+  de: ["Meine Ansicht drucken", "Zum Drucken Pop-ups zulassen."],
+  fr: ["Imprimer ma vue", "Autorisez les fenêtres contextuelles pour imprimer cette vue."],
+  it: ["Stampa la mia vista", "Consenti le finestre popup per stampare questa vista."],
+};
+
 const viewLabels = {
   en: ["My view", "All columns", "Only items with notes", "No matching notes."],
   de: ["Meine Ansicht", "Alle Spalten", "Nur Punkte mit Notizen", "Keine passenden Notizen."],
@@ -20,10 +28,14 @@ const viewLabels = {
 const maximumColumns = 20;
 const noteKey = (id: string, key: string) => id + ":" + key;
 
-export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, t }: {
+export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, t, title, context }: {
+  title: string; context: string;
   eventId: string; departmentId: string; csrfToken: string;
   rows: AgendaRow[]; t: (message: string) => string;
 }) {
+  const table = useRef<HTMLTableElement>(null);
+  const [blocked, setBlocked] = useState(false);
+  const [print, warning] = printLabels[getActiveLanguage()];
   const [focus, setFocus] = useState("");
   const [notesOnly, setNotesOnly] = useState(false);
   const [view, all, withNotes, empty] = viewLabels[getActiveLanguage()];
@@ -201,10 +213,17 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
       </select></label>
       <label><input type="checkbox" checked={notesOnly} disabled={managingColumns}
         onChange={event => setNotesOnly(event.target.checked)} />{withNotes}</label>
+      <button className="button button-secondary" type="button"
+        disabled={managingColumns || draftChanged || Boolean(error) || (filtered && !visible.size)}
+        onClick={() => {
+          if (table.current) setBlocked(!printAgendaView(table.current, title,
+            [context, choicesForView.find(choice => choice.id === selected)?.label ?? all, filtered && withNotes].filter(Boolean).join(" · ")));
+        }}>{print}</button>
+      {blocked && <p role="alert">{warning}</p>}
     </div>}
     {filtered && !visible.size && <p role="status">{empty}</p>}
     <div className="event-agenda-table-scroll" tabIndex={0} role="region" aria-label={t("Run-sheet table")}>
-      <table className="event-agenda-table">
+      <table ref={table} className="event-agenda-table">
         <thead><tr>
           <th scope="col">{t("Time")}</th><th scope="col">{t("Duration")}</th><th scope="col">{t("Item")}</th><th scope="col">{t("Responsible")}</th>
           {local.map(column => <th key={column.key} scope="col" className="event-agenda-category-cell">{column.label}</th>)}

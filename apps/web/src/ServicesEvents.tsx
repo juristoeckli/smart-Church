@@ -2188,6 +2188,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
       {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
         eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
+        title={detailsEvent.agendaTitle || detailsEvent.title}
+        context={[detailsEvent.cancelledAt && translateEventText("Cancelled"), detailsEvent.agendaTitle && detailsEvent.title,
+          formatEventDate(detailsEvent.eventDate), eventTimeLabel(detailsEvent), departmentTimeZone, detailsEvent.location, detailsEvent.room].filter(Boolean).join(" · ")}
         rows={detailsEvent.timePlan!.map((item, index) => {
         const song = !item.songRestricted && worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId
           ? worshipSongs.find(candidate => candidate.id === item.songId) : undefined;
