@@ -7,16 +7,18 @@ import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { scheduledRunSheetProgress, timedRunSheet } from "./live-run-sheet-schedule";
+import { useLiveTeamNotes } from "./use-live-team-notes";
 import { translate } from "./i18n";
 
-function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[], songs: WorshipSong[], openPerson?: (id: string) => void, openSong?: LiveRunSheetProps["openSong"]) {
+function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[], songs: WorshipSong[], teamNotes: ReturnType<typeof useLiveTeamNotes>, openPerson?: (id: string) => void, openSong?: LiveRunSheetProps["openSong"]) {
   if (item.isSectionHeading || item.songRestricted) return null;
   const song = item.songId ? songs.find(candidate => candidate.id === item.songId) : undefined;
   const arrangement = song?.arrangements.find(candidate => candidate.id === item.arrangementId);
+  const notes = teamNotes.forItem(item.agendaItemId);
   const roles = effectiveServicePlanRoles(item);
   const people = servicePlanPeople(item, event.positions ?? [], contacts);
   const text = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, event.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
-  return roles.length || people.length || text || song || item.notes?.trim() ? <small>
+  return notes.length || roles.length || people.length || text || song || item.notes?.trim() ? <small>
     {song && <span style={{ display: "block" }}>
       {openSong ? <button type="button" className="staffing-person-link" data-no-translate
         onClick={() => openSong(song.id, arrangement?.id)}>{servicePlanSongDetails(song, arrangement)}</button>
@@ -28,6 +30,9 @@ function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number],
     {people.length > 0 && <> · People: <ServicePlanPeople people={people} openPerson={openPerson} /></>}
     {text && <> · {text}</>}
     {item.notes?.trim() && <span data-no-translate style={{ display: "block", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.notes}</span>}
+    {notes.map((note, index) => <span key={index} data-no-translate style={{ display: "block", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+      <strong>{note.category}</strong> · {note.note}
+    </span>)}
   </small> : null;
 }
 
@@ -87,6 +92,7 @@ export function LiveRunSheetDialog({ onClose, ...props }: LiveRunSheetProps & { 
 export function LiveRunSheet({ event, openPerson, openSong, songs = [], contacts, timeZone, departmentId, csrfToken, canManage, expanded = false }: LiveRunSheetProps & { expanded?: boolean }) {
   const [open, setOpen] = useState(false);
   const visible = expanded || open;
+  const teamNotes = useLiveTeamNotes(event, departmentId, visible);
   const [now, setNow] = useState(() => new Date());
   const rows = useMemo(() => timedRunSheet(event), [event]);
   const clock = useMemo(() => new Intl.DateTimeFormat("en-CA", {
@@ -109,13 +115,14 @@ export function LiveRunSheet({ event, openPerson, openSong, songs = [], contacts
   const session = visible && <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
     renderItemDetails={(index, title, agendaItemId) => {
       const item = event.timePlan?.[index];
-      return item && item.title === title && (!agendaItemId || item.agendaItemId === agendaItemId) ? servicePlanDetails(item, event, contacts, songs, openPerson, openSong) : null;
+      return item && item.title === title && (!agendaItemId || item.agendaItemId === agendaItemId) ? servicePlanDetails(item, event, contacts, songs, teamNotes, openPerson, openSong) : null;
     }}
     canManage={canManage && hasLiveRunSheet(event)}>
+    {teamNotes.unavailable && <p role="status">Could not load run-sheet notes.</p>}
     <p>Scheduled times · {timeZone}</p>
-    <p role="status">{current ? <>Current item{current.derived && ` · ${scheduledLabel(current)}`} · <strong>{current.item.title}</strong>{servicePlanDetails(current.item, event, contacts, songs, openPerson, openSong)}</> : "No timed item is scheduled now."}</p>
+    <p role="status">{current ? <>Current item{current.derived && ` · ${scheduledLabel(current)}`} · <strong>{current.item.title}</strong>{servicePlanDetails(current.item, event, contacts, songs, teamNotes, openPerson, openSong)}</> : "No timed item is scheduled now."}</p>
     {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
-    {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{servicePlanDetails(next.item, event, contacts, songs, openPerson, openSong)}</p> : <p>No later timed item.</p>}
+    {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{servicePlanDetails(next.item, event, contacts, songs, teamNotes, openPerson, openSong)}</p> : <p>No later timed item.</p>}
   </LiveRunSheetSession>;
   if (expanded) return session;
   return <details onToggle={(change) => setOpen(change.currentTarget.open)}>
