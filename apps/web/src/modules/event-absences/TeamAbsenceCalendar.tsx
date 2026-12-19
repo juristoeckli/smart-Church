@@ -1,0 +1,121 @@
+import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { getActiveLanguage } from "../../i18n";
+import { formatUserDate } from "../../date-format";
+import { calendarLabels } from "./team-calendar-labels";
+import "./team-calendar.css";
+
+type Period = { startsOn: string; endsOn: string; startsAtUtc?: string | null; endsAtUtc?: string | null };
+type Calendar = {
+  people: { displayName: string; categories: string[]; absences: Period[] }[];
+  categories: string[]; hasMore: boolean;
+};
+type Props = { departmentId: string; timeZone: string; revision: number };
+
+function shift(day: string, count: number) {
+  return new Date(Date.parse(day) + count * 86400000).toISOString().slice(0, 10);
+}
+
+function dayLabel(period: Period, day: string, time: Intl.DateTimeFormat, away: string) {
+  if (!period.startsAtUtc || !period.endsAtUtc) return away;
+  const start = day === period.startsOn ? time.format(new Date(period.startsAtUtc)) : "00:00";
+  const end = day === period.endsOn ? time.format(new Date(period.endsAtUtc)) : "24:00";
+  return start + "–" + (end === "00:00" ? "24:00" : end);
+}
+
+export function TeamAbsenceCalendar(props: Props) {
+  const [open, setOpen] = useState(false);
+  return <details className="event-absences-panel team-calendar" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{calendarLabels[getActiveLanguage()].title}</summary>
+    {open && <CalendarBody {...props} />}
+  </details>;
+}
+
+function CalendarBody({ departmentId, timeZone, revision }: Props) {
+  const language = getActiveLanguage();
+  const t = calendarLabels[language];
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone, year:"numeric", month:"2-digit", day:"2-digit" }).format(new Date());
+  const [from, setFrom] = useState(today);
+  const [days, setDays] = useState(7);
+  const [page, setPage] = useState(1);
+  const [category, setCategory] = useState("");
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{ key: string; data?: Calendar }>();
+  const dates = Array.from({ length: days }, (_, i) => shift(from, i));
+  const to = dates[days - 1];
+  const parameters = new URLSearchParams({ from, to, page: String(page), ...(category ? { category } : {}), ...(query ? { q: query } : {}) }).toString();
+  const key = JSON.stringify([departmentId, parameters, revision, retry]);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch("/api/modules/event-absences/team-calendar?" + parameters, {
+          headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
+        });
+        if (!response.ok) throw new Error();
+        const data = await response.json() as Calendar;
+        if (!Array.isArray(data.people) || !Array.isArray(data.categories)) throw new Error();
+        if (!controller.signal.aborted) setResult({ key, data });
+      } catch {
+        if (!controller.signal.aborted) setResult({ key });
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [departmentId, key, parameters]);
+  const ready = result?.key === key;
+  const data = ready ? result?.data : undefined;
+  const weekday = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" });
+  const time = new Intl.DateTimeFormat(language, { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  function move(date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < "0001-01-01" || date > "9999-12-01") return;
+    setFrom(date);
+    setPage(1);
+  }
+
+  return <>
+    <p>{t.help}</p>
+    <form className="event-absences-range" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); setPage(1); }}>
+      <label>{t.from}<input type="date" value={from} max="9999-12-01" onChange={event => move(event.target.value)} /></label>
+      <label>{t.period}<select value={days} onChange={event => { setDays(Number(event.target.value)); setPage(1); }}>
+        {[7,14,31].map(value => <option key={value}>{value}</option>)}
+      </select></label>
+      <label>{t.category}<select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}>
+        <option value="">{t.all}</option>
+        {[...new Set([...(data?.categories ?? []), category])].filter(Boolean).map(name =>
+          <option key={name} data-no-translate value={name}>{name}</option>)}
+      </select></label>
+      <label>{t.person}<input type="search" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} /></label>
+      <button className="button button-secondary" type="submit">{t.apply}</button>
+    </form>
+    <div className="event-absence-actions">
+      <button className="button button-secondary" type="button" aria-label={t.earlier} onClick={() => move(shift(from,-days))}><ChevronLeft size={16} /></button>
+      <button className="button button-secondary" type="button" onClick={() => move(today)}>{t.today}</button>
+      <button className="button button-secondary" type="button" aria-label={t.later} onClick={() => move(shift(from,days))}><ChevronRight size={16} /></button>
+      <strong>{formatUserDate(from)} – {formatUserDate(to)}</strong><small>{timeZone}</small>
+    </div>
+    {!ready ? <p role="status">{t.loading}</p> : !data ? <p role="alert">{t.failed} <button type="button" className="button button-secondary"
+      onClick={() => setRetry(value => value + 1)}>{t.retry}</button></p> :
+      !data.people.length ? <p role="status">{t.empty}</p> :
+        <div className="event-conflict-table-wrap" tabIndex={0} role="region" aria-label={t.title}>
+          <table><thead><tr><th scope="col">{t.person}</th>{dates.map(day =>
+            <th key={day} scope="col" aria-current={day === today ? "date" : undefined}>{weekday.format(new Date(day))}<br/>{formatUserDate(day)}</th>)}</tr></thead>
+            <tbody>{data.people.map((person,index) => <tr key={index}>
+              <th scope="row" data-no-translate>{person.displayName}<small>{person.categories.join(", ")}</small></th>
+              {dates.map(day => {
+                const labels = person.absences.filter(period => period.startsOn <= day && period.endsOn >= day)
+                  .map(period => dayLabel(period, day, time, t.away));
+                return <td key={day}>{[...new Set(labels)].map(label => <span key={label}>{label}</span>)}</td>;
+              })}
+            </tr>)}</tbody>
+          </table>
+        </div>}
+    {(page > 1 || data?.hasMore) && <nav className="event-absence-actions" aria-label={t.title}>
+      <button className="button button-secondary" type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>{t.previous}</button>
+      <span>{page}</span>
+      <button className="button button-secondary" type="button" disabled={!data?.hasMore} onClick={() => setPage(page + 1)}>{t.next}</button>
+    </nav>}
+  </>;
+}

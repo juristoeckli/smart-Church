@@ -273,6 +273,71 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return { cancelled: true };
   });
 
+  const calendarPageSize = 25;
+  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number } }>("/api/modules/event-absences/team-calendar", {
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
+      from: date, to: date, category: { type: "string", maxLength: 80 }, q: { type: "string", maxLength: 120 },
+      page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / calendarPageSize) },
+    } } },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await site(request, reply);
+    if (!departmentId) return reply;
+    if (!isManager(request)) return reply.code(403).send({ error: "Event manager access is required to view team absences." });
+    const { from, to, category, q, page = 1 } = request.query;
+    if (!isIsoDate(from) || !isIsoDate(to) || to < from || Date.parse(to) - Date.parse(from) >= 31 * 86_400_000)
+      return reply.code(400).send({ error: "Choose a date range of 31 days or fewer." });
+
+    // UNION collapses duplicate all-day records across the two absence sources.
+    // Timed absences use a half-open window in the location's time zone.
+    const { rows: [result] } = await pool!.query<{ people: unknown[]; categories: string[] }>(`
+      WITH ranges AS (
+        SELECT contact_id, starts_on, ends_on, NULL::timestamptz AS starts_at, NULL::timestamptz AS ends_at
+          FROM event_person_absences
+         WHERE department_id=$1 AND status='active' AND starts_on <= $3::date AND ends_on >= $2::date
+        UNION
+        SELECT a.contact_id,
+               COALESCE((a.starts_at AT TIME ZONE d.time_zone)::date,a.starts_on),
+               COALESCE(((a.ends_at - interval '1 microsecond') AT TIME ZONE d.time_zone)::date,a.ends_on),
+               a.starts_at, a.ends_at
+          FROM event_volunteer_absences a JOIN departments d ON d.id=a.department_id
+         WHERE a.department_id=$1 AND (
+           (a.starts_at IS NULL AND a.starts_on <= $3::date AND a.ends_on >= $2::date)
+           OR (a.ends_at > ($2::date::timestamp AT TIME ZONE d.time_zone)
+             AND a.starts_at < (($3::date + 1)::timestamp AT TIME ZONE d.time_zone)))
+      ), assignments AS (
+        SELECT person.id, lower(trim(slot.value->>'category')) AS key, min(trim(slot.value->>'category')) AS label
+          FROM service_events event
+          CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS slot(value, num)
+          JOIN contacts person ON person.department_id=event.department_id AND person.archived_at IS NULL
+           AND person.id::text=slot.value->>'contactId'
+          LEFT JOIN event_position_responses response ON response.event_id=event.id
+           AND response.position_index=(slot.num-1)::int AND response.contact_id=person.id
+         WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
+           AND trim(slot.value->>'category') <> ''
+           AND COALESCE(response.status,slot.value->>'sourceResponseStatus','pending') <> 'declined'
+         GROUP BY person.id, lower(trim(slot.value->>'category'))
+      ), selected AS (
+        SELECT person.id, person.first_name, person.last_name
+          FROM contacts person
+         WHERE person.department_id=$1 AND person.archived_at IS NULL
+           AND EXISTS (SELECT 1 FROM ranges WHERE contact_id=person.id)
+           AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM assignments WHERE id=person.id AND key=lower($4)))
+           AND ($5::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($5))>0)
+         ORDER BY person.last_name, person.first_name, person.id LIMIT $6 OFFSET $7
+      )
+      SELECT ARRAY(SELECT min(label) FROM assignments GROUP BY key ORDER BY key) AS categories,
+        ARRAY(SELECT json_build_object(
+          'displayName',concat_ws(' ',person.first_name,person.last_name),
+          'categories',ARRAY(SELECT label FROM assignments WHERE id=person.id ORDER BY key),
+          'absences',ARRAY(SELECT json_build_object('startsOn',starts_on::text,'endsOn',ends_on::text,
+            'startsAtUtc',starts_at,'endsAtUtc',ends_at) FROM ranges WHERE contact_id=person.id
+            ORDER BY starts_on,ends_on,starts_at,ends_at)
+        ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
+      [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize]);
+    return { categories: result.categories, people: result.people.slice(0, calendarPageSize), hasMore: result.people.length > calendarPageSize };
+  });
+
   const conflictPageSize = 50;
   const legacyConflictLimit = 5000;
   app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number } }>("/api/modules/event-absences/role-conflicts", {

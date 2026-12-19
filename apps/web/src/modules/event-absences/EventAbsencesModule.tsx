@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { AlertTriangle, CalendarDays, CalendarOff, Pencil, Plus, RotateCcw } from "lucide-react";
 import type { ModuleContext } from "../../module-registry";
 import { AbsenceDateReasonFields, absenceReasons as reasons, isoDay, newAbsenceDraft, type AbsenceReason as Reason, type AbsenceRecord } from "./AbsenceDateReasonFields";
+import { TeamAbsenceCalendar } from "./TeamAbsenceCalendar";
 import { StaffAbsencePanel } from "./StaffAbsencePanel";
 import "./event-absences.css";
 
@@ -176,6 +177,7 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
         </div>}</article>)}</div> : <p className="event-absences-empty">You have not recorded any unavailable dates.</p>}
       </section>
     </div>
+    {canManage && <TeamAbsenceCalendar departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision} />}
     {canManage && <StaffAbsencePanel departmentId={departmentId} csrfToken={csrfToken}
       onChanged={() => {
         setConflictRevision(current => current + 1);

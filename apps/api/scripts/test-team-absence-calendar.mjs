@@ -1,0 +1,87 @@
+// ABSENCE_TEST_DATABASE_URL=... node --import tsx scripts/test-team-absence-calendar.mjs
+// Use a disposable PostgreSQL database. All tables are session-local.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import Fastify from "fastify";
+import pg from "pg";
+import { registerModuleRoutes } from "../src/modules/event-absences/routes.ts";
+
+assert.ok(process.env.ABSENCE_TEST_DATABASE_URL);
+const db = new pg.Client({ connectionString: process.env.ABSENCE_TEST_DATABASE_URL });
+const app = Fastify();
+const dept = randomUUID(), other = randomUUID(), service = randomUUID();
+await db.connect();
+try {
+  await db.query(`
+    SET search_path TO pg_temp;
+    CREATE TEMP TABLE departments(id uuid, time_zone text);
+    CREATE TEMP TABLE contacts(id uuid, department_id uuid, first_name text, last_name text, archived_at timestamptz);
+    CREATE TEMP TABLE event_person_absences(id uuid DEFAULT gen_random_uuid(), department_id uuid, contact_id uuid,
+      starts_on date, ends_on date, status text, reason text DEFAULT 'illness', private_note text DEFAULT 'do not disclose');
+    CREATE TEMP TABLE event_volunteer_absences(id uuid DEFAULT gen_random_uuid(), department_id uuid, contact_id uuid,
+      starts_on date, ends_on date, starts_at timestamptz, ends_at timestamptz);
+    CREATE TEMP TABLE service_events(id uuid, department_id uuid, event_date date, cancelled_at timestamptz, positions jsonb);
+    CREATE TEMP TABLE event_position_responses(event_id uuid, position_index integer, contact_id uuid, status text);
+  `);
+  await db.query("INSERT INTO departments VALUES($1,'Europe/Zurich'),($2,'UTC')", [dept, other]);
+  const people = Array.from({ length: 30 }, () => randomUUID());
+  for (const [i, id] of people.entries()) {
+    const site = i === 29 ? other : dept;
+    await db.query("INSERT INTO contacts VALUES($1,$2,'Test',$3,$4)", [id, site, "Staff" + String(i).padStart(2, "0"), i === 28 ? new Date() : null]);
+    if (i !== 25) await db.query("INSERT INTO event_person_absences(department_id,contact_id,starts_on,ends_on,status) VALUES($1,$2,$3,$4,$5)",
+      [site, id, i === 26 ? "2027-02-01" : "2026-12-31", i === 26 ? "2027-02-02" : "2027-01-01", i === 27 ? "cancelled" : "active"]);
+  }
+  await db.query(`INSERT INTO event_volunteer_absences(department_id,contact_id,starts_on,ends_on,starts_at,ends_at)
+    VALUES ($1,$2,'2026-12-31','2027-01-01',NULL,NULL),
+      ($1,$3,'2027-01-31','2027-01-31','2027-01-30T23:30:00Z','2027-01-31T01:00:00Z')`, [dept, people[0], people[25]]);
+  const positions = ["Audio", "Declined", "Audio helper"].map((category,i) => ({ contactId: people[i], category, name: "Role" }));
+  await db.query(`INSERT INTO service_events VALUES ($1,$2,'2027-01-18',NULL,$3),
+    (gen_random_uuid(),$2,'2027-01-02',now(),$4),(gen_random_uuid(),$2,'2027-02-01',NULL,$4)`,
+    [service, dept, JSON.stringify(positions), JSON.stringify([{ contactId: people[0], category: "Excluded", name: "Role" }])]);
+  await db.query("INSERT INTO event_position_responses VALUES($1,1,$2,'declined')", [service, people[1]]);
+  registerModuleRoutes(app, {
+    pool: db, isDatabaseReady: () => true,
+    resolveDepartmentId: async request => {
+      request.activeDepartmentPermissions = request.headers.manager ? ["events_manage"] : [];
+      return dept;
+    },
+  });
+  async function read(params = {}, expected = 200, manager = true) {
+    const query = new URLSearchParams({ from: "2027-01-01", to: "2027-01-31", ...params });
+    const response = await app.inject({ method: "GET", url: "/api/modules/event-absences/team-calendar?" + query,
+      headers: manager ? { manager: "yes" } : {} });
+    assert.equal(response.statusCode, expected, response.body);
+    if (expected === 200) {
+      assert.match(response.headers["cache-control"], /no-store/);
+      assert.doesNotMatch(response.body, /illness|do not disclose|privateNote|reason|contactId|[0-9a-f]{8}-[0-9a-f]{4}-/i);
+    }
+    return response.json();
+  }
+  await read({}, 403, false);
+  for (const params of [{ page: 0 }, { to: "2027-02-01" }, { to: "2026-12-31" }, { from: "2027-02-30" }]) await read(params, 400);
+  const first = await read();
+  assert.equal(first.people.length, 25);
+  assert.equal(first.hasMore, true);
+  assert.equal(first.people[0].absences.length, 1, "duplicate full-day rows");
+  assert.deepEqual(first.categories.slice().sort(), ["Audio", "Audio helper"]);
+  const last = await read({ page: 2 });
+  assert.equal(last.people.length, 1);
+  assert.equal(last.hasMore, false);
+  assert.equal(last.people[0].displayName, "Test Staff25");
+  assert.equal(new Date(last.people[0].absences[0].startsAtUtc).toISOString(), "2027-01-30T23:30:00.000Z");
+  assert.equal((await read({ to: "2027-01-30", q: "Staff25" })).people.length, 0);
+  assert.equal((await read({ from: "2027-01-31" })).people.length, 1);
+  assert.deepEqual((await read({ category: "aUDio" })).people.map(p => p.displayName), ["Test Staff00"]);
+  assert.deepEqual((await read({ q: "staFF15" })).people.map(p => p.displayName), ["Test Staff15"]);
+  assert.equal((await read({ category: "Declined" })).people.length, 0);
+  assert.equal((await read({ category: "Audio", q: "Staff15" })).people.length, 0);
+  await db.query(`INSERT INTO event_volunteer_absences(department_id,contact_id,starts_on,ends_on,starts_at,ends_at)
+    VALUES ($1,$2,'2027-01-03','2027-01-04','2027-01-03T22:00:00Z','2027-01-03T23:00:00Z')`, [dept, people[25]]);
+  const midnight = await read({ from: "2027-01-03", to: "2027-01-03" });
+  assert.equal(midnight.people[0].absences[0].endsOn, "2027-01-03");
+  assert.equal((await read({ from: "2027-01-04", to: "2027-01-04" })).people.length, 0);
+  console.log("PASS team absence calendar access, privacy, location boundaries, paging, timed absences and category filters");
+} finally {
+  await app.close();
+  await db.end();
+}
