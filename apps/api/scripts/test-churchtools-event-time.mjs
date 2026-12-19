@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 
-const { parseChurchToolsEventDateTime } = await import("../src/modules/churchtools-sync/event-time.ts");
+const { churchToolsEventEnd, parseChurchToolsEventDateTime } = await import("../src/modules/churchtools-sync/event-time.ts");
 
+const end = (value, clock, allDay=false) => churchToolsEventEnd({date:"2026-01-15",time:"07:30"},value,clock,"Europe/Zurich",allDay);
+assert.deepEqual(end(undefined),{end:null});
+assert.deepEqual(end("2026-01-15"),{end:null});
+assert.deepEqual(end(undefined,"08:15"),{end:"08:15"});
+assert.deepEqual(end("2026-01-15T22:45:00Z"),{end:"23:45"});
+assert.deepEqual(end("2026-01-15T23:30:00Z"),{end:null,omitted:{date:"2026-01-15",start:"07:30",endDate:"2026-01-16",end:"00:30"}});
+assert.equal(end("2026-01-15","07:00").omitted.end,"07:00");
+assert.deepEqual(end("2026-01-16T00:00:00",undefined,true),{end:null});
 assert.deepEqual(parseChurchToolsEventDateTime("2026-01-15T10:00:00Z", undefined, undefined, "Europe/Zurich"), {
   date: "2026-01-15",
   time: "11:00",

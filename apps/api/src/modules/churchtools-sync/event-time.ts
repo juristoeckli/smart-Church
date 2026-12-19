@@ -1,3 +1,17 @@
+export type OmittedEventEnd = { title: string; date: string; start: string; endDate: string; end: string };
+
+export function churchToolsEventEnd(start: { date: string; time: string }, value: unknown, fallback: unknown,
+  timeZone: string, allDay: boolean) {
+  if (allDay) return { end: null };
+  const clock = typeof fallback === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d/.test(fallback) ? fallback : undefined;
+  // The start parser's default clock is not evidence of an explicit end.
+  if (!clock && !(typeof value === "string" && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value))) return { end: null };
+  const parsed = parseChurchToolsEventDateTime(value, start.date, clock, timeZone);
+  if (!parsed) return { end: null };
+  if (parsed.date === start.date && parsed.time > start.time) return { end: parsed.time };
+  return { end: null, omitted: { date: start.date, start: start.time, endDate: parsed.date, end: parsed.time } };
+}
+
 export function parseChurchToolsEventDateTime(value: unknown, dateFallback?: string, timeFallback?: string, timeZone = "Europe/Zurich") {
   if (typeof value === "string" && value) {
     const localDateTime = value.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);

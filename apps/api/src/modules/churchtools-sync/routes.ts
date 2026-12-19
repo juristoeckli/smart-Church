@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { registerChurchToolsRecordedEventFacts } from "./recorded-event-facts.js";
 import { registerChurchToolsSyncReplication } from "./replication.js";
-import { parseChurchToolsEventDateTime } from "./event-time.js";
+import { churchToolsEventEnd, parseChurchToolsEventDateTime, type OmittedEventEnd } from "./event-time.js";
 import { bookingSourceId, normalizeChurchToolsBookingHistory, type ChurchToolsBookingHistory } from "./booking-history.js";
 import { churchToolsSongCrosswalkId, importChurchToolsSong, readChurchToolsSongCatalog, type ChurchToolsSong } from "./song-catalog.js";
 import { applyArrangementMedia, ArrangementMediaReviewError, buildArrangementMediaReview, loadArrangementMediaTarget, readChurchToolsArrangementMedia } from "./arrangement-media.js";
@@ -1457,12 +1457,15 @@ async function clearStaleChurchToolsStaffingResponses(db: PoolClient, eventId: s
   await cancelReplacedPositionSwaps(db, eventId, replaced);
 }
 
-function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>(), allowWatchIdentity = false) {
+function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRoles = new Map<string, ChurchToolsEventRole>(), allowWatchIdentity = false, omittedEnds?: OmittedEventEnd[]) {
   return events.flatMap((row) => {
     const sourceId = idOf(row);
     const start = parseChurchToolsEventDateTime(row.startDate ?? row.start ?? row.startDateTime ?? row.date, row.date, row.startTime, timeZone);
     if (!sourceId || !start) return [];
-    const end = parseChurchToolsEventDateTime(row.endDate ?? row.end ?? row.endDateTime, start.date, row.endTime, timeZone);
+    const isAllDay = row.isAllDay === true || row.allDay === true || row.is_all_day === true;
+    const { end, omitted } = churchToolsEventEnd(start, row.endDate ?? row.end ?? row.endDateTime, row.endTime, timeZone, isAllDay);
+    const title = firstText(row.name, row.title, row.subject) || "ChurchTools service";
+    if (omitted) omittedEnds?.push({ title, ...omitted });
     const assignments = churchToolsAssignments(row);
     const agenda = objectRows(Array.isArray(row.agenda?.items) ? row.agenda.items : Array.isArray(row.agendaItems) ? row.agendaItems : []);
     const supportedPlanFields = new Set(["name", "title", "label", "startDateTime", "start", "time", "startTime", "durationMinutes", "duration", "description", "note", "notes", "song"]);
@@ -1474,9 +1477,9 @@ function mapEvents(events: JsonObject[], timeZone = "Europe/Zurich", serviceRole
       return [...itemFields, ...songFields];
     }))];
     return [{
-      sourceId, title: firstText(row.name, row.title, row.subject) || "ChurchTools service",
+      sourceId, title,
       cancelled: typeof row.isCanceled === "boolean" ? row.isCanceled : undefined,
-      date: start.date, isAllDay: row.isAllDay === true || row.allDay === true || row.is_all_day === true, start: row.isAllDay === true || row.allDay === true || row.is_all_day === true ? "00:00" : start.time, end: row.isAllDay === true || row.allDay === true || row.is_all_day === true ? null : end?.date === start.date && end.time > start.time ? end.time : null,
+      date: start.date, isAllDay, start: isAllDay ? "00:00" : start.time, end,
       location: firstText(row.location?.name, row.location, row.place, row.calendarName, row.calendar?.name) || "ChurchTools",
       room: firstText(row.room?.name, row.room), description: firstText(row.description, row.note).slice(0, 2000),
       positions: mapChurchToolsEventPositions(assignments, serviceRoles, false, allowWatchIdentity),
@@ -2004,7 +2007,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const timeZone = departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich";
         const staffedEvents = await readChurchToolsEventAssignments(config, token, eventsResult.items);
         const serviceCatalog = await churchToolsEventRoles(config, token, staffedEvents);
-        const events = mapEvents(staffedEvents, timeZone, serviceCatalog.roles, !serviceCatalog.limited);
+        const omittedEnds: OmittedEventEnd[] = [];
+        const events = mapEvents(staffedEvents, timeZone, serviceCatalog.roles, !serviceCatalog.limited, omittedEnds);
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool!, config, token, staffedEvents, request.body.includeAgendaGroupNotes === true);
         const agendaGroupNotes = request.body.includeAgendaGroupNotes ? { eligible: 0, skipped: 0 } : null;
         const mappedEvents = request.body.includeEventAgendas
@@ -2212,7 +2216,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           pins: records.filter(record=>record.locationPinAvailable === true).length,
           invalid: records.filter(record=>record.locationInvalid === true).length,
         } : undefined;
-        return { complete: true, previewAt: saved.rows[0].preview_at, personStatuses: statusReview?.summary, personLocations, total: records.length, create, update, review, invalid, unmappedFields, startDate: request.body.startDate, endDate: request.body.endDate, eventAgendas, agendaGroupNotes, groupMemberships, songCatalog: songCatalog && { songs: songCatalog.length, arrangements: songCatalog.reduce((total, song) => total + song.arrangements.length, 0), conflicts: records.filter((record) => record.action === "review_song_conflict").length }, bookingHistory: bookingHistory && { series: bookingHistory.length, occurrences: bookingHistory.reduce((total, booking) => total + booking.occurrences.length, 0), anonymized: bookingHistory.filter((booking) => booking.anonymized).length }, sample: records.slice(0, 40).map((record) => ({ area: record.area, name: record.area === "person" ? `${record.firstName} ${record.lastName}`.trim() : record.name ?? record.title, email: record.email, date: record.date, action: record.action, ...(record.area === "group" && record.groupVisibilityReview === true ? { sourceVisibility: record.sourceVisibility, sourceLifecycle: record.sourceLifecycle } : {}), ...(record.area === "person" && record.personStatusTarget ? {
+        return { complete: true, previewAt: saved.rows[0].preview_at, personStatuses: statusReview?.summary, personLocations, total: records.length, create, update, review, invalid, unmappedFields, omittedEnds, startDate: request.body.startDate, endDate: request.body.endDate, eventAgendas, agendaGroupNotes, groupMemberships, songCatalog: songCatalog && { songs: songCatalog.length, arrangements: songCatalog.reduce((total, song) => total + song.arrangements.length, 0), conflicts: records.filter((record) => record.action === "review_song_conflict").length }, bookingHistory: bookingHistory && { series: bookingHistory.length, occurrences: bookingHistory.reduce((total, booking) => total + booking.occurrences.length, 0), anonymized: bookingHistory.filter((booking) => booking.anonymized).length }, sample: records.slice(0, 40).map((record) => ({ area: record.area, name: record.area === "person" ? `${record.firstName} ${record.lastName}`.trim() : record.name ?? record.title, email: record.email, date: record.date, action: record.action, ...(record.area === "group" && record.groupVisibilityReview === true ? { sourceVisibility: record.sourceVisibility, sourceLifecycle: record.sourceLifecycle } : {}), ...(record.area === "person" && record.personStatusTarget ? {
             personStatusName: record.personStatusName, personStatusTarget: record.personStatusTarget,
           } : {}), ...(record.area === "person" && record.includePersonLocations === true ? {
             locationAddressAvailable: record.locationAddressAvailable, locationPinAvailable: record.locationPinAvailable, locationInvalid: record.locationInvalid,
