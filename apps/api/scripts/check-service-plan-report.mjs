@@ -1,3 +1,5 @@
+import Fastify from "fastify";
+import { registerEventSongUsageReviewRoutes } from "../src/event-song-usage-review.ts";
 import { loadEventStaffMail, loadStaffSongLists } from "../src/modules/notifications/event-staff-mail.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -111,6 +113,26 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.deepEqual(response.json().rows,[]);
   }
   await db.query("ROLLBACK");
+  const reviewApp=Fastify();
+  registerEventSongUsageReviewRoutes(reviewApp,{pool:db,available:()=>true,
+    resolveScope:async req=>{req.authenticatedUser={id:reportMember};return dept;},
+    validateMutation:()=>false,lockDepartmentForWrite:async()=>false});
+  await db.query("BEGIN");
+  try {
+    const reviewPlan=async plan=>{
+      await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify(plan),eventId]);
+      const response=await reviewApp.inject({url:"/api/events/"+eventId+"/song-usage-review"});
+      assert.equal(response.statusCode,200,response.body);
+      return response.json();
+    };
+    const hidden=await reviewPlan([restrictedItem,{isSectionHeading:true,songId:song}]);
+    assert.deepEqual(hidden.plannedSongIds,[]);
+    assert.deepEqual(hidden.songs,[]);
+    const repeated=await reviewPlan([restrictedItem,{songId:song},{songId:song}]);
+    assert.deepEqual(repeated.plannedSongIds,[song]);
+    assert.deepEqual(repeated.songIds,[song]);
+    console.log("PASS usage review excludes restricted songs and headings and counts a visible reprise once");
+  } finally { await db.query("ROLLBACK"); await reviewApp.close(); }
   console.log("PASS default arrangement in plans, restricted item privacy in JSON and Excel, automatic usage exclusions");
   assert.match(sheet,/Acoustic/);
   assert.ok(!sheet.includes(eventId) && !sheet.includes(song));

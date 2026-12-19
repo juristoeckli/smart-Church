@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { WorshipSong } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 
 type ReviewSong = { id: string; title: string; authors?: string; ccliNumber?: string };
 type Review = {
@@ -13,6 +13,13 @@ type Review = {
   reviewedAt: string | null;
   songs: ReviewSong[];
   restrictedSongs?: boolean;
+};
+
+const comparisonLabels = {
+  en: ["Planned", "Selected", "Added", "Omitted", "Undo unsaved changes", "Select planned songs"],
+  de: ["Geplant", "Ausgewählt", "Hinzugefügt", "Ausgelassen", "Ungespeicherte Änderungen verwerfen", "Geplante Lieder auswählen"],
+  fr: ["Prévus", "Sélectionnés", "Ajoutés", "Omis", "Annuler les modifications non enregistrées", "Sélectionner les chants prévus"],
+  it: ["Previsti", "Selezionati", "Aggiunti", "Omessi", "Annulla modifiche non salvate", "Seleziona i canti previsti"],
 };
 
 const maxSongs = 100;
@@ -105,6 +112,10 @@ export function EventSongUsageReview({ eventId, departmentId, csrfToken, songs }
   const catalog = new Map<string, ReviewSong>(songs.map(song => [song.id, song]));
   for (const song of review?.songs ?? []) catalog.set(song.id, song);
   const selected = new Set(draft);
+  const planned = new Set(review?.plannedSongIds);
+  const added = draft.filter(id => !planned.has(id));
+  const omitted = [...planned].filter(id => !selected.has(id));
+  const [plannedLabel, selectedLabel, addedLabel, omittedLabel, undo, selectPlan] = comparisonLabels[getActiveLanguage()];
   const visible = [...new Set([...(review?.plannedSongIds ?? []), ...(review?.songIds ?? []), ...draft])]
     .flatMap(id => {
       const song = catalog.get(id);
@@ -116,7 +127,8 @@ export function EventSongUsageReview({ eventId, departmentId, csrfToken, songs }
     && [song.title, song.authors, song.ccliNumber].some(value => value?.toLocaleLowerCase().includes(needle)))
     .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   const canEdit = Boolean(review?.canEdit && csrfToken);
-  const changed = !review?.reviewedAt || review.songIds.length !== selected.size || review.songIds.some(id => !selected.has(id));
+  const dirty = review && (review.songIds.length !== selected.size || review.songIds.some(id => !selected.has(id)));
+  const changed = !review?.reviewedAt || dirty;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -139,12 +151,21 @@ export function EventSongUsageReview({ eventId, departmentId, csrfToken, songs }
         {review.restrictedSongs && <p role="status">{translate("events.songUsageReviewRestricted")}</p>}
         <form onSubmit={submit} aria-labelledby={headingId}>
           <h3 id={headingId}>{translate("events.songUsageReviewSongs")}</h3>
+          <p role="status">{plannedLabel} ({planned.size}) · {selectedLabel} ({selected.size}) · {addedLabel} ({added.length}) · {omittedLabel} ({omitted.length})</p>
           <fieldset disabled={!canEdit || busy || conflict}>
+            {canEdit && <div className="form-actions">
+              <button className="button button-quiet" type="button" disabled={planned.size > maxSongs || (!added.length && !omitted.length)}
+                onClick={() => { setDraft(review.plannedSongIds); setNotice(""); }}>{selectPlan}</button>
+              <button className="button button-quiet" type="button" disabled={!dirty}
+                onClick={() => { setDraft(review.songIds); setNotice(""); }}>{undo}</button>
+            </div>}
             {visible.length ? <div className="event-song-usage-review-choices">
               {visible.map(song => <label key={song.id}>
                 <input type="checkbox" checked={selected.has(song.id)} disabled={!selected.has(song.id) && selected.size >= maxSongs}
                   onChange={event => toggle(song.id, event.currentTarget.checked)} />
-                <span><strong>{song.title}</strong><small>{[song.authors, song.ccliNumber ? `CCLI #${song.ccliNumber}`
+                <span><strong>{song.title}</strong>
+                  {planned.has(song.id) !== selected.has(song.id) && <small>{selected.has(song.id) ? addedLabel : omittedLabel}</small>}
+                  <small>{[song.authors, song.ccliNumber ? `CCLI #${song.ccliNumber}`
                   : translate("events.songUsageReviewMissingCcli")].filter(Boolean).join(" · ")}</small></span>
               </label>)}
             </div> : <p>{translate("events.songUsageReviewNoSongs")}</p>}

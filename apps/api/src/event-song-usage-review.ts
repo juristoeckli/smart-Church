@@ -34,6 +34,8 @@ function plannedSongs(plan: unknown): string[] {
   if (!Array.isArray(plan)) return [];
   return [...new Set(plan.flatMap((item: unknown) => {
     if (!item || typeof item !== "object" || !("songId" in item)) return [];
+    if (("songRestricted" in item && String(item.songRestricted) === "true") ||
+      ("isSectionHeading" in item && String(item.isSectionHeading) === "true")) return [];
     return typeof item.songId === "string" && uuidPattern.test(item.songId) ? [item.songId.toLowerCase()] : [];
   }))];
 }
