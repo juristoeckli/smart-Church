@@ -1,18 +1,19 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 
-const widgets = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "upcomingStaffing", "currentPosts", "homeLinks", "personalFollowups"] as const;
+const widgets = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "upcomingStaffing", "currentPosts", "homeLinks", "personalFollowups", "churchProfile"] as const;
 type Widget = typeof widgets[number];
 type Layout = { order: Widget[]; visible: Widget[] };
 type StoredLayout = { widget_order: unknown; visible_widgets: unknown };
 const builtIn: Layout = { order: [...widgets], visible: [...widgets] };
-const previousWidgets = widgets.filter(widget => widget !== "upcomingStaffing");
+const beforeProfile = widgets.filter(widget => widget !== "churchProfile");
+const previousWidgets = beforeProfile.filter(widget => widget !== "upcomingStaffing");
 const originalWidgets = previousWidgets.filter(widget => widget !== "upcomingDuties");
 const widgetOrder = (accepted: readonly Widget[]) => ({
   type: "array", minItems: accepted.length, maxItems: accepted.length, uniqueItems: true, items: { type: "string", enum: accepted },
 } as const);
 const schema = { body: { type: "object", additionalProperties: false, required: ["order", "visible"], properties: {
-  order: { anyOf: [widgetOrder(widgets), widgetOrder(previousWidgets), widgetOrder(originalWidgets)] },
+  order: { anyOf: [widgetOrder(widgets), widgetOrder(beforeProfile), widgetOrder(previousWidgets), widgetOrder(originalWidgets)] },
   visible: { type: "array", maxItems: widgets.length, uniqueItems: true, items: { type: "string", enum: widgets } },
 } } } as const;
 

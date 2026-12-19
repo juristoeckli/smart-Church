@@ -117,6 +117,16 @@ export function projectPublishedWebsitePageGraph(nodes: Iterable<PublishedNode>)
     defaultHomePageId: roots.find(node => node.published!.showInNavigation)?.id ?? roots[0]?.id ?? null };
 }
 
+// Use the same published paths and automatic root fallback for visitor pages and the Home checklist.
+export async function readWebsitePublication(client: Db, departmentId: string, homePageId: string | null) {
+  const { rows } = await client.query<PublishedNode>(`
+    SELECT id,slug,published-'blocks' AS published FROM website_pages
+     WHERE department_id=$1 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [departmentId]);
+  const graph = projectPublishedWebsitePageGraph(rows);
+  const home = homePageId && graph.paths.has(homePageId) ? homePageId : graph.defaultHomePageId;
+  return { graph, home };
+}
+
 export type LockedWebsitePage = { locked: true; siteId: string; pageId: string };
 
 /** The caller owns a single repeatable read transaction across this projection and response. */
@@ -132,11 +142,7 @@ export async function readPublishedWebsitePage(
   if (!site || !await websiteDomainStillScoped(client, domain, site.departmentId, site.siteId)) return null;
   const { siteId } = site;
 
-  const { rows } = await client.query<PublishedNode>(`
-    SELECT id,slug,published-'blocks' AS published FROM website_pages
-     WHERE department_id=$1 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [site.departmentId]);
-  const graph = projectPublishedWebsitePageGraph(rows);
-  const home = site.homePageId && graph.paths.has(site.homePageId) ? site.homePageId : graph.defaultHomePageId;
+  const { graph, home } = await readWebsitePublication(client, site.departmentId, site.homePageId);
   const candidateId = segments.length ? graph.pageIds.get("/" + segments.join("/")) : home;
   const path = candidateId ? graph.paths.get(candidateId)?.path : null;
   if (!candidateId || !path) return null;
@@ -161,11 +167,7 @@ export async function readPublishedNativeWebsitePage(client: PoolClient, siteId:
     SELECT department_id AS "departmentId",site_id AS "siteId",title,home_page_id AS "homePageId"
       FROM website_page_settings WHERE department_id=$1 AND site_id=$2 AND enabled`, [reference.departmentId, siteId]);
   if (!site) return null;
-  const { rows } = await client.query<PublishedNode>(`
-    SELECT id,slug,published-'blocks' AS published FROM website_pages
-      WHERE department_id=$1 AND published IS NOT NULL AND published_at<=transaction_timestamp()`, [site.departmentId]);
-  const graph = projectPublishedWebsitePageGraph(rows);
-  const home = site.homePageId && graph.paths.has(site.homePageId) ? site.homePageId : graph.defaultHomePageId;
+  const { graph, home } = await readWebsitePublication(client, site.departmentId, site.homePageId);
   return projectPublicWebsiteContent(client, site, graph, home, target.id, "", reference.content, reference.now, {},
     { target, detail: reference.nativeDetail, slug: reference.slug }, domain);
 }

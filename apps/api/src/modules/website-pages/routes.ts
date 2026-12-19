@@ -7,7 +7,7 @@ import {
   websitePageAssetIds, websitePageBlockLinkIds, websitePageBlockNativeTargets, websitePageContentImageIds, websitePageLine, websitePageRevision, websitePagesModuleId, type WebsitePageBlock, type WebsitePageContent, type WebsitePageGraphNode,
   type WebsitePageMetadata,
 } from "./model.js";
-import { projectPublishedWebsitePageGraph, readWebsitePageGraph } from "./publication-source.js";
+import { projectPublishedWebsitePageGraph, readWebsitePageGraph, readWebsitePublication } from "./publication-source.js";
 import { registerPublicWebsitePages } from "./public-page.js";
 import { readWebsitePageImageMetadata, registerWebsitePageImageLibrary } from "./image-library.js";
 import { readWebsitePageAssetMetadata, registerWebsitePageAssetLibrary } from "./asset-library.js";
@@ -98,6 +98,32 @@ async function readSiteSettings(client: PoolClient, departmentId: string) {
     `SELECT ${siteColumns} FROM website_page_settings WHERE department_id=$1`, [departmentId],
   );
   return settings ?? initialSettings;
+}
+
+async function readProfileCompleteness(client: PoolClient, departmentId: string) {
+  const identity = await readWebsiteSiteIdentity(client, departmentId);
+  const { line1, postalCode, city, country } = identity.address;
+  const { lightLogoId, darkLogoId } = await readWebsiteSiteBranding(client, departmentId);
+  const logoIds = [lightLogoId, darkLogoId].filter((id): id is string => id !== null);
+  const logos = await readWebsitePageImageMetadata(client, departmentId, logoIds);
+  const { enabled, homePageId } = await readSiteSettings(client, departmentId);
+  const { home } = await readWebsitePublication(client, departmentId, homePageId);
+  const homepage = home ? normalizeWebsitePageContent((await client.query(
+    "SELECT published FROM website_pages WHERE department_id=$1 AND id=$2", [departmentId, home],
+  )).rows[0]?.published) : null;
+
+  // Count configured details before launch and keep publishing a separate step.
+  return {
+    organizationName: Boolean(identity.organizationName),
+    address: Boolean(line1 && postalCode && city && country),
+    email: Boolean(identity.email),
+    phone: Boolean(identity.phone),
+    socialLinks: identity.socialLinks.length > 0,
+    serviceHours: identity.serviceHours.length > 0,
+    logo: logos.size > 0,
+    homepage: Boolean(homepage && !homepage.passwordProtected),
+    enabled,
+  };
 }
 
 async function siteAuthority(client: PoolClient, departmentId: string, actorId: string, write: boolean) {
@@ -538,6 +564,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     result(await readWebsiteSiteAppearance(client, departmentId))));
   app.put(base + "/site-appearance", { config }, (request, reply) =>
     operate(request, reply, true, (client, departmentId) => saveWebsiteSiteAppearance(client, departmentId, request.body)));
+
+  app.get(base + "/profile-completeness", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
+    result(await readProfileCompleteness(client, departmentId))));
 
   app.get(base + "/site-identity", (request, reply) => operate(request, reply, false, async (client, departmentId) =>
     result(await readWebsiteSiteIdentity(client, departmentId))));

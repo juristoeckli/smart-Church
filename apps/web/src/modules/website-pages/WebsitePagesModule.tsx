@@ -709,10 +709,24 @@ function WebsitePagePasswordFields({ editor, onChange, t }: {
   </fieldset>;
 }
 
-function WebsitePagesLocation(scope: Context) {
+function WebsitePagesLocation(scope: Context & Pick<ModuleContext, "state" | "onStateChange">) {
   const { departmentId, csrfToken, language } = scope;
   const t = (value: string) => translateModuleText(value, translation, language);
+  const root = useRef<HTMLElement>(null);
   const [site, setSite] = useState<Site | null>(null);
+  useEffect(() => {
+    if (!site || !root.current) return;
+    const selector = scope.state === "profile:identity" ? ".website-site-identity"
+      : scope.state === "profile:branding" ? ".website-branding-settings"
+      : scope.state === "profile:settings" ? ".website-public-settings" : null;
+    if (!selector) return;
+    const panel = root.current.querySelector<HTMLDetailsElement>(selector);
+    if (!panel) return;
+    panel.open = true;
+    panel.querySelector("summary")?.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: "nearest" });
+    scope.onStateChange("");
+  }, [site, scope.state, scope.onStateChange]);
   const [settings, setSettings] = useState<Site | null>(null);
   const [pages, setPages] = useState<List | null>(null);
   const [people, setPeople] = useState<SectionChoice[]>([]);
@@ -844,7 +858,7 @@ function WebsitePagesLocation(scope: Context) {
       content: { ...value.content, ...changes } }));
   }
 
-  return <main className="module-page website-pages">
+  return <main ref={root} className="module-page website-pages">
     <header className="module-header"><div><h1>{t("Website Pages")}</h1></div></header>
     {status && <p role="status">{t(status)}</p>}
     {error && <div><p className="module-error" role="alert">{t(error)}</p>
@@ -852,7 +866,7 @@ function WebsitePagesLocation(scope: Context) {
         setSettings(null); setEditor(null); setCopySlug(null); setDeleting(false); setError(""); setReload(value => value + 1);
       }}>{t("Reload Website Pages")}</button>
     </div>}
-    {settings && site && <details className="module-card">
+    {settings && site && <details className="module-card website-public-settings">
       <summary>{t("Public website settings")}</summary>
       <form onSubmit={event => {
         event.preventDefault();
