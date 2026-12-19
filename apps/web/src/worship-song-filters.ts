@@ -2,8 +2,8 @@ import type { ServicePlanItem, WorshipSong, WorshipSongArrangement } from "@smar
 
 export function collectAgendaSongs(items: readonly ServicePlanItem[]) {
   const songs = new Map<string, Set<string | undefined>>();
-  for (const { songId, arrangementId } of items) {
-    if (!songId) continue;
+  for (const { songId, arrangementId, songRestricted } of items) {
+    if (!songId || songRestricted) continue;
     const arrangements = songs.get(songId) ?? new Set<string | undefined>();
     arrangements.add(arrangementId);
     songs.set(songId, arrangements);
