@@ -4,7 +4,13 @@ import { formatUserDate } from "../../date-format";
 import { getActiveLanguage } from "../../i18n";
 
 export type ReviewEvent = { id: string; title: string; date: string; time: string; unmatched: number; roles?: { name: string; count: number }[] | null };
-type Page = { reviewEvents?: ReviewEvent[]; reviewTotal?: number };
+const reviewLabels = {
+  en: { total: "Assignments without names", top: "Most frequent roles (up to 20)", exact: "Exact role" },
+  de: { total: "Einsätze ohne Namen", top: "Häufigste Rollen (bis zu 20)", exact: "Exakte Rolle" },
+  fr: { total: "Affectations sans nom", top: "Rôles les plus fréquents (20 maximum)", exact: "Rôle exact" },
+  it: { total: "Incarichi senza nome", top: "Ruoli più frequenti (fino a 20)", exact: "Ruolo esatto" },
+};
+type Page = { reviewSlots?: number; reviewRoles?: { name: string; count: number }[]; reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 const labels = {
   en: { title: "Title", date: "Date", search: "Search", clear: "Clear", empty: "No matching events.", previous: "Previous", next: "Next", error: "Could not load events. Try again.", events: "Events" },
   de: { title: "Titel", date: "Datum", search: "Suchen", clear: "Zurücksetzen", empty: "Keine passenden Veranstaltungen.", previous: "Zurück", next: "Weiter", error: "Veranstaltungen konnten nicht geladen werden. Bitte erneut versuchen.", events: "Veranstaltungen" },
@@ -23,6 +29,8 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
   const t = labels[getActiveLanguage()];
   const [current, setCurrent] = useState<{ page: number; data: Page }>();
   const [title, setTitle] = useState("");
+  const review = reviewLabels[getActiveLanguage()];
+  const [exact, setExact] = useState(false);
   const [role, setRole] = useState("");
   const [date, setDate] = useState("");
   const [applied, setApplied] = useState("");
@@ -75,18 +83,36 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       const params = new URLSearchParams();
       if (title.trim()) params.set("reviewTitle", title.trim());
       if (unresolved && role.trim()) params.set("reviewRole", role.trim());
+      if (unresolved && exact && role.trim()) params.set("reviewExactRole", "true");
       if (date) params.set("reviewDate", date);
       void move(1, params.size ? "&" + params.toString() : "");
     }}>
       <label>{t.title}<input type="search" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
       {unresolved && <label>{roleLabels[getActiveLanguage()]}<input type="search" maxLength={160} value={role} onChange={event => setRole(event.target.value)} /></label>}
+      {unresolved && <label><input type="checkbox" checked={exact} onChange={event => setExact(event.target.checked)} />{review.exact}</label>}
       <label>{t.date}<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
       <button type="submit" className="button button-secondary" disabled={loading || repairing}>{t.search}</button>
       <button type="button" className="button button-secondary" disabled={loading || repairing} onClick={() => {
-        setTitle(""); setRole(""); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
+        setTitle(""); setRole(""); setExact(false); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
         if (unresolved) void move(1,"");
       }}>{t.clear}</button>
     </form>
+    {unresolved && data.reviewSlots !== undefined && <p role="status">{review.total} · {data.reviewSlots}</p>}
+    {unresolved && !!data.reviewRoles?.length && <fieldset disabled={loading || repairing}>
+      <legend>{review.top}</legend>
+      <div className="form-actions">{data.reviewRoles.map(item => <button key={item.name} type="button"
+        className="button button-secondary" data-no-translate disabled={item.name.length > 160}
+        onClick={() => {
+          const params = new URLSearchParams(applied.replace(/^&/, ""));
+          params.set("reviewRole", item.name);
+          params.set("reviewExactRole", "true");
+          setTitle(params.get("reviewTitle") ?? "");
+          setDate(params.get("reviewDate") ?? "");
+          setRole(item.name);
+          setExact(true);
+          void move(1, "&" + params.toString());
+        }}>{item.name} × {item.count}</button>)}</div>
+    </fieldset>}
     {!events.length && !loading && !failed && <p role="status">{t.empty}</p>}
     {(page > 1 || total > 50) && <div className="form-actions">
       <button type="button" className="button button-secondary" disabled={loading || repairing || page === 1} onClick={() => void move(page - 1)}>{t.previous}</button>
