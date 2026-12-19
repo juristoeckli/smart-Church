@@ -46,6 +46,8 @@ import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
 import { VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./VolunteerAvailability";
+import { EventDateRangeControls, rangeLabel } from "./EventDateRangeControls";
+import { schedulePeriod, withinScheduleRange, type EventDateRange } from "./event-date-range";
 import { buildStaffingMatrix, StaffingRosterMatrix, CompareStaffingEvent } from "./StaffingRosterMatrix";
 import { StaffingCategorySettings, staffingCategoryKey, useStaffingCategories } from "./StaffingCategorySettings";
 import { StaffingColumnPreferences, useStaffingColumnPreferences } from "./StaffingColumnPreferences";
@@ -78,7 +80,7 @@ import { templateFromEventDraft, templateFromServiceAgenda } from "./service-pla
 import { SaveEventDraftTemplate } from "./SaveEventDraftTemplate";
 import { serviceTemplateLabel } from "./service-plan-template-metadata";
 
-type EventFilter = "upcoming" | "all" | "past";
+type EventFilter = "upcoming" | "all" | "past" | "range";
 type ScheduleView = "list" | "month" | "attendance" | "workload" | "roster";
 const UNCATEGORIZED_ROLE_FILTER = "__uncategorized_roles__";
 type ManageableEventRegistration = Omit<EventRegistration, "status"> & { status: EventRegistration["status"] | "cancelled" };
@@ -814,6 +816,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const [eventsDepartmentId, setEventsDepartmentId] = useState("");
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState<EventFilter>("upcoming");
+  const [customRange, setCustomRange] = useState<EventDateRange>();
+  useEffect(() => setCustomRange(undefined), [departmentId]);
   const [attendanceFrom, setAttendanceFrom] = useState("");
   const [attendanceTo, setAttendanceTo] = useState("");
   useEffect(() => { setAttendanceFrom(""); setAttendanceTo(""); }, [departmentId]);
@@ -1014,17 +1018,18 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const detailsPlanSchedule = detailsEvent && !detailsEvent.isAllDay ? scheduleServicePlan(detailsEvent.timePlan ?? [], detailsEvent.startTime) : null;
   const upcomingEvents = useMemo(() => events.filter((event) => event.eventDate >= today), [events, today]);
   const thisMonthCount = events.filter((event) => event.eventDate.startsWith(currentMonth) && event.eventDate >= today).length;
+  const range = useMemo(() => customRange ?? schedulePeriod(today, "month"), [customRange, today]);
   const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
   const filteredEvents = useMemo(() => {
     const terms = eventSearchTerms(query);
     const filtered = events.filter((event) => {
-      const matchesFilter = scheduleView === "attendance" || filter === "all" || (filter === "upcoming" ? event.eventDate >= today : event.eventDate < today);
+      const matchesFilter = scheduleView === "attendance" || filter === "all" || (filter === "range" ? withinScheduleRange(event.eventDate, range) : filter === "upcoming" ? event.eventDate >= today : event.eventDate < today);
       const matchesQuery = !terms.length || matchesEventSearch(event, staffNames, terms, eventKindLabel(event.kind), formatEventDate(event.eventDate));
       return matchesFilter && matchesQuery && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)
         && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [events, staffNames, filter, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
+  }, [events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
   const staffingCategories = new Map(staffingCategoryDirectory.categories.map(category => [category.key, category]));
   const assignedCategoryNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -1903,7 +1908,17 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <button className={filter === "upcoming" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "upcoming"} onClick={() => setFilter("upcoming")}>{translate("events.upcomingTab")} <span>{upcomingEvents.length}</span></button>
             <button className={filter === "all" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "all"} onClick={() => setFilter("all")}>{translate("events.allTab")} <span>{events.length}</span></button>
             <button className={filter === "past" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={filter === "past"} onClick={() => setFilter("past")}>{translate("events.pastTab")} <span>{events.filter((event) => event.eventDate < today).length}</span></button>
+            <button type="button" role="tab" className={filter === "range" ? "filter-tab filter-tab-active" : "filter-tab"}
+              aria-selected={filter === "range"} onClick={() => {
+                setFilter("range");
+                setCalendarMonth((range.from || range.to || today).slice(0, 7));
+              }}>{rangeLabel()}</button>
           </div>}
+          {scheduleView !== "attendance" && filter === "range" && <EventDateRangeControls today={today} range={range}
+            onChange={next => {
+              setCustomRange(next);
+              setCalendarMonth((next.from || next.to || today).slice(0, 7));
+            }} />}
           <div className="schedule-view-toggle" role="group" aria-label={translate("events.scheduleView")}>
             <button className={scheduleView === "list" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "list"} onClick={() => setScheduleView("list")}>{translate("events.listView")}</button>
             <button className={scheduleView === "month" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "month"} onClick={() => setScheduleView("month")}>{translate("events.monthView")}</button>
@@ -1947,7 +1962,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <StaffingRosterMatrix openPerson={onOpenStaffProfile} matrix={staffingMatrix} location={departmentLocation} today={today} onOpenEvent={setDetailsEvent} onOpenLiveRunSheet={openLiveRunSheet} onNotice={onNotice} markedEvents={staffingComparison.marked} onToggleMarked={toggleStaffingEvent} /></>) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload openPerson={onOpenStaffProfile} onNotice={onNotice} events={matchingResponsibleEvents} contacts={contacts} matchesCategory={roleCategoryMatches} onOpenEvent={setDetailsEvent} />) : scheduleView === "attendance" ? <div className="attendance-report">
+          <StaffingRosterMatrix openPerson={onOpenStaffProfile} matrix={staffingMatrix} location={departmentLocation} today={today} onOpenEvent={setDetailsEvent} onOpenLiveRunSheet={openLiveRunSheet} onNotice={onNotice} markedEvents={staffingComparison.marked} onToggleMarked={toggleStaffingEvent} /></>) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={matchingResponsibleEvents} contacts={contacts} matchesCategory={roleCategoryMatches} onOpenEvent={setDetailsEvent} />) : scheduleView === "attendance" ? <div className="attendance-report">
           <div className="attendance-report-heading">
             <div>
               <div className="form-row">

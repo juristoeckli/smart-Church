@@ -47,11 +47,12 @@ const labels = {
 const statuses = ["Confirmed", "Requested", "Declined", "Assigned"] as const;
 const emptyFilters = { fromDate: "", toDate: "", query: "", status: "" };
 
-export function VolunteerWorkload({ events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
-  events: ServiceEvent[]; contacts: Contact[]; matchesCategory: (position: ServicePosition) => boolean;
+export function VolunteerWorkload({ scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
+  scheduleRange?: boolean; events: ServiceEvent[]; contacts: Contact[]; matchesCategory: (position: ServicePosition) => boolean;
   onOpenEvent: (event: ServiceEvent) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
 }) {
-  const [filters, setFilters] = useState(emptyFilters);
+  const [localFilters, setFilters] = useState(emptyFilters);
+  const filters = scheduleRange ? { ...localFilters, fromDate: "", toDate: "" } : localFilters;
   const { fromDate, toDate, query, status } = filters;
   const t = labels[getActiveLanguage()];
   const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
@@ -96,8 +97,8 @@ export function VolunteerWorkload({ events, contacts, matchesCategory, onOpenEve
 
   return <section className="event-workload" aria-label={t.title}>
     <div className="form-row">
-      <label>{t.from}<input type="date" value={fromDate} max={toDate || undefined} onChange={e => setFilters({...filters, fromDate:e.target.value})} /></label>
-      <label>{t.to}<input type="date" value={toDate} min={fromDate || undefined} onChange={e => setFilters({...filters, toDate:e.target.value})} /></label>
+      {!scheduleRange && <><label>{t.from}<input type="date" value={fromDate} max={toDate || undefined} onChange={e => setFilters({...filters, fromDate:e.target.value})} /></label>
+      <label>{t.to}<input type="date" value={toDate} min={fromDate || undefined} onChange={e => setFilters({...filters, toDate:e.target.value})} /></label></>}
       <label>{t.search}<input type="search" value={query} onChange={e => setFilters({...filters, query:e.target.value})} /></label>
       <label>{t.columns[5]}<select value={status} onChange={e => setFilters({...filters, status:e.target.value})}>
         <option value="">{t.all}</option>{statuses.map(key => <option key={key} value={key}>{t[key]}</option>)}

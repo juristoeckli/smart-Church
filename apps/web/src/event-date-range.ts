@@ -1,0 +1,15 @@
+export type EventDateRange = { from: string; to: string };
+
+export function schedulePeriod(today: string, period: "week" | "month" | "nextMonth"): EventDateRange {
+  const start = new Date(today + "T00:00:00Z");
+  if (period === "week") start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
+  else start.setUTCMonth(start.getUTCMonth() + Number(period === "nextMonth"), 1);
+  const end = new Date(start);
+  if (period === "week") end.setUTCDate(start.getUTCDate() + 6);
+  else end.setUTCMonth(start.getUTCMonth() + 1, 0);
+  return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
+}
+
+export function withinScheduleRange(day: string, range: EventDateRange) {
+  return (!range.from || day >= range.from) && (!range.to || day <= range.to);
+}

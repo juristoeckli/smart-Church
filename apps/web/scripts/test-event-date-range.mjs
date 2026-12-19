@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import { schedulePeriod, withinScheduleRange } from "../src/event-date-range.ts";
+
+for (const [today, period, from, to] of [
+  ["2027-01-03", "week", "2026-12-28", "2027-01-03"],
+  ["2026-03-29", "week", "2026-03-23", "2026-03-29"],
+  ["2028-02-29", "month", "2028-02-01", "2028-02-29"],
+  ["2027-12-31", "nextMonth", "2028-01-01", "2028-01-31"],
+  ["2027-01-31", "nextMonth", "2027-02-01", "2027-02-28"],
+]) {
+  const range = schedulePeriod(today, period);
+  assert.deepEqual(range, { from, to });
+  assert.ok(withinScheduleRange(from, range) && withinScheduleRange(to, range));
+  assert.ok(!withinScheduleRange(from, { from: to, to: from }));
+  assert.ok(withinScheduleRange(to, { from, to: "" }));
+  assert.ok(withinScheduleRange(from, { from: "", to }));
+}
+console.log("PASS inclusive roster dates, Monday weeks, leap years, month and year boundaries");
