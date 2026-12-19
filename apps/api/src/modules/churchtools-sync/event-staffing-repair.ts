@@ -12,6 +12,7 @@ export type StoredChurchToolsStaffingPosition = Record<string, unknown> & {
   churchToolsStaffingRef?: string;
   churchToolsStaffingServiceRef?: string;
   churchToolsStaffingConcealed?: true;
+  churchToolsUnresolvedAssignee?: true;
 };
 
 export type ChurchToolsStaffingCandidate = {
@@ -104,7 +105,7 @@ export function reconcileChurchToolsStaffing(
     const currentPosition = current[index];
     if (concealed) {
       const { contactId, sourceAssigneeName, sourcePastorName, sourceResponseStatus, churchToolsAgendaGroup,
-        assigneeName, responseStatus, churchToolsStaffingServiceRef, churchToolsStaffingConcealed, ...role } = currentPosition;
+        assigneeName, responseStatus, churchToolsStaffingServiceRef, churchToolsStaffingConcealed, churchToolsUnresolvedAssignee: _unresolved, ...role } = currentPosition;
       const currentSourceStatus = position?.sourceResponseStatus;
       concealedIndexes.push(index);
       if (contactId || sourceAssigneeName !== concealedChurchToolsAssigneeLabel || sourcePastorName || sourceResponseStatus !== currentSourceStatus
@@ -123,8 +124,9 @@ export function reconcileChurchToolsStaffing(
         reviewReasons.roleChanged++;
         continue;
       }
-      const matchingRole = position && !candidate.unresolvedAssignee && sameRole(currentPosition, position)
+      const sameSlot = position && sameRole(currentPosition, position)
         && label(currentPosition.category) === label(position.category);
+      const matchingRole = sameSlot && !candidate.unresolvedAssignee;
       // A stable source assignment can acquire a volunteer after the initial import.
       // Only fill a genuinely empty slot. Never infer identity from the role name.
       const visibleName = label(position?.sourceAssigneeName);
@@ -132,8 +134,13 @@ export function reconcileChurchToolsStaffing(
         && !position.churchToolsStaffingConcealed && visibleName !== label(concealedChurchToolsAssigneeLabel);
       const vacant = !currentPosition.contactId && !currentPosition.sourceAssigneeName && !currentPosition.sourcePastorName
         && !currentPosition.guestAssigneeName && !currentPosition.assigneeName && !currentPosition.churchToolsStaffingConcealed;
+      if (sameSlot && vacant && Boolean(candidate.unresolvedAssignee) !== Boolean(currentPosition.churchToolsUnresolvedAssignee)) {
+        const { churchToolsUnresolvedAssignee: _previous, ...slot } = currentPosition;
+        positions[index] = candidate.unresolvedAssignee ? { ...slot, churchToolsUnresolvedAssignee: true } : slot;
+        identityChanged = true;
+      }
       if (matchingRole && position && hasVolunteer && vacant) {
-        const { sourceResponseStatus: _oldStatus, responseStatus: _oldResponse, ...slot } = currentPosition;
+        const { sourceResponseStatus: _oldStatus, responseStatus: _oldResponse, ...slot } = positions[index];
         positions[index] = {
           ...slot,
           ...(position.contactId ? { contactId: position.contactId } : {}),

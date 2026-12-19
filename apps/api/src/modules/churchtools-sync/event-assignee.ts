@@ -1,5 +1,11 @@
 export const concealedChurchToolsAssigneeLabel = "Name hidden in ChurchTools";
 
+export const unresolvedChurchToolsAssigneeLabel = "Assigned in ChurchTools (name unavailable)";
+
+export function unresolvedAssignment(personId: unknown, contactId: unknown, name: unknown) {
+  return personId && !contactId && !name ? { churchToolsUnresolvedAssignee: true as const } : {};
+}
+
 export function isConcealedChurchToolsPerson(person: unknown): boolean {
   return Boolean(person && typeof person === "object" && "icon" in person && person.icon === "user-shield");
 }

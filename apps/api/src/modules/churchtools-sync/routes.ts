@@ -13,7 +13,7 @@ import { agendaGroupProof, assignChurchToolsAgendaItemIds, churchToolsAgendaGrou
 import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchToolsAgendaHeading, resolveChurchToolsAgendaSongs } from "./event-agenda.js";
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
-import { churchToolsAssigneeName, isConcealedChurchToolsPerson } from "./event-assignee.js";
+import { churchToolsAssigneeName, isConcealedChurchToolsPerson, unresolvedAssignment } from "./event-assignee.js";
 import { readEventIndex } from "./event-index.js";
 import { churchToolsStaffingAssignmentId, churchToolsStaffingRef, reconcileChurchToolsStaffing, reviewManagedChurchToolsStaffing, uniqueChurchToolsStaffingRefs,
   type ChurchToolsStaffingCandidate, type StoredChurchToolsStaffingPosition } from "./event-staffing-repair.js";
@@ -1777,6 +1777,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               const { ref } = assignmentRefs[index];
               const assignmentRef = ref && uniqueRefs.has(ref) ? ref : undefined;
               return { ...position, churchToolsManaged: true, ...(contactId ? { contactId } : {}),
+                ...unresolvedAssignment(personId, contactId, position.sourceAssigneeName),
                 ...(assignmentRef ? { churchToolsStaffingRef: assignmentRef } : {}),
                 ...churchToolsStaffingIdentity(config.instance_url, { sourceServiceId, sourceConcealed },
                   !personId || contactId || position.sourceAssigneeName ? assignmentRef : undefined) };
@@ -2437,6 +2438,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                   ...(assignmentRef ? { churchToolsStaffingRef: assignmentRef } : {}),
                   ...(verifiedEvent && instanceUrl ? churchToolsStaffingIdentity(instanceUrl, position,
                     !position.personId || contactId || position.sourceAssigneeName ? assignmentRef : undefined) : {}),
+                  ...unresolvedAssignment(position.personId, contactId, position.sourceAssigneeName),
                   ...(position.sourceAssigneeName ? { sourceAssigneeName: position.sourceAssigneeName } : {}),
                   ...(position.sourceResponseStatus ? { sourceResponseStatus: position.sourceResponseStatus } : {}),
                   ...(contactId ? { contactId } : {}), ...proof };

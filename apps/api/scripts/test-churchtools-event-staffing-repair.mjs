@@ -35,6 +35,16 @@ const pastor = { ref: ref(11), concealed: false, position: { name: "Pastor", sou
 const vacant = { name: "Band", category: "Music", churchToolsStaffingRef: band.ref, qualificationIds };
 const vacantPastor = { name: "Pastor", churchToolsStaffingRef: pastor.ref };
 const accepted = { ...band, position: { ...band.position, sourceResponseStatus: "accepted", churchToolsStaffingServiceRef: "music" } };
+const unknown = { ...band, unresolvedAssignee: true, position: { name:"Band", category:"Music" } };
+const unknownResult = reconcileChurchToolsStaffing([vacant],[unknown],true,scope);
+assert.equal(unknownResult.positions[0].churchToolsUnresolvedAssignee,true);
+assert.equal(unknownResult.identityChanged,true);
+assert.equal(unknownResult.reviewReasons.unresolved,1);
+const recovered = reconcileChurchToolsStaffing(unknownResult.positions,[accepted],true,scope);
+assert.equal(recovered.positions[0].churchToolsUnresolvedAssignee,undefined);
+assert.equal(recovered.positions[0].contactId,contactId);
+const cleared = reconcileChurchToolsStaffing(unknownResult.positions,[{...unknown,unresolvedAssignee:false}],true,scope);
+assert.equal(cleared.positions[0].churchToolsUnresolvedAssignee,undefined);
 const fill = reconcileChurchToolsStaffing([vacant, vacantPastor], [accepted, pastor], true, scope);
 assert.equal(fill.filled, 2);
 assert.equal(fill.imported, 0);
