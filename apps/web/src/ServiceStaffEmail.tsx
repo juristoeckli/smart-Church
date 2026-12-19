@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
+import { eventSearchTerms } from "./staffing-directory";
+
+const filterLabels = {
+  en: ["Name or role", "Response", "All responses", "Confirmed", "Awaiting response", "No matching staff.", "Reset filters"],
+  de: ["Name oder Dienst", "Antwort", "Alle Antworten", "Zugesagt", "Antwort ausstehend", "Keine passenden Mitarbeitenden.", "Filter zurücksetzen"],
+  fr: ["Nom ou rôle", "Réponse", "Toutes les réponses", "Confirmé", "En attente", "Aucun membre correspondant.", "Réinitialiser les filtres"],
+  it: ["Nome o ruolo", "Risposta", "Tutte le risposte", "Confermato", "In attesa", "Nessuna corrispondenza.", "Azzera filtri"],
+};
 
 type Preview = {
   emailEligibleCount: number;
@@ -15,9 +23,9 @@ type Preview = {
 const maxStaffRecipients = 100;
 
 function staffAssignments(events: ServiceEvent[]) {
-  return events.flatMap(event => (event.positions ?? []).flatMap(role =>
-    role.contactId && role.responseStatus !== "declined"
-      ? [{ contactId: role.contactId, category: role.category?.trim() ?? "" }] : []));
+  return events.filter(event => !event.cancelledAt).flatMap(event => (event.positions ?? []).flatMap(role =>
+    role.contactId && role.responseStatus !== "declined" && role.assigneeName !== "Name hidden in ChurchTools"
+      ? [{ contactId: role.contactId, name: role.name, response: role.responseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
 }
 
 function assignedStaffIds(events: ServiceEvent[]) {
@@ -40,6 +48,9 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
 }) {
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>([event.id]);
   const [selected, setSelected] = useState<string[]>([]);
+  const labels = filterLabels[getActiveLanguage()];
+  const [recipientQuery, setRecipientQuery] = useState("");
+  const [responseFilter, setResponseFilter] = useState("");
   const [roleCategory, setRoleCategory] = useState("");
   const [includeAgendaLinks, setIncludeAgendaLinks] = useState(false);
   const [includeAttachmentLinks, setIncludeAttachmentLinks] = useState(false);
@@ -69,15 +80,26 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const recipients = contacts.filter(person => assigned.has(person.id) && !person.archivedAt);
   const recipientIds = new Set(recipients.map(person => person.id));
   const categories = new Map<string, string>();
-  const roleCategoryContacts = new Set<string>();
   for (const role of assignments) {
     if (!recipientIds.has(role.contactId)) continue;
     const key = categoryKey(role.category);
     categories.set(key, role.category || translate("events.staffMailNoRoleCategory"));
-    if (key === roleCategory) roleCategoryContacts.add(role.contactId);
   }
   const effectiveCategory = categories.has(roleCategory) ? roleCategory : "";
-  const shown = effectiveCategory ? recipients.filter(person => roleCategoryContacts.has(person.id)) : recipients;
+  const terms = eventSearchTerms(recipientQuery);
+  const eligiblePeople = new Map(recipients.map(person => [person.id, person]));
+  const matches = new Map<string, Set<string>>();
+  for (const role of assignments) {
+    const person = eligiblePeople.get(role.contactId);
+    if (!person || (effectiveCategory && categoryKey(role.category) !== effectiveCategory)
+      || (responseFilter && role.response !== responseFilter)) continue;
+    const text = eventSearchTerms([person.firstName, person.lastName, role.name, role.category].join(" ")).join(" ");
+    if (!terms.every(term => text.includes(term))) continue;
+    const roles = matches.get(person.id) ?? new Set<string>();
+    roles.add(role.name + " · " + labels[role.response === "accepted" ? 3 : 4]);
+    matches.set(person.id, roles);
+  }
+  const shown = recipients.filter(person => matches.has(person.id));
   const shownIds = new Set(shown.map(person => person.id));
   const canCompose = canEmailAssignedStaff(availableEvents, contacts);
   const personIds = recipients.filter((person) => selected.includes(person.id)).map((person) => person.id);
@@ -238,6 +260,17 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           </details>}
         </div>
         <small>{selectedEventIds.length} of 10 events selected. Recipients are assigned, non-declined staff on these events.</small>
+        {recipients.length > 0 && <div className="form-row">
+          <label>{labels[0]}<input type="search" value={recipientQuery}
+            onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} onChange={e => setRecipientQuery(e.target.value)} /></label>
+          <label>{labels[1]}<select value={responseFilter} onChange={e => setResponseFilter(e.target.value)}>
+            <option value="">{labels[2]}</option>
+            <option value="accepted">{labels[3]}</option>
+            <option value="pending">{labels[4]}</option>
+          </select></label>
+          <button className="button button-secondary" type="button" disabled={!recipientQuery && !responseFilter && !effectiveCategory}
+            onClick={() => { setRecipientQuery(""); setRoleCategory(""); setResponseFilter(""); }}>{labels[6]}</button>
+        </div>}
         {categories.size > 1 && <label>{translate("events.staffMailFilterRoles")}<select value={effectiveCategory}
           onChange={change => setRoleCategory(change.currentTarget.value)}>
           <option value="">{translate("events.staffMailAllRoleCategories")}</option>
@@ -257,8 +290,8 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         </div>}
         <div className="event-staff-email-recipients">{shown.map((person) => <label key={person.id}>
           <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}
-            onChange={change => changeRecipients([person.id], change.currentTarget.checked)} />{person.firstName} {person.lastName}
-        </label>)}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
+            onChange={change => changeRecipients([person.id], change.currentTarget.checked)} /><span data-no-translate>{person.firstName} {person.lastName} · {[...matches.get(person.id)!].join(", ")}</span>
+        </label>)}{recipients.length > 0 && !shown.length && <p role="status">{labels[5]}</p>}{!recipients.length && <p>No eligible staff are assigned to the selected events.</p>}</div>
         <label>Subject<input ref={titleField} required maxLength={120} value={title} onFocus={() => { placeholderTarget.current = "subject"; }}
           onChange={(change) => { setTitle(change.target.value); setPreview(undefined); }} /></label>
         <label>Message<textarea ref={bodyField} required maxLength={2000} value={body} onFocus={() => { placeholderTarget.current = "message"; }}
