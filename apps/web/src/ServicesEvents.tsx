@@ -1082,6 +1082,15 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     setShowHiddenStaffingColumns(false);
   }, [departmentId]);
   const teamFilter = canManage && staffingFilter !== "all" && staffingFilter !== "mine" && staffingFilter !== "requested" ? staffingFilter : undefined;
+  const staffingFilterLabels = {
+    ...teamStaffingFilters,
+    unresolved: {
+      en: teamStaffingFilters.unresolved,
+      de: "ChurchTools-Einsätze mit fehlenden Namen",
+      fr: "Affectations ChurchTools sans nom disponible",
+      it: "Incarichi ChurchTools con nome non disponibile",
+    }[getActiveLanguage()],
+  };
   const showUnfilledRoles = teamFilter === "unfilled";
   const showMyDuties = staffingFilter === "mine" || staffingFilter === "requested";
   const showMyRequests = staffingFilter === "requested";
@@ -1656,7 +1665,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       ["Date", "Event", "Type", "Start", "Location", "Responsible person", "Role category", "Role", "Assigned person", "Response", "Room", "Event status", "Pastor"],
       ...dutyRosterEvents.flatMap((event) => orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position)).map(({ position }) => {
         const { assignee, status: response } = staffingAssignment(position, staffNames);
-        return [event.eventDate, event.title, eventKindLabel(event.kind), event.isAllDay ? "All day" : event.startTime, event.location, responsibleName(event), position.category?.trim() ?? "", position.name, assignee, response, event.room ?? "", event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? ""];
+        return [event.eventDate, event.title, eventKindLabel(event.kind), event.isAllDay ? "All day" : event.startTime, event.location, responsibleName(event), position.category?.trim() ?? "", position.name, staffingPlaceholder(assignee) ?? assignee, response, event.room ?? "", event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? ""];
       })),
     ];
     const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
@@ -1714,7 +1723,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   function printStaffingReport() {
     const rows = dutyRosterEvents.flatMap((event) => orderStaffingPositions(event.positions ?? []).filter(({ position }) => dutyPositionMatches(position)).map(({ position }) => {
       const { assignee, status: response } = staffingAssignment(position, staffNames);
-      return `<tr><td>${printHtml(formatEventDate(event.eventDate))}</td><td>${printHtml(event.title)}${event.cancelledAt ? " <strong class=\"cancelled\">Cancelled</strong>" : ""}</td><td>${printHtml(event.isAllDay ? "All day" : event.startTime)}</td><td>${printHtml(event.location)}${event.room ? ` · ${printHtml(event.room)}` : ""}</td><td>${printHtml(responsibleName(event))}</td><td>${printHtml(position.category?.trim() ?? "")}</td><td>${printHtml(position.name)}</td><td>${printHtml(assignee)}</td><td>${printHtml(response)}</td><td>${printHtml(event.pastorNames?.join(", ") ?? "")}</td></tr>`;
+      return `<tr><td>${printHtml(formatEventDate(event.eventDate))}</td><td>${printHtml(event.title)}${event.cancelledAt ? " <strong class=\"cancelled\">Cancelled</strong>" : ""}</td><td>${printHtml(event.isAllDay ? "All day" : event.startTime)}</td><td>${printHtml(event.location)}${event.room ? ` · ${printHtml(event.room)}` : ""}</td><td>${printHtml(responsibleName(event))}</td><td>${printHtml(position.category?.trim() ?? "")}</td><td>${printHtml(position.name)}</td><td>${printHtml(staffingPlaceholder(assignee) ?? assignee)}</td><td>${printHtml(response)}</td><td>${printHtml(event.pastorNames?.join(", ") ?? "")}</td></tr>`;
     }));
     if (rows.length === 0) return;
     const popup = window.open("", "_blank", "width=1000,height=750");
@@ -1726,7 +1735,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     popup.document.open();
     popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Event staffing roster</title><style>
       @page{size:auto;margin:14mm}body{font:12px/1.4 Arial,sans-serif;color:#17211a;margin:0}h1{font-size:21px;margin:0 0 4px}p{margin:0 0 16px;color:#526057;font-size:11px}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{break-inside:avoid}th,td{padding:7px 6px;border:1px solid #cfd6d0;text-align:left;vertical-align:top}th{background:#edf2ed;font-weight:700}.cancelled{color:#a32626;font-size:10px}.print-actions{margin:0 0 14px}@media print{.print-actions{display:none}}
-      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${teamFilter ? " · " + printHtml(teamStaffingFilters[teamFilter]) : showMyRequests ? " · My pending requests" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
+      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${teamFilter ? " · " + printHtml(staffingFilterLabels[teamFilter]) : showMyRequests ? " · My pending requests" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
     popup.document.close();
   }
 
@@ -1952,7 +1961,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             {canManage && <button className={scheduleView === "roster" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "roster"} onClick={() => setScheduleView("roster")}>Roster matrix</button>}
             {canManage && <button className={scheduleView === "workload" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "workload"} onClick={() => setScheduleView("workload")}>Workload</button>}
           </div>
-          {(scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={!canManage && staffingFilter in teamStaffingFilters ? "all" : staffingFilter} onChange={(event) => setStaffingFilter(event.target.value as typeof staffingFilter)}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option>{canManage && Object.entries(teamStaffingFilters).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
+          {(scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={!canManage && staffingFilter in teamStaffingFilters ? "all" : staffingFilter} onChange={(event) => setStaffingFilter(event.target.value as typeof staffingFilter)}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option>{canManage && Object.entries(staffingFilterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
           {hasHiddenStaffingCategories && !roleCategoryFilter && (scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && !showMyDuties && <button className="button button-secondary" type="button" aria-pressed={showHiddenStaffingColumns} onClick={() => setShowHiddenStaffingColumns(current => !current)}>{translateEventText("Show hidden staffing categories")}</button>}
           {columnOptions.length > 0 && !roleCategoryFilter && !showMyDuties && (scheduleView === "list" || scheduleView === "roster") &&
             <StaffingColumnPreferences options={columnOptions} preferences={staffingColumnPreferences} t={translateEventText}

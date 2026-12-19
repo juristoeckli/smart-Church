@@ -25,7 +25,10 @@ for (const [position, expected] of [
   [{ contactId: "2", responseStatus: "accepted" }, ["confirmed"]],
   [{ guestAssigneeName: "Guest" }, ["assigned"]],
   [{ assigneeName: "Name hidden in ChurchTools" }, ["assigned"]],
-  [{ assigneeName: "Assigned in ChurchTools (name unavailable)" }, ["assigned"]],
+  [{ assigneeName: "Assigned in ChurchTools (name unavailable)" }, ["assigned", "unresolved"]],
+  [{ assigneeName: "Assigned in ChurchTools (name unavailable)", responseStatus: "accepted" }, ["confirmed", "unresolved"]],
+  [{ assigneeName: "Assigned in ChurchTools (name unavailable)", responseStatus: "pending" }, ["awaiting", "unresolved"]],
+  [{ assigneeName: "Name hidden in ChurchTools", responseStatus: "accepted" }, ["confirmed"]],
   [{ assigneeName: "Guest", responseStatus: "pending" }, ["awaiting"]],
 ]) {
   assert.deepEqual(Object.keys(teamStaffingFilters).filter(filter => matchesTeamStaffing(position, filter)), expected);

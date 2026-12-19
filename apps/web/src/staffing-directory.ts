@@ -59,6 +59,7 @@ export const teamStaffingFilters = {
   awaiting: "Awaiting response",
   confirmed: "Confirmed roles",
   assigned: "Assigned without a request",
+  unresolved: "ChurchTools assignments with missing names",
 };
 export type TeamStaffingFilter = keyof typeof teamStaffingFilters;
 
@@ -77,5 +78,6 @@ export function matchesTeamStaffing(position: ServicePosition, filter: TeamStaff
     case "awaiting": return status === "Requested";
     case "confirmed": return status === "Confirmed";
     case "assigned": return status === "Assigned";
+    case "unresolved": return position.assigneeName?.trim() === "Assigned in ChurchTools (name unavailable)";
   }
 }
