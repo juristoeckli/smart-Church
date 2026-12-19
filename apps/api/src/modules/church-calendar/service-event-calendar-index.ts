@@ -1,3 +1,4 @@
+import { appointmentInstants, appointmentWallTime, canonicalTimeZone } from "../../calendar-time.js";
 import type { Pool } from "pg";
 import { calendarOccurrenceExists, cleanLocalDateTime, type Recurrence } from "../../calendar-occurrences.js";
 
@@ -14,6 +15,8 @@ type ServiceEventCalendarLink = {
   starts_at: string;
   recurrence: Recurrence | null;
   overrideStart: string | null;
+  appointmentZone?: string | null;
+  locationZone?: string | null;
   allDay: boolean;
   extra: boolean;
   signupGroup: { id: string; name: string } | null;
@@ -47,6 +50,7 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
            to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,appointment.recurrence,
            CASE WHEN jsonb_typeof(exception.overrides->'allDay')='boolean'
              THEN (exception.overrides->>'allDay')::boolean ELSE appointment.all_day END AS "allDay",
+           appointment.time_zone AS "appointmentZone",department.time_zone AS "locationZone",
            exception.overrides->>'startsAt' AS "overrideStart",extra.starts_at IS NOT NULL AS extra,
            CASE WHEN $5 AND smart_church_group_visible(signup_group.id,signup_group.department_id,$3)
              THEN jsonb_build_object('id',signup_group.id,'name',signup_group.name) END AS "signupGroup",
@@ -59,6 +63,7 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
       FROM candidates candidate
       JOIN service_events event ON event.department_id=$1 AND event.id=candidate.event_id
         AND ($2::uuid IS NULL OR event.id=$2)
+      JOIN departments department ON department.id=event.department_id
       JOIN church_calendar_appointments appointment ON appointment.id=candidate.appointment_id AND appointment.department_id=event.department_id
       JOIN church_calendar_calendars calendar ON calendar.id=appointment.calendar_id AND calendar.department_id=appointment.department_id
       LEFT JOIN church_calendar_appointment_exceptions exception ON exception.appointment_id=appointment.id AND exception.original_start=candidate.occurrence_start
@@ -83,7 +88,10 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
 
 export function calendarLinksForService(rows: readonly ServiceEventCalendarLink[]) {
   return rows.map(row => {
-    const startsAt = cleanLocalDateTime(row.overrideStart) ?? row.originalStartAt;
+    const source = cleanLocalDateTime(row.overrideStart) ?? row.originalStartAt;
+    const zone = !row.allDay && row.appointmentZone && canonicalTimeZone(row.appointmentZone);
+    const instant = zone ? appointmentInstants(source, source, zone) : null;
+    const startsAt = instant ? appointmentWallTime(Date.parse(instant.startsAtUtc), canonicalTimeZone(row.locationZone) ?? "UTC") : source;
     return {
       appointmentId: row.appointmentId, title: row.title, calendarName: row.calendarName,
       originalStartAt: row.originalStartAt, date: startsAt.slice(0, 10),

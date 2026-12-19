@@ -803,12 +803,21 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   // One-off appointments only. Series and exceptions require the calendar's occurrence editor.
   const linkCandidateSql = (linked: boolean) => `
     SELECT a.id,a.title,a.place,a.all_day AS "allDay",a.internal_only AS "internalOnly",
-           to_char(a.starts_at,'YYYY-MM-DD') AS date,to_char(a.starts_at,'HH24:MI') AS time,a.xmin::text AS version
+           to_char(local.start_at,'YYYY-MM-DD') AS date,to_char(local.start_at,'HH24:MI') AS time,
+           to_char(local.end_at,'YYYY-MM-DD') AS "endDate",to_char(local.end_at,'HH24:MI') AS "endTime",
+           a.xmin::text AS version
       FROM church_calendar_appointments a
       JOIN church_calendar_calendars calendar ON calendar.id=a.calendar_id AND calendar.department_id=a.department_id
       JOIN service_events e ON e.id=$2 AND e.department_id=a.department_id AND e.cancelled_at IS NULL
+      JOIN departments d ON d.id=e.department_id
+      CROSS JOIN LATERAL (
+        SELECT CASE WHEN a.all_day OR a.time_zone IS NULL THEN a.starts_at
+                    ELSE a.starts_at AT TIME ZONE a.time_zone AT TIME ZONE COALESCE(d.time_zone,'UTC') END AS start_at,
+               CASE WHEN a.all_day OR a.time_zone IS NULL THEN a.ends_at
+                    ELSE a.ends_at AT TIME ZONE a.time_zone AT TIME ZONE COALESCE(d.time_zone,'UTC') END AS end_at
+      ) local
      WHERE a.department_id=$1 AND a.calendar_id=$3 AND a.archived_at IS NULL AND calendar.archived_at IS NULL
-       AND ${linked ? "a.linked_event_id=e.id" : "a.starts_at>=e.event_date AND a.starts_at<e.event_date+1 AND a.linked_event_id IS NULL"}
+       AND ${linked ? "a.linked_event_id=e.id" : "local.start_at>=e.event_date AND local.start_at<e.event_date+1 AND a.linked_event_id IS NULL"}
        AND a.recurrence IS NULL AND NOT EXISTS (SELECT 1 FROM church_calendar_appointment_exceptions x WHERE x.appointment_id=a.id)
        AND NOT EXISTS (SELECT 1 FROM church_calendar_extra_dates x WHERE x.appointment_id=a.id)
        AND NOT EXISTS (SELECT 1 FROM church_calendar_event_generations g WHERE g.appointment_id=a.id)
@@ -824,7 +833,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!dept) return reply;
     if (!canManageServiceEvents(request)) return responseError(reply, 403, "Event management access required.");
     const { id, calendarId } = request.params;
-    const candidates = await context.pool.query(linkCandidateSql(request.query.mode === "linked") + " ORDER BY a.starts_at,a.title,a.id",
+    const candidates = await context.pool.query(linkCandidateSql(request.query.mode === "linked") + " ORDER BY local.start_at,a.title,a.id",
       [dept,id,calendarId,userId(request),hasGroupVisibility(request)]);
     return reply.header("Cache-Control", "private, no-store").send(candidates.rows);
   });

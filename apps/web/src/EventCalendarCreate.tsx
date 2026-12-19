@@ -3,7 +3,7 @@ import type { ServiceEvent } from "@smart-church/contracts";
 import type { EventCalendarIndex } from "./EventCalendarFilter";
 import { formatUserDate } from "./date-format";
 
-type Candidate = { id: string; date: string; title: string; time: string; allDay: boolean; place?: string; internalOnly: boolean; version: string };
+type Candidate = { id: string; date: string; endDate?: string; endTime?: string; title: string; time: string; allDay: boolean; place?: string; internalOnly: boolean; version: string };
 type Calendar = { id: string; name: string; canManage: boolean; scope: string };
 
 export function EventCalendarCreate({ event, departmentId, csrfToken, index, onRefresh }: {
@@ -122,6 +122,27 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
     } finally { setBusy(false); }
   }
 
+  function appointmentTime(item: Candidate) {
+    if (item.allDay) return "All day";
+    if (!item.endTime) return item.time;
+    const nextDay = item.endDate && item.endDate !== item.date ? formatUserDate(item.endDate) + " " : "";
+    return item.time + " – " + nextDay + item.endTime;
+  }
+
+  function comparison(item: Candidate) {
+    const changes = [
+      item.date !== day && "date",
+      (Boolean(item.allDay) !== Boolean(event.isAllDay) || (!item.allDay && item.time !== start)) && "start",
+      (item.endDate && item.endDate !== endDay || (!item.allDay && item.endTime && item.endTime !== end)) && "end",
+      item.title.trim() !== event.title.trim() && "title",
+      (item.place ?? "").trim() !== (event.location ?? "").trim() && "location",
+    ].filter(Boolean);
+    return changes.length ? <p role="note">Different from saved event · {changes.join(", ")}<br />
+      Saved event · <span data-no-translate>{[formatUserDate(day), event.isAllDay ? "All day" :
+        start + " – " + (endDay !== day ? formatUserDate(endDay) + " " : "") + end, event.title, event.location].filter(Boolean).join(" · ")}</span>
+    </p> : null;
+  }
+
   if (!valid) return null;
   return <details className="event-details-section" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary>Calendar appointments ({linked.length} linked calendars)</summary>
@@ -133,7 +154,8 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
     {review && linked.some(link => link.id === review.calendar.id) && <div>
       <strong>{review.calendar.name}</strong>
       {review.items.map(item => <div key={item.id}>
-        <span data-no-translate>{[formatUserDate(item.date), item.allDay ? "All day" : item.time, item.title, item.place].filter(Boolean).join(" · ")}</span>
+        <span data-no-translate>{[formatUserDate(item.date), appointmentTime(item), item.title, item.place].filter(Boolean).join(" · ")}</span>
+        {comparison(item)}
         {confirmId === item.id ? <>
           <p>Remove this link? Both records will remain. Event registration links may disappear from the appointment.</p>
           <button type="button" className="button button-secondary" disabled={busy} onClick={() => void reviewLinks(review.calendar, item)}>Confirm unlink</button>
@@ -156,9 +178,10 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
             <label>Unlinked one-off appointment<select disabled={busy} value={choice} onChange={e => setChoice(e.target.value)}>
               <option value="">Choose an appointment</option>
               {choices.map(item => <option key={item.id} value={item.id}>
-                {[item.allDay ? "All day" : item.time, item.title, item.place, item.internalOnly ? "Internal" : ""].filter(Boolean).join(" · ")}
+                {[appointmentTime(item), item.title, item.place, item.internalOnly ? "Internal" : ""].filter(Boolean).join(" · ")}
               </option>)}
             </select></label>
+            {selected && comparison(selected)}
             {selected && <p role="note">Linking keeps the appointment’s current time, title and visibility. {target.scope === "community" && !selected.internalOnly && "Public registration links may become visible on this calendar."}</p>}
             <button type="button" className="button button-secondary" disabled={!selected || busy} onClick={() => void create(selected)}>
               Link existing appointment

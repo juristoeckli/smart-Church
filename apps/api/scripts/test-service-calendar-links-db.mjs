@@ -19,11 +19,12 @@ await db.connect();
 try {
   await db.query("BEGIN");
   await db.query(`
+    CREATE TEMP TABLE departments(id uuid,time_zone text);
     CREATE TEMP TABLE service_events(id uuid,department_id uuid,event_date date,cancelled_at timestamp);
     CREATE TEMP TABLE church_calendar_event_generations(appointment_id uuid,department_id uuid,occurrence_start timestamp,service_event_id uuid);
     CREATE TEMP TABLE church_calendar_calendars(id uuid,department_id uuid,name text,scope text,owner_user_id uuid,group_id uuid,archived_at timestamp);
     CREATE TEMP TABLE church_calendar_appointments(id uuid,calendar_id uuid,department_id uuid,title text,starts_at timestamp,all_day boolean,
-      linked_event_id uuid,tags text[],recurrence jsonb,signup_group_id uuid,internal_only boolean,archived_at timestamp);
+      linked_event_id uuid,tags text[],recurrence jsonb,signup_group_id uuid,internal_only boolean,archived_at timestamp,time_zone text);
     CREATE TEMP TABLE church_calendar_appointment_exceptions(appointment_id uuid,original_start timestamp,overrides jsonb,cancelled boolean);
     CREATE TEMP TABLE church_calendar_extra_dates(appointment_id uuid,starts_at timestamp);
     CREATE TEMP TABLE church_groups(id uuid,department_id uuid,status text,source_system text,name text,public_signup_enabled boolean,public_signup_token text);
@@ -34,6 +35,7 @@ try {
     CREATE FUNCTION calendar_link_fixture.smart_church_group_visible(uuid,uuid,uuid) RETURNS boolean LANGUAGE sql AS 'SELECT false';
   `);
   const [dept,event,viewer,publicId,privateId] = Array.from({length:5},()=>randomUUID());
+  await db.query("INSERT INTO departments VALUES ($1,'Europe/Zurich')",[dept]);
   await db.query("INSERT INTO service_events VALUES ($1,$2,'2026-12-13',null)", [event,dept]);
   await db.query("INSERT INTO church_calendar_calendars VALUES ($1,$2,'Shared','community',null),($3,$2,'Private','personal',$4)", [publicId,dept,privateId,randomUUID()]);
   for (const [title,calendar,allDay] of [["Moved",publicId,true],["All day",publicId,false],["Private",privateId,false],["Cancelled",publicId,false]]) {
@@ -68,11 +70,9 @@ try {
   console.log("PASS calendar event paging, search, pinned selection and department isolation");
   await db.query(`
     SET LOCAL TIME ZONE 'America/New_York';
-    CREATE TEMP TABLE departments(id uuid,time_zone text);
     CREATE TEMP TABLE bookable_resources(id uuid,department_id uuid,name text);
     CREATE TEMP TABLE resource_bookings(id uuid,resource_id uuid,department_id uuid,requested_by uuid,status text,purpose text,starts_at timestamptz,ends_at timestamptz NOT NULL DEFAULT now());
   `);
-  await db.query("INSERT INTO departments VALUES ($1,'Europe/Zurich')",[dept]);
   await db.query("INSERT INTO bookable_resources VALUES ($1,$2,'Studio')",[publicId,dept]);
   await db.query(`INSERT INTO resource_bookings
     SELECT gen_random_uuid(),$1,$2,$3,'approved','Practice',now()+i*interval '1 day' FROM generate_series(1,55) i`,[publicId,dept,viewer]);
@@ -180,7 +180,7 @@ try {
 
   await db.query(`ALTER TABLE church_calendar_appointments
     ADD updated_at timestamp, ADD subtitle text, ADD description text, ADD ends_at timestamp, ADD place text, ADD url text,
-    ADD responsible_contact_id uuid, ADD created_by uuid, ADD time_zone text, ADD description_markdown text`);
+    ADD responsible_contact_id uuid, ADD created_by uuid, ADD description_markdown text`);
   // Keep route transactions inside this fixture's rollback.
   const commands = { BEGIN:"SAVEPOINT create_link", COMMIT:"RELEASE SAVEPOINT create_link", ROLLBACK:"ROLLBACK TO SAVEPOINT create_link" };
   const savedEvent=randomUUID();
@@ -287,6 +287,13 @@ try {
     const kept=await db.query(`SELECT a.linked_event_id,a.title,to_char(a.starts_at,'HH24:MI') AS time FROM church_calendar_appointments a
       JOIN service_events e ON e.department_id=a.department_id AND e.id=$2 WHERE a.id=$1 AND a.archived_at IS NULL`,[existing,targetEvent]);
     assert.deepEqual(kept.rows,[{linked_event_id:null,title:"Existing",time:"09:30"}]);
+    await db.query("UPDATE church_calendar_appointments SET starts_at='2026-12-14 21:30',ends_at='2026-12-14 22:45',time_zone='America/New_York' WHERE id=$1",[existing]);
+    const local=(await calendarApp.inject({url})).json();
+    assert.deepEqual(local.map(item=>[item.date,item.time,item.endDate,item.endTime]),[["2026-12-15","03:30","2026-12-15","04:45"]]);
+    assert.equal((await linkExisting(local[0].version)).statusCode,200);
+    const converted=(await calendarApp.inject({url:base+"service-events/"+targetEvent+"/calendar-links"})).json();
+    assert.deepEqual(converted.map(item=>[item.date,item.time,item.originalStartAt]),[["2026-12-15","03:30","2026-12-14T21:30:00"]]);
+    console.log("PASS appointment date rollover in local time, end time and original occurrence identity");
     console.log("PASS unlink after rescheduling, stale version, wrong event, read-only and record preservation");
     console.log("PASS existing appointment linking, version, private calendar, recurrence and date checks");
     console.log("PASS stale event rejection, all-day and overnight calendar links");
