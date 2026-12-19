@@ -32,6 +32,7 @@ import { currentServiceDutyNoticeSql, dutyNoticeTextSql, latestServiceDutyNotice
 import { getHomeDutyRequests } from "./home-duty-requests.js";
 import { readHomeDutyResponseUndo } from "../../event-duty-undo.js";
 import { normalizeHomeLinks, normalizeHomeNotice, registerHomeWelcome } from "./home-welcome.js";
+import { createChurchToolsNews } from "./churchtools-news.js";
 import { registerHomeLayout, validColumnBreaks } from "./home-layout.js";
 
 function activeCalendarMeetingRequestNotice() {
@@ -1064,6 +1065,14 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
         user.isServiceUser || request.headers.authorization ? [] : readHomeDutyResponseUndo(pool!, departmentId, user.id),
       ]);
       return reply.header("Cache-Control", "private, no-store").send({ ...result, recentResponses });
+    });
+
+    const churchToolsNews = createChurchToolsNews();
+    routes.get("/api/modules/notifications/churchtools-news", async (request, reply) => {
+      if (!await department(request, reply)) return reply;
+      const items = await churchToolsNews();
+      if (!items) return reply.code(503).send({ error: "ChurchTools news is temporarily unavailable." });
+      return { items };
     });
 
     registerHomeLayout(routes, { getPool: () => pool!, department, validateMutation, lockDepartmentForWrite: context.lockDepartmentForWrite });
