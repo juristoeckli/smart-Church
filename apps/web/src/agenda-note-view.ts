@@ -37,6 +37,31 @@ export function teamSelection(choices: { id: string; label: string }[], focus: s
   };
 }
 
+type Cue = { itemId: string; category: string; categoryKey?: string; note: string };
+
+export function indexTeamCues(choices: { id: string; label: string }[], focus: string, local: Cue[], imported: Cue[]) {
+  const selection = teamSelection(choices, focus);
+  const groups = new Map<string, Cue[]>();
+  function add(id: string, cue: Cue) {
+    if (!selection.includes(id) || !cue.note.trim()) return;
+    const group = groups.get(id) ?? [];
+    group.push(cue);
+    groups.set(id, group);
+  }
+  for (const cue of local) add("local:" + (cue.categoryKey ?? cue.category.toLowerCase()), cue);
+  for (const cue of imported) add("import:" + cue.category, cue);
+
+  const items = new Map<string, Cue[]>();
+  for (const choice of choices) {
+    for (const cue of groups.get(choice.id) ?? []) {
+      const notes = items.get(cue.itemId) ?? [];
+      notes.push({ ...cue, category: choice.label });
+      items.set(cue.itemId, notes);
+    }
+  }
+  return items;
+}
+
 export function noteChoices(columns: { key: string; label: string }[], imported: string[]) {
   return [
     ...columns.map(column => ({ id: "local:" + column.key, label: column.label })),

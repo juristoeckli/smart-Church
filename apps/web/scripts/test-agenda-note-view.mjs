@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
-import { noteChoices, teamIds, teamSelection, readTeamPreference } from "../src/agenda-note-view.ts";
+import { indexTeamCues, noteChoices, teamIds, teamSelection, readTeamPreference } from "../src/agenda-note-view.ts";
 
 const choices = noteChoices([{key:"audio",label:"Audio"},{key:"band",label:"Band"}],["Audio","Video, main"]);
+const cueLocal = {itemId:"1", category:"audio", note:"Local"};
+const cueImported = {itemId:"1", category:"Audio", note:"Imported"};
+const cues = (filter) => indexTeamCues(choices,filter,[cueLocal,{...cueLocal,note:"  "},{...cueLocal,itemId:"2"}],[cueImported]);
+assert.deepEqual(cues("").get("1").map(c => c.category), ["Audio","Audio · ChurchTools"]);
+assert.deepEqual(cues("local:audio").get("1").map(c => c.note), ["Local"]);
+assert.deepEqual(cues("import:Audio").get("1").map(c => c.note), ["Imported"]);
+assert.equal(cues("import:Audio").has("2"),false);
+assert.equal(cues("local:missing").size,0);
+assert.equal(cueImported.category,"Audio");
 const focus = "teams:" + JSON.stringify(["local:audio","import:Video, main"]);
 const selected = teamSelection(choices,focus);
 assert.equal(selected.label, "Audio + Video, main · ChurchTools");
