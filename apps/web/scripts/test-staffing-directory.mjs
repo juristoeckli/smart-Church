@@ -43,6 +43,19 @@ for (const query of ["MULLER rene", "sam technik", "Elodie weiss band", "29.11.2
 for (const query of ["Pat Example", "Archived", "ChurchTools", "Advent missing"]) assert.ok(!search(query), query);
 assert.ok(search("Pat Example", { ...service, positions: [{ name: "Audio", contactId: "1" }] }));
 const unavailable = "Assigned in ChurchTools (name unavailable)";
+const imported = { ...service, pastorNames: [], positions: [
+  {name:"Pastor",sourcePastorName:"René Keller",sourceResponseStatus:"accepted"},
+  {name:"Band",sourceAssigneeName:"Ana",sourceResponseStatus:"pending"},
+  {name:"Video",sourceAssigneeName:unavailable,assigneeName:"Pat Example",contactId:"1"}
+]};
+assert.ok(search("rene keller", imported));
+assert.ok(search("ana band", imported));
+assert.ok(!search("Pat Example", imported));
+assert.equal(role(imported.positions[0]).status,"Confirmed");
+assert.equal(role(imported.positions[1]).status,"Requested");
+assert.equal(role(imported.positions[2]).contactId,undefined);
+assert.ok(matchesTeamStaffing(imported.positions[2],"unresolved"));
+assert.equal(role({...imported.positions[0],responseStatus:"declined"}).status,"Declined");
 const unresolved = { ...service, pastorNames: [unavailable], positions: [{name:"Pastor",assigneeName:unavailable,contactId:"1"}] };
 assert.ok(search("Pastor", unresolved));
 assert.ok(!search("unavailable", unresolved));

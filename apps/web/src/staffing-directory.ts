@@ -20,11 +20,17 @@ function isStaffingPlaceholder(value?: string) {
   return value === "Name hidden in ChurchTools" || value === "Assigned in ChurchTools (name unavailable)";
 }
 
+function staffingLabel(position: ServicePosition) {
+  const labels = [position.assigneeName, position.guestAssigneeName, position.sourceAssigneeName, position.sourcePastorName]
+    .map(value => value?.trim());
+  return labels.find(isStaffingPlaceholder) || labels.find(Boolean);
+}
+
 export function staffingAssignment(position: ServicePosition, directory: ReadonlyMap<string, string>) {
-  const hidden = isStaffingPlaceholder(position.assigneeName?.trim());
+  const label = staffingLabel(position);
+  const hidden = isStaffingPlaceholder(label);
   const contactId = !hidden && position.contactId && directory.get(position.contactId) ? position.contactId : undefined;
-  const assignee = (contactId && directory.get(contactId)) || position.assigneeName?.trim()
-    || position.guestAssigneeName?.trim() || (position.contactId ? "Assigned person unavailable" : "");
+  const assignee = (contactId && directory.get(contactId)) || label || (position.contactId ? "Assigned person unavailable" : "");
   const status = staffingStatus(position);
   return { assignee, contactId, status };
 }
@@ -64,9 +70,10 @@ export const teamStaffingFilters = {
 export type TeamStaffingFilter = keyof typeof teamStaffingFilters;
 
 function staffingStatus(position: ServicePosition) {
-  const assignee = position.contactId || position.assigneeName?.trim() || position.guestAssigneeName?.trim();
-  return position.responseStatus === "accepted" ? "Confirmed" : position.responseStatus === "declined" ? "Declined"
-    : !assignee ? "Unfilled" : position.contactId || position.responseStatus === "pending" ? "Requested" : "Assigned";
+  const assignee = position.contactId || staffingLabel(position);
+  const response = position.responseStatus ?? position.sourceResponseStatus;
+  return response === "accepted" ? "Confirmed" : response === "declined" ? "Declined"
+    : !assignee ? "Unfilled" : position.contactId || response === "pending" ? "Requested" : "Assigned";
 }
 
 export function matchesTeamStaffing(position: ServicePosition, filter: TeamStaffingFilter) {
@@ -78,6 +85,6 @@ export function matchesTeamStaffing(position: ServicePosition, filter: TeamStaff
     case "awaiting": return status === "Requested";
     case "confirmed": return status === "Confirmed";
     case "assigned": return status === "Assigned";
-    case "unresolved": return position.assigneeName?.trim() === "Assigned in ChurchTools (name unavailable)";
+    case "unresolved": return staffingLabel(position) === "Assigned in ChurchTools (name unavailable)";
   }
 }
