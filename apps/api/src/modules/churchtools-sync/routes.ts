@@ -1232,14 +1232,27 @@ function churchToolsAssignments(row: JsonObject): JsonObject[] {
   return objectRows(row.eventServices ?? row.event_services ?? row.services);
 }
 
-async function readChurchToolsEventAssignments(config: Settings, token: string, events: JsonObject[]) {
-  return mapConcurrent(events, 6, async (row) => {
+async function readChurchToolsEventAssignments(config: Settings, token: string, events: JsonObject[], skipped?: Set<string>) {
+  const results = await mapConcurrent(events, 6, async (row) => {
     // The event index can contain just part of the roster even when eventServices is present.
     const id = idOf(row);
     if (!id) return row;
-    const { data, assignments } = await readChurchToolsEventDetails(config, token, id);
-    return { ...row, eventServices: assignments, sourceResponsiblePersonIds: churchToolsEventResponsibleIds(data) };
+    let detail = await readChurchToolsEventDetails(config, token, id);
+    const active = (item: JsonObject) => item.isValid !== false;
+    // Never reconstruct names from a potentially stale or differently permissioned index.
+    if (row.isCanceled !== true && detail.data.isCanceled !== true && churchToolsAssignments(row).some(active)
+      && detail.assignments.length === 0) {
+      detail = await readChurchToolsEventDetails(config, token, id);
+      if (detail.data.isCanceled !== true && detail.assignments.length === 0) {
+        if (!skipped) throw new Error("ChurchTools lists assignments but returned an empty event roster. Check event permissions and retry the migration preview.");
+        skipped.add(id);
+        return row;
+      }
+    }
+    return { ...row, ...(detail.data.isCanceled === true ? { isCanceled: true } : {}),
+      eventServices: detail.assignments, sourceResponsiblePersonIds: churchToolsEventResponsibleIds(detail.data) };
   });
+  return skipped?.size ? results.filter(row => !skipped.has(idOf(row))) : results;
 }
 
 async function readChurchToolsEventDetails(config: Settings, token: string, id: string) {
@@ -1642,7 +1655,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           }
         });
         const departmentProfile = await pool!.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [departmentId]);
-        const staffedEvents = await readChurchToolsEventAssignments(config, token, events);
+        const emptyRosterConflicts = new Set<string>();
+        const staffedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts);
         const serviceCatalog = await churchToolsEventRoles(config, token, staffedEvents);
         const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich", serviceCatalog.roles, !serviceCatalog.limited);
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool, config, token, staffedEvents, false);
@@ -1912,7 +1926,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           }
           const activeServices = services.filter(event => !event.cancelled);
           staffing = {
-            skippedAmbiguousRoster, unmatchedPositions, mixedEventsForReview, reviewEvents,
+            emptyRosterConflicts: emptyRosterConflicts.size, skippedAmbiguousRoster, unmatchedPositions, mixedEventsForReview, reviewEvents,
             positions: activeServices.reduce((count, event) => count + event.positions.length, 0),
             eventsWithPositions: activeServices.filter(event => event.positions.length > 0).length,
             eventsChecked: activeServices.length,

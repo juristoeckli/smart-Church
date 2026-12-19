@@ -38,7 +38,13 @@ type SyncStatus = {
   resourceCount: number;
   migration?: { includePersonStatuses?: boolean; includePersonLocations?: boolean; page: number; total: number; created: number; updated: number; skipped: number; failed?: number; failedRecords?: Array<{ area: string; sourceId: string }>; complete: boolean; previewAt: string; startDate: string; endDate: string } | null;
 };
-type StaffingSyncSummary = { positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
+const emptyRosterWarnings = {
+  en: "Events skipped because ChurchTools listed assignments but returned an empty roster twice. Check event permissions and sync again.",
+  de: "Übersprungene Termine mit Diensten in der Übersicht, aber zweimal leerem Dienstplan. Bitte Terminrechte prüfen und erneut synchronisieren.",
+  fr: "Événements ignorés après deux réponses vides malgré des affectations dans la liste. Vérifiez les droits et relancez la synchronisation.",
+  it: "Eventi saltati dopo due risposte vuote nonostante gli incarichi in elenco. Controlla le autorizzazioni e sincronizza di nuovo.",
+};
+type StaffingSyncSummary = { emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
   breakdown?: { conflicts?: number; named: number; idOnly: number; hidden: number; vacant: number; accepted: number; pending: number };
   reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 type ChurchToolsMigrationPreview = { omittedEnds?: OmittedEventEnd[]; previewAt?: string; personStatuses?: PersonStatuses; personLocations?: {addresses:number; pins:number; invalid:number}; complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; personStatusName?: string; personStatusTarget?: StatusTarget; locationAddressAvailable?: boolean; locationPinAvailable?: boolean; locationInvalid?: boolean; unmappedFields?: string[] }> };
@@ -261,6 +267,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
           departmentId={departmentId} initial={{}} onOpenEvent={onOpenEvent} reload={load} />
         <StaffingReviewEvents key={departmentId + ":" + status?.lastSyncAt + ":" + Boolean(staffingResult)} departmentId={departmentId}
           initial={staffingSummary} onOpenEvent={onOpenEvent} lastSyncAt={status?.lastSyncAt} reload={load} />
+        {Boolean(staffingSummary.emptyRosterConflicts) && <p role="status">{emptyRosterWarnings[getActiveLanguage()]} ({staffingSummary.emptyRosterConflicts})</p>}
         {Boolean(staffingSummary.skippedAmbiguousRoster) && <p>{t("Skipped {count} event matches that had local staffing, an existing ChurchTools link, or multiple matching local events.")
           .replace("{count}", String(staffingSummary.skippedAmbiguousRoster))}</p>}
         {staffingSummary.eventsChecked > 0 && <p>{t("If you expected more roles, check the ChurchTools account’s event and service-group visibility.")}</p>}

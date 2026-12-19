@@ -330,6 +330,8 @@ try {
   assert.equal((await refreshEvent()).json().filled,1);
   assert.equal((await roster(event))[pastorIndex].contactId,recoveredContact);
   console.log("PASS conflicting source identities held for review until corrected");
+  // Restore the mixed roster replaced by the cancelled-event paging fixture.
+  await query("UPDATE service_events SET cancelled_at=null, positions=$2 WHERE id=$1",[second,JSON.stringify(savedRoster)]);
   events[1].id = 102;
   events[0].eventServices[0] = {id:41,serviceId:1,personId:92401,isAccepted:true,isValid:true};
   const runRoster = async () => {
@@ -341,6 +343,44 @@ try {
   assert.equal((await runRoster()).contactId,undefined);
   await query("UPDATE contacts SET archived_at=now() WHERE id=$1",[duplicateContact]);
   assert.equal((await runRoster()).contactId,recoveredContact);
+  const normalSource=globalThis.fetch;
+  const beforeEmpty=await roster(event);
+  let reads=0;
+  globalThis.fetch=async url=>{
+    if(new URL(url).pathname==="/api/events/101"){
+      reads++;
+      return Response.json({data:{...events[0],eventServices:[]}});
+    }
+    return normalSource(url);
+  };
+  events[1].eventServices[0].name="Updated during conflict";
+  await runRoster();
+  assert.equal(reads,2);
+  assert.deepEqual(await roster(event),beforeEmpty);
+  assert.equal((await settings()).emptyRosterConflicts,1);
+  assert.equal((await roster(second))[1].sourceAssigneeName,"Updated during conflict");
+  reads=0;
+  globalThis.fetch=async url=>{
+    if(new URL(url).pathname==="/api/events/101" && ++reads===1)
+      return Response.json({data:{...events[0],eventServices:[]}});
+    return normalSource(url);
+  };
+  assert.equal((await runRoster()).contactId,recoveredContact);
+  assert.equal(reads,2);
+  assert.equal((await settings()).emptyRosterConflicts,0);
+  globalThis.fetch=normalSource;
+  // Explicit withdrawals in the detail are authoritative even if the index lags.
+  globalThis.fetch=async url=>new URL(url).pathname==="/api/events/101"
+    ? Response.json({data:{...events[0],eventServices:events[0].eventServices.map(slot=>({...slot,isValid:false}))}})
+    : normalSource(url);
+  assert.equal(await runRoster(),undefined);
+  assert.equal((await settings()).emptyRosterConflicts,0);
+  globalThis.fetch=normalSource;
+  assert.equal((await runRoster()).contactId,recoveredContact);
+  events[0].eventServices=[];
+  assert.equal(await runRoster(),undefined);
+  assert.equal((await roster(event)).length,0);
+  console.log("PASS contradictory roster retry, preservation, independent event progress and genuine empty roster");
   console.log("PASS full sync resolves unique active contacts without a people feed and skips duplicates");
   console.log("PASS reopened vacancy clears obsolete acceptance and reports once");
   console.log("PASS scoped event refresh, name-only recovery, status persistence and repeat");
