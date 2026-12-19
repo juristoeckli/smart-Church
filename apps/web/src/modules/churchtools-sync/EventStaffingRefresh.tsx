@@ -16,6 +16,41 @@ type StaffingRefreshResult = {
   code?: string;
 };
 
+export async function refreshEventStaffing(eventId: string, departmentId: string, csrfToken: string, t: (key: string) => string) {
+  const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + "/staffing", {
+    method: "POST",
+    headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken },
+  });
+  const result = await response.json().catch(() => null) as StaffingRefreshResult | null;
+  if (!response.ok || !result) {
+    throw new Error(result?.code === "role_catalog_unavailable"
+      ? t("The ChurchTools role catalog is unavailable. Check the integration account’s service permissions.")
+      : result?.error ?? t("Could not refresh ChurchTools staffing."));
+  }
+
+  const added = result.imported ?? 0;
+  const filled = result.filled ?? 0;
+  const redacted = result.redacted ?? 0;
+  const review = result.reviewRequired ?? 0;
+  const updates: string[] = [];
+  if (added) updates.push(t("Added {count} ChurchTools staffing positions.").replace("{count}", String(added)));
+  if (filled) updates.push(t("Filled {count} existing ChurchTools staffing positions.").replace("{count}", String(filled)));
+  if (result.contactsLinked) updates.push(t("Linked {count} ChurchTools assignments to local contacts.").replace("{count}", String(result.contactsLinked)));
+  if (result.reopened) updates.push(t("ChurchTools marked {count} previously unresolved positions as vacant.").replace("{count}", String(result.reopened)));
+  if (result.responsesUpdated) updates.push(t("Updated {count} ChurchTools staffing responses.").replace("{count}", String(result.responsesUpdated)));
+  if (redacted) updates.push(t("Updated {count} positions with concealed assignees.").replace("{count}", String(redacted)));
+  if (review) updates.push(t("Some ChurchTools staffing positions need review ({count}).").replace("{count}", String(review)));
+  if (review) updates.push(...staffingReviewReasons(result.reviewReasons));
+  if (result.catalog === "limited") {
+    updates.push(t("ChurchTools returned an incomplete role catalog. Some positions may be missing details."));
+  }
+  if (result.status === "current" && !updates.length) updates.push(t("All visible ChurchTools staffing positions are already represented."));
+  if (result.status === "no_visible_staffing" || !result.status && !added && !filled && !result.contactsLinked && !result.reopened && !result.responsesUpdated) {
+    updates.push(t("ChurchTools returned no visible staffing positions for this event."));
+  }
+  return updates;
+}
+
 export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t, disabled, eventLabel, onBusy, onMessages }: {
   disabled?: boolean; eventLabel?: string; onBusy?: (busy: boolean) => void; onMessages?: (messages: string[]) => void;
   eventId: string;
@@ -35,37 +70,7 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
     setMessages([]);
     setError("");
     try {
-      const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + "/staffing", {
-        method: "POST",
-        headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken },
-      });
-      const result = await response.json().catch(() => null) as StaffingRefreshResult | null;
-      if (!response.ok || !result) {
-        throw new Error(result?.code === "role_catalog_unavailable"
-          ? t("The ChurchTools role catalog is unavailable. Check the integration account’s service permissions.")
-          : result?.error ?? t("Could not refresh ChurchTools staffing."));
-      }
-
-      const added = result.imported ?? 0;
-      const filled = result.filled ?? 0;
-      const redacted = result.redacted ?? 0;
-      const review = result.reviewRequired ?? 0;
-      const updates: string[] = [];
-      if (added) updates.push(t("Added {count} ChurchTools staffing positions.").replace("{count}", String(added)));
-      if (filled) updates.push(t("Filled {count} existing ChurchTools staffing positions.").replace("{count}", String(filled)));
-      if (result.contactsLinked) updates.push(t("Linked {count} ChurchTools assignments to local contacts.").replace("{count}", String(result.contactsLinked)));
-      if (result.reopened) updates.push(t("ChurchTools marked {count} previously unresolved positions as vacant.").replace("{count}", String(result.reopened)));
-      if (result.responsesUpdated) updates.push(t("Updated {count} ChurchTools staffing responses.").replace("{count}", String(result.responsesUpdated)));
-      if (redacted) updates.push(t("Updated {count} positions with concealed assignees.").replace("{count}", String(redacted)));
-      if (review) updates.push(t("Some ChurchTools staffing positions need review ({count}).").replace("{count}", String(review)));
-      if (review) updates.push(...staffingReviewReasons(result.reviewReasons));
-      if (result.catalog === "limited") {
-        updates.push(t("ChurchTools returned an incomplete role catalog. Some positions may be missing details."));
-      }
-      if (result.status === "current" && !updates.length) updates.push(t("All visible ChurchTools staffing positions are already represented."));
-      if (result.status === "no_visible_staffing" || !result.status && !added && !filled && !result.contactsLinked && !result.reopened && !result.responsesUpdated) {
-        updates.push(t("ChurchTools returned no visible staffing positions for this event."));
-      }
+      const updates = await refreshEventStaffing(eventId, departmentId, csrfToken, t);
       // A scheduled sync or another administrator may have updated this event already.
       onMessages?.(updates);
       await onRefreshed();

@@ -84,6 +84,7 @@ import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
 import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
 import { DutyEmailSettings } from "./DutyEmailSettings";
+import { MarkedStaffingRefresh } from "./modules/churchtools-sync/MarkedStaffingRefresh";
 import { EventStaffingRefresh } from "./modules/churchtools-sync/EventStaffingRefresh";
 
 import { templateFromEventDraft, templateFromServiceAgenda } from "./service-plan-template";
@@ -2096,6 +2097,10 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
               onSaved={() => setShowHiddenStaffingColumns(false)} />}
           {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option><option value="unassigned">No responsible person</option>{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
           {comparisonAvailable && staffingComparison.marked.size > 0 && <>
+            {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
+              <MarkedStaffingRefresh key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
+                events={events.filter(event => staffingComparison.marked.has(event.id))}
+                departmentId={departmentId} csrfToken={csrfToken} t={translateEventText} onRefreshed={loadEvents} />}
             <button className="button button-secondary" type="button"
               onClick={() => setStaffingComparison(current => ({ ...current, onlyMarked: !current.onlyMarked }))}>
               {translate(comparingStaffing ? "events.showAllStaffingEvents" : "events.showMarkedStaffingEvents").replace("{count}", String(staffingComparison.marked.size))}
