@@ -8,6 +8,11 @@ import { getActiveLanguage, translate } from "./i18n";
 import { runSheetSections } from "./live-run-sheet-schedule";
 import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 
+const overrunLabels = {
+  en: "Over scheduled time by", de: "Geplante Dauer überschritten um",
+  fr: "Dépassement de la durée prévue de", it: "Supera la durata prevista di",
+};
+
 const pdfLabels = {
   en: ["Download song list (PDF)", "Could not create the PDF. Please retry."],
   de: ["Liedliste herunterladen (PDF)", "PDF konnte nicht erstellt werden. Bitte erneut versuchen."],
@@ -39,6 +44,7 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
   const [print, download, section, itemLabel, warning] = songListLabels[getActiveLanguage()];
   const [pdf, failure] = pdfLabels[getActiveLanguage()];
   const [pdfState, setPdfState] = useState<"idle" | "working" | "failed">("idle");
+  const overrunLabel = overrunLabels[getActiveLanguage()];
   const sections = runSheetSections(plan);
   const catalog = new Map(songs.map(song => [song.id, song]));
   const entries = plan.flatMap((item, index) => {
@@ -46,19 +52,22 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     const song = catalog.get(item.songId);
     if (!song) return [];
     const arrangement = planArrangement(song, item.arrangementId);
-    return [{ item, index, song, arrangement, people: responsibility(item), length: formatArrangementDuration(arrangement?.durationSeconds) }];
+    const seconds = arrangement?.durationSeconds;
+    const excess = seconds != null && item.durationMinutes != null ? seconds - item.durationMinutes * 60 : 0;
+    const overrun = excess > 0 ? formatArrangementDuration(excess) : "";
+    return [{ item, index, song, arrangement, overrun, people: responsibility(item), length: formatArrangementDuration(arrangement?.durationSeconds) }];
   });
   if (!entries.length) return null;
   async function exportPdf() {
     setPdfState("working");
     try {
       const label = translate("events.agendaSongs");
-      const rows = entries.map(({ item, index, song, arrangement, people, length }, order) => ({
+      const rows = entries.map(({ item, index, song, arrangement, overrun, people, length }, order) => ({
         cells: [
           String(order + 1), timeAt(item, index),
           { main: sections.get(item) || "", detail: item.title === song.title ? [] : [item.title] },
           servicePlanSongDetails(song, arrangement),
-          item.durationMinutes == null ? "" : String(item.durationMinutes), length ?? "", people,
+          item.durationMinutes == null ? "" : String(item.durationMinutes), overrun ? { main: length, detail: [overrunLabel + " " + overrun] } : length, people,
         ],
       }));
       const headings = ["#", translate("events.time"), section + " / " + itemLabel, translate("events.songTitle"),
@@ -76,17 +85,17 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     const header = table.createTHead().insertRow();
     for (const text of ["#", translate("events.time"), section, itemLabel, translate("events.songTitle"),
       translate("events.arrangement"), translate("events.songKeyFilter"), translate("events.arrangementTempo"),
-      translate("events.arrangementMeter"), translate("events.durationInMinutes"), translate("events.arrangementDuration"), translate("events.responsiblePeople")]) {
+      translate("events.arrangementMeter"), translate("events.durationInMinutes"), translate("events.arrangementDuration"), overrunLabel + " (m:ss)", translate("events.responsiblePeople")]) {
       const cell = document.createElement("th");
       cell.textContent = text;
       header.append(cell);
     }
     const body = table.createTBody();
-    entries.forEach(({ item, index, song, arrangement, people, length }, order) => {
+    entries.forEach(({ item, index, song, arrangement, overrun, people, length }, order) => {
       const row = body.insertRow();
       for (const value of [order + 1, timeAt(item, index), sections.get(item), item.title, song.title,
         arrangement?.name, arrangement?.key || song.defaultKey, arrangement?.bpm ?? song.bpm,
-        arrangement?.timeSignature || song.timeSignature, item.durationMinutes, length, people]) {
+        arrangement?.timeSignature || song.timeSignature, item.durationMinutes, length, overrun, people]) {
         row.insertCell().textContent = String(value ?? "");
       }
     });
@@ -102,7 +111,7 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
       {pdfState === "failed" && <p role="alert">{failure}</p>}
       {blocked && <p role="alert">{warning}</p>}
     </div>}
-    {expanded && <ol>{entries.map(({ item, index, song, arrangement, people, length }) => {
+    {expanded && <ol>{entries.map(({ item, index, song, arrangement, overrun, people, length }) => {
       const context = [timeAt(item, index), item.durationMinutes != null && item.durationMinutes + " " + translate("events.minuteSuffix"),
         sections.get(item), item.title !== song.title && item.title].filter(Boolean);
       const active = song.active && arrangement?.active ? arrangement : undefined;
@@ -113,6 +122,7 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
         <button type="button" className="staffing-person-link" data-no-translate
           onClick={() => openSong(song.id, arrangement?.id ?? item.arrangementId)}>{servicePlanSongDetails(song, arrangement)}</button>
         {length && <small> · {translate("events.arrangementDurationValue").replace("{duration}", length)}</small>}
+        {overrun && <div><strong>{overrunLabel} {overrun}</strong></div>}
         {people && <div data-no-translate>{people}</div>}
         {(chart || audio) && <div className="form-actions">
           {chart && <a href={chart} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a>}

@@ -48,7 +48,7 @@ export function UseArrangementDuration({ item, songs, onUse }: {
 }) {
   if (!item.songId || item.songRestricted) return null;
   const song = songs.find(candidate => candidate.id === item.songId);
-  const duration = arrangementDuration(song, item.arrangementId);
+  const duration = arrangementDuration(song, item.arrangementId ?? activeDefaultArrangementId(song));
   if (!duration || item.durationMinutes === duration.minutes) return null;
   return <button className="button button-secondary" type="button" onClick={() => onUse(duration.minutes)}>
     {translate("events.useArrangementDuration").replace("{duration}", formatArrangementDuration(duration.seconds)).replace("{minutes}", String(duration.minutes))}
