@@ -126,21 +126,43 @@ export function useEventStaffingSubscriptions(departmentId: string, accountId: s
 }
 
 export function EventStaffingSubscriptions({ positionRoles, watch }: {
-  positionRoles: readonly Pick<ServicePosition, "name" | "staffingRoleId" | "watchableStaffingRoleId">[];
+  positionRoles?: readonly Pick<ServicePosition, "name" | "staffingRoleId" | "watchableStaffingRoleId">[];
   watch: ReturnType<typeof useEventStaffingSubscriptions>;
 }) {
-  const ids = new Set(positionRoles.flatMap(role => {
+  const [search, setSearch] = useState("");
+  const [watching, setWatching] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const ids = new Set((positionRoles ?? []).flatMap(role => {
     const id = role.watchableStaffingRoleId ?? role.staffingRoleId;
     return role.name && id ? [id.toLowerCase()] : [];
   }));
-  const roles = watch.roles.filter(role => ids.has(role.id));
-  if (!roles.length) return null;
+  const eligible = positionRoles ? watch.roles.filter(role => ids.has(role.id)) : watch.roles;
+  if (!eligible.length) return null;
+  const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  const terms = normalize(search).split(/\s+/);
+  const roles = positionRoles ? eligible : !expanded ? [] : eligible.filter(role =>
+    (!watching || role.mode !== "off" || watch.pending[role.id] !== undefined) &&
+    terms.every(term => normalize(role.name + " " + (role.category ?? "")).includes(term)));
+  const subscribed = eligible.filter(role => role.mode !== "off").length;
   const language = getActiveLanguage();
   const text = language === "de" || language === "fr" || language === "it" ? copy[language] : copy.en;
 
-  return <details className="event-details-section">
-    <summary>{text.heading}</summary>
+  return <details className={positionRoles ? "event-details-section" : "directory-card"}
+    onToggle={positionRoles ? undefined : event => setExpanded(event.currentTarget.open)}>
+    <summary>{positionRoles ? text.heading : <>
+      {{ en: "My staffing alerts", de: "Meine Dienstbenachrichtigungen", fr: "Mes alertes de service", it: "I miei avvisi di servizio" }[language]} · {subscribed}
+    </>}</summary>
     <p className="event-details-summary">{text.detail}</p>
+    {!positionRoles && <div className="form-row">
+      <label>{{ en: "Search roles or categories", de: "Dienste oder Kategorien suchen", fr: "Rechercher un service ou une catégorie", it: "Cerca ruoli o categorie" }[language]}
+        <input type="search" value={search} onChange={event => setSearch(event.currentTarget.value)} />
+      </label>
+      <label className="event-all-day-toggle">
+        <input type="checkbox" checked={watching} onChange={event => setWatching(event.currentTarget.checked)} />
+        {{ en: "Subscribed only", de: "Nur abonnierte Dienste", fr: "Mes abonnements uniquement", it: "Solo iscrizioni attive" }[language]}
+      </label>
+    </div>}
+    {expanded && !roles.length && <p role="status">{{ en: "No matching roles.", de: "Keine passenden Dienste.", fr: "Aucun service correspondant.", it: "Nessun ruolo corrispondente." }[language]}</p>}
     <div className="form-row">
       {roles.map(role => <div key={role.id}>
         <label><span data-no-translate>{role.name}{role.category ? ` · ${role.category}` : ""}</span>

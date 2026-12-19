@@ -2179,6 +2179,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
 
       <DutyCalendarSubscription key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         t={translateEventText} />
+      <EventStaffingSubscriptions key={staffingRoleWatches.key} watch={staffingRoleWatches} />
       <OpenDutyDigestSettings key={departmentId} departmentId={departmentId} csrfToken={csrfToken}
         canManage={canManage} groups={groupDirectory} t={translateEventText} />
       {canConfigureDutyReminders && <>
