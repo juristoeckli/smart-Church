@@ -179,7 +179,7 @@ try {
   console.log("PASS local service time cutoff for open and all-day duties");
 
   await db.query(`ALTER TABLE church_calendar_appointments
-    ADD subtitle text, ADD description text, ADD ends_at timestamp, ADD place text, ADD url text,
+    ADD updated_at timestamp, ADD subtitle text, ADD description text, ADD ends_at timestamp, ADD place text, ADD url text,
     ADD responsible_contact_id uuid, ADD created_by uuid, ADD time_zone text, ADD description_markdown text`);
   // Keep route transactions inside this fixture's rollback.
   const commands = { BEGIN:"SAVEPOINT create_link", COMMIT:"RELEASE SAVEPOINT create_link", ROLLBACK:"ROLLBACK TO SAVEPOINT create_link" };
@@ -252,6 +252,26 @@ try {
       const overnight=await create({linkedEventId,allDay,startsAt,endsAt});
       assert.equal(overnight.statusCode,201,overnight.body);
     }
+    const existing=randomUUID(), targetEvent=randomUUID();
+    await db.query("INSERT INTO service_events(id,department_id,event_date) VALUES ($1,$2,'2026-12-14')",[targetEvent,dept]);
+    await db.query(`INSERT INTO church_calendar_appointments(id,department_id,calendar_id,title,starts_at,recurrence)
+      VALUES ($1,$2,$3,'Existing','2026-12-14 09:30',NULL),
+      (gen_random_uuid(),$2,$3,'Series','2026-12-14 09:30','{}'),
+      (gen_random_uuid(),$2,$4,'Private','2026-12-14 09:30',NULL)`,[existing,dept,publicId,privateId]);
+    const url=base+"service-events/"+targetEvent+"/calendars/"+publicId+"/candidates";
+    const list=await calendarApp.inject({url});
+    assert.equal(list.statusCode,200,list.body);
+    assert.deepEqual(list.json().map(item=>item.id),[existing]);
+    assert.deepEqual((await calendarApp.inject({url:url.replace(publicId,privateId)})).json(),[]);
+    const linkExisting=version=>calendarApp.inject({url,method:"PUT",payload:{appointmentId:existing,version}});
+    const staleLink=await linkExisting("0");
+    assert.equal(staleLink.statusCode,409,staleLink.body);
+    const attached=await linkExisting(list.json()[0].version);
+    assert.equal(attached.statusCode,200,attached.body);
+    assert.deepEqual((await calendarApp.inject({url})).json(),[]);
+    const saved=(await calendarApp.inject({url:base+"service-events/"+targetEvent+"/calendar-links"})).json();
+    assert.deepEqual(saved.map(item=>[item.appointmentId,item.title,item.time]),[[existing,"Existing","09:30"]]);
+    console.log("PASS existing appointment linking, version, private calendar, recurrence and date checks");
     console.log("PASS stale event rejection, all-day and overnight calendar links");
     console.log("PASS duplicate editor link rejection, intentional extra appointments and archived link replacement");
     console.log("PASS calendar creation, read-only, cancelled and missing event rejection, event links and calendar index");
