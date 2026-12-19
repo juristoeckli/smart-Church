@@ -41,6 +41,8 @@ function CalendarBody({ departmentId, timeZone, revision }: Props) {
   const today = absenceDay(timeZone);
   const [from, setFrom] = useState(today);
   const [days, setDays] = useState(7);
+  const [awayOn, setAwayOn] = useState("");
+  const allDays = { en: "Show all days", de: "Alle Tage anzeigen", fr: "Afficher tous les jours", it: "Mostra tutti i giorni" }[language];
   const [page, setPage] = useState(1);
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");
@@ -49,7 +51,7 @@ function CalendarBody({ departmentId, timeZone, revision }: Props) {
   const [result, setResult] = useState<{ key: string; data?: Calendar }>();
   const dates = Array.from({ length: days }, (_, i) => shift(from, i));
   const to = dates[days - 1];
-  const parameters = new URLSearchParams({ from, to, page: String(page), ...(category ? { category } : {}), ...(query ? { q: query } : {}) }).toString();
+  const parameters = new URLSearchParams({ from, to, page: String(page), ...(awayOn ? { awayOn } : {}), ...(category ? { category } : {}), ...(query ? { q: query } : {}) }).toString();
   const key = JSON.stringify([departmentId, parameters, revision, retry]);
   useEffect(() => {
     const controller = new AbortController();
@@ -76,6 +78,7 @@ function CalendarBody({ departmentId, timeZone, revision }: Props) {
   function move(date: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < "0001-01-01" || date > "9999-12-01") return;
     setFrom(date);
+    setAwayOn("");
     setPage(1);
   }
 
@@ -83,7 +86,7 @@ function CalendarBody({ departmentId, timeZone, revision }: Props) {
     <p>{t.help}</p>
     <form className="event-absences-range" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); setPage(1); }}>
       <label>{t.from}<input type="date" value={from} max="9999-12-01" onChange={event => move(event.target.value)} /></label>
-      <label>{t.period}<select value={days} onChange={event => { setDays(Number(event.target.value)); setPage(1); }}>
+      <label>{t.period}<select value={days} onChange={event => { setDays(Number(event.target.value)); setAwayOn(""); setPage(1); }}>
         {[7,14,31].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <label>{t.category}<select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}>
@@ -100,6 +103,10 @@ function CalendarBody({ departmentId, timeZone, revision }: Props) {
       <button className="button button-secondary" type="button" aria-label={t.later} onClick={() => move(shift(from,days))}><ChevronRight size={16} /></button>
       <strong>{formatUserDate(from)} – {formatUserDate(to)}</strong><small>{timeZone}</small>
     </div>
+    {awayOn && <div className="event-absence-actions">
+      <strong>{t.away} · {formatUserDate(awayOn)}{data?.daily && " · " + (data.daily[awayOn] ?? 0)}</strong>
+      <button type="button" className="button button-secondary" onClick={() => { setAwayOn(""); setPage(1); }}>{allDays}</button>
+    </div>}
     {!ready ? <p role="status">{t.loading}</p> : !data ? <p role="alert">{t.failed} <button type="button" className="button button-secondary"
       onClick={() => setRetry(value => value + 1)}>{t.retry}</button></p> :
       !data.people.length ? <p role="status">{t.empty}</p> :
@@ -108,7 +115,11 @@ function CalendarBody({ departmentId, timeZone, revision }: Props) {
             {data.total !== undefined && <caption>{summary[0]} · {data.total}. {summary[1]}</caption>}
             <thead><tr><th scope="col">{t.person}</th>{dates.map(day =>
             <th key={day} scope="col" aria-current={day === today ? "date" : undefined}>{weekday.format(new Date(day))}<br/>{formatUserDate(day)}
-              {data.daily && <small>{t.away} · {data.daily[day] ?? 0}</small>}</th>)}</tr></thead>
+              {data.daily && <small><button type="button" className="button button-secondary"
+                aria-label={t.away + " · " + formatUserDate(day) + " · " + (data.daily[day] ?? 0)}
+                disabled={!data.daily[day]} aria-pressed={day === awayOn}
+                onClick={() => { setAwayOn(day === awayOn ? "" : day); setPage(1); }}>
+                {t.away} · {data.daily[day] ?? 0}</button></small>}</th>)}</tr></thead>
             <tbody>{data.people.map((person,index) => <tr key={index}>
               <th scope="row" data-no-translate>{person.displayName}<small>{person.categories.join(", ")}</small></th>
               {dates.map(day => {

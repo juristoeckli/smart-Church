@@ -274,9 +274,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   const calendarPageSize = 25;
-  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number } }>("/api/modules/event-absences/team-calendar", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; awayOn?: string } }>("/api/modules/event-absences/team-calendar", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: date, to: date, category: { type: "string", maxLength: 80 }, q: { type: "string", maxLength: 120 },
+      awayOn: date,
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / calendarPageSize) },
     } } },
   }, async (request, reply) => {
@@ -284,9 +285,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const departmentId = await site(request, reply);
     if (!departmentId) return reply;
     if (!isManager(request)) return reply.code(403).send({ error: "Event manager access is required to view team absences." });
-    const { from, to, category, q, page = 1 } = request.query;
+    const { from, to, category, q, awayOn, page = 1 } = request.query;
     if (!isIsoDate(from) || !isIsoDate(to) || to < from || Date.parse(to) - Date.parse(from) >= 31 * 86_400_000)
       return reply.code(400).send({ error: "Choose a date range of 31 days or fewer." });
+
+    if (awayOn !== undefined && (!isIsoDate(awayOn) || awayOn < from || awayOn > to))
+      return reply.code(400).send({ error: "Select a day within the calendar period." });
 
     // UNION collapses duplicate all-day records across the two absence sources.
     // Timed absences use a half-open window in the location's time zone.
@@ -325,7 +329,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM assignments WHERE id=person.id AND key=lower($4)))
            AND ($5::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($5))>0)
       ), selected AS (
-        SELECT * FROM matching ORDER BY last_name, first_name, id LIMIT $6 OFFSET $7
+        SELECT * FROM matching person
+         WHERE $8::date IS NULL OR EXISTS (SELECT 1 FROM ranges r
+           WHERE r.contact_id=person.id AND $8::date BETWEEN r.starts_on AND r.ends_on)
+         ORDER BY last_name, first_name, id LIMIT $6 OFFSET $7
       ), daily AS (
         SELECT ($2::date + day_offset)::text AS day, count(DISTINCT person.id)::int AS away
           FROM matching person JOIN ranges r ON r.contact_id=person.id
@@ -343,7 +350,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             'startsAtUtc',starts_at,'endsAtUtc',ends_at) FROM ranges WHERE contact_id=person.id
             ORDER BY starts_on,ends_on,starts_at,ends_at)
         ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
-      [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize]);
+      [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize, awayOn ?? null]);
     return { daily: result.daily, total: result.total, categories: result.categories, people: result.people.slice(0, calendarPageSize), hasMore: result.people.length > calendarPageSize };
   });
 

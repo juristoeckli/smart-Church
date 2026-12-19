@@ -64,6 +64,16 @@ try {
   const first = await read();
   assert.equal(first.people.length, 25);
   assert.equal(first.total, 26);
+  const focused = await read({awayOn:"2027-01-31"});
+  assert.deepEqual(focused.people.map(person => person.displayName), ["Test Staff25"]);
+  assert.equal(focused.total, first.total);
+  assert.deepEqual(focused.daily, first.daily);
+  assert.equal(focused.hasMore, false);
+  assert.equal((await read({awayOn:"2027-01-01",category:"Video"})).people.length,1);
+  assert.equal((await read({awayOn:"2027-01-31",category:"Audio"})).people.length,0);
+  assert.equal((await read({awayOn:"2027-01-01",q:"Staff25"})).people.length,0);
+  for (const awayOn of ["2026-12-31","2027-02-01","2027-01-32"]) await read({awayOn},400);
+  await read({awayOn:"2027-01-31"},403,false);
   assert.deepEqual(first.daily, { "2027-01-01": 25, "2027-01-31": 1 });
   assert.deepEqual((await read({ page: 2 })).daily, first.daily);
   assert.deepEqual((await read({ category: "Audio" })).daily, { "2027-01-01": 1 });
