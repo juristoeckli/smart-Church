@@ -17,15 +17,15 @@ type Dependencies = {
   syncResponses: (client: PoolClient, departmentId: string, eventId: string, next: ServicePosition[], previous: ServicePosition[], confirmed?: ReadonlySet<number>) => Promise<void>;
 };
 type SlotChoice = { eventId: string; positionIndex: number };
-type Input = { eventIds: string[]; staffingRoleId: string; contactId: string; occupied: "skip" | "replace"; confirm?: boolean; slotChoices?: SlotChoice[] };
+type Input = { eventIds: string[]; staffingRoleId: string; contactId: string; occupied: "skip" | "cover" | "replace"; confirm?: boolean; slotChoices?: SlotChoice[] };
 type Selection = Required<Input>;
 type ApplyInput = Input & { expectedRevision: string };
 type MarkedEvent = {
   id: string; title: string; location: string | null; room: string | null; event_date: string; is_all_day: boolean; start_time: string; end_time: string | null;
   cancelled_at: Date | null; source_system: string | null; positions: StoredServicePosition[];
-  response_snapshot: unknown;
+  response_snapshot: Array<[number, string, "pending" | "accepted" | "declined", number]>;
 };
-type SlotOption = { positionIndex: number; name: string; occupied: boolean; contactName?: string };
+type SlotOption = { positionIndex: number; name: string; occupied: boolean; response?: "pending" | "accepted" | "declined"; contactName?: string };
 type Status = "ready" | "missing-role" | "choose-slot" | "occupied" | "already-assigned" | "ineligible" | "unavailable";
 type Reason = "protected-slot" | "qualification" | "candidate-group" | "absence" | "overlap" | "batch-overlap" | "invalid-choice";
 type PreviewRow = { eventId: string; title?: string; eventDate?: string; startTime?: string; endTime?: string; allDay?: boolean; location?: string; room?: string; pendingSwaps?: number; status: Status; positionIndex?: number; positions?: SlotOption[]; reasons?: Reason[] };
@@ -36,7 +36,7 @@ const uuidPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const maxEvents = 40;
 const inputProperties = {
   eventIds: { type: "array", minItems: 1, maxItems: maxEvents, uniqueItems: true, items: uuid },
-  staffingRoleId: uuid, contactId: uuid, occupied: { type: "string", enum: ["skip", "replace"] },
+  staffingRoleId: uuid, contactId: uuid, occupied: { type: "string", enum: ["skip", "cover", "replace"] },
   confirm: { type: "boolean" },
   slotChoices: {
     type: "array", maxItems: maxEvents, items: { type: "object", additionalProperties: false,
@@ -137,11 +137,16 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
       row.status = "missing-role";
       continue;
     }
+    const responseFor = (index: number) => {
+      const position = event.positions[index];
+      if (!position.contactId || isSourceManagedServicePosition(position)) return undefined;
+      return event.response_snapshot.find(([slot, id]) => slot === index && id === position.contactId!.toLowerCase())?.[2] ?? "pending";
+    };
     row.positions = matches.map(positionIndex => {
       const position = event.positions[positionIndex];
       const contactName = isSourceManagedServicePosition(position) ? undefined
         : position.contactId ? names.get(position.contactId.toLowerCase()) : position.guestAssigneeName;
-      return { positionIndex, name: position.name, occupied: Boolean(position.contactId || position.guestAssigneeName || isSourceManagedServicePosition(position)),
+      return { positionIndex, name: position.name, response: responseFor(positionIndex), occupied: Boolean(position.contactId || position.guestAssigneeName || isSourceManagedServicePosition(position)),
         ...(contactName ? { contactName } : {}) };
     });
     const choice = operatorChoices.get(event.id);
@@ -162,7 +167,8 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
       row.status = "already-assigned";
       continue;
     }
-    if (position.guestAssigneeName || position.contactId && occupied === "skip") {
+    if (position.guestAssigneeName || (position.contactId && (occupied === "skip"
+      || (occupied === "cover" && responseFor(positionIndex) !== "declined")))) {
       row.status = "occupied";
       continue;
     }

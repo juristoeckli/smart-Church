@@ -60,9 +60,9 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     await db.query("INSERT INTO service_staffing_roles VALUES($1,$2,false,null)",[staffingRoleId,dept]);
     await db.query("UPDATE service_events SET title='Sunday',room='Studio',positions=$1 WHERE id=ANY($2::uuid[])",
       [JSON.stringify([{name:"Audio",staffingRoleId}]),[target,overlapping]]);
-    const preview=async(eventIds, expectedRevision, expectedStatus=expectedRevision?409:200, confirm=false, replacement)=>{
+    const preview=async(eventIds, expectedRevision, expectedStatus=expectedRevision?409:200, confirm=false, replacement, mode)=>{
       const res=await app.inject({method:"POST",url:"/api/events/staffing-bulk/"+(expectedRevision?"apply":"preview"),
-        payload:{contactId:replacement??contactId,staffingRoleId,eventIds,occupied:replacement?"replace":"skip",expectedRevision,confirm}});
+        payload:{contactId:replacement??contactId,staffingRoleId,eventIds,occupied:mode??(replacement?"replace":"skip"),expectedRevision,confirm}});
       assert.equal(res.statusCode,expectedStatus,res.body);
       return res.json();
     };
@@ -129,6 +129,24 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     assert.deepEqual(retained.rows,[{contact_id:replacement,status:"pending"},{contact_id:partner,status:"accepted"}]);
     const transitions=await db.query("SELECT contact_id,status FROM event_staffing_request_history WHERE event_id=$1 ORDER BY status",[target]);
     assert.deepEqual(transitions.rows.map(r=>[r.contact_id,r.status]),[[contactId,"accepted"],[replacement,"pending"],[contactId,"reassigned"]]);
+    const cover=async(revision,status=200)=>preview([target,overlapping],revision,status,false,partner,"cover");
+    const pending=await cover();
+    assert.equal(pending.readyCount,0);
+    assert.deepEqual(pending.rows.map(r=>r.positions[0].response),["pending","pending"]);
+    await db.query("UPDATE event_position_responses SET status='accepted' WHERE event_id=$1 AND position_index=0",[target]);
+    await db.query("UPDATE event_position_responses SET status='declined' WHERE event_id=$1 AND position_index=0",[overlapping]);
+    const offer=await cover();
+    assert.deepEqual(offer.rows.map(r=>[r.status,r.positions[0].response]),[["ready","declined"],["occupied","accepted"]]);
+    await db.query("UPDATE event_position_responses SET contact_id=$1 WHERE event_id=$2 AND position_index=0",[replacement,overlapping]);
+    assert.equal((await cover()).readyCount,0,"a previous volunteer's decline must not allow replacement");
+    await cover(offer.revision,409);
+    await db.query("UPDATE event_position_responses SET contact_id=$1 WHERE event_id=$2 AND position_index=0",[contactId,overlapping]);
+    assert.deepEqual(await cover((await cover()).revision),{applied:1,skipped:1});
+    const covered=await db.query("SELECT id,positions FROM service_events WHERE id=ANY($1::uuid[]) ORDER BY start_time",[[target,overlapping]]);
+    assert.deepEqual(covered.rows.map(r=>r.positions[0].contactId),[partner,replacement]);
+    await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([{name:"Audio",staffingRoleId}]),target]);
+    assert.equal((await cover()).readyCount,1);
+    console.log("PASS cover mode fills vacancies and declined slots while preserving pending and accepted responses");
     console.log("PASS replacement preview, changed swaps, cross-event cancellation, retained responses and history");
     for (const flag of ["churchToolsStaffingConcealed","churchToolsUnresolvedAssignee"]) {
       await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([{name:"Audio",staffingRoleId,contactId,[flag]:true}]),target]);

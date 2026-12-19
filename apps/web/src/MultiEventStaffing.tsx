@@ -8,7 +8,7 @@ import { restrictedStaffingRoleIds, useStaffingRoleCandidates } from "./staffing
 
 const endpoint = "/api/events/staffing-bulk";
 const maxEvents = 40;
-type OccupiedMode = "skip" | "replace";
+type OccupiedMode = "skip" | "cover" | "replace";
 type Status = "ready" | "missing-role" | "choose-slot" | "occupied" | "already-assigned" | "ineligible" | "unavailable";
 type PreviewRow = {
   eventId: string;
@@ -22,12 +22,24 @@ type PreviewRow = {
   pendingSwaps?: number;
   status: Status;
   positionIndex?: number;
-  positions?: Array<{ positionIndex: number; name: string; contactName?: string; occupied: boolean }>;
+  positions?: Array<{ positionIndex: number; name: string; contactName?: string; response?: "pending" | "accepted" | "declined"; occupied: boolean }>;
   reasons?: string[];
 };
 type Preview = { revision: string; rows: PreviewRow[]; readyCount: number };
 type Applied = { applied: number; skipped: number };
 
+const coverLabels = {
+  en: "Fill vacancies and replace declined assignments only",
+  de: "Nur offene und abgesagte Dienste besetzen",
+  fr: "Pourvoir uniquement les postes vacants ou refusés",
+  it: "Copri solo i posti liberi e gli incarichi rifiutati",
+};
+function assignmentLabel(position: NonNullable<PreviewRow["positions"]>[number]) {
+  const status = position.response === "accepted" ? translate("events.accepted")
+    : position.response === "declined" ? translate("events.declined")
+    : position.response === "pending" ? translate("events.awaitingResponse") : "";
+  return [position.contactName, status].filter(Boolean).join(" · ") || (position.occupied ? translate("events.multiStaffOccupied") : "");
+}
 const swapWarnings = {
   en: "Pending swaps that will be cancelled",
   de: "Offene Tauschanfragen, die storniert werden",
@@ -168,10 +180,11 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
             <ServiceVolunteerOptions contacts={filteredPeople} positions={[{ staffingRoleId }]} roles={roleOptions} groups={groups} t={t} />
           </select></label>
           <label>{translate("events.multiStaffOccupied")}<select value={occupied} onChange={event => {
-            setOccupied(event.currentTarget.value === "replace" ? "replace" : "skip");
+            setOccupied(event.currentTarget.value as OccupiedMode);
             setReview(undefined);
           }}>
             <option value="skip">{translate("events.multiStaffSkip")}</option>
+            <option value="cover">{coverLabels[getActiveLanguage()]}</option>
             <option value="replace">{translate("events.multiStaffReplace")}</option>
           </select></label>
           <label>{translate("events.multiStaffOutcome")}<select value={confirm ? "confirmed" : "requested"} onChange={event => {
@@ -215,10 +228,9 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
                   }}>
                   <option value="">{translate("events.multiStaffChooseSlot")}</option>
                   {row.positions.map(position => <option value={position.positionIndex} key={position.positionIndex}>
-                    {position.name} · #{position.positionIndex + 1}{position.contactName ? " · " + position.contactName
-                      : position.occupied ? " · " + translate("events.multiStaffOccupied") : ""}
+                    {position.name} · #{position.positionIndex + 1}{position.occupied ? " · " + assignmentLabel(position) : ""}
                   </option>)}
-                </select> : row.positions?.[0] ? <>{row.positions[0].name}{row.positions[0].contactName && <small>{row.positions[0].contactName}</small>}</> : "—"}</td>
+                </select> : row.positions?.[0] ? <>{row.positions[0].name}{row.positions[0].occupied && <small>{assignmentLabel(row.positions[0])}</small>}</> : "—"}</td>
             <td>{translate(statusKey[row.status])}
               {row.reasons?.map(reason => reasonKey[reason as keyof typeof reasonKey]).filter(Boolean).map((label, i) => <small key={i}>{translate(label)}</small>)}
               {Boolean(row.pendingSwaps) && review.key === key && <small role="status">
