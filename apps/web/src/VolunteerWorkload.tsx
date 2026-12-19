@@ -4,7 +4,7 @@ import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contr
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
 import { overlappingDuties, visibleDutySlots } from "./staffing-directory";
-import { buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "./event-workload";
+import { type WorkloadLink, buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "./event-workload";
 import { csvCell, printHtml } from "./service-exports";
 
 const labels = {
@@ -46,7 +46,7 @@ const labels = {
   },
 };
 const statuses = ["Confirmed", "Requested", "Declined", "Assigned"] as const;
-const emptyFilters = { fromDate: "", toDate: "", query: "", status: "" };
+const emptyFilters = { link: "" as WorkloadLink | "", fromDate: "", toDate: "", query: "", status: "" };
 
 export function VolunteerWorkload({ history, today, scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
   history: ServiceEvent[]; today: string;
@@ -65,7 +65,15 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     fr: ["Anciens bénévoles sans service correspondant", "Dernier service confirmé correspondant. Contacts liés sans service sélectionné, quel que soit le filtre de réponse. Vérifier la disponibilité."],
     it: ["Volontari precedenti senza turno corrispondente", "Ultimo turno confermato corrispondente. Solo contatti collegati senza turni selezionati, indipendentemente dal filtro delle risposte. Verificare la disponibilità."],
   }[getActiveLanguage()];
-  const previous = showPrevious ? previousVolunteers(history, events, contacts, matchesCategory, today, filters) : [];
+  const [linkTitle, anyLink, linked, imported, unlinked] = {
+    en: ["Contact link", "All assignments", "Linked contact", "ChurchTools without contact", "Other unlinked assignment"],
+    de: ["Kontaktverknüpfung", "Alle Einteilungen", "Verknüpfter Kontakt", "ChurchTools ohne Kontakt", "Sonstige Einteilung ohne Kontakt"],
+    fr: ["Lien au contact", "Toutes les affectations", "Contact associé", "ChurchTools sans contact", "Autre affectation sans contact"],
+    it: ["Collegamento al contatto", "Tutti gli incarichi", "Contatto collegato", "ChurchTools senza contatto", "Altro incarico senza contatto"],
+  }[getActiveLanguage()];
+  const links = { linked, imported, unlinked };
+  const includeLinked = !filters.link || filters.link === "linked";
+  const previous = includeLinked && showPrevious ? previousVolunteers(history, events, contacts, matchesCategory, today, filters) : [];
   const people = buildWorkload(events, contacts, matchesCategory, filters);
   const [showConflicts, setShowConflicts] = useState(false);
   const [conflictTitle, conflictHelp, noConflicts] = {
@@ -76,12 +84,12 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   }[getActiveLanguage()];
   const selected = new Map<string, Set<string>>();
   const names = new Map<string, string>();
-  if (showConflicts) for (const person of people) {
+  if (includeLinked && showConflicts) for (const person of people) {
     if (!person.contactId) continue;
     selected.set(person.contactId, new Set(person.rows.filter(row => row.status !== "Declined").map(row => row.event.id)));
     names.set(person.contactId, person.name);
   }
-  const conflicts = showConflicts ? overlappingDuties(history, selected) : [];
+  const conflicts = includeLinked && showConflicts ? overlappingDuties(history, selected) : [];
   const total = people.reduce((sum, person) => sum + person.rows.length, 0);
 
   const [summary, setSummary] = useState(false);
@@ -99,7 +107,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     fr: ["Regrouper par bénévole", "Jours de service", "Événements", "Chaque jour et événement compte une seule fois, hors services refusés."],
     it: ["Raggruppa per volontario", "Giorni di servizio", "Eventi", "Ogni giorno ed evento conta una sola volta, esclusi i turni rifiutati."],
   }[getActiveLanguage()];
-  const columns = summary ? [t.columns[0], dateLabel, eventLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined] : t.columns;
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, linkTitle] : [...t.columns, linkTitle];
   type Person = typeof people[number];
   type Metric = "share" | typeof statuses[number];
   const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
@@ -123,9 +131,9 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   }
   function reportRows(print: boolean) {
     if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, workloadShare(person.dutyEvents, eventCount), person.confirmed,
-      person.requested, person.assigned, person.declined].map(String));
+      person.requested, person.assigned, person.declined, links[person.link]].map(String));
     return people.flatMap(person => person.rows.map(({event, role, category, status}) =>
-      [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status]]));
+      [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status], links[person.link]]));
   }
 
   function exportWorkload() {
@@ -165,6 +173,13 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       {!scheduleRange && <><label>{t.from}<input type="date" value={fromDate} max={toDate || undefined} onChange={e => setFilters({...filters, fromDate:e.target.value})} /></label>
       <label>{t.to}<input type="date" value={toDate} min={fromDate || undefined} onChange={e => setFilters({...filters, toDate:e.target.value})} /></label></>}
       <label>{t.search}<input type="search" value={query} onChange={e => setFilters({...filters, query:e.target.value})} /></label>
+      <label>{linkTitle}<select value={filters.link} onChange={event => {
+        setFilters({ ...filters, link: event.currentTarget.value as WorkloadLink | "" });
+        setExpanded(undefined);
+      }}>
+        <option value="">{anyLink}</option>
+        {Object.entries(links).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></label>
       <label>{t.columns[5]}<select value={status} onChange={e => setFilters({...filters, status:e.target.value})}>
         <option value="">{t.all}</option>{statuses.map(key => <option key={key} value={key}>{t[key]}</option>)}
       </select></label>
@@ -177,7 +192,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
     {invalidRange && <p role="alert">{t.invalid}</p>}
-    <details onToggle={event => setShowConflicts(event.currentTarget.open)}>
+    <details hidden={!includeLinked} onToggle={event => setShowConflicts(event.currentTarget.open)}>
       <summary>{conflictTitle}{showConflicts && " (" + conflicts.length + ")"}</summary>
       <p>{conflictHelp}</p>
       {showConflicts && !conflicts.length && !invalidRange && <p role="status">{noConflicts}</p>}
@@ -193,7 +208,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
         </div>)}
       </li>)}</ul>
     </details>
-    <details onToggle={event => setShowPrevious(event.currentTarget.open)}>
+    <details hidden={!includeLinked} onToggle={event => setShowPrevious(event.currentTarget.open)}>
       <summary>{previousTitle}{showPrevious && " (" + previous.length + ")"}</summary>
       <p>{previousHelp}</p>
       <ul>{previous.map(({ id, name, last }) => <li key={id}>
@@ -217,6 +232,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
           {metricCell(person, "Requested", person.requested)}
           {metricCell(person, "Assigned", person.assigned)}
           {metricCell(person, "Declined", person.declined)}
+          <td>{links[person.link]}</td>
         </tr>
         {expanded?.id === person.id && person.rows.some(row => matchesMetric(row, expanded.metric))
           && <tr><td colSpan={columns.length}>
@@ -227,6 +243,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       </table>
     </div> : people.map(person => <details key={person.id}>
       <summary><strong data-no-translate>{person.name}</strong>
+        <span>{links[person.link]}</span>
         <span>{person.confirmed} {t.Confirmed} · {person.requested} {t.Requested} · {person.declined} {t.Declined}{person.assigned > 0 && <> · {person.assigned} {t.Assigned}</>}</span>
       </summary>
       {person.contactId && openPerson && <button className="button button-secondary" type="button" onClick={() => openPerson(person.contactId!)}>{t.profile}</button>}

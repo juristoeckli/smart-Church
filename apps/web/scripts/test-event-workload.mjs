@@ -38,13 +38,20 @@ const events = [event, { ...event, id: "cancelled", cancelledAt: "2026-11-28" },
 const run = (filters = {}, match = () => true) =>
   buildWorkload(events, contacts, match, { query: "", status: "", fromDate: "", toDate: "", ...filters });
 
-const imported = buildWorkload([{ ...event, positions: [
+const importedEvent = { ...event, positions: [
   { name: "Pastor", sourcePastorName: "Alex", sourceResponseStatus: "accepted" },
   { name: "Audio", sourceAssigneeName: "Alex", sourceResponseStatus: "pending" },
   { name: "Band", contactId: "a", sourceResponseStatus: "accepted", responseStatus: "declined" },
   { name: "Host", contactId: "a", sourceAssigneeName: "Name hidden in ChurchTools" },
   { name: "Video", contactId: "a", sourcePastorName: "Assigned in ChurchTools (name unavailable)" },
-] }], contacts, () => true, {query:"", status:"", fromDate:"", toDate:""});
+]};
+const importedByLink = link => buildWorkload([importedEvent], contacts, () => true, {query:"", status:"", fromDate:"", toDate:"", link});
+const imported = importedByLink("");
+assert.deepEqual(importedByLink("imported").map(p => p.rows[0].role), ["Pastor", "Audio"]);
+assert.deepEqual(importedByLink("linked").map(p => p.rows[0].role), ["Band"]);
+assert.equal(importedByLink("unlinked").length, 0);
+assert.equal(run({link:"unlinked",query:"Sam Jones"}).length, 3);
+assert.equal(run({link:"linked",query:"Sam Jones"}).length, 1);
 assert.deepEqual(imported.map(p => [p.name,p.confirmed,p.requested,p.declined]),
   [["Alex",1,0,0],["Alex",0,1,0],["Sam Jones",0,0,1]]);
 

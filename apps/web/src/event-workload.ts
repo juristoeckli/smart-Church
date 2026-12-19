@@ -7,7 +7,8 @@ type Assignment = {
   status: "Confirmed" | "Requested" | "Declined" | "Assigned";
   index: number;
 };
-type Volunteer = { id: string; contactId?: string; name: string; rows: Assignment[] };
+export type WorkloadLink = "linked" | "imported" | "unlinked";
+type Volunteer = { link: WorkloadLink; id: string; contactId?: string; name: string; rows: Assignment[] };
 
 export function previousVolunteers(
   history: ServiceEvent[], selection: ServiceEvent[], contacts: Contact[], matchesCategory: (position: ServicePosition) => boolean,
@@ -42,7 +43,7 @@ export function workloadShare(count: number, total: number) {
 
 export function buildWorkload(
   events: ServiceEvent[], contacts: Contact[], matchesCategory: (position: ServicePosition) => boolean,
-  filters: { fromDate: string; toDate: string; query: string; status: string },
+  filters: { fromDate: string; toDate: string; query: string; status: string; link?: WorkloadLink | "" },
 ) {
   const { fromDate, toDate, status } = filters;
   const query = filters.query.trim().toLowerCase();
@@ -59,6 +60,9 @@ export function buildWorkload(
       if (labels.includes("Name hidden in ChurchTools") || labels.includes("Assigned in ChurchTools (name unavailable)")) continue;
       const display = labels.find(Boolean);
       if (!contactId && !display) continue;
+      const link = contactId ? "linked" : position.sourceAssigneeName?.trim() || position.sourcePastorName?.trim() || position.churchToolsManaged
+        ? "imported" : "unlinked";
+      if (filters.link && filters.link !== link) continue;
       const state = responseStatus === "accepted" ? "Confirmed" : responseStatus === "declined" ? "Declined"
         : contactId || responseStatus === "pending" ? "Requested" : "Assigned";
       if (status && status !== state) continue;
@@ -66,7 +70,7 @@ export function buildWorkload(
       // A text label is not an identity, even when another slot has the same name.
       const id = contactId || "slot:" + event.id + ":" + index;
       const volunteer: Volunteer = volunteers.get(id) ?? {
-        id, ...(contactId && names.has(contactId) ? { contactId } : {}),
+        id, link, ...(contactId && names.has(contactId) ? { contactId } : {}),
         name: (contactId && names.get(contactId)) || display || "Unknown volunteer", rows: [],
       };
       volunteer.rows.push({ event, role: position.name, category: position.category?.trim() ?? "", status: state, index });
