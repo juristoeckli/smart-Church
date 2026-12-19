@@ -1,0 +1,165 @@
+// STAFFING_TEST_DATABASE_URL=... node --import tsx scripts/test-churchtools-staffing-run.mjs
+// Use a disposable PostgreSQL database. All fixture tables are session-local.
+import assert from "node:assert/strict";
+import { createCipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
+import Fastify from "fastify";
+import pg from "pg";
+import { registerModuleRoutes } from "../src/modules/churchtools-sync/routes.ts";
+import { churchToolsStaffingRef } from "../src/modules/churchtools-sync/event-staffing-repair.ts";
+
+assert.ok(process.env.STAFFING_TEST_DATABASE_URL);
+const db = new pg.Client({ connectionString: process.env.STAFFING_TEST_DATABASE_URL });
+const app = Fastify();
+const [dept, event] = [randomUUID(), randomUUID()];
+const instance = "https://staffing.example.test";
+const originalFetch = globalThis.fetch;
+const originalKey = process.env.SMART_CHURCH_SYNC_ENCRYPTION_KEY;
+const key = process.env.SMART_CHURCH_SYNC_ENCRYPTION_KEY = randomBytes(32).toString("hex");
+const iv = randomBytes(12);
+const cipher = createCipheriv("aes-256-gcm", scryptSync(key, "smart-church/churchtools-sync/v1", 32), iv);
+const data = Buffer.concat([cipher.update("test-token"), cipher.final()]);
+const token = ["v1", iv, cipher.getAuthTag(), data].map(value => value.toString("base64url")).join(".");
+const local = { name: "Local", guestAssigneeName: "Local guest" };
+const pages = [];
+const second = randomUUID();
+await db.connect();
+try {
+  await db.query(`
+    SET search_path TO pg_temp;
+    CREATE TEMP TABLE bookable_resources(department_id uuid, source_system text);
+    CREATE TEMP TABLE churchtools_migration_snapshots(department_id uuid, include_person_statuses bool, include_person_locations bool, page int, total int, created_count int, updated_count int, skipped_count int, failed_count int, failed_records jsonb, complete bool, preview_at timestamptz, start_date date, end_date date);
+    CREATE TEMP TABLE departments(id uuid,time_zone text);
+    CREATE TEMP TABLE churchtools_migration_group_visibility(department_id uuid, instance_url text, group_id uuid, source_group_id text, source_group_guid text, source_visibility text, source_lifecycle text, public_name text);
+    CREATE TEMP TABLE churchtools_migration_membership_details(department_id uuid, group_id uuid);
+    CREATE TEMP TABLE churchtools_migration_group_structure(department_id uuid, group_id uuid, instance_url text, source_group_id text, source_group_guid text);
+    CREATE TEMP TABLE church_groups(id uuid, department_id uuid, source_system text, source_id text);
+    CREATE TEMP TABLE churchtools_migration_agenda_group_notes(department_id uuid, instance_url text, source_event_id text);
+    CREATE TEMP TABLE service_events(id uuid, department_id uuid, source_system text, source_id text, title text, event_date date, start_time time, is_all_day bool, positions jsonb, cancelled_at timestamptz, updated_at timestamptz);
+    CREATE TEMP TABLE churchtools_service_event_provenance(department_id uuid, event_id uuid, source_event_id text, instance_url text);
+    CREATE TEMP TABLE churchtools_sync_settings(department_id uuid, instance_url text, encrypted_login_token text, enabled bool, sync_interval_minutes int, last_staffing_summary jsonb, last_sync_attempt_at timestamptz, last_sync_at timestamptz, last_sync_error text, updated_at timestamptz, people_count int, group_count int, service_count int);
+    CREATE TEMP TABLE churchtools_migration_person_provenance(department_id uuid, instance_url text, source_person_id text, contact_id uuid);
+    CREATE TEMP TABLE contacts(id uuid, department_id uuid, source_system text, source_id text, archived_at timestamptz);
+    CREATE TEMP TABLE churchtools_migration_links(source_id text, local_record_id uuid, department_id uuid, area text);
+    CREATE TEMP TABLE event_position_responses(event_id uuid, position_index int, contact_id uuid);
+    CREATE TEMP TABLE event_position_swap_requests(event_id uuid, target_event_id uuid, from_position_index int, to_position_index int,
+      requester_contact_id uuid, target_contact_id uuid, status text, responded_at timestamptz);
+  `);
+  await db.query("INSERT INTO churchtools_sync_settings VALUES($1,$2,$3,true,60)", [dept, instance, token]);
+  await db.query("INSERT INTO departments VALUES($1,'Europe/Zurich')", [dept]);
+  const prior = { name: "Pastor", churchToolsManaged: true, churchToolsStaffingRef: churchToolsStaffingRef(instance, "102", 41) };
+  for (const [id, sourceId, roster] of [[event, "101", []], [second, "102", [local, prior]]]) {
+    await db.query("INSERT INTO service_events(id, department_id, title, event_date, start_time, positions) VALUES($1,$2,$3,CURRENT_DATE,'10:00',$4)", [id, dept, "Service " + sourceId, JSON.stringify(roster)]);
+    await db.query("INSERT INTO churchtools_service_event_provenance VALUES($1,$2,$3,$4)", [dept, id, sourceId, instance]);
+  }
+  const events = [101,102].map(id => ({ id, startDate: new Date().toISOString(), name: "Service " + id, eventServices: [
+    { id: 41, serviceId: 1, name: "Test Pastor", isValid: true },
+    { id: 42, serviceId: 2, name: "Test Tech", isValid: true },
+  ] }));
+  globalThis.fetch = async url => {
+    const { pathname, origin, searchParams } = new URL(url);
+    assert.equal(origin, instance);
+    if (pathname === "/api/events") {
+      const currentPage = Number(searchParams.get("page") || 1);
+      pages.push(currentPage);
+      return Response.json({ data: [events[currentPage - 1]], meta: { pagination: { currentPage, total: 2, perPage: 1 } } });
+    }
+    const responses = {
+      "/api/persons": [], "/api/groups": [], "/api/resources": [],
+      "/api/events/101": events[0], "/api/events/102": events[1],
+      "/api/services": [{ id: 1, name: "Pastor" }, { id: 2, name: "Audio" }],
+      "/api/servicegroups": [],
+    };
+    assert.ok(responses[pathname], url);
+    return Response.json({ data: responses[pathname] });
+  };
+  const query = db.query.bind(db);
+  let tick, scheduler;
+  const originalInterval = globalThis.setInterval;
+  // Capture the actual scheduler callback without waiting for a wall-clock interval.
+  globalThis.setInterval = callback => { tick = callback; return { unref() {} }; };
+  try {
+    registerModuleRoutes(app, {
+      pool: { query, connect: async () => ({ query, release() {} }) },
+      isDatabaseReady: () => true,
+      resolveDepartmentId: async (request, reply, manage) => {
+        assert.equal(manage, true);
+        if (request.headers.admin) return dept;
+        reply.code(403).send({});
+        return null;
+      },
+      validateMutation(request, reply) {
+        if (request.headers.csrf) return true;
+        reply.code(403).send({});
+        return false;
+      },
+      lockDepartmentForWrite: async () => true,
+      isDepartmentWritable: async id => id === dept,
+      activation: { isEnabled: () => true, onChange: () => () => {} },
+      workers: { register(name, status) { if (name === "scheduler") scheduler = status; } }, replication: { register() {} },
+    });
+    await app.ready();
+  } finally { globalThis.setInterval = originalInterval; }
+  const response = await app.inject({ method: "POST", url: "/api/modules/sync/churchtools/run", headers: { admin: "yes", csrf: "yes" } });
+  assert.equal(response.statusCode, 200, response.body);
+  const { staffing } = response.json();
+  assert.deepEqual(pages, [1, 2]);
+  assert.equal(staffing.eventsChecked, 2);
+  assert.equal(staffing.positions, 4);
+  assert.equal(staffing.unmatchedPositions, 1);
+  assert.equal(staffing.mixedEventsForReview, 1);
+  assert.equal(staffing.reviewEvents[0].id, second);
+  const roster = async id => (await query("SELECT positions FROM service_events WHERE id=$1", [id])).rows[0].positions;
+  assert.equal((await roster(event)).length, 2);
+  const mixed = await roster(second);
+  assert.equal(mixed.length, 2);
+  assert.deepEqual(mixed[0], local);
+  assert.equal(mixed[1].sourceAssigneeName, "Test Pastor");
+  const saved = (await query("SELECT last_staffing_summary FROM churchtools_sync_settings")).rows[0].last_staffing_summary;
+  assert.deepEqual(saved.reviewEvents, [{ id: second, unmatched: 1 }]);
+  await query("UPDATE service_events SET title='Current title' WHERE id=$1", [second]);
+  const settings = async () => {
+    const result = await app.inject({ method: "GET", url: "/api/modules/sync/churchtools", headers: { admin: "yes" } });
+    assert.equal(result.statusCode, 200, result.body);
+    return result.json().staffing;
+  };
+  assert.equal((await settings()).reviewEvents[0].title, "Current title");
+  const retry = await app.inject({ method: "POST", url: "/api/modules/sync/churchtools/run", headers: { admin: "yes", csrf: "yes" } });
+  assert.equal(retry.statusCode, 200, retry.body);
+  assert.equal(retry.json().staffing.unmatchedPositions, 1);
+  assert.deepEqual(await roster(second), mixed);
+  assert.equal(scheduler().status, "ready");
+  assert.equal(typeof tick, "function");
+  const priorPageCount = pages.length;
+  events[1].eventServices[0].name = "Scheduled Pastor";
+  await query("UPDATE churchtools_sync_settings SET last_sync_attempt_at=now()-interval '2 hours', last_staffing_summary=NULL");
+  tick();
+  for (let attempt = 0; attempt < 150; attempt++) {
+    if ((await query("SELECT last_staffing_summary FROM churchtools_sync_settings")).rows[0].last_staffing_summary) break;
+    if (scheduler().error) assert.fail(scheduler().error);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.deepEqual(pages.slice(priorPageCount), [1, 2]);
+  assert.equal((await roster(second))[1].sourceAssigneeName, "Scheduled Pastor");
+  assert.equal((await settings()).reviewEvents[0].title, "Current title");
+  assert.deepEqual((await roster(second))[0], local);
+  tick();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(pages.length, priorPageCount + 2, "not due yet");
+  const beforeFailure = await settings();
+  const savedRoster = await roster(second);
+  events[1].id = events[0].id;
+  const incomplete = await app.inject({ method: "POST", url: "/api/modules/sync/churchtools/run", headers: { admin: "yes", csrf: "yes" } });
+  assert.equal(incomplete.statusCode, 400);
+  assert.match(incomplete.json().error, /incomplete event list/);
+  assert.deepEqual(await settings(), beforeFailure);
+  assert.deepEqual(await roster(second), savedRoster);
+  await query("UPDATE service_events SET cancelled_at=now() WHERE id=$1", [second]);
+  assert.deepEqual((await settings()).reviewEvents, []);
+  console.log("PASS manual and scheduled staffing sync, paging, mixed roster, review persistence and failed sync recovery");
+} finally {
+  globalThis.fetch = originalFetch;
+  if (originalKey === undefined) delete process.env.SMART_CHURCH_SYNC_ENCRYPTION_KEY;
+  else process.env.SMART_CHURCH_SYNC_ENCRYPTION_KEY = originalKey;
+  await app.close();
+  await db.end();
+}

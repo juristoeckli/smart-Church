@@ -28,6 +28,7 @@ type SyncStatus = {
   enabled: boolean;
   syncIntervalMinutes: number;
   lastSyncAt?: string | null;
+  staffing?: StaffingSyncSummary | null;
   lastSyncError?: string | null;
   peopleCount: number;
   groupCount: number;
@@ -58,7 +59,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
   const [connectionRevision, setConnectionRevision] = useState(0);
   const [feedback, setFeedback] = useState("");
   const [staffingResult, setStaffingResult] = useState<{ departmentId: string; summary: StaffingSyncSummary }>();
-  const staffingSummary = staffingResult?.departmentId === departmentId ? staffingResult.summary : undefined;
+  const staffingSummary = staffingResult?.departmentId === departmentId ? staffingResult.summary : status?.staffing;
   const [error, setError] = useState("");
   const [migrationStartDate, setMigrationStartDate] = useState(() => shiftUtcYear(-5));
   const [migrationEndDate, setMigrationEndDate] = useState(() => shiftUtcYear(5));
@@ -96,6 +97,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
       if (response.status === 401 || response.status === 403 || response.status === 404) setLoadedStatus(null);
       if (!response.ok || !("configured" in result)) throw new Error("error" in result ? result.error ?? t("Could not load sync settings.") : t("Could not load sync settings."));
       setLoadedStatus({ departmentId, status: result });
+      if ("staffing" in result || !result.configured) setStaffingResult(undefined);
       setInstanceUrl(result.instanceUrl ?? "");
       setSyncIntervalDraft(String(result.syncIntervalMinutes ?? 60));
       setError("");
@@ -114,7 +116,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
   async function runSync() {
     setStaffingResult(undefined);
     const result = await request<{ staffing?: StaffingSyncSummary }>("/api/modules/sync/churchtools/run", "POST");
-    if (result.staffing) setStaffingResult({ departmentId, summary: result.staffing });
+    if (currentDepartment.current === departmentId && result.staffing) setStaffingResult({ departmentId, summary: result.staffing });
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -146,6 +148,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
 
   useEffect(() => {
     setReviewedAt(undefined);
+    setStaffingResult(undefined);
     setIncludePersonStatuses(false);
     setStatusChoices(null);
     setNeedsPreview(false);
@@ -240,6 +243,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
       </form>
       {feedback && <p className="sync-feedback" role="status"><Check size={15} />{feedback}</p>}
       {staffingSummary && <div className="sync-help" role="status">
+        {status?.lastSyncAt && !staffingResult && <strong>{t("Last sync:")} {formatUserDate(status.lastSyncAt, true)}</strong>}
         <p>{t("ChurchTools returned {positions} staffing positions across {staffed} of {checked} active events.")
           .replace("{positions}", String(staffingSummary.positions))
           .replace("{staffed}", String(staffingSummary.eventsWithPositions))

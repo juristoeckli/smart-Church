@@ -1627,6 +1627,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const assignmentsByEvent = new Map(staffedEvents.map(event => [idOf(event), churchToolsAssignments(event)]));
         let skippedAmbiguousRoster = 0;
         let unmatchedPositions = 0;
+        let staffing;
         let mixedEventsForReview = 0;
         const reviewEvents: { id: string; title: string; date: string; time: string; unmatched: number }[] = [];
         let groupVisibilityChanged = false;
@@ -1884,22 +1885,23 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               }
             }
           }
+          const activeServices = services.filter(event => !event.cancelled);
+          staffing = {
+            skippedAmbiguousRoster, unmatchedPositions, mixedEventsForReview, reviewEvents,
+            positions: activeServices.reduce((count, event) => count + event.positions.length, 0),
+            eventsWithPositions: activeServices.filter(event => event.positions.length > 0).length,
+            eventsChecked: activeServices.length,
+          };
+          // Persist counts and IDs with the roster. Resolve current local event titles when viewing settings.
+          await db.query(`UPDATE churchtools_sync_settings SET last_sync_at=clock_timestamp(),last_sync_error=NULL,
+            people_count=$2,group_count=$3,service_count=$4,last_staffing_summary=$5::jsonb,updated_at=clock_timestamp()
+            WHERE department_id=$1`, [departmentId, people.length, groups.length, services.length,
+            JSON.stringify({ ...staffing, reviewEvents: reviewEvents.map(({ id, unmatched }) => ({ id, unmatched })) })]);
           await db.query("COMMIT");
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
         if (groupVisibilityChanged) deps.realtime.publish("core:groups:changed", departmentId, { action: "group-visibility-changed" });
-        await pool.query("UPDATE churchtools_sync_settings SET last_sync_at=now(),last_sync_error=NULL,people_count=$2,group_count=$3,service_count=$4,updated_at=now() WHERE department_id=$1", [departmentId, people.length, groups.length, services.length]);
-        const activeServices = services.filter(event => event.cancelled !== true);
-        return {
-          people: people.length, groups: groups.length, services: services.length, resources: resources.length,
-          staffing: {
-            skippedAmbiguousRoster,
-            unmatchedPositions, mixedEventsForReview, reviewEvents,
-            positions: activeServices.reduce((count, event) => count + event.positions.length, 0),
-            eventsWithPositions: activeServices.filter(event => event.positions.length > 0).length,
-            eventsChecked: activeServices.length,
-          },
-        };
+        return { people: people.length, groups: groups.length, services: services.length, resources: resources.length, staffing };
       } catch (error) {
         await statusError(departmentId, error instanceof Error ? error.message : "Sync failed.");
         throw error;
@@ -3908,11 +3910,23 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
     });
     routes.get("/api/modules/sync/churchtools", async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
-      const result = await pool!.query("SELECT s.instance_url,s.enabled,s.sync_interval_minutes,s.last_sync_at,s.last_sync_error,(SELECT count(*)::int FROM contacts c WHERE c.department_id=s.department_id AND c.source_system='churchtools') AS people_count,(SELECT count(*)::int FROM church_groups g WHERE g.department_id=s.department_id AND g.source_system='churchtools') AS group_count,(SELECT count(*)::int FROM service_events e WHERE e.department_id=s.department_id AND e.source_system='churchtools') AS service_count,(SELECT count(*)::int FROM bookable_resources r WHERE r.department_id=s.department_id AND r.source_system='churchtools') AS resource_count FROM churchtools_sync_settings s WHERE s.department_id=$1", [dept]);
+      const result = await pool!.query("SELECT s.instance_url,s.enabled,s.sync_interval_minutes,s.last_sync_at,s.last_staffing_summary,s.last_sync_error,(SELECT count(*)::int FROM contacts c WHERE c.department_id=s.department_id AND c.source_system='churchtools') AS people_count,(SELECT count(*)::int FROM church_groups g WHERE g.department_id=s.department_id AND g.source_system='churchtools') AS group_count,(SELECT count(*)::int FROM service_events e WHERE e.department_id=s.department_id AND e.source_system='churchtools') AS service_count,(SELECT count(*)::int FROM bookable_resources r WHERE r.department_id=s.department_id AND r.source_system='churchtools') AS resource_count FROM churchtools_sync_settings s WHERE s.department_id=$1", [dept]);
       const row = result.rows[0];
       const migrationResult = await pool!.query<{ page: number; total: number; created_count: number; updated_count: number; skipped_count: number; failed_count: number; failed_records: Array<{ area: string; sourceId: string }>; complete: boolean; preview_at: Date | string; start_date: string; end_date: string; include_person_statuses: boolean; include_person_locations: boolean }>("SELECT include_person_statuses,include_person_locations,page,total,created_count,updated_count,skipped_count,failed_count,failed_records,complete,preview_at,start_date::text,end_date::text FROM churchtools_migration_snapshots WHERE department_id=$1", [dept]);
       const migration = migrationResult.rows[0];
-      return row ? { configured: true, instanceUrl: row.instance_url, enabled: row.enabled, syncIntervalMinutes: row.sync_interval_minutes, lastSyncAt: row.last_sync_at, lastSyncError: row.last_sync_error, peopleCount: row.people_count, groupCount: row.group_count, serviceCount: row.service_count, resourceCount: row.resource_count, migration: migration ? { includePersonStatuses: migration.include_person_statuses, includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null } : { configured: false, enabled: false, syncIntervalMinutes: 60, peopleCount: 0, groupCount: 0, serviceCount: 0, resourceCount: 0, migration: migration ? { includePersonStatuses: migration.include_person_statuses, includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null };
+      const staffing = row?.last_staffing_summary;
+      if (staffing?.reviewEvents?.length) {
+        const { rows } = await pool!.query(`SELECT e.id, e.title, e.event_date::text AS date,
+            CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time, item.unmatched
+          FROM jsonb_to_recordset($2::jsonb) AS item(id uuid, unmatched integer)
+          JOIN service_events e ON e.id=item.id AND e.department_id=$1
+          JOIN churchtools_service_event_provenance p ON p.event_id=e.id AND p.department_id=e.department_id
+            AND p.instance_url=$3
+          WHERE e.cancelled_at IS NULL ORDER BY e.event_date,e.start_time,e.id LIMIT 50`,
+          [dept, JSON.stringify(staffing.reviewEvents), row.instance_url]);
+        staffing.reviewEvents = rows;
+      }
+      return row ? { configured: true, staffing, instanceUrl: row.instance_url, enabled: row.enabled, syncIntervalMinutes: row.sync_interval_minutes, lastSyncAt: row.last_sync_at, lastSyncError: row.last_sync_error, peopleCount: row.people_count, groupCount: row.group_count, serviceCount: row.service_count, resourceCount: row.resource_count, migration: migration ? { includePersonStatuses: migration.include_person_statuses, includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null } : { configured: false, enabled: false, syncIntervalMinutes: 60, peopleCount: 0, groupCount: 0, serviceCount: 0, resourceCount: 0, migration: migration ? { includePersonStatuses: migration.include_person_statuses, includePersonLocations: migration.include_person_locations, page: migration.page, total: migration.total, created: migration.created_count, updated: migration.updated_count, skipped: migration.skipped_count, failed: migration.failed_count, failedRecords: migration.failed_records, complete: migration.complete, previewAt: migration.preview_at, startDate: migration.start_date, endDate: migration.end_date } : null };
     });
     routes.put<{ Body: { instanceUrl: string; loginToken?: string; migrationOnly?: boolean } }>("/api/modules/sync/churchtools", { schema: { body: { type: "object", additionalProperties: false, required: ["instanceUrl"], properties: { instanceUrl: { type: "string", minLength: 10, maxLength: 255 }, migrationOnly: { type: "boolean" }, loginToken: { type: "string", maxLength: 2048 } } } } }, async (request, reply) => {
       const dept = await department(request, reply, true); if (!dept) return reply;
@@ -3924,7 +3938,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       try { await testLogin(base, token ?? ""); } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "ChurchTools connection failed." }); }
       let encrypted: string; try { encrypted = encrypt(token!); } catch (error) { return reply.code(503).send({ error: error instanceof Error ? error.message : "Token encryption is unavailable." }); }
       const enabled = request.body.migrationOnly !== true;
-      await pool!.query("INSERT INTO churchtools_sync_settings (department_id,instance_url,encrypted_login_token,enabled) VALUES ($1,$2,$3,$4) ON CONFLICT (department_id) DO UPDATE SET instance_url=EXCLUDED.instance_url,encrypted_login_token=EXCLUDED.encrypted_login_token,enabled=EXCLUDED.enabled,last_sync_error=NULL,updated_at=now()", [dept, base, encrypted, enabled]);
+      await pool!.query("INSERT INTO churchtools_sync_settings (department_id,instance_url,encrypted_login_token,enabled) VALUES ($1,$2,$3,$4) ON CONFLICT (department_id) DO UPDATE SET instance_url=EXCLUDED.instance_url,encrypted_login_token=EXCLUDED.encrypted_login_token,enabled=EXCLUDED.enabled,last_sync_error=NULL,last_staffing_summary=NULL,updated_at=now()", [dept, base, encrypted, enabled]);
       return { saved: true, instanceUrl: base, enabled };
     });
     routes.post<{ Params: { id: string } }>("/api/modules/sync/churchtools/events/:id/staffing", {
