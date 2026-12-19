@@ -83,6 +83,13 @@ const exactUsageLabels = {
   it: "Conta solo gli arrangiamenti programmati che corrispondono ai filtri di tonalità e fonte",
 };
 
+const outsidePeriodLabels = {
+  en: "These dates fall outside the selected period. Include past and upcoming services to keep both dates.",
+  de: "Die Daten liegen außerhalb des gewählten Zeitraums. Vergangene und kommende Gottesdienste einschließen, um beide Daten zu behalten.",
+  fr: "Ces dates dépassent la période choisie. Incluez les cultes passés et à venir pour conserver les deux dates.",
+  it: "Le date non rientrano nel periodo scelto. Includi i culti passati e futuri per mantenere entrambe le date.",
+};
+
 const combinedUsageLabels = {
   en: ["Date range including past and upcoming services", "Services ({count})", "Latest service"],
   de: ["Zeitraum mit vergangenen und kommenden Gottesdiensten", "Gottesdienste ({count})", "Letzter Termin"],
@@ -193,7 +200,10 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
   const combined = usagePeriod === "combined";
   const rangeLabels = combinedUsageLabels[getActiveLanguage()];
   const customUsage = combined || periodValue === "custom";
-  const usageRangeInvalid = customUsage && usageFrom !== "" && usageTo !== "" && usageFrom > usageTo;
+  const reversed = usageFrom !== "" && usageTo !== "" && usageFrom > usageTo;
+  const outsidePeriod = customUsage && !combined && !reversed && [usageFrom, usageTo].some(date =>
+    date !== "" && (upcoming ? date < today : date >= today));
+  const usageRangeInvalid = customUsage && (reversed || outsidePeriod);
   const [exactUsage, setExactUsage] = useState(false);
   const songUsage = useMemo(() => {
     if (!usageEvents || usageRangeInvalid) return undefined;
@@ -674,12 +684,12 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
           <EventCalendarFilter index={calendarIndex} value={usageCalendar} onChange={setUsageCalendar} songUsage />
           <AppointmentTagFilter index={calendarIndex} calendar={usageCalendar} value={usageAppointmentTags} onChange={setUsageAppointmentTags} songUsage />
           <label>{translate("events.songUsagePeriod")}<select value={usagePeriod} onChange={event => {
-            if (event.target.value.startsWith("next-") !== upcoming) { setUsageFrom(""); setUsageTo(""); }
+            if (event.target.value !== "combined" && event.target.value.startsWith("next-") !== upcoming) { setUsageFrom(""); setUsageTo(""); }
             setUsagePeriod(event.target.value);
           }}>
             <option value="all">{translate("events.songUsageAllPast")}</option><option value="90">{translate("events.songUsage90")}</option>
             <option value="365">{translate("events.songUsage365")}</option>
-            <option value="custom">{translate("events.songUsageCustom")}</option>
+            <option value="custom">{translate("events.songUsageCustom")} · {translate("events.songUsageAllPast")}</option>
             <option value="combined">{rangeLabels[0]}</option>
             <option value="next-all">{future[0]}</option><option value="next-30">{future[1]}</option>
             <option value="next-90">{future[2]}</option><option value="next-custom">{future[3]}</option>
@@ -702,7 +712,9 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
             <label>{translate("events.songUsageTo")}<input type="date" min={upcoming ? today : undefined} value={usageTo} onChange={event => setUsageTo(event.currentTarget.value)}
               aria-invalid={usageRangeInvalid} aria-describedby={usageRangeInvalid ? "song-usage-range-error" : undefined} /></label>
           </div>
-          {usageRangeInvalid && <p id="song-usage-range-error" role="alert" className="user-access-feedback user-access-feedback-error">{translate("events.songUsageRangeInvalid")}</p>}
+          {usageRangeInvalid && <p id="song-usage-range-error" role="alert" className="user-access-feedback user-access-feedback-error">{outsidePeriod
+            ? outsidePeriodLabels[getActiveLanguage()] : translate("events.songUsageRangeInvalid")}</p>}
+          {outsidePeriod && <button type="button" className="button button-secondary" onClick={() => setUsagePeriod("combined")}>{rangeLabels[0]}</button>}
         </>}
         {songDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void saveSong(event)}>
           <div className="worship-editor-heading"><h3>{songDraft.id ? translate("events.songTitle") : translate("events.addSong")}</h3><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={() => setSongDraft(null)}><X size={17} /></button></div>
