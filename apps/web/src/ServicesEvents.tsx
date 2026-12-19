@@ -859,6 +859,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const attendanceFrom = selectedMonth && selectedMonth.from > attendanceFilters.from ? selectedMonth.from : attendanceFilters.from;
   const attendanceTo = selectedMonth && (!attendanceFilters.to || selectedMonth.to < attendanceFilters.to) ? selectedMonth.to : attendanceFilters.to;
   useEffect(() => { setAttendanceFilters(emptyAttendanceFilters); setAttendanceMonth(""); }, [departmentId]);
+  const [exactRole, setExactRole] = useState("");
   const [roleCategoryFilter, setRoleCategoryFilter] = useState("");
   const [calendarFilter, setCalendarFilter] = useState("");
   const [appointmentTags, setAppointmentTags] = useState(() => new Set<string>());
@@ -1150,6 +1151,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     || (roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? !staffingCategoryKey(position.category) : staffingCategoryKey(position.category) === roleCategoryFilter));
   useEffect(() => {
     setRoleCategoryFilter("");
+    setExactRole("");
     setShowHiddenStaffingColumns(false);
   }, [departmentId]);
   const teamFilter = canManage && staffingFilter !== "all" && staffingFilter !== "mine" && staffingFilter !== "requested" ? staffingFilter : undefined;
@@ -1165,9 +1167,23 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const showUnfilledRoles = teamFilter === "unfilled";
   const showMyDuties = staffingFilter === "mine" || staffingFilter === "requested";
   const showMyRequests = staffingFilter === "requested";
+  const roleView = canManage && (scheduleView === "roster" || scheduleView === "workload");
+  const visibleRole = (position: ServicePosition) => roleCategoryMatches(position)
+    && (scheduleView === "workload" || showMyDuties || Boolean(roleCategoryFilter) || showHiddenStaffingColumns || columnVisible(staffingCategoryKey(position.category)));
+  const roleOptions = new Map<string, string>();
+  if (roleView && eventsDepartmentId === departmentId) {
+    for (const event of events) for (const position of event.positions ?? []) {
+      if (!visibleRole(position) || !position.name.trim() || (scheduleView === "roster" && showMyDuties && !position.canRespond)) continue;
+      const name = position.name.trim().normalize("NFC");
+      roleOptions.set(name.toLowerCase(), name);
+    }
+  }
+  const activeRole = roleOptions.has(exactRole) ? exactRole : "";
+  const matchesRole = (position: ServicePosition) => visibleRole(position)
+    && (!activeRole || position.name.trim().normalize("NFC").toLowerCase() === activeRole);
   const dutyPositionMatches = (position: ServicePosition) =>
-    roleCategoryMatches(position)
-    && (showMyDuties || Boolean(roleCategoryFilter) || showHiddenStaffingColumns || columnVisible(staffingCategoryKey(position.category)))
+    matchesRole(position)
+
     && (!teamFilter || matchesTeamStaffing(position, teamFilter))
     && (!showMyDuties || Boolean(position.canRespond))
     && (!showMyRequests || (position.responseStatus ?? "pending") === "pending");
@@ -1207,7 +1223,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       return { marked, onlyMarked: marked.size > 0 && current.onlyMarked };
     });
   }
-  const dutyRosterEvents = roleCategoryFilter || teamFilter || showMyDuties
+  const dutyRosterEvents = activeRole || roleCategoryFilter || teamFilter || showMyDuties
     ? matchingResponsibleEvents.filter((event) => (!(teamFilter || showMyRequests) || !event.cancelledAt) && event.positions?.some(dutyPositionMatches))
     : matchingResponsibleEvents;
   const calendarEventCount = scheduleView === "month" ? dutyRosterEvents.filter(event => event.eventDate.startsWith(calendarMonth)).length : 0;
@@ -1806,7 +1822,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     popup.document.open();
     popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Event staffing roster</title><style>
       @page{size:auto;margin:14mm}body{font:12px/1.4 Arial,sans-serif;color:#17211a;margin:0}h1{font-size:21px;margin:0 0 4px}p{margin:0 0 16px;color:#526057;font-size:11px}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{break-inside:avoid}th,td{padding:7px 6px;border:1px solid #cfd6d0;text-align:left;vertical-align:top}th{background:#edf2ed;font-weight:700}.cancelled{color:#a32626;font-size:10px}.print-actions{margin:0 0 14px}@media print{.print-actions{display:none}}
-      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${teamFilter ? " · " + printHtml(staffingFilterLabels[teamFilter]) : showMyRequests ? " · My pending requests" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
+      </style></head><body><div class="print-actions"><button type="button" onclick="window.print()">Print roster</button></div><h1>Event staffing roster</h1><p>${printHtml(roleCategoryFilter ? roleCategoryFilter === UNCATEGORIZED_ROLE_FILTER ? "Uncategorized roles" : staffingCategories.get(roleCategoryFilter)?.name ?? assignedCategoryNames.get(roleCategoryFilter) ?? roleCategoryFilter : "All role categories")}${activeRole ? " · " + printHtml(roleOptions.get(activeRole)!) : ""}${teamFilter ? " · " + printHtml(staffingFilterLabels[teamFilter]) : showMyRequests ? " · My pending requests" : showMyDuties ? " · My assignments" : ""} · ${printHtml(new Date().toLocaleString())}</p><table><thead><tr><th>Date</th><th>Event</th><th>Start</th><th>Location</th><th>Responsible person</th><th>Role category</th><th>Role</th><th>Assigned person</th><th>Response</th><th>Pastor</th></tr></thead><tbody>${rows.join("")}</tbody></table><script>window.addEventListener("load",()=>window.print(),{once:true});</script></body></html>`);
     popup.document.close();
   }
 
@@ -2006,7 +2022,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       <section className="directory-card">
         <div className="directory-heading"><div><h2>{translate("events.schedule")}</h2><p>{translate("events.scheduleDescription")}</p></div></div>
         <div className="directory-toolbar event-toolbar">
-          <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => setRoleCategoryFilter(event.target.value)}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
+          <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
           <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
           <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} />
           {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
@@ -2032,6 +2048,14 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             {canManage && <button className={scheduleView === "roster" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "roster"} onClick={() => setScheduleView("roster")}>Roster matrix</button>}
             {canManage && <button className={scheduleView === "workload" ? "is-active" : ""} type="button" aria-pressed={scheduleView === "workload"} onClick={() => setScheduleView("workload")}>Workload</button>}
           </div>
+          {roleView && roleOptions.size > 0 && <label className="event-role-category-filter">
+            {({ en: "Staff role", de: "Dienst", fr: "Rôle", it: "Ruolo" })[getActiveLanguage()]}
+            <select value={activeRole} onChange={event => setExactRole(event.target.value)}>
+              <option value="">{({ en: "All roles", de: "Alle Dienste", fr: "Tous les rôles", it: "Tutti i ruoli" })[getActiveLanguage()]}</option>
+              {[...roleOptions].sort((a, b) => a[1].localeCompare(b[1])).map(([key, name]) =>
+                <option key={key} value={key}>{name}</option>)}
+            </select>
+          </label>}
           {(scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={!canManage && staffingFilter in teamStaffingFilters ? "all" : staffingFilter} onChange={(event) => setStaffingFilter(event.target.value as typeof staffingFilter)}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option>{canManage && Object.entries(staffingFilterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
           {hasHiddenStaffingCategories && !roleCategoryFilter && (scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && !showMyDuties && <button className="button button-secondary" type="button" aria-pressed={showHiddenStaffingColumns} onClick={() => setShowHiddenStaffingColumns(current => !current)}>{translateEventText("Show hidden staffing categories")}</button>}
           {columnOptions.length > 0 && !roleCategoryFilter && !showMyDuties && (scheduleView === "list" || scheduleView === "roster") &&
@@ -2076,7 +2100,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         {scheduleView === "roster" && canManage ? (!staffingMatrix || isLoading || loadError ? <p className="empty-state">{loadError ? translate("events.scheduleLoadFailed") : translate("events.loading")}</p> : <>
           {!detailsEvent && <EventStaffingSubscriptions positionRoles={dutyRosterEvents.flatMap(event => (event.positions ?? []).filter(dutyPositionMatches))}
             watch={staffingRoleWatches} />}
-          <StaffingRosterMatrix openPerson={onOpenStaffProfile} matrix={staffingMatrix} location={departmentLocation} today={today} onOpenEvent={setDetailsEvent} onOpenLiveRunSheet={openLiveRunSheet} onNotice={onNotice} markedEvents={staffingComparison.marked} onToggleMarked={toggleStaffingEvent} /></>) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={matchingResponsibleEvents} contacts={contacts} matchesCategory={roleCategoryMatches} onOpenEvent={setDetailsEvent} />) : scheduleView === "attendance" ? <div className="attendance-report">
+          <StaffingRosterMatrix openPerson={onOpenStaffProfile} matrix={staffingMatrix} location={departmentLocation} today={today} onOpenEvent={setDetailsEvent} onOpenLiveRunSheet={openLiveRunSheet} onNotice={onNotice} markedEvents={staffingComparison.marked} onToggleMarked={toggleStaffingEvent} /></>) : scheduleView === "workload" && canManage ? (isLoading || loadError ? <p className="empty-state">{isLoading ? translate("events.loading") : translate("events.scheduleLoadFailed")}</p> : <VolunteerWorkload scheduleRange={filter === "range"} openPerson={onOpenStaffProfile} onNotice={onNotice} events={matchingResponsibleEvents} contacts={contacts} matchesCategory={matchesRole} onOpenEvent={setDetailsEvent} />) : scheduleView === "attendance" ? <div className="attendance-report">
           <div className="attendance-report-heading">
             <div>
               <AttendanceFilters today={today} kinds={eventKinds} locations={attendanceLocations}
