@@ -21,7 +21,34 @@ export function staffingAssignment(position: ServicePosition, directory: Readonl
   const contactId = !hidden && position.contactId && directory.get(position.contactId) ? position.contactId : undefined;
   const assignee = (contactId && directory.get(contactId)) || position.assigneeName?.trim()
     || position.guestAssigneeName?.trim() || (position.contactId ? "Assigned person unavailable" : "");
-  const status = position.responseStatus === "accepted" ? "Confirmed" : position.responseStatus === "declined" ? "Declined"
-    : !assignee ? "Unfilled" : position.contactId || position.responseStatus === "pending" ? "Requested" : "Assigned";
+  const status = staffingStatus(position);
   return { assignee, contactId, status };
+}
+
+export const teamStaffingFilters = {
+  unfilled: "Unfilled roles only",
+  cover: "Needs cover (unfilled or declined)",
+  declined: "Declined roles",
+  awaiting: "Awaiting response",
+  confirmed: "Confirmed roles",
+  assigned: "Assigned without a request",
+};
+export type TeamStaffingFilter = keyof typeof teamStaffingFilters;
+
+function staffingStatus(position: ServicePosition) {
+  const assignee = position.contactId || position.assigneeName?.trim() || position.guestAssigneeName?.trim();
+  return position.responseStatus === "accepted" ? "Confirmed" : position.responseStatus === "declined" ? "Declined"
+    : !assignee ? "Unfilled" : position.contactId || position.responseStatus === "pending" ? "Requested" : "Assigned";
+}
+
+export function matchesTeamStaffing(position: ServicePosition, filter: TeamStaffingFilter) {
+  const status = staffingStatus(position);
+  switch (filter) {
+    case "unfilled": return status === "Unfilled";
+    case "cover": return status === "Unfilled" || status === "Declined";
+    case "declined": return status === "Declined";
+    case "awaiting": return status === "Requested";
+    case "confirmed": return status === "Confirmed";
+    case "assigned": return status === "Assigned";
+  }
 }

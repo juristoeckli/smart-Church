@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const names = staffingDirectory([
   {id:"1", firstName:"Pat", lastName:"Example"},
@@ -17,4 +17,16 @@ assert.equal(role({ contactId:"1" }).assignee, "Pat Example");
 assert.equal(role({ contactId:"3" }).contactId, undefined);
 assert.equal(role({ contactId:"1", assigneeName:"Name hidden in ChurchTools" }).contactId, undefined);
 assert.equal(role({}).status, "Unfilled");
+for (const [position, expected] of [
+  [{}, ["unfilled", "cover"]],
+  [{ assigneeName: "  ", responseStatus: "pending" }, ["unfilled", "cover"]],
+  [{ contactId: "3" }, ["awaiting"]],
+  [{ contactId: "1", responseStatus: "declined" }, ["cover", "declined"]],
+  [{ contactId: "2", responseStatus: "accepted" }, ["confirmed"]],
+  [{ guestAssigneeName: "Guest" }, ["assigned"]],
+  [{ assigneeName: "Name hidden in ChurchTools" }, ["assigned"]],
+  [{ assigneeName: "Guest", responseStatus: "pending" }, ["awaiting"]],
+]) {
+  assert.deepEqual(Object.keys(teamStaffingFilters).filter(filter => matchesTeamStaffing(position, filter)), expected);
+}
 console.log("PASS roster contacts, multiple responsibles, archived contacts, concealed names and guest status");
