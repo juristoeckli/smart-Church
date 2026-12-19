@@ -55,6 +55,7 @@ type EventRegistration = Pick<PublicRegistrationEvent, "registrationState" | "wa
 type LinkedResourceBooking = {
   id: string; name: string; status: string; scope: "series" | "occurrence";
   startsAt?: string; endsAt?: string; locationZone?: string;
+  coverage?: "full" | "partial" | "outside" | "unknown";
   leadInMinutes: number; cleanupMinutes: number; timeMismatch?: boolean; canManageStatus?: boolean; canEditLink?: boolean;
 };
 type MeetingRequestScope = "all" | "mine" | "invitations";
@@ -180,6 +181,9 @@ function BookingWindow({ booking }: { booking: LinkedResourceBooking }) {
     hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset"
   });
   return <div>
+    {booking.coverage === "partial" && <strong>Only part of this appointment falls within the booking.</strong>}
+    {booking.coverage === "outside" && <strong>This booking does not cover this occurrence.</strong>}
+    {(!booking.coverage || booking.coverage === "unknown") && <strong>Booking coverage could not be verified.</strong>}
     <small>{formatter.format(start)} – {formatter.format(end)} · {locationZone}</small>
     {(leadInMinutes > 0 || cleanupMinutes > 0) && <div><small>
       Including setup and cleanup {formatter.format(start - leadInMinutes * 60000)} – {formatter.format(end + cleanupMinutes * 60000)}
@@ -189,14 +193,17 @@ function BookingWindow({ booking }: { booking: LinkedResourceBooking }) {
 
 function BookingSummary({ bookings }: { bookings: LinkedResourceBooking[] }) {
   const [open, setOpen] = useState(false);
-  const approved = bookings.filter(row => row.status === "approved").length;
-  const pending = bookings.filter(row => row.status === "requested").length;
+  const active = bookings.filter(row => row.status === "approved" || row.status === "requested");
+  const covered = active.filter(row => row.coverage === "full");
+  const approved = covered.filter(row => row.status === "approved").length;
+  const pending = covered.length - approved;
+  const gaps = active.length - covered.length;
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="church-calendar-signup-link">{approved + pending
-      ? `${approved} confirmed · ${pending} pending resource bookings`
+    <summary className="church-calendar-signup-link">{active.length
+      ? `${approved} confirmed · ${pending} pending resource bookings${gaps ? ` · ${gaps} with incomplete or unverified coverage` : ""}`
       : "Resource bookings declined or cancelled"}</summary>
     {open && bookings.map(row => <div key={row.scope + row.id}>
-      <strong>{row.name}</strong> · {row.status === "requested" ? "Pending approval" : row.status} · {row.scope === "series" ? "Entire appointment" : "This occurrence"}
+      <strong>{row.name}</strong> · {row.status === "requested" ? "Pending approval" : row.status} · {row.scope === "series" ? "Series link" : "This occurrence"}
       <BookingWindow booking={row} />
       {row.timeMismatch && <small>Booking time differs from appointment</small>}
     </div>)}
@@ -1545,7 +1552,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {linkedResourceBookings.length > 0 && <div className="church-calendar-extra-date wide">
         <strong>Resource bookings</strong>
         <ul className="church-calendar-extra-date-list">{linkedResourceBookings.map((booking) => <li key={booking.id}>
-          <div><strong>{booking.name}</strong><br /><small>{booking.scope === "occurrence" ? "This occurrence" : "Entire appointment"} · {booking.status === "approved" ? "Confirmed" : booking.status === "requested" ? "Pending approval" : booking.status} · Setup {booking.leadInMinutes} min · Cleanup {booking.cleanupMinutes} min</small>
+          <div><strong>{booking.name}</strong><br /><small>{booking.scope === "occurrence" ? "This occurrence" : "Series link"} · {booking.status === "approved" ? "Confirmed" : booking.status === "requested" ? "Pending approval" : booking.status} · Setup {booking.leadInMinutes} min · Cleanup {booking.cleanupMinutes} min</small>
             <BookingWindow booking={booking} />
             {booking.timeMismatch && <p role="status">The booking time differs from the appointment. Review it in Resources.</p>}</div>
           {canManageCalendarResources && editing && booking.scope === "occurrence" && (booking.status === "requested" || booking.status === "approved") &&

@@ -1,4 +1,4 @@
-import { calendarBookingChoices, updateCalendarSeriesResources } from "./booking-choices.js";
+import { bookingCoverage, calendarBookingChoices, updateCalendarSeriesResources } from "./booking-choices.js";
 import { searchCalendarEvents } from "./service-event-calendar-index.js";
 import { buildServiceEventCalendarIndex, calendarLinksForService, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
 import { loadSelectedFactDefinitions } from "../../service-event-fact-selection.js";
@@ -1370,6 +1370,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         }
         const resourceBookings = bookings.map((booking) => ({
           id: booking.resource_booking_id, name: booking.name, status: booking.status,
+          coverage: bookingCoverage(booking, resourceWindow),
           startsAt: booking.starts_at.toISOString(), endsAt: booking.ends_at.toISOString(),
           locationZone: canonicalTimeZone(row.location_time_zone) ?? "UTC",
           leadInMinutes: booking.lead_in_minutes, cleanupMinutes: booking.cleanup_minutes,

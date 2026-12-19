@@ -1,5 +1,15 @@
 import type { Pool } from "pg";
 
+export function bookingCoverage(booking: { starts_at: Date; ends_at: Date },
+  window: { startsAtUtc: string; endsAtUtc: string } | null | undefined) {
+  if (!window) return "unknown";
+  const start = Date.parse(window.startsAtUtc), end = Date.parse(window.endsAtUtc);
+  const from = booking.starts_at.getTime(), to = booking.ends_at.getTime();
+  if (![start,end,from,to].every(Number.isFinite) || end < start || to <= from) return "unknown";
+  if (to <= start || (start === end ? from > start : from >= end)) return "outside";
+  return from <= start && to >= end ? "full" : "partial";
+}
+
 export async function calendarBookingChoices(pool: Pick<Pool, "query">, departmentId: string, viewer: string | null,
   manager: boolean, query = "", offset = 0) {
   const { rows } = await pool.query(
