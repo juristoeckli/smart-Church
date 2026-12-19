@@ -1,7 +1,25 @@
 import assert from "node:assert/strict";
-import { buildWorkload } from "../src/event-workload.ts";
+import { buildWorkload, previousVolunteers } from "../src/event-workload.ts";
 
 const contacts = [{ id: "a", firstName: "Sam", lastName: "Jones" }];
+const prior = { id: "past", eventDate: "2025-02-02", positions: [
+  { name: "Audio", contactId: "a", sourceResponseStatus: "accepted" },
+  { name: "Audio", contactId: "b", responseStatus: "accepted" },
+  { name: "Audio", contactId: "c", responseStatus: "accepted", sourceAssigneeName: "Name hidden in ChurchTools" },
+  { name: "Audio", guestAssigneeName: "Guest", responseStatus: "accepted" },
+] };
+const open = { id: "next", eventDate: "2026-03-01", positions: [{name: "Audio"}] };
+const candidates = (selection, query = "", fromDate = "") => previousVolunteers([
+  prior, { ...prior, eventDate: "2025-05-01" }, { ...prior, cancelledAt: "x", eventDate: "2025-06-01" },
+  { ...prior, eventDate: "2027-01-01" },
+], selection, [...contacts, { id: "b", archivedAt: "x" }, { id: "c", firstName: "Private" }],
+  role => role.name === "Audio", "2026-01-01", { query, fromDate, toDate: "" });
+assert.deepEqual(candidates([open], "sam").map(person => [person.id, person.last.event.eventDate]), [["a", "2025-05-01"]]);
+assert.deepEqual(candidates([open], "video"), []);
+assert.deepEqual(candidates([open], "", "2026-04-01"), []);
+for (const responseStatus of ["accepted", "declined", "pending"]) {
+  assert.deepEqual(candidates([{ ...open, positions: [{ name: "Audio", contactId: "a", responseStatus }] }]), []);
+}
 const event = { id: "first", eventDate: "2026-11-29", positions: [
   { name: "Pastor", contactId: "a", responseStatus: "accepted" },
   { name: "Video", contactId: "a", category: "Tech" },

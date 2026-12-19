@@ -3,7 +3,7 @@ import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
-import { buildWorkload } from "./event-workload";
+import { buildWorkload, previousVolunteers } from "./event-workload";
 import { csvCell, printHtml } from "./service-exports";
 
 const labels = {
@@ -47,7 +47,8 @@ const labels = {
 const statuses = ["Confirmed", "Requested", "Declined", "Assigned"] as const;
 const emptyFilters = { fromDate: "", toDate: "", query: "", status: "" };
 
-export function VolunteerWorkload({ scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
+export function VolunteerWorkload({ history, today, scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
+  history: ServiceEvent[]; today: string;
   scheduleRange?: boolean; events: ServiceEvent[]; contacts: Contact[]; matchesCategory: (position: ServicePosition) => boolean;
   onOpenEvent: (event: ServiceEvent) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
 }) {
@@ -56,6 +57,14 @@ export function VolunteerWorkload({ scheduleRange, events, contacts, matchesCate
   const { fromDate, toDate, query, status } = filters;
   const t = labels[getActiveLanguage()];
   const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
+  const [showPrevious, setShowPrevious] = useState(false);
+  const [previousTitle, previousHelp] = {
+    en: ["Previous volunteers without a matching duty", "Last matching confirmed duty. Includes only linked contacts absent from the selected duties, regardless of response filter. Check availability before assigning."],
+    de: ["Frühere Mitarbeitende ohne passenden Dienst", "Letzter passender bestätigter Dienst. Nur verknüpfte Kontakte ohne ausgewählten Dienst, unabhängig vom Antwortfilter. Verfügbarkeit vor der Einteilung prüfen."],
+    fr: ["Anciens bénévoles sans service correspondant", "Dernier service confirmé correspondant. Contacts liés sans service sélectionné, quel que soit le filtre de réponse. Vérifier la disponibilité."],
+    it: ["Volontari precedenti senza turno corrispondente", "Ultimo turno confermato corrispondente. Solo contatti collegati senza turni selezionati, indipendentemente dal filtro delle risposte. Verificare la disponibilità."],
+  }[getActiveLanguage()];
+  const previous = showPrevious ? previousVolunteers(history, events, contacts, matchesCategory, today, filters) : [];
   const people = buildWorkload(events, contacts, matchesCategory, filters);
   const total = people.reduce((sum, person) => sum + person.rows.length, 0);
 
@@ -110,6 +119,16 @@ export function VolunteerWorkload({ scheduleRange, events, contacts, matchesCate
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
     {invalidRange && <p role="alert">{t.invalid}</p>}
+    <details onToggle={event => setShowPrevious(event.currentTarget.open)}>
+      <summary>{previousTitle}{showPrevious && " (" + previous.length + ")"}</summary>
+      <p>{previousHelp}</p>
+      <ul>{previous.map(({ id, name, last }) => <li key={id}>
+        <strong data-no-translate>{name}</strong>
+        <span>{formatUserDate(last.event.eventDate)} · <span data-no-translate>{last.role}</span></span>
+        {openPerson && <button type="button" className="button button-secondary" onClick={() => openPerson(id)}>{t.profile}</button>}
+        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(last.event)}>{last.event.title}</button>
+      </li>)}</ul>
+    </details>
     <p>{t.help}</p>
     <p role="status">{t.count} · {total}</p>
     {!total ? <p className="empty-state">{t.empty}</p> : people.map(person => <details key={person.id}>

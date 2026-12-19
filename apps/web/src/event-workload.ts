@@ -9,6 +9,25 @@ type Assignment = {
 };
 type Volunteer = { id: string; contactId?: string; name: string; rows: Assignment[] };
 
+export function previousVolunteers(
+  history: ServiceEvent[], selection: ServiceEvent[], contacts: Contact[], matchesCategory: (position: ServicePosition) => boolean,
+  today: string, filters: { fromDate: string; toDate: string; query: string },
+) {
+  const active = contacts.filter(contact => !contact.archivedAt);
+  const dates = selection.filter(event => !event.cancelledAt && (!filters.fromDate || event.eventDate >= filters.fromDate)
+    && (!filters.toDate || event.eventDate <= filters.toDate));
+  if (!dates.length) return [];
+  // Include requests and declines when excluding people already approached for this selection.
+  const represented = new Set(buildWorkload(dates, active, matchesCategory,
+    { fromDate: "", toDate: "", query: "", status: "" }).map(person => person.contactId));
+  return buildWorkload(history.filter(event => event.eventDate < today), active, matchesCategory,
+    { fromDate: "", toDate: "", query: filters.query, status: "Confirmed" }).flatMap(person => {
+      if (!person.contactId || represented.has(person.contactId)) return [];
+      const last = person.rows.reduce((latest, row) => row.event.eventDate > latest.event.eventDate ? row : latest);
+      return [{ id: person.contactId, name: person.name, last }];
+    }).sort((a, b) => a.last.event.eventDate.localeCompare(b.last.event.eventDate) || a.name.localeCompare(b.name));
+}
+
 export function buildWorkload(
   events: ServiceEvent[], contacts: Contact[], matchesCategory: (position: ServicePosition) => boolean,
   filters: { fromDate: string; toDate: string; query: string; status: string },
