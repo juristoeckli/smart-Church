@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
+import { noteChoices } from "./agenda-note-view";
 import type { ServiceEvent } from "@smart-church/contracts";
 
 type Note = { itemId: string; category: string; categoryKey?: string; note: string };
 type Payload = { columns?: { key: string; label: string }[]; notes: Note[]; importedNotes?: Note[] };
 
-export function useLiveTeamNotes(event: ServiceEvent, departmentId: string, visible: boolean) {
+export function useLiveTeamNotes(event: ServiceEvent, departmentId: string, visible: boolean, focus = "") {
   const [snapshot, setSnapshot] = useState<{ scope: string; data?: Payload }>();
   const scope = visible && !event.cancelledAt && event.timePlan?.some(i => i.agendaItemId && !i.songRestricted && !i.isSectionHeading)
     ? JSON.stringify([departmentId, event.id, event.sharedAgendaSourceId]) : "";
@@ -30,15 +31,23 @@ export function useLiveTeamNotes(event: ServiceEvent, departmentId: string, visi
   }, [scope, event.id, departmentId]);
 
   const data = snapshot?.scope === scope ? snapshot.data : undefined;
+  const columns = data?.columns ?? [...new Map((data?.notes ?? []).map(n => {
+    const key = n.categoryKey ?? n.category.toLowerCase();
+    return [key, { key, label: n.category }];
+  })).values()];
+  const imported = [...new Set((data?.importedNotes ?? []).map(n => n.category))].sort((a,b) => a.localeCompare(b));
+  const choices = noteChoices(columns, imported);
+  const active = choices.some(choice => choice.id === focus) ? focus : "";
   return {
+    choices, active,
     unavailable: Boolean(scope && snapshot?.scope === scope && !data),
     forItem(id?: string) {
       if (!id || !data) return [];
       const local = data.notes.filter(n => n.itemId === id);
-      const selected = data.columns?.flatMap(column => local
+      const selected = columns.filter(c => !active || active === "local:" + c.key).flatMap(column => local
         .filter(n => (n.categoryKey ?? n.category.toLowerCase()) === column.key)
-        .map(n => ({ ...n, category: column.label }))) ?? local;
-      return [...selected, ...(data.importedNotes ?? []).filter(n => n.itemId === id)].filter(n => n.note.trim());
+        .map(n => ({ ...n, category: column.label })));
+      return [...selected, ...(data.importedNotes ?? []).filter(n => n.itemId === id && (!active || active === "import:" + n.category))].filter(n => n.note.trim());
     },
   };
 }

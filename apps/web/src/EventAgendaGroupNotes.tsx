@@ -1,3 +1,4 @@
+import { noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { Fragment, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage } from "./i18n";
@@ -23,17 +24,11 @@ const printLabels = {
   it: ["Stampa la mia vista", "Consenti le finestre popup per stampare questa vista."],
 };
 
-const viewLabels = {
-  en: ["My view", "All columns", "Only items with notes", "No matching notes."],
-  de: ["Meine Ansicht", "Alle Spalten", "Nur Punkte mit Notizen", "Keine passenden Notizen."],
-  fr: ["Ma vue", "Toutes les colonnes", "Éléments avec notes uniquement", "Aucune note correspondante."],
-  it: ["La mia vista", "Tutte le colonne", "Solo elementi con note", "Nessuna nota corrispondente."],
-};
-
 const maximumColumns = 20;
 const noteKey = (id: string, key: string) => id + ":" + key;
 
-export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, t, title, context }: {
+export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, t, title, context, noteView }: {
+  noteView: NoteView;
   title: string; context: string;
   eventId: string; departmentId: string; csrfToken: string;
   rows: AgendaRow[]; t: (message: string) => string;
@@ -41,7 +36,7 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
   const table = useRef<HTMLTableElement>(null);
   const [blocked, setBlocked] = useState(false);
   const [print, warning] = printLabels[getActiveLanguage()];
-  const [focus, setFocus] = useState("");
+  const { focus, setFocus } = noteView;
   const [notesOnly, setNotesOnly] = useState(false);
   const [view, all, withNotes, empty] = viewLabels[getActiveLanguage()];
   const [payload, setPayload] = useState<NotesPayload>();
@@ -102,10 +97,7 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
   const working = busy || loading;
   const managingColumns = working || Boolean(edit);
   const canManage = payload?.canManage === true;
-  const choicesForView = [
-    ...columns.map(column => ({ id: "local:" + column.key, label: column.label })),
-    ...importedColumns.map(label => ({ id: "import:" + label, label: label + " · ChurchTools" })),
-  ];
+  const choicesForView = noteChoices(columns, importedColumns);
   const selected = choicesForView.some(choice => choice.id === focus) ? focus : "";
   const local = columns.filter(column => !selected || selected === "local:" + column.key);
   const imported = importedColumns.filter(label => !selected || selected === "import:" + label);

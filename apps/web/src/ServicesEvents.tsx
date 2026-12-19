@@ -859,6 +859,14 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }, [departmentId, detailsEvent?.id, rosterMail]);
   const [staffAgendaRequestId, setStaffAgendaRequestId] = useState<number>();
   useEffect(() => setStaffAgendaRequestId(undefined), [departmentId, detailsEvent?.id]);
+  const [noteSelection, setNoteSelection] = useState<{ scope: string; focus: string }>();
+  function noteView(event: ServiceEvent) {
+    const scope = JSON.stringify([departmentId, event.id, event.sharedAgendaSourceId]);
+    return {
+      focus: noteSelection?.scope === scope ? noteSelection.focus : "",
+      setFocus: (focus: string) => setNoteSelection({ scope, focus }),
+    };
+  }
   const [liveRunSheet, setLiveRunSheet] = useState<{ departmentId: string; eventId: string }>();
   const liveRunSheetEvent = eventsDepartmentId === departmentId && liveRunSheet?.departmentId === departmentId
     ? events.find(event => event.id === liveRunSheet.eventId && hasLiveRunSheet(event)) : undefined;
@@ -2096,7 +2104,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         calendarIndex={calendarIndex} usageEvents={eventsDepartmentId === departmentId && !loadError ? events : undefined}
         onOpenUsageEvent={(id) => { const match = events.find((event) => event.id === id); if (match) { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); setAttachmentNavigation(null); setDetailsEvent(match); } }} staffingRoles={staffingRoleCatalog.roles} departmentId={departmentId} canManage={canManage} contacts={contacts} initialTemplate={newWorshipTemplate} onClose={() => { setIsWorshipLibraryOpen(false); setNewWorshipTemplate(undefined); setAgendaSong(undefined); setWorshipAgendaEventId(undefined); if (worshipAgenda && agendaSong?.returnToLive && !worshipAgenda.cancelledAt && hasLiveRunSheet(worshipAgenda)) setLiveRunSheet({ departmentId, eventId: worshipAgenda.id }); else if (worshipAgenda) setDetailsEvent(worshipAgenda); }} onChanged={() => void refreshWorshipLibrary()} onNotice={onNotice} selectedSongId={linkedSongNavigation?.id} directorySearch={songSearchNavigation} selectedSongRequestId={linkedSongNavigation?.requestId} onSelectedSongHandled={(requestId) => onLinkedSongHandled?.(requestId)} />}
 
-      {liveRunSheetEvent && <LiveRunSheetDialog openSong={(id, arrangementId) => openServiceSong(liveRunSheetEvent.id, id, arrangementId, true)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + liveRunSheetEvent.id} event={liveRunSheetEvent}
+      {liveRunSheetEvent && <LiveRunSheetDialog noteView={noteView(liveRunSheetEvent)} openSong={(id, arrangementId) => openServiceSong(liveRunSheetEvent.id, id, arrangementId, true)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + liveRunSheetEvent.id} event={liveRunSheetEvent}
         contacts={contacts} timeZone={departmentTimeZone} departmentId={departmentId} csrfToken={csrfToken} canManage={canManage}
         onClose={() => setLiveRunSheet(undefined)} />}
       {detailsEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetailsEvent(null); setAttachmentNavigation(null); } }}><section className="modal event-details-modal" role="dialog" aria-modal="true" aria-labelledby="event-details-title"><div className="modal-heading"><div><span className={`event-kind event-kind-${detailsEvent.kind}`}>{eventKindLabel(detailsEvent.kind)}</span><h2 id="event-details-title">{detailsEvent.title}</h2>{!detailsEvent.cancelledAt && (detailsEvent.churchToolsSavedAttachmentSource ||
@@ -2196,9 +2204,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       {eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && Boolean(detailsEvent.timePlan?.length) &&
         <ServiceProjectionExports key={departmentId + ":" + detailsEvent.id} event={projectionEvent ?? detailsEvent} departmentId={departmentId}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} useChurchToolsFiles={canViewChurchToolsArrangementFiles} />}
-      {!detailsEvent.cancelledAt && <LiveRunSheet openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
+      {!detailsEvent.cancelledAt && <LiveRunSheet noteView={noteView(detailsEvent)} openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} songs={worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : []} openPerson={onOpenStaffProfile} key={departmentId + ":" + detailsEvent.id} event={detailsEvent} contacts={contacts} timeZone={departmentTimeZone}
         departmentId={departmentId} csrfToken={csrfToken} canManage={canManage} />}
-      {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
+      {Boolean(detailsEvent.timePlan?.length) && <EventAgendaGroupNotes noteView={noteView(detailsEvent)} key={`${departmentId}:${detailsEvent.id}:${detailsEvent.sharedAgendaSourceId ?? ""}:${detailsEvent.cancelledAt ?? ""}:${detailsEvent.agendaStatus?.locked ? "locked" : "draft"}`}
         eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} t={translateEventText}
         title={detailsEvent.agendaTitle || detailsEvent.title}
         context={[detailsEvent.cancelledAt && translateEventText("Cancelled"), detailsEvent.agendaTitle && detailsEvent.title,

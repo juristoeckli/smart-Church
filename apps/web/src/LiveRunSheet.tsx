@@ -8,7 +8,8 @@ import { effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibility
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { scheduledRunSheetProgress, timedRunSheet } from "./live-run-sheet-schedule";
 import { useLiveTeamNotes } from "./use-live-team-notes";
-import { translate } from "./i18n";
+import { viewLabels, type NoteView } from "./agenda-note-view";
+import { getActiveLanguage, translate } from "./i18n";
 
 function servicePlanDetails(item: NonNullable<ServiceEvent["timePlan"]>[number], event: ServiceEvent, contacts: Contact[], songs: WorshipSong[], teamNotes: ReturnType<typeof useLiveTeamNotes>, openPerson?: (id: string) => void, openSong?: LiveRunSheetProps["openSong"]) {
   if (item.isSectionHeading || item.songRestricted) return null;
@@ -52,6 +53,7 @@ function scheduledLabel(entry: ReturnType<typeof timedRunSheet>[number]) {
 }
 
 type LiveRunSheetProps = {
+  noteView: NoteView;
   songs?: WorshipSong[];
   openPerson?: (id: string) => void;
   openSong?: (id: string, arrangementId?: string) => void;
@@ -89,10 +91,11 @@ export function LiveRunSheetDialog({ onClose, ...props }: LiveRunSheetProps & { 
   </dialog>;
 }
 
-export function LiveRunSheet({ event, openPerson, openSong, songs = [], contacts, timeZone, departmentId, csrfToken, canManage, expanded = false }: LiveRunSheetProps & { expanded?: boolean }) {
+export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = [], contacts, timeZone, departmentId, csrfToken, canManage, expanded = false }: LiveRunSheetProps & { expanded?: boolean }) {
   const [open, setOpen] = useState(false);
   const visible = expanded || open;
-  const teamNotes = useLiveTeamNotes(event, departmentId, visible);
+  const teamNotes = useLiveTeamNotes(event, departmentId, visible, noteView.focus);
+  const [view, all] = viewLabels[getActiveLanguage()];
   const [now, setNow] = useState(() => new Date());
   const rows = useMemo(() => timedRunSheet(event), [event]);
   const clock = useMemo(() => new Intl.DateTimeFormat("en-CA", {
@@ -112,18 +115,23 @@ export function LiveRunSheet({ event, openPerson, openSong, songs = [], contacts
 
   if (!event.timePlan?.some(item => !item.isSectionHeading) || event.cancelledAt) return null;
   const { current, next, minutesLeft } = scheduledRunSheetProgress(rows, localMinutesFromEventDate(clock, now, event.eventDate));
-  const session = visible && <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
+  const session = visible && <>
+    {teamNotes.choices.length > 0 && <label>{view}<select value={teamNotes.active} onChange={e => noteView.setFocus(e.target.value)}>
+      <option value="">{all}</option>
+      {teamNotes.choices.map(c => <option key={c.id} value={c.id} data-no-translate>{c.label}</option>)}
+    </select></label>}
+    {teamNotes.unavailable && <p role="status">Could not load run-sheet notes.</p>}
+    <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
     renderItemDetails={(index, title, agendaItemId) => {
       const item = event.timePlan?.[index];
       return item && item.title === title && (!agendaItemId || item.agendaItemId === agendaItemId) ? servicePlanDetails(item, event, contacts, songs, teamNotes, openPerson, openSong) : null;
     }}
     canManage={canManage && hasLiveRunSheet(event)}>
-    {teamNotes.unavailable && <p role="status">Could not load run-sheet notes.</p>}
     <p>Scheduled times · {timeZone}</p>
     <p role="status">{current ? <>Current item{current.derived && ` · ${scheduledLabel(current)}`} · <strong>{current.item.title}</strong>{servicePlanDetails(current.item, event, contacts, songs, teamNotes, openPerson, openSong)}</> : "No timed item is scheduled now."}</p>
     {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
     {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{servicePlanDetails(next.item, event, contacts, songs, teamNotes, openPerson, openSong)}</p> : <p>No later timed item.</p>}
-  </LiveRunSheetSession>;
+  </LiveRunSheetSession></>;
   if (expanded) return session;
   return <details onToggle={(change) => setOpen(change.currentTarget.open)}>
     <summary>{translate("events.liveRunSheet")}</summary>
