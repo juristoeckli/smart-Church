@@ -14,7 +14,7 @@ function songEntries() {
     AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}`;
 }
 
-export function ccliReportSql(includeUnused: boolean, filtered = false) {
+export function ccliReportSql(includeUnused: boolean, filtered = false, calendar?: { appointments: boolean; generations: boolean }) {
   // Seed the accessible active catalog with null event IDs. COUNT(DISTINCT event_id)
   // ignores these rows and still counts real uses of archived songs.
   const catalog = includeUnused ? `
@@ -51,7 +51,8 @@ export function ccliReportSql(includeUnused: boolean, filtered = false) {
       END
       AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}
     ${catalog}
-  )
+  )${calendar ? `, relevant_events AS (SELECT DISTINCT event_id FROM entries WHERE event_id IS NOT NULL),
+    calendar_links AS (${eventCommunityCalendarLinksSql(calendar.appointments, calendar.generations)})` : ""}
   SELECT song_id AS "songRef",title AS "songTitle", authors, ccli_number AS "ccliNumber",
     count(DISTINCT event_id)::int AS events,max(event_date)::text AS "latestUse",
     (count(DISTINCT event_id) FILTER (WHERE reviewed))::int AS "reviewedEvents"
@@ -59,6 +60,8 @@ export function ccliReportSql(includeUnused: boolean, filtered = false) {
   ${filtered ? `WHERE ($5::text IS NULL OR strpos(lower(title), lower($5)) > 0
     OR strpos(lower(authors), lower($5)) > 0 OR strpos(lower(ccli_number), lower($5)) > 0)
     AND (NOT $6::boolean OR NULLIF(btrim(ccli_number),'') IS NULL)` : ""}
+  ${calendar ? `${filtered ? "AND" : "WHERE"} (event_id IS NULL OR event_id IN (
+    SELECT event_id FROM calendar_links WHERE calendar_id=$7::uuid))` : ""}
   GROUP BY song_id,title,authors,ccli_number ORDER BY lower(title),song_id LIMIT 5001`;
 }
 

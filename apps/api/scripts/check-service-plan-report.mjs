@@ -1,3 +1,4 @@
+import { isServerModuleEnabled, setServerModuleEnabled } from "../src/modules/module-sdk.ts";
 import Fastify from "fastify";
 import { registerEventSongUsageReviewRoutes } from "../src/event-song-usage-review.ts";
 import { loadEventStaffMail, loadStaffSongLists } from "../src/modules/notifications/event-staff-mail.ts";
@@ -168,6 +169,33 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
       (gen_random_uuid(),gen_random_uuid(),'Foreign hymn',true)`, [unused,dept]);
     const catalog = (extra="") => reports.inject({url:"/api/modules/reports/run?reportKey=worship-ccli-usage&from=2020-03-01&to=2020-03-01&includeUnusedSongs=yes"+extra,headers:{manager:"yes"}});
     await db.query("UPDATE worship_songs SET authors='Example Writer', ccli_number='1009123' WHERE id=$1",[song]);
+    const enabled = isServerModuleEnabled("church-calendar");
+    try {
+      setServerModuleEnabled("church-calendar",true);
+      const direct=randomUUID(), generated=randomUUID(), hidden=randomUUID(), archived=randomUUID(), outside=randomUUID();
+      await db.query(`CREATE TEMP TABLE church_calendar_calendars(id uuid,department_id uuid,name text,scope text,archived_at timestamp);
+        CREATE TEMP TABLE church_calendar_appointments(id uuid,department_id uuid,calendar_id uuid,linked_event_id uuid,archived_at timestamp);
+        CREATE TEMP TABLE church_calendar_event_generations(department_id uuid,appointment_id uuid,service_event_id uuid)`);
+      await db.query(`INSERT INTO church_calendar_calendars VALUES
+        ($1,$6,'Direct','community',NULL),($2,$6,'Generated','community',NULL),($3,$6,'Personal','personal',NULL),
+        ($4,$6,'Archived','community',now()),($5,gen_random_uuid(),'Outside','community',NULL)`,[direct,generated,hidden,archived,outside,dept]);
+      const options=await reports.inject({url:"/api/modules/reports/song-calendars",headers:{manager:"yes"}});
+      assert.deepEqual(options.json().map(item=>item.id),[direct,generated]);
+      const scoped=id=>catalog("&songCalendarId="+id);
+      for(const id of [hidden,archived,outside])assert.equal((await scoped(id)).statusCode,400);
+      await db.query(`INSERT INTO church_calendar_appointments VALUES ($1,$3,$1,$4,NULL),($2,$3,$2,NULL,NULL)`,[direct,generated,dept,eventId]);
+      const counts=async id=>(await scoped(id)).json().rows.map(row=>row.events);
+      assert.deepEqual(await counts(direct),[1,0]);
+      assert.deepEqual(await counts(generated),[0,0]);
+      await db.query("INSERT INTO church_calendar_event_generations VALUES($1,$2,$4),($1,$3,$4)",[dept,direct,generated,eventId]);
+      assert.deepEqual(await counts(direct),[1,0]);
+      assert.deepEqual(await counts(generated),[1,0]);
+      await db.query("UPDATE church_calendar_appointments SET archived_at=now() WHERE calendar_id=$1",[generated]);
+      assert.deepEqual(await counts(generated),[0,0]);
+      setServerModuleEnabled("church-calendar",false);
+      assert.equal((await scoped(direct)).statusCode,400);
+      console.log("PASS CCLI calendar permissions, direct links, generation, duplicates and unavailable filters");
+    } finally { setServerModuleEnabled("church-calendar",enabled); }
     const result = await catalog();
     assert.equal(result.statusCode,200,result.body);
     assert.deepEqual(result.json().songLinks,[song,unused]);

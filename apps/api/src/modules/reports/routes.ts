@@ -21,7 +21,7 @@ import { groupGrowthSql, validGroupGrowthRange } from "./group-growth.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 
 type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-leaders" | "group-hierarchy" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
-type ReportFilters = { dutyState?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; milestones?: "5"; songBreakdown?: "calendar"; includeUnusedSongs?: "yes"; songSearch?: string; missingCcli?: "yes" };
+type ReportFilters = { dutyState?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; milestones?: "5"; songBreakdown?: "calendar"; includeUnusedSongs?: "yes"; songSearch?: string; missingCcli?: "yes"; songCalendarId?: string };
 type ReportRow = Record<string, string | number | boolean | null>;
 type SavedReport = { id: string; report_key: ReportKey; name: string; filters: ReportFilters; owner_user_id: string; updated_at: Date | string; share_scope: "private" | "department"; can_edit: boolean; schedule_days: number | null; notify_when_ready: boolean; next_run_at: Date | null; last_run_at: Date | null; last_run_status: string | null; run_history: { ranAt: string; status: string }[] };
 
@@ -87,7 +87,7 @@ function validDate(value: unknown) {
 function normalizeFilters(input: unknown, reportKey: ReportKey): ReportFilters | string {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
   const value = input as Record<string, unknown>;
-  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "milestones", "songBreakdown", "includeUnusedSongs", "songSearch", "missingCcli", "dutyCategory", "dutyPerson", "dutyState"].includes(key)) return "This report includes an unsupported filter.";
+  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "milestones", "songBreakdown", "includeUnusedSongs", "songSearch", "missingCcli", "songCalendarId", "dutyCategory", "dutyPerson", "dutyState"].includes(key)) return "This report includes an unsupported filter.";
   const filters: ReportFilters = {};
   if (value.dutyState !== undefined && value.dutyState !== "") {
     if (reportKey !== "event-staffing" || typeof value.dutyState !== "string" || !dutyStates.includes(value.dutyState))
@@ -129,6 +129,11 @@ function normalizeFilters(input: unknown, reportKey: ReportKey): ReportFilters |
   if (value.milestones !== undefined) {
     if (value.milestones !== "5") return "Choose five-year milestones.";
     filters.milestones = value.milestones;
+  }
+  if (value.songCalendarId !== undefined) {
+    if (reportKey !== "worship-ccli-usage" || typeof value.songCalendarId !== "string"
+      || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.songCalendarId)) return "Choose a valid calendar.";
+    filters.songCalendarId = value.songCalendarId.toLowerCase();
   }
   if (value.songSearch !== undefined) {
     if (reportKey !== "worship-ccli-usage" || typeof value.songSearch !== "string" || value.songSearch.length > 120)
@@ -524,8 +529,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       columns = [{ key: "songTitle", label: "Song title" }, { key: "authors", label: "Authors" },
         { key: "ccliNumber", label: "CCLI number" }, { key: "events", label: "Events" }, { key: "latestUse", label: "Latest event date" },
         { key: "reviewedEvents", label: "Reviewed events" }];
-      const result = await db.query(ccliReportSql(filters.includeUnusedSongs === "yes", true),
-        [departmentId, filters.from ?? null, filters.to ?? null, actorId, filters.songSearch ?? null, filters.missingCcli === "yes"]);
+      const calendar = filters.songCalendarId && isServerModuleEnabled("church-calendar")
+        ? (await db.query<{ appointments: boolean; generations: boolean }>(eventCommunityCalendarTablesSql)).rows[0] : undefined;
+      if (filters.songCalendarId && (!calendar?.appointments || !(await db.query(
+        "SELECT 1 FROM church_calendar_calendars WHERE department_id=$1 AND id=$2 AND scope='community' AND archived_at IS NULL",
+        [departmentId, filters.songCalendarId])).rows.length)) throw new Error("Choose an available community calendar.");
+      const result = await db.query(ccliReportSql(filters.includeUnusedSongs === "yes", true, calendar),
+        [departmentId, filters.from ?? null, filters.to ?? null, actorId, filters.songSearch ?? null, filters.missingCcli === "yes",
+          ...(filters.songCalendarId ? [filters.songCalendarId] : [])]);
       if (result.rows.length > 5000) throw new Error("Choose a shorter date range. This report contains more than 5,000 songs.");
       rows = result.rows;
     } else if (reportKey === "worship-song-usage") {
@@ -640,6 +651,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     return installedReports(departmentId, request);
   });
+  app.get("/api/modules/reports/song-calendars", async (request, reply) => {
+    const departmentId = await department(request, reply);
+    if (!departmentId) return reply;
+    if (!(await installedReports(departmentId, request)).some(item => item.key === "worship-ccli-usage")) return denied(reply);
+    reply.header("Cache-Control", "private, no-store");
+    if (!isServerModuleEnabled("church-calendar") || !(await pool!.query(eventCommunityCalendarTablesSql)).rows[0]?.appointments) return [];
+    return (await pool!.query("SELECT id,name FROM church_calendar_calendars WHERE department_id=$1 AND scope='community' AND archived_at IS NULL ORDER BY lower(name),id", [departmentId])).rows;
+  });
   app.get("/api/modules/reports/groups", async (request, reply) => {
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;
@@ -654,7 +673,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return reply.header("Cache-Control","private, no-store").send(result.rows.map(row => row.label));
   });
   app.get<{ Querystring: ExportFormatQuery & ReportFilters & { reportKey?: ReportKey } }>("/api/modules/reports/run", {
-    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, dutyState: { type: "string", enum: dutyStates }, dutyCategory: { type: "string", maxLength: 80 }, dutyPerson: { type: "string", maxLength: 80 }, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, milestones: { type: "string", enum: ["5"] }, songBreakdown: { type: "string", enum: ["calendar"] }, includeUnusedSongs: { type: "string", enum: ["yes"] }, songSearch: { type: "string", maxLength: 120 }, missingCcli: { type: "string", enum: ["yes"] } } } },
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, dutyState: { type: "string", enum: dutyStates }, dutyCategory: { type: "string", maxLength: 80 }, dutyPerson: { type: "string", maxLength: 80 }, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, milestones: { type: "string", enum: ["5"] }, songBreakdown: { type: "string", enum: ["calendar"] }, includeUnusedSongs: { type: "string", enum: ["yes"] }, songSearch: { type: "string", maxLength: 120 }, missingCcli: { type: "string", enum: ["yes"] }, songCalendarId: { type: "string", format: "uuid" } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;

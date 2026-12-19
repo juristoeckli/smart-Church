@@ -269,6 +269,8 @@ try {
     registerReports(reports, {
       pool: { query(sql, args) {
         // Module discovery normally checks public tables. This test uses temporary tables.
+        if (sql.includes("to_regclass('public.church_calendar_appointments')") && sql.includes("AS generations"))
+          return db.query(sql.replaceAll("public.church_calendar_", "pg_temp.church_calendar_"),args);
         if (sql.includes("to_regclass('public.worship_song_arrangements') IS NOT NULL AS present")) return {rows:[{present:true}]};
         if (sql.includes("AS \"absenceConflicts\"")) return {rows:[{absenceConflicts:true,eventRegistrations:true,eventServicePlan:true,worship:true}]};
         return db.query(sql,args);
