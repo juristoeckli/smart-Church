@@ -1,3 +1,4 @@
+import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "../churchtools-sync/event-assignee.js";
 import type { PoolClient } from "pg";
 import type { UserLanguage } from "@smart-church/contracts";
 
@@ -16,6 +17,22 @@ export async function loadStaffEmailRecipients(db: Pick<PoolClient, "query">, de
   );
   return new Map(rows.map(({ id, firstName, lastName }) => [id, { firstName, lastName }]));
 }
+
+const eligibleStaffSql = `SELECT DISTINCT person.id
+  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
+       WITH ORDINALITY position(item,ordinal)
+  JOIN contacts person ON person.id::text=lower(position.item->>'contactId')
+    AND person.department_id=event.department_id AND person.archived_at IS NULL
+  LEFT JOIN event_position_responses response ON response.event_id=event.id
+    AND response.position_index=position.ordinal-1 AND response.contact_id=person.id
+ WHERE COALESCE(response.status,position.item->>'sourceResponseStatus','pending')<>'declined'
+   AND position.item->>'churchToolsStaffingConcealed' IS DISTINCT FROM 'true'
+   AND position.item->>'churchToolsUnresolvedAssignee' IS DISTINCT FROM 'true'
+   AND NOT EXISTS (
+     SELECT 1 FROM (VALUES (position.item->>'sourceAssigneeName'), (position.item->>'sourcePastorName'),
+       (position.item->>'assigneeName')) labels(name)
+     WHERE trim(labels.name) IN ($3::text,$4::text)
+   )`;
 
 type EventStaffMail = { id: string; title: string; hasAgenda: boolean; staffIds: Set<string> };
 
@@ -40,19 +57,12 @@ export async function loadEventStaffMail(
     SELECT event.id,event.title,
       CASE WHEN jsonb_typeof(event.time_plan)='array' THEN jsonb_array_length(event.time_plan)>0 ELSE false END AS "hasAgenda",
       ARRAY(
-        SELECT DISTINCT person.id
-          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
-               WITH ORDINALITY position(item,ordinal)
-          JOIN contacts person ON person.id::text=lower(position.item->>'contactId')
-            AND person.department_id=event.department_id AND person.archived_at IS NULL
-          LEFT JOIN event_position_responses response ON response.event_id=event.id
-            AND response.position_index=position.ordinal-1 AND response.contact_id=person.id
-         WHERE COALESCE(response.status,position.item->>'sourceResponseStatus','pending')<>'declined'
+        ${eligibleStaffSql}
          ORDER BY person.id
       ) AS "staffIds"
       FROM service_events event
      WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
-     ORDER BY event.id`, [departmentId, eventIds]);
+     ORDER BY event.id`, [departmentId, eventIds, concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel]);
   return new Map(rows.map(row => [row.id, { ...row, staffIds: new Set(row.staffIds) }]));
 }
 
@@ -105,10 +115,8 @@ export async function loadStaffSongLists(
     FROM service_events event CROSS JOIN policy
     CROSS JOIN LATERAL (
       SELECT DISTINCT person.id AS contact_id, membership.user_id
-      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END) slot(value)
-      JOIN contacts person ON person.id::text=lower(slot.value->>'contactId')
-        AND person.department_id=event.department_id AND person.archived_at IS NULL
-      LEFT JOIN department_memberships membership ON membership.department_id=person.department_id AND membership.contact_id=person.id
+      FROM (${eligibleStaffSql}) person
+      LEFT JOIN department_memberships membership ON membership.department_id=event.department_id AND membership.contact_id=person.id
     ) staff
     CROSS JOIN LATERAL (
       SELECT song.title, arrangement.name AS arrangement,
@@ -126,7 +134,7 @@ export async function loadStaffSongLists(
       LIMIT ${maximumSongLines}
     ) song_item
     WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
-    ORDER BY event.id, staff.contact_id, song_item.ordinal`, [departmentId, eventIds]);
+    ORDER BY event.id, staff.contact_id, song_item.ordinal`, [departmentId, eventIds, concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel]);
   for (const row of rows) {
     const title = songListText(row.title, 160);
     if (!title) continue;

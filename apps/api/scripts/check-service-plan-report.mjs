@@ -1,3 +1,4 @@
+import { loadEventStaffMail, loadStaffSongLists } from "../src/modules/notifications/event-staff-mail.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
@@ -32,6 +33,24 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.equal(res.statusCode,200,res.body);
     return res;
   };
+  await db.query("BEGIN");
+  await db.query("ALTER TABLE worship_songs ADD active boolean DEFAULT true; ALTER TABLE worship_song_arrangements ADD active boolean DEFAULT true");
+  await db.query("UPDATE service_events SET positions=positions || $1::jsonb WHERE id=$2",[JSON.stringify([
+    {contactId:people[0],name:"Second duty"},
+    {contactId:people[2],sourceAssigneeName:"Name hidden in ChurchTools"},
+    {contactId:people[3],churchToolsUnresolvedAssignee:true},
+    {contactId:people[4],sourceResponseStatus:"declined"},
+    {contactId:people[5],sourcePastorName:"Assigned in ChurchTools (name unavailable)"}
+  ]),eventId]);
+  for (const lock of [false,true]) {
+    const mail=await loadEventStaffMail(db,dept,[eventId],lock);
+    assert.deepEqual([...mail.get(eventId).staffIds],[people[0]]);
+  }
+  const lists=await loadStaffSongLists(db,dept,[eventId]);
+  assert.equal(lists.size,1);
+  assert.equal(lists.get(people[0]+":").get(eventId).length,2);
+  await db.query("ROLLBACK");
+  console.log("PASS staff email preview and delivery eligibility, concealed and declined duties, duplicate roles and song lists");
   const result=(await run()).json();
   assert.deepEqual(result.eventLinks,[eventId,eventId,eventId]);
   assert.deepEqual(result.songLinks,[null,song,song]);
