@@ -94,7 +94,7 @@ export function reconcileChurchToolsStaffing(
     positions[index] = { ...saved, sourceResponseStatus: status };
     responsesUpdated++;
   }
-  const reviewReasons = { conflicts: 0, ambiguous: 0, roleChanged: 0, assigneeChanged: 0, missingRole: 0, unresolved: 0, overlap: 0 };
+  const reviewReasons = { capacity: 0, conflicts: 0, ambiguous: 0, roleChanged: 0, assigneeChanged: 0, missingRole: 0, unresolved: 0, overlap: 0 };
   let identityChanged = false;
   for (const candidate of candidates) {
     const { ref, concealed, position } = candidate;
@@ -241,6 +241,10 @@ export function reconcileChurchToolsStaffing(
       && (concealed ? label(row.name) === label(position.name) : sameRole(row, position)))) {
       if (!position) reviewReasons.missingRole++;
       else reviewReasons.overlap++;
+      continue;
+    }
+    if (!sourceOwnsRoster && positions.length >= 40) {
+      reviewReasons.capacity++;
       continue;
     }
     if (candidate.unresolvedAssignee) reviewReasons[candidate.identityConflict ? "conflicts" : "unresolved"]++;

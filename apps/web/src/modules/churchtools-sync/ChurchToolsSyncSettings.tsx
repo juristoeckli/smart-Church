@@ -271,7 +271,7 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
           ? <p>{mixedRosterNotice(staffingSummary.unmatchedPositions, staffingSummary.mixedEventsForReview)}</p> : null}
         <StaffingReviewEvents unresolved repair={{ csrfToken, t }} key={"unresolved:" + departmentId + ":" + status?.lastSyncAt}
           departmentId={departmentId} initial={{}} onOpenEvent={onOpenEvent} reload={load} />
-        <StaffingReviewEvents key={departmentId + ":" + status?.lastSyncAt + ":" + Boolean(staffingResult)} departmentId={departmentId}
+        <StaffingReviewEvents repair={{ csrfToken, t }} key={departmentId + ":" + status?.lastSyncAt + ":" + Boolean(staffingResult)} departmentId={departmentId}
           initial={staffingSummary} onOpenEvent={onOpenEvent} lastSyncAt={status?.lastSyncAt} reload={load} />
         {Boolean(staffingSummary.emptyRosterConflicts) && <p role="status">{emptyRosterWarnings[getActiveLanguage()]} ({staffingSummary.emptyRosterConflicts})</p>}
         {Boolean(staffingSummary.emptyRosterEvents?.length) && <ul>

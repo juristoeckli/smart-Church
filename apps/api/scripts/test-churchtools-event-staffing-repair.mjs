@@ -188,6 +188,15 @@ for (const override of [{churchToolsStaffingRef:undefined}, {churchToolsStaffing
   assert.deepEqual(append([local], [{ ...newPastor, ...override }]), {positions:[local],unmatched:1});
 }
 const full = Array.from({length:40}, (_,i)=>({name:"Local "+i}));
+const atLimit = reconcileChurchToolsStaffing(full,[pastor],false,scope);
+assert.deepEqual(atLimit.positions,full);
+assert.equal(atLimit.reviewReasons.capacity,1);
+assert.equal(atLimit.imported,0);
+const lastPlace = reconcileChurchToolsStaffing(full.slice(1),[pastor,band],false,scope);
+assert.equal(lastPlace.positions.length,40);
+assert.equal(lastPlace.imported,1);
+assert.equal(lastPlace.reviewReasons.capacity,1);
+assert.equal(reconcileChurchToolsStaffing(full,[pastor],true,scope).imported,1);
 assert.deepEqual(append(full, [newPastor]), {positions:full,unmatched:1});
 const secondPastor = {...newPastor, churchToolsStaffingRef:ref(73), sourceAssigneeName:"Second preacher"};
 assert.deepEqual(append([local], [newPastor,secondPastor]),{positions:[local,newPastor,secondPastor],unmatched:0});

@@ -44,6 +44,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
   const [role, setRole] = useState("");
   const [date, setDate] = useState("");
   const [applied, setApplied] = useState("");
+  const [outcomes, setOutcomes] = useState<Map<string, string[]>>(new Map());
   const [repairing,setRepairing] = useState(false);
   const [notice,setNotice] = useState<{ title: string; messages: string[] }>();
   const [loading, setLoading] = useState(false);
@@ -136,12 +137,27 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       return <li key={event.id}><ReviewServiceLink event={event} onOpenEvent={onOpenEvent}> ({event.unmatched})
         {event.roles?.length ? <small> · {event.roles.map(item => item.count > 1 ? item.name + " × " + item.count : item.name).join(", ")}</small> : null}
       </ReviewServiceLink>
-        {unresolved && repair?.csrfToken && <EventStaffingRefresh eventId={event.id} departmentId={departmentId}
+        {repair?.csrfToken && <EventStaffingRefresh eventId={event.id} departmentId={departmentId}
           csrfToken={repair.csrfToken} t={repair.t} disabled={loading || repairing}
           eventLabel={event.title + " " + event.date + " " + event.time}
-          onBusy={busy => { setRepairing(busy); if (busy) setNotice(undefined); }}
-          onMessages={messages => setNotice({title:event.title + " · " + formatUserDate(event.date) + " " + event.time,messages})}
-          onRefreshed={() => move(page,applied)} />}
+          onBusy={busy => {
+            setRepairing(busy);
+            if (!busy) return;
+            setNotice(undefined);
+            if (!unresolved) setOutcomes(previous => {
+              const next = new Map(previous);
+              next.delete(event.id);
+              return next;
+            });
+          }}
+          onMessages={messages => {
+            if (unresolved) setNotice({title:event.title + " · " + formatUserDate(event.date) + " " + event.time,messages});
+            else setOutcomes(previous => new Map(previous).set(event.id, messages));
+          }}
+          onRefreshed={async () => { if (unresolved) await move(page, applied); }} />}
+        {!unresolved && outcomes.has(event.id) && <div role="status">
+          {outcomes.get(event.id)?.map(message => <p key={message}>{message}</p>)}
+        </div>}
       </li>;
     })}</ul>
   </details>;
