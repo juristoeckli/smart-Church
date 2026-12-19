@@ -184,7 +184,7 @@ try {
   // Keep route transactions inside this fixture's rollback.
   const commands = { BEGIN:"SAVEPOINT create_link", COMMIT:"RELEASE SAVEPOINT create_link", ROLLBACK:"ROLLBACK TO SAVEPOINT create_link" };
   const savedEvent=randomUUID();
-  await db.query("INSERT INTO service_events(id,department_id,event_date,title,start_time) VALUES ($1,$2,'2026-12-13','Saved service','10:00')",[savedEvent,dept]);
+  await db.query("INSERT INTO service_events(id,department_id,event_date,title,start_time,end_time,location) VALUES ($1,$2,'2026-12-13','Saved service','10:00','11:15','Hall')",[savedEvent,dept]);
   let writable=false;
   const calendarApp = Fastify();
   const published = [];
@@ -213,6 +213,12 @@ try {
     writable=true;
     const cancelled=await create({linkedEventId:event});
     assert.equal(cancelled.statusCode,409,cancelled.body);
+    for (const changed of [{title:"Old title"},{place:"Old hall"},{allDay:true},
+      {startsAt:"2026-12-13T09:30:00"},{endsAt:"2026-12-13T11:45:00"}]) {
+      const stale=await create(changed);
+      assert.equal(stale.statusCode,409,stale.body);
+      assert.match(stale.json().error,/saved event changed/);
+    }
     assert.equal(published.length,0);
     assert.equal((await db.query("SELECT count(*)::int AS n FROM church_calendar_appointments WHERE title='Saved service'")).rows[0].n,0);
     const result = await create({});
@@ -236,6 +242,17 @@ try {
     await db.query("UPDATE church_calendar_appointments SET archived_at=now() WHERE linked_event_id=$1",[savedEvent]);
     const replacement=await create({});
     assert.equal(replacement.statusCode,201,replacement.body);
+    for (const [allDay,endTime,startsAt,endsAt] of [
+      [true,null,"2026-12-31T00:00:00","2027-01-01T00:00:00"],
+      [false,null,"2026-12-31T23:30:00","2027-01-01T00:30:00"],
+      [false,"01:45","2026-12-31T23:30:00","2027-01-01T01:45:00"],
+    ]) {
+      const linkedEventId=randomUUID();
+      await db.query("INSERT INTO service_events(id,department_id,event_date,title,start_time,end_time,is_all_day,location) VALUES ($1,$2,'2026-12-31','Saved service','23:30',$3,$4,'Hall')",[linkedEventId,dept,endTime,allDay]);
+      const overnight=await create({linkedEventId,allDay,startsAt,endsAt});
+      assert.equal(overnight.statusCode,201,overnight.body);
+    }
+    console.log("PASS stale event rejection, all-day and overnight calendar links");
     console.log("PASS duplicate editor link rejection, intentional extra appointments and archived link replacement");
     console.log("PASS calendar creation, read-only, cancelled and missing event rejection, event links and calendar index");
   } finally { await calendarApp.close(); }

@@ -1983,7 +1983,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (normalized.linkedEventId) {
         const activeEvent = await client.query(
           // Serialize editor requests before checking for an existing link in a fresh statement.
-          "SELECT 1 FROM service_events WHERE id=$1 AND department_id=$2 AND cancelled_at IS NULL FOR NO KEY UPDATE",
+          `SELECT title,location,is_all_day,
+                  to_char(CASE WHEN is_all_day THEN event_date::timestamp ELSE event_date + start_time END,
+                          'YYYY-MM-DD"T"HH24:MI:00') AS starts_at,
+                  to_char(CASE WHEN is_all_day THEN (event_date + 1)::timestamp
+                               WHEN end_time IS NULL THEN event_date + start_time + interval '1 hour'
+                               WHEN end_time <= start_time THEN (event_date + 1) + end_time
+                               ELSE event_date + end_time END, 'YYYY-MM-DD"T"HH24:MI:00') AS ends_at
+             FROM service_events WHERE id=$1 AND department_id=$2 AND cancelled_at IS NULL FOR NO KEY UPDATE`,
           [normalized.linkedEventId, departmentId],
         );
         if (!activeEvent.rowCount) {
@@ -1991,6 +1998,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           return responseError(reply, 409, "The linked event is no longer available.");
         }
         if (request.body.requireUnlinkedCalendar) {
+          // Only the event editor copies the saved schedule. Calendar drafts can intentionally differ.
+          const saved = activeEvent.rows[0];
+          if (saved.title.trim() !== normalized.title || (saved.location ?? "").trim() !== normalized.place
+            || Boolean(saved.is_all_day) !== Boolean(normalized.allDay)
+            || saved.starts_at !== normalized.startsAt || saved.ends_at !== normalized.endsAt) {
+            await client.query("ROLLBACK");
+            return responseError(reply, 409, "The saved event changed. Reload the event and review its details before creating an appointment.");
+          }
           const links = await loadServiceEventCalendarLinks(client, departmentId, normalized.linkedEventId,
             userId(request), hasGroupVisibility(request));
           if (links.some(link => link.calendarId === normalized.calendarId.toLowerCase())) {
