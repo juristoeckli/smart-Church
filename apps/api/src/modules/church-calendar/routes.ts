@@ -1,3 +1,4 @@
+import { calendarBookingChoices } from "./booking-choices.js";
 import { searchCalendarEvents } from "./service-event-calendar-index.js";
 import { buildServiceEventCalendarIndex, calendarLinksForService, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
 import { loadSelectedFactDefinitions } from "../../service-event-fact-selection.js";
@@ -682,6 +683,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return searchCalendarEvents(context.pool, departmentId, q, Number(offset), selected);
   });
 
+  app.get<{ Querystring: { q?: string; offset?: string } }>("/api/modules/church-calendar/booking-choices", async (request, reply) => {
+    if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
+    const departmentId = await context.resolveDepartmentId(request, reply);
+    if (!departmentId) return reply;
+    const { q = "", offset = "0" } = request.query;
+    if (typeof q !== "string" || q.length > 160 || typeof offset !== "string" || !/^\d{1,9}$/.test(offset))
+      return responseError(reply, 400, "Invalid booking search");
+    return calendarBookingChoices(context.pool, departmentId, userId(request),
+      isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), q, Number(offset));
+  });
+
   app.get("/api/modules/church-calendar/choices", async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     const departmentId = await context.resolveDepartmentId(request, reply);
@@ -701,8 +713,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const events = await context.pool.query<{ id: string; title: string; event_date: string }>(
       "SELECT id,title,event_date::text,to_char(start_time,'HH24:MI') AS time,location,cancelled_at IS NOT NULL AS cancelled FROM service_events WHERE department_id=$1 ORDER BY event_date DESC,start_time,title,id LIMIT 250", [departmentId]);
     const canSeeAllBookings = isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler"));
-    const bookings = await context.pool.query<{ id: string; purpose: string; starts_at: string }>(
-      `SELECT id,purpose,to_char(starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at FROM resource_bookings WHERE department_id=$1 AND status='approved' AND starts_at >= now()-interval '90 days' AND ($3 OR requested_by=$2) ORDER BY starts_at LIMIT 250`, [departmentId, userId(request), canSeeAllBookings]);
+    const bookings = await calendarBookingChoices(context.pool, departmentId, userId(request), canSeeAllBookings);
     const templatesInstalled = await context.pool.query<{ present: boolean }>("SELECT to_regclass('public.service_plan_templates') IS NOT NULL AS present");
     const canManageEvents = canManageServiceEvents(request);
     const servicePlanTemplates = canManageEvents && templatesInstalled.rows[0]?.present
@@ -719,7 +730,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const canManageGroups = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
     const registrationFormTemplates = canManageGroups && availability.signupGroupsAvailable
       ? await loadRegistrationTemplates(context.pool, departmentId) : [];
-    return { ...availability, registrationFormTemplates, groups: groups.rows, signupGroups, events: events.rows, resourceBookings: bookings.rows, servicePlanTemplates, staffingRoles, canSelectPeople };
+    return { ...availability, registrationFormTemplates, groups: groups.rows, signupGroups, events: events.rows, resourceBookings: bookings.items, moreBookings: bookings.more, servicePlanTemplates, staffingRoles, canSelectPeople };
   });
 
   app.get<{ Querystring: { q?: string; staffing?: boolean } }>("/api/modules/church-calendar/people", { schema: {

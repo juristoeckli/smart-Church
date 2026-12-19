@@ -1,3 +1,4 @@
+import { calendarBookingChoices } from "../src/modules/church-calendar/booking-choices.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -57,6 +58,26 @@ try {
   }
   assert.deepEqual(await searchCalendarEvents(db,randomUUID(),"",0,event),{ items:[],more:false,current:null });
   console.log("PASS calendar event paging, search, pinned selection and department isolation");
+  await db.query(`
+    CREATE TEMP TABLE bookable_resources(id uuid,department_id uuid,name text);
+    CREATE TEMP TABLE resource_bookings(id uuid,resource_id uuid,department_id uuid,requested_by uuid,status text,purpose text,starts_at timestamp);
+  `);
+  await db.query("INSERT INTO bookable_resources VALUES ($1,$2,'Studio')",[publicId,dept]);
+  await db.query(`INSERT INTO resource_bookings
+    SELECT gen_random_uuid(),$1,$2,$3,'approved','Practice',now()+i*interval '1 day' FROM generate_series(1,55) i`,[publicId,dept,viewer]);
+  await db.query(`INSERT INTO resource_bookings VALUES
+    (gen_random_uuid(),$1,$2,$3,'approved','Archive',now()-interval '100 days'),
+    (gen_random_uuid(),$1,$2,$3,'pending','Pending',now()),
+    (gen_random_uuid(),$1,$2,$4,'approved','Other',now())`,[publicId,dept,viewer,privateId]);
+  assert.equal((await calendarBookingChoices(db,dept,viewer,false)).more,true);
+  assert.equal((await calendarBookingChoices(db,dept,viewer,false,"",50)).items.length,5);
+  assert.equal((await calendarBookingChoices(db,dept,viewer,false,"studio",50)).items.length,6);
+  assert.equal((await calendarBookingChoices(db,dept,viewer,false,"archive")).items.length,1);
+  assert.equal((await calendarBookingChoices(db,dept,viewer,false,"other")).items.length,0);
+  assert.equal((await calendarBookingChoices(db,dept,viewer,true,"other")).items.length,1);
+  assert.equal((await calendarBookingChoices(db,dept,viewer,true,"pending")).items.length,0);
+  assert.equal((await calendarBookingChoices(db,randomUUID(),viewer,true)).items.length,0);
+  console.log("PASS resource search, historical bookings, pagination and booking permissions");
 } finally {
   await db.query("ROLLBACK");
   await db.end();

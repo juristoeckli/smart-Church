@@ -80,7 +80,7 @@ type Appointment = {
 };
 type ArchivedAppointment = { appointmentId: string; title: string; startsAt: string; calendarId: string; calendarName: string; calendarScope: Scope; ownerUserId: string | null };
 type ExtraDate = { startsAt: string; endsAt: string };
-type ChoiceSet = { registrationFormTemplates?: CalendarSignupTemplate[]; signupGroupsAvailable?: boolean; signupSchedulesAvailable?: boolean; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: CalendarEventChoice[]; resourceBookings: Array<{ id: string; purpose: string; starts_at: string }>; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
+type ChoiceSet = { registrationFormTemplates?: CalendarSignupTemplate[]; signupGroupsAvailable?: boolean; signupSchedulesAvailable?: boolean; groups: Array<{ id: string; name: string }>; signupGroups: Array<{ id: string; name: string; token: string }>; events: CalendarEventChoice[]; resourceBookings: BookingChoice[]; moreBookings?: boolean; servicePlanTemplates: Array<{ id: string; name: string; calendarId?: string | null; sermonSeries?: string; positions: ServicePosition[] }>; staffingRoles?: Array<StaffingRoleSlotDefinition & { onlyAssignFromGroups?: boolean }>; canSelectPeople?: boolean };
 type PersonChoice = { id: string; name: string; qualificationIds?: string[] };
 type Draft = AppointmentTimingDraft & { calendarId: string; title: string; subtitle: string; description: string; descriptionMarkdown?: string | null; place: string; url: string; internalOnly: boolean; tags: string; linkedEventId: string; resourceBookingIds: string[]; signupGroupId: string; responsibleContactId: string };
 const initialDraft = (): Draft => ({ timeZone: "", calendarId: "", title: "", subtitle: "", description: "", startsAt: "", endsAt: "", allDay: false, place: "", url: "", internalOnly: false, tags: "", repeat: false, frequency: "weekly", interval: 1, weekdays: [], weekday: 0, weekOfMonth: 1, endsOn: "", count: "", manualDates: "", linkedEventId: "", resourceBookingIds: [], signupGroupId: "", responsibleContactId: "" });
@@ -167,6 +167,59 @@ function savedCalendarSelection(key?: string): string[] | null {
     const value: unknown = JSON.parse(stored);
     return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string" && Boolean(id)))] : null;
   } catch { return null; }
+}
+
+type BookingChoice = { id: string; name?: string; purpose: string; starts_at: string };
+function bookingLabel(row: BookingChoice) {
+  return [row.starts_at.slice(0,16).replace("T"," "), row.name, row.purpose].filter(Boolean).join(" · ");
+}
+
+function CalendarBookingPicker({ headers, initial, more, linked, ids, onChange }: {
+  headers: Record<string,string>; initial: BookingChoice[]; more?: boolean; linked?: LinkedResourceBooking[];
+  ids: string[]; onChange: (ids: string[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [labels, setLabels] = useState<Record<string,string>>({});
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{ items: BookingChoice[]; more: boolean } | null>();
+  const search = !!query.trim() || offset > 0;
+  useEffect(() => {
+    setResult(undefined);
+    if (!search) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ q: query.trim(), offset: String(offset) });
+      api<NonNullable<typeof result>>("/api/modules/church-calendar/booking-choices?" + params, { headers })
+        .then(rows => { if (active) setResult(rows); })
+        .catch(() => { if (active) setResult(null); });
+    }, 220);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [headers, query, offset, retry, search]);
+  const page = search ? result : { items: initial, more };
+  return <fieldset>
+    <legend>Link approved resource bookings to the appointment ({ids.length}/10)</legend>
+    {ids.map(id => {
+      const row = initial.find(choice => choice.id === id);
+      const label = labels[id] ?? (row ? bookingLabel(row) : linked?.find(item => item.id === id)?.name ?? "Linked booking");
+      return <label key={id}><input type="checkbox" checked onChange={() => onChange(ids.filter(other => other !== id))} />{label}</label>;
+    })}
+    <label>Find bookings<input type="search" placeholder="Resource, purpose, date or time" maxLength={160} value={query}
+      onChange={event => { setOffset(0); setQuery(event.target.value); }} /></label>
+    <small>Search to include bookings older than 90 days.</small>
+    <div style={{ maxHeight: "14rem", overflowY: "auto" }}>
+      {page?.items.filter(row => !ids.includes(row.id)).map(row => <label key={row.id}>
+        <input type="checkbox" checked={false} disabled={ids.length >= 10} onChange={() => {
+          setLabels({ ...labels, [row.id]: bookingLabel(row) });
+          onChange([...ids, row.id]);
+        }} />{bookingLabel(row)}
+      </label>)}
+    </div>
+    <span role="status">{page === null ? "Booking search failed" : !page ? "Finding bookings…" : page.items.length ? "Bookings " + (offset+1) + "–" + (offset+page.items.length) : "No matching bookings"}</span>
+    {page === null && <button type="button" onClick={() => setRetry(retry+1)}>Retry booking search</button>}
+    {offset > 0 && <button type="button" onClick={() => setOffset(offset-50)}>Previous bookings</button>}
+    {page?.more && <button type="button" onClick={() => setOffset(offset+50)}>Next bookings</button>}
+  </fieldset>;
 }
 
 type CalendarEventChoice = { id: string; title: string; event_date: string; time?: string; location?: string; cancelled?: boolean };
@@ -1603,7 +1656,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           canEnable={signupSchedulesAvailable && savedSignupScheduleEligible}
           unavailableNote={signupGroupsAvailable && !signupSchedulesAvailable && savedSignupScheduleEligible
             ? <CalendarSignupGenerationNote reason="scheduling_unavailable" language={language} /> : undefined} />
-      }{(!editing?.recurrence || scope !== "occurrence") && <label>Link approved resource bookings to the appointment<select multiple value={draft.resourceBookingIds} onChange={(event) => setDraft({ ...draft, resourceBookingIds: Array.from(event.currentTarget.selectedOptions, (option) => option.value) })}>{choices.resourceBookings.map((booking) => <option key={booking.id} value={booking.id}>{booking.starts_at.slice(0,16).replace("T", " ")} · {booking.purpose}</option>)}</select><small>Hold Ctrl or Command to select multiple bookings.</small></label>}</>}
+      }{(!editing?.recurrence || scope !== "occurrence") && <CalendarBookingPicker key={departmentId} headers={headers} initial={choices.resourceBookings} more={choices.moreBookings} linked={editing?.resourceBookings} ids={draft.resourceBookingIds} onChange={resourceBookingIds => setDraft({ ...draft, resourceBookingIds })} />}</>}
       {newSignupReason && <CalendarSignupGenerationNote reason={newSignupReason} language={language} />}
       {signupDraftUnavailable && <div className="church-calendar-extra-date wide">
         {!newSignupReason && <CalendarSignupGenerationNote reason="scheduling_unavailable" language={language} />}
