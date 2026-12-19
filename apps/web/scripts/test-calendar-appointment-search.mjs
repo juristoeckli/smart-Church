@@ -1,3 +1,4 @@
+import { dutyLabels } from "../src/modules/church-calendar/duty-labels.ts";
 import assert from "node:assert/strict";
 import { matchesAppointment, dutyText } from "../src/modules/church-calendar/appointment-search.ts";
 
@@ -14,4 +15,10 @@ for (const [filter,query,expected] of [
 ]) assert.equal(matchesAppointment(appointment,query,filter,tags),expected,filter+" "+query);
 assert.equal(dutyText(appointment,"declined"),"");
 assert.equal(dutyText({title:"Empty",tags:[]},"open"),"");
+for (const labels of Object.values(dutyLabels)) {
+  assert.deepEqual(Object.keys(labels.filters),Object.keys(dutyLabels.en.filters));
+  assert.equal(dutyText(appointment,"pending",labels.status),"Video (" + labels.status.pending + ")");
+  assert.equal(matchesAppointment(appointment,labels.status.accepted,"accepted",tags,labels.status),true);
+  assert.equal(matchesAppointment(appointment,labels.status.accepted,"pending",tags,labels.status),false);
+}
 console.log("PASS appointment role, booking, tag and title searches");

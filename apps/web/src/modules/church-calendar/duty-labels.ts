@@ -1,0 +1,142 @@
+export const dutyLabels = {
+  "en": {
+    "filters": {
+      "all": "All appointments",
+      "open": "Open roles for me",
+      "mine": "My service assignments",
+      "pending": "My pending responses",
+      "accepted": "My accepted assignments",
+      "declined": "My declined assignments"
+    },
+    "status": {
+      "pending": "pending",
+      "accepted": "accepted",
+      "declined": "declined"
+    },
+    "team": "Service team",
+    "refresh": "Refresh team",
+    "retry": "Retry staffing",
+    "unavailable": "Staffing unavailable.",
+    "loading": "Loading team…",
+    "none": "No visible positions for this service.",
+    "show": "Show all positions",
+    "attention": "Unassigned, declined or pending",
+    "done": "No outstanding positions.",
+    "assigned": "Assigned",
+    "unassigned": "Unassigned",
+    "assignments": "Service assignments",
+    "export": "Export appointments",
+    "linked": "Linked service",
+    "cancelled": "Linked event cancelled",
+    "openEvent": "Open linked event",
+    "date": "Different service date.",
+    "time": "Different service time.",
+    "warning": "Responses and claims apply to the linked service.",
+    "allDay": "All day"
+  },
+  "de": {
+    "filters": {
+      "all": "Alle Termine",
+      "open": "Offene Dienste für mich",
+      "mine": "Meine Dienste",
+      "pending": "Meine ausstehenden Antworten",
+      "accepted": "Meine Zusagen",
+      "declined": "Meine Absagen"
+    },
+    "status": {
+      "pending": "ausstehend",
+      "accepted": "zugesagt",
+      "declined": "abgesagt"
+    },
+    "team": "Dienstteam",
+    "refresh": "Team aktualisieren",
+    "retry": "Erneut versuchen",
+    "unavailable": "Dienstplan nicht verfügbar.",
+    "loading": "Team wird geladen…",
+    "none": "Keine sichtbaren Dienste für diesen Anlass.",
+    "show": "Alle Dienste anzeigen",
+    "attention": "Unbesetzt, abgesagt oder ausstehend",
+    "done": "Keine offenen Dienste.",
+    "assigned": "Besetzt",
+    "unassigned": "Unbesetzt",
+    "assignments": "Dienste",
+    "export": "Termine exportieren",
+    "linked": "Verknüpfter Anlass",
+    "cancelled": "Verknüpfter Anlass abgesagt",
+    "openEvent": "Verknüpften Anlass öffnen",
+    "date": "Abweichendes Datum.",
+    "time": "Abweichende Uhrzeit.",
+    "warning": "Antworten und Übernahmen gelten für den verknüpften Anlass.",
+    "allDay": "Ganztägig"
+  },
+  "fr": {
+    "filters": {
+      "all": "Tous les rendez-vous",
+      "open": "Services disponibles pour moi",
+      "mine": "Mes services",
+      "pending": "Mes réponses en attente",
+      "accepted": "Mes services acceptés",
+      "declined": "Mes services refusés"
+    },
+    "status": {
+      "pending": "en attente",
+      "accepted": "accepté",
+      "declined": "refusé"
+    },
+    "team": "Équipe de service",
+    "refresh": "Actualiser l’équipe",
+    "retry": "Réessayer",
+    "unavailable": "Planning indisponible.",
+    "loading": "Chargement de l’équipe…",
+    "none": "Aucun poste visible pour cet événement.",
+    "show": "Afficher tous les postes",
+    "attention": "Vacants, refusés ou en attente",
+    "done": "Aucun poste en attente.",
+    "assigned": "Attribué",
+    "unassigned": "Non attribué",
+    "assignments": "Services",
+    "export": "Exporter les rendez-vous",
+    "linked": "Événement lié",
+    "cancelled": "Événement lié annulé",
+    "openEvent": "Ouvrir l’événement lié",
+    "date": "Date différente.",
+    "time": "Horaire différent.",
+    "warning": "Les réponses et les engagements concernent l’événement lié.",
+    "allDay": "Toute la journée"
+  },
+  "it": {
+    "filters": {
+      "all": "Tutti gli appuntamenti",
+      "open": "Ruoli disponibili per me",
+      "mine": "I miei servizi",
+      "pending": "Le mie risposte in sospeso",
+      "accepted": "I miei servizi accettati",
+      "declined": "I miei servizi rifiutati"
+    },
+    "status": {
+      "pending": "in sospeso",
+      "accepted": "accettato",
+      "declined": "rifiutato"
+    },
+    "team": "Squadra di servizio",
+    "refresh": "Aggiorna squadra",
+    "retry": "Riprova",
+    "unavailable": "Turni non disponibili.",
+    "loading": "Caricamento squadra…",
+    "none": "Nessun ruolo visibile per questo evento.",
+    "show": "Mostra tutti i ruoli",
+    "attention": "Liberi, rifiutati o in sospeso",
+    "done": "Nessun ruolo in sospeso.",
+    "assigned": "Assegnato",
+    "unassigned": "Non assegnato",
+    "assignments": "Turni di servizio",
+    "export": "Esporta appuntamenti",
+    "linked": "Evento collegato",
+    "cancelled": "Evento collegato annullato",
+    "openEvent": "Apri evento collegato",
+    "date": "Data diversa.",
+    "time": "Orario diverso.",
+    "warning": "Le risposte e le adesioni riguardano l’evento collegato.",
+    "allDay": "Tutto il giorno"
+  }
+};

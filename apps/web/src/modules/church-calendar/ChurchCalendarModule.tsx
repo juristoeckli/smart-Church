@@ -22,7 +22,8 @@ import { CalendarInitialSeriesAdjustments, duplicateInitialSeriesAdjustments, em
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, Printer, Repeat2, RotateCcw, Trash2, X } from "lucide-react";
 import { checkInAppointmentTarget } from "../../check-in-navigation";
-import { dutyFilters, dutyText, matchesAppointment, type DutyFilter } from "./appointment-search";
+import { dutyLabels } from "./duty-labels";
+import { dutyText, matchesAppointment, type DutyFilter } from "./appointment-search";
 import { CalendarDutyResponse } from "./CalendarDutyResponse";
 import { isGroupAccessChange } from "../../group-access-realtime";
 import type { ModuleContext } from "../../module-registry";
@@ -62,8 +63,8 @@ type LinkedResourceBooking = {
   coverage?: "full" | "partial" | "outside" | "unknown";
   leadInMinutes: number; cleanupMinutes: number; timeMismatch?: boolean; canManageStatus?: boolean; canEditLink?: boolean;
 };
-function serviceTimeLabel(timing: NonNullable<Appointment["serviceTiming"]>) {
-  return [timing.date, timing.start ? [timing.start,timing.end].filter(Boolean).join("–") : "All day", timing.timeZone].join(" · ");
+function serviceTimeLabel(timing: NonNullable<Appointment["serviceTiming"]>, allDay: string) {
+  return [timing.date, timing.start ? [timing.start,timing.end].filter(Boolean).join("–") : allDay, timing.timeZone].join(" · ");
 }
 type MeetingRequestScope = "all" | "mine" | "invitations";
 const requestLabels = { pending: "Awaiting response", accepted: "Accepted", declined: "Declined" } as const;
@@ -187,8 +188,8 @@ function savedCalendarSelection(key?: string): string[] | null {
   } catch { return null; }
 }
 
-function CalendarStaffing({ eventId, headers, realtime, csrfToken, onSaved }: {
-  csrfToken: string; onSaved: () => void;
+function CalendarStaffing({ labels = dutyLabels.en, eventId, headers, realtime, csrfToken, onSaved }: {
+  labels?: typeof dutyLabels.en; csrfToken: string; onSaved: () => void;
   eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
 }) {
   const [needsAttention, setNeedsAttention] = useState(false);
@@ -263,24 +264,24 @@ function CalendarStaffing({ eventId, headers, realtime, csrfToken, onSaved }: {
     setOpen(event.currentTarget.open);
     if (!event.currentTarget.open) setPositions(undefined);
   }}>
-    <summary className="church-calendar-signup-link">Service team</summary>
+    <summary className="church-calendar-signup-link">{labels.team}</summary>
     {open && claimNotice && <div role="status">{claimNotice}</div>}
-    {open && (positions === null ? <div role="status">Staffing unavailable. <button type="button" onClick={() => setRetry(retry+1)}>Retry staffing</button></div>
-      : !positions ? <div role="status">Loading team…</div>
-      : !positions.length ? <div>No visible positions for this service.</div>
+    {open && (positions === null ? <div role="status">{labels.unavailable} <button type="button" onClick={() => setRetry(retry+1)}>{labels.retry}</button></div>
+      : !positions ? <div role="status">{labels.loading}</div>
+      : !positions.length ? <div>{labels.none}</div>
       : <>
         <div>
           <button type="button" aria-pressed={needsAttention} onClick={() => setNeedsAttention(value => !value)}>
-            {needsAttention ? "Show all positions" : "Unassigned, declined or pending"} ({needsAttention ? positions.length : attention.length})
+            {needsAttention ? labels.show : labels.attention} ({needsAttention ? positions.length : attention.length})
           </button>
-          <button type="button" onClick={() => setRetry(value => value+1)}>Refresh team</button>
-          {needsAttention && !attention.length && <p role="status">No outstanding positions.</p>}
+          <button type="button" onClick={() => setRetry(value => value+1)}>{labels.refresh}</button>
+          {needsAttention && !attention.length && <p role="status">{labels.done}</p>}
         </div>
         {(needsAttention ? attention : positions).map(position => {
         const name = position.assigneeName || position.guestAssigneeName;
         return <div key={JSON.stringify([position.slot,position.name,position.contactId,position.responseStatus])}>
           <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>
-          <div>{name || (position.contactId ? "Assigned" : "Unassigned")}{position.responseStatus && " · " + position.responseStatus}</div>
+          <div>{name || (position.contactId ? labels.assigned : labels.unassigned)}{position.responseStatus && " · " + labels.status[position.responseStatus]}</div>
           {position.canClaim && csrfToken && <button type="button" className="button button-secondary"
             disabled={claiming !== undefined} onClick={() => void claim(position)}
             aria-label={translate("events.selfClaimRole").replace("{position}", () => position.name)}>
@@ -504,6 +505,8 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const listSearchInput = useRef<HTMLInputElement>(null);
   const listSearchText = listSearch?.scope === visibilityScope ? listSearch.value : "";
   const listSearchLabels = calendarListSearchText[language];
+  const labels = dutyLabels[language];
+  const dutyFilters = labels.filters;
   useEffect(() => setListSearch((current) => current?.scope === visibilityScope ? current : undefined), [visibilityScope]);
   function clearListSearch() {
     setListSearch(undefined);
@@ -770,7 +773,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const visibleAppointments = dutyFilter === "all" ? taggedAppointments : taggedAppointments.filter(item => dutyText(item, dutyFilter));
   const listQuery = listSearchText.trim().normalize("NFC").toLowerCase();
   const displayedAppointments = view === "list" && listQuery
-    ? visibleAppointments.filter(item => matchesAppointment(item,listQuery,dutyFilter,definitionsByKey))
+    ? visibleAppointments.filter(item => matchesAppointment(item,listQuery,dutyFilter,definitionsByKey,labels.status))
     : visibleAppointments;
 
   function toggleTag(key: string, label: string, checked: boolean) {
@@ -1364,9 +1367,9 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
     try {
       const data = calendarSnapshot(displayedAppointments.map(item => ({
         ...item,
-        roles: dutyFilter === "all" ? "" : dutyFilters[dutyFilter] + " · " + dutyText(item,dutyFilter),
-        linkedSchedule: item.linkedEventCancelled ? "Linked service cancelled" :
-          item.serviceTiming?.mismatch ? "Linked service · " + serviceTimeLabel(item.serviceTiming) : "",
+        roles: dutyFilter === "all" ? "" : dutyFilters[dutyFilter] + " · " + dutyText(item,dutyFilter,labels.status),
+        linkedSchedule: item.linkedEventCancelled ? labels.cancelled :
+          item.serviceTiming?.mismatch ? labels.linked + " · " + serviceTimeLabel(item.serviceTiming,labels.allDay) : "",
       })));
       const url = URL.createObjectURL(new Blob([data], { type: "text/calendar;charset=utf-8" }));
       const link = document.createElement("a");
@@ -1398,7 +1401,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       calendarNames: calendars.filter((calendar) => selectedCalendarIds.includes(calendar.id)).map(({ name }) => name),
       appointments: displayedAppointments.map((item) => ({
         date: displayStart(item).slice(0, 10), time: timeLabel(item), title: item.displayTitle ?? item.title,
-        subtitle: [item.subtitle, dutyFilter !== "all" && dutyText(item,dutyFilter), item.serviceTiming?.mismatch && "Linked service " + serviceTimeLabel(item.serviceTiming)].filter(Boolean).join(" · "), calendarName: item.calendarName, place: item.place, recurring: Boolean(item.recurrence),
+        subtitle: [item.subtitle, dutyFilter !== "all" && dutyText(item,dutyFilter,labels.status), item.serviceTiming?.mismatch && labels.linked + " " + serviceTimeLabel(item.serviceTiming,labels.allDay)].filter(Boolean).join(" · "), calendarName: item.calendarName, place: item.place, recurring: Boolean(item.recurrence),
       })),
     });
     const preview = window.open("", "_blank");
@@ -1449,14 +1452,14 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       {showBookingSummary && canOpenCheckIn(item) && <button type="button" className="church-calendar-event-link"
         aria-label={"Open Check-in for " + item.title} onClick={() => openCheckIn(item)}>Open Check-in</button>}
       {item.serviceTiming && !item.linkedEventCancelled && <div>
-        {item.serviceTiming.mismatch && <strong>Different service {item.serviceTiming.mismatch}. Responses and claims apply to the linked service. </strong>}
-        <small>Linked service · {serviceTimeLabel(item.serviceTiming)}</small>
+        {item.serviceTiming.mismatch && <strong>{labels[item.serviceTiming.mismatch]} {labels.warning} </strong>}
+        <small>{labels.linked} · {serviceTimeLabel(item.serviceTiming,labels.allDay)}</small>
       </div>}
-      {item.linkedEventCancelled && <span className="church-calendar-signup-link">Linked event cancelled</span>}
-      {dutyFilter === "open" && item.openRoles?.length ? <strong>Open roles · {dutyText(item,dutyFilter)}</strong> : null}
-      {dutyFilter !== "open" && item.myDuties?.length ? <strong>My service roles · {dutyText(item,dutyFilter)}</strong> : null}
-      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} csrfToken={csrfToken} onSaved={() => { void load(); }} />}
-      {linkedEventId && onNavigateEntity && <button type="button" className="church-calendar-event-link" aria-label={`Open event for ${item.title}`} onClick={() => onNavigateEntity("event", linkedEventId)}>Open linked event</button>}
+      {item.linkedEventCancelled && <span className="church-calendar-signup-link">{labels.cancelled}</span>}
+      {dutyFilter === "open" && item.openRoles?.length ? <strong>{labels.filters.open} · {dutyText(item,dutyFilter,labels.status)}</strong> : null}
+      {dutyFilter !== "open" && item.myDuties?.length ? <strong>{labels.filters.mine} · {dutyText(item,dutyFilter,labels.status)}</strong> : null}
+      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing labels={labels} key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} csrfToken={csrfToken} onSaved={() => { void load(); }} />}
+      {linkedEventId && onNavigateEntity && <button type="button" className="church-calendar-event-link" aria-label={`${labels.openEvent} ${item.title}`} onClick={() => onNavigateEntity("event", linkedEventId)}>{labels.openEvent}</button>}
     </>;
   }
   function listAppointment(item: Appointment) {
@@ -1530,7 +1533,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
           <optgroup label="Named time zones">{viewerTimeZones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}</optgroup>
         </select>
       </label>
-      <label>Service assignments<select value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>
+      <label>{labels.assignments}<select value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>
         {Object.entries(dutyFilters).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       <label>Meeting request display<select value={meetingRequests} onChange={(event) => selectMeetingRequestScope(event.target.value as MeetingRequestScope)}>
@@ -1605,7 +1608,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
       <section className="church-calendar-main"><div className="church-calendar-toolbar"><div className="church-calendar-date-nav"><button type="button" className="icon-button" aria-label="Previous" onClick={() => move(-1)}><ChevronLeft size={18} /></button><button type="button" className="icon-button" aria-label="Next" onClick={() => move(1)}><ChevronRight size={18} /></button><h2>{view === "year" ? anchor.getFullYear() : monthLabel(anchor, language)}</h2><button type="button" className="church-calendar-today" onClick={() => setAnchor(todayInZone(viewerZone))}>Today</button></div><div className="church-calendar-views" role="group" aria-label="Calendar view">{(["day", "week", "month", "year", "list"] as View[]).map((item) => <button type="button" key={item} className={view === item ? "active" : ""} aria-pressed={view === item} onClick={() => setView(item)}>{item[0].toUpperCase()+item.slice(1)}</button>)}</div>{dayOrWeek && <label className="church-calendar-check"><input type="checkbox" checked={compact} onChange={(event) => setCompact(event.target.checked)} /> Compact layout</label>}<button type="button" className="button button-secondary" disabled={loading || loadedPrintScope !== printScope} onClick={printCalendar}><Printer size={15} /> Print calendar</button>
         <button type="button" className="button button-secondary" disabled={loading || loadedPrintScope !== printScope || !displayedAppointments.length}
           title="Download the current appointment results as a one-time calendar file" onClick={downloadAppointments}>
-          Export appointments (.ics) · {displayedAppointments.length}
+          {labels.export} (.ics) · {displayedAppointments.length}
         </button></div>
         {view === "list" && <div className="church-calendar-list-search" role="search" aria-label={listSearchLabels.label}>
           <label>{listSearchLabels.label}<input ref={listSearchInput} type="search" placeholder={calendarSearchHint[language]} value={listSearchText} maxLength={160}
