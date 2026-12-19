@@ -53,7 +53,11 @@ export async function refreshEventStaffing(eventId: string, departmentId: string
   if (typeof result.sourcePositions === "number" && typeof result.savedPositions === "number") {
     updates.push(staffingPositionCounts(result.sourcePositions, result.savedPositions));
   }
-  return updates;
+  return {
+    messages: updates,
+    needsReview: review > 0 || result.catalog === "limited" || result.status === "review_required"
+      || result.status === "no_visible_staffing" || result.sourcePositions === 0,
+  };
 }
 
 export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t, disabled, eventLabel, onBusy, onMessages }: {
@@ -75,7 +79,7 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
     setMessages([]);
     setError("");
     try {
-      const updates = await refreshEventStaffing(eventId, departmentId, csrfToken, t);
+      const { messages: updates } = await refreshEventStaffing(eventId, departmentId, csrfToken, t);
       // A scheduled sync or another administrator may have updated this event already.
       onMessages?.(updates);
       await onRefreshed();
