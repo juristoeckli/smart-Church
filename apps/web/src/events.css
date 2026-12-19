@@ -2,6 +2,10 @@
 .event-next-others{margin-top:6px;max-width:210px;font-size:12px}
 .event-next-others summary{cursor:pointer}
 .event-next-others .event-next-open{display:grid;gap:2px;width:100%;padding:7px 0;border-top:1px solid currentColor;overflow-wrap:anywhere}
+.event-staffing-presets{max-width:100%;overflow-wrap:anywhere;font-size:12px}
+.event-staffing-presets summary{cursor:pointer}
+.event-staffing-presets[open]{flex-basis:100%;padding:10px}
+.event-staffing-presets .form-actions{flex-wrap:wrap;justify-content:flex-start;margin-top:8px}
 .event-next-open:hover{text-decoration:underline}
 .event-gathering-leaders{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.35;margin-top:3px}
 .event-next-card .event-gathering-leaders{max-width:210px;white-space:normal}

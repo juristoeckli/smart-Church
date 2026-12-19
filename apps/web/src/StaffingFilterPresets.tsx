@@ -1,0 +1,76 @@
+import { useState } from "react";
+import { getActiveLanguage } from "./i18n";
+import { teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+
+export type StaffingPreset = {
+  period: "upcoming" | "all" | "past" | "range";
+  from: string; to: string; category: string; role: string; responsible: string;
+  status: string; staffing: "all" | "mine" | "requested" | "emptyChurchTools" | TeamStaffingFilter;
+  showHidden: boolean;
+};
+type Saved = StaffingPreset & { name: string };
+
+const labels = {
+  en: ["Saved staffing filters", "Filter name", "Save", "Apply", "Delete", "This filter is unavailable. Check the dates, role, person or view.", "Could not save filters on this device.", "Saved on this device. Search, calendar filters and marked events stay unchanged."],
+  de: ["Gespeicherte Dienstfilter", "Filtername", "Speichern", "Anwenden", "Löschen", "Filter nicht verfügbar. Prüfe Datum, Dienst, Person oder Ansicht.", "Speichern auf diesem Gerät fehlgeschlagen.", "Auf diesem Gerät gespeichert. Suche, Kalenderfilter und markierte Termine bleiben unverändert."],
+  fr: ["Filtres de service enregistrés", "Nom du filtre", "Enregistrer", "Appliquer", "Supprimer", "Filtre indisponible. Vérifiez les dates, le rôle, la personne ou la vue.", "Enregistrement impossible sur cet appareil.", "Sur cet appareil. La recherche, les filtres de calendrier et les événements cochés restent inchangés."],
+  it: ["Filtri di servizio salvati", "Nome filtro", "Salva", "Applica", "Elimina", "Filtro non disponibile. Controlla date, ruolo, persona o vista.", "Salvataggio su questo dispositivo non riuscito.", "Su questo dispositivo. Ricerca, filtri calendario ed eventi selezionati restano invariati."],
+};
+
+function valid(row: Saved) {
+  const date = (value: string) => !value || (/^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString().slice(0, 10) === value);
+  return row && typeof row.name === "string" && row.name.trim().length > 0 && row.name.length <= 60
+    && [row.from, row.to, row.category, row.role, row.responsible, row.staffing].every(value => typeof value === "string")
+    && ["upcoming", "all", "past", "range"].includes(row.period) && ["", "scheduled", "cancelled"].includes(row.status)
+    && date(row.from) && date(row.to) && (!row.from || !row.to || row.to >= row.from)
+    && ["all", "mine", "requested", "emptyChurchTools", ...Object.keys(teamStaffingFilters)].includes(row.staffing)
+    && typeof row.showHidden === "boolean";
+}
+
+function read(key: string): Saved[] {
+  try {
+    const rows = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(rows) ? rows.filter(valid) : [];
+  } catch { return []; }
+}
+
+export function StaffingFilterPresets({ storageKey, current, available, apply }: {
+  storageKey: string; current: StaffingPreset;
+  available: (row: StaffingPreset) => boolean; apply: (row: StaffingPreset) => void;
+}) {
+  const [heading, nameLabel, save, use, remove, unavailable, failed, hint] = labels[getActiveLanguage()];
+  const [rows, setRows] = useState(() => read(storageKey));
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const draft = { ...current, name: name.trim() };
+  function persist(next: Saved[]) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      setRows(next);
+      setError("");
+      setName("");
+    } catch { setError(failed); }
+  }
+  return <details className="event-staffing-presets">
+    <summary>{heading} ({rows.length})</summary>
+    <small>{hint}</small>
+    <form className="form-actions" onSubmit={event => {
+      event.preventDefault();
+      if (valid(draft) && !rows.some(row => row.name === draft.name)) persist([...rows, draft]);
+    }}>
+      <label>{nameLabel}<input maxLength={60} required value={name} onChange={e => setName(e.target.value)} /></label>
+      <button className="button button-secondary" disabled={!valid(draft) || rows.some(row => row.name === draft.name)}>{save}</button>
+    </form>
+    {rows.map(row => <div className="form-actions" key={row.name}>
+      <strong data-no-translate>{row.name}</strong>
+      <button type="button" className="button button-secondary" onClick={() => {
+        if (!available(row)) return setError(unavailable);
+        setError("");
+        apply(row);
+      }}>{use}</button>
+      <button type="button" className="button button-quiet" onClick={() => persist(rows.filter(entry => entry !== row))}>{remove}</button>
+    </div>)}
+    {error && <p role="alert">{error}</p>}
+  </details>;
+}
