@@ -4068,13 +4068,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           if (stale.rowCount) redacted = new Set([...stale.rows.map(row => row.position_index),
             ...concealedIndexes.filter(index => result.positions[index] !== previous[index])]).size;
         }
-        if (imported || filled || result.redacted || result.adopted || result.identityChanged) {
+        if (imported || filled || result.redacted || result.adopted || result.responsesUpdated || result.identityChanged) {
           await db.query("UPDATE service_events SET positions=$3::jsonb,updated_at=now() WHERE id=$1 AND department_id=$2",
             [eventId, dept, JSON.stringify(result.positions)]);
         }
         await db.query("COMMIT");
-        const status = imported || filled || redacted ? "updated" : reviewRequired ? "review_required" : candidates.length ? "current" : "no_visible_staffing";
-        return { imported, filled, redacted, reviewRequired, ...(reviewRequired ? { reviewReasons: result.reviewReasons } : {}), catalog, status };
+        const status = imported || filled || redacted || result.responsesUpdated ? "updated" : reviewRequired ? "review_required" : candidates.length ? "current" : "no_visible_staffing";
+        return { imported, filled, redacted, ...(result.responsesUpdated ? { responsesUpdated: result.responsesUpdated } : {}), reviewRequired, ...(reviewRequired ? { reviewReasons: result.reviewReasons } : {}), catalog, status };
       } catch (error) {
         await db.query("ROLLBACK");
         throw error;

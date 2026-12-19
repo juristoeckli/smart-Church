@@ -47,6 +47,25 @@ const cleared = reconcileChurchToolsStaffing(unknownResult.positions,[{...unknow
 assert.equal(cleared.positions[0].churchToolsUnresolvedAssignee,undefined);
 const fill = reconcileChurchToolsStaffing([vacant, vacantPastor], [accepted, pastor], true, scope);
 assert.equal(fill.filled, 2);
+assert.equal(fill.responsesUpdated,0);
+const pendingSlot = { ...fill.positions[0], sourceResponseStatus:"pending", responseStatus:"declined" };
+const responseUpdate = reconcileChurchToolsStaffing([pendingSlot],[accepted],true,scope);
+assert.equal(responseUpdate.responsesUpdated,1);
+assert.equal(responseUpdate.filled,0);
+assert.equal(responseUpdate.positions[0].sourceResponseStatus,"accepted");
+assert.equal(responseUpdate.positions[0].responseStatus,"declined");
+assert.equal(pendingSlot.sourceResponseStatus,"pending");
+assert.equal(reconcileChurchToolsStaffing(responseUpdate.positions,[accepted],true,scope).responsesUpdated,0);
+const pendingAgain = reconcileChurchToolsStaffing(responseUpdate.positions,[{...accepted,position:{...accepted.position,sourceResponseStatus:"pending"}}],true,scope);
+assert.equal(pendingAgain.responsesUpdated,1);
+assert.equal(pendingAgain.positions[0].sourceResponseStatus,"pending");
+for (const override of [{contactId:"another-contact"},{sourceResponseStatus:undefined},{name:"Audio"},{sourceResponseStatus:"invalid"}]) {
+  const result = reconcileChurchToolsStaffing([pendingSlot],[{...accepted,position:{...accepted.position,...override}}],true,scope);
+  assert.equal(result.responsesUpdated,0);
+  assert.equal(result.positions[0].sourceResponseStatus,"pending");
+}
+assert.equal(reconcileChurchToolsStaffing([pendingSlot],[accepted,accepted],true,scope).responsesUpdated,0);
+console.log("PASS staffing response refresh, local preservation, changed contacts and repeated sync");
 assert.equal(fill.imported, 0);
 assert.equal(fill.reviewRequired, 0);
 assert.equal(fill.positions[0].contactId, contactId);

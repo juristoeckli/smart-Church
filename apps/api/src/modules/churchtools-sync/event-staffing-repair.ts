@@ -81,6 +81,16 @@ export function reconcileChurchToolsStaffing(
   let redacted = 0;
   let filled = 0;
   let adopted = 0;
+  let responsesUpdated = 0;
+  function syncResponse(index: number, incoming: StoredChurchToolsStaffingPosition) {
+    const saved = positions[index];
+    const status = incoming.sourceResponseStatus;
+    if ((status !== "pending" && status !== "accepted") || status === saved.sourceResponseStatus) return;
+    if (!incoming.contactId && !label(incoming.sourceAssigneeName)) return;
+    if ((saved.contactId || incoming.contactId) && saved.contactId !== incoming.contactId) return;
+    positions[index] = { ...saved, sourceResponseStatus: status };
+    responsesUpdated++;
+  }
   const reviewReasons = { ambiguous: 0, roleChanged: 0, assigneeChanged: 0, missingRole: 0, unresolved: 0, overlap: 0 };
   let identityChanged = false;
   for (const candidate of candidates) {
@@ -155,6 +165,7 @@ export function reconcileChurchToolsStaffing(
       else if (candidate.unresolvedAssignee) reviewReasons.unresolved++;
       else if (!matchingRole) reviewReasons.roleChanged++;
       else if (!confirmed) reviewReasons.assigneeChanged++;
+      if (confirmed && position && !vacant) syncResponse(index,position);
       const nextServiceRef = confirmed ? position.churchToolsStaffingServiceRef : undefined;
       if (currentPosition.churchToolsStaffingServiceRef !== nextServiceRef
         || (confirmed && currentPosition.churchToolsStaffingConcealed)) {
@@ -195,6 +206,7 @@ export function reconcileChurchToolsStaffing(
         const { sourceAssignmentId: _legacyId, ...role } = row;
         positions[index] = { ...role, churchToolsManaged: true, churchToolsStaffingRef: ref,
           ...(position.churchToolsStaffingServiceRef ? { churchToolsStaffingServiceRef: position.churchToolsStaffingServiceRef } : {}) };
+        syncResponse(index,position);
         adopted++;
       }
     }
@@ -215,7 +227,7 @@ export function reconcileChurchToolsStaffing(
     imported++;
   }
   const reviewRequired = Object.values(reviewReasons).reduce((total, count) => total + count, 0);
-  return { positions, imported, filled, redacted, adopted, reviewRequired, reviewReasons, concealedIndexes, identityChanged };
+  return { positions, imported, filled, redacted, adopted, responsesUpdated, reviewRequired, reviewReasons, concealedIndexes, identityChanged };
 }
 
 // Refresh only source-owned slots proven equivalent by their occurrence assignment ID.
