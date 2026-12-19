@@ -44,13 +44,15 @@ function sameSongs(first: readonly string[], second: readonly string[]) {
   return first.length === second.length && first.every((id, i) => id === second[i]);
 }
 
+const eligibleSongReviewSql = `(event.cancelled_at IS NULL AND CASE WHEN event.is_all_day OR event.end_time IS NULL THEN
+        event.event_date < (statement_timestamp() AT TIME ZONE COALESCE(zone.name,'UTC'))::date
+      ELSE ((event.event_date + event.end_time + CASE WHEN event.end_time < event.start_time
+        THEN interval '1 day' ELSE interval '0' END) AT TIME ZONE COALESCE(zone.name,'UTC')) <= statement_timestamp() END)`;
+
 async function readEvent(db: Database, session: Session, lock = false) {
   const { rows: [event] } = await db.query<EventRow>(`
     SELECT event.time_plan,event.song_usage_review,
-      (event.cancelled_at IS NULL AND CASE WHEN event.is_all_day OR event.end_time IS NULL THEN
-        event.event_date < (statement_timestamp() AT TIME ZONE COALESCE(zone.name,'UTC'))::date
-      ELSE ((event.event_date + event.end_time + CASE WHEN event.end_time < event.start_time
-        THEN interval '1 day' ELSE interval '0' END) AT TIME ZONE COALESCE(zone.name,'UTC')) <= statement_timestamp() END) AS eligible
+      ${eligibleSongReviewSql} AS eligible
     FROM service_events event
     JOIN departments department ON department.id=event.department_id
     LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
@@ -98,7 +100,7 @@ function reviewResponse(session: Session, event: EventRow, planned: readonly str
 export function registerEventSongUsageReviewRoutes(app: FastifyInstance, {
   pool, available, resolveScope, validateMutation, lockDepartmentForWrite,
 }: Dependencies) {
-  async function scope(request: FastifyRequest<{ Params: Params }>, reply: FastifyReply): Promise<Session | null> {
+  async function access(request: FastifyRequest, reply: FastifyReply) {
     reply.header("Cache-Control", "private, no-store");
     if (!pool || !available()) {
       reply.code(503).send({ error: "The song usage review is unavailable." });
@@ -111,7 +113,33 @@ export function registerEventSongUsageReviewRoutes(app: FastifyInstance, {
       reply.code(403).send({ error: "You cannot access this song usage review." });
       return null;
     }
-    return { departmentId: departmentId.toLowerCase(), userId, eventId: request.params.id.toLowerCase() };
+    return { departmentId: departmentId.toLowerCase(), userId };
+  }
+
+  app.get("/api/events/reviews/song-usage", async (request, reply) => {
+    const viewer = await access(request, reply);
+    if (!viewer) return;
+    const { rows } = await pool!.query<{ id: string; reviewed: boolean }>(`
+      SELECT event.id,event.song_usage_review IS NOT NULL AS reviewed
+      FROM service_events event
+      JOIN departments department ON department.id=event.department_id
+      LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
+      WHERE event.department_id=$1 AND ${eligibleSongReviewSql}
+        AND (event.song_usage_review IS NOT NULL OR EXISTS (
+          SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array'
+            THEN event.time_plan ELSE '[]'::jsonb END) item(value)
+          JOIN worship_songs song ON song.department_id=event.department_id
+            AND song.id::text=lower(item.value->>'songId')
+          WHERE item.value->>'songRestricted' IS DISTINCT FROM 'true'
+            AND item.value->>'isSectionHeading' IS DISTINCT FROM 'true'
+            AND ${worshipSongCategoryAccessSql("song", "$1", "$2", "view")}
+        ))`, [viewer.departmentId, viewer.userId]);
+    return rows;
+  });
+
+  async function scope(request: FastifyRequest<{ Params: Params }>, reply: FastifyReply): Promise<Session | null> {
+    const viewer = await access(request, reply);
+    return viewer && { ...viewer, eventId: request.params.id.toLowerCase() };
   }
 
   app.get<{ Params: Params }>(path, { schema: { params } }, async (request, reply) => {

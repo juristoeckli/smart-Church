@@ -25,7 +25,8 @@ const comparisonLabels = {
 const maxSongs = 100;
 const maxSearchResults = 50;
 
-export function EventSongUsageReview({ eventId, departmentId, csrfToken, songs }: {
+export function EventSongUsageReview({ eventId, departmentId, csrfToken, songs, onSaved }: {
+  onSaved?: () => void;
   eventId: string; departmentId: string; csrfToken: string; songs: readonly WorshipSong[];
 }) {
   const headingId = useId();
@@ -88,6 +89,7 @@ export function EventSongUsageReview({ eventId, departmentId, csrfToken, songs }
         throw new Error(result.error ?? translate("events.songUsageReviewSaveFailed"));
       }
       setReview(result);
+      onSaved?.();
       setDraft(result.songIds);
       setQuery("");
       setNotice(translate(songIds === null ? "events.songUsageReviewCleared" : "events.songUsageReviewSaved"));

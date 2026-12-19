@@ -125,12 +125,27 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
       assert.equal(response.statusCode,200,response.body);
       return response.json();
     };
+    const reviewIndex=async ()=>{
+      const response=await reviewApp.inject({url:"/api/events/reviews/song-usage"});
+      assert.equal(response.statusCode,200,response.body);
+      assert.equal(response.headers["cache-control"],"private, no-store");
+      return response.json().filter(row=>row.id===eventId);
+    };
+    await db.query("UPDATE service_events SET event_date='2020-01-01',song_usage_review=NULL WHERE id=$1",[eventId]);
     const hidden=await reviewPlan([restrictedItem,{isSectionHeading:true,songId:song}]);
     assert.deepEqual(hidden.plannedSongIds,[]);
     assert.deepEqual(hidden.songs,[]);
+    assert.deepEqual(await reviewIndex(),[]);
     const repeated=await reviewPlan([restrictedItem,{songId:song},{songId:song}]);
     assert.deepEqual(repeated.plannedSongIds,[song]);
     assert.deepEqual(repeated.songIds,[song]);
+    assert.deepEqual(await reviewIndex(),[{id:eventId,reviewed:false}]);
+    await db.query("UPDATE service_events SET song_usage_review=$1 WHERE id=$2",[{songIds:[]},eventId]);
+    assert.deepEqual(await reviewIndex(),[{id:eventId,reviewed:true}]);
+    await db.query("UPDATE service_events SET cancelled_at=now() WHERE id=$1",[eventId]);
+    assert.deepEqual(await reviewIndex(),[]);
+    await db.query("UPDATE service_events SET cancelled_at=NULL,event_date=current_date+10 WHERE id=$1",[eventId]);
+    assert.deepEqual(await reviewIndex(),[]);
     console.log("PASS usage review excludes restricted songs and headings and counts a visible reprise once");
   } finally { await db.query("ROLLBACK"); await reviewApp.close(); }
   console.log("PASS default arrangement in plans, restricted item privacy in JSON and Excel, automatic usage exclusions");

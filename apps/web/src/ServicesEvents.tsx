@@ -72,6 +72,7 @@ import { isRestrictedStaffingRole, restrictedStaffingRoleIds, useStaffingRoleCan
 import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
 import { EventAgendaTitle } from "./EventAgendaTitle";
 import { EventAgendaDelete } from "./EventAgendaDelete";
+import { useSongReviewFilter } from "./useSongReviewFilter";
 import { EventSongUsageReview } from "./EventSongUsageReview";
 import { CalendarStaffing, OwnCalendarDuty } from "./OwnCalendarDuty";
 import { servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
@@ -1115,16 +1116,19 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const thisMonthCount = events.filter((event) => event.eventDate.startsWith(currentMonth) && event.eventDate >= today).length;
   const range = useMemo(() => customRange ?? schedulePeriod(today, "month"), [customRange, today]);
   const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
+  const { ids: reviewIds, control: reviewControl, refresh: refreshReviews } = useSongReviewFilter(
+    canManage && scheduleView === "list" && eventsDepartmentId === departmentId ? departmentId : "", events, () => setFilter("all"));
   const filteredEvents = useMemo(() => {
     const terms = eventSearchTerms(query);
     const filtered = events.filter((event) => {
+      if (reviewIds && !reviewIds.has(event.id)) return false;
       const matchesFilter = scheduleView === "attendance" || filter === "all" || (filter === "range" ? withinScheduleRange(event.eventDate, range) : filter === "upcoming" ? event.eventDate >= today : event.eventDate < today);
       const matchesQuery = !terms.length || matchesEventSearch(event, staffNames, terms, eventKindLabel(event.kind), formatEventDate(event.eventDate));
       return matchesFilter && matchesQuery && eventMatchesCalendar(calendarIndex, calendarFilter, event.id)
         && eventMatchesAppointmentTags(calendarIndex, calendarFilter, appointmentTags, event.id);
     });
     return scheduleView !== "attendance" && filter === "past" ? filtered.reverse() : filtered;
-  }, [events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
+  }, [reviewIds, events, staffNames, filter, range, query, scheduleView, today, calendarIndex, calendarFilter, appointmentTags]);
   const staffingCategories = new Map(staffingCategoryDirectory.categories.map(category => [category.key, category]));
   const assignedCategoryNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -2023,7 +2027,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       <section className="directory-card">
         <div className="directory-heading"><div><h2>{translate("events.schedule")}</h2><p>{translate("events.scheduleDescription")}</p></div></div>
         <div className="directory-toolbar event-toolbar">
-          <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
+          <div className="search-field"><Search size={17} /><input aria-label={translate("events.searchLabel")} placeholder={translate("events.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} /></div>{reviewControl}{canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
           <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
           <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} />
           {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
@@ -2247,7 +2251,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       {canManage && canEmailStaff && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && !detailsEvent.importedFrom &&
         <EventParticipantUpdates key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} />}
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
-        <EventSongUsageReview key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
+        <EventSongUsageReview onSaved={refreshReviews} key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
       {hasSongSequence && <EventSongSequence key={departmentId + ":" + detailsEvent.id} title={detailsEvent.title}
         departmentId={departmentId} localFiles={Boolean(worshipFileAccess)} importedFiles={canViewChurchToolsArrangementFiles}
