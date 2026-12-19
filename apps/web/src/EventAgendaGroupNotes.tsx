@@ -1,5 +1,5 @@
 import { noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
-import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
+import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
 import { Fragment, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage } from "./i18n";
 import { ArrowDown, ArrowUp, Pencil, Plus, X } from "lucide-react";
@@ -34,6 +34,13 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
   rows: AgendaRow[]; t: (message: string) => string;
 }) {
   const table = useRef<HTMLTableElement>(null);
+  const [pdfState, setPdfState] = useState<"idle" | "working" | "failed">("idle");
+  const [pdfLabel, pdfFailure, pdfNotes] = {
+    en: ["Download my view (PDF)", "Could not create the PDF. Please retry.", "Team notes"],
+    de: ["Meine Ansicht herunterladen (PDF)", "PDF konnte nicht erstellt werden. Bitte erneut versuchen.", "Teamnotizen"],
+    fr: ["Télécharger ma vue (PDF)", "Création du PDF impossible. Réessayez.", "Notes des équipes"],
+    it: ["Scarica la mia vista (PDF)", "Impossibile creare il PDF. Riprova.", "Note dei gruppi"],
+  }[getActiveLanguage()];
   const [blocked, setBlocked] = useState(false);
   const [print, warning] = printLabels[getActiveLanguage()];
   const { focus, setFocus } = noteView;
@@ -221,6 +228,17 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
         onClick={() => {
           if (table.current) downloadAgendaView(table.current, [title, context, choicesForView.find(choice => choice.id === selected)?.label ?? all].join("-"));
         }}>{downloadLabels[getActiveLanguage()]}</button>
+      <button className="button button-secondary" type="button"
+        disabled={pdfState === "working" || loading || managingColumns || draftChanged || Boolean(error) || (filtered && !visible.size)}
+        onClick={() => {
+          if (!table.current) return;
+          setPdfState("working");
+          const subtitle = [context, choicesForView.find(choice => choice.id === selected)?.label ?? all, filtered && withNotes]
+            .filter(Boolean).join(" · ");
+          void downloadAgendaViewPdf(table.current, title, subtitle, pdfNotes)
+            .then(() => setPdfState("idle"), () => setPdfState("failed"));
+        }}>{pdfLabel}{pdfState === "working" && "…"}</button>
+      {pdfState === "failed" && <p role="alert">{pdfFailure}</p>}
       {blocked && <p role="alert">{warning}</p>}
     </div>}
     {filtered && !visible.size && <p role="status">{empty}</p>}

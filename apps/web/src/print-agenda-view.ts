@@ -16,6 +16,36 @@ export function downloadAgendaView(table: HTMLTableElement, title: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+export function agendaPdfRows(table: HTMLTableElement, notesHeading: string) {
+  const [header, ...body] = Array.from(table.rows);
+  const text = (row: HTMLTableRowElement) => Array.from(row.cells, cell => cell.innerText.trim());
+  const labels = text(header);
+  const combine = labels.length > 6;
+  const headings = combine ? [...labels.slice(0, 4), notesHeading] : labels;
+  const widths = headings.length === 6 ? ["9%", "10%", "25%", "16%", "20%", "20%"]
+    : headings.length === 5 ? ["9%", "10%", "30%", "18%", "33%"] : ["10%", "12%", "48%", "30%"];
+  const rows = body.map(row => {
+    if (row.cells.length === 1 && row.cells[0].colSpan > 1) {
+      const heading = row.cells[0];
+      return { section: heading.children.length > 1
+        ? Array.from(heading.children, child => (child as HTMLElement).innerText.trim()).filter(Boolean).join(" · ")
+        : heading.innerText.trim() };
+    }
+    const cells = text(row);
+    if (!combine) return { cells };
+    const notes = cells.slice(4).flatMap((note, i) => note ? [labels[i + 4] + "\n" + note] : []);
+    return { cells: [...cells.slice(0, 4), notes.join("\n\n")] };
+  });
+  return { headings, widths, rows };
+}
+
+export async function downloadAgendaViewPdf(table: HTMLTableElement, title: string, context: string, notesHeading: string) {
+  // Capture the active columns and rows before loading the PDF renderer.
+  const snapshot = agendaPdfRows(table, notesHeading);
+  const { downloadServiceTablePdf } = await import("./service-table-pdf");
+  await downloadServiceTablePdf({ title, context: [context], ...snapshot }, ["run-sheet", title, context].join("-"));
+}
+
 export function printAgendaView(table: HTMLTableElement, title: string, context: string) {
   const popup = window.open("", "_blank", "width=1100,height=760");
   if (!popup) return false;
