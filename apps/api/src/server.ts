@@ -82,6 +82,7 @@ import { reverse } from "node:dns/promises";
 import { cpus, freemem, totalmem } from "node:os";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { lockSelectedCancellations, type SelectedCancellationEvent } from "./event-selected-cancellation.js";
 import type { PoolClient } from "pg";
 import { createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { wikiAttachmentSignInLocation } from "@smart-church/contracts";
@@ -4262,10 +4263,16 @@ async function lockServiceSeries(client: PoolClient, departmentId: string, serie
   return rows.sort((a, b) => a.event_date.localeCompare(b.event_date) || a.start_time.localeCompare(b.start_time) || a.id.localeCompare(b.id));
 }
 
-app.post<{ Params: { id: string }; Body: { reason: string; scope?: "single" | "following" | "all" } }>("/api/events/:id/cancel", {
+app.post<{ Params: { id: string }; Body: { reason: string; scope?: "single" | "following" | "all" | "selected"; selectedEvents?: SelectedCancellationEvent[] } }>("/api/events/:id/cancel", {
   schema: {
     params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
-    body: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string", minLength: 1, maxLength: 1000 }, scope: { type: "string", enum: ["single", "following", "all"] } } },
+    body: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string", minLength: 1, maxLength: 1000 }, scope: { type: "string", enum: ["single", "following", "all", "selected"] },
+      selectedEvents: { type: "array", minItems: 2, maxItems: 50, items: {
+        type: "object", additionalProperties: false, required: ["id", "title", "eventDate", "startTime"],
+        properties: { id: { type: "string", format: "uuid" }, title: { type: "string" },
+          eventDate: { type: "string", format: "date" }, startTime: { type: "string", pattern: "^[0-9]{2}:[0-9]{2}$" } },
+      } },
+    } },
   },
 }, async (request, reply): Promise<{ cancelled: true; cancelledAt: string; cancelledEventIds?: string[] } | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The schedule database is unavailable." });
@@ -4278,21 +4285,35 @@ app.post<{ Params: { id: string }; Body: { reason: string; scope?: "single" | "f
     await client.query("BEGIN");
     if (!await lockDepartmentForWrite(client, selectedDepartmentId)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This location is read-only while it is a redundancy standby or fenced site." }); }
     const scope = request.body.scope ?? "single";
-    const anchor = (await client.query<{ id: string; recurrence_id: string | null; source_system: string | null }>(
-      "SELECT id,recurrence_id,source_system FROM service_events WHERE id=$1 AND department_id=$2" + (scope === "single" ? " FOR UPDATE" : ""),
-      [request.params.id, selectedDepartmentId],
-    )).rows[0];
-    if (!anchor) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
-    if (anchor.source_system) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported events are read-only. Cancel them in the source system and sync again." }); }
-    let targetIds = [anchor.id];
-    if (scope !== "single") {
-      if (!anchor.recurrence_id) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "This gathering is not part of a recurring series." }); }
-      const series = await lockServiceSeries(client, selectedDepartmentId, anchor.recurrence_id);
-      const index = series.findIndex((row) => row.id === anchor.id);
-      if (index < 0) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This series changed while you were editing it. Refresh the schedule and try again." }); }
-      const targets = scope === "following" ? series.slice(index) : series;
-      if (targets.some((target) => target.source_system)) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported events are read-only. Cancel them in the source system and sync again." }); }
-      targetIds = targets.map((target) => target.id);
+    let targetIds: string[];
+    if (scope === "selected") {
+      const ids = await lockSelectedCancellations(client, selectedDepartmentId, request.params.id, request.body.selectedEvents);
+      if (!ids) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "The marked events changed or cannot be cancelled. Refresh and review your selection." });
+      }
+      targetIds = ids;
+    } else {
+      if (request.body.selectedEvents) {
+        await client.query("ROLLBACK");
+        return reply.code(400).send({ error: "Marked events require the selected scope." });
+      }
+      const anchor = (await client.query<{ id: string; recurrence_id: string | null; source_system: string | null }>(
+        "SELECT id,recurrence_id,source_system FROM service_events WHERE id=$1 AND department_id=$2" + (scope === "single" ? " FOR UPDATE" : ""),
+        [request.params.id, selectedDepartmentId],
+      )).rows[0];
+      if (!anchor) { await client.query("ROLLBACK"); return reply.code(404).send({ error: "This event could not be found." }); }
+      if (anchor.source_system) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported events are read-only. Cancel them in the source system and sync again." }); }
+      targetIds = [anchor.id];
+      if (scope !== "single") {
+        if (!anchor.recurrence_id) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "This gathering is not part of a recurring series." }); }
+        const series = await lockServiceSeries(client, selectedDepartmentId, anchor.recurrence_id);
+        const index = series.findIndex((row) => row.id === anchor.id);
+        if (index < 0) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This series changed while you were editing it. Refresh the schedule and try again." }); }
+        const targets = scope === "following" ? series.slice(index) : series;
+        if (targets.some((target) => target.source_system)) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Imported events are read-only. Cancel them in the source system and sync again." }); }
+        targetIds = targets.map((target) => target.id);
+      }
     }
     const actor = request.authenticatedUser?.id ?? null;
     const changed = await client.query<{ id: string; cancelled_at: Date | string }>(

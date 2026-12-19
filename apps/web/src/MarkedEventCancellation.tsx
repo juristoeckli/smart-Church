@@ -1,0 +1,82 @@
+import { useEffect, useRef, useState } from "react";
+import type { ServiceEvent } from "@smart-church/contracts";
+import { getActiveLanguage, translate } from "./i18n";
+import { formatUserDate } from "./date-format";
+
+const labels = {
+  en: ["Cancel marked events", "Only the dates listed below will be cancelled. The reason is included in cancellation notices.", "Skipped imported or already cancelled events", "Cancellation reason", "Confirm cancellation", "Select at most 50 eligible events.", "Could not cancel the events. Refresh the schedule before trying again."],
+  de: ["Markierte Anlässe absagen", "Nur die aufgeführten Termine werden abgesagt. Der Grund steht in den Absagen.", "Importierte oder bereits abgesagte Anlässe übersprungen", "Grund der Absage", "Absage bestätigen", "Höchstens 50 mögliche Anlässe auswählen.", "Absage fehlgeschlagen. Bitte den Plan aktualisieren und erneut versuchen."],
+  fr: ["Annuler les événements sélectionnés", "Seules les dates ci-dessous seront annulées. Le motif figurera dans les notifications.", "Événements importés ou déjà annulés ignorés", "Motif", "Confirmer l’annulation", "Sélectionnez au maximum 50 événements admissibles.", "Échec de l’annulation. Actualisez le calendrier avant de réessayer."],
+  it: ["Annulla eventi selezionati", "Saranno annullate solo le date elencate. Il motivo sarà incluso negli avvisi.", "Eventi importati o già annullati ignorati", "Motivo", "Conferma annullamento", "Seleziona al massimo 50 eventi idonei.", "Annullamento non riuscito. Aggiorna il calendario prima di riprovare."],
+};
+
+type Target = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTime">;
+
+export function MarkedEventCancellation({ events, departmentId, csrfToken, onCancelled }: {
+  events: ServiceEvent[]; departmentId: string; csrfToken: string;
+  onCancelled: (ids: string[], cancelledAt: string, reason: string) => void;
+}) {
+  const [preview, setPreview] = useState<Target[]>([]);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  useEffect(() => { if (preview.length) dialog.current?.showModal(); }, [preview]);
+  const eligible = events.filter(event => !event.cancelledAt && !event.importedFrom);
+  const [title, warning, skipped, reasonLabel, confirm, limit, failure] = labels[getActiveLanguage()];
+  if (!preview.length && eligible.length < 2) return null;
+
+  async function submit() {
+    if (busy || !reason.trim() || preview.length < 2) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/events/" + encodeURIComponent(preview[0].id) + "/cancel", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
+        body: JSON.stringify({ reason: reason.trim(), scope: "selected", selectedEvents: preview }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || failure);
+      if (!result.cancelled || !result.cancelledAt || !Array.isArray(result.cancelledEventIds)
+        || result.cancelledEventIds.length !== preview.length || !preview.every(item => result.cancelledEventIds.includes(item.id))) throw new Error(failure);
+      if (!active.current) return;
+      dialog.current?.close();
+      onCancelled(result.cancelledEventIds, result.cancelledAt, reason.trim());
+    } catch (cause) {
+      setError(cause instanceof Error && cause.name !== "SyntaxError" ? cause.message : failure);
+    } finally { setBusy(false); }
+  }
+
+  return <>
+    <button type="button" className="button button-secondary" disabled={eligible.length > 50} onClick={() => {
+      setError("");
+      setReason("");
+      setPreview(eligible.map(({ id, title, eventDate, startTime }) => ({ id, title, eventDate, startTime }))
+        .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.startTime.localeCompare(b.startTime)));
+    }}>{title} ({eligible.length})</button>
+    {eligible.length > 50 && <small>{limit}</small>}
+    {preview.length > 0 && <dialog ref={dialog} className="modal" aria-labelledby="marked-cancel-title"
+      onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => setPreview([])}>
+      <h2 id="marked-cancel-title">{title} ({preview.length})</h2>
+      <p>{warning}</p>
+      {events.length > preview.length && <p>{skipped} · {events.length - preview.length}</p>}
+      <ol style={{ maxHeight: "32vh", overflowY: "auto" }}>{preview.map(item => <li key={item.id} data-no-translate>
+        {formatUserDate(item.eventDate)} · {item.startTime} · {item.title}
+      </li>)}</ol>
+      <form onSubmit={event => { event.preventDefault(); void submit(); }}>
+        <label>{reasonLabel}<textarea required maxLength={1000} rows={3} disabled={busy} value={reason} onChange={event => setReason(event.target.value)} /></label>
+        {error && <p role="alert">{error}</p>}
+        <div className="form-actions">
+          <button className="button button-secondary" type="button" disabled={busy} onClick={() => { dialog.current?.close(); setPreview([]); }}>{translate("events.close")}</button>
+          <button className="button button-primary" type="submit" disabled={busy || !reason.trim()}>{confirm} ({preview.length})</button>
+        </div>
+      </form>
+    </dialog>}
+  </>;
+}

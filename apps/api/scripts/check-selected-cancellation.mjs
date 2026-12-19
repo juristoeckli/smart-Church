@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { lockSelectedCancellations } from "../src/event-selected-cancellation.ts";
+
+export async function checkSelectedCancellation(db) {
+  const department = randomUUID();
+  const events = ["First", "Second", "Third"].map(title => ({
+    id: randomUUID(), title, eventDate: "2027-04-09", startTime: "09:15",
+  }));
+  const [a,b,c] = events;
+  await db.query("BEGIN");
+  try {
+    await db.query(`CREATE TEMP TABLE service_events(id uuid, department_id uuid, title text,
+      event_date date, start_time time, source_system text, cancelled_at timestamptz)`);
+    for (const row of events) await db.query("INSERT INTO service_events VALUES ($1,$2,$3,$4,$5,NULL,NULL)",
+      [row.id, department, row.title, row.eventDate, row.startTime]);
+    const lock = rows => lockSelectedCancellations(db, department, a.id, rows);
+    assert.deepEqual(await lock([b,a]), [a.id,b.id].sort());
+    for (const selection of [undefined, [a], [b,c], [a,a], [a,{...a,id:a.id.toUpperCase()}],
+      [a,{...b,title:"Changed"}], [a,{...b,startTime:"08:00"}], [a,{...b,eventDate:"2027-04-10"}],
+      [a,{...b,id:randomUUID()}]]) assert.equal(await lock(selection), null);
+    for (const clause of ["source_system='churchtools'", "cancelled_at=now()", "department_id=gen_random_uuid()"]) {
+      await db.query("SAVEPOINT rejection");
+      await db.query("UPDATE service_events SET " + clause + " WHERE id=$1", [b.id]);
+      assert.equal(await lock([a,b]), null);
+      await db.query("ROLLBACK TO rejection");
+    }
+    console.log("PASS selected cancellation scope, sorted IDs, stale data, duplicate, foreign and protected events");
+  } finally {
+    await db.query("ROLLBACK");
+  }
+}

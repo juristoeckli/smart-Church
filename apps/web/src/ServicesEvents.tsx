@@ -84,6 +84,7 @@ import { buildOwnDutyRows, OwnDutyExports } from "./OwnDutyExports";
 import { DutyCalendarSubscription } from "./DutyCalendarSubscription";
 import { OpenDutyDigestSettings } from "./OpenDutyDigestSettings";
 import { DutyEmailSettings } from "./DutyEmailSettings";
+import { MarkedEventCancellation } from "./MarkedEventCancellation";
 import { MarkedStaffingRefresh } from "./modules/churchtools-sync/MarkedStaffingRefresh";
 import { EventStaffingRefresh } from "./modules/churchtools-sync/EventStaffingRefresh";
 
@@ -2123,6 +2124,19 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           {comparisonAvailable && !isLoading && !loadError && eventsDepartmentId === departmentId && outsideCount > 0 &&
             <small role="status">{outsideLabel} · {outsideCount}</small>}
           {comparisonAvailable && staffingComparison.marked.size > 0 && <>
+            {canManage && !isLoading && !loadError && eventsDepartmentId === departmentId && csrfToken &&
+              <MarkedEventCancellation key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
+                events={events.filter(item => staffingComparison.marked.has(item.id))}
+                departmentId={departmentId} csrfToken={csrfToken} onCancelled={(ids, cancelledAt, reason) => {
+                  const cancelled = new Set(ids);
+                  setEvents(current => current.map(item => {
+                    if (cancelled.has(item.id)) return { ...item, cancelledAt, cancellationReason: reason, sharedAgendaSourceId: undefined };
+                    return item.sharedAgendaSourceId && cancelled.has(item.sharedAgendaSourceId) ? { ...item, sharedAgendaSourceId: undefined } : item;
+                  }));
+                  setScheduleRevision(current => current + 1);
+                  setStaffingComparison({ marked: new Set(), onlyMarked: false });
+                  onNotice(`Cancelled ${ids.length} gatherings.`);
+                }} />}
             {canManage && canViewChurchToolsAttachments && csrfToken && eventsDepartmentId === departmentId &&
               <MarkedStaffingRefresh key={JSON.stringify([departmentId, ...markedStaffingEventIds])}
                 events={events.filter(event => staffingComparison.marked.has(event.id))}

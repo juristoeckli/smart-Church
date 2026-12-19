@@ -2,6 +2,7 @@
 // Use a disposable PostgreSQL database. All tables are session-local.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { checkSelectedCancellation } from "./check-selected-cancellation.mjs";
 import { checkStaffingRanking } from "./check-staffing-ranking.mjs";
 import Fastify from "fastify";
 import { registerPersonServiceWorkload } from "../src/modules/people-records/person-service-workload.ts";
@@ -19,6 +20,7 @@ const app = Fastify();
 const reportMember = randomUUID(), dept = randomUUID(), other = randomUUID(), service = randomUUID();
 await db.connect();
 try {
+  await checkSelectedCancellation(db);
   await db.query(`
     SET search_path TO pg_temp;
     CREATE TEMP TABLE departments(id uuid, time_zone text);
