@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildWorkload, previousVolunteers } from "../src/event-workload.ts";
+import { buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "../src/event-workload.ts";
 
 const contacts = [{ id: "a", firstName: "Sam", lastName: "Jones" }];
 const prior = { id: "past", eventDate: "2025-02-02", positions: [
@@ -69,4 +69,10 @@ assert.equal(run({ query: "PASTOR" })[0].confirmed, 1);
 assert.equal(run({ query: "tech" }, p => p.category !== "Tech").length, 0);
 assert.equal(run({ fromDate: event.eventDate, toDate: event.eventDate }).length, 5);
 assert.equal(run({ fromDate: "2026-11-30", toDate: event.eventDate }).length, 0);
+const sample = [prior, open, open, { ...open, id: "cancelled", cancelledAt: "2026-02-01" }, { ...open, id: "empty", positions: [] }];
+assert.equal(workloadEventCount(sample, "", ""), 3);
+assert.equal(workloadEventCount(sample, open.eventDate, open.eventDate), 2);
+assert.equal(workloadShare(2, 3), "67%");
+assert.equal(workloadShare(0, 3), "0%");
+assert.equal(workloadShare(0, 0), "—");
 console.log("PASS workload identity, status, visibility, date and category filters");

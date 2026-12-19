@@ -28,6 +28,18 @@ export function previousVolunteers(
     }).sort((a, b) => a.last.event.eventDate.localeCompare(b.last.event.eventDate) || a.name.localeCompare(b.name));
 }
 
+function inWorkloadRange(event: ServiceEvent, from: string, to: string) {
+  return !event.cancelledAt && (!from || event.eventDate >= from) && (!to || event.eventDate <= to);
+}
+
+export function workloadEventCount(events: readonly ServiceEvent[], from: string, to: string) {
+  return new Set(events.filter(event => inWorkloadRange(event, from, to)).map(event => event.id)).size;
+}
+
+export function workloadShare(count: number, total: number) {
+  return total ? Math.round(100 * count / total) + "%" : "—";
+}
+
 export function buildWorkload(
   events: ServiceEvent[], contacts: Contact[], matchesCategory: (position: ServicePosition) => boolean,
   filters: { fromDate: string; toDate: string; query: string; status: string },
@@ -37,7 +49,7 @@ export function buildWorkload(
   const names = new Map(contacts.map(contact => [contact.id, [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim()]));
   const volunteers = new Map<string, Volunteer>();
   for (const event of events) {
-    if (event.cancelledAt || (fromDate && event.eventDate < fromDate) || (toDate && event.eventDate > toDate)) continue;
+    if (!inWorkloadRange(event, fromDate, toDate)) continue;
     for (const [index, position] of (event.positions ?? []).entries()) {
       if (!matchesCategory(position) || !position.name.trim()) continue;
       const { contactId } = position;

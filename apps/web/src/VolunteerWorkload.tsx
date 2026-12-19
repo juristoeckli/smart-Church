@@ -4,7 +4,7 @@ import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contr
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
 import { overlappingDuties, visibleDutySlots } from "./staffing-directory";
-import { buildWorkload, previousVolunteers } from "./event-workload";
+import { buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "./event-workload";
 import { csvCell, printHtml } from "./service-exports";
 
 const labels = {
@@ -85,15 +85,23 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   const total = people.reduce((sum, person) => sum + person.rows.length, 0);
 
   const [summary, setSummary] = useState(false);
+  const eventCount = summary ? workloadEventCount(events, fromDate, toDate) : 0;
+  const ranked = summary ? [...people].sort((a, b) => b.dutyEvents - a.dutyEvents) : [];
+  const [shareLabel, shareHelp] = {
+    en: ["Event share", "Share of selected events with a matching duty. Includes unstaffed events and excludes cancelled events."],
+    de: ["Anteil der Anlässe", "Anteil der ausgewählten Anlässe mit passendem Dienst. Unbesetzte Anlässe zählen mit, abgesagte nicht."],
+    fr: ["Part des événements", "Part des événements sélectionnés avec un service correspondant. Les événements sans équipe sont inclus, les annulations exclues."],
+    it: ["Quota eventi", "Percentuale degli eventi selezionati con un turno corrispondente. Include gli eventi senza incarichi ed esclude quelli annullati."],
+  }[getActiveLanguage()];
   const [summaryLabel, dateLabel, eventLabel, explanation] = {
     en: ["Summarize by volunteer", "Duty dates", "Events", "Dates and events count each service date or event once and exclude declined duties."],
     de: ["Nach Mitarbeitenden zusammenfassen", "Einsatztage", "Anlässe", "Jeder Tag und Anlass zählt einmal. Abgelehnte Dienste zählen nicht mit."],
     fr: ["Regrouper par bénévole", "Jours de service", "Événements", "Chaque jour et événement compte une seule fois, hors services refusés."],
     it: ["Raggruppa per volontario", "Giorni di servizio", "Eventi", "Ogni giorno ed evento conta una sola volta, esclusi i turni rifiutati."],
   }[getActiveLanguage()];
-  const columns = summary ? [t.columns[0], dateLabel, eventLabel, t.Confirmed, t.Requested, t.Assigned, t.Declined] : t.columns;
+  const columns = summary ? [t.columns[0], dateLabel, eventLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined] : t.columns;
   function reportRows(print: boolean) {
-    if (summary) return people.map(person => [person.name, person.dutyDates, person.dutyEvents, person.confirmed,
+    if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, workloadShare(person.dutyEvents, eventCount), person.confirmed,
       person.requested, person.assigned, person.declined].map(String));
     return people.flatMap(person => person.rows.map(({event, role, category, status}) =>
       [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status]]));
@@ -122,7 +130,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       th,td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid #ccc;overflow-wrap:anywhere}
       tr{break-inside:avoid}th{border-bottom:2px solid #333}
       </style></head><body><h1>${printHtml(t.title)}</h1><p>${printHtml(t.count)} · ${total}</p>
-      ${summary ? "<p>" + printHtml(explanation) + "</p>" : ""}
+      ${summary ? "<p>" + printHtml(explanation + " " + shareHelp) + "</p>" : ""}
       <table><thead><tr>${columns.map(label => "<th>" + printHtml(label) + "</th>").join("")}</tr></thead>
       <tbody>${reportRows(true).map(row => "<tr>" + row.map(value => "<td>" + printHtml(value) + "</td>").join("") + "</tr>").join("")}</tbody></table>
       </body></html>`);
@@ -141,7 +149,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       </select></label>
     </div>
     <label><input type="checkbox" checked={summary} onChange={event => setSummary(event.target.checked)} /> {summaryLabel}</label>
-    {summary && <p>{explanation}</p>}
+    {summary && <p>{explanation} {shareHelp}</p>}
     <div className="form-actions">
       <button className="button button-secondary" type="button" onClick={() => setFilters(emptyFilters)}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
@@ -179,11 +187,11 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     {!total ? <p className="empty-state">{t.empty}</p> : summary ? <div className="table-scroll">
       <table className="people-table">
         <thead><tr>{columns.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-        <tbody>{people.map(person => <tr key={person.id}>
+        <tbody>{ranked.map(person => <tr key={person.id}>
           <th scope="row" data-no-translate>{person.contactId && openPerson
             ? <button type="button" className="staffing-person-link" onClick={() => openPerson(person.contactId!)}>{person.name}</button>
             : person.name}</th>
-          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td><td>{person.confirmed}</td>
+          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td><td>{workloadShare(person.dutyEvents, eventCount)}</td><td>{person.confirmed}</td>
           <td>{person.requested}</td><td>{person.assigned}</td><td>{person.declined}</td>
         </tr>)}</tbody>
       </table>
