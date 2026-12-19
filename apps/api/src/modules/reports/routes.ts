@@ -231,17 +231,30 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       && (item.key !== "resource-bookings" || state.resources)
       && (item.key !== "resource-utilization" || state.resources));
   }
+  class UnavailableSongFilter extends Error {}
+
   async function ccliScope(db: Pool | PoolClient, departmentId: string, actorId: string, filters: ReportFilters) {
     if (filters.songCategoryId && !(await listWorshipSongCategories(db, { departmentId, userId: actorId }))
-      .some(category => category.id === filters.songCategoryId)) throw new Error("Choose an available song category.");
+      .some(category => category.id === filters.songCategoryId)) throw new UnavailableSongFilter("Choose an available song category.");
     const calendar = filters.songCalendarId && isServerModuleEnabled("church-calendar")
       ? (await db.query<{ appointments: boolean; generations: boolean }>(eventCommunityCalendarTablesSql)).rows[0] : undefined;
     if (filters.songCalendarId && (!calendar?.appointments || !(await db.query(
       "SELECT 1 FROM church_calendar_calendars WHERE department_id=$1 AND id=$2 AND scope='community' AND archived_at IS NULL",
-      [departmentId, filters.songCalendarId])).rows.length)) throw new Error("Choose an available community calendar.");
+      [departmentId, filters.songCalendarId])).rows.length)) throw new UnavailableSongFilter("Choose an available community calendar.");
     const values = [departmentId, filters.from ?? null, filters.to ?? null, actorId, filters.songSearch ?? null,
       filters.missingCcli === "yes", filters.songCategoryId ?? null, ...(filters.songCalendarId ? [filters.songCalendarId] : [])];
     return { calendar, values };
+  }
+
+  async function songFiltersAvailable(departmentId: string, userId: string, filters: ReportFilters) {
+    if (!filters.songCategoryId && !filters.songCalendarId) return true;
+    try {
+      await ccliScope(pool!, departmentId, userId, filters);
+      return true;
+    } catch (error) {
+      if (error instanceof UnavailableSongFilter) return false;
+      throw error;
+    }
   }
 
   async function runReport(departmentId: string, reportKey: ReportKey, filters: ReportFilters, access: ReportAccess, actorId: string, db: Pool | PoolClient = pool!) {
@@ -774,6 +787,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (request.body.reportKey !== "people-first-contact-trend" && !(await installedReports(departmentId, request)).some((item) => item.key === request.body.reportKey)) return denied(reply);
     const filters = normalizeFilters(request.body.filters, request.body.reportKey);
     if (filterError(filters)) return reply.code(400).send({ error: filters });
+    if (request.body.reportKey === "worship-ccli-usage"
+      && !await songFiltersAvailable(departmentId, request.authenticatedUser!.id, filters)) {
+      return reply.code(400).send({ error: "Choose an available song category and calendar." });
+    }
     if (["group-growth","people-first-contact-trend","group-attendance-by-role","event-recorded-facts-monthly","group-type-development"].includes(request.body.reportKey) && !validGroupGrowthRange(filters.from, filters.to)) {
       return reply.code(400).send({ error: "Choose a valid date range of up to 731 calendar days." });
     }
@@ -863,6 +880,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const saved = result.rows[0];
     let report = saved?.scheduled_result;
     if (!report) return reply.code(404).send({ error: "No scheduled result is available." });
+    if (saved.report_key === "worship-ccli-usage"
+      && !await songFiltersAvailable(departmentId, request.authenticatedUser!.id, saved.filters)) {
+      return reply.code(403).send({ error: "The selected song category or calendar is no longer available." });
+    }
     if ((saved.report_key === "event-service-plan" || saved.report_key.startsWith("worship-"))
       && await worshipSongCategoryAccessEnabled(pool!, departmentId)) {
       // A saved artifact may predate category activation or a revoked grant.

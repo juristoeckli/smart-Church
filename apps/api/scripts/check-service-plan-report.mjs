@@ -185,6 +185,27 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.equal((await drill(unused,{},0,true)).length,1);
     assert.deepEqual((await drill(unused)).map(row=>[row.id,row.reviewed]),[[eventId,true]]);
     await db.query("UPDATE service_events SET song_usage_review=NULL WHERE id=$1",[eventId]);
+    await db.query("ALTER TABLE saved_report_definitions ADD scheduled_result jsonb");
+    const saveCcli = filters => reports.inject({method:"POST",url:"/api/modules/reports/saved",headers:{manager:"yes",manage:"yes"},
+      payload:{reportKey:"worship-ccli-usage",name:"Choir usage",filters}});
+    const snapshot = async (filters, report) => {
+      const saved = await saveCcli(filters);
+      assert.equal(saved.statusCode,201,saved.body);
+      const {id} = saved.json();
+      assert.deepEqual(saved.json().filters,filters);
+      await db.query("UPDATE saved_report_definitions SET scheduled_result=$1 WHERE id=$2",[report.body,id]);
+      const open = (suffix="") => reports.inject({url:"/api/modules/reports/saved/"+id+"/scheduled-result"+suffix,headers:{manager:"yes"}});
+      assert.deepEqual((await open()).json().rows,report.json().rows);
+      assert.equal((await open("?format=xlsx")).statusCode,200);
+      return async () => {
+        assert.equal((await saveCcli(filters)).statusCode,400);
+        for (const suffix of ["","?format=xlsx"]) {
+          const denied = await open(suffix);
+          assert.equal(denied.statusCode,403);
+          assert.doesNotMatch(denied.body,/Hymn/);
+        }
+      };
+    };
     const enabled = isServerModuleEnabled("church-calendar");
     try {
       setServerModuleEnabled("church-calendar",true);
@@ -211,7 +232,9 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
       await db.query("UPDATE church_calendar_appointments SET archived_at=now() WHERE calendar_id=$1",[generated]);
       assert.deepEqual(await counts(generated),[0,0]);
       assert.deepEqual(await drill(song,{songCalendarId:generated}),[]);
+      const checkCalendar = await snapshot({songCalendarId:direct},await scoped(direct));
       setServerModuleEnabled("church-calendar",false);
+      await checkCalendar();
       assert.equal((await scoped(direct)).statusCode,400);
       console.log("PASS CCLI calendar permissions, direct links, generation, duplicates and unavailable filters");
     } finally { setServerModuleEnabled("church-calendar",enabled); }
@@ -253,7 +276,10 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     });
     assert.equal((await selection([song],{songCategoryId:category})).statusCode,200);
     assert.equal((await selection([unused],{songCategoryId:category})).statusCode,409);
+    const checkCategory = await snapshot({songCategoryId:category},await catalog(byCategory));
     await db.query("DELETE FROM worship_song_category_member_grants WHERE category_id=$1",[category]);
+    await checkCategory();
+    console.log("PASS CCLI saved definitions and scheduled JSON/XLSX before and after loss of access");
     assert.equal((await catalog(byCategory)).statusCode,400);
     console.log("PASS CCLI category options, access revocation, combined filters and workbook");
     const chosen = await selection([unused]);
