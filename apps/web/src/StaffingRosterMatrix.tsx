@@ -1,3 +1,4 @@
+import { StaffingCoverage } from "./StaffingCoverage";
 import { responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { ResponsiblePeople } from "./StaffingPerson";
 import { Download, Printer } from "lucide-react";
@@ -13,7 +14,7 @@ type Category = { key: string; name: string };
 type Role = { contactId?: string; index: number; name: string; assignee: string; status: string; description?: string;
   confirmedReminderAt?: string; unansweredReminderAt?: string; };
 type MatrixRow = { event: ServiceEvent; date: string; time: string; location: string; responsible: string; people: ReturnType<typeof responsiblePeople>; roles: Map<string, Role[]> };
-type Matrix = { categories: Category[]; rows: MatrixRow[] };
+export type StaffingMatrix = { categories: Category[]; rows: MatrixRow[] };
 
 export function buildStaffingMatrix(
   events: readonly ServiceEvent[],
@@ -22,7 +23,7 @@ export function buildStaffingMatrix(
   formatDate: (date: string) => string,
   formatTime: (event: ServiceEvent) => string,
   settings: ReadonlyMap<string, { name: string; sortOrder: number }> = new Map(),
-): Matrix {
+): StaffingMatrix {
   const names = staffingDirectory(contacts);
   const categories = new Map<string, string>();
   const rows = events.flatMap((event) => {
@@ -51,7 +52,7 @@ export function buildStaffingMatrix(
 
 const roleSummary = (role: Role) => [role.assignee, role.status].filter(Boolean).join(" · ");
 
-export function staffingMatrixCsv(matrix: Matrix) {
+export function staffingMatrixCsv(matrix: StaffingMatrix) {
   const rows = [
     ["Date", "Event", "Time", "Location", "Responsible person", "Event status", "Pastor", ...matrix.categories.map(({ name }) => `Role category · ${name}`) ],
     ...matrix.rows.map(({ event, time, location, responsible, roles }) => [
@@ -62,7 +63,7 @@ export function staffingMatrixCsv(matrix: Matrix) {
   return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
 }
 
-export function staffingMatrixPrintHtml(matrix: Matrix, location: string) {
+export function staffingMatrixPrintHtml(matrix: StaffingMatrix, location: string) {
   const maximumColumns = 5;
   const tables: string[] = [];
   for (let offset = 0; offset < Math.max(1, matrix.categories.length); offset += maximumColumns) {
@@ -96,7 +97,7 @@ export function CompareStaffingEvent({ event, checked, onToggle }: {
 
 export function StaffingRosterMatrix({ onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
   openPerson?: (id: string) => void;
-  matrix: Matrix;
+  matrix: StaffingMatrix;
   location: string;
   today: string;
   onOpenSlot: (event: ServiceEvent, index: number) => void;
@@ -161,5 +162,6 @@ export function StaffingRosterMatrix({ onOpenSlot, openPerson, matrix, location,
         </ul> : "—"}</td>)}
       </tr>)}</tbody>
     </table></div>
+    <StaffingCoverage matrix={matrix} onOpenSlot={onOpenSlot} onNotice={onNotice} />
   </section>;
 }
