@@ -3,7 +3,7 @@ import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
-import { overlappingDuties } from "./staffing-directory";
+import { overlappingDuties, visibleDutySlots } from "./staffing-directory";
 import { buildWorkload, previousVolunteers } from "./event-workload";
 import { csvCell, printHtml } from "./service-exports";
 
@@ -51,7 +51,7 @@ const emptyFilters = { fromDate: "", toDate: "", query: "", status: "" };
 export function VolunteerWorkload({ history, today, scheduleRange, events, contacts, matchesCategory, onOpenEvent, openPerson, onNotice }: {
   history: ServiceEvent[]; today: string;
   scheduleRange?: boolean; events: ServiceEvent[]; contacts: Contact[]; matchesCategory: (position: ServicePosition) => boolean;
-  onOpenEvent: (event: ServiceEvent) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
+  onOpenEvent: (event: ServiceEvent, target?: import("./module-registry").EventRoleTarget) => void; openPerson?: (id: string) => void; onNotice: (message: string) => void;
 }) {
   const [localFilters, setFilters] = useState(emptyFilters);
   const filters = scheduleRange ? { ...localFilters, fromDate: "", toDate: "" } : localFilters;
@@ -154,10 +154,14 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       {showConflicts && !conflicts.length && !invalidRange && <p role="status">{noConflicts}</p>}
       <ul>{conflicts.map(({ contactId, first, second }) => <li key={contactId + ":" + first.id + ":" + second.id}>
         <strong data-no-translate>{names.get(contactId)}</strong>
-        {[first, second].map(item => <button key={item.id} type="button" className="button button-secondary"
-          data-no-translate onClick={() => onOpenEvent(item)}>
-          {formatUserDate(item.eventDate)} · {item.isAllDay ? translate("events.allDay") : [item.startTime, item.endTime].filter(Boolean).join("–")} · {item.title}
-        </button>)}
+        {[first, second].map(item => <div key={item.id}>
+          <span data-no-translate>{formatUserDate(item.eventDate)} · {item.isAllDay ? translate("events.allDay") : [item.startTime, item.endTime].filter(Boolean).join("–")} · {item.title}</span>
+          {visibleDutySlots(item).filter(slot => slot.contactId === contactId && slot.role).map(slot =>
+            <button key={slot.roleNumber} type="button" className="button button-secondary"
+              data-no-translate onClick={() => onOpenEvent(item, slot)}>
+              {[slot.category, slot.role].filter(Boolean).join(" · ")}
+            </button>)}
+        </div>)}
       </li>)}</ul>
     </details>
     <details onToggle={event => setShowPrevious(event.currentTarget.open)}>
@@ -167,7 +171,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
         <strong data-no-translate>{name}</strong>
         <span>{formatUserDate(last.event.eventDate)} · <span data-no-translate>{last.role}</span></span>
         {openPerson && <button type="button" className="button button-secondary" onClick={() => openPerson(id)}>{t.profile}</button>}
-        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(last.event)}>{last.event.title}</button>
+        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(last.event, { contactId: id, role: last.role, roleNumber: last.index + 1 })}>{last.event.title}</button>
       </li>)}</ul>
     </details>
     <p>{t.help}</p>
@@ -189,7 +193,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       </summary>
       {person.contactId && openPerson && <button className="button button-secondary" type="button" onClick={() => openPerson(person.contactId!)}>{t.profile}</button>}
       <ul>{person.rows.map(({ event, role, category, status, index }) => <li key={event.id + ":" + index}>
-        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(event)}>{event.title}</button>
+        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(event, person.contactId ? { contactId: person.contactId, role, roleNumber: index + 1 } : undefined)}>{event.title}</button>
         <span>{formatUserDate(event.eventDate)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
       </li>)}</ul>
     </details>)}

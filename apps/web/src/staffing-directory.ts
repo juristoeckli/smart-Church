@@ -81,10 +81,15 @@ function eventWindow(event: ServiceEvent) {
   return [start, end < start ? end + 1440 : end === start ? start + 1 : end];
 }
 
-function visibleDuties(event: ServiceEvent) {
-  return (event.positions ?? []).flatMap(position =>
+export function visibleDutySlots(event: ServiceEvent) {
+  return (event.positions ?? []).flatMap((position, index) =>
     position.contactId && !isStaffingPlaceholder(staffingLabel(position))
-      && (position.responseStatus ?? position.sourceResponseStatus) !== "declined" ? [position.contactId] : []);
+      && (position.responseStatus ?? position.sourceResponseStatus) !== "declined"
+      ? [{ contactId: position.contactId, roleNumber: index + 1, role: position.name, category: position.category }] : []);
+}
+
+function visibleDuties(event: ServiceEvent) {
+  return visibleDutySlots(event).map(slot => slot.contactId);
 }
 
 export function overlappingDuties(events: ServiceEvent[], selected: ReadonlyMap<string, ReadonlySet<string>>) {
