@@ -358,6 +358,10 @@ try {
   assert.equal(reads,2);
   assert.deepEqual(await roster(event),beforeEmpty);
   assert.equal((await settings()).emptyRosterConflicts,1);
+  await query("UPDATE service_events SET title='Renamed service' WHERE id=$1",[event]);
+  const skippedEvents=(await settings()).emptyRosterEvents;
+  assert.deepEqual(skippedEvents.map(({id,title,time})=>[id,title,time]),[[event,"Renamed service","10:00"]]);
+  assert.match(skippedEvents[0].date,/^\d{4}-\d{2}-\d{2}$/);
   assert.equal((await roster(second))[1].sourceAssigneeName,"Updated during conflict");
   reads=0;
   globalThis.fetch=async url=>{
@@ -368,6 +372,7 @@ try {
   assert.equal((await runRoster()).contactId,recoveredContact);
   assert.equal(reads,2);
   assert.equal((await settings()).emptyRosterConflicts,0);
+  assert.deepEqual((await settings()).emptyRosterEvents,[]);
   globalThis.fetch=normalSource;
   // Explicit withdrawals in the detail are authoritative even if the index lags.
   globalThis.fetch=async url=>new URL(url).pathname==="/api/events/101"

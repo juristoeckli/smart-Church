@@ -1925,7 +1925,15 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             }
           }
           const activeServices = services.filter(event => !event.cancelled);
+          const emptyRosterEvents = emptyRosterConflicts.size ? (await db.query(`SELECT e.id,e.title,e.event_date::text AS date,
+            CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time
+          FROM service_events e JOIN churchtools_service_event_provenance p
+            ON p.event_id=e.id AND p.department_id=e.department_id
+          WHERE e.department_id=$1 AND p.instance_url=$2 AND e.cancelled_at IS NULL
+            AND p.source_event_id=ANY($3::text[]) ORDER BY date,time,e.id`,
+            [departmentId, config.instance_url, [...emptyRosterConflicts]])).rows : [];
           staffing = {
+            emptyRosterEvents,
             emptyRosterConflicts: emptyRosterConflicts.size, skippedAmbiguousRoster, unmatchedPositions, mixedEventsForReview, reviewEvents,
             positions: activeServices.reduce((count, event) => count + event.positions.length, 0),
             eventsWithPositions: activeServices.filter(event => event.positions.length > 0).length,
@@ -1936,7 +1944,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           await db.query(`UPDATE churchtools_sync_settings SET last_sync_at=clock_timestamp(),last_sync_error=NULL,
             people_count=$2,group_count=$3,service_count=$4,last_staffing_summary=$5::jsonb,updated_at=clock_timestamp()
             WHERE department_id=$1`, [departmentId, people.length, groups.length, services.length,
-            JSON.stringify({ ...staffing, reviewEvents: reviewEvents.map(({ id, unmatched }) => ({ id, unmatched })) })]);
+            JSON.stringify({ ...staffing, emptyRosterEvents: emptyRosterEvents.map(event => event.id), reviewEvents: reviewEvents.map(({ id, unmatched }) => ({ id, unmatched })) })]);
           await db.query("COMMIT");
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
@@ -3999,6 +4007,15 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           [dept,row.instance_url,request.query.reviewTitle?.trim() ?? "",request.query.reviewDate ?? null,
             ((request.query.reviewPage ?? 1)-1)*50,request.query.reviewRole?.trim() ?? "",request.query.reviewExactRole === true]);
         return { lastSyncAt: row.last_sync_at, staffing: { reviewEvents: page.events, reviewTotal: page.total, reviewSlots: page.slots, reviewRoles: page.roles } };
+      }
+      if (staffing?.emptyRosterEvents?.length) {
+        staffing.emptyRosterEvents = (await pool!.query(`SELECT e.id,e.title,e.event_date::text AS date,
+            CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time
+          FROM service_events e JOIN churchtools_service_event_provenance p
+            ON p.event_id=e.id AND p.department_id=e.department_id
+          WHERE e.department_id=$1 AND p.instance_url=$2 AND e.cancelled_at IS NULL
+            AND e.id=ANY($3::uuid[]) ORDER BY date,time,e.id`,
+          [dept,row.instance_url,staffing.emptyRosterEvents])).rows;
       }
       if (staffing?.reviewEvents?.length) {
         const { rows: [page] } = await pool!.query(`WITH visible AS (
