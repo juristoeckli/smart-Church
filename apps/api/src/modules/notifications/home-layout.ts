@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 
 const previousLayoutWidgets = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "upcomingStaffing", "currentPosts", "homeLinks", "personalFollowups", "churchProfile", "staffAbsences", "openGroups"] as const;
-const widgets = [...previousLayoutWidgets, "churchToolsNews", "churchToolsSessions"] as const;
+const newsWidgets = [...previousLayoutWidgets, "churchToolsNews", "churchToolsSessions"] as const;
+const widgets = [...newsWidgets, "homeRss"] as const;
 type Widget = typeof widgets[number];
 type Layout = { order: Widget[]; visible: Widget[]; columnBreaks?: number[] };
 type StoredLayout = { widget_order: unknown; visible_widgets: unknown; column_breaks?: unknown };
@@ -15,7 +16,7 @@ const widgetOrder = (accepted: readonly Widget[]) => ({
   type: "array", minItems: accepted.length, maxItems: accepted.length, uniqueItems: true, items: { type: "string", enum: accepted },
 } as const);
 const schema = { body: { type: "object", additionalProperties: false, required: ["order", "visible"], properties: {
-  order: { anyOf: [widgetOrder(widgets), widgetOrder(previousLayoutWidgets), widgetOrder(singleColumnWidgets), widgetOrder(beforeProfile), widgetOrder(previousWidgets), widgetOrder(originalWidgets)] },
+  order: { anyOf: [widgetOrder(widgets), widgetOrder(newsWidgets), widgetOrder(previousLayoutWidgets), widgetOrder(singleColumnWidgets), widgetOrder(beforeProfile), widgetOrder(previousWidgets), widgetOrder(originalWidgets)] },
   columnBreaks: { type: "array", maxItems: 2, items: { type: "integer", minimum: 0, maximum: widgets.length } },
   visible: { type: "array", maxItems: widgets.length, uniqueItems: true, items: { type: "string", enum: widgets } },
 } } } as const;

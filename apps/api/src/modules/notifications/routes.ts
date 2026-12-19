@@ -31,7 +31,7 @@ import { currentServiceDutyNoticeSql, dutyNoticeTextSql, latestServiceDutyNotice
   ordinaryServiceDutyNotice, serviceDutyNoticeEventId, serviceDutyRoleDetailsJoinSql } from "./service-duty-notice.js";
 import { getHomeDutyRequests } from "./home-duty-requests.js";
 import { readHomeDutyResponseUndo } from "../../event-duty-undo.js";
-import { normalizeHomeLinks, normalizeHomeNotice, registerHomeWelcome } from "./home-welcome.js";
+import { normalizeHomeFeeds, normalizeHomeLinks, normalizeHomeNotice, registerHomeWelcome } from "./home-welcome.js";
 import { createChurchToolsNews } from "./churchtools-news.js";
 import { registerHomeLayout, validColumnBreaks } from "./home-layout.js";
 
@@ -186,7 +186,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
 
   context.replication.register({
-    schemaVersion: "26",
+    schemaVersion: "27",
     inspect: async (departmentId) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Notifications database is unavailable."], recordCount: 0 };
       try {
@@ -224,21 +224,24 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const webhookEvents = await client.query("SELECT event.provider_event_id,event.event_type,event.provider_email_id,event.received_at,event.processed_at FROM module_notification_webhook_events event WHERE event.provider_email_id IN (SELECT delivery.provider_email_id FROM module_notification_email_deliveries delivery JOIN module_notifications notification ON notification.id=delivery.notification_id WHERE notification.department_id=$1 AND delivery.provider_email_id IS NOT NULL) ORDER BY event.provider_event_id", [departmentId]);
       const emailTemplates = await client.query("SELECT kind,subject_template,body_template,updated_by,updated_at FROM module_notification_email_templates WHERE department_id=$1 ORDER BY kind", [departmentId]);
       const announcementBatches = await client.query("SELECT id,sent_at,sender_name,title,audience,group_names,recipient_count,email_queued_count,sender_user_id,staff_preview_key FROM module_notification_announcement_batches WHERE department_id=$1 ORDER BY sent_at,id", [departmentId]);
-      const homeWelcome = await client.query("SELECT heading,subtitle,links,notice FROM overview_location_welcome WHERE department_id=$1", [departmentId]);
+      const homeWelcome = await client.query("SELECT heading,subtitle,links,notice,feeds FROM overview_location_welcome WHERE department_id=$1", [departmentId]);
       const homeLayout = await client.query("SELECT widget_order,visible_widgets,column_breaks FROM overview_location_layouts WHERE department_id=$1", [departmentId]);
       const dutyRequestReminders = await readDutyRequestReminderSnapshot(client, departmentId);
       const confirmedDutyReminderLeadHours = await readConfirmedDutyReminderLead(client, departmentId);
       const peerDutyDeclines = await readPeerDutyDeclineSnapshot(client, departmentId);
-      return { version: 24, dutyRequestReminders, confirmedDutyReminderLeadHours, peerDutyDeclines, homeLayout: homeLayout.rows, homeWelcome: homeWelcome.rows, announcementBatches: announcementBatches.rows, notifications: notifications.rows, preferences: preferences.rows, homeWidgetPreferences: homeWidgetPreferences.rows, deliveries: deliveries.rows, suppressions: suppressions.rows, webhookEvents: webhookEvents.rows, emailTemplates: emailTemplates.rows };
+      return { version: 25, dutyRequestReminders, confirmedDutyReminderLeadHours, peerDutyDeclines, homeLayout: homeLayout.rows, homeWelcome: homeWelcome.rows, announcementBatches: announcementBatches.rows, notifications: notifications.rows, preferences: preferences.rows, homeWidgetPreferences: homeWidgetPreferences.rows, deliveries: deliveries.rows, suppressions: suppressions.rows, webhookEvents: webhookEvents.rows, emailTemplates: emailTemplates.rows };
     },
     restoreSnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>>; dutyRequestReminders?: unknown; confirmedDutyReminderLeadHours?: unknown; peerDutyDeclines?: unknown };
-      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || snapshot.notifications.length > 250000 || !Array.isArray(snapshot.preferences) || snapshot.preferences.length > 250000 || (Number(snapshot.version) >= 4 && (!Array.isArray(snapshot.homeWidgetPreferences) || snapshot.homeWidgetPreferences.length > 250000)) || !Array.isArray(snapshot.deliveries) || snapshot.deliveries.length > 250000 || !Array.isArray(snapshot.suppressions) || snapshot.suppressions.length > 250000 || !Array.isArray(snapshot.webhookEvents) || snapshot.webhookEvents.length > 250000 || (Number(snapshot.version) >= 5 && (!Array.isArray(snapshot.emailTemplates) || snapshot.emailTemplates.length > 100)) || (Number(snapshot.version) >= 6 && (!Array.isArray(snapshot.announcementBatches) || snapshot.announcementBatches.length > 250000)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) throw new Error("The Notifications snapshot is invalid or exceeds supported limits.");
+      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || snapshot.notifications.length > 250000 || !Array.isArray(snapshot.preferences) || snapshot.preferences.length > 250000 || (Number(snapshot.version) >= 4 && (!Array.isArray(snapshot.homeWidgetPreferences) || snapshot.homeWidgetPreferences.length > 250000)) || !Array.isArray(snapshot.deliveries) || snapshot.deliveries.length > 250000 || !Array.isArray(snapshot.suppressions) || snapshot.suppressions.length > 250000 || !Array.isArray(snapshot.webhookEvents) || snapshot.webhookEvents.length > 250000 || (Number(snapshot.version) >= 5 && (!Array.isArray(snapshot.emailTemplates) || snapshot.emailTemplates.length > 100)) || (Number(snapshot.version) >= 6 && (!Array.isArray(snapshot.announcementBatches) || snapshot.announcementBatches.length > 250000)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) throw new Error("The Notifications snapshot is invalid or exceeds supported limits.");
       const layoutRows = [...(snapshot.homeLayout ?? []), ...(snapshot.homeWidgetPreferences ?? [])];
       if (layoutRows.some(row => !row || (Number(snapshot.version) >= 24
           ? !validColumnBreaks(row.widget_order, row.column_breaks)
           : row.column_breaks !== undefined)))
         throw new Error("The Home layout contains invalid column boundaries.");
+      if (Number(snapshot.version) < 25 && ((snapshot.homeWelcome ?? []).some(row => row?.feeds !== undefined)
+        || (await client.query("SELECT 1 FROM overview_location_welcome WHERE department_id=$1 AND feeds <> '[]'::jsonb", [departmentId])).rowCount))
+        throw new Error("An older Notifications snapshot cannot replace Home RSS settings.");
       if (Number(snapshot.version) < 24 && (await client.query(`SELECT 1 FROM overview_location_layouts WHERE department_id=$1 AND column_breaks <> '[]'::jsonb
         UNION ALL SELECT 1 FROM overview_widget_preferences WHERE department_id=$1 AND column_breaks <> '[]'::jsonb LIMIT 1`, [departmentId])).rowCount)
         throw new Error("An older Notifications snapshot cannot replace a multi-column Home layout.");
@@ -283,6 +286,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       if (Number(snapshot.version) >= 17 && snapshot.notifications.some(row => !validDutyRequestSnapshotRow(row))) throw new Error("The duty request assignment in this Notifications snapshot is invalid.");
       if (Number(snapshot.version) >= 12 && (snapshot.homeWelcome ?? []).some((row) => !normalizeHomeLinks(row?.links))) throw new Error("The Home links snapshot is invalid.");
+      if (Number(snapshot.version) >= 25 && (snapshot.homeWelcome ?? []).some(row => !normalizeHomeFeeds(row?.feeds))) throw new Error("The Home feed snapshot is invalid.");
       if (Number(snapshot.version) >= 13 && (snapshot.homeWelcome ?? []).some((row) => normalizeHomeNotice(row?.notice) === null)) throw new Error("The Home notice snapshot is invalid.");
       if (Number(snapshot.version) >= 16) {
         if (snapshot.notifications.some(row => row.staff_email_context !== null &&
@@ -303,7 +307,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
       await client.query("DELETE FROM overview_location_welcome WHERE department_id=$1", [departmentId]);
       for (const row of snapshot.homeWelcome ?? []) {
-        await client.query("INSERT INTO overview_location_welcome(department_id,heading,subtitle,links,notice) VALUES($1,$2,$3,$4::jsonb,$5)", [departmentId,row.heading,row.subtitle,JSON.stringify(normalizeHomeLinks(row.links) ?? []),normalizeHomeNotice(row.notice) ?? ""]);
+        await client.query("INSERT INTO overview_location_welcome(department_id,heading,subtitle,links,notice,feeds) VALUES($1,$2,$3,$4::jsonb,$5,$6::jsonb)", [departmentId,row.heading,row.subtitle,JSON.stringify(normalizeHomeLinks(row.links) ?? []),normalizeHomeNotice(row.notice) ?? "",JSON.stringify(Number(snapshot.version) >= 25 ? normalizeHomeFeeds(row.feeds) : [])]);
       }
       await client.query("DELETE FROM module_notification_email_templates WHERE department_id=$1", [departmentId]);
       await client.query("DELETE FROM module_notifications WHERE department_id=$1", [departmentId]);
@@ -349,9 +353,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     },
     verifySnapshot: async (client: PoolClient, departmentId, input, restoreContext) => {
       const snapshot = input as { version?: unknown; notifications?: Array<Record<string, unknown>>; preferences?: Array<Record<string, unknown>>; homeWidgetPreferences?: Array<Record<string, unknown>>; deliveries?: Array<Record<string, unknown>>; suppressions?: Array<Record<string, unknown>>; webhookEvents?: Array<Record<string, unknown>>; emailTemplates?: Array<Record<string, unknown>>; announcementBatches?: Array<Record<string, unknown>>; homeWelcome?: Array<Record<string, unknown>>; homeLayout?: Array<Record<string, unknown>>; dutyRequestReminders?: unknown; confirmedDutyReminderLeadHours?: unknown; peerDutyDeclines?: unknown };
-      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || !Array.isArray(snapshot.preferences) || (Number(snapshot.version) >= 4 && !Array.isArray(snapshot.homeWidgetPreferences)) || !Array.isArray(snapshot.deliveries) || !Array.isArray(snapshot.suppressions) || !Array.isArray(snapshot.webhookEvents) || (Number(snapshot.version) >= 5 && !Array.isArray(snapshot.emailTemplates)) || (Number(snapshot.version) >= 6 && !Array.isArray(snapshot.announcementBatches)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) return { ready: false, blockers: ["No verified Notifications snapshot is available."] };
+      if (!snapshot || ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].includes(Number(snapshot.version)) || !Array.isArray(snapshot.notifications) || !Array.isArray(snapshot.preferences) || (Number(snapshot.version) >= 4 && !Array.isArray(snapshot.homeWidgetPreferences)) || !Array.isArray(snapshot.deliveries) || !Array.isArray(snapshot.suppressions) || !Array.isArray(snapshot.webhookEvents) || (Number(snapshot.version) >= 5 && !Array.isArray(snapshot.emailTemplates)) || (Number(snapshot.version) >= 6 && !Array.isArray(snapshot.announcementBatches)) || (Number(snapshot.version) >= 7 && (!Array.isArray(snapshot.homeWelcome) || snapshot.homeWelcome.length > 1)) || (Number(snapshot.version) >= 8 && (!Array.isArray(snapshot.homeLayout) || snapshot.homeLayout.length > 1))) return { ready: false, blockers: ["No verified Notifications snapshot is available."] };
       if (snapshot.notifications.some(row => !validCalendarChangeSnapshotRow(row, Number(snapshot.version))))
         return { ready: false, blockers: ["The Notifications snapshot contains an invalid Calendar change context."] };
+      if ((snapshot.homeWelcome ?? []).some(row => !row || (Number(snapshot.version) >= 25 ? !normalizeHomeFeeds(row.feeds) : row.feeds !== undefined)))
+        return { ready: false, blockers: ["The Home feed snapshot is invalid."] };
       if (Number(snapshot.version) >= 18 && snapshot.preferences.some(row => typeof row?.confirmed_duty_reminders_enabled !== "boolean"))
         return { ready: false, blockers: ["The Notifications snapshot is missing confirmed duty reminder preferences."] };
       if (Number(snapshot.version) >= 17 && snapshot.notifications.some(row => !validDutyRequestSnapshotRow(row))) return { ready: false, blockers: ["The Notifications snapshot contains an invalid duty request assignment."] };
@@ -380,7 +386,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const actualDeliveries = (await client.query("SELECT d.notification_id,d.recipient_email,d.provider_email_id,d.status,d.attempt_count,d.next_attempt_at,d.last_error,d.sent_at,d.created_at,d.updated_at FROM module_notification_email_deliveries d JOIN module_notifications n ON n.id=d.notification_id WHERE n.department_id=$1 ORDER BY d.notification_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualWebhookEvents = (await client.query("SELECT event.provider_event_id,event.event_type,event.provider_email_id,event.received_at,event.processed_at FROM module_notification_webhook_events event WHERE event.provider_email_id IN (SELECT delivery.provider_email_id FROM module_notification_email_deliveries delivery JOIN module_notifications notification ON notification.id=delivery.notification_id WHERE notification.department_id=$1 AND delivery.provider_email_id IS NOT NULL) ORDER BY event.provider_event_id", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualAnnouncementBatches = (await client.query("SELECT id,sent_at,sender_name,title,audience,group_names,recipient_count,email_queued_count,sender_user_id,staff_preview_key FROM module_notification_announcement_batches WHERE department_id=$1 ORDER BY sent_at,id", [departmentId])).rows as Array<Record<string, unknown>>;
-      const actualHomeWelcome = (await client.query("SELECT heading,subtitle,links,notice FROM overview_location_welcome WHERE department_id=$1", [departmentId])).rows as Array<Record<string, unknown>>;
+      const actualHomeWelcome = (await client.query("SELECT heading,subtitle,links,notice,feeds FROM overview_location_welcome WHERE department_id=$1", [departmentId])).rows as Array<Record<string, unknown>>;
       const actualHomeLayout = (await client.query("SELECT widget_order,visible_widgets,column_breaks FROM overview_location_layouts WHERE department_id=$1", [departmentId])).rows as Array<Record<string, unknown>>;
       const mapping = restoreContext?.userIdMap ?? new Map<string, string>();
       const remap = (rows: Array<Record<string, unknown>>, fields: string[]) => rows.map((source) => {
@@ -406,7 +412,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         .map((row) => ({ ...row, sender_user_id: row.sender_user_id ?? null, staff_preview_key: Number(snapshot.version) >= 16 ? row.staff_preview_key ?? null : null }));
       if (!same(expectedNotifications, actualNotifications)
         || !same(expectedBatches, actualAnnouncementBatches)
-        || !same((snapshot.homeWelcome ?? []).map((row) => ({ ...row, links: normalizeHomeLinks(row.links) ?? [], notice: normalizeHomeNotice(row.notice) ?? "" })), actualHomeWelcome)
+        || !same((snapshot.homeWelcome ?? []).map((row) => ({ ...row, links: normalizeHomeLinks(row.links) ?? [], notice: normalizeHomeNotice(row.notice) ?? "", feeds: Number(snapshot.version) >= 25 ? normalizeHomeFeeds(row.feeds) : [] })), actualHomeWelcome)
         || !same((snapshot.homeLayout ?? []).map(withColumns), actualHomeLayout)
         || !same(remap(snapshot.preferences, ["user_id"]).map(row => ({ ...row, confirmed_duty_reminders_enabled: row.confirmed_duty_reminders_enabled ?? false })), actualPreferences)
         || !same(remap(snapshot.homeWidgetPreferences ?? [], ["user_id"]).map(withColumns), actualHomeWidgetPreferences)

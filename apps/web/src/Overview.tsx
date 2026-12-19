@@ -13,6 +13,7 @@ import { HomeDutyRequests } from "./HomeDutyRequests";
 import { HomeUpcomingDuties } from "./HomeUpcomingDuties";
 import { HomeUpcomingStaffing } from "./HomeUpcomingStaffing";
 import { HomeChurchToolsNews, HomeChurchToolsSessions, churchToolsLabels } from "./HomeChurchTools";
+import { HomeRss, rssTitle } from "./HomeRss";
 import { HomeLinks } from "./HomeLinks";
 import { HomeWelcome } from "./HomeWelcome";
 import { HomeCurrentPosts } from "./HomeCurrentPosts";
@@ -26,7 +27,7 @@ type ResourceBooking = { id: string; resourceName: string; location: string; pur
 type HomeBookings = { current: ResourceBooking[]; pending: ResourceBooking[] | null };
 type RecentEventFact = { eventDate: string; title: string; adults: number; children: number; checkedIn: number; firstTimeVisitors: number };
 const defaultVisibleWidgets = ["stats", "events", "birthdays", "anniversaries", "groupAppointments", "currentBookings", "resourceApprovals", "recentEventFacts", "dutyRequests", "upcomingDuties", "upcomingStaffing", "currentPosts", "homeLinks", "personalFollowups", "churchProfile", "staffAbsences", "openGroups"] as const;
-const dashboardWidgetIds = [...defaultVisibleWidgets, "churchToolsNews", "churchToolsSessions"] as const;
+const dashboardWidgetIds = [...defaultVisibleWidgets, "churchToolsNews", "churchToolsSessions", "homeRss"] as const;
 type DashboardWidgetId = typeof dashboardWidgetIds[number];
 type WidgetLayout = HomeLayout<DashboardWidgetId>;
 const defaultDashboardWidgets: WidgetLayout = { order: [...dashboardWidgetIds], visible: [...defaultVisibleWidgets], columnBreaks: [] };
@@ -48,7 +49,7 @@ function readDashboardSettings(value: unknown): DashboardSettings {
   const data = value as { source?: string; locationDefault?: unknown } | undefined;
   return { ...readWidgetLayout(value), source: data?.source === "personal" ? "personal" : "location", locationDefault: readWidgetLayout(data?.locationDefault) };
 }
-const dashboardWidgetLabels: Record<Exclude<DashboardWidgetId, "staffAbsences" | "openGroups" | "churchToolsNews" | "churchToolsSessions">, TranslationKey> = {
+const dashboardWidgetLabels: Record<Exclude<DashboardWidgetId, "staffAbsences" | "openGroups" | "churchToolsNews" | "churchToolsSessions" | "homeRss">, TranslationKey> = {
   stats: "overview.widgetStats", events: "overview.widgetEvents", birthdays: "overview.widgetBirthdays",
   anniversaries: "overview.widgetAnniversaries", groupAppointments: "overview.widgetGroupAppointments",
   currentBookings: "overview.widgetCurrentBookings", resourceApprovals: "overview.resourceApprovals", recentEventFacts: "overview.widgetRecentEventFacts",
@@ -263,6 +264,7 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
   function widgetLabel(id: DashboardWidgetId) {
     if (id === "staffAbsences") return staffAbsenceLabels[getActiveLanguage()].title;
     if (id === "openGroups") return openGroupLabels().title;
+    if (id === "homeRss") return rssTitle();
     if (id === "churchToolsNews") return churchToolsLabels().news;
     if (id === "churchToolsSessions") return churchToolsLabels().sessions;
     return translate(dashboardWidgetLabels[id]);
@@ -306,6 +308,7 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
       </div>)}</div> : <p className="community-empty">{translate("overview.noResourceApprovals")}</p>}
       {approvalFeedback && <p className="community-empty" role="status">{approvalFeedback}</p>}
     </section>,
+    homeRss: <HomeRss key={departmentId} departmentId={departmentId} csrfToken={csrfToken} canEdit={canManageSite} />,
     churchToolsNews: <HomeChurchToolsNews key={departmentId} departmentId={departmentId} />,
     churchToolsSessions: <HomeChurchToolsSessions />,
     homeLinks: <HomeLinks key={departmentId} departmentId={departmentId} csrfToken={csrfToken} canEdit={canManageSite} />,
