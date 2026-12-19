@@ -34,6 +34,7 @@ import { privateCalendarBookingPurpose } from "./calendar-resource-booking-copy"
 import { CalendarGroupMeeting } from "./CalendarGroupMeeting";
 import { GroupMeetingAttendance, type GroupMeetingTarget } from "../check-in/GroupMeetingAttendance";
 import "./church-calendar.css";
+import { calendarSnapshot } from "./appointment-export";
 import { calendarPrintDocument } from "./calendar-print";
 import { AppointmentTemplates } from "./AppointmentTemplates";
 import { applyAppointmentTemplate, signupDraftFromTemplate, signupSettingsFromDraft, type AppointmentSignupDraft, type AppointmentTemplate } from "./appointment-template-draft";
@@ -1358,6 +1359,26 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
   const clockFormatter = useMemo(() => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }), [locale]);
   const timeLabel = (item: Appointment) => item.allDay ? "All day" : clockFormatter.format(new Date(`${displayStart(item)}Z`));
 
+  function downloadAppointments() {
+    if (loading || loadedPrintScope !== printScope || !displayedAppointments.length) return;
+    try {
+      const data = calendarSnapshot(displayedAppointments.map(item => ({
+        ...item,
+        roles: dutyFilter === "all" ? "" : dutyFilters[dutyFilter] + " · " + dutyText(item,dutyFilter),
+        linkedSchedule: item.linkedEventCancelled ? "Linked service cancelled" :
+          item.serviceTiming?.mismatch ? "Linked service · " + serviceTimeLabel(item.serviceTiming) : "",
+      })));
+      const url = URL.createObjectURL(new Blob([data], { type: "text/calendar;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.download = "appointments-" + range.from.slice(0,10) + "-" + dutyFilter + ".ics";
+      link.href = url;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch {
+      setError("Could not export this selection. Check appointment dates and time zones.");
+    }
+  }
+
   function printCalendar() {
     if (loading || loadedPrintScope !== printScope) return;
     const printParts = ["Church calendar"];
@@ -1581,7 +1602,11 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         </div>
         {!issuedFeed.confidential && issuedFeed.embedUrl && <CalendarEmbedCode key={issuedFeed.embedUrl} url={issuedFeed.embedUrl} />}
       </section>}{!calendars.length && !loading && <p className="church-calendar-empty">Create your first personal calendar or a shared calendar.</p>}</aside>
-      <section className="church-calendar-main"><div className="church-calendar-toolbar"><div className="church-calendar-date-nav"><button type="button" className="icon-button" aria-label="Previous" onClick={() => move(-1)}><ChevronLeft size={18} /></button><button type="button" className="icon-button" aria-label="Next" onClick={() => move(1)}><ChevronRight size={18} /></button><h2>{view === "year" ? anchor.getFullYear() : monthLabel(anchor, language)}</h2><button type="button" className="church-calendar-today" onClick={() => setAnchor(todayInZone(viewerZone))}>Today</button></div><div className="church-calendar-views" role="group" aria-label="Calendar view">{(["day", "week", "month", "year", "list"] as View[]).map((item) => <button type="button" key={item} className={view === item ? "active" : ""} aria-pressed={view === item} onClick={() => setView(item)}>{item[0].toUpperCase()+item.slice(1)}</button>)}</div>{dayOrWeek && <label className="church-calendar-check"><input type="checkbox" checked={compact} onChange={(event) => setCompact(event.target.checked)} /> Compact layout</label>}<button type="button" className="button button-secondary" disabled={loading || loadedPrintScope !== printScope} onClick={printCalendar}><Printer size={15} /> Print calendar</button></div>
+      <section className="church-calendar-main"><div className="church-calendar-toolbar"><div className="church-calendar-date-nav"><button type="button" className="icon-button" aria-label="Previous" onClick={() => move(-1)}><ChevronLeft size={18} /></button><button type="button" className="icon-button" aria-label="Next" onClick={() => move(1)}><ChevronRight size={18} /></button><h2>{view === "year" ? anchor.getFullYear() : monthLabel(anchor, language)}</h2><button type="button" className="church-calendar-today" onClick={() => setAnchor(todayInZone(viewerZone))}>Today</button></div><div className="church-calendar-views" role="group" aria-label="Calendar view">{(["day", "week", "month", "year", "list"] as View[]).map((item) => <button type="button" key={item} className={view === item ? "active" : ""} aria-pressed={view === item} onClick={() => setView(item)}>{item[0].toUpperCase()+item.slice(1)}</button>)}</div>{dayOrWeek && <label className="church-calendar-check"><input type="checkbox" checked={compact} onChange={(event) => setCompact(event.target.checked)} /> Compact layout</label>}<button type="button" className="button button-secondary" disabled={loading || loadedPrintScope !== printScope} onClick={printCalendar}><Printer size={15} /> Print calendar</button>
+        <button type="button" className="button button-secondary" disabled={loading || loadedPrintScope !== printScope || !displayedAppointments.length}
+          title="Download the current appointment results as a one-time calendar file" onClick={downloadAppointments}>
+          Export appointments (.ics) · {displayedAppointments.length}
+        </button></div>
         {view === "list" && <div className="church-calendar-list-search" role="search" aria-label={listSearchLabels.label}>
           <label>{listSearchLabels.label}<input ref={listSearchInput} type="search" placeholder={calendarSearchHint[language]} value={listSearchText} maxLength={160}
             onChange={(event) => setListSearch({ scope: visibilityScope, value: event.target.value })}
