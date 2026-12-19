@@ -1,7 +1,7 @@
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -877,7 +877,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const { index: calendarIndex, failed: calendarIndexFailed } = useEventCalendarIndex(departmentId, Boolean(onOpenCalendarAppointment), calendarRefresh);
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
   const [responsibleFilter, setResponsibleFilter] = useState("");
-  const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "emptyChurchTools" | TeamStaffingFilter>("all");
+  const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | "emptyChurchTools" | "missingPreaching" | TeamStaffingFilter>("all");
   const [chosenView, setChosenView] = useState<ScheduleView>(() => readScheduleView(accountId, departmentId, canManage));
   const scheduleView = allowedScheduleView(chosenView, canManage);
   function setScheduleView(view: ScheduleView) {
@@ -1197,13 +1197,19 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     setExactRole("");
     setShowHiddenStaffingColumns(false);
   }, [departmentId]);
-  const allowEmptyRoster = canManage && (scheduleView === "list" || scheduleView === "month");
-  const emptyRoster = allowEmptyRoster && staffingFilter === "emptyChurchTools";
+  const allowRosterReview = canManage && (scheduleView === "list" || scheduleView === "month");
+  const reviewRoster = allowRosterReview && isChurchToolsRosterFilter(staffingFilter);
+  const missingPreachingLabel = {
+    en: "ChurchTools services without a visible pastor or preacher",
+    de: "ChurchTools-Gottesdienste ohne sichtbaren Pastor oder Prediger",
+    fr: "Cultes ChurchTools sans pasteur ou prédicateur visible",
+    it: "Culti ChurchTools senza pastore o predicatore visibile",
+  }[getActiveLanguage()];
   const emptyRosterLabel = {
     en: "ChurchTools events without roles", de: "ChurchTools-Veranstaltungen ohne Dienste",
     fr: "Événements ChurchTools sans rôle", it: "Eventi ChurchTools senza ruoli",
   }[getActiveLanguage()];
-  const teamFilter = canManage && staffingFilter !== "emptyChurchTools" && staffingFilter !== "all" && staffingFilter !== "mine" && staffingFilter !== "requested" ? staffingFilter : undefined;
+  const teamFilter = canManage && !isChurchToolsRosterFilter(staffingFilter) && staffingFilter !== "all" && staffingFilter !== "mine" && staffingFilter !== "requested" ? staffingFilter : undefined;
   const staffingFilterLabels = {
     ...teamStaffingFilters,
     concealed: {
@@ -1220,7 +1226,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const showUnfilledRoles = teamFilter === "unfilled";
   const showMyDuties = staffingFilter === "mine" || staffingFilter === "requested";
   const showMyRequests = staffingFilter === "requested";
-  const roleView = canManage && (showStatus || scheduleView === "workload") && !emptyRoster;
+  const roleView = canManage && (showStatus || scheduleView === "workload") && !reviewRoster;
   const visibleRole = (position: ServicePosition) => roleCategoryMatches(position)
     && (scheduleView === "workload" || showMyDuties || Boolean(roleCategoryFilter) || showHiddenStaffingColumns || columnVisible(staffingCategoryKey(position.category)));
   const roleOptions = new Map<string, string>();
@@ -1255,7 +1261,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }, [contacts, events]);
   const presetKey = "smart-church:staffing-filters:" + JSON.stringify([accountId, departmentId]);
   function presetAvailable(row: StaffingPreset) {
-    if (row.staffing === "emptyChurchTools" && !allowEmptyRoster) return false;
+    if (isChurchToolsRosterFilter(row.staffing) && !allowRosterReview) return false;
     if (row.responsible && row.responsible !== "unassigned" && !responsibleContacts.some(person => person.id === row.responsible)) return false;
     if (row.category && !columnOptions.some(option => (option.key || UNCATEGORIZED_ROLE_FILTER) === row.category)) return false;
     if (!row.role) return true;
@@ -1334,7 +1340,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       return { marked, onlyMarked: marked.size > 0 && current.onlyMarked };
     });
   }
-  const dutyRosterEvents = emptyRoster ? matchingResponsibleEvents.filter(hasEmptyChurchToolsRoster)
+  const dutyRosterEvents = reviewRoster ? matchingResponsibleEvents.filter(staffingFilter === "missingPreaching"
+    ? event => missingChurchToolsPreaching(event, staffNames, isPastorServiceRole)
+    : hasEmptyChurchToolsRoster)
     : activeRole || roleCategoryFilter || teamFilter || showMyDuties
     ? matchingResponsibleEvents.filter((event) => (!(teamFilter || showMyRequests) || !event.cancelledAt) && event.positions?.some(dutyPositionMatches))
     : matchingResponsibleEvents;
@@ -2196,7 +2204,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
               <option value="">{allStatuses}</option><option value="scheduled">{scheduledLabel}</option>
               <option value="cancelled">{cancelledLabel}</option>
             </select>
-          </label>}{reviewControl}{canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { if (staffingFilter === "emptyChurchTools") setStaffingFilter("all"); setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
+          </label>}{reviewControl}{canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Role category<select aria-label="Filter duty roster by role category" value={roleCategoryFilter} onChange={(event) => { if (isChurchToolsRosterFilter(staffingFilter)) setStaffingFilter("all"); setRoleCategoryFilter(event.target.value); setExactRole(""); }}><option value="">All role categories</option>{roleCategoryOptions.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}{hasUncategorizedRoles && <option value={UNCATEGORIZED_ROLE_FILTER}>Uncategorized</option>}</select></label>}
           <EventCalendarFilter index={calendarIndex} value={calendarFilter} onChange={setCalendarFilter} />
           <AppointmentTagFilter index={calendarIndex} calendar={calendarFilter} value={appointmentTags} onChange={setAppointmentTags} />
           {calendarIndexFailed && <span role="status">{translate("events.calendarFilterUnavailable")}</span>}
@@ -2231,10 +2239,10 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
                 <option key={key} value={key}>{name}</option>)}
             </select>
           </label>}
-          {(scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={(!canManage && staffingFilter in teamStaffingFilters) || (staffingFilter === "emptyChurchTools" && !allowEmptyRoster) ? "all" : staffingFilter} onChange={(event) => {
-            if (event.target.value === "emptyChurchTools") { setRoleCategoryFilter(""); setExactRole(""); }
+          {(scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && <label className="event-role-category-filter">Staffing<select value={(!canManage && staffingFilter in teamStaffingFilters) || (isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview) ? "all" : staffingFilter} onChange={(event) => {
+            if (isChurchToolsRosterFilter(event.target.value)) { setRoleCategoryFilter(""); setExactRole(""); }
             setStaffingFilter(event.target.value as typeof staffingFilter);
-          }}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option>{allowEmptyRoster && <option value="emptyChurchTools">{emptyRosterLabel}</option>}{canManage && Object.entries(staffingFilterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
+          }}><option value="all">All roles</option><option value="mine">My assignments</option><option value="requested">My pending requests</option>{allowRosterReview && <><option value="emptyChurchTools">{emptyRosterLabel}</option><option value="missingPreaching">{missingPreachingLabel}</option></>}{canManage && Object.entries(staffingFilterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
           {hasHiddenStaffingCategories && !roleCategoryFilter && (scheduleView === "list" || scheduleView === "month" || scheduleView === "roster") && !showMyDuties && <button className="button button-secondary" type="button" aria-pressed={showHiddenStaffingColumns} onClick={() => setShowHiddenStaffingColumns(current => !current)}>{translateEventText("Show hidden staffing categories")}</button>}
           {columnOptions.length > 0 && !roleCategoryFilter && !showMyDuties && (scheduleView === "list" || scheduleView === "roster") &&
             <StaffingColumnPreferences options={columnOptions} preferences={staffingColumnPreferences} t={translateEventText}
@@ -2249,7 +2257,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <StaffingFilterPresets today={today} key={presetKey} storageKey={presetKey} available={presetAvailable} apply={applyPreset}
               current={{ period: filter, from: filter === "range" ? range.from : "", to: filter === "range" ? range.to : "",
                 role: activeRole, category: roleCategoryFilter, responsible: responsibleFilter, status: activeStatus,
-                staffing: staffingFilter === "emptyChurchTools" && !allowEmptyRoster ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns }} />}
+                staffing: isChurchToolsRosterFilter(staffingFilter) && !allowRosterReview ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns }} />}
           {visibleRosterIds.length > visibleMarked && <button className="button button-secondary" type="button"
             onClick={() => changeVisibleMarks(true)}>{markVisible} ({visibleRosterIds.length - visibleMarked})</button>}
           {visibleMarked > 0 && <button className="button button-secondary" type="button"

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const morning = { eventDate: "2027-06-12", startTime: "10:00", endTime: "11:00" };
 const evening = { ...morning, startTime: "18:00", endTime: "19:00" };
@@ -77,6 +77,17 @@ for (const query of ["MULLER rene", "sam technik", "Elodie weiss band", "29.11.2
   "2026-11-29", "audio Zurich", "Worship Advent", "  "]) assert.ok(search(query), query);
 for (const query of ["Pat Example", "Archived", "ChurchTools", "Advent missing"]) assert.ok(!search(query), query);
 assert.ok(search("Pat Example", { ...service, positions: [{ name: "Audio", contactId: "1" }] }));
+const missingLead = (positions, extra = {}) => missingChurchToolsPreaching(
+  { kind:"service", importedFrom:"churchtools", positions, ...extra }, new Map([["p", "Pastor"]]), isPastorServiceRole);
+assert.ok(missingLead([{name:"Audio", sourceAssigneeName:"Alex"}]));
+assert.ok(missingLead([{name:"Predigt", contactId:"p", sourceAssigneeName:"Name hidden in ChurchTools"}]));
+assert.ok(missingLead([{name:"Pastor", contactId:"p", responseStatus:"declined"}]));
+assert.ok(!missingLead([{name:"Pfarrer", contactId:"p"}]));
+assert.ok(!missingLead([{name:"Predigt", guestAssigneeName:"Guest"}]));
+assert.ok(!missingLead([], {pastorNames:["Leader"]}));
+assert.ok(!missingLead([], {kind:"meeting"}));
+assert.ok(!missingLead([], {cancelledAt:"2026-11-01"}));
+assert.ok(!missingLead([], {importedFrom:undefined}));
 assert.ok(hasEmptyChurchToolsRoster({ importedFrom: "churchtools" }));
 assert.ok(hasEmptyChurchToolsRoster({ churchToolsAttachmentSource: true, positions: [] }));
 assert.ok(!hasEmptyChurchToolsRoster({ importedFrom: "churchtools", cancelledAt: "2026-01-01" }));

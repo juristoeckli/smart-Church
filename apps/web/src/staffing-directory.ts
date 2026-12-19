@@ -178,6 +178,21 @@ export function restoreConflicts(event: ServiceEvent, events: ServiceEvent[]) {
   });
 }
 
+export function isChurchToolsRosterFilter(value: string): value is "emptyChurchTools" | "missingPreaching" {
+  return value === "emptyChurchTools" || value === "missingPreaching";
+}
+
+export function missingChurchToolsPreaching(event: ServiceEvent, directory: ReadonlyMap<string, string>, isPastor: (name: string) => boolean) {
+  if (event.cancelledAt || event.kind !== "service" || !(event.importedFrom === "churchtools" || event.churchToolsAttachmentSource)) return false;
+  if (event.pastorNames?.some(name => name.trim() && !isStaffingPlaceholder(name.trim()))) return false;
+  return !event.positions?.some(position => {
+    if (!isPastor(position.name) && !isPreachingRole(position.name)) return false;
+    const label = staffingLabel(position);
+    if (isStaffingPlaceholder(label) || (position.responseStatus ?? position.sourceResponseStatus) === "declined") return false;
+    return Boolean(label || (position.contactId && directory.get(position.contactId)));
+  });
+}
+
 export function hasEmptyChurchToolsRoster(event: ServiceEvent) {
   return !event.cancelledAt && (event.importedFrom === "churchtools" || Boolean(event.churchToolsAttachmentSource))
     && !event.positions?.some(position => position.name.trim());
