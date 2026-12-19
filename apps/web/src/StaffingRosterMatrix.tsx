@@ -1,5 +1,5 @@
 import { StaffingCoverage } from "./StaffingCoverage";
-import { responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
+import { eventPreachers, responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { ResponsiblePeople } from "./StaffingPerson";
 import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
@@ -13,7 +13,7 @@ import { DutyReminderTime } from "./DutyReminderTime";
 type Category = { key: string; name: string };
 type Role = { contactId?: string; index: number; name: string; assignee: string; status: string; description?: string;
   confirmedReminderAt?: string; unansweredReminderAt?: string; };
-type MatrixRow = { event: ServiceEvent; date: string; time: string; location: string; responsible: string; people: ReturnType<typeof responsiblePeople>; roles: Map<string, Role[]> };
+type MatrixRow = { event: ServiceEvent; date: string; time: string; location: string; preaching: string; responsible: string; people: ReturnType<typeof responsiblePeople>; roles: Map<string, Role[]> };
 export type StaffingMatrix = { categories: Category[]; rows: MatrixRow[] };
 
 export function buildStaffingMatrix(
@@ -44,7 +44,7 @@ export function buildStaffingMatrix(
     // Never bring back rows whose positions were excluded by the active filters.
     if (!roles.size && (event.positions?.length || (!people.length && !event.pastorNames?.some(name => name.trim())))) return [];
     return [{ event, date: formatDate(event.eventDate), time: formatTime(event), location: [event.location, event.room].filter(Boolean).join(" · "),
-      people, responsible: people.map(person => person.name).join(", "), roles }];
+      people, preaching: eventPreachers(event, names).join(", "), responsible: people.map(person => person.name).join(", "), roles }];
   });
   return { categories: [...categories].map(([key, name]) => ({ key, name })).sort((a, b) =>
     (settings.get(a.key)?.sortOrder ?? 0) - (settings.get(b.key)?.sortOrder ?? 0) || a.name.localeCompare(b.name)), rows };
@@ -54,10 +54,11 @@ const roleSummary = (role: Role) => [role.assignee, role.status].filter(Boolean)
 
 export function staffingMatrixCsv(matrix: StaffingMatrix) {
   const rows = [
-    ["Date", "Event", "Time", "Location", "Responsible person", "Event status", "Pastor", ...matrix.categories.map(({ name }) => `Role category · ${name}`) ],
-    ...matrix.rows.map(({ event, time, location, responsible, roles }) => [
+    ["Date", "Event", "Time", "Location", "Responsible person", "Event status", "Pastor", ...matrix.categories.map(({ name }) => `Role category · ${name}`), "Preaching" ],
+    ...matrix.rows.map(({ event, time, location, responsible, preaching, roles }) => [
       event.eventDate, event.title, time, location, responsible, event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? "",
       ...matrix.categories.map(({ key }) => (roles.get(key) ?? []).map((role) => `${role.name}: ${roleSummary(role)}${role.description ? "\n  " + role.description : ""}`).join("\n")),
+      preaching,
     ]),
   ];
   return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
@@ -70,7 +71,7 @@ export function staffingMatrixPrintHtml(matrix: StaffingMatrix, location: string
     const categories = matrix.categories.slice(offset, offset + maximumColumns);
     const headings = categories.map(({ name }) => `<th scope="col">${printHtml(name)}</th>`).join("");
     const rows = matrix.rows.map((row) => {
-      const context = [row.date, row.time, row.location, row.event.pastorNames?.length ? `Pastor: ${row.event.pastorNames.join(", ")}` : "", row.responsible && `Responsible: ${row.responsible}`, row.event.cancelledAt && "Cancelled"].filter(Boolean).join(" · ");
+      const context = [row.date, row.time, row.location, row.event.pastorNames?.length ? `Pastor: ${row.event.pastorNames.join(", ")}` : "", row.preaching && `Preaching: ${row.preaching}`, row.responsible && `Responsible: ${row.responsible}`, row.event.cancelledAt && "Cancelled"].filter(Boolean).join(" · ");
       const cells = categories.map(({ key }) => `<td>${(row.roles.get(key) ?? []).map((role) => `<p><strong>${printHtml(role.name)}</strong><br>${printHtml(roleSummary(role))}${role.description ? `<br><small>${printHtml(role.description)}</small>` : ""}</p>`).join("") || "—"}</td>`).join("");
       return `<tr><th scope="row">${printHtml(row.event.title)}<p>${printHtml(context)}</p></th>${cells}</tr>`;
     }).join("");
@@ -150,6 +151,7 @@ export function StaffingRosterMatrix({ renderPlanner, onOpenSlot, openPerson, ma
           <small>{[row.date, row.time, row.location].filter(Boolean).join(" · ")}</small>
           <CompareStaffingEvent event={row.event} checked={markedEvents.has(row.event.id)} onToggle={onToggleMarked} />
           {Boolean(row.event.pastorNames?.length) && <small>Pastor · <span data-no-translate>{row.event.pastorNames?.join(", ")}</span></small>}
+          {row.preaching && <small>Preaching · <span data-no-translate>{row.preaching}</span></small>}
           {row.responsible && <small>Responsible: <ResponsiblePeople people={row.people} openPerson={openPerson} /></small>}
           {row.event.cancelledAt && <small>Cancelled</small>}
         </th>
