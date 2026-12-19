@@ -11,7 +11,7 @@ type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: 
   columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string };
 type AgendaRow = { itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
   title: string; item: ReactNode; responsibility: ReactNode };
-type Edit = { itemId: string; key: string; baseNote: string | null; value: string };
+type Edit = { itemId: string; key: string; baseNote: string | null; value: string; review?: boolean };
 
 const downloadLabels = {
   en: "Export my view (CSV)", de: "Meine Ansicht exportieren (CSV)",
@@ -142,7 +142,12 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
         body: JSON.stringify(body) });
       if (!response.ok) {
-        const failure = await response.json() as { error?: string };
+        const failure = await response.json() as { error?: string; currentNote?: unknown };
+        const latest = failure.currentNote;
+        if (response.status === 409 && edit && (latest === null || typeof latest === "string")) {
+          setEdit({ ...edit, baseNote: latest, review: true });
+          return;
+        }
         throw new Error(failure.error ?? "Could not save the run sheet.");
       }
       setEdit(undefined);
@@ -166,7 +171,7 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
   }
 
   function writeNote(note: string) {
-    if (!payload?.canManage || !edit || working) return;
+    if (!payload?.canManage || !edit || edit.review || working) return;
     void save(path + "/" + encodeURIComponent(edit.itemId), {
       category: edit.key, note, expectedNote: edit.baseNote, expectedOwnerId: payload.ownerId,
     });
@@ -272,13 +277,19 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
               const active = edit?.itemId === itemId && edit?.key === key ? edit : undefined;
               return <td key={key} className="event-agenda-category-cell">
                 {active ? <form className="event-agenda-cell-editor" onSubmit={saveNote}>
+                  {active.review && <section role="alert">
+                    <strong>{t("Another planner changed this note. Your draft is below.")}</strong>
+                    <p style={{ whiteSpace: "pre-wrap" }}>{active.baseNote ?? t("The saved note was removed.")}</p>
+                    <button type="button" className="button button-secondary"
+                      onClick={() => setEdit({ ...active, review: false })}>{t("Continue with my draft")}</button>
+                  </section>}
                   <textarea autoFocus rows={3} maxLength={4000} disabled={working} value={active.value}
                     aria-label={t("Note") + " · " + row.title + " · " + label}
                     onChange={change => setEdit({ ...active, value: change.target.value })} />
-                  <div><button className="button button-primary" type="submit" disabled={working || active.value.trim() === (active.baseNote ?? "")}>{t("Save note")}</button>
-                    {active.baseNote !== null && <button className="button button-secondary" type="button" disabled={working}
+                  <div><button className="button button-primary" type="submit" disabled={working || active.review || active.value.trim() === (active.baseNote ?? "")}>{t("Save note")}</button>
+                    {!active.review && active.baseNote !== null && <button className="button button-secondary" type="button" disabled={working}
                       onClick={() => writeNote("")}>{t("Remove note")}</button>}
-                    <button className="button button-secondary" type="button" disabled={working} onClick={() => setEdit(undefined)}>{t("Cancel")}</button></div>
+                    <button className="button button-secondary" type="button" disabled={working} onClick={() => { setEdit(undefined); if (active.review !== undefined) void load(); }}>{t("Cancel")}</button></div>
                 </form> : <>
                   {note && <p>{note}</p>}
                   {canManage && itemId && <button className="icon-button event-agenda-note-edit" type="button" disabled={working || Boolean(edit) || draftChanged}

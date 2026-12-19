@@ -245,7 +245,7 @@ export function registerServiceAgendaGroupNotes(app: FastifyInstance, deps: Depe
         );
         if ((current?.note ?? null) !== request.body.expectedNote) {
           await client.query("ROLLBACK");
-          return reply.code(409).send({ error: "This note changed. Reload the run sheet before editing it." });
+          return reply.code(409).send({ error: "This note changed. Reload the run sheet before editing it.", currentNote: current?.note ?? null });
         }
       }
       if (note) await client.query(`
