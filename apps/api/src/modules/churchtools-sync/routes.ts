@@ -4081,7 +4081,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       let candidates: Array<{ ref?: string; concealed: boolean; position?: ReturnType<typeof mapChurchToolsEventPositions>[number] }>;
       try {
         const token = decrypt(config.encrypted_login_token);
-        const { data, assignments } = await readChurchToolsEventDetails(config, token, event.source_id);
+        let detail = await readChurchToolsEventDetails(config, token, event.source_id);
+        // A targeted refresh has no event index to compare against. Retry an empty
+        // response once, including when recovering a service with no local roles.
+        if (detail.data.isCanceled !== true && detail.assignments.length === 0) {
+          detail = await readChurchToolsEventDetails(config, token, event.source_id);
+        }
+        const { data, assignments } = detail;
         if (data.isCanceled === true) return reply.code(409).send({ error: "This event was cancelled in ChurchTools." });
         const { roles, limited, unavailable } = await churchToolsEventRoles(config, token, [{ eventServices: assignments }], true);
         catalogUnavailable = unavailable;

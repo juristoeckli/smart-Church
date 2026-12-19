@@ -353,6 +353,10 @@ try {
     }
     return normalSource(url);
   };
+  assert.equal((await refreshEvent()).json().status,"no_visible_staffing");
+  assert.equal(reads,2);
+  assert.deepEqual(await roster(event),beforeEmpty);
+  reads=0;
   events[1].eventServices[0].name="Updated during conflict";
   await runRoster();
   assert.equal(reads,2);
@@ -369,6 +373,12 @@ try {
       return Response.json({data:{...events[0],eventServices:[]}});
     return normalSource(url);
   };
+  const retryResult=await refreshEvent();
+  assert.equal(retryResult.statusCode,200,retryResult.body);
+  assert.ok(["current","updated"].includes(retryResult.json().status),retryResult.body);
+  assert.equal(reads,2);
+  assert.equal((await roster(event)).find(slot=>slot.name==="Pastor").contactId,recoveredContact);
+  reads=0;
   assert.equal((await runRoster()).contactId,recoveredContact);
   assert.equal(reads,2);
   assert.equal((await settings()).emptyRosterConflicts,0);
