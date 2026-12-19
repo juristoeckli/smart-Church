@@ -3,6 +3,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
+import { inflateRawSync } from "node:zlib";
+import { registerModuleRoutes as registerReports } from "../src/modules/reports/routes.ts";
+import { absenceConflictReport } from "../src/event-absence-conflicts.ts";
 import { staffingAssignmentAvailability, staffingLineupHasUnavailableCandidates } from "../src/event-staffing-suggestions.ts";
 import pg from "pg";
 import { registerModuleRoutes } from "../src/modules/event-absences/routes.ts";
@@ -123,6 +126,12 @@ try {
     VALUES ($1,$2,'2027-01-01','2027-01-03')`, [dept,people[0]]);
   const grouped = await conflicts({calendar:"true",category:"Audio"});
   assert.equal(grouped.length,2);
+  const report = await absenceConflictReport(db,dept,"2027-01-01","2027-01-01");
+  assert.equal(report.length,4);
+  assert.equal(report.filter(row=>row.category==="Audio").length,2);
+  assert.equal(report[0].time,"All day");
+  assert.equal(report.find(row=>row.category==="Audio").reason,"illness\n-");
+  assert.doesNotMatch(JSON.stringify(report),/do not disclose|contactId|absenceId|eventId/);
   assert.equal(new Set(grouped.map(row => row.roleNumber)).size,2);
   for (const row of grouped) {
     assert.deepEqual(row.periods.map(period => period.absenceEndsOn), ["2027-01-01","2027-01-03"]);
@@ -158,6 +167,53 @@ try {
     [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
   const localConflicts = await conflicts({calendar:"true",from:"2027-01-31",to:"2027-01-31"});
   assert.deepEqual(localConflicts.map(row=>row.startTime),["00:30"]);
+  const reports = Fastify();
+  try {
+    registerReports(reports, {
+      pool: { query(sql, args) {
+        // Module discovery normally checks public tables. This test uses temporary tables.
+        if (sql.includes("AS \"absenceConflicts\"")) return {rows:[{absenceConflicts:true}]};
+        return db.query(sql,args);
+      } },
+      activation:{isEnabled:()=>false}, isDatabaseReady:()=>true,
+      resolveDepartmentId(request) {
+        request.authenticatedUser={id:randomUUID()};
+        request.activeDepartmentModulePermissions={reports:["view"]};
+        request.activeDepartmentPermissions=request.headers.manager ? ["events_manage"] : [];
+        return dept;
+      },
+    });
+    const url="/api/modules/reports/run?reportKey=event-absence-conflicts&from=2027-01-31&to=2027-01-31";
+    assert.equal((await reports.inject({url})).statusCode,403);
+    const response=await reports.inject({url,headers:{manager:"yes"}});
+    assert.equal(response.statusCode,200,response.body);
+    assert.match(response.headers["cache-control"],/no-store/);
+    assert.equal(response.json().rows.length,1);
+    assert.doesNotMatch(response.body,/do not disclose|contactId|absenceId|eventId/);
+    const workbook=await reports.inject({url:url+"&format=xlsx",headers:{manager:"yes"}});
+    assert.equal(workbook.statusCode,200);
+    assert.match(workbook.headers["cache-control"],/no-store/);
+    const zip=workbook.rawPayload;
+    let sheet="";
+    for (let offset=0;zip.readUInt32LE(offset)===0x04034b50;) {
+      const length=zip.readUInt16LE(offset+26);
+      const start=offset+30+length+zip.readUInt16LE(offset+28);
+      const end=start+zip.readUInt32LE(offset+18);
+      if (zip.toString("utf8",offset+30,offset+30+length)==="xl/worksheets/sheet1.xml") {
+        sheet=inflateRawSync(zip.subarray(start,end)).toString();
+      }
+      offset=end;
+    }
+    assert.match(sheet,/Test Staff25/);
+    assert.match(sheet,/00:30 - 01:00/);
+    assert.match(sheet,/2027-01-30T23:30:00.000Z/);
+    assert.doesNotMatch(sheet,/do not disclose|contactId|absenceId|eventId|Test Staff00/);
+    console.log("PASS restricted report access, no-store JSON and Excel worksheet content");
+  } finally {await reports.close();}
+  const timedReport = await absenceConflictReport(db,dept,"2027-01-31","2027-01-31");
+  assert.equal(timedReport.length,1);
+  assert.equal(timedReport[0].time,"00:30 - 01:00");
+  assert.equal(timedReport[0].times,"2027-01-30T23:30:00.000Z - 2027-01-31T01:00:00.000Z");
   assert.equal(localConflicts[0].absenceStartsOn,"2027-01-31");
   assert.equal(localConflicts[0].periods[0].absenceEndsOn,"2027-01-31");
   assert.equal((await read({awayOn:"2027-01-31"})).people.length,1);

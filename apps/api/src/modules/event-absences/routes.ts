@@ -1,5 +1,4 @@
-import { canonicalTimeZone } from "../../calendar-time.js";
-import { volunteerEventWindow } from "../../volunteer-absence-time.js";
+import { readDutyConflicts } from "../../event-absence-conflicts.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
@@ -372,85 +371,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!isIsoDate(from) || !isIsoDate(to) || to < from) return reply.code(400).send({ error: "Choose a valid date range." });
     const daysBetween = (Date.parse(to) - Date.parse(from)) / 86_400_000;
     if (daysBetween >= 366) return reply.code(400).send({ error: "Choose a date range of 366 days or fewer." });
-    const { rows: timedEvents } = await pool!.query<{ id: string; date: string; allDay: boolean; from: string | null; to: string | null; zone: string }>(`
-      SELECT event.id,event.event_date::text AS date,event.is_all_day AS "allDay",
-             to_char(event.start_time,'HH24:MI:SS') AS "from",to_char(event.end_time,'HH24:MI:SS') AS "to",location.time_zone AS zone
-        FROM service_events event
-        JOIN departments location ON location.id=event.department_id
-       WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
-         AND EXISTS (SELECT 1 FROM event_volunteer_absences absence WHERE absence.department_id=$1
-           AND absence.starts_at IS NOT NULL
-           AND absence.starts_at < ((event.event_date + 1)::timestamp AT TIME ZONE location.time_zone)
-           AND absence.ends_at > (event.event_date::timestamp AT TIME ZONE location.time_zone)
-           AND EXISTS (SELECT 1 FROM jsonb_array_elements(event.positions) AS assigned(role)
-             WHERE assigned.role->>'contactId'=absence.contact_id::text))`,
-      [departmentId, from, to]);
-    const windows = timedEvents.flatMap(event => {
-      const zone = canonicalTimeZone(event.zone);
-      if (!zone) return [];
-      const window = volunteerEventWindow(event.date, event.allDay, event.from, event.to, zone);
-      return window.startsAtUtc ? [{ id: event.id, starts_at: window.startsAtUtc, ends_at: window.endsAtUtc }] : [];
-    });
     const limit = page === undefined ? legacyConflictLimit : conflictPageSize;
     const offset = page === undefined ? 0 : (page - 1) * conflictPageSize;
-    const result = await pool!.query(
-      `SELECT event.id AS "eventId",event.event_date::text AS "eventDate",event.title AS "eventTitle",
-              event.is_all_day AS "isAllDay",event.location,event.room,
-              CASE WHEN NOT event.is_all_day THEN to_char(event.start_time,'HH24:MI') END AS "startTime",
-              CASE WHEN NOT event.is_all_day THEN to_char(event.end_time,'HH24:MI') END AS "endTime",
-              role_item.value->>'name' AS role,NULLIF(trim(role_item.value->>'category'),'') AS category,role_item.position_number::int AS "roleNumber",person.id AS "contactId",concat_ws(' ',person.first_name,person.last_name) AS "personName",
-              COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') AS "responseStatus",absence.id AS "absenceId",absence.starts_on::text AS "absenceStartsOn",
-              absence.ends_on::text AS "absenceEndsOn",absence.reason,
-              absence.starts_at AS "absenceStartsAtUtc",absence.ends_at AS "absenceEndsAtUtc", absence.periods
-         FROM service_events event
-         JOIN departments location ON location.id=event.department_id
-         CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS role_item(value,position_number)
-         JOIN contacts person ON person.department_id=event.department_id
-          AND person.id::text=role_item.value->>'contactId' AND person.archived_at IS NULL
-         LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=(role_item.position_number-1)::int AND response.contact_id=person.id
-         LEFT JOIN jsonb_to_recordset($5::jsonb) AS event_window(id uuid,starts_at timestamptz,ends_at timestamptz) ON event_window.id=event.id
-         JOIN LATERAL (
-           SELECT matched.*,
-             json_agg(json_build_object('absenceStartsOn',starts_on::text,'absenceEndsOn',ends_on::text,
-               'absenceStartsAtUtc',starts_at,'absenceEndsAtUtc',ends_at,'reason',reason))
-               FILTER (WHERE $9::boolean) OVER (ORDER BY starts_on,ends_on,starts_at,ends_at,id
-                 ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS periods
-           FROM (
-           SELECT personal.id,personal.starts_on,personal.ends_on,personal.reason,NULL::timestamptz AS starts_at,NULL::timestamptz AS ends_at
-             FROM event_person_absences personal
-            WHERE personal.department_id=event.department_id AND personal.contact_id=person.id AND personal.status='active'
-              AND event.event_date BETWEEN personal.starts_on AND personal.ends_on
-           UNION ALL
-           SELECT volunteer.id,
-                  COALESCE((volunteer.starts_at AT TIME ZONE location.time_zone)::date,volunteer.starts_on),
-                  COALESCE(((volunteer.ends_at - interval '1 microsecond') AT TIME ZONE location.time_zone)::date,volunteer.ends_on),
-                  NULL::text,volunteer.starts_at,volunteer.ends_at
-             FROM event_volunteer_absences volunteer
-            WHERE volunteer.department_id=event.department_id AND volunteer.contact_id=person.id
-              AND ((volunteer.starts_at IS NULL AND event.event_date BETWEEN volunteer.starts_on AND volunteer.ends_on
-                AND NOT EXISTS (
-                SELECT 1 FROM event_person_absences personal WHERE personal.department_id=volunteer.department_id
-                  AND personal.contact_id=volunteer.contact_id AND personal.status='active'
-                  AND personal.starts_on=volunteer.starts_on AND personal.ends_on=volunteer.ends_on
-              )) OR (volunteer.starts_at IS NOT NULL AND volunteer.ends_at>event_window.starts_at
-                AND (CASE WHEN event_window.ends_at IS NULL THEN volunteer.starts_at<=event_window.starts_at
-                  ELSE volunteer.starts_at<event_window.ends_at END)))
-           ) matched
-           ORDER BY starts_on,ends_on,starts_at,ends_at,id
-           LIMIT CASE WHEN $9::boolean THEN 1 END
-         ) absence ON true
-        WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
-          AND ($4::text IS NULL OR lower(trim(role_item.value->>'category'))=lower($4))
-          AND (NOT $9::boolean OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') <> 'declined')
-          AND ($6::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($6))>0
-            OR (NOT $9::boolean AND (strpos(lower(event.title),lower($6))>0 OR strpos(lower(role_item.value->>'name'),lower($6))>0
-            OR strpos(lower(role_item.value->>'category'),lower($6))>0
-            OR strpos(lower(event.location),lower($6))>0 OR strpos(lower(event.room),lower($6))>0)))
-        ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name,event.id,role_item.position_number,absence.id
-        LIMIT $7 OFFSET $8`,
-      [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit + 1, offset, request.query.calendar === true],
-    );
-    reply.header(page === undefined ? "X-Smart-Church-Results-Truncated" : "X-Smart-Church-Has-More", String(result.rows.length > limit));
-    return result.rows.slice(0, limit);
+    const rows = await readDutyConflicts(pool!, departmentId, from, to,
+      { category, q, calendar: request.query.calendar === true, limit: limit + 1, offset });
+    reply.header(page === undefined ? "X-Smart-Church-Results-Truncated" : "X-Smart-Church-Has-More", String(rows.length > limit));
+    return rows.slice(0, limit);
   });
 }

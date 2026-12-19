@@ -1,3 +1,4 @@
+import { absenceConflictReport } from "../../event-absence-conflicts.js";
 import { withChoiceDefinitionWrite } from "../people-records/choice-rename.js";
 import { peopleMembershipGrowthSql } from "./people-membership-growth.js";
 import { worshipSongCategoryAccessEnabled } from "../../worship-song-category-access.js";
@@ -164,7 +165,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               to_regclass('public.people_record_values') IS NOT NULL AND EXISTS (
                 SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='people_record_fields' AND column_name='visibility'
               ) AS "peopleFields",
-              to_regclass('public.event_person_absences') IS NOT NULL AND to_regclass('public.service_events') IS NOT NULL AND to_regclass('public.event_position_responses') IS NOT NULL AS "absenceConflicts"`,
+              to_regclass('public.event_person_absences') IS NOT NULL AND to_regclass('public.service_events') IS NOT NULL AND to_regclass('public.event_position_responses') IS NOT NULL AND to_regclass('public.event_volunteer_absences') IS NOT NULL AS "absenceConflicts"`,
     );
     const state = present.rows[0];
     const firstContactField = state.peopleFields && available(request,"people-first-contact-trend")
@@ -481,24 +482,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       if (!filters.from || !filters.to) throw new Error("Choose a start and end date for the report.");
       const rangeDays = (Date.parse(`${filters.to}T00:00:00Z`) - Date.parse(`${filters.from}T00:00:00Z`)) / 86_400_000;
       if (rangeDays > 366) throw new Error("Choose a date range of 367 days or less.");
-      columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "role", label: "Role" }, { key: "person", label: "Assigned person" }, { key: "response", label: "Response" }, { key: "absenceStartsOn", label: "Absence starts" }, { key: "absenceEndsOn", label: "Absence ends" }, { key: "reason", label: "Absence reason" }];
-      const result = await db.query(
-        `SELECT event.event_date::text AS "eventDate",event.title AS "eventTitle",position.value->>'name' AS role,
-                concat_ws(' ',person.first_name,person.last_name) AS person,
-                CASE COALESCE(response.status,'pending') WHEN 'accepted' THEN 'confirmed' WHEN 'declined' THEN 'declined' ELSE 'requested' END AS response,
-                absence.starts_on::text AS "absenceStartsOn",absence.ends_on::text AS "absenceEndsOn",absence.reason
-           FROM service_events event
-           CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS position(value,position_number)
-           JOIN contacts person ON person.department_id=event.department_id
-            AND person.id=CASE WHEN position.value->>'contactId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' THEN (position.value->>'contactId')::uuid ELSE NULL END
-           LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=(position.position_number-1)::int AND response.contact_id=person.id
-           JOIN event_person_absences absence ON absence.department_id=event.department_id AND absence.contact_id=person.id AND absence.status='active'
-            AND event.event_date BETWEEN absence.starts_on AND absence.ends_on
-          WHERE event.department_id=$1 AND event.event_date BETWEEN $2::date AND $3::date
-          ORDER BY event.event_date,event.start_time,lower(position.value->>'name'),person.last_name,person.first_name LIMIT 5000`,
-        [departmentId, filters.from, filters.to],
-      );
-      rows = result.rows;
+      columns = [
+        { key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "time", label: "Local time" },
+        { key: "location", label: "Location" }, { key: "room", label: "Room" }, { key: "role", label: "Role" },
+        { key: "category", label: "Category" }, { key: "person", label: "Assigned person" }, { key: "response", label: "Response" },
+        { key: "absenceStartsOn", label: "Absence starts" }, { key: "absenceEndsOn", label: "Absence ends" },
+        { key: "times", label: "Absence times (UTC)" }, { key: "reason", label: "Absence reason" },
+      ];
+      rows = await absenceConflictReport(db, departmentId, filters.from, filters.to);
     } else if (reportKey === "visitor-follow-up") {
       columns = [{ key: "eventDate", label: "Event date" }, { key: "eventTitle", label: "Event" }, { key: "firstName", label: "First name" }, { key: "lastName", label: "Last name" }, { key: "followUpStatus", label: "Follow-up" }, { key: "checkedInAt", label: "Checked in" }];
       const result = await db.query("SELECT event.event_date::text AS \"eventDate\",event.title AS \"eventTitle\",contact.first_name AS \"firstName\",contact.last_name AS \"lastName\",checkin.follow_up_status AS \"followUpStatus\",checkin.checked_in_at AS \"checkedInAt\" FROM event_attendance_checkins checkin JOIN service_events event ON event.id=checkin.event_id JOIN contacts contact ON contact.id=checkin.contact_id WHERE event.department_id=$1 AND contact.department_id=$1 AND checkin.first_time_visitor=TRUE AND ($2::date IS NULL OR event.event_date >= $2::date) AND ($3::date IS NULL OR event.event_date <= $3::date) AND ($4::text IS NULL OR checkin.follow_up_status=$4) ORDER BY event.event_date DESC,contact.last_name,contact.first_name LIMIT 3000", [departmentId, filters.from ?? null, filters.to ?? null, filters.followUpStatus ?? null]);
@@ -642,7 +633,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (filterError(filters)) return reply.code(400).send({ error: filters });
     try {
       const report = await runReport(departmentId, reportKey, filters, request, request.authenticatedUser!.id);
-      if (reportKey === "people-first-contact-trend" || reportKey === "people-membership-growth" || reportKey === "event-recorded-facts-monthly" || reportKey === "event-service-plan" || reportKey.startsWith("worship-")) reply.header("Cache-Control","private, no-store");
+      if (reportKey === "event-absence-conflicts" || reportKey === "people-first-contact-trend" || reportKey === "people-membership-growth" || reportKey === "event-recorded-facts-monthly" || reportKey === "event-service-plan" || reportKey.startsWith("worship-")) reply.header("Cache-Control","private, no-store");
       return request.query.format === "xlsx" ? sendReportWorkbook(reply, report, reportKey) : report;
     }
     catch (error) { return reply.code(error instanceof Error && error.message.startsWith("Choose") ? 400 : 503).send({ error: error instanceof Error ? error.message : "The report could not be generated." }); }
