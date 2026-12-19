@@ -1,3 +1,4 @@
+import { identifiableAssignmentSql, staffingPrivacyLabels } from "../churchtools-sync/visible-staffing.js";
 import { readDutyConflicts } from "../../event-absence-conflicts.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -273,10 +274,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   const calendarPageSize = 25;
-  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; awayOn?: string } }>("/api/modules/event-absences/team-calendar", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; eventId?: string; awayOn?: string } }>("/api/modules/event-absences/team-calendar", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: date, to: date, category: { type: "string", maxLength: 80 }, q: { type: "string", maxLength: 120 },
-      awayOn: date,
+      awayOn: date, eventId: uuid,
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / calendarPageSize) },
     } } },
   }, async (request, reply) => {
@@ -309,22 +310,24 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            OR (a.ends_at > ($2::date::timestamp AT TIME ZONE d.time_zone)
              AND a.starts_at < (($3::date + 1)::timestamp AT TIME ZONE d.time_zone)))
       ), assignments AS (
-        SELECT person.id, lower(trim(slot.value->>'category')) AS key, min(trim(slot.value->>'category')) AS label
+        SELECT person.id, lower(trim(slot.item->>'category')) AS key, min(trim(slot.item->>'category')) AS label
           FROM service_events event
-          CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS slot(value, num)
+          CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS slot(item, num)
           JOIN contacts person ON person.department_id=event.department_id AND person.archived_at IS NULL
-           AND person.id::text=slot.value->>'contactId'
+           AND person.id::text=slot.item->>'contactId'
           LEFT JOIN event_position_responses response ON response.event_id=event.id
            AND response.position_index=(slot.num-1)::int AND response.contact_id=person.id
          WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
-           AND trim(slot.value->>'category') <> ''
-           AND COALESCE(response.status,slot.value->>'sourceResponseStatus','pending') <> 'declined'
-         GROUP BY person.id, lower(trim(slot.value->>'category'))
+           AND ($9::uuid IS NULL OR event.id=$9)
+           AND ${identifiableAssignmentSql("slot.item", "$10", "$11")}
+           AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending') <> 'declined'
+         GROUP BY person.id, lower(trim(slot.item->>'category'))
       ), matching AS (
         SELECT person.id, person.first_name, person.last_name
           FROM contacts person
          WHERE person.department_id=$1 AND person.archived_at IS NULL
            AND EXISTS (SELECT 1 FROM ranges WHERE contact_id=person.id)
+           AND ($9::uuid IS NULL OR EXISTS (SELECT 1 FROM assignments WHERE id=person.id))
            AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM assignments WHERE id=person.id AND key=lower($4)))
            AND ($5::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($5))>0)
       ), selected AS (
@@ -341,15 +344,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       )
       SELECT (SELECT count(*)::int FROM matching) AS total,
         COALESCE((SELECT json_object_agg(day,away) FROM daily),'{}'::json) AS daily,
-        ARRAY(SELECT min(label) FROM assignments GROUP BY key ORDER BY key) AS categories,
+        ARRAY(SELECT min(label) FROM assignments WHERE key <> '' GROUP BY key ORDER BY key) AS categories,
         ARRAY(SELECT json_build_object(
           'displayName',concat_ws(' ',person.first_name,person.last_name),
-          'categories',ARRAY(SELECT label FROM assignments WHERE id=person.id ORDER BY key),
+          'categories',ARRAY(SELECT label FROM assignments WHERE id=person.id AND key <> '' ORDER BY key),
           'absences',ARRAY(SELECT json_build_object('startsOn',starts_on::text,'endsOn',ends_on::text,
             'startsAtUtc',starts_at,'endsAtUtc',ends_at) FROM ranges WHERE contact_id=person.id
             ORDER BY starts_on,ends_on,starts_at,ends_at)
         ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
-      [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize, awayOn ?? null]);
+      [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize, awayOn ?? null,
+        request.query.eventId ?? null, ...staffingPrivacyLabels]);
     return { daily: result.daily, total: result.total, categories: result.categories, people: result.people.slice(0, calendarPageSize), hasMore: result.people.length > calendarPageSize };
   });
 

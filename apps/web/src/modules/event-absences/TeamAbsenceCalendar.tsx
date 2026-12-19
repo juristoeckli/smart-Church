@@ -12,8 +12,8 @@ type Calendar = {
   categories: string[]; hasMore: boolean;
   daily?: Record<string, number>; total?: number;
 };
-type Props = { initialDate?: string; departmentId: string; timeZone: string; revision: number;
-  onConflicts?: (from: string, to: string, category: string, person: string) => void };
+type Props = { initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
+  onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean) => void };
 
 function dayLabel(period: Period, day: string, time: Intl.DateTimeFormat, away: string) {
   if (!period.startsAtUtc || !period.endsAtUtc) return away;
@@ -30,7 +30,7 @@ export function TeamAbsenceCalendar(props: Props) {
   </details>;
 }
 
-function CalendarBody({ initialDate, departmentId, timeZone, revision, onConflicts }: Props) {
+function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, onConflicts }: Props) {
   const language = getActiveLanguage();
   const t = calendarLabels[language];
   const summary = {
@@ -40,6 +40,7 @@ function CalendarBody({ initialDate, departmentId, timeZone, revision, onConflic
     it: ["Persone assenti nel periodo", "I totali giornalieri includono le assenze parziali e tutte le pagine dei risultati."],
   }[language];
   const today = absenceDay(timeZone);
+  const [eventOnly, setEventOnly] = useState(Boolean(eventId));
   const [from, setFrom] = useState(initialDate ?? today);
   const [days, setDays] = useState(initialDate ? 1 : 7);
   const [awayOn, setAwayOn] = useState("");
@@ -52,7 +53,7 @@ function CalendarBody({ initialDate, departmentId, timeZone, revision, onConflic
   const [result, setResult] = useState<{ key: string; data?: Calendar }>();
   const dates = Array.from({ length: days }, (_, i) => shift(from, i));
   const to = dates[days - 1];
-  const parameters = new URLSearchParams({ from, to, page: String(page), ...(awayOn ? { awayOn } : {}), ...(category ? { category } : {}), ...(query ? { q: query } : {}) }).toString();
+  const parameters = new URLSearchParams({ from, to, ...(eventOnly && eventId ? { eventId } : {}), page: String(page), ...(awayOn ? { awayOn } : {}), ...(category ? { category } : {}), ...(query ? { q: query } : {}) }).toString();
   const key = JSON.stringify([departmentId, parameters, revision, retry]);
   useEffect(() => {
     const controller = new AbortController();
@@ -78,6 +79,7 @@ function CalendarBody({ initialDate, departmentId, timeZone, revision, onConflic
   const time = new Intl.DateTimeFormat(language, { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   function move(date: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < "0001-01-01" || date > "9999-12-01") return;
+    if (date !== initialDate) setEventOnly(false);
     setFrom(date);
     setAwayOn("");
     setPage(1);
@@ -86,6 +88,11 @@ function CalendarBody({ initialDate, departmentId, timeZone, revision, onConflic
   return <>
     <p>{t.help}</p>
     <form className="event-absences-range" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); setPage(1); }}>
+      {eventId && <label><input type="checkbox" checked={eventOnly} onChange={e => {
+        setEventOnly(e.target.checked); setPage(1); setAwayOn(""); setCategory("");
+        if (e.target.checked && initialDate) { setFrom(initialDate); setDays(1); }
+      }} />{{en:"Only volunteers assigned to this event", de:"Nur Mitarbeitende dieses Anlasses",
+        fr:"Uniquement les bénévoles affectés à cet événement", it:"Solo volontari assegnati a questo evento"}[language]}</label>}
       <label>{t.from}<input type="date" value={from} max="9999-12-01" onChange={event => move(event.target.value)} /></label>
       <label>{t.period}<select value={days} onChange={event => { setDays(Number(event.target.value)); setAwayOn(""); setPage(1); }}>
         {[1,7,14,31].map(value => <option key={value}>{value}</option>)}
@@ -104,7 +111,7 @@ function CalendarBody({ initialDate, departmentId, timeZone, revision, onConflic
       <button className="button button-secondary" type="button" aria-label={t.later} onClick={() => move(shift(from,days))}><ChevronRight size={16} /></button>
       <strong>{formatUserDate(from)} – {formatUserDate(to)}</strong><small>{timeZone}</small>
       {onConflicts && !!data?.people.length && <button type="button" className="button button-secondary"
-        onClick={() => onConflicts(awayOn || from, awayOn || to, category, query)}>
+        onClick={() => onConflicts(awayOn || from, awayOn || to, category, query, eventOnly)}>
         {{ en: "View duty conflicts", de: "Dienstkonflikte anzeigen", fr: "Voir les conflits de service", it: "Mostra conflitti di servizio" }[language]}
       </button>}
     </div>

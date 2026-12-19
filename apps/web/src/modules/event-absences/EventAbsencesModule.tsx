@@ -203,9 +203,9 @@ function EventAbsencesPanel({ absenceEvent, department, departmentId, csrfToken,
       onClick={() => onNavigateEntity("event", absenceEvent.id)}>
       ← <span data-no-translate>{absenceEvent.title} · {formatUserDate(absenceEvent.eventDate)}</span>
     </button>}
-    {canManage && <TeamAbsenceCalendar initialDate={absenceEvent?.eventDate} departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision}
-      onConflicts={(start, end, team, person) => {
-        if (absenceEvent && (start > absenceEvent.eventDate || end < absenceEvent.eventDate)) setOnlyEvent(false);
+    {canManage && <TeamAbsenceCalendar eventId={absenceEvent?.id} initialDate={absenceEvent?.eventDate} departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision}
+      onConflicts={(start, end, team, person, eventOnly) => {
+        setOnlyEvent(eventOnly);
         setFrom(start); setTo(end); setCategory(team); setAppliedCategory(team);
         setSearch(person); setAppliedSearch(person); setPage(1); setCalendarScope(true);
         conflictPanel.current?.focus();
