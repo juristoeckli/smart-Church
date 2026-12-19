@@ -8,6 +8,13 @@ import { getActiveLanguage, translate } from "./i18n";
 import { runSheetSections } from "./live-run-sheet-schedule";
 import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "./service-plan-song-details";
 
+const pdfLabels = {
+  en: ["Download song list (PDF)", "Could not create the PDF. Please retry."],
+  de: ["Liedliste herunterladen (PDF)", "PDF konnte nicht erstellt werden. Bitte erneut versuchen."],
+  fr: ["Télécharger les chants (PDF)", "Création du PDF impossible. Réessayez."],
+  it: ["Scarica scaletta (PDF)", "Impossibile creare il PDF. Riprova."],
+};
+
 const songListLabels = {
   en: ["Print song list", "Export songs (CSV)", "Section", "Item", "Allow pop-ups to print this list."],
   de: ["Liedliste drucken", "Lieder exportieren (CSV)", "Abschnitt", "Punkt", "Zum Drucken bitte Pop-ups erlauben."],
@@ -30,6 +37,8 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
   const [expanded, setExpanded] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [print, download, section, itemLabel, warning] = songListLabels[getActiveLanguage()];
+  const [pdf, failure] = pdfLabels[getActiveLanguage()];
+  const [pdfState, setPdfState] = useState<"idle" | "working" | "failed">("idle");
   const sections = runSheetSections(plan);
   const catalog = new Map(songs.map(song => [song.id, song]));
   const entries = plan.flatMap((item, index) => {
@@ -40,6 +49,28 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     return [{ item, index, song, arrangement, people: responsibility(item), length: formatArrangementDuration(arrangement?.durationSeconds) }];
   });
   if (!entries.length) return null;
+  async function exportPdf() {
+    setPdfState("working");
+    try {
+      const label = translate("events.agendaSongs");
+      const rows = entries.map(({ item, index, song, arrangement, people, length }, order) => ({
+        cells: [
+          String(order + 1), timeAt(item, index),
+          { main: sections.get(item) || "", detail: item.title === song.title ? [] : [item.title] },
+          servicePlanSongDetails(song, arrangement),
+          item.durationMinutes == null ? "" : String(item.durationMinutes), length ?? "", people,
+        ],
+      }));
+      const headings = ["#", translate("events.time"), section + " / " + itemLabel, translate("events.songTitle"),
+        translate("events.durationInMinutes"), translate("events.arrangementDuration"), translate("events.responsiblePeople")];
+      const { downloadServiceTablePdf } = await import("./service-table-pdf");
+      await downloadServiceTablePdf({ title, context: [context, label], headings, rows,
+        widths: ["5%", "9%", "17%", "28%", "10%", "12%", "19%"] }, [title, context, label].join("-"));
+      setPdfState("idle");
+    } catch {
+      setPdfState("failed");
+    }
+  }
   function exportTable() {
     const table = document.createElement("table");
     const header = table.createTHead().insertRow();
@@ -66,6 +97,9 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     {expanded && <div className="form-actions">
       <button className="button button-secondary" type="button" onClick={() => setBlocked(!printAgendaView(exportTable(), title, context))}>{print}</button>
       <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(exportTable(), [title, context, translate("events.agendaSongs")].join("-"))}>{download}</button>
+      <button className="button button-secondary" type="button" disabled={pdfState === "working"}
+        onClick={exportPdf}>{pdf}</button>
+      {pdfState === "failed" && <p role="alert">{failure}</p>}
       {blocked && <p role="alert">{warning}</p>}
     </div>}
     {expanded && <ol>{entries.map(({ item, index, song, arrangement, people, length }) => {
