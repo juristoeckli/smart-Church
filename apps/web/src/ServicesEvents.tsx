@@ -519,9 +519,11 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
   const checkingAvailability = availability?.kind === "checking";
   if (!canAssign) return null;
   const unavailableCandidate = contactId && !candidate ? contacts.find((person) => person.id === contactId) : undefined;
+  const [workloadMonth, setWorkloadMonth] = useState("");
   const context = candidate ? buildDutyCandidateContext(rosterEvents, candidate.id, event.eventDate, getActiveLanguage()) : undefined;
 
   function chooseContact(id: string) {
+    setWorkloadMonth("");
     setContactId(id);
     if (id) setGuestName("");
   }
@@ -589,9 +591,20 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
         <caption>{translateEventText("Assigned roles by month")}</caption>
         <thead><tr><th scope="col">{translateEventText("Month")}</th><th scope="col">{translateEventText("Confirmed")}</th>
           <th scope="col">{translateEventText("Requested")}</th><th scope="col">{translateEventText("Total")}</th></tr></thead>
-        <tbody>{context.workload.map(month => <tr key={month.label}><th scope="row">{month.label}</th>
+        <tbody>{context.workload.map(month => <tr key={month.key}><th scope="row">{month.count ? <button type="button" className="staffing-person-link"
+          aria-expanded={workloadMonth === month.key} onClick={() => setWorkloadMonth(workloadMonth === month.key ? "" : month.key)}>
+          {month.label}</button> : month.label}</th>
           <td>{month.confirmed}</td><td>{month.requested}</td><td>{month.count}</td></tr>)}</tbody>
       </table>
+      {context.workload.filter(month => month.key === workloadMonth && month.count).map(month =>
+        <ul key={month.key} aria-label={month.label}>{month.duties.map(({ event: duty, position, status }, index) =>
+          <li key={duty.id + ":" + index}>
+            <div>
+              <strong data-no-translate>{formatEventDate(duty.eventDate)} · {eventTimeLabel(duty)} · {duty.title}</strong>
+              <span data-no-translate>{[position.category, position.name, translateEventText(status)].filter(Boolean).join(" · ")}</span>
+              {(duty.location || duty.room) && <small data-no-translate>{[duty.location, duty.room].filter(Boolean).join(" · ")}</small>}
+            </div>
+          </li>)}</ul>)}
       <p>{context.nextDuty ? <>{translateEventText("Next duty from this service date")}: {formatEventDate(context.nextDuty.event.eventDate)} · {context.nextDuty.event.title} · {context.nextDuty.position.name} · {translateEventText(context.nextDuty.status)}</> : translateEventText("No duty from this service date in the loaded roster.")}</p>
       {csrfToken && <button className="button button-secondary" type="button" onClick={() => setCandidatePreferences({
         id: candidate.id, name: [candidate.firstName, candidate.lastName].filter(Boolean).join(" "),

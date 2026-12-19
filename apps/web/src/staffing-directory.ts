@@ -86,7 +86,7 @@ export function buildDutyCandidateContext(events: ServiceEvent[], contactId: str
       const key = date.toISOString().slice(0, 7);
       const duties = active.filter(({ event }) => event.eventDate.startsWith(key));
       const confirmed = duties.filter(duty => duty.status === "Confirmed").length;
-      return { label: monthLabel.format(date), count: duties.length, confirmed, requested: duties.length - confirmed };
+      return { key, duties, label: monthLabel.format(date), count: duties.length, confirmed, requested: duties.length - confirmed };
     }),
     nextDuty: active.find(({ event }) => event.eventDate >= targetDate),
     recentImportedDuties: assignments.filter(({ event }) => event.importedFrom && event.eventDate <= targetDate).reverse().slice(0, 5),
