@@ -105,7 +105,7 @@ try {
     VALUES ($1,$2,'2027-01-03','2027-01-04','2027-01-03T22:30:00Z','2027-01-04T01:00:00Z')`, [dept, people[25]]);
   assert.deepEqual((await read({from:"2027-01-03",to:"2027-01-04"})).daily, {"2027-01-03":1,"2027-01-04":1});
   await db.query(`ALTER TABLE service_events ADD title text DEFAULT 'Staff15 event', ADD is_all_day boolean DEFAULT true,
-    ADD start_time time, ADD end_time time;
+    ADD start_time time, ADD end_time time, ADD location text DEFAULT 'Central', ADD room text DEFAULT 'Chapel';
     UPDATE service_events SET event_date='2027-01-01' WHERE event_date='2027-01-18'`);
   const conflicts = async (filters, manager=true) => {
     const query = new URLSearchParams({from:"2027-01-01",to:"2027-01-01",page:"1",...filters});
@@ -136,6 +136,18 @@ try {
   assert.equal(page2.length,1);
   assert.equal(page2[0].roleNumber,51);
   assert.equal(page2[0].periods.length,2);
+  assert.equal(page2[0].isAllDay,true);
+  assert.equal(page2[0].startTime,null);
+  await db.query(`UPDATE service_events SET positions=$1,is_all_day=false,start_time='09:30',end_time='10:45' WHERE id=$2`,
+    [JSON.stringify([positions[0]]),service]);
+  await db.query(`INSERT INTO service_events (id,department_id,event_date,positions,is_all_day,start_time,end_time,room)
+    VALUES(gen_random_uuid(),$1,'2027-01-01',$2,false,'18:00',null,'Studio')`,[dept,JSON.stringify([positions[0]])]);
+  const services = await conflicts({calendar:"true"});
+  assert.deepEqual(services.map(row=>[row.startTime,row.endTime,row.location,row.room]),[
+    ["09:30","10:45","Central","Chapel"],["18:00",null,"Central","Studio"]]);
+  assert.equal((await conflicts({q:"stuDio"})).length,2);
+  assert.equal((await conflicts({q:"CENTRAL"})).length,4);
+  assert.equal((await conflicts({q:"Studio",calendar:"true"})).length,0);
   console.log("PASS team absence calendar access, privacy, location boundaries, paging, timed absences and category filters");
 } finally {
   await app.close();

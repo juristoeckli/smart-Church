@@ -1,4 +1,5 @@
-import { getActiveLanguage } from "../../i18n";
+import { getActiveLanguage, translate } from "../../i18n";
+import { formatUserDate } from "../../date-format";
 import { absenceDay, addAbsenceDays } from "./absence-days";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, CalendarDays, CalendarOff, Pencil, Plus, RotateCcw } from "lucide-react";
@@ -20,7 +21,9 @@ function periodLabel(period: ConflictPeriod, time: Intl.DateTimeFormat) {
     : period.absenceStartsOn + " – " + period.absenceEndsOn;
 }
 
-type RoleConflict = ConflictPeriod & { periods?: ConflictPeriod[] | null; eventId: string; eventDate: string; eventTitle: string; role: string; category?: string | null; roleNumber?: number; contactId: string; personName: string; responseStatus: string; absenceId: string };
+type RoleConflict = ConflictPeriod & { periods?: ConflictPeriod[] | null; eventId: string; eventDate: string; eventTitle: string;
+  isAllDay?: boolean; startTime?: string | null; endTime?: string | null; location?: string | null; room?: string | null;
+  role: string; category?: string | null; roleNumber?: number; contactId: string; personName: string; responseStatus: string; absenceId: string };
 
 export function EventAbsencesModule(context: ModuleContext) {
   return <EventAbsencesPanel key={context.departmentId} {...context} />;
@@ -220,13 +223,17 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
         <label>From<input type="date" required value={from} onChange={event => { setPage(1); setFrom(event.target.value); }} /></label>
         <label>To<input type="date" required min={from} value={to} onChange={event => { setPage(1); setTo(event.target.value); }} /></label>
         <label>Role category<input type="search" list="absence-role-categories" maxLength={80} placeholder="All categories" value={category} onChange={event => setCategory(event.target.value)} /></label>
-        <label>Search conflicts<input type="search" maxLength={120} placeholder={calendarScope ? undefined : "Person, event or role"} value={search} onChange={event => setSearch(event.target.value)} /></label>
+        <label>Search conflicts<input type="search" maxLength={120} placeholder={calendarScope ? undefined : "Person, event, role, venue or room"} value={search} onChange={event => setSearch(event.target.value)} /></label>
         <datalist id="absence-role-categories">{categories.map(name => <option key={name} value={name} />)}</datalist>
         <button className="button button-secondary" type="submit" disabled={conflictsLoading && validConflictRange}>Apply filters</button>
       </form></div>
       {validConflictRange && conflictsError && <p className="event-absences-message is-error" role="alert">{conflictsError}</p>}
       {validConflictRange && conflictsLoading && <p role="status">Loading staffing conflicts…</p>}
-      {!validConflictRange ? <p className="event-absences-empty">Choose a valid date range.</p> : conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th>{calendarScope ? <th>Unavailable · Reason</th> : <><th>Unavailable</th><th>Reason</th></>}</tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{conflict.eventDate}</td><td>{onNavigateEntity ? <button className="button button-quiet" type="button" onClick={() => onNavigateEntity("event", conflict.eventId)}>{conflict.eventTitle}</button> : conflict.eventTitle}</td><td>{conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
+      {!validConflictRange ? <p className="event-absences-empty">Choose a valid date range.</p> : conflicts.length ? <div className="event-conflict-table-wrap"><table><thead><tr><th>Date</th><th>Event</th><th>Role</th><th>Category</th><th>Person</th><th>Response</th>{calendarScope ? <th>Unavailable · Reason</th> : <><th>Unavailable</th><th>Reason</th></>}</tr></thead><tbody>{conflicts.map((conflict) => <tr key={`${conflict.eventId}:${conflict.roleNumber ?? conflict.role}:${conflict.contactId}:${conflict.absenceId}`}><td>{formatUserDate(conflict.eventDate)}
+        <div>{conflict.isAllDay ? translate("events.allDay") : [conflict.startTime, conflict.endTime].filter(Boolean).join("–")}</div>
+      </td><td>{onNavigateEntity ? <button className="button button-quiet" type="button" onClick={() => onNavigateEntity("event", conflict.eventId)}>{conflict.eventTitle}</button> : conflict.eventTitle}
+        <div data-no-translate>{[conflict.location, conflict.room].filter(Boolean).join(" · ")}</div>
+      </td><td>{conflict.role}</td><td>{conflict.category || "—"}</td><td>{conflict.personName}</td><td>{conflict.responseStatus}</td>{calendarScope ? <td>
         {(conflict.periods?.length ? conflict.periods : [conflict]).map((period, index) =>
           <div key={index}>{periodLabel(period, time)}{period.reason && <> · {reasons[period.reason]}</>}</div>)}
       </td> : <><td>{periodLabel(conflict, time)}</td><td>{conflict.reason ? reasons[conflict.reason] : "—"}</td></>}</tr>)}</tbody></table></div> : !conflictsLoading && !conflictsError && <p className="event-absences-empty">No assigned role conflicts match these filters.</p>}

@@ -393,6 +393,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const offset = page === undefined ? 0 : (page - 1) * conflictPageSize;
     const result = await pool!.query(
       `SELECT event.id AS "eventId",event.event_date::text AS "eventDate",event.title AS "eventTitle",
+              event.is_all_day AS "isAllDay",event.location,event.room,
+              CASE WHEN NOT event.is_all_day THEN to_char(event.start_time,'HH24:MI') END AS "startTime",
+              CASE WHEN NOT event.is_all_day THEN to_char(event.end_time,'HH24:MI') END AS "endTime",
               role_item.value->>'name' AS role,NULLIF(trim(role_item.value->>'category'),'') AS category,role_item.position_number::int AS "roleNumber",person.id AS "contactId",concat_ws(' ',person.first_name,person.last_name) AS "personName",
               COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') AS "responseStatus",absence.id AS "absenceId",absence.starts_on::text AS "absenceStartsOn",
               absence.ends_on::text AS "absenceEndsOn",absence.reason,
@@ -435,7 +438,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           AND (NOT $9::boolean OR COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') <> 'declined')
           AND ($6::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($6))>0
             OR (NOT $9::boolean AND (strpos(lower(event.title),lower($6))>0 OR strpos(lower(role_item.value->>'name'),lower($6))>0
-            OR strpos(lower(role_item.value->>'category'),lower($6))>0)))
+            OR strpos(lower(role_item.value->>'category'),lower($6))>0
+            OR strpos(lower(event.location),lower($6))>0 OR strpos(lower(event.room),lower($6))>0)))
         ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name,event.id,role_item.position_number,absence.id
         LIMIT $7 OFFSET $8`,
       [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit + 1, offset, request.query.calendar === true],
