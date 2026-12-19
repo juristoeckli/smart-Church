@@ -140,6 +140,12 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
       </li>)}</ul>
     </div>;
   }
+  const cueLabel = {
+    en: "Team cues in service order", de: "Teamhinweise im Ablauf",
+    fr: "Consignes par ordre de déroulement", it: "Indicazioni in ordine di servizio",
+  }[getActiveLanguage()];
+  const cues = visible && teamNotes.choices.length ? event.timePlan.filter(item =>
+    !item.songRestricted && !item.isSectionHeading && teamNotes.forItem(item.agendaItemId).length > 0) : [];
   const session = visible && <>
     {teamNotes.choices.length > 0 && <label>{view}<select value={teamNotes.active} onChange={e => noteView.setFocus(e.target.value)}>
       <option value="">{all}</option>
@@ -166,7 +172,20 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
         <strong data-no-translate>{item.title}</strong>{details(item)}
       </li>)}</ol>
     </section>}
-  </LiveRunSheetSession></>;
+  </LiveRunSheetSession>
+    {teamNotes.choices.length > 0 && <details>
+      <summary>{cueLabel} ({cues.length})</summary>
+      {cues.length === 0 ? <p>{viewLabels[getActiveLanguage()][3]}</p> : <ol>
+        {cues.map(item => {
+          const row = rows.find(entry => entry.item === item);
+          return <li key={item.agendaItemId}>
+            {row && scheduledLabel(row) && <span>{scheduledLabel(row)} · </span>}
+            <strong data-no-translate>{item.title}</strong>{details(item)}
+          </li>;
+        })}
+      </ol>}
+    </details>}
+  </>;
   if (expanded) return session;
   return <details onToggle={(change) => setOpen(change.currentTarget.open)}>
     <summary>{translate("events.liveRunSheet")}</summary>
