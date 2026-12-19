@@ -81,6 +81,7 @@ export function reconcileChurchToolsStaffing(
   let redacted = 0;
   let filled = 0;
   let adopted = 0;
+  let contactsLinked = 0;
   let responsesUpdated = 0;
   let reopened = 0;
   function syncResponse(index: number, incoming: StoredChurchToolsStaffingPosition) {
@@ -166,6 +167,13 @@ export function reconcileChurchToolsStaffing(
         filled++;
       }
       const confirmed = matchingRole && position && sameVisibleAssignee(positions[index], position);
+      // The source person ID was resolved by the connector. Never look up a contact by name.
+      if (confirmed && position?.contactId && !currentPosition.contactId && !vacant
+        && visibleName && hasVolunteer && !currentPosition.guestAssigneeName && !currentPosition.assigneeName
+        && !currentPosition.churchToolsStaffingConcealed && !currentPosition.churchToolsUnresolvedAssignee) {
+        positions[index] = { ...positions[index], contactId: position.contactId };
+        contactsLinked++;
+      }
       if (!position) reviewReasons.missingRole++;
       else if (candidate.unresolvedAssignee) reviewReasons.unresolved++;
       else if (!matchingRole) reviewReasons.roleChanged++;
@@ -232,7 +240,7 @@ export function reconcileChurchToolsStaffing(
     imported++;
   }
   const reviewRequired = Object.values(reviewReasons).reduce((total, count) => total + count, 0);
-  return { positions, imported, filled, redacted, adopted, responsesUpdated, reopened, reviewRequired, reviewReasons, concealedIndexes, identityChanged };
+  return { positions, imported, filled, redacted, adopted, contactsLinked, responsesUpdated, reopened, reviewRequired, reviewReasons, concealedIndexes, identityChanged };
 }
 
 // Refresh only source-owned slots proven equivalent by their occurrence assignment ID.

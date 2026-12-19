@@ -1,6 +1,7 @@
 // STAFFING_TEST_DATABASE_URL=... node --import tsx scripts/test-churchtools-staffing-run.mjs
 // Use a disposable PostgreSQL database. All fixture tables are session-local.
 import { staffingBreakdown, churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
+import { myServiceDutiesSql } from "../src/modules/church-calendar/my-service-duties.ts";
 import assert from "node:assert/strict";
 import { createCipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import Fastify from "fastify";
@@ -268,6 +269,28 @@ try {
   assert.equal(changed.json().status,"updated");
   assert.equal((await roster(event))[pastorIndex].sourceResponseStatus,"accepted");
   assert.equal((await refreshEvent()).json().status,"current");
+  const recoveredContact = randomUUID(), duplicateContact = randomUUID();
+  await query("INSERT INTO contacts VALUES ($1,$2,'churchtools','92401',null),($3,$2,'churchtools','92401',null)",[recoveredContact,dept,duplicateContact]);
+  assert.equal((await refreshEvent()).json().contactsLinked,undefined);
+  assert.equal((await roster(event))[pastorIndex].contactId,undefined);
+  await query("UPDATE contacts SET archived_at=now() WHERE id=$1",[duplicateContact]);
+  events[0].eventServices[0].person.domainAttributes.firstName = "Other";
+  assert.equal((await refreshEvent()).json().contactsLinked,undefined);
+  assert.equal((await roster(event))[pastorIndex].contactId,undefined);
+  events[0].eventServices[0].person.domainAttributes.firstName = "Recovered";
+  const linked = await refreshEvent();
+  assert.equal(linked.json().contactsLinked,1,linked.body);
+  assert.equal(linked.json().status,"updated");
+  assert.equal((await roster(event))[pastorIndex].contactId,recoveredContact);
+  assert.equal((await refreshEvent()).json().status,"current");
+  await query("CREATE TEMP TABLE department_memberships(user_id uuid,department_id uuid,contact_id uuid); ALTER TABLE event_position_responses ADD status text");
+  const viewer = randomUUID();
+  await query("INSERT INTO department_memberships VALUES ($1,$2,$3)",[viewer,dept,recoveredContact]);
+  const personal = async id => (await query(`SELECT ${myServiceDutiesSql} AS roles FROM service_events event WHERE event.id=$1 AND event.department_id=$2`,[event,dept,id])).rows[0].roles;
+  assert.deepEqual(await personal(viewer),[{name:"Pastor",status:"accepted"}]);
+  assert.deepEqual(await personal(randomUUID()),[]);
+  console.log("PASS recovered pastor appears on the linked volunteer's personal calendar only");
+  console.log("PASS late contact linking, ambiguous records, changed names, archived contacts and repeat");
   unresolvedRoster[pastorIndex].sourceResponseStatus = "accepted";
   await query("UPDATE service_events SET positions=$2 WHERE id=$1",[event,JSON.stringify(unresolvedRoster)]);
   events[0].eventServices[0] = {id:41,serviceId:1,isValid:true};

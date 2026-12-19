@@ -4,6 +4,7 @@ import { useState } from "react";
 type StaffingRefreshResult = {
   imported?: number;
   filled?: number;
+  contactsLinked?: number;
   responsesUpdated?: number;
   reopened?: number;
   redacted?: number;
@@ -52,6 +53,7 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
       const updates: string[] = [];
       if (added) updates.push(t("Added {count} ChurchTools staffing positions.").replace("{count}", String(added)));
       if (filled) updates.push(t("Filled {count} existing ChurchTools staffing positions.").replace("{count}", String(filled)));
+      if (result.contactsLinked) updates.push(t("Linked {count} ChurchTools assignments to local contacts.").replace("{count}", String(result.contactsLinked)));
       if (result.reopened) updates.push(t("ChurchTools marked {count} previously unresolved positions as vacant.").replace("{count}", String(result.reopened)));
       if (result.responsesUpdated) updates.push(t("Updated {count} ChurchTools staffing responses.").replace("{count}", String(result.responsesUpdated)));
       if (redacted) updates.push(t("Updated {count} positions with concealed assignees.").replace("{count}", String(redacted)));
@@ -61,7 +63,7 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
         updates.push(t("ChurchTools returned an incomplete role catalog. Some positions may be missing details."));
       }
       if (result.status === "current" && !updates.length) updates.push(t("All visible ChurchTools staffing positions are already represented."));
-      if (result.status === "no_visible_staffing" || !result.status && !added && !filled && !result.reopened && !result.responsesUpdated) {
+      if (result.status === "no_visible_staffing" || !result.status && !added && !filled && !result.contactsLinked && !result.reopened && !result.responsesUpdated) {
         updates.push(t("ChurchTools returned no visible staffing positions for this event."));
       }
       // A scheduled sync or another administrator may have updated this event already.
