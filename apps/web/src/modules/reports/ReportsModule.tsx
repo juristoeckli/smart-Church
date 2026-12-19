@@ -67,11 +67,15 @@ function downloadPrintableReport(result: ReportResult | DesignerResult) {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity }: ModuleContext) {
+export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity, state, onStateChange }: ModuleContext) {
   const [definitions, setDefinitions] = useState<ReportDefinition[]>([]);
   const [groups, setGroups] = useState<GroupOption[]>([]);
   const [historicalGroupTypes, setHistoricalGroupTypes] = useState<string[]>([]);
   const [saved, setSaved] = useState<SavedReport[]>([]);
+  const ccliRequested = useRef(state === "worship-ccli-usage");
+  useEffect(() => {
+    if (state === "worship-ccli-usage") onStateChange("");
+  }, [state, onStateChange]);
   const [reportKey, setReportKey] = useState<ReportKey | "">("");
   const [filters, setFilters] = useState<Filters>({});
   const [result, setResult] = useState<ReportResult | null>(null);
@@ -172,12 +176,23 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
         setDesignerColumns((current) => { const valid = current.filter((key) => activeDefinition.fields.some((field) => field.key === key)); return valid.length ? valid : activeDefinition.fields.slice(0, 6).map((field) => field.key); });
         setDesignerSortBy((current) => activeDefinition.fields.some((field) => field.key === current) ? current : activeDefinition.fields[0]?.key ?? "");
       }
-      setReportKey((current) => current && nextDefinitions.some((item) => item.key === current) ? current : nextDefinitions[0]?.key ?? "");
+      if (ccliRequested.current) {
+        ccliRequested.current = false;
+        if (nextDefinitions.some(item => item.key === "worship-ccli-usage")) {
+          const [{ from, to }] = songReportMonths(department.timeZone, getActiveLanguage());
+          setReportKey("worship-ccli-usage");
+          setFilters({ from, to, includeUnusedSongs: "yes" });
+        } else {
+          setError("The CCLI report is unavailable in this location.");
+        }
+      } else {
+        setReportKey((current) => current && nextDefinitions.some((item) => item.key === current) ? current : nextDefinitions[0]?.key ?? "");
+      }
       try { setGroups(await request<GroupOption[]>("/api/modules/reports/groups")); }
       catch { setGroups([]); }
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not load reports."); }
     finally { setLoading(false); }
-  }, [request]);
+  }, [request, department.timeZone]);
 
   useEffect(() => { void loadSupportingData(); }, [loadSupportingData]);
   useEffect(() => {
