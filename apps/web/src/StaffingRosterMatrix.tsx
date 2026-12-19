@@ -51,9 +51,9 @@ const roleSummary = (role: Role) => [role.assignee, role.status].filter(Boolean)
 
 export function staffingMatrixCsv(matrix: Matrix) {
   const rows = [
-    ["Date", "Event", "Time", "Location", "Responsible person", "Event status", ...matrix.categories.map(({ name }) => `Role category · ${name}`) ],
+    ["Date", "Event", "Time", "Location", "Responsible person", "Event status", "Pastor", ...matrix.categories.map(({ name }) => `Role category · ${name}`) ],
     ...matrix.rows.map(({ event, time, location, responsible, roles }) => [
-      event.eventDate, event.title, time, location, responsible, event.cancelledAt ? "Cancelled" : "",
+      event.eventDate, event.title, time, location, responsible, event.cancelledAt ? "Cancelled" : "", event.pastorNames?.join(", ") ?? "",
       ...matrix.categories.map(({ key }) => (roles.get(key) ?? []).map((role) => `${role.name}: ${roleSummary(role)}`).join("\n")),
     ]),
   ];
@@ -67,7 +67,7 @@ export function staffingMatrixPrintHtml(matrix: Matrix, location: string) {
     const categories = matrix.categories.slice(offset, offset + maximumColumns);
     const headings = categories.map(({ name }) => `<th scope="col">${printHtml(name)}</th>`).join("");
     const rows = matrix.rows.map((row) => {
-      const context = [row.date, row.time, row.location, row.responsible && `Responsible: ${row.responsible}`, row.event.cancelledAt && "Cancelled"].filter(Boolean).join(" · ");
+      const context = [row.date, row.time, row.location, row.event.pastorNames?.length ? `Pastor: ${row.event.pastorNames.join(", ")}` : "", row.responsible && `Responsible: ${row.responsible}`, row.event.cancelledAt && "Cancelled"].filter(Boolean).join(" · ");
       const cells = categories.map(({ key }) => `<td>${(row.roles.get(key) ?? []).map((role) => `<p><strong>${printHtml(role.name)}</strong><br>${printHtml(roleSummary(role))}</p>`).join("") || "—"}</td>`).join("");
       return `<tr><th scope="row">${printHtml(row.event.title)}<p>${printHtml(context)}</p></th>${cells}</tr>`;
     }).join("");
@@ -144,6 +144,7 @@ export function StaffingRosterMatrix({ openPerson, matrix, location, today, onOp
           </div>
           <small>{[row.date, row.time, row.location].filter(Boolean).join(" · ")}</small>
           <CompareStaffingEvent event={row.event} checked={markedEvents.has(row.event.id)} onToggle={onToggleMarked} />
+          {Boolean(row.event.pastorNames?.length) && <small>Pastor · <span data-no-translate>{row.event.pastorNames?.join(", ")}</span></small>}
           {row.responsible && <small>Responsible: <ResponsiblePeople people={row.people} openPerson={openPerson} /></small>}
           {row.event.cancelledAt && <small>Cancelled</small>}
         </th>
