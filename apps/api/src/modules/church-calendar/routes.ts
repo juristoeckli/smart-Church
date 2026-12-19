@@ -1965,19 +1965,29 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const client = await context.pool.connect();
     try {
       await client.query("BEGIN");
-      if ((isContributor || newImage || createEventTemplateId || newResourceBookings || newSignupGroup || hasSeriesAdjustments || normalized.responsibleContactId)
+      if ((isContributor || normalized.linkedEventId || newImage || createEventTemplateId || newResourceBookings || newSignupGroup || hasSeriesAdjustments || normalized.responsibleContactId)
         && !await context.lockDepartmentForWrite(client, departmentId)) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "This location is read-only on this installation.");
       }
-      if (newImage) {
+      if (newImage || normalized.linkedEventId) {
         const { rows: [target] } = await client.query<{ scope: CalendarScope; owner_user_id: string | null }>(
           `SELECT scope,owner_user_id FROM church_calendar_calendars calendar WHERE id=$1 AND department_id=$2 AND archived_at IS NULL AND ${calendarOwningGroupVisibleSql("$3")} FOR SHARE`,
           [normalized.calendarId, departmentId, userId(request)],
         );
         if (!target || !canManageCalendar(request, target.scope, target.owner_user_id)) {
           await client.query("ROLLBACK");
-          return responseError(reply, 409, "The calendar changed. Open the appointment draft again before saving the image.");
+          return responseError(reply, 409, "The calendar changed. Reopen the appointment draft before saving.");
+        }
+      }
+      if (normalized.linkedEventId) {
+        const activeEvent = await client.query(
+          "SELECT 1 FROM service_events WHERE id=$1 AND department_id=$2 AND cancelled_at IS NULL FOR SHARE",
+          [normalized.linkedEventId, departmentId],
+        );
+        if (!activeEvent.rowCount) {
+          await client.query("ROLLBACK");
+          return responseError(reply, 409, "The linked event is no longer available.");
         }
       }
       if (normalized.responsibleContactId) {

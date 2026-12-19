@@ -1,3 +1,4 @@
+import { registerModuleRoutes } from "../src/modules/church-calendar/routes.ts";
 import Fastify from "fastify";
 import { registerUpcomingDuties } from "../src/event-upcoming-duties.ts";
 import { registerPersonalDutyCalendar, personalDutyFeedPath } from "../src/personal-duty-calendar.ts";
@@ -176,6 +177,59 @@ try {
     SELECT label FROM event WHERE ${upcomingDutyClaimSql("event","$1")} ORDER BY label`,[dept]);
   assert.deepEqual(cutoff.rows.map(row=>row.label),["future","tomorrow"]);
   console.log("PASS local service time cutoff for open and all-day duties");
+
+  await db.query(`ALTER TABLE church_calendar_appointments
+    ADD subtitle text, ADD description text, ADD ends_at timestamp, ADD place text, ADD url text,
+    ADD responsible_contact_id uuid, ADD created_by uuid, ADD time_zone text, ADD description_markdown text`);
+  // Keep route transactions inside this fixture's rollback.
+  const commands = { BEGIN:"SAVEPOINT create_link", COMMIT:"RELEASE SAVEPOINT create_link", ROLLBACK:"ROLLBACK TO SAVEPOINT create_link" };
+  const savedEvent=randomUUID();
+  await db.query("INSERT INTO service_events(id,department_id,event_date,title,start_time) VALUES ($1,$2,'2026-12-13','Saved service','10:00')",[savedEvent,dept]);
+  let writable=false;
+  const calendarApp = Fastify();
+  const published = [];
+  registerModuleRoutes(calendarApp,{
+    pool:{ query:db.query.bind(db), connect:async()=>({
+      query:(sql,args)=>db.query(commands[sql] ?? sql,args), release() {},
+    }) },
+    isDatabaseReady:()=>true, validateMutation:()=>true, lockDepartmentForWrite:async()=>writable, replication:{ register() {} },
+    realtime:{ publish:(...args)=>published.push(args) },
+    resolveDepartmentId:async req=>{
+      req.authenticatedUser={id:viewer};
+      req.activeDepartmentPermissions=["events_manage"];
+      return dept;
+    },
+  });
+  try {
+    const base="/api/modules/church-calendar/";
+    const create = changes => calendarApp.inject({method:"POST",url:base+"appointments",payload:{
+      calendarId:publicId, linkedEventId:savedEvent, title:"Saved service", startsAt:"2026-12-13T10:00:00",
+      endsAt:"2026-12-13T11:15:00", allDay:false, place:"Hall", internalOnly:true, ...changes,
+    }});
+    const invalid = await create({linkedEventId:randomUUID()});
+    assert.equal(invalid.statusCode,400,invalid.body);
+    const readOnly=await create({});
+    assert.equal(readOnly.statusCode,409,readOnly.body);
+    writable=true;
+    const cancelled=await create({linkedEventId:event});
+    assert.equal(cancelled.statusCode,409,cancelled.body);
+    assert.equal(published.length,0);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM church_calendar_appointments WHERE title='Saved service'")).rows[0].n,0);
+    const result = await create({});
+    assert.equal(result.statusCode,201,result.body);
+    const appointment=result.json().id;
+    assert.ok(appointment);
+    assert.equal(published.length,1);
+    const links=await calendarApp.inject({url:base+"service-events/"+savedEvent+"/calendar-links"});
+    assert.equal(links.statusCode,200,links.body);
+    const link=links.json().find(row=>row.appointmentId===appointment);
+    assert.equal(link?.time,"10:00",links.body);
+    assert.equal(link.date,"2026-12-13");
+    const index=await calendarApp.inject({url:base+"service-events/calendar-index"});
+    assert.equal(index.statusCode,200,index.body);
+    assert.ok(index.json().links.some(row=>row.eventId===savedEvent&&row.calendarId===publicId),index.body);
+    console.log("PASS calendar creation, read-only, cancelled and missing event rejection, event links and calendar index");
+  } finally { await calendarApp.close(); }
 } finally {
   await db.query("ROLLBACK");
   await db.end();
