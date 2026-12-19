@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
+import { staffingAssignmentAvailability, staffingLineupHasUnavailableCandidates } from "../src/event-staffing-suggestions.ts";
 import pg from "pg";
 import { registerModuleRoutes } from "../src/modules/event-absences/routes.ts";
 
@@ -148,6 +149,26 @@ try {
   assert.equal((await conflicts({q:"stuDio"})).length,2);
   assert.equal((await conflicts({q:"CENTRAL"})).length,4);
   assert.equal((await conflicts({q:"Studio",calendar:"true"})).length,0);
+  // Stored day keys predate the current location time zone. UTC instants still govern timed absences.
+  await db.query(`UPDATE event_volunteer_absences SET starts_on='2027-01-30',ends_on='2027-01-30'
+    WHERE contact_id=$1 AND starts_on='2027-01-31'`, [people[25]]);
+  await db.query(`INSERT INTO service_events (id,department_id,event_date,positions,is_all_day,start_time,end_time)
+    SELECT gen_random_uuid(),$1,'2027-01-31',$2::jsonb,false,start_at,end_at FROM
+      (VALUES ('00:00'::time,'00:30'::time),('00:30','01:00'),('02:00','02:30')) AS services(start_at,end_at)`,
+    [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
+  const localConflicts = await conflicts({calendar:"true",from:"2027-01-31",to:"2027-01-31"});
+  assert.deepEqual(localConflicts.map(row=>row.startTime),["00:30"]);
+  assert.equal(localConflicts[0].absenceStartsOn,"2027-01-31");
+  assert.equal(localConflicts[0].periods[0].absenceEndsOn,"2027-01-31");
+  assert.equal((await read({awayOn:"2027-01-31"})).people.length,1);
+  await db.query("ALTER TABLE departments ADD enabled_modules text[]; ALTER TABLE service_events ADD source_system text");
+  const duties = await db.query("SELECT id FROM service_events WHERE event_date='2027-01-31' ORDER BY start_time");
+  for (const [i, duty] of duties.rows.entries()) {
+    const candidate = await staffingAssignmentAvailability(db,dept,duty.id,people[25]);
+    assert.equal(candidate.absent,i===1);
+    assert.equal(await staffingLineupHasUnavailableCandidates(db,dept,duty.id,[people[25]]),i===1);
+  }
+  console.log("PASS staffing suggestions, single assignments and lineup timing at local day boundaries");
   console.log("PASS team absence calendar access, privacy, location boundaries, paging, timed absences and category filters");
 } finally {
   await app.close();

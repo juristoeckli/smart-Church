@@ -66,8 +66,8 @@ function unavailableSql(contact: string, start: string, end: string, useReasoned
   return `(EXISTS (
     SELECT 1 FROM event_volunteer_absences absence
      WHERE absence.department_id=$1 AND absence.contact_id=${contact}
-       AND bounds.event_date BETWEEN absence.starts_on AND absence.ends_on
-       AND (absence.starts_at IS NULL OR (${start}::timestamptz IS NOT NULL AND absence.ends_at>${start}
+       AND ((absence.starts_at IS NULL AND bounds.event_date BETWEEN absence.starts_on AND absence.ends_on)
+         OR (absence.starts_at IS NOT NULL AND ${start}::timestamptz IS NOT NULL AND absence.ends_at>${start}
          AND (CASE WHEN ${end}::timestamptz IS NULL THEN absence.starts_at<=${start} ELSE absence.starts_at<${end} END)))
   ) ${reasoned})`;
 }

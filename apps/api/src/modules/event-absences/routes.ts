@@ -379,7 +379,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         JOIN departments location ON location.id=event.department_id
        WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
          AND EXISTS (SELECT 1 FROM event_volunteer_absences absence WHERE absence.department_id=$1
-           AND absence.starts_at IS NOT NULL AND event.event_date BETWEEN absence.starts_on AND absence.ends_on
+           AND absence.starts_at IS NOT NULL
+           AND absence.starts_at < ((event.event_date + 1)::timestamp AT TIME ZONE location.time_zone)
+           AND absence.ends_at > (event.event_date::timestamp AT TIME ZONE location.time_zone)
            AND EXISTS (SELECT 1 FROM jsonb_array_elements(event.positions) AS assigned(role)
              WHERE assigned.role->>'contactId'=absence.contact_id::text))`,
       [departmentId, from, to]);
@@ -401,6 +403,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               absence.ends_on::text AS "absenceEndsOn",absence.reason,
               absence.starts_at AS "absenceStartsAtUtc",absence.ends_at AS "absenceEndsAtUtc", absence.periods
          FROM service_events event
+         JOIN departments location ON location.id=event.department_id
          CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS role_item(value,position_number)
          JOIN contacts person ON person.department_id=event.department_id
           AND person.id::text=role_item.value->>'contactId' AND person.archived_at IS NULL
@@ -418,11 +421,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             WHERE personal.department_id=event.department_id AND personal.contact_id=person.id AND personal.status='active'
               AND event.event_date BETWEEN personal.starts_on AND personal.ends_on
            UNION ALL
-           SELECT volunteer.id,volunteer.starts_on,volunteer.ends_on,NULL::text,volunteer.starts_at,volunteer.ends_at
+           SELECT volunteer.id,
+                  COALESCE((volunteer.starts_at AT TIME ZONE location.time_zone)::date,volunteer.starts_on),
+                  COALESCE(((volunteer.ends_at - interval '1 microsecond') AT TIME ZONE location.time_zone)::date,volunteer.ends_on),
+                  NULL::text,volunteer.starts_at,volunteer.ends_at
              FROM event_volunteer_absences volunteer
             WHERE volunteer.department_id=event.department_id AND volunteer.contact_id=person.id
-              AND event.event_date BETWEEN volunteer.starts_on AND volunteer.ends_on
-              AND ((volunteer.starts_at IS NULL AND NOT EXISTS (
+              AND ((volunteer.starts_at IS NULL AND event.event_date BETWEEN volunteer.starts_on AND volunteer.ends_on
+                AND NOT EXISTS (
                 SELECT 1 FROM event_person_absences personal WHERE personal.department_id=volunteer.department_id
                   AND personal.contact_id=volunteer.contact_id AND personal.status='active'
                   AND personal.starts_on=volunteer.starts_on AND personal.ends_on=volunteer.ends_on
