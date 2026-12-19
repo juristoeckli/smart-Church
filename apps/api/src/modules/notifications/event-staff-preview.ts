@@ -8,6 +8,21 @@ const previewKey = randomBytes(32);
 
 export type RecipientEvents = { contactId: string; eventIds: string[] };
 
+export function selectStaffSample<T extends { contact_id?: string | null; actions: readonly unknown[];
+  songSections?: readonly { songs: readonly unknown[] }[] }>(recipients: readonly T[], requested?: string): T | undefined {
+  if (requested) return recipients.find(person => person.contact_id === requested.toLowerCase());
+  let best: T | undefined;
+  let mostSongs = -1;
+  for (const person of recipients) {
+    const count = person.songSections?.reduce((sum, section) => sum + section.songs.length, 0) ?? 0;
+    if (!best || count > mostSongs || (count === mostSongs && person.actions.length > best.actions.length)) {
+      best = person;
+      mostSongs = count;
+    }
+  }
+  return best;
+}
+
 export function staffRecipientEvents(eventIds: readonly string[], personIds: readonly string[],
   events: ReadonlyMap<string, { staffIds: ReadonlySet<string> }>, requested?: RecipientEvents[]) {
   if (events.size !== eventIds.length || (requested && requested.length !== personIds.length)) return null;

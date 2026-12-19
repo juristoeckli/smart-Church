@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { staffRecipientEvents, createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
+import { selectStaffSample, staffRecipientEvents, createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt } from "../src/modules/notifications/event-staff-preview.ts";
+
+const samples = [
+  { contact_id: "alice", actions: ["one", "two"] },
+  { contact_id: "bob", actions: [], songSections: [{ songs: ["one"] }] },
+  { contact_id: "carol", actions: ["one"], songSections: [{ songs: ["two"] }] },
+];
+assert.equal(selectStaffSample(samples), samples[2]);
+assert.equal(selectStaffSample(samples, "ALICE"), samples[0]);
+assert.equal(selectStaffSample(samples, "missing"), undefined);
+assert.equal(selectStaffSample([], "alice"), undefined);
+console.log("PASS personalized preview eligibility and default song and link priority");
 
 const roster = new Map([["sat",{staffIds:new Set(["alice","bob"])}],["sun",{staffIds:new Set(["alice"])}]]);
 const scopeFor = choices => staffRecipientEvents(["sat","sun"],["alice","bob"],roster,choices);

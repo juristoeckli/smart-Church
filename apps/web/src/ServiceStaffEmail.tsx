@@ -19,7 +19,7 @@ const filterLabels = {
 
 type Preview = {
   sampleContactId?: string;
-  staffDeliveries?: { contactId: string; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[];
+  staffDeliveries?: { contactId: string; eventIds?: string[]; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[];
   emailEligibleCount: number;
   emailConfigured: boolean;
   sampleEmail: { subject: string; text: string; html?: string };
@@ -273,7 +273,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     });
   }
 
-  async function submit(send: boolean) {
+  async function submit(send: boolean, sampleContactId?: string) {
     if (busy || needsDate || !personIds.length || !title.trim() || !body.trim() ||
       (send && (!confirmedPreview?.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken))) return;
     setBusy(true);
@@ -288,6 +288,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           eventStaff: {
             eventIds: selectedEventIds,
             recipientEvents,
+            ...(!send && sampleContactId ? { sampleContactId } : {}),
             includeAgendaLinks,
             includeAttachmentLinks,
             format: "rich",
@@ -298,6 +299,10 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not prepare staff email.");
+      if (sampleContactId && result.sampleContactId !== sampleContactId) {
+        setPreview(undefined);
+        throw new Error("This recipient is unavailable. Preview the staff list again.");
+      }
       if (send) {
         setPreview(undefined);
         setDateChoices(new Map()); setSelected([]);
@@ -463,6 +468,10 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           <summary>Review planned emails ({deliveries.length})</summary>
           <ul>{deliveries.map((row, index) => <li key={row.contactId + ":" + index}>
             <strong data-no-translate>{recipientName(row.contactId)}</strong>
+            {row.eventIds?.map(id => {
+              const selectedEvent = selectedEvents.find(candidate => candidate.id === id);
+              return selectedEvent && <div key={id} data-no-translate>{eventLabel(selectedEvent)}</div>;
+            })}
             {includeAgendaLinks && <span> · Run sheets ({row.agendaLinkCount})</span>}
             {includeAttachmentLinks && <span> · Attachment links ({row.attachmentLinkCount})</span>}
             {includeSongList && <span> · Songs ({row.songListCount})</span>}
@@ -471,6 +480,13 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         {includeAgendaLinks && <p>{confirmedPreview.agendaLinkCount ?? 0} run-sheet links per recipient at most. Each recipient gets links for their own assignments. Signing in is required.</p>}
         {includeAttachmentLinks && <p>{confirmedPreview.attachmentLinkCount ?? 0} event attachment links per recipient at most, only for files they can view. Signing in is required.</p>}
         {includeSongList && <p>{translate("events.staffMailSongListCount").replace("{count}", String(confirmedPreview.songListCount ?? 0))}</p>}
+        {deliveries && deliveries.length > 1 && <label>
+          {({ en: "Preview email for", de: "E-Mail-Vorschau für", fr: "Aperçu du courriel pour", it: "Anteprima email per" })[getActiveLanguage()]}
+          <select disabled={busy} value={confirmedPreview.sampleContactId}
+            onChange={change => void submit(false, change.currentTarget.value)}>
+            {deliveries.map(row => <option key={row.contactId} value={row.contactId}>{recipientName(row.contactId)}</option>)}
+          </select>
+        </label>}
         {confirmedPreview.sampleContactId && <p>Sample for <span data-no-translate>{recipientName(confirmedPreview.sampleContactId)}</span></p>}
         <strong>{confirmedPreview.sampleEmail.subject}</strong>
         {confirmedPreview.sampleEmail.html ? <>
