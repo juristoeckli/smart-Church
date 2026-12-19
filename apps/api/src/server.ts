@@ -30,6 +30,7 @@ import { normalizedWorshipLabels, validWorshipArrangementDuration, validWorshipA
 import { registerServiceEventFilesRoutes } from "./service-event-files.js";
 import { activeChurchToolsAttachmentLinkSql } from "./modules/churchtools-sync/event-attachments.js";
 import { churchToolsSavedAttachmentEvents } from "./modules/churchtools-sync/event-attachment-copies.js";
+import { identifiableAssignment } from "./modules/churchtools-sync/visible-staffing.js";
 import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./modules/churchtools-sync/event-assignee.js";
 import { preserveUnchangedChurchToolsStaffing } from "./modules/churchtools-sync/event-staffing-repair.js";
 import { personalDutyFeedPath, registerPersonalDutyCalendar } from "./personal-duty-calendar.js";
@@ -4230,7 +4231,8 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
       isPastorServiceRole(position.name) && position.assigneeName
       && (position.contactId || (position.assigneeName !== concealedChurchToolsAssigneeLabel && position.assigneeName !== unresolvedChurchToolsAssigneeLabel)) ? [position.assigneeName] : []))];
     const canViewAttachments = !row.source_system && !row.cancelled_at && linkedContact.rows[0]?.active_contact
-      && positions.some(position => position.canRespond && position.responseStatus !== "declined");
+      && positions.some((position, index) => position.canRespond && position.responseStatus !== "declined"
+        && identifiableAssignment(row.positions?.[index]));
     return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}),
       ...(row.churchtools_attachment_source ? { churchToolsAttachmentSource: true } : {}),
       ...(churchToolsSavedFiles.has(event.id) ? { churchToolsSavedAttachmentSource: true } : {}),

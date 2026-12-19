@@ -1,3 +1,4 @@
+import { identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -45,6 +46,7 @@ const readableEvent = `
       LEFT JOIN event_position_responses response ON response.event_id=event.id
         AND response.position_index=position.ordinal-1 AND response.contact_id=person.id
       WHERE membership.department_id=event.department_id AND membership.user_id=$3
+        AND ${identifiableAssignmentSql("position.item", "$6", "$7")}
         AND COALESCE(response.status,position.item->>'sourceResponseStatus','pending')<>'declined'
     ))`;
 
@@ -74,14 +76,14 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
       JOIN stored_files stored ON stored.department_id=$1
       LEFT JOIN service_event_files link ON link.department_id=stored.department_id AND link.file_id=stored.id AND link.event_id=readable.id
       WHERE stored.deleted_at IS NULL AND ${storedFileWikiAudienceSql}
-        AND (link.file_id IS NOT NULL OR ($5::boolean AND ($6::text='' OR strpos(lower(stored.title),lower($6))>0 OR strpos(lower(stored.file_name),lower($6))>0)))
+        AND (link.file_id IS NOT NULL OR ($5::boolean AND ($8::text='' OR strpos(lower(stored.title),lower($8))>0 OR strpos(lower(stored.file_name),lower($8))>0)))
     ), selected AS (
       SELECT * FROM eligible WHERE attached
       UNION ALL
-      (SELECT * FROM eligible WHERE NOT attached ORDER BY title,id LIMIT 101 OFFSET $7)
+      (SELECT * FROM eligible WHERE NOT attached ORDER BY title,id LIMIT 101 OFFSET $9)
     )
     SELECT COALESCE((SELECT jsonb_agg(selected ORDER BY title,id) FROM selected),'[]'::jsonb) AS files FROM readable`,
-    [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, request.params.id, canManageEventFiles(request), request.query.search?.trim() ?? "", ((request.query.page ?? 1) - 1) * 100]);
+    [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, request.params.id, canManageEventFiles(request), ...staffingPrivacyLabels, request.query.search?.trim() ?? "", ((request.query.page ?? 1) - 1) * 100]);
     if (!visible) return reply.code(404).send({ error: "Active local event not found." });
     const available = visible.files.filter(file => !file.attached);
     return { attached: visible.files.filter(file => file.attached), available: available.slice(0, 100), hasMore: available.length > 100 };
@@ -102,10 +104,10 @@ export function registerServiceEventFilesRoutes(app: FastifyInstance, context: C
     const { rows: [file] } = await context.pool!.query<{ file_name: string; file_data: Buffer }>(`
       WITH readable AS (${readableEvent})
       SELECT stored.file_name,stored.file_data FROM readable
-      JOIN service_event_files link ON link.department_id=$1 AND link.event_id=readable.id AND link.file_id=$6
+      JOIN service_event_files link ON link.department_id=$1 AND link.event_id=readable.id AND link.file_id=$8
       JOIN stored_files stored ON stored.department_id=link.department_id AND stored.id=link.file_id
       WHERE stored.deleted_at IS NULL AND ${storedFileWikiAudienceSql}`,
-    [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, id, canManageEventFiles(request), fileId]);
+    [dept, canManageStoredFileWikiAudience(request), request.authenticatedUser!.id, id, canManageEventFiles(request), ...staffingPrivacyLabels, fileId]);
     if (!file) return reply.code(404).send({ error: "File not found or unavailable." });
     const filename = encodeURIComponent(file.file_name).replace(/[!'()*]/g, char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
     return reply.type("application/octet-stream").header("X-Content-Type-Options", "nosniff")

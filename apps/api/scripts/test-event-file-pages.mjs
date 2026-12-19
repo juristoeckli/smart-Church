@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { identifiableAssignment } from "../src/modules/churchtools-sync/visible-staffing.ts";
 import Fastify from "fastify";
 import { Client } from "pg";
 import { registerServiceEventFilesRoutes } from "../src/service-event-files.ts";
@@ -26,7 +27,7 @@ try {
   await db.query("INSERT INTO service_event_files SELECT department_id,$1,id FROM stored_files WHERE file_name='1.pdf'",[event]);
   await db.query("INSERT INTO wiki_page_files SELECT gen_random_uuid(),department_id,id,true FROM stored_files WHERE file_name='2.pdf'");
   registerServiceEventFilesRoutes(app,{pool:db,available:()=>true,resolveScope:async req=>{
-    req.authenticatedUser={id:user};req.activeDepartmentPermissions=["events_manage"];return dept;
+    req.authenticatedUser={id:user};req.activeDepartmentPermissions=req.headers.volunteer ? [] : ["events_manage"];return dept;
   }});
   async function read(query,status=200){
     const result=await app.inject({url:"/api/events/"+event+"/files?"+query});
@@ -43,6 +44,39 @@ try {
   assert.ok(!files.has("2.pdf")&&!files.has("1.pdf"));
   assert.equal((await read("search=103.PDF")).available.length,1);
   await read("page=0",400);
+  const contactId=randomUUID();
+  await db.query("ALTER TABLE stored_files ADD file_data bytea DEFAULT decode('616263','hex')");
+  await db.query("INSERT INTO contacts VALUES ($1,$2,NULL)",[contactId,dept]);
+  await db.query("INSERT INTO department_memberships VALUES ($1,$2,$3)",[contactId,dept,user]);
+  async function checkAccess(positions,expected){
+    await db.query("UPDATE service_events SET positions=$1",[JSON.stringify(positions)]);
+    const url="/api/events/"+event+"/files", headers={volunteer:"yes"};
+    const list=await app.inject({url,headers});
+    assert.equal(list.statusCode,expected,list.body);
+    const download=await app.inject({url:url+"/"+first.attached[0].id+"/download",headers});
+    assert.equal(download.statusCode,expected,download.body);
+    if(expected===200){
+      assert.deepEqual(list.json().available,[]);
+      assert.deepEqual(list.json().attached,first.attached);
+      assert.equal(download.body,"abc");
+    }
+  }
+  assert.equal(identifiableAssignment({contactId}),true);
+  await checkAccess([],404);
+  await checkAccess([{contactId}],200);
+  for(const hidden of [{churchToolsStaffingConcealed:true},{churchToolsUnresolvedAssignee:true},
+    {sourceAssigneeName:"Name hidden in ChurchTools"},{sourcePastorName:" Assigned in ChurchTools (name unavailable) "},
+    {assigneeName:"Name hidden in ChurchTools"},{sourceResponseStatus:"declined"}]){
+    assert.equal(identifiableAssignment({contactId,...hidden}), Boolean(hidden.sourceResponseStatus));
+    await checkAccess([{contactId,...hidden}],404);
+  }
+  await checkAccess([{contactId,churchToolsStaffingConcealed:true},{contactId}],200);
+  await db.query("INSERT INTO event_position_responses VALUES ($1,1,$2,'declined')",[event,contactId]);
+  await checkAccess([{contactId,churchToolsStaffingConcealed:true},{contactId}],404);
+  assert.deepEqual((await read("")).attached,first.attached);
+  await db.query("UPDATE service_events SET cancelled_at=now()");
+  await checkAccess([{contactId}],404);
+  console.log("PASS volunteer file listing and downloads, hidden assignments, declines and cancellation");
   console.log("PASS event file paging, duplicate titles, attachment visibility, search and restricted files");
 } finally {
   await db.query("ROLLBACK");

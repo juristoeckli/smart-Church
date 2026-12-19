@@ -2,6 +2,15 @@ import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel }
 
 export const staffingPrivacyLabels = [concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel] as const;
 
+export function identifiableAssignment(slot: unknown): boolean {
+  if (!slot || typeof slot !== "object") return false;
+  const item = slot as Record<string, unknown>;
+  return String(item.churchToolsStaffingConcealed) !== "true"
+    && String(item.churchToolsUnresolvedAssignee) !== "true"
+    && ![item.sourceAssigneeName, item.sourcePastorName, item.assigneeName].some(
+      name => typeof name === "string" && staffingPrivacyLabels.some(label => name.trim() === label));
+}
+
 // Callers supply fixed SQL expressions and bind the two ChurchTools placeholder labels.
 export function identifiableAssignmentSql(slot: "position.value" | "position.item" | "slot.item" | "role_item.value",
   hidden: "$2" | "$4" | "$3" | "$6" | "$10" | "$15", unresolved: "$3" | "$5" | "$4" | "$7" | "$11" | "$16") {
