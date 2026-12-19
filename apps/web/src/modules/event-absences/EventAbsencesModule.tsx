@@ -1,7 +1,8 @@
+import { absenceDay, addAbsenceDays } from "./absence-days";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, CalendarDays, CalendarOff, Pencil, Plus, RotateCcw } from "lucide-react";
 import type { ModuleContext } from "../../module-registry";
-import { AbsenceDateReasonFields, absenceReasons as reasons, isoDay, newAbsenceDraft, type AbsenceReason as Reason, type AbsenceRecord } from "./AbsenceDateReasonFields";
+import { AbsenceDateReasonFields, absenceReasons as reasons, newAbsenceDraft, type AbsenceReason as Reason, type AbsenceRecord } from "./AbsenceDateReasonFields";
 import { TeamAbsenceCalendar } from "./TeamAbsenceCalendar";
 import { StaffAbsencePanel } from "./StaffAbsencePanel";
 import "./event-absences.css";
@@ -27,9 +28,9 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
   const [appliedCategory, setAppliedCategory] = useState("");
   const [categories, setCategories] = useState<string[]>([]);
   const [canManage, setCanManage] = useState(false);
-  const [from, setFrom] = useState(isoDay(new Date()));
-  const [to, setTo] = useState(isoDay(new Date(Date.now() + 60 * 86_400_000)));
-  const [draft, setDraft] = useState(newAbsenceDraft);
+  const [from, setFrom] = useState(() => absenceDay(department.timeZone));
+  const [to, setTo] = useState(() => addAbsenceDays(from, 60));
+  const [draft, setDraft] = useState(() => newAbsenceDraft(department.timeZone));
   const [privateNote, setPrivateNote] = useState("");
   const [editingId, setEditingId] = useState("");
   const startDate = useRef<HTMLInputElement>(null);
@@ -92,7 +93,7 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
 
   function stopEditing() {
     setEditingId("");
-    setDraft(newAbsenceDraft());
+    setDraft(newAbsenceDraft(department.timeZone));
     setPrivateNote("");
   }
 
@@ -178,7 +179,7 @@ function EventAbsencesPanel({ department, departmentId, csrfToken, onNavigateEnt
       </section>
     </div>
     {canManage && <TeamAbsenceCalendar departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision} />}
-    {canManage && <StaffAbsencePanel departmentId={departmentId} csrfToken={csrfToken}
+    {canManage && <StaffAbsencePanel timeZone={department.timeZone} departmentId={departmentId} csrfToken={csrfToken}
       onChanged={() => {
         setConflictRevision(current => current + 1);
         void loadMine().catch(cause => setError(cause instanceof Error ? cause.message : "Could not load absences."));

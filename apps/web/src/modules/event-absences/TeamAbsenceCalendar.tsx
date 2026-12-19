@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getActiveLanguage } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { calendarLabels } from "./team-calendar-labels";
+import { absenceDay, addAbsenceDays as shift } from "./absence-days";
 import "./team-calendar.css";
 
 type Period = { startsOn: string; endsOn: string; startsAtUtc?: string | null; endsAtUtc?: string | null };
@@ -11,10 +12,6 @@ type Calendar = {
   categories: string[]; hasMore: boolean;
 };
 type Props = { departmentId: string; timeZone: string; revision: number };
-
-function shift(day: string, count: number) {
-  return new Date(Date.parse(day) + count * 86400000).toISOString().slice(0, 10);
-}
 
 function dayLabel(period: Period, day: string, time: Intl.DateTimeFormat, away: string) {
   if (!period.startsAtUtc || !period.endsAtUtc) return away;
@@ -34,7 +31,7 @@ export function TeamAbsenceCalendar(props: Props) {
 function CalendarBody({ departmentId, timeZone, revision }: Props) {
   const language = getActiveLanguage();
   const t = calendarLabels[language];
-  const today = new Intl.DateTimeFormat("sv-SE", { timeZone, year:"numeric", month:"2-digit", day:"2-digit" }).format(new Date());
+  const today = absenceDay(timeZone);
   const [from, setFrom] = useState(today);
   const [days, setDays] = useState(7);
   const [page, setPage] = useState(1);

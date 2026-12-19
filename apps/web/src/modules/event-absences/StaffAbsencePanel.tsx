@@ -5,8 +5,8 @@ import { AbsenceDateReasonFields, absenceReasons, newAbsenceDraft, type AbsenceD
 type Person = { id: string; displayName: string };
 const peoplePath = "/api/modules/event-absences/people";
 
-export function StaffAbsencePanel({ departmentId, csrfToken, onChanged }: {
-  departmentId: string; csrfToken: string; onChanged: () => void;
+export function StaffAbsencePanel({ timeZone, departmentId, csrfToken, onChanged }: {
+  timeZone: string; departmentId: string; csrfToken: string; onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -14,7 +14,7 @@ export function StaffAbsencePanel({ departmentId, csrfToken, onChanged }: {
   const [person, setPerson] = useState<Person>();
   const [absences, setAbsences] = useState<AbsenceRecord[]>();
   const [revision, setRevision] = useState(0);
-  const [draft, setDraft] = useState(newAbsenceDraft);
+  const [draft, setDraft] = useState(() => newAbsenceDraft(timeZone));
   const [editingId, setEditingId] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -60,7 +60,7 @@ export function StaffAbsencePanel({ departmentId, csrfToken, onChanged }: {
 
   function resetEditor() {
     setEditingId("");
-    setDraft(newAbsenceDraft());
+    setDraft(newAbsenceDraft(timeZone));
     setActionError("");
   }
 

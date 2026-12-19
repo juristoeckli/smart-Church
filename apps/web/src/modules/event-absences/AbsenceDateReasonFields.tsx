@@ -1,3 +1,4 @@
+import { absenceDay } from "./absence-days";
 import type { Ref } from "react";
 
 export type AbsenceReason = "holiday" | "illness" | "family" | "work" | "other";
@@ -7,10 +8,8 @@ export const absenceReasons: Record<AbsenceReason, string> = {
   holiday: "Holiday", illness: "Illness", family: "Family", work: "Work", other: "Other",
 };
 
-export const isoDay = (value: Date) => value.toISOString().slice(0, 10);
-
-export function newAbsenceDraft(): AbsenceDraft {
-  const today = isoDay(new Date());
+export function newAbsenceDraft(timeZone: string): AbsenceDraft {
+  const today = absenceDay(timeZone);
   return { startsOn: today, endsOn: today, reason: "holiday" };
 }
 
