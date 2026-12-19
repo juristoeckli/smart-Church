@@ -37,6 +37,7 @@ import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { EventSongSequence } from "./EventSongSequence";
 import { EventAgendaGroupNotes } from "./EventAgendaGroupNotes";
+import { EventCalendarCreate } from "./EventCalendarCreate";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
 import { canEmailAssignedStaff, ServiceStaffEmail } from "./ServiceStaffEmail";
@@ -861,7 +862,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const [roleCategoryFilter, setRoleCategoryFilter] = useState("");
   const [calendarFilter, setCalendarFilter] = useState("");
   const [appointmentTags, setAppointmentTags] = useState(() => new Set<string>());
-  const { index: calendarIndex, failed: calendarIndexFailed } = useEventCalendarIndex(departmentId, Boolean(onOpenCalendarAppointment));
+  const [calendarRefresh, setCalendarRefresh] = useState(0);
+  const { index: calendarIndex, failed: calendarIndexFailed } = useEventCalendarIndex(departmentId, Boolean(onOpenCalendarAppointment), calendarRefresh);
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
   const [responsibleFilter, setResponsibleFilter] = useState("");
   const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | TeamStaffingFilter>("all");
@@ -2316,6 +2318,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           <ServiceEventFilesPanel key={departmentId + ":" + editingEvent.id} departmentId={departmentId} csrfToken={csrfToken}
             eventId={editingEvent.id} canManage={Boolean(canManage && editingEvent.canManageAttachments)}
             savedDate={formatEventDate(editingEvent.eventDate)} />}
+        {editingEvent && canManage && calendarIndex && eventsDepartmentId === departmentId && !editingEvent.cancelledAt &&
+          <EventCalendarCreate key={"calendar:" + departmentId + ":" + editingEvent.id} event={editingEvent}
+            departmentId={departmentId} csrfToken={csrfToken} index={calendarIndex} onCreated={() => setCalendarRefresh(n => n + 1)} />}
         {editingEvent && canEmailStaff && eventsDepartmentId === departmentId && !isLoading && !loadError &&
           !editingEvent.cancelledAt && canEmailAssignedStaff([editingEvent], contacts) &&
           <ServiceStaffEmail key={"mail:" + departmentId + ":" + editingEvent.id} event={editingEvent}

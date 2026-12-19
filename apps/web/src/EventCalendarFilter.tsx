@@ -13,7 +13,7 @@ export type EventCalendarIndex = {
 
 const noVisibleCalendar = "unlinked";
 
-export function useEventCalendarIndex(departmentId: string, enabled: boolean) {
+export function useEventCalendarIndex(departmentId: string, enabled: boolean, refresh = 0) {
   const [result, setResult] = useState<{ departmentId: string; index?: EventCalendarIndex }>();
   useEffect(() => {
     if (!enabled) return;
@@ -49,7 +49,7 @@ export function useEventCalendarIndex(departmentId: string, enabled: boolean) {
       }
     })();
     return () => controller.abort();
-  }, [departmentId, enabled]);
+  }, [departmentId, enabled, refresh]);
 
   const current = enabled && result?.departmentId === departmentId ? result : undefined;
   return { index: current?.index, failed: Boolean(current && !current.index) };
