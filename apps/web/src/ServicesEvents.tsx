@@ -35,6 +35,7 @@ import { WorshipPlanning } from "./WorshipPlanning";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, servicePlanContactNames, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
+import { EventSongSequence } from "./EventSongSequence";
 import { EventAgendaGroupNotes } from "./EventAgendaGroupNotes";
 import { ServiceEventCalendarLinks } from "./ServiceEventCalendarLinks";
 import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, useEventCalendarIndex } from "./EventCalendarFilter";
@@ -634,7 +635,7 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
 type RespondToDuty = (event: ServiceEvent, positionIndex: number, status: "accepted" | "declined",
   expectedPositionName: string, declineReason?: string) => Promise<boolean>;
 
-function EventSectionLinks({ facts, agenda }: { facts: boolean; agenda: boolean }) {
+function EventSectionLinks({ facts, agenda, songs }: { facts: boolean; agenda: boolean; songs: boolean }) {
   const labels = {
     en: ["Event sections", "Facts"], de: ["Terminbereiche", "Fakten"],
     fr: ["Sections de l’événement", "Statistiques"], it: ["Sezioni evento", "Statistiche"],
@@ -651,6 +652,7 @@ function EventSectionLinks({ facts, agenda }: { facts: boolean; agenda: boolean 
   return <nav className="form-actions" aria-label={labels[0]}>
     {jump("event-detail-roles", translate("events.positions"))}
     {agenda && jump("event-detail-agenda", translate("events.timePlan"))}
+    {songs && jump("event-detail-songs", translate("events.agendaSongs"))}
     {facts && jump("event-detail-facts", labels[1])}
   </nav>;
 }
@@ -1076,6 +1078,16 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const currentMonth = today.slice(0, 7);
   function openLiveRunSheet(event: ServiceEvent) {
     setLiveRunSheet({ departmentId, eventId: event.id });
+  }
+  const sequenceSongs = worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId ? worshipSongs : [];
+  const hasSongSequence = Boolean(detailsEvent?.timePlan?.some(item => !item.songRestricted && !item.isSectionHeading
+    && item.songId && sequenceSongs.some(song => song.id === item.songId)));
+  function detailsItemTime(item: ServicePlanItem, index: number) {
+    if (!item.timing) return item.startTime ?? "";
+    const timing = detailsPlanSchedule?.[index];
+    return timing
+      ? `${timing.dayOffset ? `${timing.dayOffset > 0 ? "+" : ""}${timing.dayOffset}d ` : ""}${timing.startTime}`
+      : translateEventText(item.timing === "before-service" ? "Before service" : "Service");
   }
   const detailsHeadingDurations = servicePlanHeadingDurations(detailsEvent?.timePlan ?? []);
   const draftHeadingDurations = servicePlanHeadingDurations(timePlan);
@@ -2134,7 +2146,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id}
           csrfToken={csrfToken} canView={canViewChurchToolsAttachments} canViewSaved={Boolean(detailsEvent.churchToolsSavedAttachmentSource)}
           t={translateEventText} />}
-        {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventSectionLinks facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
+        {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventSectionLinks songs={hasSongSequence} facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }} mayRefreshChurchToolsStaffing={canViewChurchToolsAttachments} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
         renderClaim={(position, index) => claimButton(detailsEvent, position, index)}
         renderUndo={(position, index) => responseUndoButton(detailsEvent, position, index)}
@@ -2191,6 +2203,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
         <EventSongUsageReview key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
+      {hasSongSequence && <EventSongSequence key={detailsEvent.id} plan={detailsEvent.timePlan ?? []}
+        songs={sequenceSongs} timeAt={detailsItemTime} openSong={(id, arrangementId) => openServiceSong(detailsEvent.id, id, arrangementId)} />}
       <EventPositionStaffNotes event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
         onChanged={title => {
@@ -2237,11 +2251,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           ? worshipSongs.find(candidate => candidate.id === item.songId) : undefined;
         const arrangement = song?.arrangements.find(candidate => candidate.id === item.arrangementId);
         const section = servicePlanSectionHeading(detailsEvent.timePlan!, index) || undefined;
-        const timing = detailsPlanSchedule?.[index];
-        let time = item.startTime ?? "";
-        if (item.timing) time = timing
-          ? `${timing.dayOffset ? `${timing.dayOffset > 0 ? "+" : ""}${timing.dayOffset}d ` : ""}${timing.startTime}`
-          : translateEventText(item.timing === "before-service" ? "Before service" : "Service");
+        const time = detailsItemTime(item, index);
         const roles = effectiveServicePlanRoles(item);
         const assignees = servicePlanPeople(item, detailsEvent.positions ?? [], contacts);
         const responsibilityText = servicePlanResponsibilityText(item, role => servicePlanRoleAssignees({ title: item.title, position: role }, detailsEvent.positions ?? [], contacts).map(name => staffingPlaceholder(name) ?? name));
