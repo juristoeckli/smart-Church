@@ -27,7 +27,6 @@ export function ServiceEventDefaultsFields({ departmentId, contacts, value, onCh
 }) {
   const defaults = value ?? {};
   const responsibleIds = defaults.localResponsibleContactIds ?? [];
-  const visibleResponsibleIds = responsibleIds.filter(id => contacts.some(contact => !contact.archivedAt && contact.id === id));
   const definitions = useEventFactDefinitions(departmentId, true);
   const referenceLabels = useEventDescriptionReferences(departmentId, defaults.descriptionMarkdown);
   const formatted = defaults.descriptionMarkdown != null;
@@ -63,7 +62,7 @@ export function ServiceEventDefaultsFields({ departmentId, contacts, value, onCh
       onChange={source => updateDescription(source, formatted)}
       onFormattedChange={(useFormatting, source) => updateDescription(source, useFormatting)}
       renderReferencePicker={onInsert => <EventDescriptionReferencePicker departmentId={departmentId} onInsert={onInsert} />} />
-    <ServiceResponsiblePeopleFields contacts={contacts} ids={visibleResponsibleIds}
+    <ServiceResponsiblePeopleFields contacts={contacts} ids={responsibleIds}
       help={translate("events.templateResponsiblePeopleHint")}
       onChange={localResponsibleContactIds => onChange({ ...defaults, localResponsibleContactIds })} />
     <ServiceStaffingDelegationField value={defaults.delegateStaffing ?? false}

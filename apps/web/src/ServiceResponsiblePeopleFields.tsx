@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import type { Contact } from "@smart-church/contracts";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 
 export function ServiceResponsiblePeopleFields({ contacts, ids, onChange, help, children }: {
   contacts: readonly Contact[];
@@ -13,12 +13,21 @@ export function ServiceResponsiblePeopleFields({ contacts, ids, onChange, help, 
   const [search, setSearch] = useState("");
   const query = search.trim().toLocaleLowerCase();
   const active = contacts.filter(contact => !contact.archivedAt);
+  const activeIds = new Set(active.map(contact => contact.id));
+  const available = ids.filter(id => activeIds.has(id));
+  const unavailable = ids.length - available.length;
   const choices = active.filter(contact => ids.includes(contact.id) ||
     `${contact.firstName} ${contact.lastName}`.toLocaleLowerCase().includes(query));
 
   return <fieldset className="event-responsible-picker" aria-describedby={descriptionId}>
     <legend>{translate("events.responsiblePeople")}</legend>
     <p id={descriptionId}>{help}</p>
+    {unavailable > 0 && <div className="event-responsible-picker-actions">
+      <small role="status">{{ en: "Unavailable contacts", de: "Nicht verfügbare Kontakte", fr: "Contacts indisponibles", it: "Contatti non disponibili" }[getActiveLanguage()]} ({unavailable})</small>
+      <button className="button button-secondary" type="button" onClick={() => onChange(available)}>
+        {{ en: "Remove unavailable contacts", de: "Nicht verfügbare Kontakte entfernen", fr: "Retirer les contacts indisponibles", it: "Rimuovi i contatti non disponibili" }[getActiveLanguage()]}
+      </button>
+    </div>}
     <label className="event-responsible-search">{translate("events.findResponsiblePerson")}<input type="search"
       maxLength={120} value={search} onChange={change => setSearch(change.currentTarget.value)}
       placeholder={translate("events.searchResponsibleNames")} /></label>

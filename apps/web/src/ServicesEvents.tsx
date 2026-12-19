@@ -2611,10 +2611,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           help={translate("events.localResponsiblePeopleHint")}>
           {editingEvent && (() => {
             const localIds = new Set(localResponsibleIdsForEdit(editingEvent));
-            const syncManagedNames = responsibleIdsForEvent(editingEvent).filter((id) => !localIds.has(id)).flatMap((id) => {
-              const person = contacts.find((contact) => contact.id === id);
-              return person ? [`${person.firstName} ${person.lastName}`] : [];
-            });
+            const syncedIds = responsibleIdsForEvent(editingEvent).filter(id => !localIds.has(id));
+            const syncManagedNames = responsiblePeople({ ...editingEvent, responsibleContactIds: syncedIds }, staffNames, unavailableLabel)
+              .map(person => person.name);
             return syncManagedNames.length ? <small>ChurchTools-synced: {syncManagedNames.join(", ")}</small> : null;
           })()}
         </ServiceResponsiblePeopleFields>
