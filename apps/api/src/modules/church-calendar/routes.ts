@@ -1,3 +1,4 @@
+import { myServiceDutiesSql, type CalendarDuty } from "./my-service-duties.js";
 import { bookingCoverage, calendarBookingChoices, updateCalendarSeriesResources } from "./booking-choices.js";
 import { searchCalendarEvents } from "./service-event-calendar-index.js";
 import { buildServiceEventCalendarIndex, calendarLinksForService, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
@@ -1255,9 +1256,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ...exceptions.rows.filter((row) => !row.cancelled).map((row) => row.overrides?.linkedEventId),
     ].filter((id): id is string => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)).map((id) => id.toLowerCase()))];
     const linkedEvents = new Map(!infoScreen && eventIds.length ? (await context.pool.query<PublicRegistrationWindow & {
-      id: string; cancelled: boolean; token: string | null; waitlist_count: number;
+      id: string; cancelled: boolean; token: string | null; waitlist_count: number; my_duties: CalendarDuty[];
     }>(
-      `SELECT event.id,event.cancelled_at IS NOT NULL AS cancelled,
+      `SELECT event.id,event.cancelled_at IS NOT NULL AS cancelled,${myServiceDutiesSql} AS my_duties,
               CASE WHEN event.registration_enabled AND event.cancelled_at IS NULL THEN event.registration_token END AS token,
               event.registration_capacity,event.registration_waitlist_mode,event.registration_opens_at,event.registration_closes_at,
               ${registrationStateSql} AS registration_state,${registrationTimeZoneSql} AS registration_time_zone,
@@ -1268,7 +1269,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                   count(*) FILTER (WHERE status='waitlisted')::int AS waitlist_count
              FROM event_registrations WHERE event_id=event.id AND event.registration_enabled AND event.cancelled_at IS NULL
          ) counts
-        WHERE event.department_id=$1 AND event.id=ANY($2::uuid[])`, [departmentId, eventIds],
+        WHERE event.department_id=$1 AND event.id=ANY($2::uuid[])`, [departmentId, eventIds, userId(request)],
     )).rows.map((event) => [event.id, event] as const) : []);
     const staffingTitleAdditions = infoScreen && !infoScreen.settings.showStaffing ? new Map<string, string>()
       : await loadCalendarStaffingTitleAdditions(context.pool, departmentId, eventIds, userId(request), canManageServiceEvents(request));
@@ -1388,6 +1389,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           allDay, place: override.place ?? row.place, url: override.url ?? row.url,
           internalOnly, tags: override.tags ?? row.tags,
           recurrence: row.recurrence, linkedEventId: linkedEvent?.id ?? null, linkedEventCancelled: linkedEvent?.cancelled ?? false, eventRegistration,
+          ...(linkedEvent?.my_duties?.length ? { myDuties: linkedEvent.my_duties } : {}),
           ...(myMeetingResponse ? { myMeetingResponse } : {}),
           resourceBookingIds: seriesBookings.filter(booking => booking.can_edit_link).map((booking) => booking.resource_booking_id), resourceBookings,
           resourceWindow: resourceWindow && { startsAt: resourceWindow.startsAtUtc, endsAt: resourceWindow.endsAtUtc },

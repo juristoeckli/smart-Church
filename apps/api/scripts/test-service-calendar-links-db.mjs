@@ -1,4 +1,5 @@
 import { calendarBookingChoices, updateCalendarSeriesResources } from "../src/modules/church-calendar/booking-choices.ts";
+import { myServiceDutiesSql } from "../src/modules/church-calendar/my-service-duties.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -103,6 +104,25 @@ try {
   assert.equal(night.starts_at,"2026-07-01T23:45:00");
   assert.equal(night.ends_at,"2026-07-02T00:15:00");
   console.log("PASS local booking search, midnight and repeated daylight-saving hour");
+  await db.query(`
+    ALTER TABLE service_events ADD positions jsonb;
+    CREATE TEMP TABLE contacts(id uuid,department_id uuid,archived_at timestamp);
+    CREATE TEMP TABLE event_position_responses(event_id uuid,position_index int,contact_id uuid,status text);
+  `);
+  const me = randomUUID(), other = randomUUID();
+  await db.query("INSERT INTO contacts VALUES ($1,$2,null)",[me,dept]);
+  await db.query("INSERT INTO department_memberships VALUES ($1,$2,$3)",[viewer,me,dept]);
+  await db.query("UPDATE service_events SET cancelled_at=null,positions=$2 WHERE id=$1",[event,JSON.stringify([
+    {name:"Pastor",contactId:other},{name:"Video",contactId:me},{name:"Band",contactId:me,sourceResponseStatus:"accepted"},
+    {name:"Audio",contactId:me},{name:"Guest",guestAssigneeName:"Other"}
+  ])]);
+  await db.query("INSERT INTO event_position_responses VALUES ($1,1,$2,'accepted'),($1,3,$3,'declined')",[event,other,me]);
+  const duties = async user => (await db.query(`SELECT ${myServiceDutiesSql} AS duties FROM service_events event WHERE event.department_id=$1 AND event.id=$2`,[dept,event,user])).rows[0].duties;
+  assert.deepEqual(await duties(viewer),[{name:"Video",status:"pending"},{name:"Band",status:"accepted"},{name:"Audio",status:"declined"}]);
+  assert.deepEqual(await duties(randomUUID()),[]);
+  await db.query("UPDATE service_events SET cancelled_at=now() WHERE id=$1",[event]);
+  assert.deepEqual(await duties(viewer),[]);
+  console.log("PASS personal service assignments, local and imported responses, viewer isolation and cancellation");
 } finally {
   await db.query("ROLLBACK");
   await db.end();
