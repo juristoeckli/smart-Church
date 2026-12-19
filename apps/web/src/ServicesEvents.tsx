@@ -22,7 +22,7 @@ import { useStaffingAvailability } from "./staffing-availability";
 import { EventStaffingCategoryLineup } from "./EventStaffingCategoryLineup";
 import { EventStaffingSubscriptions, useEventStaffingSubscriptions } from "./EventStaffingSubscriptions";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, Link2, LockKeyhole, Mail, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Check, ClipboardList, Clock3, Download, FileMusic, Headphones, Link2, LockKeyhole, Mail, MapPin, Music2, Pencil, Plus, Printer, Repeat2, Search, Trash2, UnlockKeyhole, UserCheck, Users, X } from "lucide-react";
 import { eventDescriptionPlainText, scheduleServicePlan, servicePlanHeadingDurations, type EventDescriptionReference, type BookableResource, type Contact, type CreateServiceEvent, type EventRegistration, type ServiceEvent, type ServiceEventCheckIn, type ServiceEventKind, type ServicePlanItem, type ServicePlanTemplate, type ServicePosition, type VisitorFollowUp, type WorshipSong } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate, translateFor, type TranslationKey } from "./i18n";
@@ -2437,6 +2437,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         const song = !item.songRestricted && worshipSongsDepartment === departmentId && eventsDepartmentId === departmentId
           ? worshipSongs.find(candidate => candidate.id === item.songId) : undefined;
         const arrangement = planArrangement(song, item.arrangementId);
+        const { chart, audio } = rehearsalLinks(song, arrangement);
         const section = servicePlanSectionHeading(detailsEvent.timePlan!, index) || undefined;
         const time = detailsItemTime(item, index);
         const roles = effectiveServicePlanRoles(item);
@@ -2447,7 +2448,12 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             : item.durationMinutes !== undefined ? `${item.durationMinutes} ${translate("events.minuteSuffix")}` : "",
           item: <><strong>{item.title}</strong>{item.notes && <small>{item.notes}</small>}{song && <small><button type="button" className="staffing-person-link" data-no-translate onClick={() => {
             openServiceSong(detailsEvent.id, song.id, arrangement?.id ?? item.arrangementId);
-          }}>{servicePlanSongDetails(song, arrangement)}</button></small>}</>,
+          }}>{servicePlanSongDetails(song, arrangement)}</button>
+            {chart && <a className="icon-button" href={chart} target="_blank" rel="noreferrer" title={translate("events.chartLink")}
+              aria-label={translate("events.chartLink") + " · " + song.title}><FileMusic size={16} /></a>}
+            {audio && <a className="icon-button" href={audio} target="_blank" rel="noreferrer" title={translate("events.audioLink")}
+              aria-label={translate("events.audioLink") + " · " + song.title}><Headphones size={16} /></a>}
+          </small>}</>,
           responsibility: <>{roles.length > 0 && <span>{roles.join(", ")}</span>}
             {assignees.length > 0 && <small><ServicePlanPeople people={assignees} openPerson={onOpenStaffProfile} /></small>}{responsibilityText && <small>{responsibilityText}</small>}</>,
         };
