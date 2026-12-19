@@ -1,4 +1,4 @@
-export function isPastorServiceRole(name: string) { return /^(?:pastor(?:in|e|a)?|pfarrer(?:in)?|pasteur(?:e)?|ministre)$/iu.test(name.trim()); }
+export { isPastorServiceRole } from "./pastor-service-role.js";
 
 export { isWikiAttachmentDownloadPath, wikiAttachmentDownloadPath, wikiAttachmentSignInLocation } from "./wiki-download.js";
 export { calendarAppointmentLinkFromHash, calendarAppointmentLinkPath } from "./calendar-appointment-link.js";

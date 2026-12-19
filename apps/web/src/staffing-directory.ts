@@ -35,6 +35,19 @@ export function staffingAssignment(position: ServicePosition, directory: Readonl
   return { assignee, contactId, status };
 }
 
+export function eventPreachers(event: ServiceEvent, directory: ReadonlyMap<string, string>) {
+  const preachers = new Set<string>();
+  for (const position of event.positions ?? []) {
+    if (position.responseStatus === "declined" ||
+      !/^(?:predigt|(?:gast[ -]?)?prediger(?:[/:*]?in|\(in\))?|(?:guest )?preacher|sermon|prédication|prédicateur|prédicatrice|predicazione|predicatore|predicatrice)$/iu.test(position.name.trim().normalize("NFC"))) continue;
+    const label = staffingLabel(position);
+    if (isStaffingPlaceholder(label)) continue;
+    const name = (position.contactId && directory.get(position.contactId)) || label;
+    if (name) preachers.add(name);
+  }
+  return [...preachers];
+}
+
 function searchText(value: string) {
   return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ß", "ss");
 }

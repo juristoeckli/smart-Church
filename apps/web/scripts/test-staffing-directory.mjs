@@ -1,11 +1,27 @@
 import assert from "node:assert/strict";
-import { eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
+import { eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const names = staffingDirectory([
   {id:"1", firstName:"Pat", lastName:"Example"},
   {id:"2", firstName:"Sam", lastName:"Test"},
   {id:"3", firstName:"Archived", archivedAt:"2025-12-12"},
 ]);
+for (const role of ["Pastor", "Gastpastor", "Pastor/in", "Pfarrer:in", "Senior Pastor", "Pasteure", "Pastore"]) {
+  assert.equal(isPastorServiceRole(role), true, role);
+}
+for (const role of ["Predigt", "Preacher", "Pastor assistant", "Pastor microphone", "Audio"]) {
+  assert.equal(isPastorServiceRole(role), false, role);
+}
+assert.deepEqual(eventPreachers({ positions: [
+  { name: "Predigt", contactId: "1" },
+  { name: "Prediger/in", sourceAssigneeName: "Pat Example" },
+  { name: "Gastprediger", guestAssigneeName: "Guest" },
+  { name: "Predigt", contactId: "2", sourceAssigneeName: "Name hidden in ChurchTools" },
+  { name: "Sermon", assigneeName: "Assigned in ChurchTools (name unavailable)" },
+  { name: "Preacher", contactId: "2", responseStatus: "declined" },
+  { name: "Predigt Video", contactId: "2" }
+] }, names), ["Pat Example", "Guest"]);
 const people = responsiblePeople({ responsibleContactId:"2", responsibleContactIds:["1","2","1","3","unknown"] }, names);
 assert.deepEqual(people, [{id:"1",name:"Pat Example"},{id:"2",name:"Sam Test"}]);
 assert.deepEqual(responsiblePeople({ responsibleContactId:"2" }, names), [people[1]]);
