@@ -3907,8 +3907,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const booking = JSON.parse(decrypt(result.rows[0].encrypted_snapshot)) as ChurchToolsBookingHistory;
       return reply.header("Cache-Control", "private, no-store").send({ booking });
     });
-    routes.get<{ Querystring: { reviewPage?: number; reviewTitle?: string; reviewDate?: string } }>("/api/modules/sync/churchtools", {
-      schema: { querystring: { type: "object", properties: { reviewPage: { type: "integer", minimum: 1, maximum: 400 },
+    routes.get<{ Querystring: { unresolved?: boolean; reviewPage?: number; reviewTitle?: string; reviewDate?: string } }>("/api/modules/sync/churchtools", {
+      schema: { querystring: { type: "object", properties: { unresolved: { type: "boolean" }, reviewPage: { type: "integer", minimum: 1, maximum: 400 },
         reviewTitle: { type: "string", maxLength: 200 }, reviewDate: { type: "string", format: "date" } } } },
     }, async (request, reply) => {
       reply.header("Cache-Control", "private, no-store");
@@ -3918,6 +3918,31 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       const migrationResult = await pool!.query<{ page: number; total: number; created_count: number; updated_count: number; skipped_count: number; failed_count: number; failed_records: Array<{ area: string; sourceId: string }>; complete: boolean; preview_at: Date | string; start_date: string; end_date: string; include_person_statuses: boolean; include_person_locations: boolean }>("SELECT include_person_statuses,include_person_locations,page,total,created_count,updated_count,skipped_count,failed_count,failed_records,complete,preview_at,start_date::text,end_date::text FROM churchtools_migration_snapshots WHERE department_id=$1", [dept]);
       const migration = migrationResult.rows[0];
       const staffing = row?.last_staffing_summary;
+      if (request.query.unresolved && row) {
+        const { rows: [page] } = await pool!.query(`WITH visible AS (
+          SELECT e.id,e.title,e.event_date::text AS date,
+            CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time,
+            count(*)::int AS unmatched
+          FROM service_events e
+          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.positions)='array'
+            THEN e.positions ELSE '[]'::jsonb END) slot
+          WHERE e.department_id=$1 AND e.cancelled_at IS NULL
+            AND (e.source_system='churchtools' OR EXISTS (
+              SELECT 1 FROM churchtools_service_event_provenance p WHERE p.department_id=e.department_id
+                AND p.event_id=e.id AND p.instance_url=$2))
+            AND slot->'churchToolsUnresolvedAssignee'='true'::jsonb
+            AND slot->'churchToolsStaffingConcealed' IS DISTINCT FROM 'true'::jsonb
+            AND COALESCE(slot->>'contactId',slot->>'sourceAssigneeName',slot->>'sourcePastorName','')=''
+            AND ($3::text='' OR strpos(lower(e.title),lower($3))>0)
+            AND ($4::text IS NULL OR e.event_date::text=$4)
+          GROUP BY e.id,e.title,e.event_date,e.is_all_day,e.start_time
+        ), selected AS (SELECT * FROM visible ORDER BY date,time,id LIMIT 50 OFFSET $5)
+        SELECT (SELECT count(*)::int FROM visible) AS total,
+          COALESCE(jsonb_agg(selected ORDER BY date,time,id),'[]'::jsonb) AS events FROM selected`,
+          [dept,row.instance_url,request.query.reviewTitle?.trim() ?? "",request.query.reviewDate ?? null,
+            ((request.query.reviewPage ?? 1)-1)*50]);
+        return { lastSyncAt: row.last_sync_at, staffing: { reviewEvents: page.events, reviewTotal: page.total } };
+      }
       if (staffing?.reviewEvents?.length) {
         const { rows: [page] } = await pool!.query(`WITH visible AS (
           SELECT e.id, e.title, e.event_date::text AS date,

@@ -11,8 +11,10 @@ const labels = {
   it: { title: "Titolo", date: "Data", search: "Cerca", clear: "Azzera", empty: "Nessun evento trovato.", previous: "Indietro", next: "Avanti", error: "Impossibile caricare gli eventi. Riprova.", events: "Eventi" },
 };
 
-export function StaffingReviewEvents({ departmentId, initial, onOpenEvent, lastSyncAt, reload }: {
-  departmentId: string; initial: Page; onOpenEvent?: (id: string) => void;
+const unresolvedLabels = { en: "Events with unresolved assignees", de: "Anlässe mit ungeklärten Zuweisungen", fr: "Événements avec des affectations non résolues", it: "Eventi con assegnazioni non risolte" };
+
+export function StaffingReviewEvents({ unresolved = false, departmentId, initial, onOpenEvent, lastSyncAt, reload }: {
+  unresolved?: boolean; departmentId: string; initial: Page; onOpenEvent?: (id: string) => void;
   lastSyncAt?: string | null; reload: () => Promise<void>;
 }) {
   const t = labels[getActiveLanguage()];
@@ -36,17 +38,20 @@ export function StaffingReviewEvents({ departmentId, initial, onOpenEvent, lastS
     setLoading(true);
     setFailed(false);
     try {
-      const response = await fetch("/api/modules/sync/churchtools?reviewPage=" + target + filters, {
+      const response = await fetch("/api/modules/sync/churchtools?reviewPage=" + target + filters + (unresolved ? "&unresolved=true" : ""), {
         headers: { "x-department-id": departmentId }, signal: controller.signal, cache: "no-store",
       });
       if (!response.ok) throw new Error();
       const result = await response.json() as { staffing?: Page; lastSyncAt?: string | null };
       if (controller.signal.aborted) return;
-      if (result.lastSyncAt !== lastSyncAt || !result.staffing || (!result.staffing.reviewEvents?.length && (target > 1 || !filters))) {
+      if (unresolved && !result.staffing) throw new Error();
+      if (!unresolved && (result.lastSyncAt !== lastSyncAt || !result.staffing || (!result.staffing.reviewEvents?.length && (target > 1 || !filters)))) {
         setCurrent(undefined);
         await reload();
         return;
       }
+      if (!result.staffing) return;
+      if (unresolved && target > 1 && !result.staffing.reviewEvents?.length) { void move(1,filters); return; }
       setApplied(filters);
       setCurrent({ page: target, data: result.staffing });
     } catch {
@@ -55,9 +60,9 @@ export function StaffingReviewEvents({ departmentId, initial, onOpenEvent, lastS
       if (!controller.signal.aborted) setLoading(false);
     }
   }
-  if (!initial.reviewEvents?.length) return null;
-  return <details>
-    <summary>{t.events} · {events.length ? `${start + 1}–${start + events.length} / ${total}` : 0}</summary>
+  if (!unresolved && !initial.reviewEvents?.length) return null;
+  return <details onToggle={event => { if (unresolved && event.currentTarget.open) void move(1); }}>
+    <summary>{unresolved ? unresolvedLabels[getActiveLanguage()] : t.events}{unresolved && !current ? "" : " · " + (events.length ? `${start + 1}–${start + events.length} / ${total}` : 0)}</summary>
     <form className="form-actions" onSubmit={event => {
       event.preventDefault();
       const params = new URLSearchParams();
@@ -70,6 +75,7 @@ export function StaffingReviewEvents({ departmentId, initial, onOpenEvent, lastS
       <button type="submit" className="button button-secondary" disabled={loading}>{t.search}</button>
       <button type="button" className="button button-secondary" disabled={loading} onClick={() => {
         setTitle(""); setDate(""); setApplied(""); setCurrent(undefined); setFailed(false);
+        if (unresolved) void move(1,"");
       }}>{t.clear}</button>
     </form>
     {!events.length && !loading && !failed && <p role="status">{t.empty}</p>}

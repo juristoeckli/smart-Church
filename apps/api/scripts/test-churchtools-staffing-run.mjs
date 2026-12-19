@@ -214,6 +214,22 @@ try {
   assert.equal((await reviewPage("1&reviewTitle=%25")).json().staffing.reviewTotal, 0);
   assert.equal((await reviewPage("1&reviewTitle=Review")).json().staffing.reviewTotal, 53);
   assert.equal((await reviewPage("1&reviewDate=invalid")).statusCode, 400);
+  const unresolvedSlot = { name:"Audio",churchToolsUnresolvedAssignee:true };
+  await query("UPDATE service_events SET positions=$1 WHERE title LIKE 'Review %' OR id=$2",[JSON.stringify([
+    unresolvedSlot,{...unresolvedSlot,churchToolsStaffingConcealed:true},{...unresolvedSlot,contactId:randomUUID()}
+  ]),second]);
+  const unresolvedPage = async (page,extra="") => {
+    const result = await reviewPage(page+"&unresolved=true"+extra);
+    assert.equal(result.statusCode,200,result.body);
+    return result.json().staffing;
+  };
+  assert.equal((await unresolvedPage(1)).reviewTotal,53);
+  assert.equal((await unresolvedPage(2)).reviewEvents.length,3);
+  assert.deepEqual((await unresolvedPage(1,filter)).reviewEvents,[{...target,unmatched:1}]);
+  await query("UPDATE service_events SET positions='[]' WHERE id=$1",[target.id]);
+  assert.equal((await unresolvedPage(1,filter)).reviewTotal,0);
+  assert.equal((await unresolvedPage(1)).reviewTotal,52);
+  console.log("PASS unresolved event paging, privacy, connection scope and recovered assignments");
   console.log("PASS manual and scheduled staffing sync, paging, mixed roster, review persistence and failed sync recovery");
 } finally {
   globalThis.fetch = originalFetch;
