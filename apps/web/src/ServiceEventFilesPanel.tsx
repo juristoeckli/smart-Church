@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { getActiveLanguage } from "./i18n";
 import { Download, Paperclip, Plus, X } from "lucide-react";
 
 type EventFile = { id: string; title: string; fileName: string };
 type FileLists = { attached: EventFile[]; available?: EventFile[] };
 type SameDayReview = { reviewHash: string; events: { id: string; title: string; startTime: string; allDay: boolean }[] };
 
-export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canManage, initiallyOpen = false }: { departmentId: string; csrfToken: string; eventId: string; canManage: boolean; initiallyOpen?: boolean }) {
+export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canManage, initiallyOpen = false, savedDate }: { savedDate?: string; departmentId: string; csrfToken: string; eventId: string; canManage: boolean; initiallyOpen?: boolean }) {
   const [open, setOpen] = useState(initiallyOpen);
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -118,6 +119,12 @@ export function ServiceEventFilesPanel({ departmentId, csrfToken, eventId, canMa
       <Paperclip size={15} /> Event attachments
     </button>
     {open && <div className="stack">
+      {savedDate && canManage && <p role="note">{{
+        en: "File changes take effect immediately, even if you cancel editing. Same-day actions use the saved date.",
+        de: "Dateiänderungen gelten sofort, auch wenn du die Bearbeitung abbrichst. Aktionen für denselben Tag verwenden das gespeicherte Datum.",
+        fr: "Les modifications des fichiers sont immédiates, même si vous annulez la saisie. Les actions du même jour utilisent la date enregistrée.",
+        it: "Le modifiche ai file sono immediate anche se annulli la modifica. Le azioni per lo stesso giorno usano la data salvata.",
+      }[getActiveLanguage()]} <strong data-no-translate>{savedDate}</strong></p>}
       {error && <p role="alert">{error}</p>}
       {feedback && <p role="status">{feedback}</p>}
       <h3>Attached files</h3>
