@@ -71,12 +71,16 @@ try {
   const scoped = await read({eventId:service});
   assert.deepEqual(scoped.people.map(p=>p.displayName),["Test Staff00","Test Staff02"]);
   assert.equal(scoped.total,2);
+  assert.deepEqual(scoped.people[0].duties.map(duty=>duty.role),["Role","Camera","Monitor"]);
+  assert.deepEqual((await read({eventId:service,category:"Video"})).people[0].duties,
+    [{role:"Camera",category:"Video",accepted:false}]);
+  assert.deepEqual((await read()).people[0].duties,[]);
   assert.deepEqual(scoped.daily,{"2027-01-01":2});
   assert.deepEqual((await read({eventId:service,category:"audio"})).people[0].categories,["Audio","Video"]);
   assert.equal((await read({eventId:randomUUID()})).total,0);
   await read({eventId:service},403,false);
   await read({eventId:"invalid"},400);
-  const testRoles = [{contactId:people[3],name:"Pastor"},
+  const testRoles = [{contactId:people[3],name:"Pastor",sourceResponseStatus:"accepted"},
     {contactId:people[4],category:"Hidden",churchToolsStaffingConcealed:true},
     {contactId:people[5],category:"Unresolved",churchToolsUnresolvedAssignee:true}];
   await db.query("UPDATE service_events SET positions=$2 WHERE id=$1",[service,JSON.stringify(testRoles)]);
@@ -84,6 +88,7 @@ try {
   assert.deepEqual(limited.people.map(p=>p.displayName),["Test Staff03"]);
   assert.deepEqual(limited.categories,[]);
   assert.deepEqual(limited.people[0].categories,[]);
+  assert.deepEqual(limited.people[0].duties,[{role:"Pastor",category:null,accepted:true}]);
   await db.query("UPDATE service_events SET positions=$2 WHERE id=$1",[service,JSON.stringify(positions)]);
   const first = await read();
   assert.equal(first.people.length, 25);

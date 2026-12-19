@@ -327,8 +327,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
              AND a.starts_at < (($3::date + 1)::timestamp AT TIME ZONE d.time_zone)
              AND ($12::timestamptz IS NULL OR (a.ends_at > $12 AND
                CASE WHEN $13::timestamptz IS NULL THEN a.starts_at <= $12 ELSE a.starts_at < $13 END))))
-      ), assignments AS (
-        SELECT person.id, lower(trim(slot.item->>'category')) AS key, min(trim(slot.item->>'category')) AS label
+      ), duties AS (
+        SELECT person.id, lower(trim(slot.item->>'category')) AS key, trim(slot.item->>'category') AS label,
+               slot.num, trim(slot.item->>'name') AS role,
+               COALESCE(response.status,slot.item->>'sourceResponseStatus','pending') AS status
           FROM service_events event
           CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS slot(item, num)
           JOIN contacts person ON person.department_id=event.department_id AND person.archived_at IS NULL
@@ -339,7 +341,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            AND ($9::uuid IS NULL OR event.id=$9)
            AND ${identifiableAssignmentSql("slot.item", "$10", "$11")}
            AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending') <> 'declined'
-         GROUP BY person.id, lower(trim(slot.item->>'category'))
+      ), assignments AS (
+        SELECT id, key, min(label) AS label FROM duties GROUP BY id, key
       ), matching AS (
         SELECT person.id, person.first_name, person.last_name
           FROM contacts person
@@ -365,6 +368,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ARRAY(SELECT min(label) FROM assignments WHERE key <> '' GROUP BY key ORDER BY key) AS categories,
         ARRAY(SELECT json_build_object(
           'displayName',concat_ws(' ',person.first_name,person.last_name),
+          'duties',ARRAY(SELECT json_build_object('role',role,'category',label,'accepted',status='accepted')
+            FROM duties WHERE $9::uuid IS NOT NULL AND id=person.id AND role <> ''
+              AND ($4::text IS NULL OR key=lower($4)) ORDER BY num),
           'categories',ARRAY(SELECT label FROM assignments WHERE id=person.id AND key <> '' ORDER BY key),
           'absences',ARRAY(SELECT json_build_object('startsOn',starts_on::text,'endsOn',ends_on::text,
             'startsAtUtc',starts_at,'endsAtUtc',ends_at) FROM ranges WHERE contact_id=person.id

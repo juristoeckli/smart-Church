@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { getActiveLanguage } from "../../i18n";
+import { getActiveLanguage, translate } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { calendarLabels } from "./team-calendar-labels";
 import { absenceDay, addAbsenceDays as shift } from "./absence-days";
@@ -8,7 +8,7 @@ import "./team-calendar.css";
 
 type Period = { startsOn: string; endsOn: string; startsAtUtc?: string | null; endsAtUtc?: string | null };
 type Calendar = {
-  people: { displayName: string; categories: string[]; absences: Period[] }[];
+  people: { displayName: string; categories: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: Period[] }[];
   categories: string[]; hasMore: boolean;
   daily?: Record<string, number>; total?: number;
 };
@@ -138,7 +138,11 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
                 onClick={() => { setAwayOn(day === awayOn ? "" : day); setPage(1); }}>
                 {t.away} · {data.daily[day] ?? 0}</button></small>}</th>)}</tr></thead>
             <tbody>{data.people.map((person,index) => <tr key={index}>
-              <th scope="row" data-no-translate>{person.displayName}<small>{person.categories.join(", ")}</small></th>
+              <th scope="row" data-no-translate>{person.displayName}
+                {person.duties?.length ? person.duties.map((duty, slot) => <small key={slot}>
+                  {[duty.category, duty.role, translate(duty.accepted ? "events.accepted" : "events.awaitingResponse")].filter(Boolean).join(" · ")}
+                </small>) : <small>{person.categories.join(", ")}</small>}
+              </th>
               {dates.map(day => {
                 const labels = person.absences.filter(period => period.startsOn <= day && period.endsOn >= day)
                   .map(period => dayLabel(period, day, time, t.away));
