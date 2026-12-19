@@ -1,6 +1,6 @@
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
-import { nextServiceGathering, restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -1241,8 +1241,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }, [contacts, events]);
   const preachingLabel = { en: "Preaching", de: "Predigt", fr: "Prédication", it: "Predicazione" }[getActiveLanguage()];
   const preachingNames = (event: ServiceEvent) => eventPreachers(event, staffNames).join(", ");
-  const nextGathering = useMemo(() => eventsDepartmentId === departmentId
-    ? nextServiceGathering(events, departmentTimeZone, new Date(clockMinute * 60000)) : undefined,
+  const [nextGathering, ...otherGatherings] = useMemo(() => eventsDepartmentId === departmentId
+    ? nextServiceGatherings(events, departmentTimeZone, new Date(clockMinute * 60000)) : [],
     [events, departmentTimeZone, clockMinute, departmentId, eventsDepartmentId]);
   function gatheringLeaders(event: ServiceEvent) {
     if (event.cancelledAt || eventsDepartmentId !== departmentId) return null;
@@ -2124,7 +2124,16 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           ? <button className="event-next-title event-next-open" type="button" onClick={() => setDetailsEvent(nextGathering)}>{nextGathering.title}</button>
           : <strong className="event-next-title">{translate("events.nothingPlanned")}</strong>}
           <small>{nextGathering ? `${formatEventDate(nextGathering.eventDate)} · ${eventTimeLabel(nextGathering)}` : translate("events.addFirst")}</small>
-          {nextGathering && gatheringLeaders(nextGathering)}</div></article>
+          {nextGathering && gatheringLeaders(nextGathering)}
+          {otherGatherings.length > 0 && <details className="event-next-others" key={nextGathering?.id}>
+            <summary>{({ en: "More gatherings", de: "Weitere Veranstaltungen", fr: "Autres événements", it: "Altri eventi" })[getActiveLanguage()]} ({otherGatherings.length})</summary>
+            {otherGatherings.map(item => <button key={item.id} type="button" className="event-next-open" onClick={() => setDetailsEvent(item)}>
+              <small>{formatEventDate(item.eventDate)} · {eventTimeLabel(item)}</small>
+              <b data-no-translate>{item.title}</b>
+              {gatheringLeaders(item)}
+            </button>)}
+          </details>}
+        </div></article>
         {canManage && <button className="stat-card stat-card-action event-create-card" type="button" onClick={openCreateModal}><span className="import-icon"><Plus size={19} /></span><span className="stat-content"><span>{translate("events.planningAhead")}</span><strong className="stat-action-title">{translate("events.scheduleGathering")}</strong><small>{translate("events.forCommunity")}</small></span><span className="card-arrow">↗</span></button>}
       </section>
 

@@ -81,7 +81,7 @@ function eventWindow(event: ServiceEvent) {
   return [start, end < start ? end + 1440 : end === start ? start + 1 : end];
 }
 
-export function nextServiceGathering(events: readonly ServiceEvent[], timeZone: string, now: Date) {
+export function nextServiceGatherings(events: readonly ServiceEvent[], timeZone: string, now: Date) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone, year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -89,17 +89,21 @@ export function nextServiceGathering(events: readonly ServiceEvent[], timeZone: 
   const local = Object.fromEntries(parts.map(part => [part.type, part.value]));
   const today = Date.parse(local.year + "-" + local.month + "-" + local.day + "T00:00:00Z") / 60000;
   const minute = today + Number(local.hour) * 60 + Number(local.minute);
-  let next: ServiceEvent | undefined;
-  let earliest = Infinity;
+  const candidates: { event: ServiceEvent; start: number }[] = [];
+  let firstDay = Infinity;
   for (const event of events) {
     if (event.cancelledAt) continue;
     const [start, end] = eventWindow(event);
-    if (end > minute && start < earliest) {
-      earliest = start;
-      next = event;
-    }
+    if (end <= minute || !Number.isFinite(end)) continue;
+    // Include ongoing overnight services alongside today's events.
+    const day = Math.max(today, Math.floor(start / 1440) * 1440);
+    if (day > firstDay) continue;
+    if (day < firstDay) candidates.length = 0;
+    firstDay = day;
+    candidates.push({ event, start });
   }
-  return next;
+  return candidates.sort((a, b) => Number(Boolean(a.event.isAllDay)) - Number(Boolean(b.event.isAllDay))
+    || a.start - b.start || a.event.title.localeCompare(b.event.title)).map(entry => entry.event);
 }
 
 export function visibleDutySlots(event: ServiceEvent) {
