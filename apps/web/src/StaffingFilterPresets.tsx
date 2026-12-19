@@ -1,8 +1,18 @@
 import { useState } from "react";
+import { schedulePeriod } from "./event-date-range";
 import { getActiveLanguage } from "./i18n";
 import { teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 
+const periods = ["fixed", "week", "month", "nextMonth"] as const;
+type Period = typeof periods[number];
+const periodLabels = {
+  en: ["Save dates as", "Fixed dates", "This week", "This month", "Next month"],
+  de: ["Zeitraum speichern als", "Feste Daten", "Diese Woche", "Dieser Monat", "Nächster Monat"],
+  fr: ["Enregistrer la période", "Dates fixes", "Cette semaine", "Ce mois", "Mois prochain"],
+  it: ["Salva periodo come", "Date fisse", "Questa settimana", "Questo mese", "Mese prossimo"],
+};
 export type StaffingPreset = {
+  relative?: Period;
   period: "upcoming" | "all" | "past" | "range";
   from: string; to: string; category: string; role: string; responsible: string;
   status: string; staffing: "all" | "mine" | "requested" | "emptyChurchTools" | TeamStaffingFilter;
@@ -25,6 +35,7 @@ function valid(row: Saved) {
     && ["upcoming", "all", "past", "range"].includes(row.period) && ["", "scheduled", "cancelled"].includes(row.status)
     && date(row.from) && date(row.to) && (!row.from || !row.to || row.to >= row.from)
     && ["all", "mine", "requested", "emptyChurchTools", ...Object.keys(teamStaffingFilters)].includes(row.staffing)
+    && (row.relative === undefined || periods.includes(row.relative))
     && typeof row.showHidden === "boolean";
 }
 
@@ -35,21 +46,26 @@ function read(key: string): Saved[] {
   } catch { return []; }
 }
 
-export function StaffingFilterPresets({ storageKey, current, available, apply }: {
-  storageKey: string; current: StaffingPreset;
+export function StaffingFilterPresets({ storageKey, current, available, apply, today }: {
+  storageKey: string; today: string; current: StaffingPreset;
   available: (row: StaffingPreset) => boolean; apply: (row: StaffingPreset) => void;
 }) {
   const [heading, nameLabel, save, use, remove, unavailable, failed, hint] = labels[getActiveLanguage()];
   const [rows, setRows] = useState(() => read(storageKey));
   const [name, setName] = useState("");
   const [error, setError] = useState("");
-  const draft = { ...current, name: name.trim() };
+  const [periodLabel, ...options] = periodLabels[getActiveLanguage()];
+  const [relative, setRelative] = useState<Period>("fixed");
+  const draft = { ...current, name: name.trim(), relative: current.period === "range" ? relative : "fixed" as const };
+  const resolve = (row: Saved) => row.period === "range" && row.relative && row.relative !== "fixed"
+    ? { ...row, ...schedulePeriod(today, row.relative) } : row;
   function persist(next: Saved[]) {
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
       setRows(next);
       setError("");
       setName("");
+      setRelative("fixed");
     } catch { setError(failed); }
   }
   return <details className="event-staffing-presets">
@@ -59,15 +75,22 @@ export function StaffingFilterPresets({ storageKey, current, available, apply }:
       event.preventDefault();
       if (valid(draft) && !rows.some(row => row.name === draft.name)) persist([...rows, draft]);
     }}>
+      {current.period === "range" && <label>{periodLabel}
+        <select value={relative} onChange={event => setRelative(event.target.value as Period)}>
+          {periods.map((key, index) => <option key={key} value={key}>{options[index]}</option>)}
+        </select>
+      </label>}
       <label>{nameLabel}<input maxLength={60} required value={name} onChange={e => setName(e.target.value)} /></label>
       <button className="button button-secondary" disabled={!valid(draft) || rows.some(row => row.name === draft.name)}>{save}</button>
     </form>
     {rows.map(row => <div className="form-actions" key={row.name}>
       <strong data-no-translate>{row.name}</strong>
+      {row.period === "range" && <small>{options[periods.indexOf(row.relative ?? "fixed")]} · {resolve(row).from || "…"} – {resolve(row).to || "…"}</small>}
       <button type="button" className="button button-secondary" onClick={() => {
         if (!available(row)) return setError(unavailable);
         setError("");
-        apply(row);
+        setRelative(row.relative ?? "fixed");
+        apply(resolve(row));
       }}>{use}</button>
       <button type="button" className="button button-quiet" onClick={() => persist(rows.filter(entry => entry !== row))}>{remove}</button>
     </div>)}

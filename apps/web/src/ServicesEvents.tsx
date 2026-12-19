@@ -2227,7 +2227,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
               onSaved={() => setShowHiddenStaffingColumns(false)} />}
           {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option><option value="unassigned">No responsible person</option>{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
           {accountId && canManage && showStatus && eventsDepartmentId === departmentId && !isLoading && !loadError &&
-            <StaffingFilterPresets key={presetKey} storageKey={presetKey} available={presetAvailable} apply={applyPreset}
+            <StaffingFilterPresets today={today} key={presetKey} storageKey={presetKey} available={presetAvailable} apply={applyPreset}
               current={{ period: filter, from: filter === "range" ? range.from : "", to: filter === "range" ? range.to : "",
                 role: activeRole, category: roleCategoryFilter, responsible: responsibleFilter, status: activeStatus,
                 staffing: staffingFilter === "emptyChurchTools" && !allowEmptyRoster ? "all" : staffingFilter, showHidden: showHiddenStaffingColumns }} />}
