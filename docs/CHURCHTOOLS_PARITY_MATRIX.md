@@ -48,6 +48,10 @@ Local checks use synthetic rosters. Keep the church review open until the follow
 - [ ] In the duty roster, filter for ChurchTools assignments with missing names. Compare the list, matrix, CSV and print results. Hidden names should remain private. A missing name should count as staffed and should never create a volunteer in the workload report.
 - [ ] After the scheduled sync, compare responses with the source and confirm the linked volunteer sees the duty on their personal calendar. Check a second account for isolation.
 - [ ] On a test service, compare the printed and live agenda. Check two items with the same title, a heading, a declined assignment and a song grouped under another item. Verify the chosen arrangement, key, tempo, meter and available links. Check restricted songs with an account lacking access.
+- [ ] Select a date in the team absence calendar. Compare the daily count with the filtered list across pages. Two overlapping absences for one volunteer should count once. Check a timed absence against duties before, during and after it.
+- [ ] Open a conflict and verify the date, time, room and volunteer match the selected service. Repeat from a saved staffing report with a role category and response filter. Confirm a declined assignment appears under cover needs.
+- [ ] Compare a service plan report with the event and Excel export. Check section totals, pre-service times, the pastor and other responsible people, role instructions, and the selected arrangement. Open the song from the report. Repeat with a user who lacks access to its category and check that the song details and link are absent.
+- [ ] In the run sheet, choose an imported staff column and enable **Only items with notes**. Compare the CSV and print preview with the visible rows. Repeat with a local column of the same name and verify the other team's notes are absent.
 
 ## Church reviewer worksheet
 
