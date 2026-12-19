@@ -151,7 +151,18 @@ try {
   assert.deepEqual(mixed[0], local);
   assert.equal(mixed[1].sourceAssigneeName, "Test Pastor");
   const saved = (await query("SELECT last_staffing_summary FROM churchtools_sync_settings")).rows[0].last_staffing_summary;
-  assert.deepEqual(saved.reviewEvents, [{ id: second, unmatched: 1 }]);
+  const audioRoles = [{name:"Audio",count:1}];
+  assert.deepEqual(staffing.reviewEvents[0].roles,audioRoles);
+  assert.deepEqual(saved.reviewEvents, [{ id: second, unmatched: 1, roles:audioRoles }]);
+  assert.doesNotMatch(JSON.stringify(saved.reviewEvents),/Test Tech|Pastor|Local guest/);
+  const filterMixed = async filter => (await app.inject({method:"GET",
+    url:"/api/modules/sync/churchtools?reviewPage=1&reviewRole="+filter,headers:{admin:"yes"}})).json().staffing;
+  assert.deepEqual((await filterMixed("AuD")).reviewEvents[0].roles,audioRoles);
+  assert.equal((await filterMixed("AuD&reviewExactRole=true")).reviewTotal,0);
+  assert.equal((await filterMixed("audio&reviewExactRole=true")).reviewTotal,1);
+  assert.equal((await filterMixed("Pastor")).reviewTotal,0);
+  assert.equal((await filterMixed("%25")).reviewTotal,0);
+  console.log("PASS mixed roster review by verified service, exact role, partial and literal searches");
   await query("UPDATE service_events SET title='Current title' WHERE id=$1", [second]);
   const settings = async () => {
     const result = await app.inject({ method: "GET", url: "/api/modules/sync/churchtools", headers: { admin: "yes" } });

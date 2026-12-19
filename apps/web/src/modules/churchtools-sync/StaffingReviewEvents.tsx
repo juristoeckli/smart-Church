@@ -92,14 +92,15 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       if (repairing || loading) return;
       const params = new URLSearchParams();
       if (title.trim()) params.set("reviewTitle", title.trim());
-      if (unresolved && role.trim()) params.set("reviewRole", role.trim());
-      if (unresolved && exact && role.trim()) params.set("reviewExactRole", "true");
+      if (role.trim()) params.set("reviewRole", role.trim());
+      if (exact && role.trim()) params.set("reviewExactRole", "true");
       if (date) params.set("reviewDate", date);
       void move(1, params.size ? "&" + params.toString() : "");
     }}>
       <label>{t.title}<input type="search" maxLength={200} value={title} onChange={event => setTitle(event.target.value)} /></label>
-      {unresolved && <label>{roleLabels[getActiveLanguage()]}<input type="search" maxLength={160} value={role} onChange={event => setRole(event.target.value)} /></label>}
-      {unresolved && <label><input type="checkbox" checked={exact} onChange={event => setExact(event.target.checked)} />{review.exact}</label>}
+      <label>{roleLabels[getActiveLanguage()]}<input type="search" maxLength={160} value={role} onChange={event => setRole(event.target.value)} /></label>
+      <label><input type="checkbox" checked={exact} onChange={event => setExact(event.target.checked)} />{review.exact}</label>
+      {!unresolved && <small>{{ en: "Role search covers verified service names from the last sync.", de: "Die Suche berücksichtigt bestätigte Dienstnamen der letzten Synchronisierung.", fr: "La recherche porte sur les noms de services vérifiés lors de la dernière synchronisation.", it: "La ricerca include i nomi dei servizi verificati durante l’ultima sincronizzazione." }[getActiveLanguage()]}</small>}
       <label>{t.date}<input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
       <button type="submit" className="button button-secondary" disabled={loading || repairing}>{t.search}</button>
       <button type="button" className="button button-secondary" disabled={loading || repairing} onClick={() => {
@@ -133,7 +134,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
       {notice.messages.map(message => <p key={message}>{message}</p>)}</div>}
     <ul aria-busy={loading || repairing}>{events.map(event => {
       return <li key={event.id}><ReviewServiceLink event={event} onOpenEvent={onOpenEvent}> ({event.unmatched})
-        {unresolved && event.roles?.length ? <small> · {event.roles.map(item => item.count > 1 ? item.name + " × " + item.count : item.name).join(", ")}</small> : null}
+        {event.roles?.length ? <small> · {event.roles.map(item => item.count > 1 ? item.name + " × " + item.count : item.name).join(", ")}</small> : null}
       </ReviewServiceLink>
         {unresolved && repair?.csrfToken && <EventStaffingRefresh eventId={event.id} departmentId={departmentId}
           csrfToken={repair.csrfToken} t={repair.t} disabled={loading || repairing}

@@ -1676,7 +1676,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const appendedEvents: { id: string; title: string; date: string; time: string; roles: string[] }[] = [];
         let staffing;
         let mixedEventsForReview = 0;
-        const reviewEvents: { id: string; title: string; date: string; time: string; unmatched: number }[] = [];
+        const reviewEvents: { id: string; title: string; date: string; time: string; unmatched: number; roles?: { name: string; count: number }[] }[] = [];
         let groupVisibilityChanged = false;
         const db = await pool.connect();
         try {
@@ -1870,7 +1870,18 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 if (mixed.unmatched && !event.cancelled) {
                   unmatchedPositions += mixed.unmatched;
                   mixedEventsForReview++;
+                  // Only catalog labels are safe here. Legacy position names can contain personal data.
+                  const applied = new Set(next);
+                  const counts = new Map<string, number>();
+                  syncedPositions.forEach((slot, index) => {
+                    if (applied.has(slot)) return;
+                    const serviceId = event.positions[index].sourceServiceId;
+                    const name = serviceId && serviceCatalog.roles.get(serviceId)?.name?.trim().slice(0, 160);
+                    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+                  });
+                  const roles = [...counts].map(([name, count]) => ({ name, count }));
                   reviewEvents.push({
+                    ...(roles.length ? { roles } : {}),
                     id: migrated.id, title: migrated.title, date: migrated.date, time: migrated.time, unmatched: mixed.unmatched,
                   });
                 }
@@ -1963,11 +1974,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             eventsChecked: activeServices.length,
             breakdown: staffingBreakdown(activeServices),
           };
-          // Persist counts and IDs with the roster. Resolve current local event titles when viewing settings.
+          // Persist counts, IDs and verified role labels with the roster. Resolve current local event titles when viewing settings.
           await db.query(`UPDATE churchtools_sync_settings SET last_sync_at=clock_timestamp(),last_sync_error=NULL,
             people_count=$2,group_count=$3,service_count=$4,last_staffing_summary=$5::jsonb,updated_at=clock_timestamp()
             WHERE department_id=$1`, [departmentId, people.length, groups.length, services.length,
-            JSON.stringify({ ...staffing, appendedRefs, emptyRosterEvents: emptyRosterEvents.map(event => event.id), reviewEvents: reviewEvents.map(({ id, unmatched }) => ({ id, unmatched })) })]);
+            JSON.stringify({ ...staffing, appendedRefs, emptyRosterEvents: emptyRosterEvents.map(event => event.id), reviewEvents: reviewEvents.map(({ id, unmatched, roles }) => ({ id, unmatched, roles })) })]);
           await db.query("COMMIT");
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
@@ -4059,21 +4070,27 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
       if (staffing?.reviewEvents?.length) {
         const { rows: [page] } = await pool!.query(`WITH visible AS (
           SELECT e.id, e.title, e.event_date::text AS date,
-            CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time, item.unmatched
-          FROM jsonb_to_recordset($2::jsonb) AS item(id uuid, unmatched integer)
+            CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time, item.unmatched, item.roles
+          FROM jsonb_to_recordset($2::jsonb) AS item(id uuid, unmatched integer, roles jsonb)
           JOIN service_events e ON e.id=item.id AND e.department_id=$1
           JOIN churchtools_service_event_provenance p ON p.event_id=e.id AND p.department_id=e.department_id
             AND p.instance_url=$3
           WHERE e.cancelled_at IS NULL
             AND ($5::text = '' OR strpos(lower(e.title), lower($5)) > 0)
             AND ($6::text IS NULL OR e.event_date::text = $6)
+            AND ($7::text = '' OR EXISTS (
+              SELECT 1 FROM jsonb_array_elements(item.roles) AS role
+              WHERE CASE WHEN $8::boolean THEN lower(role->>'name')=lower($7)
+                ELSE strpos(lower(role->>'name'),lower($7))>0 END
+            ))
         ), selected AS (
           SELECT * FROM visible ORDER BY date,time,id LIMIT 50 OFFSET $4
         )
         SELECT (SELECT count(*)::int FROM visible) AS total,
           COALESCE(jsonb_agg(selected ORDER BY date,time,id),'[]'::jsonb) AS events FROM selected`,
           [dept, JSON.stringify(staffing.reviewEvents), row.instance_url, ((request.query.reviewPage ?? 1) - 1) * 50,
-            request.query.reviewTitle?.trim() ?? "", request.query.reviewDate ?? null]);
+            request.query.reviewTitle?.trim() ?? "", request.query.reviewDate ?? null,
+            request.query.reviewRole?.trim() ?? "", request.query.reviewExactRole === true]);
         staffing.reviewEvents = page.events;
         staffing.reviewTotal = page.total;
       }
