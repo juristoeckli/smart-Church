@@ -47,6 +47,7 @@ import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
 import { VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./VolunteerAvailability";
+import { allowedScheduleView, readScheduleView, rememberScheduleView, type ScheduleView } from "./schedule-view";
 import { AttendanceFilters, emptyAttendanceFilters } from "./AttendanceFilters";
 import { AttendanceTrends } from "./AttendanceTrends";
 import { MissingAttendance } from "./MissingAttendance";
@@ -85,7 +86,7 @@ import { SaveEventDraftTemplate } from "./SaveEventDraftTemplate";
 import { serviceTemplateLabel } from "./service-plan-template-metadata";
 
 type EventFilter = "upcoming" | "all" | "past" | "range";
-type ScheduleView = "list" | "month" | "attendance" | "workload" | "roster";
+
 const UNCATEGORIZED_ROLE_FILTER = "__uncategorized_roles__";
 type ManageableEventRegistration = Omit<EventRegistration, "status"> & { status: EventRegistration["status"] | "cancelled" };
 type EventPositionSwap = { id: string; event_id: string; event_title: string; event_date: string; target_event_id: string; target_event_title: string; target_event_date: string; from_position_index: number; from_position_name: string; to_position_index: number; to_position_name: string; requester_contact_id: string; requester_name: string; target_contact_id: string; target_name: string; status: "pending" | "accepted" | "declined" | "cancelled"; created_at: string; canRespond: boolean; canCancel: boolean; canAccept?: boolean };
@@ -835,7 +836,13 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const [staffingComparison, setStaffingComparison] = useState({ marked: new Set<string>(), onlyMarked: false });
   const [responsibleFilter, setResponsibleFilter] = useState("");
   const [staffingFilter, setStaffingFilter] = useState<"all" | "mine" | "requested" | TeamStaffingFilter>("all");
-  const [scheduleView, setScheduleView] = useState<ScheduleView>("list");
+  const [chosenView, setChosenView] = useState<ScheduleView>(() => readScheduleView(accountId, departmentId, canManage));
+  const scheduleView = allowedScheduleView(chosenView, canManage);
+  function setScheduleView(view: ScheduleView) {
+    const allowed = allowedScheduleView(view, canManage);
+    setChosenView(allowed);
+    rememberScheduleView(accountId, departmentId, allowed);
+  }
   const [calendarMonth, setCalendarMonth] = useState(() => departmentDateString(departmentTimeZone).slice(0, 7));
   const [detailsEvent, setDetailsEvent] = useState<ServiceEvent | null>(null);
   const [rosterMail, setRosterMail] = useState<{ department: string; ids: string[] }>();
