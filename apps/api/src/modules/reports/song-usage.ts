@@ -49,9 +49,22 @@ export const overallSongUsageSql = `WITH entries AS (${songEntries()})
   SELECT song_id AS "songRef",title AS "songTitle",count(*)::int AS uses,max(event_date)::text AS "latestUse"
   FROM entries GROUP BY song_id,title ORDER BY uses DESC,title,song_id LIMIT 2000`;
 
-type PlanRow = Record<string, string | number | boolean | null>;
+interface PlanRow {
+  eventRef: string;
+  itemTitle: string;
+  eventStart: string | null;
+  phase: string | null;
+  heading: boolean | null;
+  planned: number | null;
+  offsetMinutes: number | null;
+  durationMinutes: number | null;
+  section: string | null;
+  startTime: string;
+  instructions: string | null;
+  roleNames: [string, string][] | null;
+}
 
-export function scheduledReportRows(rows: PlanRow[]): PlanRow[] {
+export function scheduledReportRows(rows: PlanRow[]) {
   const events = new Map<string, PlanRow[]>();
   for (const row of rows) {
     const id = String(row.eventRef);
@@ -71,17 +84,21 @@ export function scheduledReportRows(rows: PlanRow[]): PlanRow[] {
     const totals = servicePlanHeadingDurations(items);
     let number = 0;
     let section = "";
-    return group.map(({ eventStart, heading, planned, offsetMinutes, phase, ...row }, i) => {
+    return group.map(({ eventStart, heading, planned, offsetMinutes, phase, roleNames, ...row }, i) => {
       if (i && items[i - 1].timing !== items[i].timing) section = "";
       if (heading) section = items[i].title;
+      const instructions = String(row.instructions ?? "").replace(/\[([^\[\]]+)\]\??/g, (token, role: string) => {
+        const matches = (roleNames ?? []).filter(([name]) => name.toLowerCase() === role.trim().toLowerCase());
+        return [...new Set(matches.map(([, person]) => person))].join(", ") || token;
+      });
       const time = times?.[i];
       const prefix = time?.dayOffset ? (time.dayOffset > 0 ? "+" : "") + time.dayOffset + "d " : "";
       const seconds = totals.get(i) ?? 0;
       return {
-        ...row, itemNumber: heading ? null : ++number,
-        section: row.section || section,
+        ...row, instructions, itemNumber: heading ? null : ++number,
+        section: String(row.section || section),
         phase: phase === "before-service" ? "Before service" : phase === "service" ? "Service" : "",
-        startTime: heading ? "" : time ? prefix + time.startTime : row.startTime,
+        startTime: heading ? "" : time ? prefix + time.startTime : String(row.startTime ?? ""),
         sectionDuration: heading ? (planned == null ? "Total " : "Planned ") + Math.floor(seconds / 60) + " min"
           + (seconds % 60 ? " " + seconds % 60 + " sec" : "") : ""
       };
@@ -108,6 +125,8 @@ export const servicePlanReportSql = `WITH policy AS (
     CASE WHEN NOT scope.restricted THEN COALESCE(NULLIF(trim(arrangement.musical_key),''),song.default_key) END AS "musicalKey",
     CASE WHEN NOT scope.restricted THEN COALESCE(arrangement.bpm,song.bpm) END AS bpm,
     CASE WHEN NOT scope.restricted THEN COALESCE(NULLIF(trim(arrangement.time_signature),''),song.time_signature) END AS meter,
+    CASE WHEN NOT scope.restricted THEN plan.value->>'responsibilityText' END AS instructions,
+    CASE WHEN NOT scope.restricted AND plan.value ? 'responsibilityText' THEN team.names END AS "roleNames",
     COALESCE(team.roles,'') AS position, COALESCE(team.people,'') AS responsible, CASE WHEN scope.restricted THEN '' ELSE COALESCE(plan.value->>'notes','') END AS notes
   FROM service_events event CROSS JOIN policy
   CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END)
@@ -128,12 +147,12 @@ export const servicePlanReportSql = `WITH policy AS (
           THEN plan.value->'responsiblePositions' ELSE '[]'::jsonb END) WITH ORDINALITY AS names(label,seq)
       WHERE trim(label)<>'' ORDER BY lower(trim(label)),seq
     ), people AS (
-      SELECT 0 AS priority, direct.seq, c.id::text AS key, trim(concat_ws(' ',c.first_name,c.last_name)) AS name
+      SELECT NULL::text AS role, 0 AS priority, direct.seq, c.id::text AS key, trim(concat_ws(' ',c.first_name,c.last_name)) AS name
       FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(plan.value->'responsibleContactIds')='array'
         THEN plan.value->'responsibleContactIds' ELSE '[]'::jsonb END) WITH ORDINALITY AS direct(id,seq)
       JOIN contacts c ON c.department_id=event.department_id AND c.id::text=lower(direct.id) AND c.archived_at IS NULL
       UNION ALL
-      SELECT roles.seq,slot.num,COALESCE(c.id::text,'slot-'||slot.num),
+      SELECT roles.role,roles.seq,slot.num,COALESCE(c.id::text,'slot-'||slot.num),
         CASE WHEN slot.value->>'churchToolsStaffingConcealed'='true'
             OR $5::text IN (slot.value->>'sourceAssigneeName',slot.value->>'sourcePastorName') THEN $5
           WHEN slot.value->>'churchToolsUnresolvedAssignee'='true'
@@ -149,6 +168,8 @@ export const servicePlanReportSql = `WITH policy AS (
         AND (NULLIF(slot.value->>'contactId','') IS NULL OR (c.id IS NOT NULL AND c.archived_at IS NULL))
     )
     SELECT (SELECT string_agg(role,', ' ORDER BY seq) FROM roles) AS roles,
+      (SELECT jsonb_agg(jsonb_build_array(role,name) ORDER BY priority,seq)
+         FROM people WHERE role IS NOT NULL AND name<>'') AS names,
       string_agg(name,', ' ORDER BY priority,seq) AS people
     FROM (SELECT DISTINCT ON (key) * FROM people WHERE name<>'' ORDER BY key,priority,seq) unique_people
   ) team
