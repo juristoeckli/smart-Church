@@ -286,7 +286,7 @@ try {
       }
       return sheet;
     }
-    await checkServicePlanReport(db,reports,dept,rosterId,worksheet);
+    await checkServicePlanReport(db,reports,dept,rosterId,worksheet,people);
     const staffingBook=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&format=xlsx",headers:{manager:"yes"}});
     assert.equal(staffingBook.statusCode,200);
     const staffingSheet=worksheet(staffingBook.rawPayload);

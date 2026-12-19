@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
-export async function checkServicePlanReport(db, reports, dept, eventId, worksheet) {
+export async function checkServicePlanReport(db, reports, dept, eventId, worksheet, people) {
   const song = randomUUID(), arrangement = randomUUID(), foreign = randomUUID();
   await db.query(`
     ALTER TABLE service_events ADD time_plan jsonb;
@@ -20,7 +20,7 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   await db.query(`INSERT INTO worship_song_arrangements VALUES
     ($1,$2,'Acoustic','G',105,''),($3,gen_random_uuid(),'Other song','C',99,'3/4')`,[arrangement,song,foreign]);
   await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([
-    {title:"Welcome"},
+    {title:"Welcome",position:" Pastor ",responsiblePositions:["pastor","Audio","Band","Host","Keys"],responsibleContactIds:[people[0],people[2],people[28]]},
     {title:"Opening song",songId:song,arrangementId:arrangement,notes:"Guitar intro"},
     {title:"Reprise",songId:song,arrangementId:foreign}
   ]),eventId]);
@@ -35,7 +35,16 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.deepEqual(result.rows.slice(1).map(r=>[r.songTitle,r.arrangement,r.musicalKey,r.bpm,r.meter]),
     [["Hymn","Acoustic","G",105,"6/8"],["Hymn",null,"D",90,"6/8"]]);
   const excel=async()=>worksheet((await run("&format=xlsx")).rawPayload);
+  assert.equal(result.rows[0].position,"Pastor, Audio, Band, Host, Keys");
+  assert.equal(result.rows[0].responsible,"Test Staff00, Test Staff02, Alex Guest, Taylor, Name hidden in ChurchTools, Assigned in ChurchTools (name unavailable)");
   const sheet=await excel();
+  assert.match(sheet,/Alex Guest, Taylor/);
+  await db.query("INSERT INTO event_position_responses VALUES($1,3,$2,'declined')",[eventId,people[0]]);
+  await db.query("UPDATE service_events SET time_plan=jsonb_set(time_plan,'{0,responsibleContactIds}','[]'::jsonb) WHERE id=$1",[eventId]);
+  const declined=(await run()).json().rows[0].responsible;
+  assert.ok(!declined.includes("Staff00"));
+  assert.ok(declined.includes("Alex Guest"));
+  await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=3 AND contact_id=$2",[eventId,people[0]]);
   assert.match(sheet,/Acoustic/);
   assert.ok(!sheet.includes(eventId));
   assert.doesNotMatch(sheet,/Other song/);
