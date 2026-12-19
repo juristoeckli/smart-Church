@@ -17,7 +17,8 @@ import { servicePlanContactNames } from "./service-plan-responsibility-ui";
 import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
 import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
-import { buildWorshipSongUsage } from "./worship-song-usage";
+import { csvCell } from "./service-exports";
+import { buildWorshipSongUsage, songUsageRows, usageArrangementNames } from "./worship-song-usage";
 import { activeDefaultArrangementId, availableSongArrangements, collectAgendaSongs, songFilterKey, songMatchesArrangementFilters, worshipArrangementSourceName } from "./worship-song-filters";
 import { openServicePlanPrint } from "./service-plan-print";
 import { useAgendaTemplateCalendars } from "./service-plan-template-metadata";
@@ -67,6 +68,13 @@ function arrangementMetadata(song: WorshipSong, arrangement?: WorshipSongArrange
     arrangement && worshipArrangementSourceName(arrangement),
   ].filter(Boolean).join(" · ");
 }
+
+const usageExport = {
+  en: ["Export song usage", "Song", "Authors", "CCLI", "Total services", "Date", "Time", "Event", "Arrangements"],
+  de: ["Liedverwendung exportieren", "Lied", "Autoren", "CCLI", "Veranstaltungen insgesamt", "Datum", "Uhrzeit", "Veranstaltung", "Arrangements"],
+  fr: ["Exporter les utilisations", "Chant", "Auteurs", "CCLI", "Total des événements", "Date", "Heure", "Événement", "Arrangements"],
+  it: ["Esporta utilizzo brani", "Brano", "Autori", "CCLI", "Totale eventi", "Data", "Ora", "Evento", "Arrangiamenti"],
+};
 
 function SongArrangementDetails({ song, initialArrangementId, arrangements, files, churchToolsFiles, comments, showAll }: {
   initialArrangementId?: string;
@@ -339,6 +347,21 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
     });
     return matches;
   }, [songsMatchingOtherFilters, tagFilter, planned, usage, usageOrder]);
+
+  const [usageExportLabel, ...usageHeaders] = usageExport[getActiveLanguage()];
+  function downloadSongUsage() {
+    if (!canManage || !usage || !filteredSongs.length) return;
+    const rows = [usageHeaders, ...songUsageRows(filteredSongs, usage)];
+    const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    link.href = url;
+    link.download = "song-usage.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 
   const songPageScope = JSON.stringify([
     departmentId, agendaOnly, songStatus, search, categoryFilter, songCategoryFilter, tagFilter, keyFilter, sourceFilter,
@@ -621,6 +644,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
             <option value="name">{translate("events.songTitle")}</option><option value="most">{translate("events.songUsageMost")}</option>
             <option value="recent">{translate("events.songUsageRecent")}</option>
           </select></label>}
+          {canManage && <button type="button" className="button button-secondary" disabled={!usage || !filteredSongs.length}
+            onClick={downloadSongUsage}>{usageExportLabel}</button>}
         </div>}
         {!songDraft && usageEvents && customUsage && <>
           <div className="form-row">
@@ -730,7 +755,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupS
           }} open={expandedUsage === song.id}>
             <summary>{translate("events.songUsageCount").replace("{count}", String(history.length))} · {formatUserDate(history[0].eventDate)}</summary>
             {expandedUsage === song.id && <ul>{history.map(event => <li key={event.id}><button className="button button-quiet" type="button"
-              onClick={() => onOpenUsageEvent(event.id)}>{formatUserDate(event.eventDate)} · {event.title}</button></li>)}</ul>}
+              onClick={() => onOpenUsageEvent(event.id)}>{formatUserDate(event.eventDate)} · {event.title}</button>
+              <small data-no-translate>{usageArrangementNames(song, event).join(" · ")}</small></li>)}</ul>}
           </details> : <small>{translate("events.songUsageUnused")}</small>)}
           {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
           {accessCategories.length > 0 && <small>{translate("events.songAccessCategories")} · {accessCategories.join(", ")}</small>}
