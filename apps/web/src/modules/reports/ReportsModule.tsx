@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Download, Play, Save, Trash2 } from "lucide-react";
 import type { ModuleContext } from "../../module-registry";
 import { ChartTypeOptions, DesignerChart } from "./DesignerChart";
 import { ReportAxisFields } from "./ReportAxisFields";
 import type { ReportChartType } from "./report-chart-data";
+import { formatUserDate } from "../../date-format";
 import { getActiveLanguage } from "../../i18n";
 import { songReportMonths } from "./song-report-months";
 import "./reports.css";
@@ -67,6 +68,49 @@ function downloadPrintableReport(result: ReportResult | DesignerResult) {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+type UsageEvent = { id: string; title: string; eventDate: string; reviewed: boolean };
+type UsagePage = { events: UsageEvent[]; hasMore: boolean };
+
+function CcliEventList({ songId, filters, request, onNavigateEntity }: {
+  songId: string;
+  filters: Filters;
+  request: <T>(url: string, init: RequestInit) => Promise<T>;
+  onNavigateEntity: ModuleContext["onNavigateEntity"];
+}) {
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<UsagePage>();
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [reviewed, planned, previous, next, empty, error, again] = {
+    en: ["Reviewed", "From run sheet", "Previous", "Next", "No matching events", "Could not load events", "Retry"],
+    de: ["Geprüft", "Aus Ablaufplan", "Zurück", "Weiter", "Keine passenden Anlässe", "Anlässe konnten nicht geladen werden", "Erneut versuchen"],
+    fr: ["Vérifié", "D’après le déroulé", "Précédent", "Suivant", "Aucun événement correspondant", "Chargement impossible", "Réessayer"],
+    it: ["Verificato", "Da scaletta", "Precedente", "Avanti", "Nessun evento corrispondente", "Caricamento non riuscito", "Riprova"],
+  }[getActiveLanguage()];
+  useEffect(() => {
+    const controller = new AbortController();
+    setPage(undefined);
+    setFailed(false);
+    void request<UsagePage>("/api/modules/reports/ccli-events", {
+      method: "POST", signal: controller.signal, body: JSON.stringify({ songId, filters, offset }),
+    }).then(data => { if (!controller.signal.aborted) setPage(data); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [songId, filters, offset, retry, request]);
+  if (failed) return <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>{again}</button></p>;
+  if (!page) return <span role="status">…</span>;
+  return <>
+    {!page.events.length && <p role="status">{empty}</p>}
+    <ol start={offset + 1}>{page.events.map(item => <li key={item.id}>
+      <time dateTime={item.eventDate}>{formatUserDate(item.eventDate)}</time> · {onNavigateEntity
+        ? <button type="button" className="button button-quiet" data-no-translate onClick={() => onNavigateEntity("event", item.id)}>{item.title}</button>
+        : <span data-no-translate>{item.title}</span>} · {item.reviewed ? reviewed : planned}
+    </li>)}</ol>
+    {offset > 0 && <button type="button" className="button button-secondary" onClick={() => setOffset(offset - 50)}>{previous}</button>}
+    {page.hasMore && <button type="button" className="button button-secondary" onClick={() => setOffset(offset + 50)}>{next}</button>}
+  </>;
+}
+
 export function ReportsModule({ department, departmentId, csrfToken, canManageSite, onNavigateEntity, state, onStateChange }: ModuleContext) {
   const [definitions, setDefinitions] = useState<ReportDefinition[]>([]);
   const [groups, setGroups] = useState<GroupOption[]>([]);
@@ -79,6 +123,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
   const [reportKey, setReportKey] = useState<ReportKey | "">("");
   const [filters, setFilters] = useState<Filters>({});
   const [result, setResult] = useState<ReportResult | null>(null);
+  const [usageSong, setUsageSong] = useState<string>();
   const [selectedRows, setSelectedRows] = useState(new Set<number>());
   const ccliFilters = useRef<Filters | null>(null);
   const canSelectSongs = result?.reportKey === "worship-ccli-usage" && ccliFilters.current !== null
@@ -229,6 +274,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
       reportWorkbook.current = { url };
       ccliFilters.current = reportKey === "worship-ccli-usage" ? filters : null;
       setSelectedRows(new Set());
+      setUsageSong(undefined);
       setResult(report);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "The report could not be generated."); }
     finally { setRunning(false); }
@@ -282,6 +328,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
       setSelectedRows(new Set());
       setReportKey(item.reportKey);
       setFilters(item.filters ?? {});
+      setUsageSong(undefined);
       setResult(report);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not open the scheduled result.");
@@ -567,7 +614,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
         {result.columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => {
         const eventId = result.eventLinks?.[index];
         const songId = result.songLinks?.[index];
-        return <tr key={index}>
+        return <Fragment key={index}><tr>
           {canSelectSongs && <td><label><input type="checkbox" checked={selectedRows.has(index)}
             aria-label={`${index + 1} · ${row.songTitle}`} onChange={event => {
               const next = new Set(selectedRows);
@@ -576,7 +623,11 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
               setSelectedRows(next);
             }} /> {index + 1}</label></td>}
           {result.columns.map(column => <td key={column.key}>
-          {column.key === "eventTitle" && eventId && onNavigateEntity
+          {column.key === "events" && canSelectSongs && songId && Number(row.events) > 0
+            ? <button type="button" className="button button-quiet" aria-expanded={usageSong === songId}
+                aria-label={[row.songTitle, column.label, row.events].join(" · ")}
+                onClick={() => setUsageSong(usageSong === songId ? undefined : songId)}>{row.events}</button>
+            : column.key === "eventTitle" && eventId && onNavigateEntity
             ? <button type="button" className="button button-quiet" data-no-translate
                 aria-label={[row.eventTitle, row.eventDate, row.time, row.room].filter(Boolean).join(" · ")}
                 onClick={() => onNavigateEntity("event", eventId)}>{row.eventTitle}</button>
@@ -585,7 +636,13 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
                   aria-label={[row.songTitle, row.arrangement, row.eventDate, row.calendar].filter(Boolean).join(" · ")}
                   onClick={() => onNavigateEntity("song", songId)}>{row.songTitle}</button>
               : row[column.key] == null ? "—" : String(row[column.key])}
-        </td>)}</tr>;
+        </td>)}</tr>
+        {canSelectSongs && songId && usageSong === songId && ccliFilters.current && <tr>
+          <td colSpan={result.columns.length + 1}>
+            <CcliEventList songId={songId} filters={ccliFilters.current} request={request} onNavigateEntity={onNavigateEntity} />
+          </td>
+        </tr>}
+        </Fragment>;
       })}</tbody></table></div> : <p className="reports-empty">No rows match these filters.</p>}</section>}
   </main>;
 }

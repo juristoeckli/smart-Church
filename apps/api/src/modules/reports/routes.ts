@@ -3,7 +3,7 @@ import { absenceConflictReport } from "../../event-absence-conflicts.js";
 import { withChoiceDefinitionWrite } from "../people-records/choice-rename.js";
 import { peopleMembershipGrowthSql } from "./people-membership-growth.js";
 import { worshipSongCategoryAccessEnabled } from "../../worship-song-category-access.js";
-import { calendarSongUsageSql, ccliReportSql, overallSongUsageSql, scheduledReportRows, servicePlanReportSql } from "./song-usage.js";
+import { calendarSongUsageSql, ccliEventsSql, ccliReportSql, overallSongUsageSql, scheduledReportRows, servicePlanReportSql } from "./song-usage.js";
 import { eventCommunityCalendarTablesSql } from "./event-community-calendars.js";
 import { groupTypeDevelopmentSql, historicalGroupTypeOptionsSql } from "./group-type-development.js";
 import { monthlyRecordedFactsSql } from "./monthly-recorded-facts.js";
@@ -225,6 +225,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       && (item.key !== "resource-bookings" || state.resources)
       && (item.key !== "resource-utilization" || state.resources));
   }
+  async function ccliScope(db: Pool | PoolClient, departmentId: string, actorId: string, filters: ReportFilters) {
+    const calendar = filters.songCalendarId && isServerModuleEnabled("church-calendar")
+      ? (await db.query<{ appointments: boolean; generations: boolean }>(eventCommunityCalendarTablesSql)).rows[0] : undefined;
+    if (filters.songCalendarId && (!calendar?.appointments || !(await db.query(
+      "SELECT 1 FROM church_calendar_calendars WHERE department_id=$1 AND id=$2 AND scope='community' AND archived_at IS NULL",
+      [departmentId, filters.songCalendarId])).rows.length)) throw new Error("Choose an available community calendar.");
+    const values = [departmentId, filters.from ?? null, filters.to ?? null, actorId, filters.songSearch ?? null,
+      filters.missingCcli === "yes", ...(filters.songCalendarId ? [filters.songCalendarId] : [])];
+    return { calendar, values };
+  }
+
   async function runReport(departmentId: string, reportKey: ReportKey, filters: ReportFilters, access: ReportAccess, actorId: string, db: Pool | PoolClient = pool!) {
     let columns: Array<{ key: string; label: string }>;
     let rows: ReportRow[];
@@ -529,14 +540,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       columns = [{ key: "songTitle", label: "Song title" }, { key: "authors", label: "Authors" },
         { key: "ccliNumber", label: "CCLI number" }, { key: "events", label: "Events" }, { key: "latestUse", label: "Latest event date" },
         { key: "reviewedEvents", label: "Reviewed events" }];
-      const calendar = filters.songCalendarId && isServerModuleEnabled("church-calendar")
-        ? (await db.query<{ appointments: boolean; generations: boolean }>(eventCommunityCalendarTablesSql)).rows[0] : undefined;
-      if (filters.songCalendarId && (!calendar?.appointments || !(await db.query(
-        "SELECT 1 FROM church_calendar_calendars WHERE department_id=$1 AND id=$2 AND scope='community' AND archived_at IS NULL",
-        [departmentId, filters.songCalendarId])).rows.length)) throw new Error("Choose an available community calendar.");
-      const result = await db.query(ccliReportSql(filters.includeUnusedSongs === "yes", true, calendar),
-        [departmentId, filters.from ?? null, filters.to ?? null, actorId, filters.songSearch ?? null, filters.missingCcli === "yes",
-          ...(filters.songCalendarId ? [filters.songCalendarId] : [])]);
+      const { calendar, values } = await ccliScope(db, departmentId, actorId, filters);
+      const result = await db.query(ccliReportSql(filters.includeUnusedSongs === "yes", true, calendar), values);
       if (result.rows.length > 5000) throw new Error("Choose a shorter date range. This report contains more than 5,000 songs.");
       rows = result.rows;
     } else if (reportKey === "worship-song-usage") {
@@ -651,6 +656,27 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     return installedReports(departmentId, request);
   });
+  app.post<{ Body: { filters: ReportFilters; songId: string; offset: number } }>("/api/modules/reports/ccli-events", {
+    schema: { body: { type: "object", additionalProperties: false, required: ["filters", "songId", "offset"], properties: {
+      filters: { type: "object" }, songId: { type: "string", format: "uuid" }, offset: { type: "integer", minimum: 0, maximum: 2147483647 },
+    } } },
+  }, async (request, reply) => {
+    const departmentId = await department(request, reply);
+    if (!departmentId || !validateMutation(request, reply)) return reply;
+    const key = "worship-ccli-usage";
+    if (!(await installedReports(departmentId, request)).some(item => item.key === key)) return denied(reply);
+    const filters = normalizeFilters(request.body.filters, key);
+    if (filterError(filters)) return reply.code(400).send({ error: filters });
+    reply.header("Cache-Control", "private, no-store");
+    try {
+      const { calendar, values } = await ccliScope(pool!, departmentId, request.authenticatedUser!.id, filters);
+      const { rows } = await pool!.query(ccliEventsSql(calendar), [...values, request.body.songId, request.body.offset]);
+      return { events: rows.slice(0, 50), hasMore: rows.length > 50 };
+    } catch {
+      return reply.code(503).send({ error: "Could not load song usage. Run the report again." });
+    }
+  });
+
   app.post<{ Body: { filters: ReportFilters; songIds: string[] } }>("/api/modules/reports/ccli-selection", {
     schema: { body: { type: "object", additionalProperties: false, required: ["filters", "songIds"], properties: {
       filters: { type: "object" },

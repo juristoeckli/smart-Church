@@ -14,7 +14,9 @@ function songEntries() {
     AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}`;
 }
 
-export function ccliReportSql(includeUnused: boolean, filtered = false, calendar?: { appointments: boolean; generations: boolean }) {
+type CalendarTables = { appointments: boolean; generations: boolean };
+
+function ccliEntries(includeUnused: boolean, filtered: boolean, calendar?: CalendarTables, singleSong = false) {
   // Seed the accessible active catalog with null event IDs. COUNT(DISTINCT event_id)
   // ignores these rows and still counts real uses of archived songs.
   const catalog = includeUnused ? `
@@ -50,19 +52,34 @@ export function ccliReportSql(includeUnused: boolean, filtered = false, calendar
           THEN interval '1 day' ELSE interval '0' END) AT TIME ZONE COALESCE(zone.name,'UTC') <= statement_timestamp()
       END
       AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}
+    ${singleSong ? (calendar ? "AND song.id=$8::uuid" : "AND song.id=$7::uuid") : ""}
     ${catalog}
   )${calendar ? `, relevant_events AS (SELECT DISTINCT event_id FROM entries WHERE event_id IS NOT NULL),
     calendar_links AS (${eventCommunityCalendarLinksSql(calendar.appointments, calendar.generations)})` : ""}
-  SELECT song_id AS "songRef",title AS "songTitle", authors, ccli_number AS "ccliNumber",
-    count(DISTINCT event_id)::int AS events,max(event_date)::text AS "latestUse",
-    (count(DISTINCT event_id) FILTER (WHERE reviewed))::int AS "reviewedEvents"
-  FROM entries
+  , matches AS (SELECT * FROM entries
   ${filtered ? `WHERE ($5::text IS NULL OR strpos(lower(title), lower($5)) > 0
     OR strpos(lower(authors), lower($5)) > 0 OR strpos(lower(ccli_number), lower($5)) > 0)
     AND (NOT $6::boolean OR NULLIF(btrim(ccli_number),'') IS NULL)` : ""}
   ${calendar ? `${filtered ? "AND" : "WHERE"} (event_id IS NULL OR event_id IN (
     SELECT event_id FROM calendar_links WHERE calendar_id=$7::uuid))` : ""}
-  GROUP BY song_id,title,authors,ccli_number ORDER BY lower(title),song_id LIMIT 5001`;
+  )`;
+}
+
+export function ccliReportSql(includeUnused: boolean, filtered = false, calendar?: CalendarTables) {
+  return `${ccliEntries(includeUnused, filtered, calendar)}
+  SELECT song_id AS "songRef",title AS "songTitle", authors, ccli_number AS "ccliNumber",
+    count(DISTINCT event_id)::int AS events,max(event_date)::text AS "latestUse",
+    (count(DISTINCT event_id) FILTER (WHERE reviewed))::int AS "reviewedEvents"
+  FROM matches GROUP BY song_id,title,authors,ccli_number ORDER BY lower(title),song_id LIMIT 5001`;
+}
+
+export function ccliEventsSql(calendar?: CalendarTables) {
+  return `${ccliEntries(false, true, calendar, true)}
+    SELECT event.id,event.title,event.event_date::text AS "eventDate",used.reviewed
+    FROM (SELECT DISTINCT event_id,reviewed FROM matches) used
+    JOIN service_events event ON event.id=used.event_id AND event.department_id=$1
+    ORDER BY event.event_date DESC,event.start_time DESC,event.id
+    LIMIT 51 OFFSET ${calendar ? "$9" : "$8"}::int`;
 }
 
 export const ccliSongUsageSql = ccliReportSql(false);

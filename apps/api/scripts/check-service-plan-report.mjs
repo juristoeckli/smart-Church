@@ -169,6 +169,20 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
       (gen_random_uuid(),gen_random_uuid(),'Foreign hymn',true)`, [unused,dept]);
     const catalog = (extra="") => reports.inject({url:"/api/modules/reports/run?reportKey=worship-ccli-usage&from=2020-03-01&to=2020-03-01&includeUnusedSongs=yes"+extra,headers:{manager:"yes"}});
     await db.query("UPDATE worship_songs SET authors='Example Writer', ccli_number='1009123' WHERE id=$1",[song]);
+    const drill = async (songId, filters={}, offset=0) => {
+      const res=await reports.inject({method:"POST",url:"/api/modules/reports/ccli-events",headers:{manager:"yes"},
+        payload:{songId,offset,filters:{from:"2020-03-01",to:"2020-03-01",...filters}}});
+      assert.equal(res.statusCode,200,res.body);
+      return res.json().events;
+    };
+    assert.deepEqual((await drill(song)).map(row=>[row.id,row.reviewed]),[[eventId,false]]);
+    assert.deepEqual(await drill(song,{},1),[]);
+    assert.deepEqual(await drill(song,{from:"2019-01-01",to:"2019-12-31"}),[]);
+    assert.deepEqual(await drill(unused),[]);
+    await db.query("UPDATE service_events SET song_usage_review=$1 WHERE id=$2",[JSON.stringify({songIds:[unused]}),eventId]);
+    assert.deepEqual(await drill(song),[]);
+    assert.deepEqual((await drill(unused)).map(row=>[row.id,row.reviewed]),[[eventId,true]]);
+    await db.query("UPDATE service_events SET song_usage_review=NULL WHERE id=$1",[eventId]);
     const enabled = isServerModuleEnabled("church-calendar");
     try {
       setServerModuleEnabled("church-calendar",true);
@@ -190,8 +204,11 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
       await db.query("INSERT INTO church_calendar_event_generations VALUES($1,$2,$4),($1,$3,$4)",[dept,direct,generated,eventId]);
       assert.deepEqual(await counts(direct),[1,0]);
       assert.deepEqual(await counts(generated),[1,0]);
+      assert.deepEqual((await drill(song,{songCalendarId:generated})).map(row=>row.id),[eventId]);
+      assert.equal((await drill(song,{songCalendarId:direct})).length,1);
       await db.query("UPDATE church_calendar_appointments SET archived_at=now() WHERE calendar_id=$1",[generated]);
       assert.deepEqual(await counts(generated),[0,0]);
+      assert.deepEqual(await drill(song,{songCalendarId:generated}),[]);
       setServerModuleEnabled("church-calendar",false);
       assert.equal((await scoped(direct)).statusCode,400);
       console.log("PASS CCLI calendar permissions, direct links, generation, duplicates and unavailable filters");
@@ -231,6 +248,8 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     await db.query("INSERT INTO worship_song_category_settings VALUES ($1,true)",[dept]);
     assert.deepEqual((await catalog()).json().songLinks,[unused], "uncategorized songs remain visible");
     await db.query("INSERT INTO worship_song_category_assignments VALUES($1,$2,gen_random_uuid())",[dept,unused]);
+    assert.deepEqual(await drill(song),[]);
+    console.log("PASS CCLI event drill, review overrides, dates, categories and calendar");
     const privateResult = await catalog();
     assert.equal(privateResult.statusCode,200,privateResult.body);
     assert.deepEqual(privateResult.json().rows,[]);
