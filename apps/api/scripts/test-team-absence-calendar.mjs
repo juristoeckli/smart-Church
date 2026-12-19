@@ -125,6 +125,15 @@ try {
   assert.equal((await conflicts({calendar:"true"})).length,4);
   assert.equal((await conflicts({calendar:"true",category:"audio",q:"staff00"})).length,2);
   await conflicts({calendar:"true"},false);
+  const concurrentService=randomUUID();
+  await db.query("INSERT INTO service_events (id,department_id,event_date,positions) VALUES ($1,$2,'2027-01-01',$3)",
+    [concurrentService,dept,JSON.stringify([{contactId:people[0],category:"Audio",name:"Monitor"}])]);
+  assert.equal((await conflicts({})).length,6);
+  assert.equal((await conflicts({eventId:service})).length,5);
+  assert.deepEqual((await conflicts({eventId:concurrentService,category:"Audio",calendar:"true"})).map(row=>row.eventId),[concurrentService]);
+  assert.deepEqual(await conflicts({eventId:randomUUID()}),[]);
+  await conflicts({eventId:service},false);
+  await db.query("DELETE FROM service_events WHERE id=$1",[concurrentService]);
   await db.query(`INSERT INTO event_volunteer_absences(department_id,contact_id,starts_on,ends_on)
     VALUES ($1,$2,'2027-01-01','2027-01-03')`, [dept,people[0]]);
   const grouped = await conflicts({calendar:"true",category:"Audio"});

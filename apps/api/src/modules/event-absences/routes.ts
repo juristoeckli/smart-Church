@@ -355,10 +355,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   const conflictPageSize = 50;
   const legacyConflictLimit = 5000;
-  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; calendar?: boolean } }>("/api/modules/event-absences/role-conflicts", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; eventId?: string; calendar?: boolean } }>("/api/modules/event-absences/role-conflicts", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: date, to: date, category: { type: "string", maxLength: 80 }, q: { type: "string", maxLength: 120 },
-      calendar: { type: "boolean" },
+      eventId: uuid, calendar: { type: "boolean" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / conflictPageSize) },
     } } },
   }, async (request, reply) => {
@@ -374,7 +374,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const limit = page === undefined ? legacyConflictLimit : conflictPageSize;
     const offset = page === undefined ? 0 : (page - 1) * conflictPageSize;
     const rows = await readDutyConflicts(pool!, departmentId, from, to,
-      { category, q, calendar: request.query.calendar === true, limit: limit + 1, offset });
+      { eventId: request.query.eventId, category, q, calendar: request.query.calendar === true, limit: limit + 1, offset });
     reply.header(page === undefined ? "X-Smart-Church-Results-Truncated" : "X-Smart-Church-Has-More", String(rows.length > limit));
     return rows.slice(0, limit);
   });

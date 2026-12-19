@@ -32,6 +32,8 @@ export function EventAbsencesModule(context: ModuleContext) {
 function EventAbsencesPanel({ absenceEvent, department, departmentId, csrfToken, onNavigateEntity }: ModuleContext) {
   const [absences, setAbsences] = useState<Absence[]>([]);
   const conflictPanel = useRef<HTMLElement>(null);
+  const [onlyEvent, setOnlyEvent] = useState(Boolean(absenceEvent));
+  const eventId = onlyEvent ? absenceEvent?.id : undefined;
   const [calendarScope, setCalendarScope] = useState(false);
   const [conflicts, setConflicts] = useState<RoleConflict[]>([]);
   const [page, setPage] = useState(1);
@@ -86,7 +88,7 @@ function EventAbsencesPanel({ absenceEvent, department, departmentId, csrfToken,
     setConflictsLoading(true);
     setConflictsError("");
     const parameters = new URLSearchParams({ from, to, page: String(page),
-      ...(calendarScope ? { calendar: "true" } : {}), ...(appliedCategory ? { category: appliedCategory } : {}), ...(appliedSearch ? { q: appliedSearch } : {}) });
+      ...(eventId ? { eventId } : {}), ...(calendarScope ? { calendar: "true" } : {}), ...(appliedCategory ? { category: appliedCategory } : {}), ...(appliedSearch ? { q: appliedSearch } : {}) });
     void (async () => {
       try {
         const response = await fetch(`/api/modules/event-absences/role-conflicts?${parameters}`, {
@@ -108,7 +110,7 @@ function EventAbsencesPanel({ absenceEvent, department, departmentId, csrfToken,
       } finally { if (!controller.signal.aborted) setConflictsLoading(false); }
     })();
     return () => controller.abort();
-  }, [calendarScope, appliedCategory, appliedSearch, canManage, conflictRevision, from, headers, page, to]);
+  }, [eventId, calendarScope, appliedCategory, appliedSearch, canManage, conflictRevision, from, headers, page, to]);
 
   function stopEditing() {
     setEditingId("");
@@ -203,6 +205,7 @@ function EventAbsencesPanel({ absenceEvent, department, departmentId, csrfToken,
     </button>}
     {canManage && <TeamAbsenceCalendar initialDate={absenceEvent?.eventDate} departmentId={departmentId} timeZone={department.timeZone} revision={conflictRevision}
       onConflicts={(start, end, team, person) => {
+        if (absenceEvent && (start > absenceEvent.eventDate || end < absenceEvent.eventDate)) setOnlyEvent(false);
         setFrom(start); setTo(end); setCategory(team); setAppliedCategory(team);
         setSearch(person); setAppliedSearch(person); setPage(1); setCalendarScope(true);
         conflictPanel.current?.focus();
@@ -224,8 +227,13 @@ function EventAbsencesPanel({ absenceEvent, department, departmentId, csrfToken,
         {{ en: "Use general search", de: "Allgemeine Suche", fr: "Recherche générale", it: "Ricerca generale" }[getActiveLanguage()]}
       </button></p>}
       <div className="event-conflict-heading"><div><h2><AlertTriangle size={17} /> Assigned volunteers unavailable</h2><p>This view identifies assignments that overlap an active absence. It never changes the roster.</p></div><form className="event-absences-range" onSubmit={applyConflictFilters}>
-        <label>From<input type="date" required value={from} onChange={event => { setPage(1); setFrom(event.target.value); }} /></label>
-        <label>To<input type="date" required min={from} value={to} onChange={event => { setPage(1); setTo(event.target.value); }} /></label>
+        {absenceEvent && <label><input type="checkbox" checked={onlyEvent} onChange={e => {
+          setPage(1); setOnlyEvent(e.target.checked);
+          if (e.target.checked) { setFrom(absenceEvent.eventDate); setTo(absenceEvent.eventDate); }
+        }} />{{ en: "Only this event", de: "Nur dieser Anlass", fr: "Cet événement uniquement", it: "Solo questo evento" }[getActiveLanguage()]}
+          {" · "}<span data-no-translate>{absenceEvent.title}</span></label>}
+        <label>From<input type="date" disabled={onlyEvent} required value={from} onChange={event => { setPage(1); setFrom(event.target.value); }} /></label>
+        <label>To<input type="date" disabled={onlyEvent} required min={from} value={to} onChange={event => { setPage(1); setTo(event.target.value); }} /></label>
         <label>Role category<input type="search" list="absence-role-categories" maxLength={80} placeholder="All categories" value={category} onChange={event => setCategory(event.target.value)} /></label>
         <label>Search conflicts<input type="search" maxLength={120} placeholder={calendarScope ? undefined : "Person, event, role, venue or room"} value={search} onChange={event => setSearch(event.target.value)} /></label>
         <datalist id="absence-role-categories">{categories.map(name => <option key={name} value={name} />)}</datalist>
