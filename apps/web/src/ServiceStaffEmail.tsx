@@ -58,6 +58,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[]; fromEditor?: boolean;
 }) {
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
+  const [dateChoices, setDateChoices] = useState(new Map<string, string[]>());
   const [selected, setSelected] = useState<string[]>([]);
   const labels = filterLabels[getActiveLanguage()];
   const [recipientQuery, setRecipientQuery] = useState("");
@@ -111,16 +112,18 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const terms = eventSearchTerms(recipientQuery);
   const eligiblePeople = new Map(recipients.map(person => [person.id, person]));
   const [review, remove, outside] = reviewLabels[getActiveLanguage()];
-  const duties = new Map<string, string[]>();
+  const duties = new Map<string, Map<string, string[]>>();
   const matches = new Map<string, Set<string>>();
   for (const role of assignments) {
     const person = eligiblePeople.get(role.contactId);
     if (!person) continue;
     const statusLabel = labels[role.response === "accepted" ? 3 : 4];
     const description = [eventLabel(role.event), role.category, role.name, statusLabel].filter(Boolean).join(" · ");
-    const list = duties.get(person.id) ?? [];
-    list.push(description);
-    duties.set(person.id, list);
+    const byEvent = duties.get(person.id) ?? new Map<string, string[]>();
+    const list = byEvent.get(role.event.id) ?? [];
+    list.push([role.category, role.name, statusLabel].filter(Boolean).join(" · "));
+    byEvent.set(role.event.id, list);
+    duties.set(person.id, byEvent);
     if ((effectiveCategory && categoryKey(role.category) !== effectiveCategory)
       || (effectiveRole && categoryKey(role.name.trim()) !== effectiveRole)
       || (responseFilter && role.response !== responseFilter)) continue;
@@ -138,9 +141,19 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const hiddenCount = personIds.filter(id => !shownIds.has(id)).length;
   const allShownSelected = [...shownIds].every(id => selected.includes(id));
   const selectionWouldExceedLimit = new Set([...personIds, ...shownIds]).size > maxStaffRecipients;
-  const recipientEvents = matchPosition ? personIds.map(contactId => ({
-    contactId, eventIds: [...new Set(assignments.filter(role => role.contactId === contactId).map(role => role.event.id))],
-  })) : undefined;
+  const eventChoices = new Map(personIds.map(id => {
+    const chosen = dateChoices.get(id);
+    return [id, [...duties.get(id)!.keys()].filter(key => !chosen || chosen.includes(key))] as const;
+  }));
+  const needsDate = personIds.some(id => !eventChoices.get(id)?.length);
+  const recipientEvents = matchPosition || personIds.some(id => dateChoices.has(id))
+    ? personIds.map(contactId => ({ contactId, eventIds: eventChoices.get(contactId)! })) : undefined;
+  const datePrompt = ({
+    en: "Choose at least one event per recipient in the recipient review.",
+    de: "Wähle in der Empfängerliste pro Person mindestens eine Veranstaltung aus.",
+    fr: "Choisissez au moins un événement par personne dans la liste des destinataires.",
+    it: "Seleziona almeno un evento per persona nella lista dei destinatari.",
+  })[getActiveLanguage()];
   const requestKey = JSON.stringify({
     recipientEvents,
     personIds,
@@ -198,9 +211,15 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   }
 
   function changeRecipients(ids: Iterable<string>, select: boolean) {
+    const changed = [...ids];
+    if (!select) setDateChoices(current => {
+      const next = new Map(current);
+      for (const id of changed) next.delete(id);
+      return next;
+    });
     setSelected(current => {
       const next = new Set(current.filter(id => recipientIds.has(id)));
-      for (const id of ids) {
+      for (const id of changed) {
         if (select) next.add(id);
         else next.delete(id);
       }
@@ -255,7 +274,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   }
 
   async function submit(send: boolean) {
-    if (busy || !personIds.length || !title.trim() || !body.trim() ||
+    if (busy || needsDate || !personIds.length || !title.trim() || !body.trim() ||
       (send && (!confirmedPreview?.emailConfigured || !confirmedPreview.emailEligibleCount || !confirmedPreview.previewToken))) return;
     setBusy(true);
     setError("");
@@ -281,7 +300,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
       if (!response.ok) throw new Error(result.error ?? "Could not prepare staff email.");
       if (send) {
         setPreview(undefined);
-        setSelected([]);
+        setDateChoices(new Map()); setSelected([]);
         setBody("");
         setStatus("Emails queued: " + result.emailQueuedCount + ".");
       } else {
@@ -321,7 +340,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
         {rosterMatches && <label>
           <input type="checkbox" checked={limitToRoster} onChange={change => {
             setLimitToRoster(change.target.checked);
-            setSelected([]);
+            setDateChoices(new Map()); setSelected([]);
             setPreview(undefined);
             setRecipientQuery("");
             setRoleFilter("");
@@ -390,7 +409,20 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
               {!shownIds.has(id) && <small> · {outside}</small>}
               <button type="button" className="button button-quiet" aria-label={remove + " · " + name}
                 disabled={busy} onClick={() => changeRecipients([id], false)}>{remove}</button>
-              <ul>{duties.get(id)?.map((duty, index) => <li key={index} data-no-translate>{duty}</li>)}</ul>
+              <ul>{[...duties.get(id)!].map(([eventId, roles]) => {
+                const dates = eventChoices.get(id)!;
+                const label = eventLabel(selectedEvents.find(candidate => candidate.id === eventId)!);
+                return <li key={eventId}><label>
+                  {(duties.get(id)!.size > 1 || dateChoices.has(id)) && <input type="checkbox"
+                    aria-label={name + " · " + label} checked={dates.includes(eventId)}
+                    onChange={change => {
+                      const next = change.target.checked ? [...dates, eventId] : dates.filter(key => key !== eventId);
+                      setDateChoices(current => new Map(current).set(id, next));
+                      setPreview(undefined);
+                    }} />}
+                  <span data-no-translate>{label} · {roles.join(", ")}</span>
+                </label></li>;
+              })}</ul>
             </li>;
           })}</ul>
         </details>}
@@ -415,7 +447,8 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           setIncludeSongList(change.currentTarget.checked); setPreview(undefined);
         }} /> {translate("events.staffMailIncludeSongList")}</label>
       </fieldset>
-      <button className="button button-secondary" type="submit" disabled={busy || !personIds.length || !title.trim() || !body.trim()}>Preview email</button>
+      {needsDate && <p role="alert">{datePrompt}</p>}
+      <button className="button button-secondary" type="submit" disabled={busy || needsDate || !personIds.length || !title.trim() || !body.trim()}>Preview email</button>
       {confirmedPreview && <section aria-label="Email preview">
         <p>{confirmedPreview.emailConfigured
           ? (deliveries ? personIds.length - missing.length : confirmedPreview.emailEligibleCount) + " of " + personIds.length + " selected staff can receive email."
