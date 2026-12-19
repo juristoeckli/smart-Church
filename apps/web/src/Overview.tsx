@@ -2,7 +2,7 @@ import { HomeLayoutEditor, homeColumns, type HomeLayout } from "./HomeLayoutEdit
 import { HomeStaffAbsences, staffAbsenceLabels } from "./HomeStaffAbsences";
 import { HomeOpenGroups } from "./HomeOpenGroups";
 import { openGroupLabels } from "./home-open-groups-labels";
-import { HomeBirthdays } from "./HomeBirthdays";
+import { HomePeopleDates } from "./HomePeopleDates";
 import { HomeChurchProfile } from "./HomeChurchProfile";
 import { HomePersonalFollowups } from "./HomePersonalFollowups";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -20,7 +20,6 @@ import { getActiveLanguage, translate, type TranslationKey } from "./i18n";
 import { translateModuleUiOverrideMessage } from "./modules/ui-translation-overrides";
 
 type OverviewPage = "People" | "Services & events" | "Groups" | "Resources";
-type UpcomingAnniversary = { person: string; nextDate: string; years?: number | null };
 type GroupAppointment = { appointmentId: string; occurrenceStartAt: string; occurrenceEndAt: string; title: string; calendarName: string; place: string | null; allDay: boolean; internalOnly: boolean; calendarScope: string };
 type ResourceBooking = { id: string; resourceName: string; location: string; purpose: string; requesterName: string; startsAt: string; endsAt: string; isIntakeRequest?: boolean };
 type HomeBookings = { current: ResourceBooking[]; pending: ResourceBooking[] | null };
@@ -101,7 +100,6 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
   const [groupRevision, setGroupRevision] = useState(0);
   const [groups, setGroups] = useState<ChurchGroup[]>([]);
   const [resources, setResources] = useState<BookableResource[]>([]);
-  const [anniversaries, setAnniversaries] = useState<UpcomingAnniversary[] | null>(null);
   const [groupAppointments, setGroupAppointments] = useState<GroupAppointment[] | null>(null);
   const [bookings, setBookings] = useState<HomeBookings | null>(null);
   const [decidingBooking, setDecidingBooking] = useState(false);
@@ -141,12 +139,6 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
         if (!response.ok) return;
         const result = await response.json() as GroupAppointment[];
         if (!controller.signal.aborted && Array.isArray(result)) setGroupAppointments(result.filter((item) => item.calendarScope === "group" && (item.allDay || item.occurrenceEndAt > now)).slice(0, 6));
-      }).catch(() => undefined);
-    void fetch("/api/modules/reports/run?reportKey=upcoming-anniversaries", { headers, signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const result = await response.json() as { rows?: UpcomingAnniversary[] };
-        if (Array.isArray(result.rows) && !controller.signal.aborted) setAnniversaries(result.rows);
       }).catch(() => undefined);
     // Resource Scheduling is optional. The endpoint applies location scoping
     // and requester/manager visibility before the dashboard renders bookings.
@@ -292,8 +284,8 @@ export function Overview({ departments, openBirthdayPeople, departmentId, depart
     events: <section className="directory-card community-upcoming-card"><div className="directory-heading"><div><h2>{translate("overview.comingUp")}</h2><p>{translate("overview.nextAt").replace("{location}", departmentLocation)}</p></div><button className="button button-secondary" type="button" onClick={() => onNavigate("Services & events")}>{translate("overview.openCalendar")} <ArrowRight size={14} /></button></div>
       {upcoming.length ? <div className="community-upcoming-list">{upcoming.map((event) => <button className="community-upcoming-item community-upcoming-button" type="button" key={event.id} onClick={() => setDetailsEvent(event)}><span className="community-upcoming-date">{formatUserDate(event.eventDate)}</span><div><strong>{event.title}</strong><small>{event.startTime}{event.endTime ? `–${event.endTime}` : ""} · {event.location}</small></div><span className="event-kind">{event.kind === "service" ? translate("overview.service") : event.kind}</span></button>)}</div> : <p className="community-empty">{translate("overview.noUpcoming")}</p>}
     </section>,
-    birthdays: <HomeBirthdays departments={departments} departmentId={departmentId} openPeople={id => id === departmentId ? onNavigate("People") : openBirthdayPeople(id)} />,
-    anniversaries: anniversaries !== null && <section className="directory-card community-upcoming-card"><div className="directory-heading"><div><h2>{translate("overview.anniversaries")}</h2><p>{translate("overview.anniversariesHelp")}</p></div><button className="button button-secondary" type="button" onClick={() => onNavigate("People")}>{translate("overview.openPeople")} <ArrowRight size={14} /></button></div>{anniversaries.length ? <div className="community-upcoming-list">{anniversaries.slice(0, 6).map((anniversary, index) => <div className="community-upcoming-item" key={`${anniversary.person}:${anniversary.nextDate}:${index}`}><span className="community-upcoming-date">{formatUserDate(anniversary.nextDate)}</span><div><strong>{anniversary.person}</strong>{anniversary.years != null && <small>{translate("overview.yearsMarried").replace("{years}", String(anniversary.years))}</small>}</div></div>)}</div> : <p className="community-empty">{translate("overview.noAnniversaries")}</p>}</section>,
+    birthdays: <HomePeopleDates departments={departments} departmentId={departmentId} openPeople={id => id === departmentId ? onNavigate("People") : openBirthdayPeople(id)} />,
+    anniversaries: <HomePeopleDates wedding departments={departments} departmentId={departmentId} openPeople={id => id === departmentId ? onNavigate("People") : openBirthdayPeople(id)} />,
     groupAppointments: groupAppointments !== null && <section className="directory-card community-upcoming-card"><div className="directory-heading"><div><h2>{translate("overview.groupAppointments")}</h2><p>{translate("overview.groupAppointmentsHelp")}</p></div><button className="button button-secondary" type="button" onClick={onOpenGroupCalendar}>{translate("overview.openCalendar")} <ArrowRight size={14} /></button></div>{groupAppointments.length ? <div className="community-upcoming-list">{groupAppointments.map((appointment) => <div className="community-upcoming-item" key={`${appointment.appointmentId}:${appointment.occurrenceStartAt}`}><span className="community-upcoming-date">{formatUserDate(appointment.occurrenceStartAt.slice(0, 10))}</span><div><strong>{appointment.title}</strong><small>{appointment.calendarName}{appointment.place ? ` · ${appointment.place}` : ""}{appointment.allDay ? ` · ${translate("overview.allDay")}` : ` · ${appointment.occurrenceStartAt.slice(11, 16)}`}{appointment.internalOnly ? ` · ${translate("overview.internal")}` : ""}</small></div></div>)}</div> : <p className="community-empty">{translate("overview.noGroupAppointments")}</p>}</section>,
     currentBookings: bookings && <section className="directory-card community-upcoming-card">
       <div className="directory-heading"><div><h2>{translate("overview.currentBookings")}</h2><p>{translate("overview.currentBookingsHelp")}</p></div><button className="button button-secondary" type="button" onClick={() => onNavigate("Resources")}>{translate("overview.openResources")} <ArrowRight size={14} /></button></div>

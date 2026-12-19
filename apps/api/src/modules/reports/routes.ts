@@ -19,7 +19,7 @@ import { groupGrowthSql, validGroupGrowthRange } from "./group-growth.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 
 type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-leaders" | "group-hierarchy" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
-type ReportFilters = { from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; songBreakdown?: "calendar" };
+type ReportFilters = { from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; milestones?: "5"; songBreakdown?: "calendar" };
 type ReportRow = Record<string, string | number | boolean | null>;
 type SavedReport = { id: string; report_key: ReportKey; name: string; filters: ReportFilters; owner_user_id: string; updated_at: Date | string; share_scope: "private" | "department"; can_edit: boolean; schedule_days: number | null; notify_when_ready: boolean; next_run_at: Date | null; last_run_at: Date | null; last_run_status: string | null; run_history: { ranAt: string; status: string }[] };
 
@@ -85,7 +85,7 @@ function validDate(value: unknown) {
 function normalizeFilters(input: unknown): ReportFilters | string {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
   const value = input as Record<string, unknown>;
-  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "songBreakdown"].includes(key)) return "This report includes an unsupported filter.";
+  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "milestones", "songBreakdown"].includes(key)) return "This report includes an unsupported filter.";
   const filters: ReportFilters = {};
   if (value.from !== undefined) { if (!validDate(value.from)) return "Choose a valid start date."; filters.from = String(value.from); }
   if (value.to !== undefined) { if (!validDate(value.to)) return "Choose a valid end date."; filters.to = String(value.to); }
@@ -111,6 +111,10 @@ function normalizeFilters(input: unknown): ReportFilters | string {
   if (value.period !== undefined) {
     if (value.period !== "month" && value.period !== "week") return "Choose weekly or monthly grouping.";
     filters.period = value.period;
+  }
+  if (value.milestones !== undefined) {
+    if (value.milestones !== "5") return "Choose five-year milestones.";
+    filters.milestones = value.milestones;
   }
   if (value.songBreakdown !== undefined) {
     if (value.songBreakdown !== "calendar") return "Choose a valid song breakdown.";
@@ -254,11 +258,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                     make_date(y+1,m,least(d,extract(day FROM (make_date(y+1,m,1)+interval '1 month - 1 day'))::int)) AS next_year FROM base
          ), upcoming AS (
            SELECT *,CASE WHEN this_year < CURRENT_DATE THEN next_year ELSE this_year END AS next_date FROM occurrences
-         ) SELECT concat_ws(' ',first_name,last_name) AS person,next_date::text AS "nextDate",
-                  CASE WHEN $2='wedding_anniversary' THEN extract(year FROM age(next_date,date_value))::int END AS years
+         ), dated AS (
+           SELECT *,extract(year FROM next_date)::int - extract(year FROM date_value)::int AS elapsed_years
              FROM upcoming WHERE next_date BETWEEN CURRENT_DATE AND CURRENT_DATE+30
+         ) SELECT concat_ws(' ',first_name,last_name) AS person,next_date::text AS "nextDate",
+                  CASE WHEN $2='wedding_anniversary' THEN elapsed_years END AS years
+             FROM dated WHERE NOT $3::boolean OR (elapsed_years > 0 AND elapsed_years % 5 = 0)
             ORDER BY next_date,last_name,first_name LIMIT 2000`,
-        [departmentId, kind],
+        [departmentId, kind, kind === "wedding_anniversary" && filters.milestones === "5"],
       );
       rows = result.rows;
     } else if (reportKey === "group-summary") {
@@ -622,7 +629,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return reply.header("Cache-Control","private, no-store").send(result.rows.map(row => row.label));
   });
   app.get<{ Querystring: ExportFormatQuery & ReportFilters & { reportKey?: ReportKey } }>("/api/modules/reports/run", {
-    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, songBreakdown: { type: "string", enum: ["calendar"] } } } },
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, milestones: { type: "string", enum: ["5"] }, songBreakdown: { type: "string", enum: ["calendar"] } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;
