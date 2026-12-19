@@ -31,8 +31,8 @@ const maxStaffRecipients = 100;
 
 function staffAssignments(events: ServiceEvent[]) {
   return events.filter(event => !event.cancelledAt).flatMap(event => (event.positions ?? []).flatMap(role =>
-    role.contactId && role.responseStatus !== "declined" && ![role.assigneeName, role.sourceAssigneeName, role.sourcePastorName]
-      .some(name => name === "Name hidden in ChurchTools" || name === "Assigned in ChurchTools (name unavailable)")
+    role.contactId && (role.responseStatus ?? role.sourceResponseStatus) !== "declined" && ![role.assigneeName, role.guestAssigneeName, role.sourceAssigneeName, role.sourcePastorName]
+      .some(name => name?.trim() === "Name hidden in ChurchTools" || name?.trim() === "Assigned in ChurchTools (name unavailable)")
       ? [{ event, contactId: role.contactId, name: role.name, response: role.responseStatus ?? role.sourceResponseStatus ?? "pending", category: role.category?.trim() ?? "" }] : []));
 }
 
@@ -59,6 +59,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const labels = filterLabels[getActiveLanguage()];
   const [recipientQuery, setRecipientQuery] = useState("");
   const [responseFilter, setResponseFilter] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
   const [roleCategory, setRoleCategory] = useState("");
   const [includeAgendaLinks, setIncludeAgendaLinks] = useState(false);
   const [includeAttachmentLinks, setIncludeAttachmentLinks] = useState(false);
@@ -95,6 +96,13 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     categories.set(key, role.category || translate("events.staffMailNoRoleCategory"));
   }
   const effectiveCategory = categories.has(roleCategory) ? roleCategory : "";
+  const roleNames = new Map<string, string>();
+  for (const role of assignments) {
+    if (!recipientIds.has(role.contactId) || !role.name.trim()
+      || (effectiveCategory && categoryKey(role.category) !== effectiveCategory)) continue;
+    roleNames.set(categoryKey(role.name.trim()), role.name.trim());
+  }
+  const effectiveRole = roleNames.has(roleFilter) ? roleFilter : "";
   const terms = eventSearchTerms(recipientQuery);
   const eligiblePeople = new Map(recipients.map(person => [person.id, person]));
   const [review, remove, outside] = reviewLabels[getActiveLanguage()];
@@ -109,6 +117,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     list.push(description);
     duties.set(person.id, list);
     if ((effectiveCategory && categoryKey(role.category) !== effectiveCategory)
+      || (effectiveRole && categoryKey(role.name.trim()) !== effectiveRole)
       || (responseFilter && role.response !== responseFilter)) continue;
     const text = eventSearchTerms([person.firstName, person.lastName, role.name, role.category].join(" ")).join(" ");
     if (!terms.every(term => text.includes(term))) continue;
@@ -127,7 +136,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     personIds,
     eventIds: selectedEventIds,
     eventData: selectedEvents.map((selectedEvent) => [selectedEvent.id, selectedEvent.title, selectedEvent.eventDate, selectedEvent.startTime,
-      (selectedEvent.positions ?? []).map((role) => [role.contactId, role.responseStatus]),
+      (selectedEvent.positions ?? []).map((role) => [role.contactId, role.responseStatus ?? role.sourceResponseStatus, role.name, role.category]),
       includeSongList ? selectedEvent.timePlan?.map(item => [item.songId, item.arrangementId]) : undefined]),
     includeAttachmentLinks,
     includeAgendaLinks,
@@ -300,14 +309,21 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
             <option value="accepted">{labels[3]}</option>
             <option value="pending">{labels[4]}</option>
           </select></label>
-          <button className="button button-secondary" type="button" disabled={!recipientQuery && !responseFilter && !effectiveCategory}
-            onClick={() => { setRecipientQuery(""); setRoleCategory(""); setResponseFilter(""); }}>{labels[6]}</button>
+          <button className="button button-secondary" type="button" disabled={!recipientQuery && !responseFilter && !effectiveCategory && !effectiveRole}
+            onClick={() => { setRecipientQuery(""); setRoleCategory(""); setRoleFilter(""); setResponseFilter(""); }}>{labels[6]}</button>
         </div>}
         {categories.size > 1 && <label>{translate("events.staffMailFilterRoles")}<select value={effectiveCategory}
-          onChange={change => setRoleCategory(change.currentTarget.value)}>
+          onChange={change => { setRoleCategory(change.currentTarget.value); setRoleFilter(""); }}>
           <option value="">{translate("events.staffMailAllRoleCategories")}</option>
           {[...categories].sort((a, b) => a[1].localeCompare(b[1])).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select></label>}
+        {(roleNames.size > 1 || effectiveRole) && <label>
+          {({ en: "Staff role", de: "Dienst", fr: "Rôle", it: "Ruolo" })[getActiveLanguage()]}
+          <select value={effectiveRole} onChange={change => setRoleFilter(change.currentTarget.value)}>
+            <option value="">{({ en: "All roles", de: "Alle Dienste", fr: "Tous les rôles", it: "Tutti i ruoli" })[getActiveLanguage()]}</option>
+            {[...roleNames].sort((a, b) => a[1].localeCompare(b[1])).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          </select>
+        </label>}
         {recipients.length > 0 && <div className="event-staff-email-selection">
           <button className="button button-secondary" type="button" disabled={allShownSelected || selectionWouldExceedLimit}
             onClick={() => changeRecipients(shownIds, true)}>{translate("events.staffMailSelectShown")}</button>
