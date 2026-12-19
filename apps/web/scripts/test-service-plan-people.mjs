@@ -29,6 +29,11 @@ const roster = [
   {name:" Pastor ",sourceAssigneeName:"Alex"},
   {name:"Audio",guestAssigneeName:"Other"},
 ];
+assert.deepEqual(servicePlanRoleAssignees(sermon, [
+  {name:"Pastor",contactId:"a",sourcePastorName:hidden},
+  {name:"Pastor",contactId:"a",sourceResponseStatus:"declined"},
+  {name:"Pastor",sourcePastorName:"Jamie"},
+],contacts), [hidden,"Jamie"]);
 const resolve = position => servicePlanRoleAssignees({position},roster,contacts);
 assert.deepEqual(resolve("Pastor"),[unavailable,"Alex"]);
 assert.deepEqual(servicePlanPeople(sermon,roster,contacts),[{name:unavailable},{name:"Alex"}]);

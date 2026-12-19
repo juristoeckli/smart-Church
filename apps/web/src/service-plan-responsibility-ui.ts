@@ -29,10 +29,10 @@ function rolePeople(item: ServicePlanItem, positions: ServicePosition[], contact
   const people: PlanPerson[] = [];
   for (const role of effectiveServicePlanRoles(item)) {
     for (const position of positions) {
-      if (position.name.trim().toLocaleLowerCase() !== role.toLocaleLowerCase() || position.responseStatus === "declined") continue;
+      if (position.name.trim().toLocaleLowerCase() !== role.toLocaleLowerCase() || (position.responseStatus ?? position.sourceResponseStatus) === "declined") continue;
       const hidden = "Name hidden in ChurchTools";
       const unavailable = "Assigned in ChurchTools (name unavailable)";
-      const labels = [position.assigneeName?.trim(), position.sourceAssigneeName?.trim()];
+      const labels = [position.assigneeName?.trim(), position.sourceAssigneeName?.trim(), position.sourcePastorName?.trim(), position.guestAssigneeName?.trim()];
       if (labels.includes(hidden) || labels.includes(unavailable)) {
         people.push({ name: labels.includes(hidden) ? hidden : unavailable });
         continue;
@@ -40,7 +40,7 @@ function rolePeople(item: ServicePlanItem, positions: ServicePosition[], contact
       const contact = contacts.find(candidate => candidate.id === position.contactId);
       if (contact?.archivedAt) continue;
       const name = contact && [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim();
-      const fallback = position.assigneeName?.trim() || position.guestAssigneeName?.trim() || position.sourceAssigneeName?.trim();
+      const fallback = position.assigneeName?.trim() || position.guestAssigneeName?.trim() || position.sourceAssigneeName?.trim() || position.sourcePastorName?.trim();
       if (contact && name) people.push({ id: contact.id, name });
       else if (fallback) people.push({ name: fallback });
     }

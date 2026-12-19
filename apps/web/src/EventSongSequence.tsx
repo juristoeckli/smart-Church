@@ -1,3 +1,4 @@
+import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { useState } from "react";
 import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
@@ -12,7 +13,8 @@ const songListLabels = {
   it: ["Stampa scaletta", "Esporta canti (CSV)", "Sezione", "Elemento", "Consenti i popup per stampare la scaletta."],
 };
 
-export function EventSongSequence({ plan, songs, timeAt, openSong, title, context }: {
+export function EventSongSequence({ plan, songs, timeAt, openSong, title, context, responsibility }: {
+  responsibility: (item: ServicePlanItem) => string;
   title: string;
   context: string;
   plan: ServicePlanItem[];
@@ -30,7 +32,7 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     const song = catalog.get(item.songId);
     if (!song) return [];
     const arrangement = song.arrangements.find(option => option.id === item.arrangementId);
-    return [{ item, index, song, arrangement }];
+    return [{ item, index, song, arrangement, people: responsibility(item), length: formatArrangementDuration(arrangement?.durationSeconds) }];
   });
   if (!entries.length) return null;
   function exportTable() {
@@ -38,17 +40,17 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     const header = table.createTHead().insertRow();
     for (const text of ["#", translate("events.time"), section, itemLabel, translate("events.songTitle"),
       translate("events.arrangement"), translate("events.songKeyFilter"), translate("events.arrangementTempo"),
-      translate("events.arrangementMeter")]) {
+      translate("events.arrangementMeter"), translate("events.durationInMinutes"), translate("events.arrangementDuration"), translate("events.responsiblePeople")]) {
       const cell = document.createElement("th");
       cell.textContent = text;
       header.append(cell);
     }
     const body = table.createTBody();
-    entries.forEach(({ item, index, song, arrangement }, order) => {
+    entries.forEach(({ item, index, song, arrangement, people, length }, order) => {
       const row = body.insertRow();
       for (const value of [order + 1, timeAt(item, index), sections.get(item), item.title, song.title,
         arrangement?.name, arrangement?.key || song.defaultKey, arrangement?.bpm ?? song.bpm,
-        arrangement?.timeSignature || song.timeSignature]) {
+        arrangement?.timeSignature || song.timeSignature, item.durationMinutes, length, people]) {
         row.insertCell().textContent = String(value ?? "");
       }
     });
@@ -61,12 +63,15 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
       <button className="button button-secondary" type="button" onClick={() => downloadAgendaView(exportTable(), [title, context, translate("events.agendaSongs")].join("-"))}>{download}</button>
       {blocked && <p role="alert">{warning}</p>}
     </div>}
-    {expanded && <ol>{entries.map(({ item, index, song, arrangement }) => {
-      const context = [timeAt(item, index), sections.get(item), item.title !== song.title && item.title].filter(Boolean);
+    {expanded && <ol>{entries.map(({ item, index, song, arrangement, people, length }) => {
+      const context = [timeAt(item, index), item.durationMinutes != null && item.durationMinutes + " " + translate("events.minuteSuffix"),
+        sections.get(item), item.title !== song.title && item.title].filter(Boolean);
       return <li key={item.agendaItemId ?? index}>
         {context.length > 0 && <div data-no-translate>{context.join(" · ")}</div>}
         <button type="button" className="staffing-person-link" data-no-translate
           onClick={() => openSong(song.id, item.arrangementId)}>{servicePlanSongDetails(song, arrangement)}</button>
+        {length && <small> · {translate("events.arrangementDurationValue").replace("{duration}", length)}</small>}
+        {people && <div data-no-translate>{people}</div>}
       </li>;
     })}</ol>}
   </details>;
