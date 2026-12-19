@@ -75,6 +75,18 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
   const [reportKey, setReportKey] = useState<ReportKey | "">("");
   const [filters, setFilters] = useState<Filters>({});
   const [result, setResult] = useState<ReportResult | null>(null);
+  const [selectedRows, setSelectedRows] = useState(new Set<number>());
+  const ccliFilters = useRef<Filters | null>(null);
+  const canSelectSongs = result?.reportKey === "worship-ccli-usage" && ccliFilters.current !== null
+    && result.songLinks?.length === result.rows.length && result.songLinks.every(Boolean);
+  const selecting = canSelectSongs && selectedRows.size > 0;
+  const exportRows = selecting ? result.rows.filter((_, index) => selectedRows.has(index)) : result?.rows ?? [];
+  const [selectAll, selectedLabel, clearSelection, staleSelection] = {
+    en: ["Select all songs", "Songs to export", "Clear selection", "Selection changed. Run the report again."],
+    de: ["Alle Lieder auswählen", "Lieder für den Export", "Auswahl löschen", "Auswahl geändert. Bericht erneut ausführen."],
+    fr: ["Sélectionner tous les chants", "Chants à exporter", "Effacer la sélection", "Sélection modifiée. Relancez le rapport."],
+    it: ["Seleziona tutti i brani", "Brani da esportare", "Cancella selezione", "Selezione cambiata. Esegui di nuovo il rapporto."],
+  }[getActiveLanguage()];
   const [savedName, setSavedName] = useState("");
   const [shareSavedReport, setShareSavedReport] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -117,6 +129,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
         body: source.body,
         cache: "no-store",
       });
+      if (response.status === 409 && source.url.endsWith("/ccli-selection")) throw new Error(staleSelection);
       if (!response.ok) throw new Error("The workbook could not be exported.");
       const link = document.createElement("a");
       const objectUrl = URL.createObjectURL(await response.blob());
@@ -199,14 +212,25 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
       const url = "/api/modules/reports/run?" + parameters.toString();
       const report = await request<ReportResult>(url);
       reportWorkbook.current = { url };
+      ccliFilters.current = reportKey === "worship-ccli-usage" ? filters : null;
+      setSelectedRows(new Set());
       setResult(report);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "The report could not be generated."); }
     finally { setRunning(false); }
   }
 
+  function exportReportWorkbook() {
+    if (!result) return;
+    const source = selecting ? {
+      url: "/api/modules/reports/ccli-selection",
+      body: JSON.stringify({ filters: ccliFilters.current, songIds: [...selectedRows].map(index => result.songLinks?.[index]) }),
+    } : reportWorkbook.current;
+    void downloadWorkbook(source, result.reportKey);
+  }
+
   function downloadCsv() {
     if (!result) return;
-    const lines = [result.columns.map((column) => csvCell(column.label)).join(","), ...result.rows.map((row) => result.columns.map((column) => csvCell(row[column.key])).join(","))];
+    const lines = [result.columns.map((column) => csvCell(column.label)).join(","), ...exportRows.map((row) => result.columns.map((column) => csvCell(row[column.key])).join(","))];
     const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
@@ -239,6 +263,8 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
       const url = `/api/modules/reports/saved/${item.id}/scheduled-result`;
       const report = await request<ReportResult>(url);
       reportWorkbook.current = { url };
+      ccliFilters.current = null;
+      setSelectedRows(new Set());
       setReportKey(item.reportKey);
       setFilters(item.filters ?? {});
       setResult(report);
@@ -513,10 +539,28 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
       </section>
       <aside className="reports-panel reports-saved"><h2>Saved reports</h2>{saved.length ? <ul>{saved.map((item) => <li key={item.id}><button type="button" className="reports-saved-open" onClick={() => { setReportKey(item.reportKey); setFilters(item.filters ?? {}); setResult(null); }}>{item.name}<small>{definitions.find((definition) => definition.key === item.reportKey)?.title} · {item.shareScope === "department" ? "Shared with report-authorized users" : "Private"}</small></button>{item.canEdit && <button className="reports-sharing-button" type="button" aria-label={item.shareScope === "department" ? `Make ${item.name} private` : `Share ${item.name}`} onClick={() => void setDefinitionSharing(item)}>{item.shareScope === "department" ? "Make private" : "Share"}</button>}{item.canEdit && <button className="reports-delete" type="button" aria-label={`Delete ${item.name}`} onClick={() => void deleteDefinition(item)}><Trash2 size={15} /></button>}</li>)}</ul> : <p className="reports-description">Saved report definitions will appear here.</p>}<ScheduleList items={saved.filter((item) => item.scheduleDays !== undefined && (canManageReports || item.scheduleDays || item.runHistory?.length))} canManage={canManageReports} onRefresh={refreshRunStatus} onChange={changeSchedule} onOpen={openScheduledResult} /></aside>
     </div>}
-    {result && <section className="reports-results"><div className="reports-results-heading"><div><h2>{result.title}</h2><p>{result.rows.length} rows · generated {new Date(result.generatedAt).toLocaleString()}</p></div><div className="reports-export-actions"><button className="button button-secondary" type="button" onClick={downloadCsv}><Download size={16} />Export CSV</button><button className="button button-secondary" type="button" disabled={exportingWorkbook} onClick={() => void downloadWorkbook(reportWorkbook.current, result.reportKey)}>Export XLSX</button><button className="button button-secondary" type="button" onClick={() => downloadPrintableReport(result)}>Print-ready HTML</button></div></div>{result.rows.length ? <div className="reports-table-wrap"><table><thead><tr>{result.columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => {
+    {result && <section className="reports-results"><div className="reports-results-heading"><div><h2>{result.title}</h2><p>{result.rows.length} rows · generated {new Date(result.generatedAt).toLocaleString()}</p></div><div className="reports-export-actions"><button className="button button-secondary" type="button" onClick={downloadCsv}><Download size={16} />Export CSV</button><button className="button button-secondary" type="button" disabled={exportingWorkbook} onClick={exportReportWorkbook}>Export XLSX</button><button className="button button-secondary" type="button" onClick={() => downloadPrintableReport({ ...result, rows: exportRows })}>Print-ready HTML</button></div></div>
+      {canSelectSongs && <div className="reports-export-actions">
+        <span role="status">{selectedLabel} · {exportRows.length} / {result.rows.length}</span>
+        {selecting && <button type="button" className="button button-quiet" onClick={() => setSelectedRows(new Set())}>{clearSelection}</button>}
+      </div>}
+      {result.rows.length ? <div className="reports-table-wrap"><table><thead><tr>
+        {canSelectSongs && <th scope="col"><input type="checkbox" aria-label={selectAll}
+          checked={selectedRows.size === result.rows.length}
+          ref={node => { if (node) node.indeterminate = selectedRows.size > 0 && selectedRows.size < result.rows.length; }}
+          onChange={event => setSelectedRows(new Set(event.target.checked ? result.rows.keys() : []))} /> #</th>}
+        {result.columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => {
         const eventId = result.eventLinks?.[index];
         const songId = result.songLinks?.[index];
-        return <tr key={index}>{result.columns.map(column => <td key={column.key}>
+        return <tr key={index}>
+          {canSelectSongs && <td><label><input type="checkbox" checked={selectedRows.has(index)}
+            aria-label={`${index + 1} · ${row.songTitle}`} onChange={event => {
+              const next = new Set(selectedRows);
+              if (event.target.checked) next.add(index);
+              else next.delete(index);
+              setSelectedRows(next);
+            }} /> {index + 1}</label></td>}
+          {result.columns.map(column => <td key={column.key}>
           {column.key === "eventTitle" && eventId && onNavigateEntity
             ? <button type="button" className="button button-quiet" data-no-translate
                 aria-label={[row.eventTitle, row.eventDate, row.time, row.room].filter(Boolean).join(" · ")}

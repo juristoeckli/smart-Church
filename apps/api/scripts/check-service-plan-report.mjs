@@ -207,6 +207,19 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.deepEqual((await catalog("&songSearch=%25")).json().rows,[], "percent is literal");
     assert.deepEqual((await catalog("&songSearch=HYMN&missingCcli=yes")).json().songLinks,[unused]);
     assert.equal((await catalog("&songSearch="+"x".repeat(121))).statusCode,400);
+    const selection = (songIds, filters={}) => reports.inject({
+      method:"POST",url:"/api/modules/reports/ccli-selection?format=xlsx",headers:{manager:"yes"},
+      payload:{filters:{from:"2020-03-01",to:"2020-03-01",includeUnusedSongs:"yes",...filters},songIds},
+    });
+    const chosen = await selection([unused]);
+    assert.equal(chosen.statusCode,200,chosen.body.slice(0,130));
+    const selectedBook = worksheet(chosen.rawPayload);
+    assert.match(selectedBook,/Unused hymn/);
+    assert.doesNotMatch(selectedBook,/Example Writer|1009123/);
+    assert.ok(!selectedBook.includes(unused));
+    assert.equal((await selection([song,song])).statusCode,400);
+    assert.equal((await selection([unused],{songSearch:"writer"})).statusCode,409);
+    assert.equal((await selection([unused,randomUUID()])).statusCode,409);
     const filteredBook = worksheet((await catalog("&format=xlsx&songSearch=writer")).rawPayload);
     assert.match(filteredBook,/Example Writer/);
     assert.doesNotMatch(filteredBook,/Unused hymn/);
@@ -222,6 +235,8 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.equal(privateResult.statusCode,200,privateResult.body);
     assert.deepEqual(privateResult.json().rows,[]);
     assert.ok(!privateResult.body.includes(unused));
+    assert.equal((await selection([unused])).statusCode,409);
+    console.log("PASS selected CCLI workbook, duplicate rejection and rechecked category permissions");
     assert.deepEqual((await catalog("&songSearch=unused&missingCcli=yes")).json().rows,[]);
     console.log("PASS CCLI search, literal matches, missing numbers, workbook filtering and category permissions");
     assert.doesNotMatch(worksheet((await catalog("&format=xlsx")).rawPayload),/Unused hymn|Hymn/);

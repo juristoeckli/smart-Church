@@ -651,6 +651,30 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     return installedReports(departmentId, request);
   });
+  app.post<{ Body: { filters: ReportFilters; songIds: string[] } }>("/api/modules/reports/ccli-selection", {
+    schema: { body: { type: "object", additionalProperties: false, required: ["filters", "songIds"], properties: {
+      filters: { type: "object" },
+      songIds: { type: "array", minItems: 1, maxItems: 5000, items: { type: "string", format: "uuid" } },
+    } } },
+  }, async (request, reply) => {
+    const departmentId = await department(request, reply);
+    if (!departmentId || !validateMutation(request, reply)) return reply;
+    const key = "worship-ccli-usage";
+    if (!(await installedReports(departmentId, request)).some(item => item.key === key)) return denied(reply);
+    const filters = normalizeFilters(request.body.filters, key);
+    if (filterError(filters)) return reply.code(400).send({ error: filters });
+    const selected = new Set(request.body.songIds.map(id => id.toLowerCase()));
+    if (selected.size !== request.body.songIds.length) return reply.code(400).send({ error: "Duplicate song selection." });
+    reply.header("Cache-Control", "private, no-store");
+    try {
+      const report = await runReport(departmentId, key, filters, request, request.authenticatedUser!.id);
+      const rows = report.rows.filter((_, index) => selected.has(report.songLinks?.[index] ?? ""));
+      if (rows.length !== selected.size) return reply.code(409).send({ error: "Song selection changed. Run the report again." });
+      return sendReportWorkbook(reply, { columns: report.columns, rows }, key);
+    } catch {
+      return reply.code(503).send({ error: "The selected songs could not be exported." });
+    }
+  });
   app.get("/api/modules/reports/song-calendars", async (request, reply) => {
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;
