@@ -94,11 +94,12 @@ export function CompareStaffingEvent({ event, checked, onToggle }: {
   </label>;
 }
 
-export function StaffingRosterMatrix({ openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
+export function StaffingRosterMatrix({ onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
   openPerson?: (id: string) => void;
   matrix: Matrix;
   location: string;
   today: string;
+  onOpenSlot: (event: ServiceEvent, index: number) => void;
   onOpenEvent: (event: ServiceEvent) => void;
   onOpenLiveRunSheet: (event: ServiceEvent) => void;
   onNotice: (message: string) => void;
@@ -151,7 +152,10 @@ export function StaffingRosterMatrix({ openPerson, matrix, location, today, onOp
           {row.event.cancelledAt && <small>Cancelled</small>}
         </th>
         {matrix.categories.map(({ key }) => <td key={key}>{row.roles.has(key) ? <ul>
-          {row.roles.get(key)?.map((role) => <li key={role.index}><strong title={role.description}>{role.name}</strong><small>{role.contactId && openPerson
+          {row.roles.get(key)?.map((role) => <li key={role.index}><strong title={role.description}><button
+            type="button" className="staffing-person-link" data-no-translate
+            aria-label={[row.event.title, row.date, role.name, "#" + (role.index + 1)].join(" · ")}
+            onClick={() => onOpenSlot(row.event, role.index)}>{role.name}</button></strong><small>{role.contactId && openPerson
             ? <><button className="staffing-person-link" type="button" data-no-translate onClick={() => openPerson(role.contactId!)}>{role.assignee}</button> · {role.status}</>
             : roleSummary(role)}</small><DutyReminderTime confirmedAt={role.confirmedReminderAt} unansweredAt={role.unansweredReminderAt} />{role.description && <small className="staffing-role-description">{role.description}</small>}</li>)}
         </ul> : "—"}</td>)}
