@@ -121,6 +121,17 @@ export function MultiEventStaffing({ coverageRoleId, eventIds, markedEvents, rol
     && availablePeople.some(contact => contact.id === contactId) && groupCandidates.allowed(contactId);
   const previewRows = review?.result.rows.filter(row => included.includes(row.eventId)) ?? [];
   const needsReview = previewRows.filter(row => row.status !== "ready" || row.pendingSwaps);
+  const firstVacancies = previewRows.flatMap(row => {
+    if (row.status !== "choose-slot" || slots[row.eventId] !== undefined) return [];
+    const vacancy = row.positions?.find(position => position.occupied === false);
+    return vacancy ? [[row.eventId, vacancy.positionIndex] as const] : [];
+  });
+  const vacancyLabel = {
+    en: "Choose first vacant slot on each unresolved date",
+    de: "Je offenem Termin den ersten freien Platz wählen",
+    fr: "Choisir la première place libre pour chaque date en attente",
+    it: "Scegli il primo posto libero per ogni data in sospeso",
+  }[getActiveLanguage()];
   const swapDates = previewRows.filter(row => row.pendingSwaps);
   const [skipExceptions, skipSwaps] = {
     en: ["Exclude exceptions and pending swaps", "Exclude dates with pending swaps"],
@@ -267,6 +278,13 @@ export function MultiEventStaffing({ coverageRoleId, eventIds, markedEvents, rol
       </section>}
       {review && <>
         {review.key === key && needsReview.length > 0 && <div className="actions">
+          {firstVacancies.length > 0 && <button className="button button-secondary" type="button"
+            disabled={Boolean(busy)} onClick={() => {
+              setSlots(current => ({ ...Object.fromEntries(firstVacancies), ...current }));
+              setReview(current => current && { ...current, key: "" });
+              setIssuesOnly(false);
+              setError("");
+            }}>{vacancyLabel} ({firstVacancies.length})</button>}
           {needsReview.length < included.length && <button className="button button-secondary" type="button"
             disabled={Boolean(busy)} onClick={() => excludeReviewed(needsReview)}>
             {skipExceptions} ({needsReview.length})
