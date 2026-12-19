@@ -14,7 +14,16 @@ function songEntries() {
     AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}`;
 }
 
-export const ccliSongUsageSql = `WITH entries AS (
+export function ccliReportSql(includeUnused: boolean) {
+  // Seed the accessible active catalog with null event IDs. COUNT(DISTINCT event_id)
+  // ignores these rows and still counts real uses of archived songs.
+  const catalog = includeUnused ? `
+    UNION ALL
+    SELECT NULL::uuid, NULL::date, false, song.id, song.title, song.authors, song.ccli_number
+    FROM worship_songs song
+    WHERE song.department_id=$1 AND song.active
+      AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}` : "";
+  return `WITH entries AS (
     SELECT event.id AS event_id,event.event_date,event.song_usage_review IS NOT NULL AS reviewed,
       song.id AS song_id,song.title,song.authors,song.ccli_number
     FROM service_events event
@@ -41,11 +50,15 @@ export const ccliSongUsageSql = `WITH entries AS (
           THEN interval '1 day' ELSE interval '0' END) AT TIME ZONE COALESCE(zone.name,'UTC') <= statement_timestamp()
       END
       AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}
+    ${catalog}
   )
   SELECT song_id AS "songRef",title AS "songTitle", authors, ccli_number AS "ccliNumber",
     count(DISTINCT event_id)::int AS events,max(event_date)::text AS "latestUse",
     (count(DISTINCT event_id) FILTER (WHERE reviewed))::int AS "reviewedEvents"
   FROM entries GROUP BY song_id,title,authors,ccli_number ORDER BY lower(title),song_id LIMIT 5001`;
+}
+
+export const ccliSongUsageSql = ccliReportSql(false);
 
 export const overallSongUsageSql = `WITH entries AS (${songEntries()})
   SELECT song_id AS "songRef",title AS "songTitle",count(*)::int AS uses,max(event_date)::text AS "latestUse"

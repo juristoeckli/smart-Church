@@ -160,6 +160,33 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.equal(response.json().rows[0].songTitle,"Hymn");
     assert.ok(!JSON.stringify(response.json().rows).includes(song));
   }
+  await db.query("BEGIN");
+  try {
+    const unused = randomUUID();
+    await db.query(`INSERT INTO worship_songs(id,department_id,title,active) VALUES
+      ($1,$2,'Unused hymn',true),(gen_random_uuid(),$2,'Archived hymn',false),
+      (gen_random_uuid(),gen_random_uuid(),'Foreign hymn',true)`, [unused,dept]);
+    const catalog = (extra="") => reports.inject({url:"/api/modules/reports/run?reportKey=worship-ccli-usage&from=2020-03-01&to=2020-03-01&includeUnusedSongs=yes"+extra,headers:{manager:"yes"}});
+    const result = await catalog();
+    assert.equal(result.statusCode,200,result.body);
+    assert.deepEqual(result.json().songLinks,[song,unused]);
+    assert.deepEqual(result.json().rows.map(row=>[row.songTitle,row.events,row.reviewedEvents]),[["Hymn",1,0],["Unused hymn",0,0]]);
+    assert.ok(!result.json().rows[1].latestUse);
+    const book = worksheet((await catalog("&format=xlsx")).rawPayload);
+    assert.match(book,/Unused hymn/);
+    assert.doesNotMatch(book,/Archived hymn|Foreign hymn/);
+    await db.query("UPDATE worship_songs SET active=false WHERE id=$1",[song]);
+    assert.deepEqual((await catalog()).json().songLinks,[song,unused]);
+    await db.query("INSERT INTO worship_song_category_settings VALUES ($1,true)",[dept]);
+    assert.deepEqual((await catalog()).json().songLinks,[unused], "uncategorized songs remain visible");
+    await db.query("INSERT INTO worship_song_category_assignments VALUES($1,$2,gen_random_uuid())",[dept,unused]);
+    const privateResult = await catalog();
+    assert.equal(privateResult.statusCode,200,privateResult.body);
+    assert.deepEqual(privateResult.json().rows,[]);
+    assert.ok(!privateResult.body.includes(unused));
+    assert.doesNotMatch(worksheet((await catalog("&format=xlsx")).rawPayload),/Unused hymn|Hymn/);
+    console.log("PASS CCLI zero-use catalog, reviewed counts, links and XLSX privacy");
+  } finally { await db.query("ROLLBACK"); }
   await db.query("UPDATE service_events SET event_date='2027-03-01' WHERE id=$1",[eventId]);
   await db.query("INSERT INTO worship_song_category_settings VALUES ($1,true)",[dept]);
   for(const text of [(await run()).body,await excel()]){
