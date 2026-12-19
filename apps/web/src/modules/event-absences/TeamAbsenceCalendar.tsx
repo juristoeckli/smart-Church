@@ -39,6 +39,10 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
     fr: ["Personnes absentes sur la période", "Les totaux quotidiens incluent les absences partielles et toutes les pages de résultats."],
     it: ["Persone assenti nel periodo", "I totali giornalieri includono le assenze parziali e tutte le pagine dei risultati."],
   }[language];
+  const searchDuty = {
+    en: "Search duty conflicts by name and date", de: "Dienstkonflikte nach Name und Datum suchen",
+    fr: "Rechercher les conflits par nom et date", it: "Cerca conflitti per nome e data",
+  }[language];
   const today = absenceDay(timeZone);
   const [overlaps, setOverlaps] = useState(true);
   const [eventOnly, setEventOnly] = useState(Boolean(eventId));
@@ -146,7 +150,14 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
               {dates.map(day => {
                 const labels = person.absences.filter(period => period.startsOn <= day && period.endsOn >= day)
                   .map(period => dayLabel(period, day, time, t.away));
-                return <td key={day}>{[...new Set(labels)].map(label => <span key={label}>{label}</span>)}</td>;
+                const unique = [...new Set(labels)];
+                const content = unique.map(label => <span key={label}>{label}</span>);
+                const personName = person.displayName.trim();
+                return <td key={day}>{onConflicts && unique.length > 0 && personName && personName.length <= 120
+                  ? <button type="button" className="team-calendar-conflict" title={searchDuty}
+                      aria-label={[searchDuty, personName, formatUserDate(day), ...unique].join(" · ")}
+                      onClick={() => onConflicts(day, day, category, personName, eventOnly)}>{content}</button>
+                  : content}</td>;
               })}
             </tr>)}</tbody>
           </table>
