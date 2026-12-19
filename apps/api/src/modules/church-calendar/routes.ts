@@ -801,14 +801,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   // One-off appointments only. Series and exceptions require the calendar's occurrence editor.
-  const linkCandidateSql = `
+  const linkCandidateSql = (linked: boolean) => `
     SELECT a.id,a.title,a.place,a.all_day AS "allDay",a.internal_only AS "internalOnly",
-           to_char(a.starts_at,'HH24:MI') AS time,a.xmin::text AS version
+           to_char(a.starts_at,'YYYY-MM-DD') AS date,to_char(a.starts_at,'HH24:MI') AS time,a.xmin::text AS version
       FROM church_calendar_appointments a
       JOIN church_calendar_calendars calendar ON calendar.id=a.calendar_id AND calendar.department_id=a.department_id
       JOIN service_events e ON e.id=$2 AND e.department_id=a.department_id AND e.cancelled_at IS NULL
      WHERE a.department_id=$1 AND a.calendar_id=$3 AND a.archived_at IS NULL AND calendar.archived_at IS NULL
-       AND a.starts_at>=e.event_date AND a.starts_at<e.event_date+1 AND a.linked_event_id IS NULL
+       AND ${linked ? "a.linked_event_id=e.id" : "a.starts_at>=e.event_date AND a.starts_at<e.event_date+1 AND a.linked_event_id IS NULL"}
        AND a.recurrence IS NULL AND NOT EXISTS (SELECT 1 FROM church_calendar_appointment_exceptions x WHERE x.appointment_id=a.id)
        AND NOT EXISTS (SELECT 1 FROM church_calendar_extra_dates x WHERE x.appointment_id=a.id)
        AND NOT EXISTS (SELECT 1 FROM church_calendar_event_generations g WHERE g.appointment_id=a.id)
@@ -817,19 +817,20 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   const linkId = { type: "string", format: "uuid" };
   const linkParams = { type: "object", required: ["id", "calendarId"], properties: { id: linkId, calendarId: linkId } };
   type LinkParams = { id: string; calendarId: string };
-  app.get<{ Params: LinkParams }>(linkPath, { schema: { params: linkParams } }, async (request, reply) => {
+  app.get<{ Params: LinkParams; Querystring: { mode?: "linked" } }>(linkPath, { schema: { params: linkParams,
+    querystring: { type: "object", properties: { mode: { type: "string", enum: ["linked"] } } } } }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     const dept = await context.resolveDepartmentId(request, reply);
     if (!dept) return reply;
     if (!canManageServiceEvents(request)) return responseError(reply, 403, "Event management access required.");
     const { id, calendarId } = request.params;
-    const candidates = await context.pool.query(linkCandidateSql + " ORDER BY a.starts_at,a.title,a.id",
+    const candidates = await context.pool.query(linkCandidateSql(request.query.mode === "linked") + " ORDER BY a.starts_at,a.title,a.id",
       [dept,id,calendarId,userId(request),hasGroupVisibility(request)]);
     return reply.header("Cache-Control", "private, no-store").send(candidates.rows);
   });
-  app.put<{ Params: LinkParams; Body: { appointmentId: string; version: string } }>(linkPath, {
+  app.put<{ Params: LinkParams; Body: { appointmentId: string; version: string; action?: "unlink" } }>(linkPath, {
     schema: { params: linkParams, body: { type: "object", additionalProperties: false, required: ["appointmentId","version"],
-      properties: { appointmentId: linkId, version: { type: "string", pattern: "^[0-9]{1,10}$" } } } },
+      properties: { action: { type: "string", enum: ["unlink"] }, appointmentId: linkId, version: { type: "string", pattern: "^[0-9]{1,10}$" } } } },
   }, async (request, reply) => {
     if (!context.pool || !context.isDatabaseReady()) return unavailable(reply);
     if (!context.validateMutation(request, reply)) return reply;
@@ -838,6 +839,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!canManageServiceEvents(request)) return responseError(reply, 403, "Event management access required.");
     const { id, calendarId } = request.params;
     const { appointmentId, version } = request.body;
+    const unlink = request.body.action === "unlink";
     const client = await context.pool.connect();
     try {
       await client.query("BEGIN");
@@ -846,19 +848,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         return responseError(reply, 409, "This location is read-only.");
       }
       const event = await client.query("SELECT id FROM service_events WHERE department_id=$1 AND id=$2 AND cancelled_at IS NULL FOR NO KEY UPDATE", [dept,id]);
-      const candidate = await client.query(linkCandidateSql + " AND a.id=$6 AND a.xmin::text=$7 FOR UPDATE OF a FOR SHARE OF calendar",
+      const candidate = await client.query(linkCandidateSql(unlink) + " AND a.id=$6 AND a.xmin::text=$7 FOR UPDATE OF a FOR SHARE OF calendar",
         [dept,id,calendarId,userId(request),hasGroupVisibility(request),appointmentId,version]);
       if (!event.rowCount || !candidate.rowCount) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "The event or appointment changed. Refresh the list and try again.");
       }
-      const links = await loadServiceEventCalendarLinks(client, dept, id, userId(request), hasGroupVisibility(request));
+      const links = unlink ? [] : await loadServiceEventCalendarLinks(client, dept, id, userId(request), hasGroupVisibility(request));
       if (links.some(link => link.calendarId === calendarId.toLowerCase())) {
         await client.query("ROLLBACK");
         return responseError(reply, 409, "This event is already linked to the selected calendar.");
       }
       await client.query("UPDATE church_calendar_appointments SET linked_event_id=$1,updated_at=now() WHERE id=$2 AND department_id=$3",
-        [id,appointmentId,dept]);
+        [unlink ? null : id,appointmentId,dept]);
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }

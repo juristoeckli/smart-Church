@@ -3,7 +3,7 @@ import type { ServiceEvent } from "@smart-church/contracts";
 import type { EventCalendarIndex } from "./EventCalendarFilter";
 import { formatUserDate } from "./date-format";
 
-type Candidate = { id: string; title: string; time: string; allDay: boolean; place?: string; internalOnly: boolean; version: string };
+type Candidate = { id: string; date: string; title: string; time: string; allDay: boolean; place?: string; internalOnly: boolean; version: string };
 type Calendar = { id: string; name: string; canManage: boolean; scope: string };
 
 export function EventCalendarCreate({ event, departmentId, csrfToken, index, onRefresh }: {
@@ -14,10 +14,14 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
   const [calendarId, setCalendarId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [review, setReview] = useState<{ calendar: Calendar; items: Candidate[] }>();
+  const [confirmId, setConfirmId] = useState("");
+  const [notice, setNotice] = useState("");
   const [choices, setChoices] = useState<Candidate[]>();
   const [choice, setChoice] = useState("");
   const selected = choices?.find(c => c.id === choice);
-  const candidatesUrl = "/api/modules/church-calendar/service-events/" + event.id + "/calendars/" + calendarId + "/candidates";
+  const endpoint = (id: string) => "/api/modules/church-calendar/service-events/" + event.id + "/calendars/" + id + "/candidates";
+  const candidatesUrl = endpoint(calendarId);
   const [created, setCreated] = useState("");
   const linked = index.calendars.filter(c => index.eventsByCalendar.get(c.id)?.has(event.id));
   const available = calendars?.filter(c => !linked.some(item => item.id === c.id));
@@ -45,6 +49,37 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
     });
     return () => controller.abort();
   }, [departmentId, open, calendars]);
+
+  async function reviewLinks(calendar: Calendar, remove?: Candidate) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setReview(undefined);
+    setConfirmId("");
+    try {
+      const headers = { "x-department-id": departmentId };
+      const response = remove ? await fetch(endpoint(calendar.id), {
+        method: "PUT", headers: { ...headers, "content-type": "application/json", "x-csrf-token": csrfToken },
+        body: JSON.stringify({ action: "unlink", appointmentId: remove.id, version: remove.version }),
+      }) : await fetch(endpoint(calendar.id) + "?mode=linked", { headers, cache: "no-store" });
+      if (!response.ok) {
+        if (response.status === 409) onRefresh();
+        const data = await response.json().catch(() => null);
+        setError(data?.error || "Could not review or remove the calendar link.");
+      } else if (remove) {
+        setNotice("Link removed. Both the event and appointment were kept.");
+        setCreated("");
+        setCalendarId("");
+        setChoices(undefined);
+        setChoice("");
+        onRefresh();
+      } else {
+        setReview({ calendar, items: await response.json() });
+      }
+    } catch { setError("Could not confirm the calendar links. Review them again."); }
+    finally { setBusy(false); }
+  }
 
   async function findExisting() {
     if (!target || busy) return;
@@ -78,6 +113,8 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
         setError(data?.error || "Could not link the appointment.");
         return;
       }
+      setReview(undefined);
+      setNotice("");
       setCreated(target.name);
       onRefresh();
     } catch {
@@ -89,6 +126,22 @@ export function EventCalendarCreate({ event, departmentId, csrfToken, index, onR
   return <details className="event-details-section" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary>Calendar appointments ({linked.length} linked calendars)</summary>
     {linked.length > 0 && <p>Linked to {linked.map(c => c.name).join(", ")}</p>}
+    {calendars?.filter(calendar => linked.some(link => link.id === calendar.id)).map(calendar =>
+      <button key={calendar.id} type="button" className="button button-quiet" disabled={busy}
+        onClick={() => void reviewLinks(calendar)}>Review links · {calendar.name}</button>)}
+    {notice && <p role="status">{notice}</p>}
+    {review && linked.some(link => link.id === review.calendar.id) && <div>
+      <strong>{review.calendar.name}</strong>
+      {review.items.map(item => <div key={item.id}>
+        <span data-no-translate>{[formatUserDate(item.date), item.allDay ? "All day" : item.time, item.title, item.place].filter(Boolean).join(" · ")}</span>
+        {confirmId === item.id ? <>
+          <p>Remove this link? Both records will remain. Event registration links may disappear from the appointment.</p>
+          <button type="button" className="button button-secondary" disabled={busy} onClick={() => void reviewLinks(review.calendar, item)}>Confirm unlink</button>
+          <button type="button" className="button button-quiet" disabled={busy} onClick={() => setConfirmId("")}>Keep link</button>
+        </> : <button type="button" className="button button-quiet" disabled={busy} onClick={() => setConfirmId(item.id)}>Unlink appointment</button>}
+      </div>)}
+      <small>Manage recurring or generated appointments in the calendar.</small>
+    </div>}
     {created ? <p role="status">Appointment linked in {created}.</p> : available?.length ?
       <>
         <label>Calendar<select value={target?.id ?? ""} disabled={busy} onChange={e => { setCalendarId(e.target.value); setChoice(""); setChoices(undefined); setError(""); }}>

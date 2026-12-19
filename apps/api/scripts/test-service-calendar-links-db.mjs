@@ -271,6 +271,23 @@ try {
     assert.deepEqual((await calendarApp.inject({url})).json(),[]);
     const saved=(await calendarApp.inject({url:base+"service-events/"+targetEvent+"/calendar-links"})).json();
     assert.deepEqual(saved.map(item=>[item.appointmentId,item.title,item.time]),[[existing,"Existing","09:30"]]);
+    await db.query("UPDATE service_events SET event_date='2026-12-15' WHERE id=$1",[targetEvent]);
+    const review=(await calendarApp.inject({url:url+"?mode=linked"})).json();
+    assert.deepEqual(review.map(item=>[item.id,item.date]),[[existing,"2026-12-14"]]);
+    const unlink=(version,endpoint=url)=>calendarApp.inject({url:endpoint,method:"PUT",payload:{appointmentId:existing,action:"unlink",version}});
+    assert.equal((await unlink("0")).statusCode,409);
+    assert.equal((await unlink(review[0].version,url.replace(targetEvent,savedEvent))).statusCode,409);
+    writable=false;
+    assert.equal((await unlink(review[0].version)).statusCode,409);
+    writable=true;
+    const detached=await unlink(review[0].version);
+    assert.equal(detached.statusCode,200,detached.body);
+    assert.equal((await unlink(review[0].version)).statusCode,409);
+    assert.deepEqual((await calendarApp.inject({url:url+"?mode=linked"})).json(),[]);
+    const kept=await db.query(`SELECT a.linked_event_id,a.title,to_char(a.starts_at,'HH24:MI') AS time FROM church_calendar_appointments a
+      JOIN service_events e ON e.department_id=a.department_id AND e.id=$2 WHERE a.id=$1 AND a.archived_at IS NULL`,[existing,targetEvent]);
+    assert.deepEqual(kept.rows,[{linked_event_id:null,title:"Existing",time:"09:30"}]);
+    console.log("PASS unlink after rescheduling, stale version, wrong event, read-only and record preservation");
     console.log("PASS existing appointment linking, version, private calendar, recurrence and date checks");
     console.log("PASS stale event rejection, all-day and overnight calendar links");
     console.log("PASS duplicate editor link rejection, intentional extra appointments and archived link replacement");
