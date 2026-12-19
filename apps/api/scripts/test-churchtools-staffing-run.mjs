@@ -15,6 +15,21 @@ assert.equal(churchToolsAssigneeName({ name:"Guest" },"Band"),"Guest");
 assert.equal(churchToolsAssigneeName({ personName:"Visible", person:{icon:"user-shield",domainType:"person",domainAttributes:{firstName:"Hidden"}} },"Audio"),concealedChurchToolsAssigneeLabel);
 assert.equal(churchToolsAssigneeName({ person:{domainType:"group",domainAttributes:{firstName:"Hidden"}} },"Audio"),"");
 assert.equal(churchToolsAssigneeName({ person:{firstName:{},lastName:"Smith"} },"Audio"),"Smith");
+for (const person of [
+  { first_name: "Anna", last_name: "Muster" },
+  { firstname: "Anna", lastname: "Muster" },
+  { firstName: " ", givenName: "Anna", familyName: "Muster" },
+  { domainType: "person", domainAttributes: { first_name: "Anna", last_name: "Muster" } },
+  { domainType: "person", domainAttributes: { displayName: "Anna Muster" } },
+]) assert.equal(churchToolsAssigneeName({ person }, "Predigt"), "Anna Muster");
+assert.equal(churchToolsAssigneeName({ person_name: "Guest" }, "Band"), "Guest");
+assert.deepEqual(staffingPersonIdentity({person:{person_id:21}}),{id:"21"});
+assert.deepEqual(staffingPersonIdentity({personId:22,person:{person_id:21}}),{conflict:true});
+const shielded = { person_id: 21, person_name: "Private", person: {
+  domainType: "person", domainAttributes: { icon: "user-shield", displayName: "Private" }
+} };
+assert.deepEqual(staffingPersonIdentity(shielded), {});
+assert.equal(churchToolsAssigneeName(shielded, "Pastor"), concealedChurchToolsAssigneeLabel);
 assert.deepEqual(staffingBreakdown([{positions:[
   {sourceAssigneeName:"Volunteer",sourceResponseStatus:"accepted"},
   {sourceConcealed:true,sourceAssigneeName:"Never disclosed"},
@@ -72,7 +87,7 @@ try {
   }
   const events = [101,102].map(id => ({ id, startDate: new Date().toISOString(), name: "Service " + id, eventServices: [
     { id: 41, serviceId: 1, name: "Test Pastor", isAccepted: false, isValid: true },
-    { id: 42, serviceId: 2, person: { domainType: "person", domainAttributes: { firstName: "Test", lastName: "Tech" } }, isValid: true },
+    { id: 42, serviceId: 2, person: { domainType: "person", domainAttributes: { first_name: "Test", last_name: "Tech" } }, isValid: true },
   ] }));
   globalThis.fetch = async url => {
     const { pathname, origin, searchParams } = new URL(url);

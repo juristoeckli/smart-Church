@@ -7,7 +7,8 @@ export function unresolvedAssignment(personId: unknown, contactId: unknown, name
 }
 
 export function isConcealedChurchToolsPerson(person: unknown): boolean {
-  return Boolean(person && typeof person === "object" && "icon" in person && person.icon === "user-shield");
+  const entry = record(person);
+  return entry.icon === "user-shield" || record(entry.domainAttributes).icon === "user-shield";
 }
 
 export function staffingBreakdown(events: readonly { positions: readonly {
@@ -40,7 +41,7 @@ export function staffingPersonIdentity(item: Record<string, unknown>): { id?: st
   const domain = person.domainType;
   // A domain object's own ID can identify the wrapper, not the person.
   const nested = domain === "person" ? person.domainIdentifier ?? person.id : domain ? undefined : person.id;
-  const values = [item.personId, item.person_id, person.personId, nested]
+  const values = [item.personId, item.person_id, person.personId, person.person_id, nested]
     .filter(value => value != null && value !== 0 && value !== "0" && value !== "");
   if (!values.length) return {};
   if (domain && domain !== "person") return { conflict: true };
@@ -51,16 +52,20 @@ export function staffingPersonIdentity(item: Record<string, unknown>): { id?: st
 }
 
 function fullName(person: Record<string, unknown>) {
-  return [text(person.firstName),text(person.lastName)].filter(Boolean).join(" ");
+  // Match the name variants accepted by the ChurchTools contact importer.
+  const first = text(person.firstName) || text(person.first_name) || text(person.firstname) || text(person.givenName);
+  const last = text(person.lastName) || text(person.last_name) || text(person.lastname) || text(person.familyName);
+  return [first, last].filter(Boolean).join(" ");
 }
 
 export function churchToolsAssigneeName(item: Record<string, unknown>, roleName: string) {
   if (isConcealedChurchToolsPerson(item.person)) return concealedChurchToolsAssigneeLabel;
   const person = record(item.person);
   const isPerson = person.domainType === "person";
-  const named = text(item.personName) || text(person.name) || text(person.displayName)
+  const attributes = isPerson ? record(person.domainAttributes) : {};
+  const named = text(item.personName) || text(item.person_name) || text(person.name) || text(person.displayName)
     || (isPerson && text(person.title)) || fullName(person)
-    || (isPerson && fullName(record(person.domainAttributes)));
+    || text(attributes.displayName) || fullName(attributes);
   if (named) return named.slice(0,160);
 
   // Older event services use name for either a role or a free-text assignee.
