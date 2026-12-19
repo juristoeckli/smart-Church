@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { calendarOccurrenceExists, type Recurrence } from "../../calendar-occurrences.js";
+import { calendarOccurrenceExists, cleanLocalDateTime, type Recurrence } from "../../calendar-occurrences.js";
 
 import { calendarAppointmentAudienceSql } from "./appointment-audience.js";
 
@@ -14,6 +14,7 @@ type ServiceEventCalendarLink = {
   starts_at: string;
   recurrence: Recurrence | null;
   overrideStart: string | null;
+  allDay: boolean;
   extra: boolean;
   signupGroup: { id: string; name: string } | null;
   publicSignup: { name: string; token: string } | null;
@@ -44,6 +45,8 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
            appointment.id AS "appointmentId",COALESCE(exception.overrides->>'title',appointment.title) AS title,
            to_char(candidate.occurrence_start,'YYYY-MM-DD"T"HH24:MI:SS') AS "originalStartAt",
            to_char(appointment.starts_at,'YYYY-MM-DD"T"HH24:MI:SS') AS starts_at,appointment.recurrence,
+           CASE WHEN jsonb_typeof(exception.overrides->'allDay')='boolean'
+             THEN (exception.overrides->>'allDay')::boolean ELSE appointment.all_day END AS "allDay",
            exception.overrides->>'startsAt' AS "overrideStart",extra.starts_at IS NOT NULL AS extra,
            CASE WHEN $5 AND smart_church_group_visible(signup_group.id,signup_group.department_id,$3)
              THEN jsonb_build_object('id',signup_group.id,'name',signup_group.name) END AS "signupGroup",
@@ -76,6 +79,19 @@ export async function loadServiceEventCalendarLinks(db: Pick<Pool, "query">, dep
     exportFilter?.calendarIds ?? null, exportFilter?.from ?? null, exportFilter?.to ?? null,
   ]);
   return rows.filter(row => row.extra || calendarOccurrenceExists(row, row.originalStartAt));
+}
+
+export function calendarLinksForService(rows: readonly ServiceEventCalendarLink[]) {
+  return rows.map(row => {
+    const startsAt = cleanLocalDateTime(row.overrideStart) ?? row.originalStartAt;
+    return {
+      appointmentId: row.appointmentId, title: row.title, calendarName: row.calendarName,
+      originalStartAt: row.originalStartAt, date: startsAt.slice(0, 10),
+      time: row.allDay ? "" : startsAt.slice(11, 16),
+      ...(row.signupGroup ? { signupGroup: row.signupGroup } : {}),
+      ...(row.publicSignup ? { publicSignup: row.publicSignup } : {}),
+    };
+  }).sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.title.localeCompare(b.title));
 }
 
 export function buildServiceEventCalendarIndex(occurrences: readonly ServiceEventCalendarLink[]) {

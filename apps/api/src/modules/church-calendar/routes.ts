@@ -1,4 +1,4 @@
-import { buildServiceEventCalendarIndex, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
+import { buildServiceEventCalendarIndex, calendarLinksForService, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
 import { loadSelectedFactDefinitions } from "../../service-event-fact-selection.js";
 import { activeTemplateResponsibleContactIds, normalizeEventTemplateDefaults } from "../../service-event-template-defaults.js";
 import { registerCalendarGroupAttendance } from "./calendar-group-attendance.js";
@@ -804,12 +804,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!departmentId) return reply;
     const canManageSignupGroups = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("groups_manage");
     const rows = await loadServiceEventCalendarLinks(context.pool, departmentId, request.params.id, userId(request), hasGroupVisibility(request), canManageSignupGroups);
-    const links = rows.map(row => ({
-      appointmentId: row.appointmentId, title: row.title, originalStartAt: row.originalStartAt,
-      date: (cleanLocalDateTime(row.overrideStart) ?? row.originalStartAt).slice(0, 10),
-      ...(row.signupGroup ? { signupGroup: row.signupGroup } : {}),
-      ...(row.publicSignup ? { publicSignup: row.publicSignup } : {}),
-    }));
+    const links = calendarLinksForService(rows);
     return reply.header("Cache-Control", "private, no-store").send(links);
   });
   app.post<{ Body: { name: string; scope: CalendarScope; groupId?: string; color?: string; sortOrder?: number; allowMemberAppointments?: boolean } }>("/api/modules/church-calendar/calendars", { schema: {

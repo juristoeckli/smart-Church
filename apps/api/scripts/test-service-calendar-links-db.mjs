@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { Client } from "pg";
+import { calendarLinksForService, loadServiceEventCalendarLinks } from "../src/modules/church-calendar/service-event-calendar-index.ts";
+
+const connectionString = process.env.CALENDAR_TEST_DATABASE_URL;
+if (!connectionString) throw Error("Set CALENDAR_TEST_DATABASE_URL to a disposable database.");
+const db = new Client({ connectionString });
+await db.connect();
+try {
+  await db.query("BEGIN");
+  await db.query(`
+    CREATE TEMP TABLE service_events(id uuid,department_id uuid,event_date date,cancelled_at timestamp);
+    CREATE TEMP TABLE church_calendar_event_generations(appointment_id uuid,department_id uuid,occurrence_start timestamp,service_event_id uuid);
+    CREATE TEMP TABLE church_calendar_calendars(id uuid,department_id uuid,name text,scope text,owner_user_id uuid,group_id uuid,archived_at timestamp);
+    CREATE TEMP TABLE church_calendar_appointments(id uuid,calendar_id uuid,department_id uuid,title text,starts_at timestamp,all_day boolean,
+      linked_event_id uuid,tags text[],recurrence jsonb,signup_group_id uuid,internal_only boolean,archived_at timestamp);
+    CREATE TEMP TABLE church_calendar_appointment_exceptions(appointment_id uuid,original_start timestamp,overrides jsonb,cancelled boolean);
+    CREATE TEMP TABLE church_calendar_extra_dates(appointment_id uuid,starts_at timestamp);
+    CREATE TEMP TABLE church_groups(id uuid,department_id uuid,status text,source_system text,name text,public_signup_enabled boolean,public_signup_token text);
+    CREATE TEMP TABLE department_memberships(user_id uuid,contact_id uuid,department_id uuid);
+    CREATE TEMP TABLE group_members(group_id uuid,contact_id uuid,status text);
+    CREATE SCHEMA calendar_link_fixture;
+    SET LOCAL search_path TO pg_temp,calendar_link_fixture;
+    CREATE FUNCTION calendar_link_fixture.smart_church_group_visible(uuid,uuid,uuid) RETURNS boolean LANGUAGE sql AS 'SELECT false';
+  `);
+  const [dept,event,viewer,publicId,privateId] = Array.from({length:5},()=>randomUUID());
+  await db.query("INSERT INTO service_events VALUES ($1,$2,'2026-12-13',null)", [event,dept]);
+  await db.query("INSERT INTO church_calendar_calendars VALUES ($1,$2,'Shared','community',null),($3,$2,'Private','personal',$4)", [publicId,dept,privateId,randomUUID()]);
+  for (const [title,calendar,allDay] of [["Moved",publicId,true],["All day",publicId,false],["Private",privateId,false],["Cancelled",publicId,false]]) {
+    const id = randomUUID();
+    await db.query("INSERT INTO church_calendar_appointments VALUES ($1,$2,$3,$4,'2026-12-06 10:00',$5,$6)", [id,calendar,dept,title,allDay,event]);
+    const override = title === "Moved" ? { startsAt:"2026-12-13T11:15", allDay:false } : {allDay:true};
+    await db.query("INSERT INTO church_calendar_appointment_exceptions VALUES ($1,'2026-12-06 10:00',$2,$3)",[id,override,title==="Cancelled"]);
+  }
+  const records = calendarLinksForService(await loadServiceEventCalendarLinks(db,dept,event,viewer,false));
+  assert.deepEqual(records.map(link => [link.calendarName,link.title,link.date,link.time]), [
+    ["Shared","All day","2026-12-06",""], ["Shared","Moved","2026-12-13","11:15"],
+  ]);
+  assert.equal(records[1].originalStartAt,"2026-12-06T10:00:00");
+  assert.deepEqual(await loadServiceEventCalendarLinks(db,randomUUID(),event,viewer,true),[]);
+  console.log("PASS PostgreSQL moved and all-day overrides, private calendars, cancellations and location isolation");
+} finally {
+  await db.query("ROLLBACK");
+  await db.end();
+}
