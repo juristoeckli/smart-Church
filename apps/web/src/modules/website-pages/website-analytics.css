@@ -1,0 +1,22 @@
+.website-analytics > form { margin-block: 1rem; }
+.website-analytics .website-analytics-check { display: flex; align-items: center; gap: .5rem; }
+.website-analytics-filter-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(11rem,100%),1fr)); gap: .7rem; margin-block: .8rem; }
+.website-analytics select { width: 100%; min-width: 0; }
+.website-analytics-summary { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(10rem,100%),1fr)); gap: .7rem; margin-block: 1rem; }
+.website-analytics-summary > div { display: grid; align-content: start; gap: .35rem; padding: .7rem; border: 1px solid var(--line,currentColor); border-radius: .6rem; }
+.website-analytics-summary strong { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+.website-analytics-summary span { font-size: .85rem; }
+.website-analytics-chart { border: 1px solid var(--line,currentColor); border-radius: .6rem; padding: .8rem; margin-block: .9rem; }
+.website-analytics-chart h3,.website-analytics-breakdown h3 { margin-block: 0 .7rem; }
+.website-analytics-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); height: 9rem; align-items: stretch; gap: 2px; border-bottom: 1px solid var(--line,currentColor); }
+.website-analytics-bars > span { display: flex; align-items: end; justify-content: center; min-width: 0; }
+.website-analytics-bars > span > span { display: block; width: min(100%,1.3rem); height: var(--bar-height); background: var(--green,#286c4b); border-radius: .15rem .15rem 0 0; }
+.website-analytics-chart-axis { display: flex; justify-content: space-between; font-size: .8rem; margin-top: .35rem; }
+.website-analytics-chart details { margin-top: .65rem; }
+.website-analytics-breakdowns { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(19rem,100%),1fr)); gap: .75rem; }
+.website-analytics-breakdown { min-width: 0; border: 1px solid var(--line,currentColor); border-radius: .6rem; padding: .8rem; }
+.website-analytics-table-wrap { max-width: 100%; overflow: auto; }
+.website-analytics table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.website-analytics th,.website-analytics td { text-align: end; padding: .4rem; border-bottom: 1px solid var(--line,currentColor); white-space: nowrap; }
+.website-analytics th:first-child { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.website-analytics-breakdown th button { text-align: start; font: inherit; border: 0; padding: 0; background: transparent; color: inherit; text-decoration: underline; cursor: pointer; overflow-wrap: anywhere; }

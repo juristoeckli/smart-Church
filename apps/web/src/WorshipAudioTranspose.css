@@ -1,0 +1,10 @@
+.worship-audio-transpose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.worship-audio-transpose select {
+  min-width: 4rem;
+}

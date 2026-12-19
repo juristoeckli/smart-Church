@@ -1,0 +1,468 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Download, Play, Save, Trash2 } from "lucide-react";
+import type { ModuleContext } from "../../module-registry";
+import { ChartTypeOptions, DesignerChart } from "./DesignerChart";
+import { ReportAxisFields } from "./ReportAxisFields";
+import type { ReportChartType } from "./report-chart-data";
+import "./reports.css";
+
+type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
+type ReportDefinition = { key: ReportKey; title: string; description: string; permission: string };
+type ReportColumn = { key: string; label: string };
+type ReportResult = { reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
+type GroupOption = { id: string; name: string };
+type Filters = { from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; songBreakdown?: string };
+type ScheduleStatus = "ready" | "unavailable" | "failed" | "too_large";
+const scheduleStatusLabels: Record<ScheduleStatus, string> = { ready: "Ready", unavailable: "Report unavailable", failed: "Failed", too_large: "Result too large" };
+type ScheduleFields = { notifyWhenReady?: boolean | null; scheduleDays?: 1 | 7 | null; nextRunAt?: string | null; lastRunAt?: string | null; lastRunStatus?: ScheduleStatus | null; runHistory?: { ranAt: string; status: ScheduleStatus }[] | null };
+type SavedReport = { id: string; reportKey: ReportKey; name: string; filters: Filters; ownerId: string; shareScope: "private" | "department"; canEdit: boolean } & ScheduleFields;
+type DesignerField = { key: string; label: string; type: "text" | "number" | "date" | "datetime" | "multiselect"; options?: string[]; fractional?: boolean };
+type DesignerDataset = { key: "people" | "groups" | "memberships" | "events" | "eventFacts" | "finance" | "resourceBookings"; title: string; description: string; fields: DesignerField[] };
+type DesignerFilter = { field: string; operator: "equals" | "includes" | "contains" | "gt" | "gte" | "lt" | "lte"; value: string };
+type DesignerAxis = string | string[];
+type DesignerDefinition = { dataset: DesignerDataset["key"]; columns: string[]; filters: Array<{ field: string; operator: DesignerFilter["operator"]; value: string | number }>; sortBy: string; direction: "asc" | "desc"; groupBy?: DesignerAxis; pivotBy?: DesignerAxis; chartType?: ReportChartType; aggregate?: { operation: "count" | "sum" | "average"; field?: string } };
+type DesignerResult = { dataset: DesignerDataset["key"]; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>>; totalRows: number; capped: boolean; chartType?: ReportChartType; chartCategoryKeys?: string[] };
+type SavedDesignerReport = { id: string; name: string; definition: DesignerDefinition; shareScope: "private" | "department"; canEdit: boolean; createdAt: string; updatedAt: string } & ScheduleFields;
+
+function designerAxisKeys(axis?: DesignerAxis) {
+  return typeof axis === "string" ? [axis] : axis ?? [];
+}
+
+function csvCell(value: unknown) {
+  const text = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text;
+  return "\"" + safe.replace(/"/g, "\"\"") + "\"";
+}
+
+function printText(value: unknown) {
+  return String(value ?? "—").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character] ?? character);
+}
+
+function downloadPrintableReport(result: ReportResult | DesignerResult) {
+  const { title, generatedAt, columns, rows } = result;
+  const summary = "totalRows" in result
+    ? `${result.totalRows} rows · previewing ${rows.length}${result.capped ? " · dataset capped at 5,000 source rows" : ""}`
+    : `${rows.length} rows`;
+  const headings = columns.map((column) => `<th scope="col">${printText(column.label)}</th>`).join("");
+  const body = rows.map((row) => `<tr>${columns.map((column) => `<td>${printText(row[column.key])}</td>`).join("")}</tr>`).join("");
+  const table = rows.length ? `<table><thead><tr>${headings}</tr></thead><tbody>${body}</tbody></table>` : "<p>No rows match this report.</p>";
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <title>${printText(title)}</title><style>
+      @page{size:landscape;margin:12mm}body{font:12px system-ui,sans-serif;color:#101010}
+      h1{margin-bottom:4px}table{width:100%;border-collapse:collapse}thead{display:table-header-group}
+      th,td{text-align:left;vertical-align:top;border:1px solid #aaa;padding:5px;overflow-wrap:anywhere}
+      th{background:#eee}tr{break-inside:avoid}@media print{.print-help{display:none}}
+    </style></head><body><h1>${printText(title)}</h1>
+    <p>${printText(summary)} · generated ${printText(new Date(generatedAt).toLocaleString())}</p>
+    <p class="print-help">Use your browser’s print dialog to print or save as PDF.</p>${table}</body></html>`;
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${"reportKey" in result ? result.reportKey : `ad-hoc-${result.dataset}`}-print.html`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+export function ReportsModule({ department, departmentId, csrfToken, canManageSite }: ModuleContext) {
+  const [definitions, setDefinitions] = useState<ReportDefinition[]>([]);
+  const [groups, setGroups] = useState<GroupOption[]>([]);
+  const [historicalGroupTypes, setHistoricalGroupTypes] = useState<string[]>([]);
+  const [saved, setSaved] = useState<SavedReport[]>([]);
+  const [reportKey, setReportKey] = useState<ReportKey | "">("");
+  const [filters, setFilters] = useState<Filters>({});
+  const [result, setResult] = useState<ReportResult | null>(null);
+  const [savedName, setSavedName] = useState("");
+  const [shareSavedReport, setShareSavedReport] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [section, setSection] = useState<"catalog" | "designer">("catalog");
+  const [designerCatalog, setDesignerCatalog] = useState<DesignerDataset[]>([]);
+  const [savedDesigner, setSavedDesigner] = useState<SavedDesignerReport[]>([]);
+  const [datasetKey, setDatasetKey] = useState<DesignerDataset["key"] | "">("");
+  const datasetKeyRef = useRef<DesignerDataset["key"] | "">("");
+  const [designerColumns, setDesignerColumns] = useState<string[]>([]);
+  const [designerFilters, setDesignerFilters] = useState<DesignerFilter[]>([]);
+  const [designerSortBy, setDesignerSortBy] = useState("");
+  const [designerDirection, setDesignerDirection] = useState<"asc" | "desc">("asc");
+  const [designerGroupBy, setDesignerGroupBy] = useState<string[]>([]);
+  const [designerPivotBy, setDesignerPivotBy] = useState<string[]>([]);
+  const [defaultDesignerChart, setDefaultDesignerChart] = useState<ReportChartType>("table");
+  const [designerAggregate, setDesignerAggregate] = useState<"count" | "sum" | "average">("count");
+  const [designerAggregateField, setDesignerAggregateField] = useState("");
+  const [designerResult, setDesignerResult] = useState<DesignerResult | null>(null);
+  const [designerReportName, setDesignerReportName] = useState("");
+  const [shareDesignerReport, setShareDesignerReport] = useState(false);
+  const [selectedDesignerId, setSelectedDesignerId] = useState("");
+  const [designerRunning, setDesignerRunning] = useState(false);
+  const canManageReports = canManageSite || (department.modulePermissions?.reports ?? []).includes("manage");
+
+  type WorkbookSource = { url: string; body?: string };
+  const reportWorkbook = useRef<WorkbookSource | null>(null);
+  const designerWorkbook = useRef<WorkbookSource | null>(null);
+  const [exportingWorkbook, setExportingWorkbook] = useState(false);
+
+  async function downloadWorkbook(source: WorkbookSource | null, fileName: string) {
+    if (!source || exportingWorkbook) return;
+    setError(""); setExportingWorkbook(true);
+    try {
+      const response = await fetch(source.url + (source.url.includes("?") ? "&" : "?") + "format=xlsx", {
+        method: source.body ? "POST" : "GET",
+        headers: { "x-department-id": departmentId, ...(source.body ? { "content-type": "application/json", "x-csrf-token": csrfToken } : {}) },
+        body: source.body,
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("The workbook could not be exported.");
+      const link = document.createElement("a");
+      const objectUrl = URL.createObjectURL(await response.blob());
+      link.href = objectUrl;
+      link.download = fileName + ".xlsx";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "The workbook could not be exported."); }
+    finally { setExportingWorkbook(false); }
+  }
+
+  const request = useCallback(async <T,>(url: string, init: RequestInit = {}): Promise<T> => {
+    const response = await fetch(url, {
+      ...init,
+      headers: { "x-department-id": departmentId, ...(init.body ? { "content-type": "application/json", "x-csrf-token": csrfToken } : {}), ...init.headers },
+      cache: "no-store",
+    });
+    const data = await response.json() as T | { error?: string };
+    if (!response.ok) throw new Error((data as { error?: string }).error ?? "The request could not be completed.");
+    return data as T;
+  }, [departmentId, csrfToken]);
+
+  const loadSupportingData = useCallback(async () => {
+    setError("");
+    try {
+      const [nextDefinitions, nextSaved, nextDesignerCatalog, nextSavedDesigner] = await Promise.all([
+        request<ReportDefinition[]>("/api/modules/reports/catalog"),
+        request<SavedReport[]>("/api/modules/reports/saved"),
+        request<DesignerDataset[]>("/api/modules/reports/designer/catalog"),
+        request<SavedDesignerReport[]>("/api/modules/reports/designer/saved"),
+      ]);
+      setDefinitions(nextDefinitions);
+      setSaved(nextSaved);
+      setDesignerCatalog(nextDesignerCatalog);
+      setSavedDesigner(nextSavedDesigner);
+      const activeDefinition = nextDesignerCatalog.find((item) => item.key === datasetKeyRef.current) ?? nextDesignerCatalog[0];
+      datasetKeyRef.current = activeDefinition?.key ?? "";
+      setDatasetKey(activeDefinition?.key ?? "");
+      if (activeDefinition) {
+        setDesignerColumns((current) => { const valid = current.filter((key) => activeDefinition.fields.some((field) => field.key === key)); return valid.length ? valid : activeDefinition.fields.slice(0, 6).map((field) => field.key); });
+        setDesignerSortBy((current) => activeDefinition.fields.some((field) => field.key === current) ? current : activeDefinition.fields[0]?.key ?? "");
+      }
+      setReportKey((current) => current && nextDefinitions.some((item) => item.key === current) ? current : nextDefinitions[0]?.key ?? "");
+      try { setGroups(await request<GroupOption[]>("/api/modules/reports/groups")); }
+      catch { setGroups([]); }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not load reports."); }
+    finally { setLoading(false); }
+  }, [request]);
+
+  useEffect(() => { void loadSupportingData(); }, [loadSupportingData]);
+  useEffect(() => {
+    setHistoricalGroupTypes([]);
+    if (reportKey !== "group-type-development") return;
+    const controller = new AbortController();
+    void request<string[]>("/api/modules/reports/historical-group-types", { signal:controller.signal })
+      .then(types => { if (!controller.signal.aborted) setHistoricalGroupTypes(types); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [reportKey,request]);
+
+  async function runReport() {
+    if (!reportKey) return;
+    setRunning(true); setError(""); setMessage("");
+    try {
+      const parameters = new URLSearchParams({ reportKey });
+      for (const [key, value] of Object.entries(filters)) if (value) parameters.set(key, value);
+      const url = "/api/modules/reports/run?" + parameters.toString();
+      const report = await request<ReportResult>(url);
+      reportWorkbook.current = { url };
+      setResult(report);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "The report could not be generated."); }
+    finally { setRunning(false); }
+  }
+
+  function downloadCsv() {
+    if (!result) return;
+    const lines = [result.columns.map((column) => csvCell(column.label)).join(","), ...result.rows.map((row) => result.columns.map((column) => csvCell(row[column.key])).join(","))];
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = result.reportKey + ".csv";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  }
+
+  async function changeSchedule(item: SavedReport, days: 1 | 7 | null, notifyWhenReady?: boolean, runNow?: boolean) {
+    setError("");
+    setMessage("");
+    try {
+      await request(`/api/modules/reports/saved/${item.id}/schedule`, { method: "PUT", body: JSON.stringify({ days, notifyWhenReady, runNow }) });
+      setSaved(await request<SavedReport[]>("/api/modules/reports/saved"));
+      setMessage(runNow ? "Report queued for the next worker scan." : days === null ? "Report schedule stopped." : "Report scheduled. Refresh the run status to see its result.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not change the report schedule.");
+    }
+  }
+
+  async function refreshRunStatus() {
+    setError("");
+    try { setSaved(await request<SavedReport[]>("/api/modules/reports/saved")); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Could not refresh report schedules."); }
+  }
+
+  async function openScheduledResult(item: SavedReport) {
+    setError("");
+    try {
+      const url = `/api/modules/reports/saved/${item.id}/scheduled-result`;
+      const report = await request<ReportResult>(url);
+      reportWorkbook.current = { url };
+      setReportKey(item.reportKey);
+      setFilters(item.filters ?? {});
+      setResult(report);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not open the scheduled result.");
+    }
+  }
+
+  async function saveDefinition(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reportKey || !savedName.trim()) return;
+    setError(""); setMessage("");
+    try {
+      await request("/api/modules/reports/saved", { method: "POST", body: JSON.stringify({ reportKey, name: savedName.trim(), filters, shareScope: shareSavedReport ? "department" : "private" }) });
+      setSavedName("");
+      setShareSavedReport(false);
+      setMessage("Saved report definition.");
+      await loadSupportingData();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save the report."); }
+  }
+
+  async function deleteDefinition(item: SavedReport) {
+    if (!window.confirm("Delete this saved report definition?")) return;
+    try {
+      await request("/api/modules/reports/saved/" + item.id, { method: "DELETE", headers: { "x-csrf-token": csrfToken } });
+      setSaved((current) => current.filter((entry) => entry.id !== item.id));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not delete the saved report."); }
+  }
+
+  async function setDefinitionSharing(item: SavedReport) {
+    const shareScope = item.shareScope === "department" ? "private" : "department";
+    try {
+      await request(`/api/modules/reports/saved/${item.id}/sharing`, { method: "PUT", body: JSON.stringify({ shareScope }) });
+      setSaved((current) => current.map((entry) => entry.id === item.id ? { ...entry, shareScope } : entry));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not change report sharing."); }
+  }
+
+  function definitionForDesigner(): DesignerDefinition | null {
+    if (!datasetKey || !designerColumns.length) return null;
+    const dataset = designerCatalog.find((item) => item.key === datasetKey);
+    if (!dataset) return null;
+    const definition: DesignerDefinition = { dataset: datasetKey, columns: designerColumns, filters: designerFilters.filter((filter) => filter.field && filter.value !== "").map((filter) => {
+      const field = dataset.fields.find((item) => item.key === filter.field)!;
+      return { field: filter.field, operator: filter.operator, value: field.type === "number" ? Number(filter.value) : filter.value };
+    }), sortBy: designerSortBy || designerColumns[0]!, direction: designerDirection };
+    if (designerGroupBy.length) {
+      definition.groupBy = designerGroupBy.length === 1 ? designerGroupBy[0] : designerGroupBy;
+      if (designerPivotBy.length) definition.pivotBy = designerPivotBy.length === 1 ? designerPivotBy[0] : designerPivotBy;
+      definition.chartType = defaultDesignerChart;
+      definition.aggregate = designerAggregate === "count" ? { operation: "count" } : { operation: designerAggregate, field: designerAggregateField };
+    }
+    return definition;
+  }
+
+  async function previewDesigner() {
+    const definition = definitionForDesigner(); if (!definition) return;
+    setDesignerRunning(true); setError(""); setMessage(""); setResult(null);
+    try {
+      const url = "/api/modules/reports/designer/preview";
+      const body = JSON.stringify({ definition });
+      const report = await request<DesignerResult>(url, { method: "POST", body });
+      designerWorkbook.current = { url, body };
+      setDesignerResult(report);
+    }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Could not run the report designer."); }
+    finally { setDesignerRunning(false); }
+  }
+
+  async function saveDesigner() {
+    const definition = definitionForDesigner(); if (!definition || !designerReportName.trim()) return;
+    try {
+      const path = selectedDesignerId ? `/api/modules/reports/designer/saved/${selectedDesignerId}` : "/api/modules/reports/designer/saved";
+      await request(path, { method: selectedDesignerId ? "PUT" : "POST", body: JSON.stringify({ name: designerReportName.trim(), definition, shareScope: shareDesignerReport ? "department" : "private" }) });
+      setMessage(selectedDesignerId ? "Updated report." : "Saved report."); setSavedDesigner(await request<SavedDesignerReport[]>("/api/modules/reports/designer/saved"));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save the report."); }
+  }
+
+  async function removeDesigner(savedReport: SavedDesignerReport) {
+    if (!window.confirm(`Delete personal report “${savedReport.name}”?`)) return;
+    try { await request(`/api/modules/reports/designer/saved/${savedReport.id}`, { method: "DELETE", headers: { "x-csrf-token": csrfToken } }); setSavedDesigner((items) => items.filter((item) => item.id !== savedReport.id)); if (selectedDesignerId === savedReport.id) setSelectedDesignerId(""); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Could not delete the report."); }
+  }
+
+  async function setDesignerSharing(savedReport: SavedDesignerReport) {
+    const shareScope = savedReport.shareScope === "department" ? "private" : "department";
+    try {
+      await request(`/api/modules/reports/designer/saved/${savedReport.id}/sharing`, { method: "PUT", body: JSON.stringify({ shareScope }) });
+      setSavedDesigner((current) => current.map((item) => item.id === savedReport.id ? { ...item, shareScope } : item));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not change report sharing."); }
+  }
+
+  async function refreshDesignerRunStatus() {
+    try { setSavedDesigner(await request<SavedDesignerReport[]>("/api/modules/reports/designer/saved")); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Could not refresh report schedules."); }
+  }
+
+  async function changeDesignerSchedule(item: SavedDesignerReport, days: 1 | 7 | null, notifyWhenReady?: boolean, runNow?: boolean) {
+    setError("");
+    try {
+      await request(`/api/modules/reports/designer/saved/${item.id}/schedule`, { method: "PUT", body: JSON.stringify({ days, notifyWhenReady, runNow }) });
+      await refreshDesignerRunStatus();
+      setMessage(runNow ? "Report queued for the next worker scan." : days === null ? "Report schedule stopped." : "Report scheduled. Refresh the run status to see its result.");
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not change the report schedule."); }
+  }
+
+  async function openScheduledDesignerResult(item: SavedDesignerReport) {
+    setError("");
+    try {
+      const url = `/api/modules/reports/designer/saved/${item.id}/scheduled-result`;
+      const report = await request<DesignerResult>(url);
+      designerWorkbook.current = { url };
+      setDesignerResult(report);
+    }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Could not open the scheduled result."); }
+  }
+
+  function loadDesigner(savedReport: SavedDesignerReport) {
+    const definition = savedReport.definition;
+    datasetKeyRef.current = definition.dataset; setDatasetKey(definition.dataset); setDesignerColumns(definition.columns); setDesignerFilters(definition.filters.map((filter) => ({ ...filter, value: String(filter.value) })));
+    setDesignerSortBy(definition.sortBy); setDesignerDirection(definition.direction); setDesignerGroupBy(designerAxisKeys(definition.groupBy));
+    setDesignerPivotBy(designerAxisKeys(definition.pivotBy));
+    setDefaultDesignerChart(definition.chartType ?? "table");
+    setDesignerAggregate(definition.aggregate?.operation ?? "count"); setDesignerAggregateField(definition.aggregate?.field ?? ""); setDesignerReportName(savedReport.name); setShareDesignerReport(savedReport.shareScope === "department"); setSelectedDesignerId(savedReport.canEdit ? savedReport.id : ""); setDesignerResult(null);
+  }
+
+  function downloadDesignerCsv() {
+    if (!designerResult) return;
+    const lines = [designerResult.columns.map((column) => csvCell(column.label)).join(","), ...designerResult.rows.map((row) => designerResult.columns.map((column) => csvCell(row[column.key])).join(","))];
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `ad-hoc-${designerResult.dataset}.csv`; link.click(); URL.revokeObjectURL(link.href);
+  }
+
+  const selected = definitions.find((item) => item.key === reportKey);
+  const activeDataset = designerCatalog.find((item) => item.key === datasetKey);
+  const setFilter = (key: keyof Filters, value: string) => setFilters((current) => ({ ...current, [key]: value || undefined }));
+
+  return <main className="reports-module">
+    <header className="page-heading"><div><div className="eyebrow">REPORTING</div><h1>Reports</h1><p className="page-subtitle">Run permission-checked reports and export the visible results.</p></div></header>
+    {error && <p className="reports-message reports-error" role="alert">{error}</p>}
+    {message && <p className="reports-message reports-success" role="status">{message}</p>}
+    <div className="reports-mode-tabs" role="tablist" aria-label="Report modes"><button type="button" role="tab" aria-selected={section === "catalog"} onClick={() => setSection("catalog")}>Report catalog</button><button type="button" role="tab" aria-selected={section === "designer"} onClick={() => setSection("designer")}>Ad hoc designer</button></div>
+    {loading ? <p className="reports-empty">Loading reports…</p> : section === "designer" ? <>
+      {!designerCatalog.length ? <p className="reports-empty">No datasets are available for your permissions.</p> : <div className="reports-layout reports-designer-layout">
+        <section className="reports-panel reports-designer-panel">
+          <h2>Build a report</h2>
+          <label>Dataset<select value={datasetKey} onChange={(event) => { const next = designerCatalog.find((item) => item.key === event.target.value); datasetKeyRef.current = next?.key ?? ""; setDatasetKey(next?.key ?? ""); setDesignerColumns(next?.fields.slice(0, 6).map((field) => field.key) ?? []); setDesignerFilters([]); setDesignerSortBy(next?.fields[0]?.key ?? ""); setDesignerGroupBy([]); setDesignerPivotBy([]); setDefaultDesignerChart("table"); setDesignerAggregate("count"); setDesignerAggregateField(""); setDesignerResult(null); setSelectedDesignerId(""); setDesignerReportName(""); }}><option value="">Choose a dataset</option>{designerCatalog.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
+          {activeDataset && <><p className="reports-description">{activeDataset.description} Results use a fixed field catalog, location-scoped queries, and bounded previews.</p>
+            <fieldset className="reports-field-choices"><legend>Columns (choose up to 12)</legend>{activeDataset.fields.map((field) => <label key={field.key}><input type="checkbox" checked={designerColumns.includes(field.key)} onChange={(event) => setDesignerColumns((current) => event.target.checked ? current.length < 12 ? [...current, field.key] : current : current.filter((key) => key !== field.key))} />{field.label}</label>)}</fieldset>
+            <div className="reports-designer-subhead"><h3>Filters</h3><button type="button" className="button button-secondary" disabled={designerFilters.length >= 8} onClick={() => setDesignerFilters((current) => [...current, { field: activeDataset.fields[0]?.key ?? "", operator: "equals", value: "" }])}>Add filter</button></div>
+            {designerFilters.map((filter, index) => { const filterField = activeDataset.fields.find((field) => field.key === filter.field) ?? activeDataset.fields[0]; return <div className="reports-designer-filter" key={index}><select aria-label={`Filter field ${index + 1}`} value={filter.field} onChange={(event) => setDesignerFilters((current) => current.map((item, row) => row === index ? { ...item, field: event.target.value, operator: activeDataset.fields.find(field=>field.key===event.target.value)?.type==="multiselect"?"includes":"equals", value: "" } : item))}>{activeDataset.fields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select><select aria-label={`Filter operation ${index + 1}`} value={filter.operator} onChange={(event) => setDesignerFilters((current) => current.map((item, row) => row === index ? { ...item, operator: event.target.value as DesignerFilter["operator"] } : item))}>{filterField?.type==="multiselect"?<option value="includes">includes option</option>:<option value="equals">is</option>}{filterField?.type === "text" && <option value="contains">contains</option>}{filterField?.type !== "text" && filterField?.type !== "multiselect" && <><option value="gt">greater than</option><option value="gte">at least</option><option value="lt">less than</option><option value="lte">at most</option></>}</select>{filterField?.type==="multiselect"?<select aria-label={`Filter value ${index+1}`} value={filter.value} onChange={event=>setDesignerFilters(current=>current.map((item,row)=>row===index?{...item,value:event.target.value}:item))}><option value="">Choose an option</option>{filterField.options?.map(option=><option key={option}>{option}</option>)}</select>:<input aria-label={`Filter value ${index + 1}`} type={filterField?.type === "datetime" ? "datetime-local" : filterField?.type === "date" ? "date" : filterField?.type === "number" ? "number" : "text"} title={filterField?.type === "datetime" ? department.timeZone : undefined} step={filterField?.type === "datetime" ? 1 : filterField?.type === "number" ? (filterField.fractional || filterField.key.startsWith("custom_") ? "any" : 1) : undefined} value={filter.value} onChange={(event) => setDesignerFilters((current) => current.map((item, row) => row === index ? { ...item, value: event.target.value } : item))} />}<button type="button" className="reports-filter-remove" aria-label={`Remove filter ${index + 1}`} onClick={() => setDesignerFilters((current) => current.filter((_, row) => row !== index))}>×</button></div>; })}
+            <div className="reports-date-filters"><label>Sort by<select value={designerSortBy} onChange={(event) => setDesignerSortBy(event.target.value)}>{activeDataset.fields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select></label><label>Order<select value={designerDirection} onChange={(event) => setDesignerDirection(event.target.value as "asc" | "desc")}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label></div>
+            <ReportAxisFields axis="row" keys={designerGroupBy} fields={activeDataset.fields} blockedKeys={designerPivotBy} onChange={(keys) => {
+              setDesignerGroupBy(keys);
+              if (!keys.length) setDesignerPivotBy([]);
+              if (!designerAggregateField) setDesignerAggregateField(activeDataset.fields.find((field) => field.type === "number")?.key ?? "");
+            }} />
+            {designerGroupBy.length > 0 && <ReportAxisFields axis="column" keys={designerPivotBy} fields={activeDataset.fields} blockedKeys={designerGroupBy} onChange={setDesignerPivotBy} />}
+            {designerGroupBy.length > 0 && <div className="reports-date-filters"><label>Aggregate<select value={designerAggregate} onChange={(event) => setDesignerAggregate(event.target.value as "count" | "sum" | "average")}><option value="count">Count rows</option><option value="sum" disabled={!activeDataset.fields.some((field) => field.type === "number")}>Sum</option><option value="average" disabled={!activeDataset.fields.some((field) => field.type === "number")}>Average</option></select></label>{designerAggregate !== "count" && <label>Numeric field<select value={designerAggregateField} onChange={(event) => setDesignerAggregateField(event.target.value)}>{activeDataset.fields.filter((field) => field.type === "number").map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select></label>}</div>}
+            {designerGroupBy.length > 0 && <label>Default result view<select value={defaultDesignerChart} onChange={(event) => setDefaultDesignerChart(event.target.value as ReportChartType)}><ChartTypeOptions /></select></label>}
+            <div className="reports-designer-actions"><button className="button button-primary" type="button" onClick={() => void previewDesigner()} disabled={designerRunning || designerColumns.length === 0}><Play size={16} />{designerRunning ? "Running…" : "Preview report"}</button><input aria-label="Report name" maxLength={120} value={designerReportName} onChange={(event) => setDesignerReportName(event.target.value)} placeholder="Name this report" /><label className="reports-share-option"><input type="checkbox" checked={shareDesignerReport} onChange={(event) => setShareDesignerReport(event.target.checked)} />Share with users authorized for this dataset</label><button className="button button-secondary" type="button" onClick={() => void saveDesigner()} disabled={!designerReportName.trim() || !designerColumns.length}><Save size={15} />{selectedDesignerId ? "Update" : "Save"}</button>{selectedDesignerId && <button className="button button-secondary" type="button" onClick={() => { setSelectedDesignerId(""); setDesignerReportName(""); }}>Save as new</button>}</div>
+          </>}
+        </section>
+        <aside className="reports-panel reports-saved"><h2>Saved designs</h2>{savedDesigner.length ? <ul>{savedDesigner.map((item) => <li key={item.id}><button type="button" className="reports-saved-open" onClick={() => loadDesigner(item)}>{item.name}<small>{designerCatalog.find((dataset) => dataset.key === item.definition.dataset)?.title ?? item.definition.dataset} · {item.shareScope === "department" ? "Shared with dataset-authorized users" : "Private"}</small></button>{item.canEdit && <button className="reports-sharing-button" type="button" aria-label={item.shareScope === "department" ? `Make ${item.name} private` : `Share ${item.name}`} onClick={() => void setDesignerSharing(item)}>{item.shareScope === "department" ? "Make private" : "Share"}</button>}{item.canEdit && <button className="reports-delete" type="button" aria-label={`Delete ${item.name}`} onClick={() => void removeDesigner(item)}><Trash2 size={15} /></button>}</li>)}</ul> : <p className="reports-description">Saved designs are private to your account unless you choose to share them.</p>}<ScheduleList items={savedDesigner.filter((item) => item.canEdit && (canManageReports || item.scheduleDays || item.runHistory?.length))} canManage={canManageReports} onRefresh={refreshDesignerRunStatus} onChange={changeDesignerSchedule} onOpen={openScheduledDesignerResult} /></aside>
+      </div>}
+      {designerResult && <section className="reports-results"><div className="reports-results-heading"><div><h2>{designerResult.title}</h2><p>{designerResult.totalRows} rows · previewing {designerResult.rows.length} · generated {new Date(designerResult.generatedAt).toLocaleString()}{designerResult.capped ? " · dataset capped at 5,000 source rows" : ""}</p></div><div className="reports-export-actions"><button className="button button-secondary" type="button" onClick={downloadDesignerCsv}><Download size={16} />Export preview CSV</button><button className="button button-secondary" type="button" disabled={exportingWorkbook} onClick={() => void downloadWorkbook(designerWorkbook.current, "ad-hoc-" + designerResult.dataset)}>Export XLSX</button><button className="button button-secondary" type="button" onClick={() => downloadPrintableReport(designerResult)}>Print-ready HTML</button></div></div>{designerResult.chartType && designerResult.rows.length > 0 && <DesignerChart key={designerResult.generatedAt} report={designerResult} defaultType={designerResult.chartType} />}{designerResult.rows.length ? <div className="reports-table-wrap"><table><thead><tr>{designerResult.columns.map((column) => <th scope="col" key={column.key}>{column.label}</th>)}</tr></thead><tbody>{designerResult.rows.map((row, index) => <tr key={index}>{designerResult.columns.map((column, columnIndex) => { const value = row[column.key] === null || row[column.key] === undefined ? "—" : String(row[column.key]); return designerResult.chartType && (designerResult.chartCategoryKeys?.includes(column.key) ?? columnIndex === 0) ? <th key={column.key} scope="row">{value || "(Blank)"}</th> : <td key={column.key}>{value}</td>; })}</tr>)}</tbody></table></div> : <p className="reports-empty">No rows match this report.</p>}</section>}
+    </> : definitions.length === 0 ? <p className="reports-empty">No reports are available for your permissions. Ask an administrator for Reports access and the relevant People, Groups, Events or Finance permissions.</p> : <div className="reports-layout">
+      <section className="reports-panel">
+        <h2>Choose a report</h2>
+        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setResult(null); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
+        {selected && <p className="reports-description">{selected.description}</p>}
+        {["people-directory", "people-consent-history", "people-status-changes", "people-first-contact-trend", "people-membership-growth", "group-growth", "group-type-development", "group-meeting-attendance", "group-attendance-by-role", "group-meeting-feedback", "group-lifecycle", "event-attendance", "event-recorded-facts-monthly", "event-staffing", "event-absence-conflicts", "event-service-plan", "event-registration-summary", "event-registration-details", "check-in-trend", "visitor-follow-up", "worship-song-usage", "worship-ccli-usage", "resource-bookings", "resource-utilization", "finance-account-summary", "finance-donor-giving"].includes(reportKey) && <div className="reports-date-filters"><label>From<input required={reportKey === "event-absence-conflicts" || reportKey === "group-growth" || reportKey === "people-membership-growth"} type="date" value={filters.from ?? ""} onChange={(event) => setFilter("from", event.target.value)} /></label><label>To<input required={reportKey === "event-absence-conflicts" || reportKey === "group-growth" || reportKey === "people-membership-growth"} type="date" value={filters.to ?? ""} onChange={(event) => setFilter("to", event.target.value)} /></label></div>}
+        {reportKey === "people-membership-growth" && <p className="reports-description">
+          Counts use the site's time zone and stop at the last selected day of each month. Unknown includes active profiles whose historical status has no consistent audit evidence.
+        </p>}
+        {reportKey === "worship-song-usage" && <div className="reports-date-filters">
+          <label>Break down by
+            <select value={filters.songBreakdown ?? ""} onChange={event => setFilter("songBreakdown", event.target.value)}>
+              <option value="">Overall</option><option value="calendar">Community calendar and campus</option>
+            </select>
+          </label>
+        </div>}
+        {reportKey === "people-first-contact-trend" && <small>Choose a start and end date, up to 731 calendar days.</small>}
+        {reportKey === "group-attendance-by-role" && <small>Choose a start and end date, up to 731 calendar days. Roles appear as Unknown when the records cannot establish a stable role for the meeting date.</small>}
+        {reportKey === "event-recorded-facts-monthly" && <small>Choose a start and end date, up to 731 calendar days. Collection totals are shown separately for each currency.</small>}
+        {reportKey === "group-type-development" && <>
+          <label>Historical group type<select value={filters.groupType ?? ""} onChange={(event) => setFilter("groupType", event.target.value)}>
+            <option value="">All group types</option><option value="unknown">Unknown</option><option value="untyped">No type assigned</option>
+            {filters.groupType?.startsWith("name:") && !historicalGroupTypes.includes(filters.groupType.slice(5))
+              && <option value={filters.groupType}>{filters.groupType.slice(5)}</option>}
+            {historicalGroupTypes.map(type => <option key={type} value={`name:${type}`}>{type}</option>)}
+          </select></label>
+          <small>Choose a start and end date, up to 731 calendar days. Unknown means the group type could not be established at the time of the change.</small>
+        </>}
+        {(reportKey === "group-growth" || reportKey === "group-type-development") && <>
+          <label>Group by<select value={filters.period ?? "month"} onChange={(event) => setFilter("period", event.target.value)}>
+            <option value="month">Month</option><option value="week">Week starting Monday</option>
+          </select></label>
+          <p>Based on audited changes for existing groups. Reversed changes within a period cancel out. The first and last periods can be partial.</p>
+        </>}
+        {reportKey === "people-directory" && <label>Person status<select value={filters.status ?? ""} onChange={(event) => setFilter("status", event.target.value)}><option value="">All statuses</option><option value="member">Member</option><option value="visitor">Visitor</option></select></label>}
+        {["group-roster", "group-leaders", "group-hierarchy", "group-growth", "group-meeting-attendance", "group-attendance-by-role", "group-meeting-feedback"].includes(reportKey) && <label>Group{reportKey === "group-roster" ? " (required)" : " (optional)"}<select required={reportKey === "group-roster"} value={filters.groupId ?? ""} onChange={(event) => setFilter("groupId", event.target.value)}><option value="">{reportKey === "group-roster" ? "Choose a group" : "All groups"}</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}
+        {reportKey === "visitor-follow-up" && <label>Follow-up state<select value={filters.followUpStatus ?? ""} onChange={(event) => setFilter("followUpStatus", event.target.value)}><option value="">All states</option><option value="needed">Needed</option><option value="done">Done</option><option value="not_needed">Not needed</option></select></label>}
+        {reportKey === "finance-budget-vs-actual" && <label>Accounting year (optional)<input type="number" min={1900} max={2200} value={filters.accountingYear ?? ""} onChange={(event) => setFilter("accountingYear", event.target.value)} placeholder="All years" /></label>}
+        <button className="button button-primary" type="button" onClick={() => void runReport()} disabled={running || !reportKey || (reportKey === "event-absence-conflicts" && (!filters.from || !filters.to || filters.to < filters.from || Date.parse(`${filters.to}T00:00:00Z`) - Date.parse(`${filters.from}T00:00:00Z`) > 366 * 86_400_000))}><Play size={16} />{running ? "Running…" : "Run report"}</button>
+        {canManageReports && reportKey && <form className="reports-save-form" onSubmit={(event) => void saveDefinition(event)}><label>Save this definition<input maxLength={120} value={savedName} onChange={(event) => setSavedName(event.target.value)} placeholder="e.g. Monthly visitor follow-up" /></label><label className="reports-share-option"><input type="checkbox" checked={shareSavedReport} onChange={(event) => setShareSavedReport(event.target.checked)} />Share with users authorized for this report</label><button className="button button-secondary" type="submit" disabled={!savedName.trim()}><Save size={15} />Save</button></form>}
+      </section>
+      <aside className="reports-panel reports-saved"><h2>Saved reports</h2>{saved.length ? <ul>{saved.map((item) => <li key={item.id}><button type="button" className="reports-saved-open" onClick={() => { setReportKey(item.reportKey); setFilters(item.filters ?? {}); setResult(null); }}>{item.name}<small>{definitions.find((definition) => definition.key === item.reportKey)?.title} · {item.shareScope === "department" ? "Shared with report-authorized users" : "Private"}</small></button>{item.canEdit && <button className="reports-sharing-button" type="button" aria-label={item.shareScope === "department" ? `Make ${item.name} private` : `Share ${item.name}`} onClick={() => void setDefinitionSharing(item)}>{item.shareScope === "department" ? "Make private" : "Share"}</button>}{item.canEdit && <button className="reports-delete" type="button" aria-label={`Delete ${item.name}`} onClick={() => void deleteDefinition(item)}><Trash2 size={15} /></button>}</li>)}</ul> : <p className="reports-description">Saved report definitions will appear here.</p>}<ScheduleList items={saved.filter((item) => item.scheduleDays !== undefined && (canManageReports || item.scheduleDays || item.runHistory?.length))} canManage={canManageReports} onRefresh={refreshRunStatus} onChange={changeSchedule} onOpen={openScheduledResult} /></aside>
+    </div>}
+    {result && <section className="reports-results"><div className="reports-results-heading"><div><h2>{result.title}</h2><p>{result.rows.length} rows · generated {new Date(result.generatedAt).toLocaleString()}</p></div><div className="reports-export-actions"><button className="button button-secondary" type="button" onClick={downloadCsv}><Download size={16} />Export CSV</button><button className="button button-secondary" type="button" disabled={exportingWorkbook} onClick={() => void downloadWorkbook(reportWorkbook.current, result.reportKey)}>Export XLSX</button><button className="button button-secondary" type="button" onClick={() => downloadPrintableReport(result)}>Print-ready HTML</button></div></div>{result.rows.length ? <div className="reports-table-wrap"><table><thead><tr>{result.columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column.key}>{row[column.key] === null || row[column.key] === undefined ? "—" : String(row[column.key])}</td>)}</tr>)}</tbody></table></div> : <p className="reports-empty">No rows match these filters.</p>}</section>}
+  </main>;
+}
+
+
+function ScheduleList<T extends ScheduleFields & { id: string; name: string }>({ items, canManage, onRefresh, onChange, onOpen }: {
+  items: T[];
+  canManage: boolean;
+  onRefresh: () => Promise<void>;
+  onChange: (item: T, days: 1 | 7 | null, notifyWhenReady?: boolean, runNow?: boolean) => Promise<void>;
+  onOpen: (item: T) => Promise<void>;
+}) {
+  return <>{items.length > 0 && <section className="reports-schedules">
+        <h3>Report schedules</h3>
+        <button className="button button-secondary" type="button" onClick={() => void onRefresh()}>Refresh run status</button>
+        {items.map((item) => <div key={item.id}>
+          <strong>{item.name}</strong>
+          {canManage && <label>Repeat<select value={item.scheduleDays ?? ""} onChange={(event) => {
+            const days = event.target.value;
+            void onChange(item, days === "1" ? 1 : days === "7" ? 7 : null);
+          }}>
+            <option value="">Off</option><option value="1">Every 24 hours</option><option value="7">Every 7 days</option>
+          </select></label>}
+          {canManage && item.scheduleDays && <label><input type="checkbox" checked={item.notifyWhenReady ?? false} onChange={(event) => {
+            void onChange(item, item.scheduleDays ?? null, event.target.checked);
+          }} /> Notify me in the inbox when a result is ready</label>}
+          {canManage && (item.scheduleDays === 1 || item.scheduleDays === 7) && <button className="button button-secondary" type="button" onClick={() => void onChange(item, item.scheduleDays ?? null, undefined, true)}>Queue run now</button>}
+          {item.nextRunAt && <small>Next run {new Date(item.nextRunAt).toLocaleString()}</small>}
+          {item.lastRunAt && <small>Last attempt {new Date(item.lastRunAt).toLocaleString()} · {item.lastRunStatus ? scheduleStatusLabels[item.lastRunStatus] : "Unknown"}</small>}
+          {!!item.runHistory?.length && <details><summary>Run history</summary><ol>{item.runHistory.map((run, index) => <li key={`${run.ranAt}:${index}`}><time dateTime={run.ranAt}>{new Date(run.ranAt).toLocaleString()}</time> · {scheduleStatusLabels[run.status] ?? "Unknown"}</li>)}</ol></details>}
+          {item.lastRunStatus === "ready" && <button className="button button-secondary" type="button" onClick={() => void onOpen(item)}>Open scheduled result</button>}
+        </div>)}
+      </section>}</>;
+}

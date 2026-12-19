@@ -1,0 +1,138 @@
+import { scheduleServicePlan, servicePlanHeadingDurations, type ServicePlanItem, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
+import { effectiveServicePlanRoles, servicePlanResponsibilityText } from "./service-plan-responsibility-ui";
+import { printHtml } from "./service-exports";
+
+interface ServicePlanPrintOptions {
+  title: string;
+  plan: ServicePlanItem[];
+  eventStartTime?: string;
+  songs: WorshipSong[];
+  context?: string;
+  cancelled?: boolean;
+  responsible?: string;
+  assigneesForRole?: (role: string) => string[];
+  responsiblesForItem?: (item: ServicePlanItem) => string[];
+}
+
+export function servicePlanSectionHeading(plan: ServicePlanItem[], index: number): string | undefined {
+  if (plan[index].isSectionHeading) return undefined;
+  const section = plan[index].section?.trim() || undefined;
+  const previous = plan[index - 1]?.section?.trim() || undefined;
+  return section !== previous ? section ?? "Unsectioned items" : undefined;
+}
+
+export function servicePlanSongDetails(song: WorshipSong, arrangement?: WorshipSongArrangement): string {
+  const key = arrangement?.key || song.defaultKey;
+  const bpm = arrangement?.bpm ?? song.bpm;
+  const meter = arrangement?.timeSignature || song.timeSignature;
+  return [song.title, arrangement?.name, key && `Key: ${key}`, bpm && `${bpm} BPM`, meter].filter(Boolean).join(" · ");
+}
+type ServicePlanPrintRow = { section: string } | {
+  number: number; start: string; minutes: string | number; title: string; notes?: string;
+  roles: string; assignedNames: string; responsibilityText?: string; songDetails: string;
+};
+
+function printSectionDuration(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder ? `${minutes} min ${remainder} sec` : `${minutes} min`;
+}
+
+function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, responsiblesForItem }: ServicePlanPrintOptions) {
+  const timing = scheduleServicePlan(plan, eventStartTime);
+  const headingDurations = servicePlanHeadingDurations(plan);
+  const songById = new Map(songs.map(song => [song.id, song]));
+  let number = 0;
+  return plan.flatMap<ServicePlanPrintRow>((item, index) => {
+    if (item.isSectionHeading) {
+      const duration = printSectionDuration(headingDurations.get(index) ?? 0);
+      const label = item.sectionDurationSeconds === undefined ? "Total" : "Planned";
+      const title = item.songRestricted ? "Restricted song" : item.title;
+      return [{ section: `${title} · ${label} ${duration}` }];
+    }
+    const song = item.songRestricted || !item.songId ? undefined : songById.get(item.songId);
+    const arrangement = song?.arrangements.find((candidate) => candidate.id === item.arrangementId);
+    const songDetails = song ? [servicePlanSongDetails(song, arrangement), song.authors].filter(Boolean).join(" · ") : "";
+    const roles = effectiveServicePlanRoles(item);
+    const assignedNames = [...new Set([...roles.flatMap((role) => assigneesForRole?.(role) ?? []), ...(responsiblesForItem?.(item) ?? [])])];
+    const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);
+    const scheduled = timing?.[index];
+    const start = scheduled ? `${scheduled.dayOffset ? `${scheduled.dayOffset > 0 ? "+" : ""}${scheduled.dayOffset}d ` : ""}${scheduled.startTime}`
+      : item.timing ? item.timing === "before-service" ? "Before service" : "Service" : item.startTime ?? "";
+    const section = servicePlanSectionHeading(plan, index);
+    return [...(section ? [{ section }] : []), {
+      number: ++number,
+      start,
+      minutes: item.durationMinutes ?? "",
+      title: item.songRestricted ? "Restricted song" : item.title,
+      notes: item.songRestricted ? undefined : item.notes,
+      roles: roles.join(", "),
+      assignedNames: assignedNames.join(", "),
+      responsibilityText,
+      songDetails,
+    }];
+  });
+}
+
+const agendaColumns = ["#", "Start", "Minutes", "Item", "Responsibility", "Song"];
+
+export async function downloadServicePlanPdf(options: ServicePlanPrintOptions, filename: string) {
+  const { downloadServiceTablePdf } = await import("./service-table-pdf");
+  await downloadServiceTablePdf({
+    title: options.title,
+    context: [options.context ?? "", options.responsible ? "Responsible person: " + options.responsible : ""],
+    notice: options.cancelled ? "Cancelled" : undefined,
+    headings: agendaColumns,
+    widths: ["5%", "8%", "7%", "36%", "23%", "21%"],
+    rows: servicePlanPrintRows(options).map(row => "section" in row ? row : { cells: [
+      String(row.number), row.start, String(row.minutes),
+      { main: row.title, detail: row.notes ? [row.notes] : [] },
+      [row.roles, row.assignedNames, row.responsibilityText].filter(Boolean).join("\n"),
+      row.songDetails,
+    ] }),
+  }, filename);
+}
+
+export function servicePlanPrintHtml(options: ServicePlanPrintOptions): string {
+  const { title, context, cancelled, responsible } = options;
+  const rows = servicePlanPrintRows(options).map((row, index) => {
+    if ("section" in row) {
+      return `${index === 0 ? "" : "</tbody><tbody>"}<tr><th scope="rowgroup" colspan="6">${printHtml(row.section)}</th></tr>`;
+    }
+    return `<tr><td>${row.number}</td><td>${printHtml(row.start)}</td>
+      <td>${printHtml(row.minutes)}</td><td><strong>${printHtml(row.title)}</strong>${row.notes ? `<div class="notes">${printHtml(row.notes)}</div>` : ""}</td>
+      <td>${printHtml(row.roles)}${row.assignedNames ? `<div>${printHtml(row.assignedNames)}</div>` : ""}${row.responsibilityText ? `<div class="notes">${printHtml(row.responsibilityText)}</div>` : ""}</td>
+      <td>${printHtml(row.songDetails)}</td></tr>`;
+  });
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Service run sheet</title>
+      <style>
+        @page { margin: 14mm; }
+        body { font: 12px/1.4 Arial, sans-serif; color: #17211a; }
+        h1 { margin-bottom: 0; }
+        table { width: 100%; border-collapse: collapse; }
+        thead { display: table-header-group; }
+        tr { break-inside: avoid; }
+        th, td { border: 1px solid #aaa; padding: 6px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+        th { background: #eee; }
+        .notes { white-space: pre-wrap; margin-top: 4px; }
+        @media print { button { display: none; } }
+      </style></head><body>
+      <button type="button" id="print-run-sheet">Print run sheet</button>
+      <h1>${printHtml(title)}</h1>${context ? `<p>${printHtml(context)}</p>` : ""}
+      ${cancelled ? "<p><strong>Cancelled</strong></p>" : ""}
+      ${responsible ? `<p>Responsible person: ${printHtml(responsible)}</p>` : ""}
+      <table><caption>Service run sheet</caption><thead><tr>${agendaColumns.map(heading => `<th scope="col">${heading}</th>`).join("")}</tr></thead>
+      <tbody>${rows.join("")}</tbody></table></body></html>`;
+}
+
+export function openServicePlanPrint(options: ServicePlanPrintOptions): boolean {
+  const popup = window.open("", "_blank", "popup");
+  if (!popup) return false;
+  popup.opener = null;
+  popup.document.open();
+  popup.document.write(servicePlanPrintHtml(options));
+  popup.document.close();
+  popup.document.getElementById("print-run-sheet")?.addEventListener("click", () => popup.print());
+  popup.focus();
+  return true;
+}

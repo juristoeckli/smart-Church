@@ -1,0 +1,70 @@
+import { useState } from "react";
+
+type StaffingRefreshResult = {
+  imported?: number;
+  redacted?: number;
+  reviewRequired?: number;
+  catalog?: "complete" | "limited";
+  status?: "updated" | "current" | "no_visible_staffing" | "review_required";
+  error?: string;
+  code?: string;
+};
+
+export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, t }: {
+  eventId: string;
+  departmentId: string;
+  csrfToken: string;
+  onRefreshed: () => Promise<void>;
+  t: (key: string) => string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [messages, setMessages] = useState<string[]>([]);
+  const [error, setError] = useState("");
+
+  async function refresh() {
+    if (busy) return;
+    setBusy(true);
+    setMessages([]);
+    setError("");
+    try {
+      const response = await fetch("/api/modules/sync/churchtools/events/" + encodeURIComponent(eventId) + "/staffing", {
+        method: "POST",
+        headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken },
+      });
+      const result = await response.json().catch(() => null) as StaffingRefreshResult | null;
+      if (!response.ok || !result) {
+        throw new Error(result?.code === "role_catalog_unavailable"
+          ? t("The ChurchTools role catalog is unavailable. Check the integration account’s service permissions.")
+          : result?.error ?? t("Could not refresh ChurchTools staffing."));
+      }
+
+      const added = result.imported ?? 0;
+      const redacted = result.redacted ?? 0;
+      const review = result.reviewRequired ?? 0;
+      const updates: string[] = [];
+      if (added) updates.push(t("Added {count} ChurchTools staffing positions.").replace("{count}", String(added)));
+      if (redacted) updates.push(t("Updated {count} positions with concealed assignees.").replace("{count}", String(redacted)));
+      if (review) updates.push(t("Some ChurchTools staffing positions need review ({count}).").replace("{count}", String(review)));
+      if (result.catalog === "limited") {
+        updates.push(t("ChurchTools returned an incomplete role catalog. Some positions may be missing details."));
+      }
+      if (result.status === "current" && !updates.length) updates.push(t("All visible ChurchTools staffing positions are already represented."));
+      if (result.status === "no_visible_staffing" || !result.status && !added) {
+        updates.push(t("ChurchTools returned no visible staffing positions for this event."));
+      }
+      if (added || redacted) await onRefreshed();
+      setMessages(updates);
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? cause.message : t("Could not refresh ChurchTools staffing."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="stack">
+    <button type="button" className="button button-secondary" disabled={busy}
+      onClick={() => void refresh()}>{t(busy ? "Refreshing staffing…" : "Refresh ChurchTools staffing")}</button>
+    {messages.length > 0 && <ul role="status">{messages.map(message => <li key={message}>{message}</li>)}</ul>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}

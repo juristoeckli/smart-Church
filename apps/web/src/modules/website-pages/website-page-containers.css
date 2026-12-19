@@ -1,0 +1,99 @@
+.website-container-fields,
+.website-container-tab-editor,
+.website-container-nested-fields {
+  display: grid;
+  gap: .55rem;
+  min-width: 0;
+}
+
+.website-container-nested-fields {
+  padding-inline-start: .65rem;
+  border-inline-start: 2px solid var(--line, currentColor);
+}
+
+.website-container-fields .website-container-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+}
+
+.website-container-tab-order {
+  display: grid;
+  gap: .5rem;
+  list-style: none;
+  margin-block: .4rem;
+  padding: 0;
+}
+
+.website-container-tab-order > li,
+.website-container-tab-list {
+  display: flex;
+  gap: .45rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.website-container-tab-order .website-page-actions {
+  margin-top: 0;
+}
+
+.website-container-tab-order [aria-pressed="true"],
+.website-container-tab-list [aria-selected="true"] {
+  outline: 2px solid var(--preview-accent, var(--accent, currentColor));
+  outline-offset: 2px;
+}
+
+.website-container-tab-list {
+  margin-block: .65rem;
+}
+
+.website-container-tab-list > button,
+.website-container-tab-order > li > button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.website-container-section-preview,
+.website-container-disclosure-preview,
+.website-container-tabs-preview {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.website-container-disclosure-preview > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.website-container-disclosure-preview > summary:focus-visible {
+  outline: 2px solid var(--preview-accent, var(--accent, currentColor));
+  outline-offset: 2px;
+}
+
+.website-container-section-preview {
+  --section-canvas: var(--preview-canvas, var(--canvas, Canvas));
+  --section-panel: var(--preview-panel, var(--panel, Canvas));
+  --section-ink: var(--preview-ink, var(--ink, CanvasText));
+  --section-accent: var(--preview-accent, var(--accent, Highlight));
+  background: var(--section-canvas);
+  color: var(--section-ink);
+  border: 1px solid var(--preview-line, var(--line, currentColor));
+  border-radius: .45rem;
+  padding: .65rem;
+}
+
+.website-container-section-preview[data-tone="panel"] { background: var(--section-panel); }
+.website-container-section-preview[data-tone="accent"] { background: var(--section-accent); color: var(--section-canvas); }
+
+.website-container-preview-content {
+  display: grid;
+  min-width: 0;
+  gap: .55rem;
+  padding-block: .45rem;
+}
+
+.website-container-preview-content[hidden] { display: none; }

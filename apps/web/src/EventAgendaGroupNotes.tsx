@@ -1,0 +1,206 @@
+import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, Pencil, Plus, X } from "lucide-react";
+
+type Column = { key: string; label: string };
+type ItemNote = { itemId: string; category: string; categoryKey?: string; note: string };
+type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: boolean; error?: string;
+  columns: Column[]; columnOptions: Column[]; columnSelection: string[] | null; ownerId: string };
+type AgendaRow = { itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
+  title: string; item: ReactNode; responsibility: ReactNode };
+type Edit = { itemId: string; key: string; baseNote: string | null; value: string };
+
+const maximumColumns = 20;
+const noteKey = (id: string, key: string) => id + ":" + key;
+
+export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, t }: {
+  eventId: string; departmentId: string; csrfToken: string;
+  rows: AgendaRow[]; t: (message: string) => string;
+}) {
+  const [payload, setPayload] = useState<NotesPayload>();
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [draftColumns, setDraftColumns] = useState<string[]>([]);
+  const [addColumn, setAddColumn] = useState("");
+  const [edit, setEdit] = useState<Edit>();
+  const path = "/api/events/" + encodeURIComponent(eventId) + "/agenda-group-notes";
+  const load = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch(path, { headers: { "x-department-id": departmentId }, cache: "no-store", signal });
+      const result = await response.json() as NotesPayload;
+      if (!response.ok || !Array.isArray(result.notes)) {
+        throw new Error(result.error ?? "Could not load run-sheet notes.");
+      }
+      if (signal?.aborted) return;
+      const legacyColumns = () => [...new Map(result.notes.map(note => {
+        const key = note.categoryKey ?? note.category.toLowerCase();
+        return [key, { key, label: note.category }] as const;
+      })).values()];
+      const next = Array.isArray(result.columns) ? result : { ...result, columns: legacyColumns(),
+        columnOptions: [], canManage: false, columnSelection: null, ownerId: eventId };
+      setPayload(next);
+      setDraftColumns((next.columnSelection ?? next.columns.map(column => column.key)).slice(0, maximumColumns));
+      setAddColumn("");
+    } catch (cause) {
+      if (!signal?.aborted) setError(cause instanceof Error ? cause.message : "Could not load run-sheet notes.");
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [departmentId, eventId, path]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+
+  const notes = new Map((payload?.notes ?? []).map(note => [noteKey(note.itemId, note.categoryKey ?? note.category.toLowerCase()), note.note]));
+  const importedColumns = [...new Set((payload?.importedNotes ?? []).map(note => note.category))].sort((left, right) => left.localeCompare(right));
+  const importedCells = new Map<string, string[]>();
+  for (const note of payload?.importedNotes ?? []) {
+    const key = noteKey(note.itemId, note.category);
+    const previous = importedCells.get(key);
+    if (previous) previous.push(note.note);
+    else importedCells.set(key, [note.note]);
+  }
+  const columns = payload?.columns ?? [];
+  const options = payload?.columnOptions ?? [];
+  const labels = new Map(options.map(column => [column.key, column.label]));
+  const choices = options.filter(option => !draftColumns.includes(option.key));
+  const saved = (payload?.columnSelection ?? columns.map(column => column.key)).slice(0, maximumColumns);
+  const draftChanged = saved.length !== draftColumns.length || saved.some((key, index) => draftColumns[index] !== key);
+  const working = busy || loading;
+  const managingColumns = working || Boolean(edit);
+  const canManage = payload?.canManage === true;
+
+  async function save(url: string, body: Record<string, unknown>) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(url, { method: "PUT",
+        headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
+        body: JSON.stringify(body) });
+      if (!response.ok) {
+        const failure = await response.json() as { error?: string };
+        throw new Error(failure.error ?? "Could not save the run sheet.");
+      }
+      setEdit(undefined);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save the run sheet.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function saveColumns(next: string[] | null) {
+    if (!payload?.canManage || working || edit) return;
+    void save(path + "/columns", { columns: next, expectedColumns: payload.columnSelection, expectedOwnerId: payload.ownerId });
+  }
+
+  function reorder(index: number, step: number) {
+    const next = [...draftColumns];
+    [next[index], next[index + step]] = [next[index + step], next[index]];
+    setDraftColumns(next);
+  }
+
+  function writeNote(note: string) {
+    if (!payload?.canManage || !edit || working) return;
+    void save(path + "/" + encodeURIComponent(edit.itemId), {
+      category: edit.key, note, expectedNote: edit.baseNote, expectedOwnerId: payload.ownerId,
+    });
+  }
+
+  function saveNote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (edit) writeNote(edit.value);
+  }
+
+  return <>
+    {loading && <p role="status">{t("Loading run-sheet notes…")}</p>}
+    {error && <p role="alert" className="event-agenda-notes-error">{t(error)} <button className="button button-secondary"
+      type="button" disabled={working} onClick={() => { setEdit(undefined); void load(); }}>{t("Reload run sheet")}</button></p>}
+    {canManage && options.length > 0 && <details className="event-agenda-column-settings">
+      <summary>{t("Set run-sheet columns")}</summary>
+      {payload.ownerId !== eventId && <p>{t("Column changes apply to every event using this shared run sheet.")}</p>}
+      {draftColumns.length > 0 && <ol className="event-agenda-column-order">{draftColumns.map((key, index) => {
+        const label = labels.get(key) ?? key;
+        return <li key={key}><span>{label}</span><div>
+          <button type="button" className="icon-button" aria-label={t("Move column earlier") + " · " + label}
+            disabled={managingColumns || index === 0} onClick={() => reorder(index, -1)}><ArrowUp size={14} /></button>
+          <button type="button" className="icon-button" aria-label={t("Move column later") + " · " + label}
+            disabled={managingColumns || index === draftColumns.length - 1} onClick={() => reorder(index, 1)}><ArrowDown size={14} /></button>
+          <button type="button" className="icon-button" aria-label={t("Remove column") + " · " + label}
+            disabled={managingColumns} onClick={() => setDraftColumns(current => current.filter(item => item !== key))}><X size={14} /></button>
+        </div></li>;
+      })}</ol>}
+      {choices.length > 0 && draftColumns.length < maximumColumns && <div className="event-agenda-column-picker">
+        <label>{t("Staffing category")}<select value={addColumn} disabled={managingColumns} onChange={change => setAddColumn(change.target.value)}>
+          <option value="">{t("Choose a category")}</option>
+          {choices.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+        </select></label>
+        <button className="button button-secondary" type="button" disabled={!addColumn || managingColumns}
+          onClick={() => { setDraftColumns(current => [...current, addColumn]); setAddColumn(""); }}><Plus size={14} />{t("Add column")}</button>
+      </div>}
+      <div className="event-agenda-column-actions">
+        <button className="button button-primary" type="button" disabled={managingColumns || !draftChanged}
+          onClick={() => saveColumns(draftColumns)}>{t("Save columns")}</button>
+        {draftChanged && <button className="button button-secondary" type="button" disabled={managingColumns}
+          onClick={() => { setDraftColumns(saved); setAddColumn(""); }}>{t("Discard column changes")}</button>}
+        {payload.columnSelection !== null && <button className="button button-secondary" type="button" disabled={managingColumns}
+          onClick={() => saveColumns(null)}>{t("Show columns with notes automatically")}</button>}
+      </div>
+    </details>}
+    <div className="event-agenda-table-scroll" tabIndex={0} role="region" aria-label={t("Run-sheet table")}>
+      <table className="event-agenda-table">
+        <thead><tr>
+          <th scope="col">{t("Time")}</th><th scope="col">{t("Duration")}</th><th scope="col">{t("Item")}</th><th scope="col">{t("Responsible")}</th>
+          {columns.map(column => <th key={column.key} scope="col" className="event-agenda-category-cell">{column.label}</th>)}
+          {importedColumns.map(label => <th key={"import:" + label} scope="col" className="event-agenda-category-cell">
+            {label}<small>{t("Imported from ChurchTools")}</small>
+          </th>)}
+        </tr></thead>
+        <tbody>{rows.map((row, index) => row.isHeading
+          ? <tr className="event-agenda-table-section" key={row.itemId ?? index}>
+              <th colSpan={4 + columns.length + importedColumns.length} scope="row">
+                <span>{row.title}</span><span className="event-agenda-heading-duration">{row.duration}</span>
+              </th>
+            </tr>
+          : <Fragment key={row.itemId ?? index}>
+          {row.section && <tr className="event-agenda-table-section"><th colSpan={4 + columns.length + importedColumns.length}>{row.section}</th></tr>}
+          <tr>
+            <td>{row.time}</td><td>{row.duration}</td><th scope="row">{row.item}</th><td>{row.responsibility}</td>
+            {columns.map(({ key, label }) => {
+              const itemId = row.itemId;
+              const note = itemId ? notes.get(noteKey(itemId, key)) : undefined;
+              const active = edit?.itemId === itemId && edit?.key === key ? edit : undefined;
+              return <td key={key} className="event-agenda-category-cell">
+                {active ? <form className="event-agenda-cell-editor" onSubmit={saveNote}>
+                  <textarea autoFocus rows={3} maxLength={4000} disabled={working} value={active.value}
+                    aria-label={t("Note") + " · " + row.title + " · " + label}
+                    onChange={change => setEdit({ ...active, value: change.target.value })} />
+                  <div><button className="button button-primary" type="submit" disabled={working || active.value.trim() === (active.baseNote ?? "")}>{t("Save note")}</button>
+                    {active.baseNote !== null && <button className="button button-secondary" type="button" disabled={working}
+                      onClick={() => writeNote("")}>{t("Remove note")}</button>}
+                    <button className="button button-secondary" type="button" disabled={working} onClick={() => setEdit(undefined)}>{t("Cancel")}</button></div>
+                </form> : <>
+                  {note && <p>{note}</p>}
+                  {canManage && itemId && <button className="icon-button event-agenda-note-edit" type="button" disabled={working || Boolean(edit) || draftChanged}
+                    aria-label={t(note ? "Edit category note" : "Add category note") + " · " + row.title + " · " + label}
+                    onClick={() => setEdit({ itemId, key, baseNote: note ?? null, value: note ?? "" })}>
+                    {note ? <Pencil size={14} /> : <Plus size={14} />}
+                  </button>}
+                </>}
+              </td>;
+            })}
+            {importedColumns.map(label => <td key={"import:" + label} className="event-agenda-category-cell">
+              {row.itemId && importedCells.get(noteKey(row.itemId, label))?.map((note, noteIndex) => <p key={noteIndex}>{note}</p>)}
+            </td>)}
+          </tr>
+        </Fragment>)}</tbody>
+      </table>
+    </div>
+  </>;
+}

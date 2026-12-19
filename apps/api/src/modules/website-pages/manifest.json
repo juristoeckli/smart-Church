@@ -1,0 +1,11 @@
+{
+  "id": "website-pages",
+  "name": "Website Pages",
+  "version": "0.1.0",
+  "description": "Build and publish location-scoped website pages with managed navigation.",
+  "serverEntry": "./routes.ts",
+  "required": false,
+  "enabledByDefault": false,
+  "clientManaged": true,
+  "dependencies": { "required": [], "optional": [] }
+}

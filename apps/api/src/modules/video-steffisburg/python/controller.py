@@ -397,8 +397,10 @@ class Controller:
     def poll_encoder_states(self):
         pending = {}
         while True:
+            delay = 5
             try:
                 config = load_config()
+                delay = max(5, float(config['poll_interval_seconds']))
                 for site in config['sites']:
                     for encoder in site['encoders']:
                         if not encoder['ip']:
@@ -409,9 +411,9 @@ class Controller:
                 pending = {key: future for key, future in pending.items() if not future.done()}
             except (OSError, ValueError, KeyError):
                 pass
-            time.sleep(1)
+            time.sleep(delay)
 
-    def check_encoder(self, encoder, timeout):
+    def check_encoder(self, encoder, timeout, site_id=None):
         result = dict(encoder)
         result['ping'] = ping(encoder['ip'], timeout)
         result['state'] = {}
@@ -419,14 +421,25 @@ class Controller:
         result['streaming_settings'] = {'available': False, 'checked_at': None}
         if encoder['ip']:
             try:
-                with self.device_lock(encoder):
-                    result['state'] = encoder_request(encoder, timeout)
-                result['control'] = 'Connected'
-                try:
-                    result['streaming_settings'] = read_stream_summary(encoder, timeout)
-                except (OSError, ValueError, KeyError, TypeError):
-                    result['streaming_settings'] = {'available': False, 'checked_at': time.time(),
-                                                    'error': 'Streaming settings unavailable'}
+                live = None
+                if site_id:
+                    key = (site_id, encoder['id'], encoder['ip'], encoder['port'])
+                    with self.lock:
+                        live = self.live_encoder_states.get(key)
+                fresh_for = max(5, timeout * 2)
+                if live and time.time() - live.get('state_checked_at', 0) <= fresh_for:
+                    result.update(live)
+                else:
+                    with self.device_lock(encoder):
+                        result['state'] = encoder_request(encoder, timeout)
+                    result['control'] = 'Connected'
+                if result['control'] == 'Connected':
+                    try:
+                        with self.device_lock(encoder):
+                            result['streaming_settings'] = read_stream_summary(encoder, timeout)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        result['streaming_settings'] = {'available': False, 'checked_at': time.time(),
+                                                        'error': 'Streaming settings unavailable'}
             except (OSError, ValueError) as exc:
                 result['control'] = 'Unavailable'
                 result['error'] = str(exc)
@@ -439,7 +452,7 @@ class Controller:
                 jobs = []
                 for site in config['sites']:
                     router = self.pool.submit(ping, site['router_ip'], config['timeout_seconds'])
-                    encoders = [self.pool.submit(self.check_encoder, e, config['timeout_seconds']) for e in site['encoders']]
+                    encoders = [self.pool.submit(self.check_encoder, e, config['timeout_seconds'], site['id']) for e in site['encoders']]
                     devices = [self.pool.submit(self.check_device, d, config['timeout_seconds']) for d in site['devices']]
                     jobs.append((site, router, encoders, devices))
                 sites = [dict(site, router_status=router.result(), encoders=[e.result() for e in encoders], devices=[d.result() for d in devices]) for site, router, encoders, devices in jobs]

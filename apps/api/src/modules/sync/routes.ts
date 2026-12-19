@@ -2,8 +2,9 @@ import { createHash, createPublicKey, randomBytes, randomUUID } from "node:crypt
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
-import type { ModuleReplicationAdapter, ModuleServerContext } from "../module-sdk.js";
+import type { ModuleReplicationAdapter, ModuleServerContext, ReplicationRestoreContext } from "../module-sdk.js";
 import { canonicalRequest, canonicalResponse, fingerprintPublicKey, getIdentity, openFromPeer, protocolVersion, sealForPeer, signBytes, verifyBytes, type FederationIdentity } from "./federation-crypto.js";
+import { FederationChannels } from "./federation-channel.js";
 
 const adminPrefix = "/api/modules/sync/federation";
 const prefix = `${adminPrefix}/v1`;
@@ -13,9 +14,11 @@ const maxPeerBodyBytes = 1024 * 1024;
 const redundancyChunkBytes = 512 * 1024;
 const maxRedundancyBytes = 256 * 1024 * 1024;
 const pairAttempts = new Map<string, { count: number; expiresAt: number }>();
+let activeFederationChannels: FederationChannels | null = null;
+let federationInternalRequestToken = "";
 
 type IdentityPayload = FederationIdentity & { signature?: string };
-type PeerRow = { installation_id: string; display_name: string; base_url: string | null; public_key_pem: string; fingerprint: string; trust_state: "pending" | "trusted" | "revoked"; direction: "incoming" | "outgoing"; created_at: Date | string; approved_at: Date | string | null; last_seen_at: Date | string | null; last_error: string | null };
+type PeerRow = { installation_id: string; display_name: string; base_url: string | null; public_key_pem: string; fingerprint: string; trust_state: "pending" | "trusted" | "revoked"; direction: "incoming" | "outgoing"; outbound_enabled?: boolean; inbound_enabled?: boolean; created_at: Date | string; approved_at: Date | string | null; revoked_at: Date | string | null; last_seen_at: Date | string | null; last_error: string | null };
 type RemotePeerAddress = { base_url: string | null; installation_id: string; public_key_pem: string };
 type SyncRecord = { scope: "people_names" | "services"; sourceId: string; sourceRevision: string; record: Record<string, unknown> };
 const syncPageSize = 50;
@@ -57,6 +60,20 @@ function manifestKey(modules: RedundancyModuleManifestEntry[]) {
   return JSON.stringify([...modules].sort((left, right) => left.moduleId.localeCompare(right.moduleId)).map((module) => [module.moduleId, module.schemaVersion]));
 }
 
+function redundancySnapshotLockName(sourceDepartmentId: string, targetInstallationId: string, targetDepartmentId: string) {
+  return `smart-church-redundancy-push:${sourceDepartmentId}:${targetInstallationId}:${targetDepartmentId}`;
+}
+
+async function nextSnapshotRevision(pool: import("pg").Pool, departmentId: string, expectedEpoch: string) {
+  const result = await pool.query<{ site_epoch: string; snapshot_revision: string }>(
+    `UPDATE sync_site_redundancy SET snapshot_revision=snapshot_revision+1,updated_at=now()
+      WHERE department_id=$1 AND role='primary' AND site_epoch=$2
+      RETURNING site_epoch::text,snapshot_revision::text`, [departmentId, expectedEpoch],
+  );
+  if (!result.rowCount) throw new Error("The source site stopped being primary or changed epoch before its snapshot revision was reserved.");
+  return result.rows[0];
+}
+
 async function manifestSupportedByAdapters(manifest: RedundancyModuleManifestEntry[], adapters: Map<string, ModuleReplicationAdapter>, departmentId: string) {
   return (await Promise.all(manifest.map(async (module) => {
     const adapter = adapters.get(module.moduleId);
@@ -72,28 +89,57 @@ async function allAdapterManifest(adapters: ModuleReplicationAdapter[], departme
   })));
 }
 
+async function installSiteChangeTriggers(pool: import("pg").Pool) {
+  const tables = await pool.query<{ table_name: string }>(`SELECT table_name FROM information_schema.tables
+    WHERE table_schema='public' AND table_type='BASE TABLE' AND left(table_name,5)<>'sync_'
+      AND (table_name='departments' OR EXISTS (
+        SELECT 1 FROM information_schema.columns column_row
+         WHERE column_row.table_schema='public' AND column_row.table_name=information_schema.tables.table_name AND column_row.column_name='department_id'
+      ))
+    ORDER BY table_name`);
+  for (const { table_name: name } of tables.rows) {
+    if (!/^[a-z][a-z0-9_]*$/.test(name)) continue;
+    const relation = `"public"."${name}"`;
+    await pool.query(`DROP TRIGGER IF EXISTS smart_church_sync_site_change ON ${relation}`);
+    await pool.query(`CREATE TRIGGER smart_church_sync_site_change AFTER INSERT OR UPDATE OR DELETE ON ${relation} FOR EACH ROW EXECUTE FUNCTION smart_church_sync_notify_site_change()`);
+  }
+  for (const name of ["app_users", "user_phone_numbers", "user_relationships"]) {
+    const present = await pool.query("SELECT to_regclass($1) IS NOT NULL AS present", [`public.${name}`]);
+    if (!present.rows[0]?.present) continue;
+    const relation = `"public"."${name}"`;
+    await pool.query(`DROP TRIGGER IF EXISTS smart_church_sync_account_change ON ${relation}`);
+    await pool.query(`CREATE TRIGGER smart_church_sync_account_change AFTER INSERT OR UPDATE OR DELETE ON ${relation} FOR EACH ROW EXECUTE FUNCTION smart_church_sync_notify_account_change()`);
+  }
+}
+
 async function redundancyManifest(pool: import("pg").Pool, adapters: ModuleReplicationAdapter[], departmentId: string) {
-  const installed = await pool.query<{ module_id: string; version: string | null }>(`SELECT module.module_id,module.version FROM installation_modules module
+  const installed = await pool.query<{ module_id: string; version: string | null; included: boolean }>(`SELECT module.module_id,module.version,
+    ((module.enabled=TRUE OR module.required=TRUE) AND
+      (module.required=TRUE OR module.client_managed=FALSE OR module.module_id=ANY(department.enabled_modules))) AS included
+    FROM installation_modules module
     JOIN installations installation ON installation.id=module.installation_id AND installation.is_current=TRUE
     JOIN departments department ON department.installation_id=installation.id AND department.id=$1
-    WHERE (module.enabled=TRUE OR module.required=TRUE)
-      AND (module.required=TRUE OR module.client_managed=FALSE OR module.module_id=ANY(department.enabled_modules))
     ORDER BY module.module_id`, [departmentId]);
   const adapterMap = new Map(adapters.map((adapter) => [adapter.moduleId, adapter]));
-  const enabled = installed.rows.filter((item) => item.module_id !== "sync");
+  const enabled: typeof installed.rows = [];
+  for (const item of installed.rows) {
+    if (item.module_id === "sync") continue;
+    if (item.included || await adapterMap.get(item.module_id)?.requiresSnapshot?.(departmentId)) enabled.push(item);
+  }
+  const exportContext = { moduleIds: new Set(["core-site", ...enabled.map((item) => item.module_id)]) };
   const modules: RedundancyModuleManifestEntry[] = [];
   const blockers: string[] = [];
   for (const item of enabled) {
     const adapter = adapterMap.get(item.module_id);
     if (!adapter) { blockers.push(`${item.module_id} has no installed replication adapter.`); continue; }
-    const status = await adapter.inspect(departmentId);
+    const status = await adapter.inspect(departmentId, exportContext);
     if (!status.ready) blockers.push(...status.blockers.map((blocker) => `${adapter.moduleName}: ${blocker}`));
     modules.push({ moduleId: adapter.moduleId, schemaVersion: await adapterSchemaVersion(adapter, departmentId), installedVersion: item.version ?? "unknown" });
   }
   const core = adapterMap.get("core-site");
   if (!core) blockers.push("The core site-data adapter is missing.");
   else {
-    const status = await core.inspect(departmentId);
+    const status = await core.inspect(departmentId, exportContext);
     if (!status.ready) blockers.push(...status.blockers.map((blocker) => `${core.moduleName}: ${blocker}`));
     modules.unshift({ moduleId: core.moduleId, schemaVersion: await adapterSchemaVersion(core, departmentId), installedVersion: core.schemaVersion });
   }
@@ -174,11 +220,31 @@ async function readRemoteJson<T>(response: Response, publicKeyPem: string, nonce
   return data;
 }
 
-async function remoteIdentity(baseUrl: string) {
-  const response = await fetch(`${baseUrl}${prefix}/identity`, { method: "GET", headers: { accept: "application/json" }, signal: AbortSignal.timeout(12_000), redirect: "error" });
-  const text = await response.text();
+async function remoteIdentity(baseUrl: string, trustedPeer?: RemotePeerAddress, localIdentity?: Awaited<ReturnType<typeof getIdentity>>) {
+  if (trustedPeer && localIdentity && activeFederationChannels) {
+    const timestamp = String(Date.now());
+    const nonce = randomBytes(24).toString("base64url");
+    const headers: Record<string, string> = {
+      accept: "application/json",
+      "x-sc-protocol": protocolVersion,
+      "x-sc-installation": localIdentity.installationId,
+      "x-sc-timestamp": timestamp,
+      "x-sc-nonce": nonce,
+      "x-sc-signature": signBytes(localIdentity.privateKeyPem, canonicalRequest("GET", `${prefix}/identity`, timestamp, nonce, "")),
+    };
+    const tunneled = await activeFederationChannels.request(trustedPeer, "GET", `${prefix}/identity`, headers, "", 12_000);
+    const response = new Response(tunneled.body, { status: tunneled.status, headers: tunneled.headers });
+    const raw = await readRemoteJson<IdentityPayload>(response, trustedPeer.public_key_pem, nonce);
+    const remote = peerIdentity(raw);
+    if (remote.installationId !== trustedPeer.installation_id) throw new Error("The identity returned over the federation channel does not match this trusted peer.");
+    return remote;
+  }
+  if (!localIdentity || !activeFederationChannels) throw new Error("The WebSocket bootstrap service is not ready.");
+  const tunneled = await activeFederationChannels.requestBootstrap(baseUrl, localIdentity, "GET", `${prefix}/identity`, { accept: "application/json" }, "", 12_000);
+  const response = new Response(tunneled.body, { status: tunneled.status, headers: tunneled.headers });
+  const text = tunneled.body;
   if (Buffer.byteLength(text, "utf8") > maxPeerBodyBytes) throw new Error("The remote identity response exceeds the size limit.");
-  if (!response.ok) throw new Error(`The remote server identity endpoint returned HTTP ${response.status}.`);
+  if (!response.ok) throw new Error(`The remote server identity endpoint returned status ${response.status}.`);
   let raw: IdentityPayload;
   try { raw = JSON.parse(text) as IdentityPayload; } catch { throw new Error("The address did not return a Smart-Church Sync identity."); }
   const remote = peerIdentity(raw);
@@ -190,7 +256,6 @@ async function remoteIdentity(baseUrl: string) {
 }
 
 async function signedRemoteRequest<T>(peer: RemotePeerAddress, identity: Awaited<ReturnType<typeof getIdentity>>, method: string, path: string, body = "", timeoutMs = 12_000) {
-  if (!peer.base_url) throw new Error("This peer is outbound-only and cannot be called from this server.");
   const timestamp = String(Date.now());
   const nonce = randomBytes(24).toString("base64url");
   const headers: Record<string, string> = {
@@ -202,18 +267,36 @@ async function signedRemoteRequest<T>(peer: RemotePeerAddress, identity: Awaited
     "x-sc-signature": signBytes(identity.privateKeyPem, canonicalRequest(method, path, timestamp, nonce, body)),
   };
   if (body) headers["content-type"] = "application/json";
-  const response = await fetch(`${peer.base_url}${path}`, { method, headers, ...(body ? { body } : {}), signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
+  if (!activeFederationChannels) throw new Error("The authenticated federation WebSocket service is not ready.");
+  const tunneled = await activeFederationChannels.request(peer, method, path, headers, body, timeoutMs);
+  const response = new Response(tunneled.body, { status: tunneled.status, headers: tunneled.headers });
   return readRemoteJson<T>(response, peer.public_key_pem, nonce);
 }
 
+async function bootstrapRemoteStatus(peer: RemotePeerAddress, identity: Awaited<ReturnType<typeof getIdentity>>, timeoutMs = 12_000) {
+  if (!peer.base_url) throw new Error("This peer has no reachable address for WebSocket trust bootstrap.");
+  if (!activeFederationChannels) throw new Error("The WebSocket bootstrap service is not ready.");
+  const path = `${prefix}/status`;
+  const timestamp = String(Date.now());
+  const nonce = randomBytes(24).toString("base64url");
+  const headers = {
+    accept: "application/json",
+    "x-sc-protocol": protocolVersion,
+    "x-sc-installation": identity.installationId,
+    "x-sc-timestamp": timestamp,
+    "x-sc-nonce": nonce,
+    "x-sc-signature": signBytes(identity.privateKeyPem, canonicalRequest("GET", path, timestamp, nonce, "")),
+  };
+  const tunneled = await activeFederationChannels.requestBootstrap(peer.base_url, identity, "GET", path, headers, "", timeoutMs);
+  const response = new Response(tunneled.body, { status: tunneled.status, headers: tunneled.headers });
+  return readRemoteJson<{ installationId: string; peerInstallationId: string; peerTrustState: string; peerFingerprint: string; protocolVersion: string }>(response, peer.public_key_pem, nonce);
+}
+
 async function signedRemoteSnapshotRequest(peer: RemotePeerAddress, identity: Awaited<ReturnType<typeof getIdentity>>, path: string, body: string, timeoutMs = 300_000) {
-  if (!peer.base_url) throw new Error("This peer is outbound-only and cannot be called from this server.");
   const method = "POST";
   const timestamp = String(Date.now());
   const nonce = randomBytes(24).toString("base64url");
-  const response = await fetch(`${peer.base_url}${path}`, {
-    method,
-    headers: {
+  const requestHeaders = {
       accept: "application/vnd.smart-church.redundancy-snapshot, application/json",
       "content-type": "application/json",
       "x-sc-protocol": protocolVersion,
@@ -221,16 +304,14 @@ async function signedRemoteSnapshotRequest(peer: RemotePeerAddress, identity: Aw
       "x-sc-timestamp": timestamp,
       "x-sc-nonce": nonce,
       "x-sc-signature": signBytes(identity.privateKeyPem, canonicalRequest(method, path, timestamp, nonce, body)),
-    },
-    body,
-    signal: AbortSignal.timeout(timeoutMs),
-    redirect: "error",
-  });
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length > maxRedundancyBytes || response.headers.get("x-sc-protocol") !== protocolVersion) throw new Error("The remote redundancy snapshot response is invalid or exceeds the transfer limit.");
-  const signature = response.headers.get("x-sc-response-signature");
+    };
+  if (!activeFederationChannels) throw new Error("The authenticated federation WebSocket service is not ready.");
+  const response = await activeFederationChannels.requestBinary(peer, method, path, requestHeaders, body, timeoutMs);
+  const bytes = response.bytes;
+  if (bytes.length > maxRedundancyBytes || response.headers["x-sc-protocol"] !== protocolVersion) throw new Error("The remote redundancy snapshot response is invalid or exceeds the transfer limit.");
+  const signature = response.headers["x-sc-response-signature"];
   if (!signature || !verifyBytes(peer.public_key_pem, canonicalResponse(response.status, nonce, bytes), signature)) throw new Error("The remote snapshot response signature could not be verified.");
-  if (!response.ok) {
+  if (response.status < 200 || response.status >= 300) {
     try {
       const parsed = JSON.parse(bytes.toString("utf8")) as { error?: unknown };
       if (typeof parsed.error === "string") throw new Error(parsed.error);
@@ -239,7 +320,81 @@ async function signedRemoteSnapshotRequest(peer: RemotePeerAddress, identity: Aw
     }
     throw new Error("The remote server rejected the redundancy snapshot request.");
   }
-  return { contentType: response.headers.get("content-type")?.split(";", 1)[0] ?? "", bytes };
+  return { contentType: response.headers["content-type"]?.split(";", 1)[0] ?? "", bytes };
+}
+
+function replicationExportContext(manifest: readonly RedundancyModuleManifestEntry[]) {
+  return { moduleIds: new Set(manifest.map((entry) => entry.moduleId)) };
+}
+
+async function restoreSiteModules(
+  client: PoolClient,
+  departmentId: string,
+  modules: Record<string, unknown>,
+  manifest: RedundancyModuleManifestEntry[],
+  adapters: Map<string, ModuleReplicationAdapter>,
+  openForLocal: (envelope: string) => string,
+  restoreContext: ReplicationRestoreContext,
+) {
+  const entries = [...manifest].sort((left, right) => left.moduleId === "core-site" ? -1 : right.moduleId === "core-site" ? 1 : left.moduleId.localeCompare(right.moduleId));
+  if (entries.some((entry) => !Object.hasOwn(modules, entry.moduleId)) || Object.keys(modules).length !== entries.length) {
+    throw new Error("The snapshot does not contain exactly the modules in its signed manifest.");
+  }
+  const prepared = new Map<string, { adapter: ModuleReplicationAdapter; snapshot: unknown }>();
+  for (const entry of entries) {
+    const adapter = adapters.get(entry.moduleId);
+    if (!adapter || await adapterSchemaVersion(adapter, departmentId) !== entry.schemaVersion) throw new Error(`The ${entry.moduleId} snapshot adapter is missing or incompatible.`);
+    const encoded = modules[entry.moduleId];
+    const snapshot = adapter.restoreSnapshotFromPeer
+      ? await adapter.restoreSnapshotFromPeer(encoded, openForLocal)
+      : encoded;
+    prepared.set(entry.moduleId, { adapter, snapshot });
+  }
+  // Validate relationships between decoded snapshots before any adapter can mutate state.
+  for (const { adapter, snapshot } of prepared.values()) {
+    const contract = adapter.restoreDependencies;
+    if (!contract) continue;
+    const dependencies = new Map<string, unknown>();
+    for (const moduleId of contract.moduleIds) {
+      const dependency = prepared.get(moduleId);
+      if (dependency) dependencies.set(moduleId, dependency.snapshot);
+    }
+    await contract.validate(snapshot, dependencies);
+  }
+  const exportContext = { ...replicationExportContext(entries), snapshots: new Map([...prepared].map(([moduleId, entry]) => [moduleId, entry.snapshot])) };
+  // Check existing cross-module relationships while every parent still exists.
+  for (const adapter of adapters.values()) {
+    await adapter.validateRestoreTarget?.(client, departmentId, prepared.get(adapter.moduleId)?.snapshot, exportContext);
+  }
+  // Clear module-owned dependents before core replaces the referenced rows.
+  // Adapters can also guard existing module data when the incoming manifest omits it.
+  for (const adapter of adapters.values()) {
+    await adapter.prepareRestore?.(client, departmentId, prepared.get(adapter.moduleId)?.snapshot, exportContext);
+  }
+  const coreContext: ReplicationRestoreContext = {
+    ...restoreContext,
+    beforeCoreResourceBookings: async (resourceClient, resourceDepartmentId) => {
+      for (const { adapter, snapshot } of prepared.values()) {
+        await adapter.restoreBeforeCoreResourceBookings?.(resourceClient, resourceDepartmentId, snapshot, restoreContext);
+      }
+    },
+  };
+  for (const [moduleId, { adapter, snapshot }] of prepared) {
+    await adapter.restoreSnapshot(client, departmentId, snapshot, moduleId === "core-site" ? coreContext : restoreContext);
+  }
+
+  // A module can depend on data restored by another adapter. Verify the complete
+  // site before exporting any module for the replica digest.
+  for (const { adapter, snapshot } of prepared.values()) {
+    const verified = await adapter.verifySnapshot(client, departmentId, snapshot, restoreContext);
+    if (!verified.ready) throw new Error(`${adapter.moduleName} restore verification failed: ${verified.blockers.join(" ")}`);
+  }
+
+  const restoredSnapshots: Record<string, unknown> = {};
+  for (const [moduleId, { adapter }] of prepared) {
+    restoredSnapshots[moduleId] = await adapter.exportSnapshot(client, departmentId, exportContext);
+  }
+  return restoredSnapshots;
 }
 
 async function applyRedundancySnapshot(
@@ -252,11 +407,12 @@ async function applyRedundancySnapshot(
   sourceDepartmentId: string,
   targetDepartmentId: string,
   sourceEpoch: number,
+  sourceSnapshotRevision: string,
   sourceDigest: string,
   modules: Record<string, unknown>,
   moduleManifest: RedundancyModuleManifestEntry[],
 ) {
-  if (!Number.isSafeInteger(sourceEpoch) || sourceEpoch < 1 || !/^[0-9a-f]{64}$/.test(sourceDigest) || !Array.isArray(moduleManifest) || moduleManifest.length < 1 || moduleManifest.length > 100) throw new Error("The pulled snapshot metadata is invalid.");
+  if (!Number.isSafeInteger(sourceEpoch) || sourceEpoch < 1 || !/^\d{1,19}$/.test(sourceSnapshotRevision) || BigInt(sourceSnapshotRevision) < 1n || !/^[0-9a-f]{64}$/.test(sourceDigest) || !Array.isArray(moduleManifest) || moduleManifest.length < 1 || moduleManifest.length > 100) throw new Error("The pulled snapshot metadata is invalid.");
   const client = await pool.connect();
   const commitCallbacks: Array<() => Promise<void>> = [];
   const rollbackCallbacks: Array<() => Promise<void>> = [];
@@ -265,31 +421,20 @@ async function applyRedundancySnapshot(
     await client.query("BEGIN");
     await client.query("SET LOCAL smart_church.redundancy_restore='on'");
     await client.query("SET CONSTRAINTS ALL DEFERRED");
-    const site = await client.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string }>("SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1 FOR UPDATE", [targetDepartmentId]);
-    if (site.rows[0]?.role !== "standby" || site.rows[0].upstream_installation_id !== sourceInstallationId || site.rows[0].upstream_department_id !== sourceDepartmentId || sourceEpoch < Number(site.rows[0].site_epoch)) throw new Error("The standby relationship or source epoch changed during the restore.");
+    const site = await client.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string; snapshot_revision: string }>("SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text,snapshot_revision::text FROM sync_site_redundancy WHERE department_id=$1 FOR UPDATE", [targetDepartmentId]);
+    const current = site.rows[0];
+    if (current?.role !== "standby" || current.upstream_installation_id !== sourceInstallationId || current.upstream_department_id !== sourceDepartmentId || sourceEpoch < Number(current.site_epoch)
+      || (sourceEpoch === Number(current.site_epoch) && BigInt(sourceSnapshotRevision) <= BigInt(current.snapshot_revision))) throw new Error("The standby relationship, source epoch, or snapshot revision changed during the restore; stale snapshots are rejected.");
     const adapters = new Map(context.replication.list().map((adapter) => [adapter.moduleId, adapter]));
     if (!moduleManifest.some((module) => module.moduleId === "core-site") || !await manifestSupportedByAdapters(moduleManifest, adapters, targetDepartmentId)) throw new Error("The standby does not have compatible data adapters for the source snapshot.");
-    const entries = [...moduleManifest].sort((left, right) => left.moduleId === "core-site" ? -1 : right.moduleId === "core-site" ? 1 : left.moduleId.localeCompare(right.moduleId));
-    if (entries.some((entry) => !(entry.moduleId in modules)) || Object.keys(modules).length !== entries.length) throw new Error("The snapshot does not contain exactly the modules in its signed manifest.");
     const restoreContext = {
       userIdMap: new Map<string, string>(),
       onCommit: (callback: () => Promise<void>) => commitCallbacks.push(callback),
       onRollback: (callback: () => Promise<void>) => rollbackCallbacks.push(callback),
     };
-    const restoredSnapshots: Record<string, unknown> = {};
-    for (const entry of entries) {
-      const adapter = adapters.get(entry.moduleId);
-      if (!adapter || await adapterSchemaVersion(adapter, targetDepartmentId) !== entry.schemaVersion) throw new Error(`The ${entry.moduleId} snapshot adapter is missing or incompatible.`);
-      const moduleSnapshot = adapter.restoreSnapshotFromPeer
-        ? await adapter.restoreSnapshotFromPeer(modules[entry.moduleId], (envelope) => openFromPeer(identity.encryptionPrivateKeyPem, String(envelope)))
-        : modules[entry.moduleId];
-      await adapter.restoreSnapshot(client, targetDepartmentId, moduleSnapshot, restoreContext);
-      const verified = await adapter.verifySnapshot(client, targetDepartmentId, moduleSnapshot, restoreContext);
-      if (!verified.ready) throw new Error(`${adapter.moduleName} restore verification failed: ${verified.blockers.join(" ")}`);
-      restoredSnapshots[entry.moduleId] = await adapter.exportSnapshot(client, targetDepartmentId);
-    }
+    const restoredSnapshots = await restoreSiteModules(client, targetDepartmentId, modules, moduleManifest, adapters, (envelope) => openFromPeer(identity.encryptionPrivateKeyPem, envelope), restoreContext);
     const digest = replicationDigest(restoredSnapshots);
-    await client.query("UPDATE sync_site_redundancy SET primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,site_epoch=$3,last_snapshot_id=$4,last_replica_digest=$5,last_source_digest=$6,last_replica_manifest=$7::jsonb,last_snapshot_at=now(),last_verified_at=now(),last_error=NULL,updated_at=now() WHERE department_id=$1", [targetDepartmentId, sourceInstallationId, sourceEpoch, snapshotId, digest, sourceDigest, JSON.stringify(moduleManifest)]);
+    await client.query("UPDATE sync_site_redundancy SET primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,site_epoch=$3,snapshot_revision=$4,last_snapshot_id=$5,last_replica_digest=$6,last_source_digest=$7,last_replica_manifest=$8::jsonb,last_snapshot_at=now(),last_verified_at=now(),last_error=NULL,updated_at=now() WHERE department_id=$1", [targetDepartmentId, sourceInstallationId, sourceEpoch, sourceSnapshotRevision, snapshotId, digest, sourceDigest, JSON.stringify(moduleManifest)]);
     await client.query("INSERT INTO sync_redundancy_audit(id,department_id,action,new_epoch,source_installation_id,note) VALUES($1,$2,'snapshot_applied',$3,$4,'Verified module-owned full-site snapshot applied.')", [randomUUID(), targetDepartmentId, sourceEpoch, sourceInstallationId]);
     await client.query("COMMIT");
     transactionCommitted = true;
@@ -305,15 +450,14 @@ async function applyRedundancySnapshot(
 }
 
 async function pullRedundancySnapshot(app: FastifyInstance, pool: import("pg").Pool, context: ModuleServerContext, siteName: string, departmentId: string, peer: PeerRow, sourceDepartmentId: string) {
-  if (!peer.base_url) throw new Error("The current primary has no reachable callback address; this standby cannot pull a snapshot.");
-  const stateResult = await pool.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string; last_source_digest: string | null; last_replica_digest: string | null; last_replica_manifest: RedundancyModuleManifestEntry[] | null }>(
-    "SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text,last_source_digest,last_replica_digest,last_replica_manifest FROM sync_site_redundancy WHERE department_id=$1", [departmentId],
+  const stateResult = await pool.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string; snapshot_revision: string; last_source_digest: string | null; last_replica_digest: string | null; last_replica_manifest: RedundancyModuleManifestEntry[] | null }>(
+    "SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text,snapshot_revision::text,last_source_digest,last_replica_digest,last_replica_manifest FROM sync_site_redundancy WHERE department_id=$1", [departmentId],
   );
   const state = stateResult.rows[0];
   if (!state || state.role !== "standby" || state.upstream_installation_id !== peer.installation_id || state.upstream_department_id !== sourceDepartmentId) throw new Error("This site is no longer configured as a standby for that primary.");
   const identity = await getIdentity(pool, siteName);
-  const acknowledge = async (snapshotId: string, siteEpoch: number, sourceDigest: string) => signedRemoteRequest<{ accepted: boolean }>(
-    peer, identity, "POST", `${prefix}/redundancy/pull-ack`, JSON.stringify({ sourceDepartmentId, targetDepartmentId: departmentId, snapshotId, siteEpoch, sourceDigest }),
+  const acknowledge = async (snapshotId: string, siteEpoch: number, sourceSnapshotRevision: string, sourceDigest: string) => signedRemoteRequest<{ accepted: boolean }>(
+    peer, identity, "POST", `${prefix}/redundancy/pull-ack`, JSON.stringify({ sourceDepartmentId, targetDepartmentId: departmentId, snapshotId, siteEpoch, sourceSnapshotRevision, sourceDigest }),
   );
   const sourceStatus = await signedRemoteRequest<{ installationId: string; departmentId: string; role: string; siteEpoch: string; formerStandbyInstallationId: string | null; formerStandbyDepartmentId: string | null; pullAuthorizedForTarget?: boolean }>(
     peer, identity, "GET", `${prefix}/redundancy/capabilities?departmentId=${encodeURIComponent(sourceDepartmentId)}&targetDepartmentId=${encodeURIComponent(departmentId)}`,
@@ -326,8 +470,8 @@ async function pullRedundancySnapshot(app: FastifyInstance, pool: import("pg").P
   const requestFor = (knownSourceDigest: string | null, knownManifest: RedundancyModuleManifestEntry[] | null) => JSON.stringify({ sourceDepartmentId, targetDepartmentId: departmentId, knownEpoch: Number(state.site_epoch), knownSourceDigest, knownManifest, encryptionPublicKeyPem: identity.encryptionPublicKeyPem });
   let response = await signedRemoteSnapshotRequest(peer, identity, requestPath, requestFor(state.last_source_digest, state.last_replica_manifest));
   if (response.contentType === "application/json") {
-    const unchanged = JSON.parse(response.bytes.toString("utf8")) as { unchanged?: unknown; siteEpoch?: unknown; sourceDigest?: unknown; snapshotId?: unknown; moduleManifest?: RedundancyModuleManifestEntry[] };
-    if (unchanged.unchanged !== true || unchanged.siteEpoch !== state.site_epoch || typeof unchanged.sourceDigest !== "string" || !state.last_source_digest || unchanged.sourceDigest !== state.last_source_digest || typeof unchanged.snapshotId !== "string" || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(unchanged.snapshotId) || !state.last_replica_digest || !state.last_replica_manifest || !Array.isArray(unchanged.moduleManifest)
+    const unchanged = JSON.parse(response.bytes.toString("utf8")) as { unchanged?: unknown; siteEpoch?: unknown; sourceSnapshotRevision?: unknown; sourceDigest?: unknown; snapshotId?: unknown; moduleManifest?: RedundancyModuleManifestEntry[] };
+    if (unchanged.unchanged !== true || unchanged.siteEpoch !== state.site_epoch || typeof unchanged.sourceSnapshotRevision !== "string" || !/^\d{1,19}$/.test(unchanged.sourceSnapshotRevision) || BigInt(unchanged.sourceSnapshotRevision) <= BigInt(state.snapshot_revision) || typeof unchanged.sourceDigest !== "string" || !state.last_source_digest || unchanged.sourceDigest !== state.last_source_digest || typeof unchanged.snapshotId !== "string" || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(unchanged.snapshotId) || !state.last_replica_digest || !state.last_replica_manifest || !Array.isArray(unchanged.moduleManifest)
       || manifestKey(unchanged.moduleManifest) !== manifestKey(state.last_replica_manifest)) throw new Error("The primary reported an unchanged snapshot, but the standby has no matching verified snapshot metadata.");
     const adapters = new Map(context.replication.list().map((adapter) => [adapter.moduleId, adapter]));
     if (!await manifestSupportedByAdapters(state.last_replica_manifest, adapters, departmentId)) throw new Error("The standby no longer has compatible adapters for its verified snapshot.");
@@ -336,10 +480,11 @@ async function pullRedundancySnapshot(app: FastifyInstance, pool: import("pg").P
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       currentSnapshots = {};
+      const exportContext = replicationExportContext(state.last_replica_manifest);
       for (const item of state.last_replica_manifest) {
         const adapter = adapters.get(item.moduleId);
         if (!adapter) throw new Error(`The ${item.moduleId} replication adapter is unavailable.`);
-        currentSnapshots[item.moduleId] = await adapter.exportSnapshot(client, departmentId);
+        currentSnapshots[item.moduleId] = await adapter.exportSnapshot(client, departmentId, exportContext);
       }
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -348,27 +493,26 @@ async function pullRedundancySnapshot(app: FastifyInstance, pool: import("pg").P
       response = await signedRemoteSnapshotRequest(peer, identity, requestPath, requestFor(null, null));
       if (response.contentType === "application/json") throw new Error("The standby data changed, and the primary did not provide a replacement snapshot.");
     } else {
-      await pool.query("UPDATE sync_site_redundancy SET last_verified_at=now(),last_error=NULL,updated_at=now() WHERE department_id=$1 AND role='standby'", [departmentId]);
-      await acknowledge(unchanged.snapshotId, Number(unchanged.siteEpoch), unchanged.sourceDigest);
+      const revisionUpdated = await pool.query("UPDATE sync_site_redundancy SET snapshot_revision=$2,last_verified_at=now(),last_error=NULL,updated_at=now() WHERE department_id=$1 AND role='standby' AND site_epoch=$3 AND snapshot_revision<$2", [departmentId, unchanged.sourceSnapshotRevision, unchanged.siteEpoch]);
+      if (!revisionUpdated.rowCount) return { skipped: true as const };
+      await acknowledge(unchanged.snapshotId, Number(unchanged.siteEpoch), unchanged.sourceSnapshotRevision, unchanged.sourceDigest);
       return { skipped: false as const, unchanged: true as const, verifiedAt: new Date().toISOString() };
     }
   }
   if (response.contentType !== "application/vnd.smart-church.redundancy-snapshot") throw new Error("The primary returned an unsupported redundancy snapshot format.");
   const plain = gunzipSync(response.bytes, { maxOutputLength: 1024 * 1024 * 1024 });
-  const payload = JSON.parse(plain.toString("utf8")) as { sourceDepartmentId?: unknown; targetDepartmentId?: unknown; siteEpoch?: unknown; sourceDigest?: unknown; snapshotId?: unknown; modules?: unknown; moduleManifest?: unknown };
-  if (!payload || payload.sourceDepartmentId !== sourceDepartmentId || payload.targetDepartmentId !== departmentId || !Number.isSafeInteger(payload.siteEpoch) || typeof payload.sourceDigest !== "string" || !/^[0-9a-f]{64}$/.test(payload.sourceDigest)
+  const payload = JSON.parse(plain.toString("utf8")) as { sourceDepartmentId?: unknown; targetDepartmentId?: unknown; siteEpoch?: unknown; sourceSnapshotRevision?: unknown; sourceDigest?: unknown; snapshotId?: unknown; modules?: unknown; moduleManifest?: unknown };
+  if (!payload || payload.sourceDepartmentId !== sourceDepartmentId || payload.targetDepartmentId !== departmentId || !Number.isSafeInteger(payload.siteEpoch) || typeof payload.sourceSnapshotRevision !== "string" || !/^\d{1,19}$/.test(payload.sourceSnapshotRevision) || typeof payload.sourceDigest !== "string" || !/^[0-9a-f]{64}$/.test(payload.sourceDigest)
     || typeof payload.snapshotId !== "string" || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(payload.snapshotId)
     || !payload.modules || typeof payload.modules !== "object" || Array.isArray(payload.modules) || !Array.isArray(payload.moduleManifest)) throw new Error("The primary returned an invalid redundancy snapshot payload.");
-  const result = await applyRedundancySnapshot(app, pool, context, identity, peer.installation_id, payload.snapshotId, sourceDepartmentId, departmentId, Number(payload.siteEpoch), payload.sourceDigest, payload.modules as Record<string, unknown>, payload.moduleManifest as RedundancyModuleManifestEntry[]);
-  await acknowledge(payload.snapshotId, Number(payload.siteEpoch), payload.sourceDigest);
+  const result = await applyRedundancySnapshot(app, pool, context, identity, peer.installation_id, payload.snapshotId, sourceDepartmentId, departmentId, Number(payload.siteEpoch), payload.sourceSnapshotRevision, payload.sourceDigest, payload.modules as Record<string, unknown>, payload.moduleManifest as RedundancyModuleManifestEntry[]);
+  await acknowledge(payload.snapshotId, Number(payload.siteEpoch), payload.sourceSnapshotRevision, payload.sourceDigest);
   return { skipped: false as const, unchanged: false as const, ...result };
 }
 
 async function pushRedundancySnapshot(pool: import("pg").Pool, context: ModuleServerContext, siteName: string, departmentId: string, peer: RemotePeerAddress & { fingerprint: string }, targetDepartmentId: string) {
-  const remoteBaseUrl = peer.base_url;
-  if (!remoteBaseUrl) throw new Error("This standby server is outbound-only and cannot receive snapshots from this primary.");
   const lockClient = await pool.connect();
-  const lockName = `smart-church-redundancy-push:${departmentId}:${peer.installation_id}:${targetDepartmentId}`;
+  const lockName = redundancySnapshotLockName(departmentId, peer.installation_id, targetDepartmentId);
   let locked = false;
   try {
     const lock = await lockClient.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked", [lockName]);
@@ -376,12 +520,13 @@ async function pushRedundancySnapshot(pool: import("pg").Pool, context: ModuleSe
     if (!locked) return { skipped: true as const, reason: "A snapshot transfer for this standby is already running." };
     const localState = await pool.query<{ role: string; site_epoch: string }>("SELECT role,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1", [departmentId]);
     if (localState.rows[0]?.role !== "primary") throw new Error("Only a writable primary can push a redundancy snapshot.");
+    const revision = await nextSnapshotRevision(pool, departmentId, localState.rows[0].site_epoch);
     const identity = await getIdentity(pool, siteName);
     const local = await redundancyManifest(pool, context.replication.list(), departmentId);
     if (local.blockers.length) throw new Error(`The primary is not ready to create a complete site snapshot: ${local.blockers.join(" ")}`);
-    const remoteIdentityRecord = await remoteIdentity(remoteBaseUrl);
+    const remoteIdentityRecord = await remoteIdentity(peer.base_url ?? "", peer, identity);
     if (remoteIdentityRecord.installationId !== peer.installation_id || remoteIdentityRecord.fingerprint !== peer.fingerprint) throw new Error("The standby server identity changed. Verify it out of band and pair it again before sending site data.");
-    const remote = await signedRemoteRequest<{ installationId: string; departmentId: string; role: string; upstreamInstallationId: string | null; upstreamDepartmentId: string | null; siteEpoch: string; lastSnapshotId: string | null; lastSnapshotAt: string | null; lastVerifiedAt: string | null; lastSourceDigest: string | null; modules: RedundancyModuleManifestEntry[]; ready: boolean; blockers: string[] }>(peer, identity, "GET", `${prefix}/redundancy/capabilities?departmentId=${encodeURIComponent(targetDepartmentId)}`);
+    const remote = await signedRemoteRequest<{ installationId: string; departmentId: string; role: string; upstreamInstallationId: string | null; upstreamDepartmentId: string | null; siteEpoch: string; snapshotRevision: string; lastSnapshotId: string | null; lastSnapshotAt: string | null; lastVerifiedAt: string | null; lastSourceDigest: string | null; modules: RedundancyModuleManifestEntry[]; ready: boolean; blockers: string[] }>(peer, identity, "GET", `${prefix}/redundancy/capabilities?departmentId=${encodeURIComponent(targetDepartmentId)}`);
     if (remote.role !== "standby" || remote.upstreamInstallationId !== identity.installationId || remote.upstreamDepartmentId !== departmentId || remote.installationId !== peer.installation_id || remote.departmentId !== targetDepartmentId) throw new Error("The destination has not been configured as this site's standby.");
     const remoteAdapters = new Map(remote.modules.map((module) => [module.moduleId, { moduleId: module.moduleId, schemaVersion: module.schemaVersion } as ModuleReplicationAdapter]));
     if (!await manifestSupportedByAdapters(local.modules, remoteAdapters, targetDepartmentId)) throw new Error("The standby does not have compatible data adapters for every module enabled on the primary. Module activation can differ between servers; required module data schemas must be installed on both.");
@@ -390,21 +535,22 @@ async function pushRedundancySnapshot(pool: import("pg").Pool, context: ModuleSe
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       snapshot = {};
+      const exportContext = replicationExportContext(local.modules);
       for (const module of local.modules) {
         const adapter = local.adapters.get(module.moduleId);
         if (!adapter) throw new Error(`The ${module.moduleId} replication adapter is unavailable.`);
-        snapshot[module.moduleId] = await adapter.exportSnapshot(client, departmentId);
+        snapshot[module.moduleId] = await adapter.exportSnapshot(client, departmentId, exportContext);
       }
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
     const sourceDigest = sourceSnapshotDigest(snapshot);
     if (remote.siteEpoch === localState.rows[0].site_epoch && remote.lastSourceDigest === sourceDigest && remote.lastSnapshotId) {
-      const verification = await signedRemoteRequest<{ verified: boolean; verifiedAt?: string }>(peer, identity, "POST", `${prefix}/redundancy/verify`, JSON.stringify({ departmentId: targetDepartmentId, sourceEpoch: Number(localState.rows[0].site_epoch), sourceDigest }), 120_000);
+      const verification = await signedRemoteRequest<{ verified: boolean; verifiedAt?: string }>(peer, identity, "POST", `${prefix}/redundancy/verify`, JSON.stringify({ departmentId: targetDepartmentId, sourceEpoch: Number(localState.rows[0].site_epoch), sourceSnapshotRevision: revision.snapshot_revision, sourceDigest }), 120_000);
       if (verification.verified && verification.verifiedAt) {
-        await pool.query(`INSERT INTO sync_site_redundancy_replicas(department_id,peer_installation_id,peer_department_id,last_snapshot_id,source_digest,last_snapshot_at,last_verified_at,last_error,updated_at)
-          VALUES($1,$2,$3,$4,$5,$6,$7,NULL,now())
-          ON CONFLICT(department_id,peer_installation_id,peer_department_id) DO UPDATE SET last_snapshot_id=EXCLUDED.last_snapshot_id,source_digest=EXCLUDED.source_digest,last_snapshot_at=EXCLUDED.last_snapshot_at,last_verified_at=EXCLUDED.last_verified_at,last_error=NULL,updated_at=now()`, [departmentId, peer.installation_id, targetDepartmentId, remote.lastSnapshotId, sourceDigest, remote.lastSnapshotAt, verification.verifiedAt]);
+        await pool.query(`INSERT INTO sync_site_redundancy_replicas(department_id,peer_installation_id,peer_department_id,last_snapshot_id,source_snapshot_revision,source_digest,last_snapshot_at,last_verified_at,last_error,updated_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,now())
+          ON CONFLICT(department_id,peer_installation_id,peer_department_id) DO UPDATE SET last_snapshot_id=EXCLUDED.last_snapshot_id,source_snapshot_revision=EXCLUDED.source_snapshot_revision,source_digest=EXCLUDED.source_digest,last_snapshot_at=EXCLUDED.last_snapshot_at,last_verified_at=EXCLUDED.last_verified_at,last_error=NULL,updated_at=now()`, [departmentId, peer.installation_id, targetDepartmentId, remote.lastSnapshotId, revision.snapshot_revision, sourceDigest, remote.lastSnapshotAt, verification.verifiedAt]);
         return { skipped: false as const, unchanged: true as const, snapshotId: remote.lastSnapshotId, moduleCount: local.modules.length, byteCount: 0, verifiedAt: verification.verifiedAt };
       }
     }
@@ -419,14 +565,14 @@ async function pushRedundancySnapshot(pool: import("pg").Pool, context: ModuleSe
         })
         : moduleSnapshot;
     }
-    const payloadText = JSON.stringify({ sourceDepartmentId: departmentId, targetDepartmentId, siteEpoch: Number(localState.rows[0].site_epoch), sourceDigest, modules: transferSnapshot });
+    const payloadText = JSON.stringify({ sourceDepartmentId: departmentId, targetDepartmentId, siteEpoch: Number(localState.rows[0].site_epoch), sourceSnapshotRevision: revision.snapshot_revision, sourceDigest, modules: transferSnapshot });
     const plain = Buffer.from(payloadText, "utf8");
     if (plain.length > 1024 * 1024 * 1024) throw new Error("The uncompressed site snapshot exceeds the 1 GiB safety limit.");
     const compressed = gzipSync(plain, { level: 6 });
     if (compressed.length > maxRedundancyBytes) throw new Error("The compressed site snapshot exceeds the 256 MiB transfer limit.");
     const snapshotId = randomUUID();
     const chunkCount = Math.ceil(compressed.length / redundancyChunkBytes);
-    const started = await signedRemoteRequest<{ accepted: boolean }>(peer, identity, "POST", `${prefix}/redundancy/imports`, JSON.stringify({ snapshotId, sourceDepartmentId: departmentId, targetDepartmentId, sourceEpoch: Number(localState.rows[0].site_epoch), chunkCount, byteCount: compressed.length, sha256: createHash("sha256").update(compressed).digest("hex"), modules: local.modules }));
+    const started = await signedRemoteRequest<{ accepted: boolean }>(peer, identity, "POST", `${prefix}/redundancy/imports`, JSON.stringify({ snapshotId, sourceDepartmentId: departmentId, targetDepartmentId, sourceEpoch: Number(localState.rows[0].site_epoch), sourceSnapshotRevision: revision.snapshot_revision, chunkCount, byteCount: compressed.length, sha256: createHash("sha256").update(compressed).digest("hex"), modules: local.modules }));
     if (!started.accepted) throw new Error("The standby did not accept the snapshot manifest.");
     for (let index = 0; index < chunkCount; index += 1) {
       const data = compressed.subarray(index * redundancyChunkBytes, Math.min(compressed.length, (index + 1) * redundancyChunkBytes)).toString("base64");
@@ -435,9 +581,9 @@ async function pushRedundancySnapshot(pool: import("pg").Pool, context: ModuleSe
     const complete = await signedRemoteRequest<{ applied: boolean; verifiedAt: string }>(peer, identity, "POST", `${prefix}/redundancy/imports/${snapshotId}/complete`, "{}", 300_000);
     if (!complete.applied) throw new Error("The standby did not verify the full site snapshot.");
     await pool.query("UPDATE sync_site_redundancy SET last_snapshot_id=$2,last_snapshot_at=now(),last_error=NULL,updated_at=now() WHERE department_id=$1 AND role='primary'", [departmentId, snapshotId]);
-    await pool.query(`INSERT INTO sync_site_redundancy_replicas(department_id,peer_installation_id,peer_department_id,last_snapshot_id,source_digest,last_snapshot_at,last_verified_at,last_error,updated_at)
-      VALUES($1,$2,$3,$4,$5,now(),$6,NULL,now())
-      ON CONFLICT(department_id,peer_installation_id,peer_department_id) DO UPDATE SET last_snapshot_id=EXCLUDED.last_snapshot_id,source_digest=EXCLUDED.source_digest,last_snapshot_at=EXCLUDED.last_snapshot_at,last_verified_at=EXCLUDED.last_verified_at,last_error=NULL,updated_at=now()`, [departmentId, peer.installation_id, targetDepartmentId, snapshotId, sourceDigest, complete.verifiedAt]);
+    await pool.query(`INSERT INTO sync_site_redundancy_replicas(department_id,peer_installation_id,peer_department_id,last_snapshot_id,source_snapshot_revision,source_digest,last_snapshot_at,last_verified_at,last_error,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,now(),$7,NULL,now())
+      ON CONFLICT(department_id,peer_installation_id,peer_department_id) DO UPDATE SET last_snapshot_id=EXCLUDED.last_snapshot_id,source_snapshot_revision=EXCLUDED.source_snapshot_revision,source_digest=EXCLUDED.source_digest,last_snapshot_at=EXCLUDED.last_snapshot_at,last_verified_at=EXCLUDED.last_verified_at,last_error=NULL,updated_at=now()`, [departmentId, peer.installation_id, targetDepartmentId, snapshotId, revision.snapshot_revision, sourceDigest, complete.verifiedAt]);
     return { skipped: false as const, unchanged: false as const, snapshotId, moduleCount: local.modules.length, byteCount: compressed.length, verifiedAt: complete.verifiedAt };
   } catch (error) {
     const reason = error instanceof Error ? error.message.slice(0, 500) : "The redundancy snapshot could not be transferred.";
@@ -452,6 +598,9 @@ async function pushRedundancySnapshot(pool: import("pg").Pool, context: ModuleSe
 }
 
 async function verifySignedPeer(request: FastifyRequest, client: PoolClient | import("pg").Pool, allowPending = false) {
+  const channelAuthorized = typeof request.headers["x-sc-internal-federation-channel"] === "string"
+    && request.headers["x-sc-internal-federation-channel"] === federationInternalRequestToken;
+  if (!channelAuthorized) return null;
   const installation = request.headers["x-sc-installation"];
   const timestamp = request.headers["x-sc-timestamp"];
   const nonce = request.headers["x-sc-nonce"];
@@ -557,25 +706,46 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   if (!context.pool) return;
   const pool = context.pool;
   const siteName = process.env.SMART_CHURCH_DEPARTMENT_NAME?.trim() || "Smart-Church";
-  let automaticPushRunning = false;
-  let automaticPushTimer: NodeJS.Timeout | null = null;
-  let automaticPushError: string | null = null;
-  context.workers.register("redundancy-push", () => ({
-    status: automaticPushRunning ? "syncing" : automaticPushError ? "degraded" : "ready",
-    error: automaticPushError,
+  federationInternalRequestToken = randomBytes(32).toString("base64url");
+  // Federation v1 is an internal route dispatcher for authenticated WebSocket
+  // messages. Never expose its HTTP handlers as a second peer transport.
+  app.addHook("preHandler", async (request, reply) => {
+    if (request.url.split("?", 1)[0]?.startsWith(`${prefix}/`)
+      && request.headers["x-sc-internal-federation-channel"] !== federationInternalRequestToken) {
+      return reply.code(426).send({ error: "Federation requests must use the authenticated WebSocket channel." });
+    }
+  });
+  const federationChannels = new FederationChannels(app, app.server, pool, () => getIdentity(pool, siteName), federationInternalRequestToken);
+  activeFederationChannels = federationChannels;
+  let runtimeStarted = false;
+  const unregisterFederationWorker = context.workers.register("federation-channel", () => ({
+    status: !runtimeStarted ? "stopped" : federationChannels.connectedPeerCount() > 0 ? "ready" : "degraded",
+    error: !runtimeStarted ? null : federationChannels.connectedPeerCount() > 0 ? null : "Waiting for an authenticated peer WebSocket channel.",
     uptimeSeconds: null,
     memory: null,
   }));
-  const runAutomaticPushes = async () => {
-    if (automaticPushRunning || !context.isDatabaseReady()) return;
+  let automaticPushRunning = false;
+  let automaticPushTimer: NodeJS.Timeout | null = null;
+  let siteChangeListener: PoolClient | null = null;
+  let siteChangeReconnectTimer: NodeJS.Timeout | null = null;
+  let targetedPushTimer: NodeJS.Timeout | null = null;
+  let automaticPushError: string | null = null;
+  const queuedSitePushes = new Set<string>();
+  const unregisterRedundancyWorker = context.workers.register("redundancy-push", () => ({
+    status: !runtimeStarted ? "stopped" : automaticPushRunning ? "syncing" : automaticPushError ? "degraded" : "ready",
+    error: !runtimeStarted ? null : automaticPushError,
+    uptimeSeconds: null,
+    memory: null,
+  }));
+  const runAutomaticPushes = async (onlyDepartmentId?: string) => {
+    if (!runtimeStarted || automaticPushRunning || !context.isDatabaseReady()) return;
     automaticPushRunning = true;
     automaticPushError = null;
     try {
-      const primaries = await pool.query<{ department_id: string; site_epoch: string; primary_installation_id: string }>("SELECT department_id,site_epoch::text,primary_installation_id FROM sync_site_redundancy WHERE role='primary' ORDER BY department_id");
+      const primaries = await pool.query<{ department_id: string; site_epoch: string; primary_installation_id: string }>("SELECT department_id,site_epoch::text,primary_installation_id FROM sync_site_redundancy WHERE role='primary' AND ($1::uuid IS NULL OR department_id=$1) ORDER BY department_id", [onlyDepartmentId ?? null]);
       const peers = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE trust_state='trusted' ORDER BY installation_id");
       const identity = peers.rowCount ? await getIdentity(pool, siteName) : null;
-      if (identity) for (const peer of peers.rows) {
-        if (!peer.base_url) continue;
+      if (identity && primaries.rowCount) for (const peer of peers.rows) {
         let remoteSites: { installationId: string; sites: Array<{ id: string; role: string; primary_installation_id: string | null; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string }> };
         try { remoteSites = await signedRemoteRequest(peer, identity, "GET", `${prefix}/redundancy/sites`); }
         catch (error) {
@@ -618,6 +788,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           }
         }
       }
+      if (!onlyDepartmentId) {
       const standbyResult = await pool.query<{ department_id: string; upstream_installation_id: string; upstream_department_id: string; peer: PeerRow }>(
         `SELECT redundancy.department_id,redundancy.upstream_installation_id,redundancy.upstream_department_id,
                 to_jsonb(peer) AS peer
@@ -628,7 +799,6 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       );
       for (const standby of standbyResult.rows) {
         const peer = standby.peer;
-        if (!peer.base_url) continue;
         const lockClient = await pool.connect();
         const lockName = `smart-church-redundancy-pull:${standby.department_id}:${peer.installation_id}:${standby.upstream_department_id}`;
         let locked = false;
@@ -647,24 +817,100 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           lockClient.release();
         }
       }
+      }
     } catch (error) {
       automaticPushError = error instanceof Error ? error.message.slice(0, 500) : "Automatic redundancy replication failed.";
       app.log.error({ err: error, module: "sync" }, "Automatic site redundancy cycle failed.");
-    } finally { automaticPushRunning = false; }
+    } finally {
+      automaticPushRunning = false;
+      if (queuedSitePushes.size && !targetedPushTimer) targetedPushTimer = setTimeout(drainSitePushQueue, 100);
+    }
   };
-  app.addHook("onReady", async () => {
+
+  function drainSitePushQueue() {
+    if (!runtimeStarted) return;
+    targetedPushTimer = null;
+    if (automaticPushRunning || !queuedSitePushes.size) return;
+    const next = queuedSitePushes.values().next().value as string | undefined;
+    if (!next) return;
+    queuedSitePushes.delete(next);
+    void runAutomaticPushes(next);
+  }
+
+  function enqueueSitePush(departmentId: string) {
+    if (!runtimeStarted || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(departmentId)) return;
+    queuedSitePushes.add(departmentId);
+    if (!automaticPushRunning && !targetedPushTimer) targetedPushTimer = setTimeout(drainSitePushQueue, 250);
+  }
+
+  async function ensureSiteChangeListener() {
+    if (!runtimeStarted || siteChangeListener) return;
+    const client = await pool.connect();
+    try {
+      await client.query("LISTEN smart_church_site_changed");
+      client.on("notification", (notification) => {
+        if (notification.channel === "smart_church_site_changed" && notification.payload) enqueueSitePush(notification.payload);
+      });
+      client.on("error", (error) => {
+        if (siteChangeListener === client) siteChangeListener = null;
+        client.release(error);
+        app.log.warn({ err: error, module: "sync" }, "Site change notifications disconnected; periodic redundancy sync remains active.");
+      });
+      siteChangeListener = client;
+    } catch (error) { client.release(); throw error; }
+  }
+
+  async function startRuntime() {
+    if (runtimeStarted || !context.activation.isEnabled()) return;
+    runtimeStarted = true;
+    await federationChannels.start();
+    await installSiteChangeTriggers(pool);
+    await ensureSiteChangeListener().catch((error) => app.log.warn({ err: error, module: "sync" }, "Site change notifications are unavailable; periodic redundancy sync remains active."));
     const configuredInterval = Number(process.env.SMART_CHURCH_REDUNDANCY_SYNC_INTERVAL_SECONDS ?? 60);
     const intervalMs = Number.isFinite(configuredInterval) ? Math.max(30, Math.min(240, configuredInterval)) * 1000 : 60_000;
     automaticPushTimer = setInterval(() => { void runAutomaticPushes(); }, intervalMs);
     automaticPushTimer.unref();
+    siteChangeReconnectTimer = setInterval(() => { void ensureSiteChangeListener().catch(() => undefined); }, 10_000);
+    siteChangeReconnectTimer.unref();
     void runAutomaticPushes();
+  }
+  async function stopRuntime() {
+    if (!runtimeStarted) return;
+    runtimeStarted = false;
+    await federationChannels.stop();
+    if (automaticPushTimer) clearInterval(automaticPushTimer);
+    automaticPushTimer = null;
+    if (siteChangeReconnectTimer) clearInterval(siteChangeReconnectTimer);
+    siteChangeReconnectTimer = null;
+    if (targetedPushTimer) clearTimeout(targetedPushTimer);
+    targetedPushTimer = null;
+    queuedSitePushes.clear();
+    if (siteChangeListener) { await siteChangeListener.query("UNLISTEN smart_church_site_changed").catch(() => undefined); siteChangeListener.release(); siteChangeListener = null; }
+  }
+  const removeActivationListener = context.activation.onChange((enabled) => { void (enabled ? startRuntime() : stopRuntime()); });
+  app.addHook("onReady", startRuntime);
+  app.addHook("onClose", async () => {
+    removeActivationListener();
+    await stopRuntime();
+    federationChannels.close();
+    unregisterFederationWorker();
+    unregisterRedundancyWorker();
+    if (activeFederationChannels === federationChannels) activeFederationChannels = null;
+    if (federationInternalRequestToken) federationInternalRequestToken = "";
   });
-  app.addHook("onClose", async () => { if (automaticPushTimer) clearInterval(automaticPushTimer); });
 
-  app.get(`${prefix}/identity`, async (_request, reply) => {
+  app.get(`${prefix}/identity`, async (request, reply) => {
     try {
       const identity = await getIdentity(pool, siteName);
+      if (request.headers["x-sc-internal-federation-channel"] !== federationInternalRequestToken) return reply.code(403).send({ error: "Server identity discovery requires the federation WebSocket bootstrap channel." });
+      const bootstrap = request.headers["x-sc-federation-bootstrap"] === "true";
+      if (bootstrap && request.headers["x-sc-installation"] !== undefined) return reply.code(400).send({ error: "The bootstrap identity request is malformed." });
       const { privateKeyPem: _private, encryptionPrivateKeyPem: _encryptionPrivate, ...publicIdentity } = identity;
+      if (!bootstrap && request.headers["x-sc-installation"] !== undefined) {
+        const sender = await verifySignedPeer(request, pool);
+        if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+        return json(reply, 200, publicIdentity, identity, String(request.headers["x-sc-nonce"] ?? ""));
+      }
       return json(reply, 200, publicIdentity, identity);
     } catch (error) { app.log.error({ err: error, module: "sync" }, "Could not load the local Sync identity."); return reply.code(503).send({ error: "The Sync identity is unavailable." }); }
   });
@@ -672,6 +918,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   app.post<{ Body: { pairingCode: string; identity: FederationIdentity; baseUrl?: string | null } }>(`${prefix}/pair`, {
     schema: { body: { type: "object", additionalProperties: false, required: ["pairingCode", "identity"], properties: { pairingCode: { type: "string", minLength: 32, maxLength: 128 }, identity: { type: "object" }, baseUrl: { anyOf: [{ type: "string", maxLength: 512 }, { type: "null" }] } } } },
   }, async (request, reply) => {
+    if (request.headers["x-sc-internal-federation-channel"] !== federationInternalRequestToken || request.headers["x-sc-federation-bootstrap"] !== "true") return reply.code(403).send({ error: "Server pairing requires the restricted federation WebSocket bootstrap channel." });
     const clientAddress = request.ip ?? "unknown";
     if (pairAttempts.size > 5000) for (const [key, value] of pairAttempts) if (value.expiresAt <= Date.now()) pairAttempts.delete(key);
     if (pairAttempts.size > 10000 && !pairAttempts.has(clientAddress)) return reply.code(503).send({ error: "The pairing service is busy. Try again later." });
@@ -686,31 +933,35 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const baseUrl = advertisedBaseUrl ? normalizeBaseUrl(advertisedBaseUrl) : null;
       const code = checkBodyString(request.body.pairingCode, 128, "pairing code");
       const tokenHash = createHash("sha256").update(code, "utf8").digest("hex");
+      let connectionMode: "both" | "creator_to_joiner" | "joiner_to_creator" = "both";
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
         await client.query("DELETE FROM sync_pairing_invitations WHERE expires_at < now() OR used_at IS NOT NULL");
-        const invite = await client.query<{ id: string }>("SELECT id FROM sync_pairing_invitations WHERE token_hash=$1 AND expires_at>now() AND used_at IS NULL FOR UPDATE", [tokenHash]);
+        const invite = await client.query<{ id: string; connection_mode: "both" | "creator_to_joiner" | "joiner_to_creator" }>("SELECT id,connection_mode FROM sync_pairing_invitations WHERE token_hash=$1 AND expires_at>now() AND used_at IS NULL FOR UPDATE", [tokenHash]);
         if (!invite.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "The invitation code is invalid, expired, or already used." }); }
+        connectionMode = invite.rows[0].connection_mode;
         const existing = await client.query<{ public_key_pem: string; trust_state: string }>("SELECT public_key_pem,trust_state FROM sync_peers WHERE installation_id=$1 FOR UPDATE", [requester.installationId]);
         if (existing.rowCount && existing.rows[0].public_key_pem !== requester.publicKeyPem) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This installation is already known with a different key. Verify a key rotation before pairing." }); }
         if (existing.rowCount && existing.rows[0].trust_state === "revoked") { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This peer was revoked. A Server Administrator must review the existing trust record before pairing it again." }); }
         const acceptedInvite = await client.query("UPDATE sync_pairing_invitations SET used_at=now(),used_by=$2 WHERE id=$1 AND used_at IS NULL", [invite.rows[0].id, requester.installationId]);
         if (!acceptedInvite.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "The invitation code was already used." }); }
         await client.query(
-          `INSERT INTO sync_peers(installation_id,display_name,base_url,public_key_pem,fingerprint,trust_state,direction)
-           VALUES($1,$2,$3,$4,$5,'pending','incoming')
+          `INSERT INTO sync_peers(installation_id,display_name,base_url,public_key_pem,fingerprint,trust_state,direction,outbound_enabled,inbound_enabled)
+           VALUES($1,$2,$3,$4,$5,'pending','incoming',$6,$7)
            ON CONFLICT(installation_id) DO UPDATE SET display_name=EXCLUDED.display_name,base_url=EXCLUDED.base_url,
-             fingerprint=EXCLUDED.fingerprint,trust_state='pending',direction='incoming',requested_by=NULL,approved_by=NULL,
+             fingerprint=EXCLUDED.fingerprint,trust_state='pending',direction='incoming',outbound_enabled=EXCLUDED.outbound_enabled,inbound_enabled=EXCLUDED.inbound_enabled,requested_by=NULL,approved_by=NULL,
              created_at=now(),approved_at=NULL,revoked_at=NULL,last_error=NULL`,
-          [requester.installationId, requester.displayName, baseUrl, requester.publicKeyPem, requester.fingerprint],
+          [requester.installationId, requester.displayName, baseUrl, requester.publicKeyPem, requester.fingerprint,
+            invite.rows[0].connection_mode === "both" || invite.rows[0].connection_mode === "creator_to_joiner",
+            invite.rows[0].connection_mode === "both" || invite.rows[0].connection_mode === "joiner_to_creator"],
         );
         await client.query("INSERT INTO sync_peer_audit(id,peer_installation_id,action,fingerprint) VALUES($1,$2,'pair_requested',$3)", [randomUUID(), requester.installationId, requester.fingerprint]);
         await client.query("COMMIT");
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
       const identity = await getIdentity(pool, siteName);
-      return json(reply, 201, { paired: true, trustState: "pending", installationId: identity.installationId, fingerprint: identity.fingerprint }, identity);
+      return json(reply, 201, { paired: true, trustState: "pending", installationId: identity.installationId, fingerprint: identity.fingerprint, connectionMode }, identity);
     } catch (error) {
       if (error instanceof Error && /valid Smart-Church server URL|server origin/.test(error.message)) return reply.code(400).send({ error: error.message });
       app.log.warn({ module: "sync", error: error instanceof Error ? error.message : "pairing failed" }, "A peer pairing request was rejected.");
@@ -732,12 +983,43 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const identity = await getIdentity(pool, siteName);
     const sender = await verifySignedPeer(request, pool);
     if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
-    const grants = await pool.query<{ id: string; department_name: string; scopes: string[]; delivery_mode: string; revision: string; created_at: Date | string }>(
-      `SELECT grant.id,department.name AS department_name,grant.scopes,grant.delivery_mode,grant.revision::text,grant.created_at
-         FROM sync_share_grants grant JOIN departments department ON department.id=grant.owner_department_id
-        WHERE grant.recipient_installation_id=$1 AND grant.state='active' ORDER BY department.name,grant.created_at`, [sender.installationId],
+    const grants = await pool.query<{ id: string; department_name: string; recipient_department_id: string | null; recipient_department_name: string | null; scopes: string[]; delivery_mode: string; revision: string; created_at: Date | string }>(
+      `SELECT share_grant.id,department.name AS department_name,share_grant.recipient_department_id,recipient.name AS recipient_department_name,share_grant.scopes,share_grant.delivery_mode,share_grant.revision::text,share_grant.created_at
+         FROM sync_share_grants share_grant JOIN departments department ON department.id=share_grant.owner_department_id
+         LEFT JOIN departments recipient ON recipient.id=share_grant.recipient_department_id
+        WHERE share_grant.recipient_installation_id=$1 AND share_grant.state='active' ORDER BY department.name,share_grant.created_at`, [sender.installationId],
     );
-    return json(reply, 200, { grants: grants.rows.map((grant) => ({ id: grant.id, sourceDepartmentName: grant.department_name, scopes: grant.scopes, deliveryMode: grant.delivery_mode, revision: Number(grant.revision), createdAt: grant.created_at })) }, identity, request.headers["x-sc-nonce"] as string);
+    return json(reply, 200, { grants: grants.rows.map((grant) => ({ id: grant.id, sourceDepartmentName: grant.department_name, recipientDepartmentId: grant.recipient_department_id, recipientDepartmentName: grant.recipient_department_name, scopes: grant.scopes, deliveryMode: grant.delivery_mode, revision: Number(grant.revision), createdAt: grant.created_at })) }, identity, request.headers["x-sc-nonce"] as string);
+  });
+
+  app.post<{ Body: { name: string; timeZone: string } }>(`${prefix}/redundancy/replica-sites`, async (request, reply) => {
+    const identity = await getIdentity(pool, siteName);
+    const sender = await verifySignedPeer(request, pool);
+    if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+    const name = request.body?.name?.trim();
+    const timeZone = request.body?.timeZone?.trim();
+    if (!name || name.length > 200 || !timeZone || timeZone.length > 100) return json(reply, 400, { error: "A valid replica site name and time zone are required." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+    try { new Intl.DateTimeFormat("en", { timeZone }); } catch { return json(reply, 400, { error: "The source site has an invalid time zone." }, identity, String(request.headers["x-sc-nonce"] ?? "")); }
+    const duplicate = await pool.query("SELECT 1 FROM departments WHERE installation_id=$1 AND lower(name)=lower($2)", [identity.installationId, name]);
+    if (duplicate.rowCount) return json(reply, 409, { error: `A site named ${name} already exists on this server.` }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+    const id = randomUUID();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO departments(id,installation_id,name,time_zone,enabled_modules)
+         SELECT $1,installation.id,$3,$4,COALESCE(array_agg(module.module_id ORDER BY module.module_id) FILTER (WHERE module.module_id IS NOT NULL),ARRAY['file-storage','notifications']::TEXT[])
+           FROM installations installation LEFT JOIN installation_modules module
+             ON module.installation_id=installation.id AND module.client_managed=TRUE AND module.enabled=TRUE
+          WHERE installation.id=$2 GROUP BY installation.id`,
+        [id, identity.installationId, name, timeZone],
+      );
+      await client.query("INSERT INTO department_self_signup_settings(department_id) VALUES($1) ON CONFLICT(department_id) DO NOTHING", [id]);
+      await client.query("INSERT INTO sync_site_redundancy(department_id,role,primary_installation_id) VALUES($1,'primary',$2)", [id, identity.installationId]);
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    finally { client.release(); }
+    return json(reply, 201, { id, name, timeZone, createdByInstallationId: sender.installationId }, identity, String(request.headers["x-sc-nonce"] ?? ""));
   });
 
   app.get(`${prefix}/redundancy/sites`, async (request, reply) => {
@@ -775,9 +1057,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!state || state.role !== "primary" || (!isFormerStandby && !pullAuthorized)) {
       return json(reply, 403, { error: "This trusted server is not approved as a standby for this site and cannot pull its snapshot." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
     }
+    const snapshotLockName = redundancySnapshotLockName(body.sourceDepartmentId, sender.installationId, body.targetDepartmentId);
+    const snapshotLockClient = await pool.connect();
+    let snapshotLocked = false;
     try {
+      await snapshotLockClient.query("SELECT pg_advisory_lock(hashtextextended($1,0))", [snapshotLockName]);
+      snapshotLocked = true;
       const local = await redundancyManifest(pool, context.replication.list(), body.sourceDepartmentId);
       if (local.blockers.length) return json(reply, 409, { error: `The primary is not ready to export a complete site snapshot: ${local.blockers.join(" ")}` }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+      const revision = await nextSnapshotRevision(pool, body.sourceDepartmentId, String(state.site_epoch));
       const client = await pool.connect();
       let snapshots: Record<string, unknown>;
       try {
@@ -791,10 +1079,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         const lockedIsFormerStandby = lockedFormer?.installationId === sender.installationId && (!lockedFormer.departmentId || lockedFormer.departmentId === body.targetDepartmentId);
         if (!locked || locked.role !== "primary" || locked.site_epoch !== state.site_epoch || (!lockedIsFormerStandby && !lockedPullAuthorized)) throw new Error("The primary role or standby authorization changed during snapshot export.");
         snapshots = {};
+        const exportContext = replicationExportContext(local.modules);
         for (const module of local.modules) {
           const adapter = local.adapters.get(module.moduleId);
           if (!adapter) throw new Error(`The ${module.moduleId} replication adapter is unavailable.`);
-          snapshots[module.moduleId] = await adapter.exportSnapshot(client, body.sourceDepartmentId);
+          snapshots[module.moduleId] = await adapter.exportSnapshot(client, body.sourceDepartmentId, exportContext);
         }
         await client.query("COMMIT");
       } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -805,10 +1094,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const sourceDigest = sourceSnapshotDigest(snapshots);
       const snapshotId = randomUUID();
       await pool.query("DELETE FROM sync_redundancy_pull_offers WHERE expires_at<=now()");
-      await pool.query("INSERT INTO sync_redundancy_pull_offers(snapshot_id,source_department_id,target_installation_id,target_department_id,source_epoch,source_digest,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '15 minutes')",
-        [snapshotId, body.sourceDepartmentId, sender.installationId, body.targetDepartmentId, state.site_epoch, sourceDigest]);
+      await pool.query("INSERT INTO sync_redundancy_pull_offers(snapshot_id,source_department_id,target_installation_id,target_department_id,source_epoch,source_snapshot_revision,source_digest,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '15 minutes')",
+        [snapshotId, body.sourceDepartmentId, sender.installationId, body.targetDepartmentId, state.site_epoch, revision.snapshot_revision, sourceDigest]);
       if (body.knownEpoch === Number(state.site_epoch) && body.knownSourceDigest === sourceDigest && body.knownManifest && manifestKey(body.knownManifest) === manifestKey(local.modules)) {
-        return json(reply, 200, { unchanged: true, snapshotId, siteEpoch: state.site_epoch, sourceDigest, moduleManifest: local.modules }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+        return json(reply, 200, { unchanged: true, snapshotId, siteEpoch: state.site_epoch, sourceSnapshotRevision: revision.snapshot_revision, sourceDigest, moduleManifest: local.modules }, identity, String(request.headers["x-sc-nonce"] ?? ""));
       }
       const transferSnapshots: Record<string, unknown> = {};
       for (const module of local.modules) {
@@ -817,7 +1106,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           ? await adapter.prepareSnapshotForPeer(snapshots[module.moduleId], (plaintext) => sealForPeer(body.encryptionPublicKeyPem, plaintext))
           : snapshots[module.moduleId];
       }
-      const payload = Buffer.from(JSON.stringify({ sourceDepartmentId: body.sourceDepartmentId, targetDepartmentId: body.targetDepartmentId, snapshotId, siteEpoch: Number(state.site_epoch), sourceDigest, modules: transferSnapshots, moduleManifest: local.modules }), "utf8");
+      const payload = Buffer.from(JSON.stringify({ sourceDepartmentId: body.sourceDepartmentId, targetDepartmentId: body.targetDepartmentId, snapshotId, siteEpoch: Number(state.site_epoch), sourceSnapshotRevision: revision.snapshot_revision, sourceDigest, modules: transferSnapshots, moduleManifest: local.modules }), "utf8");
       if (payload.length > 1024 * 1024 * 1024) return json(reply, 413, { error: "The uncompressed site snapshot exceeds the 1 GiB safety limit." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
       const compressed = gzipSync(payload, { level: 6 });
       if (compressed.length > maxRedundancyBytes) return json(reply, 413, { error: "The compressed site snapshot exceeds the 256 MiB transfer limit." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
@@ -829,16 +1118,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } catch (error) {
       app.log.error({ err: error, module: "sync", departmentId: body.sourceDepartmentId }, "A standby snapshot pull could not be prepared.");
       return json(reply, 409, { error: error instanceof Error ? error.message.slice(0, 500) : "The standby snapshot pull failed." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+    } finally {
+      if (snapshotLocked) await snapshotLockClient.query("SELECT pg_advisory_unlock(hashtextextended($1,0))", [snapshotLockName]).catch(() => undefined);
+      snapshotLockClient.release();
     }
   });
 
-  app.post<{ Body: { sourceDepartmentId: string; targetDepartmentId: string; snapshotId: string; siteEpoch: number; sourceDigest: string } }>(`${prefix}/redundancy/pull-ack`, async (request, reply) => {
+  app.post<{ Body: { sourceDepartmentId: string; targetDepartmentId: string; snapshotId: string; siteEpoch: number; sourceSnapshotRevision: string; sourceDigest: string } }>(`${prefix}/redundancy/pull-ack`, async (request, reply) => {
     const identity = await getIdentity(pool, siteName);
     const sender = await verifySignedPeer(request, pool);
     if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
     const body = request.body;
     const isUuid = (value: unknown) => typeof value === "string" && /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(value);
-    if (!body || !isUuid(body.sourceDepartmentId) || !isUuid(body.targetDepartmentId) || !isUuid(body.snapshotId) || !Number.isSafeInteger(body.siteEpoch) || body.siteEpoch < 1 || typeof body.sourceDigest !== "string" || !/^[0-9a-f]{64}$/.test(body.sourceDigest)) return json(reply, 400, { error: "The standby verification acknowledgment is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+    if (!body || !isUuid(body.sourceDepartmentId) || !isUuid(body.targetDepartmentId) || !isUuid(body.snapshotId) || !Number.isSafeInteger(body.siteEpoch) || body.siteEpoch < 1 || typeof body.sourceSnapshotRevision !== "string" || !/^\d{1,19}$/.test(body.sourceSnapshotRevision) || BigInt(body.sourceSnapshotRevision) < 1n || typeof body.sourceDigest !== "string" || !/^[0-9a-f]{64}$/.test(body.sourceDigest)) return json(reply, 400, { error: "The standby verification acknowledgment is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
     const source = await pool.query<{ site_epoch: string; role: string; former_standby_installation_id: string | null; former_standby_department_id: string | null }>(
       "SELECT site_epoch::text,role,former_standby_installation_id,former_standby_department_id FROM sync_site_redundancy WHERE department_id=$1", [body.sourceDepartmentId],
     );
@@ -850,16 +1142,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const previous = await client.query<{ last_snapshot_id: string | null; source_digest: string | null }>("SELECT last_snapshot_id,source_digest FROM sync_site_redundancy_replicas WHERE department_id=$1 AND peer_installation_id=$2 AND peer_department_id=$3 FOR UPDATE", [body.sourceDepartmentId, sender.installationId, body.targetDepartmentId]);
-      if (previous.rows[0]?.last_snapshot_id === body.snapshotId && previous.rows[0]?.source_digest === body.sourceDigest) {
+      const previous = await client.query<{ last_snapshot_id: string | null; source_digest: string | null; source_snapshot_revision: string }>("SELECT last_snapshot_id,source_digest,source_snapshot_revision::text FROM sync_site_redundancy_replicas WHERE department_id=$1 AND peer_installation_id=$2 AND peer_department_id=$3 FOR UPDATE", [body.sourceDepartmentId, sender.installationId, body.targetDepartmentId]);
+      if (previous.rows[0]?.last_snapshot_id === body.snapshotId && previous.rows[0]?.source_digest === body.sourceDigest && previous.rows[0]?.source_snapshot_revision === body.sourceSnapshotRevision) {
         await client.query("COMMIT");
         return json(reply, 200, { accepted: true }, identity, String(request.headers["x-sc-nonce"] ?? ""));
       }
-      const offer = await client.query("SELECT 1 FROM sync_redundancy_pull_offers WHERE snapshot_id=$1 AND source_department_id=$2 AND target_installation_id=$3 AND target_department_id=$4 AND source_epoch=$5 AND source_digest=$6 AND expires_at>now() FOR UPDATE", [body.snapshotId, body.sourceDepartmentId, sender.installationId, body.targetDepartmentId, body.siteEpoch, body.sourceDigest]);
+      const offer = await client.query("SELECT 1 FROM sync_redundancy_pull_offers WHERE snapshot_id=$1 AND source_department_id=$2 AND target_installation_id=$3 AND target_department_id=$4 AND source_epoch=$5 AND source_snapshot_revision=$6 AND source_digest=$7 AND expires_at>now() FOR UPDATE", [body.snapshotId, body.sourceDepartmentId, sender.installationId, body.targetDepartmentId, body.siteEpoch, body.sourceSnapshotRevision, body.sourceDigest]);
       if (!offer.rowCount) { await client.query("ROLLBACK"); return json(reply, 409, { error: "The snapshot offer is missing, expired, or does not match this acknowledgment." }, identity, String(request.headers["x-sc-nonce"] ?? "")); }
-      await client.query(`INSERT INTO sync_site_redundancy_replicas(department_id,peer_installation_id,peer_department_id,last_snapshot_id,source_digest,last_snapshot_at,last_verified_at,last_error,updated_at)
-        VALUES($1,$2,$3,$4,$5,now(),now(),NULL,now())
-        ON CONFLICT(department_id,peer_installation_id,peer_department_id) DO UPDATE SET last_snapshot_id=EXCLUDED.last_snapshot_id,source_digest=EXCLUDED.source_digest,last_snapshot_at=EXCLUDED.last_snapshot_at,last_verified_at=EXCLUDED.last_verified_at,last_error=NULL,updated_at=now()`, [body.sourceDepartmentId, sender.installationId, body.targetDepartmentId, body.snapshotId, body.sourceDigest]);
+      await client.query(`INSERT INTO sync_site_redundancy_replicas(department_id,peer_installation_id,peer_department_id,last_snapshot_id,source_snapshot_revision,source_digest,last_snapshot_at,last_verified_at,last_error,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,now(),now(),NULL,now())
+        ON CONFLICT(department_id,peer_installation_id,peer_department_id) DO UPDATE SET last_snapshot_id=EXCLUDED.last_snapshot_id,source_snapshot_revision=EXCLUDED.source_snapshot_revision,source_digest=EXCLUDED.source_digest,last_snapshot_at=EXCLUDED.last_snapshot_at,last_verified_at=EXCLUDED.last_verified_at,last_error=NULL,updated_at=now()
+        WHERE sync_site_redundancy_replicas.source_snapshot_revision < EXCLUDED.source_snapshot_revision`, [body.sourceDepartmentId, sender.installationId, body.targetDepartmentId, body.snapshotId, body.sourceSnapshotRevision, body.sourceDigest]);
       await client.query("DELETE FROM sync_redundancy_pull_offers WHERE snapshot_id=$1", [body.snapshotId]);
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -916,28 +1209,39 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
     const departmentId = request.query.departmentId;
     if (!departmentId || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(departmentId)) return json(reply, 400, { error: "Choose a valid site." }, identity, request.headers["x-sc-nonce"] as string);
-    const stateResult = await pool.query<{ role: string; primary_installation_id: string; upstream_installation_id: string | null; upstream_department_id: string | null; former_standby_installation_id: string | null; former_standby_department_id: string | null; site_epoch: string; last_snapshot_id: string | null; last_snapshot_at: Date | null; last_verified_at: Date | null; last_source_digest: string | null }>("SELECT role,primary_installation_id,upstream_installation_id,upstream_department_id,former_standby_installation_id,former_standby_department_id,site_epoch::text,last_snapshot_id,last_snapshot_at,last_verified_at,last_source_digest FROM sync_site_redundancy WHERE department_id=$1", [departmentId]);
+    const stateResult = await pool.query<{ role: string; primary_installation_id: string; upstream_installation_id: string | null; upstream_department_id: string | null; former_standby_installation_id: string | null; former_standby_department_id: string | null; site_epoch: string; snapshot_revision: string; last_snapshot_id: string | null; last_snapshot_at: Date | null; last_verified_at: Date | null; last_source_digest: string | null }>("SELECT role,primary_installation_id,upstream_installation_id,upstream_department_id,former_standby_installation_id,former_standby_department_id,site_epoch::text,snapshot_revision::text,last_snapshot_id,last_snapshot_at,last_verified_at,last_source_digest FROM sync_site_redundancy WHERE department_id=$1", [departmentId]);
     if (!stateResult.rowCount) return json(reply, 404, { error: "That site is not configured for redundancy." }, identity, request.headers["x-sc-nonce"] as string);
     const state = stateResult.rows[0];
     if (state.role === "standby" && (state.upstream_installation_id !== sender.installationId || state.upstream_department_id === null)) return json(reply, 403, { error: "Only the configured primary can inspect this standby." }, identity, request.headers["x-sc-nonce"] as string);
     const modules = await allAdapterManifest(context.replication.list(), departmentId);
     const pullAuthorizedForTarget = state.role === "primary" && await hasApprovedPullAuthorization(pool, departmentId, sender.installationId, request.query.targetDepartmentId ?? "");
     const former = await formerStandbyAuthorization(pool, departmentId, state.former_standby_installation_id, state.former_standby_department_id);
-    return json(reply, 200, { installationId: identity.installationId, departmentId, role: state.role, primaryInstallationId: state.primary_installation_id, upstreamInstallationId: state.upstream_installation_id, upstreamDepartmentId: state.upstream_department_id, formerStandbyInstallationId: former.installationId, formerStandbyDepartmentId: former.departmentId, pullAuthorizedForTarget, siteEpoch: state.site_epoch, lastSnapshotId: state.last_snapshot_id, lastSnapshotAt: state.last_snapshot_at, lastVerifiedAt: state.last_verified_at, lastSourceDigest: state.last_source_digest, modules, ready: true, blockers: [] }, identity, request.headers["x-sc-nonce"] as string);
+    return json(reply, 200, { installationId: identity.installationId, departmentId, role: state.role, primaryInstallationId: state.primary_installation_id, upstreamInstallationId: state.upstream_installation_id, upstreamDepartmentId: state.upstream_department_id, formerStandbyInstallationId: former.installationId, formerStandbyDepartmentId: former.departmentId, pullAuthorizedForTarget, siteEpoch: state.site_epoch, snapshotRevision: state.snapshot_revision, lastSnapshotId: state.last_snapshot_id, lastSnapshotAt: state.last_snapshot_at, lastVerifiedAt: state.last_verified_at, lastSourceDigest: state.last_source_digest, modules, ready: true, blockers: [] }, identity, request.headers["x-sc-nonce"] as string);
   });
 
-  app.post<{ Body: { departmentId: string; sourceEpoch: number; sourceDigest: string } }>(`${prefix}/redundancy/verify`, async (request, reply) => {
+  app.get<{ Querystring: { departmentId?: string } }>(`${prefix}/redundancy/role`, async (request, reply) => {
+    const identity = await getIdentity(pool, siteName);
+    const sender = await verifySignedPeer(request, pool);
+    if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+    const departmentId = request.query.departmentId;
+    if (!departmentId || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(departmentId)) return json(reply, 400, { error: "Choose a valid site." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+    const state = await pool.query<{ role: string; site_epoch: string }>("SELECT role,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1", [departmentId]);
+    if (!state.rowCount) return json(reply, 404, { error: "That site is not configured for redundancy." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+    return json(reply, 200, { installationId: identity.installationId, departmentId, role: state.rows[0].role, siteEpoch: state.rows[0].site_epoch }, identity, String(request.headers["x-sc-nonce"] ?? ""));
+  });
+
+  app.post<{ Body: { departmentId: string; sourceEpoch: number; sourceSnapshotRevision: string; sourceDigest: string } }>(`${prefix}/redundancy/verify`, async (request, reply) => {
     const identity = await getIdentity(pool, siteName);
     const sender = await verifySignedPeer(request, pool);
     if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
     const body = request.body;
-    if (!body || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.departmentId) || !Number.isSafeInteger(body.sourceEpoch) || body.sourceEpoch < 1 || typeof body.sourceDigest !== "string" || !/^[0-9a-f]{64}$/.test(body.sourceDigest)) return json(reply, 400, { error: "The redundancy verification request is invalid." }, identity, request.headers["x-sc-nonce"] as string);
+    if (!body || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.departmentId) || !Number.isSafeInteger(body.sourceEpoch) || body.sourceEpoch < 1 || typeof body.sourceSnapshotRevision !== "string" || !/^\d{1,19}$/.test(body.sourceSnapshotRevision) || BigInt(body.sourceSnapshotRevision) < 1n || typeof body.sourceDigest !== "string" || !/^[0-9a-f]{64}$/.test(body.sourceDigest)) return json(reply, 400, { error: "The redundancy verification request is invalid." }, identity, request.headers["x-sc-nonce"] as string);
     const client = await pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
-      const stateResult = await client.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string; last_replica_digest: string | null; last_source_digest: string | null; last_replica_manifest: RedundancyModuleManifestEntry[] | null }>("SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text,last_replica_digest,last_source_digest,last_replica_manifest FROM sync_site_redundancy WHERE department_id=$1 FOR SHARE", [body.departmentId]);
+      const stateResult = await client.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string; snapshot_revision: string; last_replica_digest: string | null; last_source_digest: string | null; last_replica_manifest: RedundancyModuleManifestEntry[] | null }>("SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text,snapshot_revision::text,last_replica_digest,last_source_digest,last_replica_manifest FROM sync_site_redundancy WHERE department_id=$1 FOR SHARE", [body.departmentId]);
       const state = stateResult.rows[0];
-      if (!state || state.role !== "standby" || state.upstream_installation_id !== sender.installationId || state.upstream_department_id === null || state.site_epoch !== String(body.sourceEpoch) || state.last_source_digest !== body.sourceDigest || !state.last_replica_digest || !state.last_replica_manifest) {
+      if (!state || state.role !== "standby" || state.upstream_installation_id !== sender.installationId || state.upstream_department_id === null || state.site_epoch !== String(body.sourceEpoch) || BigInt(body.sourceSnapshotRevision) <= BigInt(state.snapshot_revision) || state.last_source_digest !== body.sourceDigest || !state.last_replica_digest || !state.last_replica_manifest) {
         await client.query("ROLLBACK");
         return json(reply, 200, { verified: false }, identity, String(request.headers["x-sc-nonce"] ?? ""));
       }
@@ -947,16 +1251,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         return json(reply, 200, { verified: false }, identity, String(request.headers["x-sc-nonce"] ?? ""));
       }
       const currentSnapshots: Record<string, unknown> = {};
+      const exportContext = replicationExportContext(state.last_replica_manifest);
       for (const item of state.last_replica_manifest) {
         const adapter = adapters.get(item.moduleId);
         if (!adapter) throw new Error(`The ${item.moduleId} replication adapter is unavailable.`);
-        currentSnapshots[item.moduleId] = await adapter.exportSnapshot(client, body.departmentId);
+        currentSnapshots[item.moduleId] = await adapter.exportSnapshot(client, body.departmentId, exportContext);
       }
       if (replicationDigest(currentSnapshots) !== state.last_replica_digest) {
         await client.query("ROLLBACK");
         return json(reply, 200, { verified: false }, identity, String(request.headers["x-sc-nonce"] ?? ""));
       }
-      await client.query("UPDATE sync_site_redundancy SET last_verified_at=now(),updated_at=now() WHERE department_id=$1 AND role='standby'", [body.departmentId]);
+      await client.query("UPDATE sync_site_redundancy SET snapshot_revision=$2,last_verified_at=now(),updated_at=now() WHERE department_id=$1 AND role='standby'", [body.departmentId, body.sourceSnapshotRevision]);
       const verifiedAt = new Date().toISOString();
       await client.query("COMMIT");
       return json(reply, 200, { verified: true, verifiedAt }, identity, String(request.headers["x-sc-nonce"] ?? ""));
@@ -967,15 +1272,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } finally { client.release(); }
   });
 
-  app.post<{ Body: { snapshotId: string; sourceDepartmentId: string; targetDepartmentId: string; sourceEpoch: number; chunkCount: number; byteCount: number; sha256: string; modules: RedundancyModuleManifestEntry[] } }>(`${prefix}/redundancy/imports`, async (request, reply) => {
+  app.post<{ Body: { snapshotId: string; sourceDepartmentId: string; targetDepartmentId: string; sourceEpoch: number; sourceSnapshotRevision: string; chunkCount: number; byteCount: number; sha256: string; modules: RedundancyModuleManifestEntry[] } }>(`${prefix}/redundancy/imports`, async (request, reply) => {
     const identity = await getIdentity(pool, siteName);
     const sender = await verifySignedPeer(request, pool);
     if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
     const body = request.body;
-    if (!body || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.snapshotId) || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.sourceDepartmentId) || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.targetDepartmentId) || !Number.isSafeInteger(body.sourceEpoch) || body.sourceEpoch < 1 || !Number.isSafeInteger(body.chunkCount) || body.chunkCount < 1 || body.chunkCount > 10000 || !Number.isSafeInteger(body.byteCount) || body.byteCount < 1 || body.byteCount > maxRedundancyBytes || typeof body.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(body.sha256) || !Array.isArray(body.modules) || body.modules.length < 1 || body.modules.length > 100) return json(reply, 400, { error: "The redundancy snapshot manifest is invalid or exceeds the configured transfer limits." }, identity, request.headers["x-sc-nonce"] as string);
-    const target = await pool.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string }>("SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1", [body.targetDepartmentId]);
+    if (!body || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.snapshotId) || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.sourceDepartmentId) || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.targetDepartmentId) || !Number.isSafeInteger(body.sourceEpoch) || body.sourceEpoch < 1 || typeof body.sourceSnapshotRevision !== "string" || !/^\d{1,19}$/.test(body.sourceSnapshotRevision) || BigInt(body.sourceSnapshotRevision) < 1n || !Number.isSafeInteger(body.chunkCount) || body.chunkCount < 1 || body.chunkCount > 10000 || !Number.isSafeInteger(body.byteCount) || body.byteCount < 1 || body.byteCount > maxRedundancyBytes || typeof body.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(body.sha256) || !Array.isArray(body.modules) || body.modules.length < 1 || body.modules.length > 100) return json(reply, 400, { error: "The redundancy snapshot manifest is invalid or exceeds the configured transfer limits." }, identity, request.headers["x-sc-nonce"] as string);
+    const target = await pool.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string; snapshot_revision: string }>("SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text,snapshot_revision::text FROM sync_site_redundancy WHERE department_id=$1", [body.targetDepartmentId]);
     if (!target.rowCount || target.rows[0].role !== "standby" || target.rows[0].upstream_installation_id !== sender.installationId || target.rows[0].upstream_department_id !== body.sourceDepartmentId) return json(reply, 403, { error: "This site is not configured as a standby for the signed source server and location." }, identity, request.headers["x-sc-nonce"] as string);
     if (body.sourceEpoch < Number(target.rows[0].site_epoch)) return json(reply, 409, { error: "This snapshot comes from a stale site epoch." }, identity, request.headers["x-sc-nonce"] as string);
+    if (body.sourceEpoch === Number(target.rows[0].site_epoch) && BigInt(body.sourceSnapshotRevision) <= BigInt(target.rows[0].snapshot_revision)) return json(reply, 409, { error: "This snapshot revision is stale; the standby already has a newer snapshot." }, identity, request.headers["x-sc-nonce"] as string);
     const adapters = new Map(context.replication.list().map((adapter) => [adapter.moduleId, adapter]));
     const incoming = new Map<string, RedundancyModuleManifestEntry>();
     for (const module of body.modules) {
@@ -987,14 +1293,14 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     // rejected imports. Retain import metadata only until its normal expiry.
     await pool.query("DELETE FROM sync_redundancy_imports WHERE expires_at<now()");
     await pool.query(
-      `INSERT INTO sync_redundancy_imports(snapshot_id,source_installation_id,source_department_id,target_department_id,source_epoch,chunk_count,byte_count,sha256,module_manifest,state,expires_at)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,'receiving',now()+interval '30 minutes')
+      `INSERT INTO sync_redundancy_imports(snapshot_id,source_installation_id,source_department_id,target_department_id,source_epoch,source_snapshot_revision,chunk_count,byte_count,sha256,module_manifest,state,expires_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,'receiving',now()+interval '30 minutes')
        ON CONFLICT(snapshot_id) DO NOTHING`,
-      [body.snapshotId, sender.installationId, body.sourceDepartmentId, body.targetDepartmentId, body.sourceEpoch, body.chunkCount, body.byteCount, body.sha256, JSON.stringify(body.modules)],
+      [body.snapshotId, sender.installationId, body.sourceDepartmentId, body.targetDepartmentId, body.sourceEpoch, body.sourceSnapshotRevision, body.chunkCount, body.byteCount, body.sha256, JSON.stringify(body.modules)],
     );
-    const stored = await pool.query<{ source_installation_id: string; source_department_id: string; target_department_id: string; source_epoch: string; chunk_count: number; byte_count: string; sha256: string; state: string }>("SELECT source_installation_id,source_department_id,target_department_id,source_epoch::text,chunk_count,byte_count::text,sha256,state FROM sync_redundancy_imports WHERE snapshot_id=$1", [body.snapshotId]);
+    const stored = await pool.query<{ source_installation_id: string; source_department_id: string; target_department_id: string; source_epoch: string; source_snapshot_revision: string; chunk_count: number; byte_count: string; sha256: string; state: string }>("SELECT source_installation_id,source_department_id,target_department_id,source_epoch::text,source_snapshot_revision::text,chunk_count,byte_count::text,sha256,state FROM sync_redundancy_imports WHERE snapshot_id=$1", [body.snapshotId]);
     const row = stored.rows[0];
-    if (!row || row.source_installation_id !== sender.installationId || row.source_department_id !== body.sourceDepartmentId || row.target_department_id !== body.targetDepartmentId || row.source_epoch !== String(body.sourceEpoch) || row.chunk_count !== body.chunkCount || row.byte_count !== String(body.byteCount) || row.sha256 !== body.sha256 || row.state !== "receiving") return json(reply, 409, { error: "This snapshot ID is already in use with different metadata." }, identity, request.headers["x-sc-nonce"] as string);
+    if (!row || row.source_installation_id !== sender.installationId || row.source_department_id !== body.sourceDepartmentId || row.target_department_id !== body.targetDepartmentId || row.source_epoch !== String(body.sourceEpoch) || row.source_snapshot_revision !== body.sourceSnapshotRevision || row.chunk_count !== body.chunkCount || row.byte_count !== String(body.byteCount) || row.sha256 !== body.sha256 || row.state !== "receiving") return json(reply, 409, { error: "This snapshot ID is already in use with different metadata." }, identity, request.headers["x-sc-nonce"] as string);
     return json(reply, 200, { accepted: true, snapshotId: body.snapshotId, receivedChunks: (await pool.query("SELECT 1 FROM sync_redundancy_chunks WHERE snapshot_id=$1", [body.snapshotId])).rowCount }, identity, request.headers["x-sc-nonce"] as string);
   });
 
@@ -1029,8 +1335,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const identity = await getIdentity(pool, siteName);
     const sender = await verifySignedPeer(request, pool);
     if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
-    const importResult = await pool.query<{ source_installation_id: string; source_department_id: string; target_department_id: string; source_epoch: string; chunk_count: number; byte_count: string; sha256: string; module_manifest: RedundancyModuleManifestEntry[]; received_chunks: number; state: string; last_snapshot_id: string | null }>(
-      `SELECT imported.source_installation_id,imported.source_department_id,imported.target_department_id,imported.source_epoch::text,imported.chunk_count,imported.byte_count::text,imported.sha256,imported.module_manifest,imported.received_chunks,imported.state,site.last_snapshot_id
+    const importResult = await pool.query<{ source_installation_id: string; source_department_id: string; target_department_id: string; source_epoch: string; source_snapshot_revision: string; chunk_count: number; byte_count: string; sha256: string; module_manifest: RedundancyModuleManifestEntry[]; received_chunks: number; state: string; last_snapshot_id: string | null }>(
+      `SELECT imported.source_installation_id,imported.source_department_id,imported.target_department_id,imported.source_epoch::text,imported.source_snapshot_revision::text,imported.chunk_count,imported.byte_count::text,imported.sha256,imported.module_manifest,imported.received_chunks,imported.state,site.last_snapshot_id
          FROM sync_redundancy_imports imported LEFT JOIN sync_site_redundancy site ON site.department_id=imported.target_department_id
         WHERE imported.snapshot_id=$1`, [request.params.snapshotId],
     );
@@ -1040,11 +1346,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (imported.received_chunks !== imported.chunk_count || chunkResult.rowCount !== imported.chunk_count) return json(reply, 409, { error: "The site snapshot is incomplete; no records were changed." }, identity, request.headers["x-sc-nonce"] as string);
     const compressed = Buffer.concat(chunkResult.rows.map((chunk) => chunk.chunk_data));
     if (compressed.length !== Number(imported.byte_count) || createHash("sha256").update(compressed).digest("hex") !== imported.sha256) return json(reply, 400, { error: "The snapshot bytes do not match the signed manifest." }, identity, request.headers["x-sc-nonce"] as string);
-    let payload: { sourceDepartmentId: string; targetDepartmentId: string; siteEpoch: number; sourceDigest?: string; modules: Record<string, unknown> };
+    let payload: { sourceDepartmentId: string; targetDepartmentId: string; siteEpoch: number; sourceSnapshotRevision: string; sourceDigest?: string; modules: Record<string, unknown> };
     try {
       const plain = gunzipSync(compressed, { maxOutputLength: 1024 * 1024 * 1024 });
       payload = JSON.parse(plain.toString("utf8")) as typeof payload;
-      if (!payload || payload.sourceDepartmentId !== imported.source_department_id || payload.targetDepartmentId !== imported.target_department_id || payload.siteEpoch !== Number(imported.source_epoch) || (payload.sourceDigest !== undefined && (typeof payload.sourceDigest !== "string" || !/^[0-9a-f]{64}$/.test(payload.sourceDigest))) || !payload.modules || typeof payload.modules !== "object" || Array.isArray(payload.modules)) throw new Error("Snapshot payload metadata does not match the signed import record.");
+      if (!payload || payload.sourceDepartmentId !== imported.source_department_id || payload.targetDepartmentId !== imported.target_department_id || payload.siteEpoch !== Number(imported.source_epoch) || payload.sourceSnapshotRevision !== imported.source_snapshot_revision || !/^\d{1,19}$/.test(payload.sourceSnapshotRevision) || (payload.sourceDigest !== undefined && (typeof payload.sourceDigest !== "string" || !/^[0-9a-f]{64}$/.test(payload.sourceDigest))) || !payload.modules || typeof payload.modules !== "object" || Array.isArray(payload.modules)) throw new Error("Snapshot payload metadata does not match the signed import record.");
     } catch (error) {
       await pool.query("UPDATE sync_redundancy_imports SET state='rejected' WHERE snapshot_id=$1", [request.params.snapshotId]);
       await pool.query("DELETE FROM sync_redundancy_chunks WHERE snapshot_id=$1", [request.params.snapshotId]);
@@ -1058,38 +1364,26 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       await client.query("BEGIN");
       await client.query("SET LOCAL smart_church.redundancy_restore='on'");
       await client.query("SET CONSTRAINTS ALL DEFERRED");
-      const site = await client.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string }>("SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1 FOR UPDATE", [imported.target_department_id]);
-      if (site.rows[0]?.role !== "standby" || site.rows[0].upstream_installation_id !== sender.installationId || site.rows[0].upstream_department_id !== imported.source_department_id || Number(imported.source_epoch) < Number(site.rows[0].site_epoch)) throw new Error("The standby relationship or source epoch changed during the restore.");
+      const site = await client.query<{ role: string; upstream_installation_id: string | null; upstream_department_id: string | null; site_epoch: string; snapshot_revision: string }>("SELECT role,upstream_installation_id,upstream_department_id,site_epoch::text,snapshot_revision::text FROM sync_site_redundancy WHERE department_id=$1 FOR UPDATE", [imported.target_department_id]);
+      if (site.rows[0]?.role !== "standby" || site.rows[0].upstream_installation_id !== sender.installationId || site.rows[0].upstream_department_id !== imported.source_department_id || Number(imported.source_epoch) < Number(site.rows[0].site_epoch) || (Number(imported.source_epoch) === Number(site.rows[0].site_epoch) && BigInt(imported.source_snapshot_revision) <= BigInt(site.rows[0].snapshot_revision))) throw new Error("The standby relationship, source epoch, or snapshot revision changed during the restore; stale snapshots are rejected.");
       const adapters = new Map(context.replication.list().map((adapter) => [adapter.moduleId, adapter]));
       if (!imported.module_manifest?.length || !imported.module_manifest.some((module) => module.moduleId === "core-site") || !await manifestSupportedByAdapters(imported.module_manifest, adapters, imported.target_department_id)) throw new Error("The standby no longer has compatible data adapters for the source snapshot.");
-      const entries = [...imported.module_manifest].sort((left, right) => left.moduleId === "core-site" ? -1 : right.moduleId === "core-site" ? 1 : left.moduleId.localeCompare(right.moduleId));
       const restoreContext = {
         userIdMap: new Map<string, string>(),
         onCommit: (callback: () => Promise<void>) => commitCallbacks.push(callback),
         onRollback: (callback: () => Promise<void>) => rollbackCallbacks.push(callback),
       };
-      const restoredSnapshots: Record<string, unknown> = {};
-      for (const entry of entries) {
-        const adapter = adapters.get(entry.moduleId);
-        if (!adapter || await adapterSchemaVersion(adapter, imported.target_department_id) !== entry.schemaVersion || !(entry.moduleId in payload.modules)) throw new Error(`The ${entry.moduleId} snapshot adapter is missing or incompatible.`);
-        const moduleSnapshot = adapter.restoreSnapshotFromPeer
-          ? await adapter.restoreSnapshotFromPeer(payload.modules[entry.moduleId], (envelope) => openFromPeer(identity.encryptionPrivateKeyPem, envelope))
-          : payload.modules[entry.moduleId];
-        await adapter.restoreSnapshot(client, imported.target_department_id, moduleSnapshot, restoreContext);
-        const verified = await adapter.verifySnapshot(client, imported.target_department_id, moduleSnapshot, restoreContext);
-        if (!verified.ready) throw new Error(`${adapter.moduleName} restore verification failed: ${verified.blockers.join(" ")}`);
-        restoredSnapshots[entry.moduleId] = await adapter.exportSnapshot(client, imported.target_department_id);
-      }
+      const restoredSnapshots = await restoreSiteModules(client, imported.target_department_id, payload.modules, imported.module_manifest, adapters, (envelope) => openFromPeer(identity.encryptionPrivateKeyPem, envelope), restoreContext);
       const digest = replicationDigest(restoredSnapshots);
       const sourceDigest = payload.sourceDigest ?? sourceSnapshotDigest(payload.modules);
-      await client.query("UPDATE sync_site_redundancy SET primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,site_epoch=$3,last_snapshot_id=$4,last_replica_digest=$5,last_source_digest=$6,last_replica_manifest=$7::jsonb,last_snapshot_at=now(),last_verified_at=now(),last_error=NULL,updated_at=now() WHERE department_id=$1", [imported.target_department_id, sender.installationId, imported.source_epoch, request.params.snapshotId, digest, sourceDigest, JSON.stringify(imported.module_manifest)]);
+      await client.query("UPDATE sync_site_redundancy SET primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,site_epoch=$3,snapshot_revision=$4,last_snapshot_id=$5,last_replica_digest=$6,last_source_digest=$7,last_replica_manifest=$8::jsonb,last_snapshot_at=now(),last_verified_at=now(),last_error=NULL,updated_at=now() WHERE department_id=$1", [imported.target_department_id, sender.installationId, imported.source_epoch, imported.source_snapshot_revision, request.params.snapshotId, digest, sourceDigest, JSON.stringify(imported.module_manifest)]);
       await client.query("UPDATE sync_redundancy_imports SET state='applied' WHERE snapshot_id=$1", [request.params.snapshotId]);
       await client.query("DELETE FROM sync_redundancy_chunks WHERE snapshot_id=$1", [request.params.snapshotId]);
       await client.query("INSERT INTO sync_redundancy_audit(id,department_id,action,new_epoch,source_installation_id,note) VALUES($1,$2,'snapshot_applied',$3,$4,'Verified module-owned full-site snapshot applied.')", [randomUUID(), imported.target_department_id, imported.source_epoch, sender.installationId]);
       await client.query("COMMIT");
       transactionCommitted = true;
       for (const callback of commitCallbacks) await callback().catch((error) => app.log.warn({ err: error, module: "sync" }, "A module cleanup after successful snapshot restore failed."));
-      return json(reply, 200, { applied: true, snapshotId: request.params.snapshotId, siteEpoch: imported.source_epoch, verifiedAt: new Date().toISOString() }, identity, request.headers["x-sc-nonce"] as string);
+      return json(reply, 200, { applied: true, snapshotId: request.params.snapshotId, siteEpoch: imported.source_epoch, sourceSnapshotRevision: imported.source_snapshot_revision, verifiedAt: new Date().toISOString() }, identity, request.headers["x-sc-nonce"] as string);
     } catch (error) {
       if (!transactionCommitted) {
         await client.query("ROLLBACK");
@@ -1129,8 +1423,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > maxSnapshotRecords) return json(reply, 400, { error: "The snapshot cursor is invalid." }, identity, request.headers["x-sc-nonce"] as string);
     const result = await pool.query<{ grant_id: string; recipient_installation_id: string; grant_revision: string; records: SyncRecord[]; record_count: number; expires_at: Date | string; state: string; target_installation_id: string }>(
       `SELECT snapshot.grant_id,snapshot.recipient_installation_id,snapshot.grant_revision::text,snapshot.records,snapshot.record_count,snapshot.expires_at,
-              grant.state,grant.recipient_installation_id AS target_installation_id
-         FROM sync_export_snapshots snapshot JOIN sync_share_grants grant ON grant.id=snapshot.grant_id
+              share_grant.state,share_grant.recipient_installation_id AS target_installation_id
+         FROM sync_export_snapshots snapshot JOIN sync_share_grants share_grant ON share_grant.id=snapshot.grant_id
         WHERE snapshot.id=$1`, [request.params.snapshotId],
     );
     const snapshot = result.rows[0];
@@ -1147,9 +1441,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!sender) return json(reply, 401, { error: "The signed peer request is invalid." }, identity, String(request.headers["x-sc-nonce"] ?? ""));
     const query = request.query as { grantId?: unknown };
     if (typeof query.grantId !== "string") return json(reply, 400, { error: "Choose a share grant." }, identity, request.headers["x-sc-nonce"] as string);
-    const grant = await pool.query("SELECT 1 FROM sync_share_grants WHERE id=$1 AND recipient_installation_id=$2 AND state='active'", [query.grantId, sender.installationId]);
-    if (!grant.rowCount) return json(reply, 410, { error: "This share is no longer available." }, identity, request.headers["x-sc-nonce"] as string);
-    const subscriptions = await pool.query<{ id: string; recipient_department_id: string; state: string }>("SELECT id,recipient_department_id,state FROM sync_subscriptions WHERE source_installation_id=$1 AND source_grant_id=$2 AND state='active'", [identity.installationId, query.grantId]);
+    const subscriptions = await pool.query<{ id: string; recipient_department_id: string; state: string }>("SELECT id,recipient_department_id,state FROM sync_subscriptions WHERE source_installation_id=$1 AND source_grant_id=$2 AND state='active'", [sender.installationId, query.grantId]);
     return json(reply, 200, { subscriptions: subscriptions.rows }, identity, request.headers["x-sc-nonce"] as string);
   });
 
@@ -1218,7 +1510,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       try {
         await client.query("BEGIN");
         const current = await client.query(
-          `SELECT run.id FROM sync_replica_push_runs run
+          `SELECT run.subscription_id FROM sync_replica_push_runs run
              JOIN sync_subscriptions subscription ON subscription.id=run.subscription_id AND subscription.state='active' AND subscription.source_installation_id=$4 AND subscription.source_grant_id=$5
              JOIN sync_peers peer ON peer.installation_id=$4 AND peer.trust_state='trusted'
             WHERE run.subscription_id=$1 AND run.snapshot_id=$2 AND run.next_offset=$3 FOR UPDATE OF run,subscription,peer`,
@@ -1243,13 +1535,24 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const identity = await getIdentity(pool, siteName);
       const { privateKeyPem: _private, encryptionPrivateKeyPem: _encryptionPrivate, ...publicIdentity } = identity;
       const peers = await pool.query<PeerRow>("SELECT * FROM sync_peers ORDER BY CASE trust_state WHEN 'pending' THEN 0 WHEN 'trusted' THEN 1 ELSE 2 END,display_name");
-      const invitations = await pool.query<{ id: string; expires_at: Date | string; created_at: Date | string }>("SELECT id,expires_at,created_at FROM sync_pairing_invitations WHERE used_at IS NULL AND expires_at>now() ORDER BY created_at DESC");
-      return { identity: publicIdentity, peers: peers.rows, invitations: invitations.rows, canReceiveCallbacks: advertisedPeerBaseUrl(request) !== null };
+      const invitations = await pool.query<{ id: string; expires_at: Date | string; created_at: Date | string; connection_mode: string }>("SELECT id,expires_at,created_at,connection_mode FROM sync_pairing_invitations WHERE used_at IS NULL AND expires_at>now() ORDER BY created_at DESC");
+      return { identity: publicIdentity, peers: peers.rows.map((peer) => ({ ...peer, channels: activeFederationChannels?.status(peer.installation_id) ?? { outbound: false, inbound: false } })), invitations: invitations.rows };
     } catch (error) {
       const reason = error instanceof Error ? error.message.slice(0, 240) : "Unknown error.";
       app.log.error({ err: error }, `Could not load Sync peer settings: ${reason}`);
       return reply.code(503).send({ error: "Sync settings are unavailable.", details: reason });
     }
+  });
+
+  app.get(`${adminPrefix}/channels`, async (request, reply) => {
+    if (!requireManager(request, reply)) return;
+    const peers = await pool.query<{ installation_id: string }>("SELECT installation_id FROM sync_peers WHERE trust_state<>'revoked' ORDER BY installation_id");
+    return {
+      channels: peers.rows.map(({ installation_id }) => ({
+        installationId: installation_id,
+        ...(activeFederationChannels?.status(installation_id) ?? { inbound: false, outbound: false }),
+      })),
+    };
   });
 
   app.get(`${adminPrefix}/redundancy/readiness`, async (request, reply) => {
@@ -1302,10 +1605,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         try {
           await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
           const currentSnapshots: Record<string, unknown> = {};
+          const exportContext = replicationExportContext(siteState.last_replica_manifest!);
           for (const item of siteState.last_replica_manifest!) {
             const adapter = standbyAdapters.get(item.moduleId);
             if (!adapter) throw new Error(`The ${item.moduleId} replication adapter is unavailable.`);
-            currentSnapshots[item.moduleId] = await adapter.exportSnapshot(client, department);
+            currentSnapshots[item.moduleId] = await adapter.exportSnapshot(client, department, exportContext);
           }
           snapshotVerified = replicationDigest(currentSnapshots) === siteState.last_replica_digest;
           await client.query("COMMIT");
@@ -1350,7 +1654,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!body || typeof body.peerInstallationId !== "string" || typeof body.targetDepartmentId !== "string" || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.peerInstallationId) || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.targetDepartmentId)) return reply.code(400).send({ error: "Choose a trusted server and destination site." });
     const peerResult = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE installation_id=$1 AND trust_state='trusted'", [body.peerInstallationId]);
     const peer = peerResult.rows[0];
-    if (!peer?.base_url) return reply.code(409).send({ error: "Choose a reachable HTTPS standby server. The primary must be able to open the outbound request." });
+    if (!peer) return reply.code(409).send({ error: "Choose a trusted standby server." });
     const state = await pool.query<{ role: string; site_epoch: string }>("SELECT role,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1", [department]);
     if (state.rows[0]?.role !== "primary") return reply.code(409).send({ error: "Only the writable primary can request standby configuration." });
     const sourceSite = await pool.query<{ name: string }>("SELECT name FROM departments WHERE id=$1", [department]);
@@ -1365,6 +1669,28 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     } catch (error) { return reply.code(502).send({ error: error instanceof Error ? error.message : "Could not request standby approval from the destination." }); }
   });
 
+  app.post<{ Body: { peerInstallationId: string } }>(`${adminPrefix}/redundancy/create-replica`, async (request, reply) => {
+    const department = await context.resolveDepartmentId(request, reply, true);
+    if (!department || !requireManager(request, reply) || !context.validateMutation(request, reply)) return reply;
+    const peerInstallationId = request.body?.peerInstallationId;
+    if (typeof peerInstallationId !== "string" || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(peerInstallationId)) return reply.code(400).send({ error: "Choose a trusted destination server." });
+    const peerResult = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE installation_id=$1 AND trust_state='trusted'", [peerInstallationId]);
+    const peer = peerResult.rows[0];
+    if (!peer) return reply.code(400).send({ error: "Choose a paired and trusted destination server." });
+    const source = await pool.query<{ name: string; time_zone: string }>("SELECT department.name,department.time_zone FROM departments department JOIN sync_installation_identity identity ON identity.installation_id=department.installation_id WHERE department.id=$1", [department]);
+    if (!source.rowCount) return reply.code(404).send({ error: "The selected source site is unavailable on this server." });
+    const redundancy = await pool.query<{ role: string; site_epoch: string }>("SELECT role,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1", [department]);
+    if (redundancy.rows[0]?.role !== "primary") return reply.code(409).send({ error: "Only a writable primary site can create a replica." });
+    const destinationName = `${source.rows[0].name}_replica`;
+    try {
+      const identity = await getIdentity(pool, siteName);
+      const created = await signedRemoteRequest<{ id: string; name: string }>(peer, identity, "POST", `${prefix}/redundancy/replica-sites`, JSON.stringify({ name: destinationName, timeZone: source.rows[0].time_zone }));
+      if (!created.id || created.name !== destinationName) return reply.code(502).send({ error: "The destination returned an invalid replica site." });
+      const approval = await signedRemoteRequest<{ requestId: string; state: string }>(peer, identity, "POST", `${prefix}/redundancy/standby-requests`, JSON.stringify({ sourceDepartmentId: department, sourceDepartmentName: source.rows[0].name, targetDepartmentId: created.id, sourceEpoch: Number(redundancy.rows[0].site_epoch) }));
+      return reply.code(201).send({ ...approval, destination: created.name, destinationDepartmentId: created.id });
+    } catch (error) { return reply.code(502).send({ error: error instanceof Error ? error.message : "Could not create the remote replica site or request its approval." }); }
+  });
+
   app.post<{ Body: { peerInstallationId: string; sourceDepartmentId: string; replaceExistingData: boolean } }>(`${adminPrefix}/redundancy/request-pull-standby`, async (request, reply) => {
     const department = await context.resolveDepartmentId(request, reply, true);
     if (!department || !requireManager(request, reply) || !context.validateMutation(request, reply)) return reply;
@@ -1373,7 +1699,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.peerInstallationId) || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.sourceDepartmentId)) return reply.code(400).send({ error: "Choose a trusted primary and confirm that its snapshot will replace this site's data." });
     const peerResult = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE installation_id=$1 AND trust_state='trusted'", [body.peerInstallationId]);
     const peer = peerResult.rows[0];
-    if (!peer?.base_url) return reply.code(409).send({ error: "Choose a trusted primary reachable over the existing HTTPS/API connection." });
+    if (!peer) return reply.code(409).send({ error: "Choose a trusted primary server." });
     const current = await pool.query<{ role: string; site_epoch: string }>("SELECT role,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1", [department]);
     if (!current.rowCount || !["primary", "standby", "fenced"].includes(current.rows[0].role)) return reply.code(409).send({ error: "This site cannot be configured as a standby from its current state." });
     try {
@@ -1389,8 +1715,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         await client.query("BEGIN");
         const locked = await client.query<{ role: string; site_epoch: string }>("SELECT role,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1 FOR UPDATE", [department]);
         if (!locked.rowCount || !["primary", "standby", "fenced"].includes(locked.rows[0].role) || BigInt(remote.siteEpoch) < BigInt(locked.rows[0].site_epoch)) throw new Error("This site's redundancy state changed while requesting the primary.");
-        await client.query("UPDATE sync_site_redundancy SET role='standby',primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,upstream_installation_id=$2,upstream_department_id=$3,site_epoch=$4,last_snapshot_id=NULL,last_replica_digest=NULL,last_source_digest=NULL,last_replica_manifest=NULL,replicated_user_ids='{}'::uuid[],last_snapshot_at=NULL,last_verified_at=NULL,last_error=NULL,promoted_at=NULL,fenced_at=NULL,updated_at=now() WHERE department_id=$1", [department, peer.installation_id, body.sourceDepartmentId, remote.siteEpoch]);
-        await client.query("INSERT INTO sync_redundancy_audit(id,department_id,actor_user_id,action,old_epoch,new_epoch,source_installation_id,note) VALUES($1,$2,$3,'standby_configured',$4,$5,$6,$7)", [randomUUID(), department, request.authenticatedUser!.id, locked.rows[0].site_epoch, remote.siteEpoch, peer.installation_id, "Administrator requested that this outbound-only site become a standby; the source site must approve before its snapshot can be pulled."]);
+        await client.query("UPDATE sync_site_redundancy SET role='standby',primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,upstream_installation_id=$2,upstream_department_id=$3,site_epoch=$4,snapshot_revision=0,last_snapshot_id=NULL,last_replica_digest=NULL,last_source_digest=NULL,last_replica_manifest=NULL,replicated_user_ids='{}'::uuid[],last_snapshot_at=NULL,last_verified_at=NULL,last_error=NULL,promoted_at=NULL,fenced_at=NULL,updated_at=now() WHERE department_id=$1", [department, peer.installation_id, body.sourceDepartmentId, remote.siteEpoch]);
+        await client.query("INSERT INTO sync_redundancy_audit(id,department_id,actor_user_id,action,old_epoch,new_epoch,source_installation_id,note) VALUES($1,$2,$3,'standby_configured',$4,$5,$6,$7)", [randomUUID(), department, request.authenticatedUser!.id, locked.rows[0].site_epoch, remote.siteEpoch, peer.installation_id, "Administrator requested that this site become a standby; the source site must approve before its snapshot can be pulled over the WebSocket channel."]);
         await client.query("COMMIT");
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -1421,7 +1747,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const current = target.rows[0];
       if (!current || (current.role === "standby" && (current.upstream_installation_id !== row.source_installation_id || current.upstream_department_id !== row.source_department_id))) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This site has since been configured for a different primary." }); }
       if (BigInt(row.source_epoch) < BigInt(current.site_epoch)) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "The request comes from an older site epoch; it cannot replace newer data." }); }
-      await client.query("UPDATE sync_site_redundancy SET role='standby',primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,upstream_installation_id=$2,upstream_department_id=$3,site_epoch=$4,last_snapshot_id=NULL,last_replica_digest=NULL,last_source_digest=NULL,last_replica_manifest=NULL,replicated_user_ids='{}'::uuid[],last_snapshot_at=NULL,last_verified_at=NULL,last_error=NULL,promoted_at=NULL,fenced_at=NULL,updated_at=now() WHERE department_id=$1", [department, row.source_installation_id, row.source_department_id, row.source_epoch]);
+      await client.query("UPDATE sync_site_redundancy SET role='standby',primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,upstream_installation_id=$2,upstream_department_id=$3,site_epoch=$4,snapshot_revision=0,last_snapshot_id=NULL,last_replica_digest=NULL,last_source_digest=NULL,last_replica_manifest=NULL,replicated_user_ids='{}'::uuid[],last_snapshot_at=NULL,last_verified_at=NULL,last_error=NULL,promoted_at=NULL,fenced_at=NULL,updated_at=now() WHERE department_id=$1", [department, row.source_installation_id, row.source_department_id, row.source_epoch]);
       await client.query("INSERT INTO sync_redundancy_audit(id,department_id,actor_user_id,action,old_epoch,new_epoch,source_installation_id,note) VALUES($1,$2,$3,'standby_configured',$4,$5,$6,$7)", [randomUUID(), department, request.authenticatedUser!.id, current.site_epoch, row.source_epoch, row.source_installation_id, "Administrator approved an outbound standby request and acknowledged that the next primary snapshot replaces this site's replicated data."]);
       await client.query("UPDATE sync_redundancy_standby_requests SET state='approved',reviewed_at=now(),reviewed_by=$2 WHERE id=$1", [row.id, request.authenticatedUser!.id]);
       await client.query("COMMIT");
@@ -1456,13 +1782,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
   });
 
   app.get<{ Querystring: { peerInstallationId?: string } }>(`${adminPrefix}/redundancy/peer-sites`, async (request, reply) => {
-    if (!await context.resolveDepartmentId(request, reply, true) || !requireManager(request, reply)) return reply;
+    if (!await context.resolveDepartmentId(request, reply, true)) return reply;
     const peerId = request.query.peerInstallationId ?? "";
     if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(peerId)) return reply.code(400).send({ error: "Choose a trusted server." });
     const peerResult = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE installation_id=$1 AND trust_state='trusted'", [peerId]);
     const peer = peerResult.rows[0];
     if (!peer) return reply.code(404).send({ error: "This trusted server was not found." });
-    if (!peer.base_url) return reply.code(409).send({ error: "This server cannot call back to the selected peer. Run this action from the peer that can reach it, or configure a public HTTPS peer URL." });
     try {
       const identity = await getIdentity(pool, siteName);
       return await signedRemoteRequest<{ installationId: string; sites: Array<{ id: string; name: string; time_zone: string; role: string }> }>(peer, identity, "GET", `${prefix}/redundancy/sites`);
@@ -1498,10 +1823,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const peerResult = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE installation_id=$1 AND trust_state='trusted'", [body.sourceInstallationId]);
     const peer = peerResult.rows[0];
     if (!peer) return reply.code(400).send({ error: "The primary must be paired and trusted first." });
-    if (!peer.base_url) return reply.code(409).send({ error: "This primary is outbound-only. Configure the standby from the primary server instead, or set a public HTTPS peer URL." });
     try {
       const identity = await getIdentity(pool, siteName);
-      const remote = await signedRemoteRequest<{ role: string; siteEpoch: string; departmentId: string }>(peer, identity, "GET", `${prefix}/redundancy/capabilities?departmentId=${encodeURIComponent(body.sourceDepartmentId)}`);
+      const remote = await signedRemoteRequest<{ role: string; siteEpoch: string; departmentId: string }>(peer, identity, "GET", `${prefix}/redundancy/role?departmentId=${encodeURIComponent(body.sourceDepartmentId)}`);
       if (remote.role !== "primary" || remote.departmentId !== body.sourceDepartmentId) return reply.code(409).send({ error: "The selected remote site is not an active primary." });
       const current = await pool.query<{ role: string; site_epoch: string }>("SELECT role,site_epoch::text FROM sync_site_redundancy WHERE department_id=$1", [department]);
       if (!current.rowCount || !["primary", "standby", "fenced"].includes(current.rows[0].role)) return reply.code(409).send({ error: "This site cannot be configured as a standby from its current state." });
@@ -1509,7 +1833,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
-        await client.query("UPDATE sync_site_redundancy SET role='standby',primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,upstream_installation_id=$2,upstream_department_id=$3,site_epoch=$4,last_snapshot_id=NULL,last_replica_digest=NULL,last_source_digest=NULL,last_replica_manifest=NULL,replicated_user_ids='{}'::uuid[],last_snapshot_at=NULL,last_verified_at=NULL,last_error=NULL,promoted_at=NULL,fenced_at=NULL,updated_at=now() WHERE department_id=$1", [department, peer.installation_id, body.sourceDepartmentId, remote.siteEpoch]);
+        await client.query("DELETE FROM sync_site_redundancy_replicas WHERE department_id=$1", [department]);
+        await client.query("UPDATE sync_site_redundancy SET role='standby',primary_installation_id=$2,former_standby_installation_id=NULL,former_standby_department_id=NULL,upstream_installation_id=$2,upstream_department_id=$3,site_epoch=$4,snapshot_revision=0,last_snapshot_id=NULL,last_replica_digest=NULL,last_source_digest=NULL,last_replica_manifest=NULL,replicated_user_ids='{}'::uuid[],last_snapshot_at=NULL,last_verified_at=NULL,last_error=NULL,promoted_at=NULL,fenced_at=NULL,updated_at=now() WHERE department_id=$1", [department, peer.installation_id, body.sourceDepartmentId, remote.siteEpoch]);
         await client.query("INSERT INTO sync_redundancy_audit(id,department_id,actor_user_id,action,old_epoch,new_epoch,source_installation_id,note) VALUES($1,$2,$3,'standby_configured',$4,$5,$6,$7)", [randomUUID(), department, request.authenticatedUser!.id, current.rows[0].site_epoch, remote.siteEpoch, peer.installation_id, "Administrator acknowledged that the primary snapshot will replace this site's records."]);
         await client.query("COMMIT");
       } catch (error) { await client.query("ROLLBACK"); throw error; }
@@ -1545,9 +1870,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         return reply.code(409).send({ error: "A snapshot adapter changed during promotion. Push a fresh snapshot and retry." });
       }
       const currentSnapshots: Record<string, unknown> = {};
+      const exportContext = replicationExportContext(state.last_replica_manifest);
       for (const module of state.last_replica_manifest) {
         const adapter = adapters.get(module.moduleId)!;
-        currentSnapshots[module.moduleId] = await adapter.exportSnapshot(client, department);
+        currentSnapshots[module.moduleId] = await adapter.exportSnapshot(client, department, exportContext);
       }
       if (replicationDigest(currentSnapshots) !== state.last_replica_digest) {
         await client.query("ROLLBACK");
@@ -1561,14 +1887,16 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return { departmentId: department, role: "primary", epoch: newEpoch.toString(), promotedAt: new Date().toISOString() };
   });
 
-  app.post(`${adminPrefix}/invitations`, async (request, reply) => {
+  app.post<{ Body: { connectionMode?: "both" | "creator_to_joiner" | "joiner_to_creator" } }>(`${adminPrefix}/invitations`, async (request, reply) => {
     if (!requireManager(request, reply) || !context.validateMutation(request, reply)) return;
+    const connectionMode = request.body?.connectionMode ?? "both";
+    if (!["both", "creator_to_joiner", "joiner_to_creator"].includes(connectionMode)) return reply.code(400).send({ error: "Choose a valid WebSocket connection direction." });
     const token = randomBytes(32).toString("base64url");
     const tokenHash = createHash("sha256").update(token, "utf8").digest("hex");
     const id = randomUUID();
-    await pool.query("INSERT INTO sync_pairing_invitations(id,token_hash,expires_at,created_by) VALUES($1,$2,now()+interval '30 minutes',$3)", [id, tokenHash, request.authenticatedUser!.id]);
+    await pool.query("INSERT INTO sync_pairing_invitations(id,token_hash,expires_at,created_by,connection_mode) VALUES($1,$2,now()+interval '30 minutes',$3,$4)", [id, tokenHash, request.authenticatedUser!.id, connectionMode]);
     const expires = await pool.query<{ expires_at: Date | string }>("SELECT expires_at FROM sync_pairing_invitations WHERE id=$1", [id]);
-    return reply.code(201).send({ id, pairingCode: token, expiresAt: expires.rows[0].expires_at });
+    return reply.code(201).send({ id, pairingCode: token, expiresAt: expires.rows[0].expires_at, connectionMode });
   });
 
   app.delete<{ Params: { id: string } }>(`${adminPrefix}/invitations/:id`, async (request, reply) => {
@@ -1581,8 +1909,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!requireManager(request, reply) || !context.validateMutation(request, reply)) return;
     try {
       const baseUrl = normalizeBaseUrl(request.body.baseUrl);
-      const discovered = await remoteIdentity(baseUrl);
       const local = await getIdentity(pool, siteName);
+      const discovered = await remoteIdentity(baseUrl, undefined, local);
       if (discovered.installationId === local.installationId) return reply.code(400).send({ error: "This is the current server. Choose a different Smart-Church installation." });
       const saved = await pool.query<{ fingerprint: string; trust_state: string }>("SELECT fingerprint,trust_state FROM sync_peers WHERE installation_id=$1", [discovered.installationId]);
       if (saved.rowCount && saved.rows[0].fingerprint !== discovered.fingerprint) return reply.code(409).send({ error: "This installation is already known with a different fingerprint. Follow the key rotation procedure." });
@@ -1594,26 +1922,44 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!requireManager(request, reply) || !context.validateMutation(request, reply)) return;
     try {
       const baseUrl = normalizeBaseUrl(request.body.baseUrl);
-      const discovered = await remoteIdentity(baseUrl);
-      if (discovered.fingerprint !== request.body.expectedFingerprint) return reply.code(409).send({ error: "The remote fingerprint changed. Verify the new fingerprint before pairing." });
       const local = await getIdentity(pool, siteName);
+      const discovered = await remoteIdentity(baseUrl, undefined, local);
+      if (discovered.fingerprint !== request.body.expectedFingerprint) return reply.code(409).send({ error: "The remote fingerprint changed. Verify the new fingerprint before pairing." });
       if (discovered.installationId === local.installationId) return reply.code(400).send({ error: "This is the current server. Choose a different Smart-Church installation." });
       const advertisedBaseUrl = advertisedPeerBaseUrl(request);
       const pairingBody = JSON.stringify({ pairingCode: checkBodyString(request.body.pairingCode, 128, "pairing code"), identity: { installationId: local.installationId, displayName: local.displayName, publicKeyPem: local.publicKeyPem, fingerprint: local.fingerprint, protocolVersion }, baseUrl: advertisedBaseUrl });
-      const response = await fetch(`${baseUrl}${prefix}/pair`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: pairingBody, signal: AbortSignal.timeout(12_000), redirect: "error" });
-      const paired = await readRemoteJson<{ paired: boolean; trustState: string; installationId: string; fingerprint: string }>(response, discovered.publicKeyPem);
-      if (!paired.paired || paired.installationId !== discovered.installationId || paired.fingerprint !== discovered.fingerprint || paired.trustState !== "pending") throw new Error("The remote server returned an inconsistent pairing confirmation.");
+      // Pairing is allowed only over the signed, restricted WebSocket bootstrap
+      // channel. Ordinary authenticated peer RPC starts after approval.
+      if (!activeFederationChannels) throw new Error("The WebSocket bootstrap service is not ready.");
+      const timestamp = String(Date.now());
+      const nonce = randomBytes(24).toString("base64url");
+      const pairHeaders = {
+        accept: "application/json",
+        "content-type": "application/json",
+        "x-sc-protocol": protocolVersion,
+        "x-sc-installation": local.installationId,
+        "x-sc-timestamp": timestamp,
+        "x-sc-nonce": nonce,
+        "x-sc-signature": signBytes(local.privateKeyPem, canonicalRequest("POST", `${prefix}/pair`, timestamp, nonce, pairingBody)),
+      };
+      const tunneled = await activeFederationChannels.requestBootstrap(baseUrl, local, "POST", `${prefix}/pair`, pairHeaders, pairingBody, 12_000);
+      const response = new Response(tunneled.body, { status: tunneled.status, headers: tunneled.headers });
+      const paired = await readRemoteJson<{ paired: boolean; trustState: string; installationId: string; fingerprint: string; connectionMode: "both" | "creator_to_joiner" | "joiner_to_creator" }>(response, discovered.publicKeyPem);
+      if (!paired.paired || paired.installationId !== discovered.installationId || paired.fingerprint !== discovered.fingerprint || paired.trustState !== "pending" || !["both", "creator_to_joiner", "joiner_to_creator"].includes(paired.connectionMode)) throw new Error("The remote server returned an inconsistent pairing confirmation.");
+      const localOutbound = paired.connectionMode === "both" || paired.connectionMode === "joiner_to_creator";
+      const localInbound = paired.connectionMode === "both" || paired.connectionMode === "creator_to_joiner";
       await pool.query(
-        `INSERT INTO sync_peers(installation_id,display_name,base_url,public_key_pem,fingerprint,trust_state,direction,requested_by)
-         VALUES($1,$2,$3,$4,$5,'pending','outgoing',$6)
-         ON CONFLICT(installation_id) DO UPDATE SET display_name=EXCLUDED.display_name,base_url=EXCLUDED.base_url
+        `INSERT INTO sync_peers(installation_id,display_name,base_url,public_key_pem,fingerprint,trust_state,direction,outbound_enabled,inbound_enabled,requested_by)
+         VALUES($1,$2,$3,$4,$5,'pending','outgoing',$6,$7,$8)
+         ON CONFLICT(installation_id) DO UPDATE SET display_name=EXCLUDED.display_name,base_url=EXCLUDED.base_url,
+           outbound_enabled=EXCLUDED.outbound_enabled,inbound_enabled=EXCLUDED.inbound_enabled
            WHERE sync_peers.public_key_pem=EXCLUDED.public_key_pem AND sync_peers.trust_state='pending'`,
-        [discovered.installationId, discovered.displayName, baseUrl, discovered.publicKeyPem, discovered.fingerprint, request.authenticatedUser!.id],
+        [discovered.installationId, discovered.displayName, baseUrl, discovered.publicKeyPem, discovered.fingerprint, localOutbound, localInbound, request.authenticatedUser!.id],
       );
       const stored = await pool.query("SELECT 1 FROM sync_peers WHERE installation_id=$1 AND trust_state='pending' AND direction='outgoing'", [discovered.installationId]);
       if (!stored.rowCount) return reply.code(409).send({ error: "An existing peer record prevents this pairing. Review its trust state before retrying." });
       await pool.query("INSERT INTO sync_peer_audit(id,peer_installation_id,action,actor_user_id,fingerprint) VALUES($1,$2,'pair_requested',$3,$4)", [randomUUID(), discovered.installationId, request.authenticatedUser!.id, discovered.fingerprint]);
-      return reply.code(201).send({ installationId: discovered.installationId, displayName: discovered.displayName, fingerprint: discovered.fingerprint, trustState: "pending" });
+      return reply.code(201).send({ installationId: discovered.installationId, displayName: discovered.displayName, fingerprint: discovered.fingerprint, trustState: "pending", connectionMode: paired.connectionMode });
     } catch (error) { return reply.code(400).send({ error: error instanceof Error ? error.message : "Pairing failed." }); }
   });
 
@@ -1622,10 +1968,12 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const result = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE installation_id=$1 AND trust_state<>'revoked'", [request.params.installationId]);
     const peer = result.rows[0];
     if (!peer) return reply.code(404).send({ error: "This peer is not available." });
-    if (!peer.base_url) return reply.code(409).send({ error: "This peer is outbound-only. Run Check from that server, or configure a public HTTPS peer URL." });
+    if (peer.trust_state !== "trusted" && !peer.base_url) return reply.code(409).send({ error: "This pending peer has no reachable address for WebSocket trust bootstrap." });
     try {
       const identity = await getIdentity(pool, siteName);
-      const status = await signedRemoteRequest<{ installationId: string; peerInstallationId: string; peerTrustState: string; peerFingerprint: string; protocolVersion: string }>(peer, identity, "GET", `${prefix}/status`);
+      const status = peer.trust_state === "trusted"
+        ? await signedRemoteRequest<{ installationId: string; peerInstallationId: string; peerTrustState: string; peerFingerprint: string; protocolVersion: string }>(peer, identity, "GET", `${prefix}/status`)
+        : await bootstrapRemoteStatus(peer, identity);
       if (status.installationId !== peer.installation_id || status.peerInstallationId !== identity.installationId || status.peerFingerprint !== identity.fingerprint || status.protocolVersion !== protocolVersion) throw new Error("The remote server returned a status for a different peer identity.");
       return { reachable: true, remoteTrustState: status.peerTrustState };
     } catch (error) {
@@ -1641,10 +1989,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const peer = current.rows[0];
     if (!peer) return reply.code(404).send({ error: "Only a pending peer can be approved." });
     if (peer.direction === "outgoing") {
-      if (!peer.base_url) return reply.code(409).send({ error: "This outgoing peer has no reachable address. Re-pair it with a valid HTTPS server URL." });
+      if (!peer.base_url) return reply.code(409).send({ error: "This outgoing peer has no reachable address. Re-pair it with a valid server URL." });
       try {
         const identity = await getIdentity(pool, siteName);
-        const status = await signedRemoteRequest<{ peerTrustState: string }>(peer, identity, "GET", `${prefix}/status`);
+        const status = await bootstrapRemoteStatus(peer, identity);
         if (status.peerTrustState !== "trusted") return reply.code(409).send({ error: "The remote Server Administrator has not approved this installation yet." });
       } catch { return reply.code(502).send({ error: "Could not verify that the remote administrator approved this installation. Try again later." }); }
     }
@@ -1656,45 +2004,95 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   app.delete<{ Params: { installationId: string } }>(`${adminPrefix}/peers/:installationId`, async (request, reply) => {
     if (!requireManager(request, reply) || !context.validateMutation(request, reply)) return;
-    const result = await pool.query<{ fingerprint: string }>("UPDATE sync_peers SET trust_state='revoked',revoked_at=now(),last_error=NULL WHERE installation_id=$1 AND trust_state<>'revoked' RETURNING fingerprint", [request.params.installationId]);
-    if (!result.rowCount) return reply.code(404).send({ error: "This active peer was not found." });
-    await pool.query("INSERT INTO sync_peer_audit(id,peer_installation_id,action,actor_user_id,fingerprint) VALUES($1,$2,'revoked',$3,$4)", [randomUUID(), request.params.installationId, request.authenticatedUser!.id, result.rows[0].fingerprint]);
-    await pool.query("UPDATE sync_share_grants SET state='revoked',revision=revision+1,revoked_at=now(),updated_at=now() WHERE recipient_installation_id=$1 AND state='active'", [request.params.installationId]);
-    await pool.query("UPDATE sync_redundancy_pull_authorizations SET state='revoked',reviewed_at=now(),reviewed_by=$2 WHERE target_installation_id=$1 AND state IN ('pending','approved')", [request.params.installationId, request.authenticatedUser!.id]);
-    const subscriptions = await pool.query<{ id: string; current_run_id: string | null }>("SELECT id,current_run_id FROM sync_subscriptions WHERE source_installation_id=$1 AND state='active'", [request.params.installationId]);
-    await pool.query("UPDATE sync_subscriptions SET state='revoked',current_run_id=NULL,sync_started_at=NULL,last_error='Peer trust was revoked.',updated_at=now() WHERE source_installation_id=$1 AND state='active'", [request.params.installationId]);
-    await pool.query("DELETE FROM sync_replica_records WHERE subscription_id=ANY($1::uuid[])", [subscriptions.rows.map((item) => item.id)]);
-    await pool.query("DELETE FROM sync_replica_staging WHERE run_id=ANY($1::uuid[])", [subscriptions.rows.map((item) => item.current_run_id).filter(Boolean)]);
-    await pool.query("DELETE FROM sync_replica_staging WHERE run_id IN (SELECT snapshot_id FROM sync_replica_push_runs WHERE subscription_id=ANY($1::uuid[]))", [subscriptions.rows.map((item) => item.id)]);
-    await pool.query("DELETE FROM sync_replica_push_runs WHERE subscription_id=ANY($1::uuid[])", [subscriptions.rows.map((item) => item.id)]);
-    return { installationId: request.params.installationId, trustState: "revoked" };
+    const client = await pool.connect();
+    let deleted = false;
+    try {
+      await client.query("BEGIN");
+      const existing = await client.query<PeerRow>("SELECT * FROM sync_peers WHERE installation_id=$1 FOR UPDATE", [request.params.installationId]);
+      if (!existing.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "This saved server identity was not found." });
+      }
+      const local = await client.query<{ id: string }>("SELECT id FROM installations WHERE is_current=TRUE");
+      if (!local.rowCount) throw new Error("The current installation identity is unavailable.");
+
+      const subscriptionRuns = await client.query<{ run_id: string }>(
+        `SELECT current_run_id AS run_id FROM sync_subscriptions WHERE source_installation_id=$1 AND current_run_id IS NOT NULL
+         UNION SELECT last_snapshot_id AS run_id FROM sync_subscriptions WHERE source_installation_id=$1 AND last_snapshot_id IS NOT NULL
+         UNION SELECT snapshot_id AS run_id FROM sync_replica_push_runs WHERE subscription_id IN (SELECT id FROM sync_subscriptions WHERE source_installation_id=$1)
+         UNION SELECT snapshot_id AS run_id FROM sync_redundancy_imports WHERE source_installation_id=$1`,
+        [request.params.installationId],
+      );
+      const runIds = subscriptionRuns.rows.map((item) => item.run_id);
+      if (runIds.length) await client.query("DELETE FROM sync_replica_staging WHERE run_id=ANY($1::uuid[])", [runIds]);
+
+      await client.query("DELETE FROM sync_share_grants WHERE recipient_installation_id=$1", [request.params.installationId]);
+      await client.query("DELETE FROM sync_subscriptions WHERE source_installation_id=$1", [request.params.installationId]);
+      await client.query("DELETE FROM sync_redundancy_imports WHERE source_installation_id=$1", [request.params.installationId]);
+      await client.query("DELETE FROM sync_redundancy_pull_authorizations WHERE target_installation_id=$1", [request.params.installationId]);
+      await client.query("DELETE FROM sync_redundancy_pull_offers WHERE target_installation_id=$1", [request.params.installationId]);
+      await client.query("DELETE FROM sync_redundancy_standby_requests WHERE source_installation_id=$1", [request.params.installationId]);
+      await client.query("DELETE FROM sync_site_redundancy_replicas WHERE peer_installation_id=$1", [request.params.installationId]);
+      await client.query("DELETE FROM sync_redundancy_audit WHERE source_installation_id=$1", [request.params.installationId]);
+      await client.query(
+        `UPDATE sync_site_redundancy SET
+          role=CASE WHEN primary_installation_id=$1 OR upstream_installation_id=$1 THEN 'fenced' ELSE role END,
+          primary_installation_id=CASE WHEN primary_installation_id=$1 THEN $2 ELSE primary_installation_id END,
+          upstream_installation_id=CASE WHEN upstream_installation_id=$1 THEN NULL ELSE upstream_installation_id END,
+          upstream_department_id=CASE WHEN upstream_installation_id=$1 THEN NULL ELSE upstream_department_id END,
+          former_standby_installation_id=CASE WHEN former_standby_installation_id=$1 THEN NULL ELSE former_standby_installation_id END,
+          former_standby_department_id=CASE WHEN former_standby_installation_id=$1 THEN NULL ELSE former_standby_department_id END,
+          last_error=CASE WHEN primary_installation_id=$1 OR upstream_installation_id=$1 THEN 'The linked server was deleted. Reconfigure this site before promotion.' ELSE last_error END,
+          fenced_at=CASE WHEN primary_installation_id=$1 OR upstream_installation_id=$1 THEN now() ELSE fenced_at END,
+          updated_at=now()
+         WHERE primary_installation_id=$1 OR upstream_installation_id=$1 OR former_standby_installation_id=$1`,
+        [request.params.installationId, local.rows[0].id],
+      );
+      await client.query("DELETE FROM sync_request_nonces WHERE installation_id=$1", [request.params.installationId]);
+      await client.query("DELETE FROM sync_peer_audit WHERE peer_installation_id=$1", [request.params.installationId]);
+      await client.query("DELETE FROM sync_peers WHERE installation_id=$1", [request.params.installationId]);
+      await client.query("COMMIT");
+      deleted = true;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+    if (deleted) activeFederationChannels?.disconnectPeer(request.params.installationId);
+    return { installationId: request.params.installationId, deleted };
   });
 
   app.get(`${adminPrefix}/shares`, async (request, reply) => {
     const department = await context.resolveDepartmentId(request, reply, true);
     if (!department) return reply;
     const grants = await pool.query(
-      `SELECT grant.id,grant.recipient_installation_id AS "recipientInstallationId",peer.display_name AS "peerName",
-              grant.scopes,grant.delivery_mode AS "deliveryMode",grant.state,grant.revision::text AS revision,
-              grant.created_at AS "createdAt",grant.last_pushed_at AS "lastPushedAt",grant.last_push_error AS "lastPushError"
-         FROM sync_share_grants grant JOIN sync_peers peer ON peer.installation_id=grant.recipient_installation_id
-        WHERE grant.owner_department_id=$1 ORDER BY grant.created_at DESC`, [department],
+      `SELECT share_grant.id,share_grant.recipient_installation_id AS "recipientInstallationId",share_grant.recipient_department_id AS "recipientDepartmentId",peer.display_name AS "peerName",
+              share_grant.scopes,share_grant.delivery_mode AS "deliveryMode",share_grant.state,share_grant.revision::text AS revision,
+              share_grant.created_at AS "createdAt",share_grant.last_pushed_at AS "lastPushedAt",share_grant.last_push_error AS "lastPushError"
+         FROM sync_share_grants share_grant JOIN sync_peers peer ON peer.installation_id=share_grant.recipient_installation_id
+        WHERE share_grant.owner_department_id=$1 ORDER BY share_grant.created_at DESC`, [department],
     );
     return { shares: grants.rows };
   });
 
-  app.post<{ Body: { peerInstallationId: string; scopes: string[]; deliveryMode: "pull" | "push" } }>(`${adminPrefix}/shares`, async (request, reply) => {
+  app.post<{ Body: { peerInstallationId: string; recipientDepartmentId?: string; scopes: string[]; deliveryMode: "pull" | "push" } }>(`${adminPrefix}/shares`, async (request, reply) => {
     const department = await context.resolveDepartmentId(request, reply, true);
     if (!department || !context.validateMutation(request, reply)) return reply;
-    const { peerInstallationId, scopes, deliveryMode } = request.body;
-    if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(peerInstallationId) || !Array.isArray(scopes) || !scopes.length || scopes.some((scope) => !["people_names", "services"].includes(scope)) || new Set(scopes).size !== scopes.length || !["pull", "push"].includes(deliveryMode)) return reply.code(400).send({ error: "Choose a trusted peer, at least one valid data scope, and a sync direction." });
-    const peer = await pool.query<{ base_url: string | null }>("SELECT base_url FROM sync_peers WHERE installation_id=$1 AND trust_state='trusted'", [peerInstallationId]);
+    const { peerInstallationId, recipientDepartmentId, scopes, deliveryMode } = request.body;
+    if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(peerInstallationId) || (recipientDepartmentId !== undefined && (typeof recipientDepartmentId !== "string" || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(recipientDepartmentId))) || !Array.isArray(scopes) || !scopes.length || scopes.some((scope) => !["people_names", "services"].includes(scope)) || new Set(scopes).size !== scopes.length || !["pull", "push"].includes(deliveryMode)) return reply.code(400).send({ error: "Choose a trusted peer, destination site, at least one valid data scope, and a sync direction." });
+    const peer = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE installation_id=$1 AND trust_state='trusted'", [peerInstallationId]);
     if (!peer.rowCount) return reply.code(400).send({ error: "Share data only with a mutually trusted server." });
-    if (deliveryMode === "push" && !peer.rows[0].base_url) return reply.code(409).send({ error: "This peer is outbound-only and cannot be reached from this server. Create the share on the peer that can reach this server." });
-    if (deliveryMode === "pull" && !advertisedPeerBaseUrl(request)) return reply.code(409).send({ error: "This server has no reachable HTTPS callback URL, so shares must use outbound push." });
+    if (recipientDepartmentId) {
+      try {
+        const identity = await getIdentity(pool, siteName);
+        const remoteSites = await signedRemoteRequest<{ installationId: string; sites: Array<{ id: string }> }>(peer.rows[0], identity, "GET", `${prefix}/redundancy/sites`);
+        if (remoteSites.installationId !== peerInstallationId || !remoteSites.sites.some((site) => site.id === recipientDepartmentId)) return reply.code(400).send({ error: "Choose a destination site that belongs to the selected trusted server." });
+      } catch (error) { return reply.code(502).send({ error: error instanceof Error ? error.message : "Could not verify the destination site." }); }
+    }
     const id = randomUUID();
-    await pool.query("INSERT INTO sync_share_grants(id,owner_department_id,recipient_installation_id,scopes,delivery_mode,state,created_by) VALUES($1,$2,$3,$4,$5,'active',$6)", [id, department, peerInstallationId, scopes, deliveryMode, request.authenticatedUser!.id]);
-    return reply.code(201).send({ id, scopes, deliveryMode, state: "active" });
+    await pool.query("INSERT INTO sync_share_grants(id,owner_department_id,recipient_installation_id,recipient_department_id,scopes,delivery_mode,state,created_by) VALUES($1,$2,$3,$4,$5,$6,'active',$7)", [id, department, peerInstallationId, recipientDepartmentId ?? null, scopes, deliveryMode, request.authenticatedUser!.id]);
+    return reply.code(201).send({ id, scopes, deliveryMode, state: "active", recipientDepartmentId: recipientDepartmentId ?? null });
   });
 
   app.delete<{ Params: { id: string } }>(`${adminPrefix}/shares/:id`, async (request, reply) => {
@@ -1712,11 +2110,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const peers = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE trust_state='trusted' ORDER BY display_name LIMIT 50");
     const available: Array<Record<string, unknown>> = [];
     for (const peer of peers.rows) {
-      if (!peer.base_url) continue;
       try {
-        const result = await signedRemoteRequest<{ grants: Array<{ id: string; sourceDepartmentName: string; scopes: string[]; deliveryMode: string; revision: number; createdAt: string }> }>(peer, identity, "GET", `${prefix}/grants`);
-        for (const grant of result.grants) available.push({ ...grant, sourceInstallationId: peer.installation_id, sourceServerName: peer.display_name, baseUrl: peer.base_url });
-        const activeIds = new Set(result.grants.map((grant) => grant.id));
+        const result = await signedRemoteRequest<{ grants: Array<{ id: string; sourceDepartmentName: string; recipientDepartmentId: string | null; recipientDepartmentName: string | null; scopes: string[]; deliveryMode: string; revision: number; createdAt: string }> }>(peer, identity, "GET", `${prefix}/grants`);
+        for (const grant of result.grants) if (!grant.recipientDepartmentId || grant.recipientDepartmentId === department) available.push({ ...grant, sourceInstallationId: peer.installation_id, sourceServerName: peer.display_name, baseUrl: peer.base_url });
+        const activeIds = new Set(result.grants.filter((grant) => !grant.recipientDepartmentId || grant.recipientDepartmentId === department).map((grant) => grant.id));
         const removed = await pool.query<{ id: string; source_grant_id: string; current_run_id: string | null }>("SELECT id,source_grant_id,current_run_id FROM sync_subscriptions WHERE source_installation_id=$1 AND state='active'", [peer.installation_id]);
         const revoked = removed.rows.filter((subscription) => !activeIds.has(subscription.source_grant_id));
         if (revoked.length) {
@@ -1739,7 +2136,6 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const peerResult = await pool.query<PeerRow>("SELECT * FROM sync_peers WHERE installation_id=$1 AND trust_state='trusted'", [body.peerInstallationId]);
     const peer = peerResult.rows[0];
     if (!peer) return reply.code(400).send({ error: "Choose a paired and trusted standby server." });
-    if (!peer.base_url) return reply.code(409).send({ error: "This peer is outbound-only. Start redundancy replication from the server that can reach this standby." });
     try {
       const result = await pushRedundancySnapshot(pool, context, siteName, department, peer, body.targetDepartmentId);
       if (result.skipped) return reply.code(409).send({ error: result.reason });
@@ -1773,9 +2169,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!peer) return reply.code(400).send({ error: "Choose a mutually trusted source server." });
     try {
       const identity = await getIdentity(pool, siteName);
-      const remote = await signedRemoteRequest<{ grants: Array<{ id: string; scopes: string[]; deliveryMode: string }> }>(peer, identity, "GET", `${prefix}/grants`);
+      const remote = await signedRemoteRequest<{ grants: Array<{ id: string; scopes: string[]; deliveryMode: string; recipientDepartmentId: string | null }> }>(peer, identity, "GET", `${prefix}/grants`);
       const grant = remote.grants.find((item) => item.id === request.body.sourceGrantId);
       if (!grant || !grant.scopes.length) return reply.code(404).send({ error: "This share is no longer available." });
+      if (grant.recipientDepartmentId && grant.recipientDepartmentId !== department) return reply.code(403).send({ error: "This share is addressed to a different site." });
       const id = randomUUID();
       const inserted = await pool.query(
         `INSERT INTO sync_subscriptions(id,source_installation_id,source_grant_id,recipient_department_id,scopes,delivery_mode,state)
@@ -1821,10 +2218,6 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     );
     const subscription = result.rows[0];
     if (!subscription) return reply.code(409).send({ error: "This subscription is unavailable, already syncing, or its source peer is not trusted." });
-    if (!subscription.base_url) {
-      await pool.query("UPDATE sync_subscriptions SET current_run_id=NULL,sync_started_at=NULL,last_error='The source is outbound-only; it must push this share.',updated_at=now() WHERE id=$1 AND current_run_id=$2", [request.params.id, runId]);
-      return reply.code(409).send({ error: "This source is outbound-only. Ask its administrator to push the share instead of pulling it." });
-    }
     const peer = { base_url: subscription.base_url, installation_id: subscription.installation_id, public_key_pem: subscription.public_key_pem };
     try {
       const identity = await getIdentity(pool, siteName);
@@ -1861,14 +2254,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const department = await context.resolveDepartmentId(request, reply, true);
     if (!department || !context.validateMutation(request, reply)) return reply;
     const grantResult = await pool.query<{ recipient_installation_id: string; owner_department_id: string; scopes: string[]; revision: string; state: string; delivery_mode: string; base_url: string | null; public_key_pem: string }>(
-      `SELECT grant.recipient_installation_id,grant.owner_department_id,grant.scopes,grant.revision::text,grant.state,grant.delivery_mode,peer.base_url,peer.public_key_pem
-         FROM sync_share_grants grant JOIN sync_peers peer ON peer.installation_id=grant.recipient_installation_id
-        WHERE grant.id=$1 AND grant.owner_department_id=$2 AND peer.trust_state='trusted'`, [request.params.id, department],
+      `SELECT share_grant.recipient_installation_id,share_grant.owner_department_id,share_grant.scopes,share_grant.revision::text,share_grant.state,share_grant.delivery_mode,peer.base_url,peer.public_key_pem
+         FROM sync_share_grants share_grant JOIN sync_peers peer ON peer.installation_id=share_grant.recipient_installation_id
+        WHERE share_grant.id=$1 AND share_grant.owner_department_id=$2 AND peer.trust_state='trusted'`, [request.params.id, department],
     );
     const grant = grantResult.rows[0];
     if (!grant || grant.state !== "active") return reply.code(404).send({ error: "This active share was not found." });
     if (grant.delivery_mode !== "push") return reply.code(400).send({ error: "This share is configured for recipient-initiated pull sync." });
-    if (!grant.base_url) return reply.code(409).send({ error: "This peer is outbound-only. The receiving server must initiate the transfer or be given a public HTTPS peer URL." });
     const peer = { base_url: grant.base_url, installation_id: grant.recipient_installation_id, public_key_pem: grant.public_key_pem };
     try {
       const identity = await getIdentity(pool, siteName);
@@ -1879,8 +2271,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       for (const subscription of remote.subscriptions) {
         for (let offset = 0; offset < records.length || offset === 0; offset += syncPageSize) {
           const stillActive = await pool.query(
-            `SELECT 1 FROM sync_share_grants grant JOIN sync_peers peer ON peer.installation_id=grant.recipient_installation_id AND peer.trust_state='trusted'
-              WHERE grant.id=$1 AND grant.owner_department_id=$2 AND grant.state='active' AND grant.revision=$3`,
+            `SELECT 1 FROM sync_share_grants share_grant JOIN sync_peers peer ON peer.installation_id=share_grant.recipient_installation_id AND peer.trust_state='trusted'
+              WHERE share_grant.id=$1 AND share_grant.owner_department_id=$2 AND share_grant.state='active' AND share_grant.revision=$3`,
             [request.params.id, department, grant.revision],
           );
           if (!stillActive.rowCount) throw new Error("This share was revoked or changed while the push was running.");

@@ -1,4 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { request as httpRequest } from "node:http";
@@ -6,19 +8,33 @@ import { request as httpsRequest } from "node:https";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { registerRemoteDesktopReplication } from "./replication.js";
 
-type LaptopRole = "controller" | "viewer";
-type ProxyRole = LaptopRole | "takeover";
+type RemoteDesktopRole = "controller" | "viewer";
+type ProxyRole = RemoteDesktopRole | "takeover";
 type RemoteProtocol = "rdp" | "vnc" | "spice";
-type RemoteDestination = { id: string; departmentId: string; name: string; host: string; port: number; protocol: RemoteProtocol; username: string; password: string; autologin: boolean };
-type StoredDestination = Omit<RemoteDestination, "password"> & { password_ciphertext: string; password_iv: string; password_tag: string };
+type RemoteDestination = { id: string; departmentId: string; name: string; host: string; port: number; protocol: RemoteProtocol; username: string; password: string; autologin: boolean; disableDisplayResize: boolean; vncEncodings: string | null; vncColorDepth: number | null };
+type StoredDestination = Omit<RemoteDestination, "password" | "disableDisplayResize" | "vncEncodings" | "vncColorDepth"> & { disable_display_resize: boolean; vnc_encodings: string | null; vnc_color_depth: number | null; password_ciphertext: string; password_iv: string; password_tag: string };
 type ProxyTicket = { authToken: string; connectionId: string; expiresAt: number; active: boolean; role: ProxyRole; shareId: string; departmentId: string; destinationId: string; userId: string; socket?: import("node:stream").Duplex };
 type ControllerLease = { userId: string; departmentId: string; destinationId: string; ticket: string; shareId: string; width: number; height: number; expiresAt: number; active: boolean };
-const proxyTickets = new Map<string, ProxyTicket>();
-let controllerLease: ControllerLease | null = null;
+const guacdLogLevels = ["error", "warning", "info", "debug", "trace"] as const;
+type GuacdLogLevel = typeof guacdLogLevels[number];
+const vncEncodingsSchema = { type: "string", maxLength: 100, pattern: "^(?:(?:tight|zrle|ultra|copyrect|hextile|zlib|corre|rre|raw)(?: (?:tight|zrle|ultra|copyrect|hextile|zlib|corre|rre|raw))*)?$" };
+const vncColorDepthSchema = { type: ["integer", "null"], enum: [8, 16, 24, 32, null] };
+
+async function readGuacdLogLevel(): Promise<GuacdLogLevel> {
+  const path = process.env.SMART_CHURCH_REMOTE_DESKTOP_GUACD_LOG_LEVEL_PATH;
+  if (path) {
+    try {
+      const stored = (await readFile(path, "utf8")).trim();
+      if ((guacdLogLevels as readonly string[]).includes(stored)) return stored as GuacdLogLevel;
+    } catch { /* Fall back to the deployment default before the file is initialized. */ }
+  }
+  const configured = process.env.REMOTE_DESKTOP_GUACD_LOG_LEVEL?.trim().toLowerCase();
+  return (guacdLogLevels as readonly string[]).includes(configured ?? "") ? configured as GuacdLogLevel : "info";
+}
 
 function gatewaySettings() {
-  const jsonSecret = process.env.SYSTEM_LAPTOP_JSON_SECRET_KEY ?? "";
-  const apiUrl = process.env.SYSTEM_LAPTOP_GUACAMOLE_API_URL?.trim().replace(/\/$/, "") ?? "";
+  const jsonSecret = process.env.REMOTE_DESKTOP_JSON_SECRET_KEY ?? "";
+  const apiUrl = process.env.REMOTE_DESKTOP_GUACAMOLE_API_URL?.trim().replace(/\/$/, "") ?? "";
   const validUrl = (value: string) => {
     try {
       const url = new URL(value);
@@ -63,7 +79,7 @@ function rejectUpgrade(socket: import("node:stream").Duplex, status: number, mes
   socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
 }
 
-function encryptedAuthData(settings: ReturnType<typeof gatewaySettings>, destination: RemoteDestination, username: string, shareId: string, role: LaptopRole, joinShared = false) {
+function encryptedAuthData(settings: ReturnType<typeof gatewaySettings>, destination: RemoteDestination, username: string, shareId: string, role: RemoteDesktopRole, joinShared = false) {
   const key = Buffer.from(settings.jsonSecret, "hex");
   const payload = Buffer.from(JSON.stringify({
     username,
@@ -86,6 +102,9 @@ function encryptedAuthData(settings: ReturnType<typeof gatewaySettings>, destina
           "enable-printing": "false",
           "resize-method": "display-update",
           } : {}),
+          ...(destination.protocol === "vnc" && destination.disableDisplayResize ? { "disable-display-resize": "true" } : {}),
+          ...(destination.protocol === "vnc" && destination.vncEncodings ? { encodings: destination.vncEncodings } : {}),
+          ...(destination.protocol === "vnc" && destination.vncColorDepth ? { "color-depth": String(destination.vncColorDepth) } : {}),
         },
       },
     },
@@ -97,10 +116,52 @@ function encryptedAuthData(settings: ReturnType<typeof gatewaySettings>, destina
 
 export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleServerContext) {
   const { pool, isDatabaseReady, getDefaultDepartmentId, resolveDepartmentId, validateMutation, realtime } = dependencies;
+  const proxyTickets = new Map<string, ProxyTicket>();
+  const tunnelSockets = new Set<import("node:stream").Duplex>();
+  let controllerLease: ControllerLease | null = null;
   registerRemoteDesktopReplication(dependencies);
+  const stopFollowingGuacdLogs = dependencies.followRuntimeLogFile("guacd", process.env.SMART_CHURCH_REMOTE_DESKTOP_GUACD_LOG_PATH);
+  app.addHook("onClose", stopFollowingGuacdLogs);
+  const revokeSessions = () => {
+    controllerLease = null;
+    proxyTickets.clear();
+    for (const socket of tunnelSockets) socket.destroy();
+    tunnelSockets.clear();
+  };
+  const unsubscribeActivation = dependencies.activation.onChange((enabled) => {
+    if (!enabled) revokeSessions();
+  });
+  app.addHook("onClose", async () => {
+    unsubscribeActivation();
+    revokeSessions();
+  });
   let cachedClientLibrary: string | null = null;
 
-  async function requireSystemLaptopAccess(request: FastifyRequest, reply: FastifyReply, allowQueryLocation = false) {
+  app.get("/api/modules/remote-desktop/server-settings", async (request, reply) => {
+    if (request.authenticatedUser?.role !== "server_admin") return reply.code(403).send({ error: "Server administrator access is required." });
+    return { guacdLogLevel: await readGuacdLogLevel(), editable: Boolean(process.env.SMART_CHURCH_REMOTE_DESKTOP_GUACD_LOG_LEVEL_PATH) };
+  });
+
+  app.put<{ Body: { guacdLogLevel: GuacdLogLevel } }>("/api/modules/remote-desktop/server-settings", {
+    schema: { body: { type: "object", additionalProperties: false, required: ["guacdLogLevel"], properties: { guacdLogLevel: { type: "string", enum: [...guacdLogLevels] } } } },
+  }, async (request, reply) => {
+    if (request.authenticatedUser?.role !== "server_admin") return reply.code(403).send({ error: "Server administrator access is required." });
+    if (!validateMutation(request, reply)) return reply;
+    const path = process.env.SMART_CHURCH_REMOTE_DESKTOP_GUACD_LOG_LEVEL_PATH;
+    if (!path) return reply.code(503).send({ error: "Live guacd log-level settings are not available in this deployment." });
+    const temporaryPath = `${path}.${randomUUID()}.tmp`;
+    try {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(temporaryPath, `${request.body.guacdLogLevel}\n`, { encoding: "utf8", mode: 0o640 });
+      await rename(temporaryPath, path);
+      return { guacdLogLevel: request.body.guacdLogLevel };
+    } catch {
+      await rm(temporaryPath, { force: true }).catch(() => undefined);
+      return reply.code(500).send({ error: "Could not save the guacd log level." });
+    }
+  });
+
+  async function requireRemoteDesktopAccess(request: FastifyRequest, reply: FastifyReply, allowQueryLocation = false) {
     if (!isDatabaseReady() || !pool) {
       reply.code(503).send({ error: "The account database is unavailable." });
       return null;
@@ -134,12 +195,12 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     if (!pool) return [] as StoredDestination[];
     const gateway = gatewaySettings();
     const siteSettings = await pool.query("SELECT managed FROM remote_desktop_site_settings WHERE department_id = $1", [departmentId]);
-    const legacyHost = process.env.SYSTEM_LAPTOP_RDP_HOST?.trim() ?? "";
+    const legacyHost = process.env.REMOTE_DESKTOP_RDP_HOST?.trim() ?? "";
     if (siteSettings.rows[0]?.managed === false && departmentId === getDefaultDepartmentId() && gateway.configured && validRemoteHost(legacyHost)) {
       const protocol: RemoteProtocol = "rdp";
-      const encrypted = encryptPassword(process.env.SYSTEM_LAPTOP_RDP_PASSWORD ?? "", gateway.jsonSecret);
+      const encrypted = encryptPassword(process.env.REMOTE_DESKTOP_RDP_PASSWORD ?? "", gateway.jsonSecret);
       const id = randomUUID();
-      const portText = process.env.SYSTEM_LAPTOP_RDP_PORT?.trim() || String(defaultPort(protocol));
+      const portText = process.env.REMOTE_DESKTOP_RDP_PORT?.trim() || String(defaultPort(protocol));
       const port = /^\d{1,5}$/.test(portText) && Number(portText) >= 1 && Number(portText) <= 65535 ? Number(portText) : defaultPort(protocol);
       const client = await pool.connect();
       try {
@@ -150,7 +211,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
             `INSERT INTO remote_desktop_destinations (id, department_id, name, host, port, protocol, username, password_ciphertext, password_iv, password_tag, autologin)
              VALUES ($1, $2, 'Remote desktop', $3, $4, 'rdp', $5, $6, $7, $8, true)
              ON CONFLICT (department_id, name) DO NOTHING`,
-            [id, departmentId, legacyHost, port, process.env.SYSTEM_LAPTOP_RDP_USERNAME ?? "", encrypted.ciphertext, encrypted.iv, encrypted.tag],
+            [id, departmentId, legacyHost, port, process.env.REMOTE_DESKTOP_RDP_USERNAME ?? "", encrypted.ciphertext, encrypted.iv, encrypted.tag],
           );
           await client.query("UPDATE remote_desktop_site_settings SET managed = true, updated_at = now() WHERE department_id = $1", [departmentId]);
         }
@@ -161,7 +222,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       } finally { client.release(); }
     }
     const result = await pool.query(
-      `SELECT id, department_id AS "departmentId", name, host, port, protocol, username, autologin,
+      `SELECT id, department_id AS "departmentId", name, host, port, protocol, username, autologin, disable_display_resize, vnc_encodings, vnc_color_depth,
               password_ciphertext, password_iv, password_tag
          FROM remote_desktop_destinations WHERE department_id = $1 ORDER BY name, id`,
       [departmentId],
@@ -170,7 +231,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
   }
 
   function publicDestination(destination: StoredDestination) {
-    return { id: destination.id, name: destination.name, host: destination.host, port: destination.port, protocol: destination.protocol, username: destination.username, autologin: destination.autologin, passwordConfigured: Buffer.from(destination.password_ciphertext, "base64").length > 0 };
+    return { id: destination.id, name: destination.name, host: destination.host, port: destination.port, protocol: destination.protocol, username: destination.username, autologin: destination.autologin, disableDisplayResize: destination.disable_display_resize, vncEncodings: destination.vnc_encodings, vncColorDepth: destination.vnc_color_depth, passwordConfigured: Buffer.from(destination.password_ciphertext, "base64").length > 0 };
   }
 
   async function resolveDestination(departmentId: string, id: string) {
@@ -178,7 +239,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     const rows = await listDestinationRows(departmentId);
     const row = rows.find((destination) => destination.id === id);
     if (!row || !gateway.configured) return null;
-    return { settings: gateway, destination: { id: row.id, departmentId: row.departmentId, name: row.name, host: row.host, port: Number(row.port), protocol: row.protocol, username: row.username, password: decryptPassword(row, gateway.jsonSecret), autologin: row.autologin } as RemoteDestination };
+    return { settings: gateway, destination: { id: row.id, departmentId: row.departmentId, name: row.name, host: row.host, port: Number(row.port), protocol: row.protocol, username: row.username, password: decryptPassword(row, gateway.jsonSecret), autologin: row.autologin, disableDisplayResize: row.disable_display_resize, vncEncodings: row.vnc_encodings, vncColorDepth: row.vnc_color_depth } as RemoteDestination };
   }
 
   app.get<{ Querystring: { departmentId?: string } }>("/api/modules/remote-desktop/destinations", async (request, reply) => {
@@ -189,7 +250,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       if (!selected) return reply;
       departmentId = selected;
     } else {
-      const access = await requireSystemLaptopAccess(request, reply);
+      const access = await requireRemoteDesktopAccess(request, reply);
       if (!access) return reply;
       departmentId = access.department;
     }
@@ -197,8 +258,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     return rows.map(publicDestination);
   });
 
-  app.post<{ Body: { name: string; host: string; port: number; protocol: RemoteProtocol; username?: string; password: string; autologin: boolean } }>("/api/modules/remote-desktop/destinations", {
-    schema: { body: { type: "object", additionalProperties: false, required: ["name", "host", "port", "protocol", "password", "autologin"], properties: { name: { type: "string", minLength: 1, maxLength: 100 }, host: { type: "string", minLength: 1, maxLength: 253 }, port: { type: "integer", minimum: 1, maximum: 65535 }, protocol: { type: "string", enum: ["rdp", "vnc", "spice"] }, username: { type: "string", maxLength: 256 }, password: { type: "string", maxLength: 1024 }, autologin: { type: "boolean" } } } },
+  app.post<{ Body: { name: string; host: string; port: number; protocol: RemoteProtocol; username?: string; password: string; autologin: boolean; disableDisplayResize?: boolean; vncEncodings?: string; vncColorDepth?: number | null } }>("/api/modules/remote-desktop/destinations", {
+    schema: { body: { type: "object", additionalProperties: false, required: ["name", "host", "port", "protocol", "password", "autologin"], properties: { name: { type: "string", minLength: 1, maxLength: 100 }, host: { type: "string", minLength: 1, maxLength: 253 }, port: { type: "integer", minimum: 1, maximum: 65535 }, protocol: { type: "string", enum: ["rdp", "vnc", "spice"] }, username: { type: "string", maxLength: 256 }, password: { type: "string", maxLength: 1024 }, autologin: { type: "boolean" }, disableDisplayResize: { type: "boolean" }, vncEncodings: vncEncodingsSchema, vncColorDepth: vncColorDepthSchema } } },
   }, async (request, reply) => {
     if (!isDatabaseReady() || !pool) return reply.code(503).send({ error: "The account database is unavailable." });
     if (!validateMutation(request, reply)) return reply;
@@ -213,10 +274,10 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     const id = randomUUID();
     try {
       const result = await pool.query(
-        `INSERT INTO remote_desktop_destinations (id, department_id, name, host, port, protocol, username, password_ciphertext, password_iv, password_tag, autologin)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-         RETURNING id, department_id AS "departmentId", name, host, port, protocol, username, autologin, password_ciphertext, password_iv, password_tag`,
-        [id, departmentId, name, host, request.body.port, request.body.protocol, request.body.username?.trim() ?? "", encrypted.ciphertext, encrypted.iv, encrypted.tag, request.body.autologin],
+        `INSERT INTO remote_desktop_destinations (id, department_id, name, host, port, protocol, username, password_ciphertext, password_iv, password_tag, autologin, disable_display_resize, vnc_encodings, vnc_color_depth)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         RETURNING id, department_id AS "departmentId", name, host, port, protocol, username, autologin, disable_display_resize, vnc_encodings, vnc_color_depth, password_ciphertext, password_iv, password_tag`,
+        [id, departmentId, name, host, request.body.port, request.body.protocol, request.body.username?.trim() ?? "", encrypted.ciphertext, encrypted.iv, encrypted.tag, request.body.autologin, request.body.protocol === "vnc" && request.body.disableDisplayResize === true, request.body.protocol === "vnc" ? request.body.vncEncodings?.trim() || null : null, request.body.protocol === "vnc" ? request.body.vncColorDepth ?? null : null],
       );
       await pool.query("INSERT INTO remote_desktop_site_settings (department_id, managed) VALUES ($1, true) ON CONFLICT (department_id) DO UPDATE SET managed = true, updated_at = now()", [departmentId]);
       return reply.code(201).send(publicDestination(result.rows[0] as StoredDestination));
@@ -226,8 +287,8 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     }
   });
 
-  app.put<{ Params: { id: string }; Body: { name: string; host: string; port: number; protocol: RemoteProtocol; username?: string; password?: string; autologin: boolean } }>("/api/modules/remote-desktop/destinations/:id", {
-    schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } }, body: { type: "object", additionalProperties: false, required: ["name", "host", "port", "protocol", "autologin"], properties: { name: { type: "string", minLength: 1, maxLength: 100 }, host: { type: "string", minLength: 1, maxLength: 253 }, port: { type: "integer", minimum: 1, maximum: 65535 }, protocol: { type: "string", enum: ["rdp", "vnc", "spice"] }, username: { type: "string", maxLength: 256 }, password: { type: "string", maxLength: 1024 }, autologin: { type: "boolean" } } } },
+  app.put<{ Params: { id: string }; Body: { name: string; host: string; port: number; protocol: RemoteProtocol; username?: string; password?: string; autologin: boolean; disableDisplayResize?: boolean; vncEncodings?: string; vncColorDepth?: number | null } }>("/api/modules/remote-desktop/destinations/:id", {
+    schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } }, body: { type: "object", additionalProperties: false, required: ["name", "host", "port", "protocol", "autologin"], properties: { name: { type: "string", minLength: 1, maxLength: 100 }, host: { type: "string", minLength: 1, maxLength: 253 }, port: { type: "integer", minimum: 1, maximum: 65535 }, protocol: { type: "string", enum: ["rdp", "vnc", "spice"] }, username: { type: "string", maxLength: 256 }, password: { type: "string", maxLength: 1024 }, autologin: { type: "boolean" }, disableDisplayResize: { type: "boolean" }, vncEncodings: vncEncodingsSchema, vncColorDepth: vncColorDepthSchema } } },
   }, async (request, reply) => {
     if (!isDatabaseReady() || !pool) return reply.code(503).send({ error: "The account database is unavailable." });
     if (!validateMutation(request, reply)) return reply;
@@ -238,17 +299,24 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     if (!name || /[\u0000-\u001f\u007f]/.test(name) || !validRemoteHost(host)) return reply.code(400).send({ error: "Enter a destination name and a valid IP address or DNS host." });
     const gateway = gatewaySettings();
     if (!gateway.configured) return reply.code(503).send({ error: "The remote desktop gateway is not configured." });
-    const existing = await pool.query("SELECT password_ciphertext, password_iv, password_tag FROM remote_desktop_destinations WHERE id = $1 AND department_id = $2", [request.params.id, departmentId]);
+    const existing = await pool.query("SELECT password_ciphertext, password_iv, password_tag, disable_display_resize, vnc_encodings, vnc_color_depth FROM remote_desktop_destinations WHERE id = $1 AND department_id = $2", [request.params.id, departmentId]);
     if (!existing.rowCount) return reply.code(404).send({ error: "This destination could not be found." });
     const password = request.body.password === undefined ? existing.rows[0] : encryptPassword(request.body.password, gateway.jsonSecret);
     const encrypted = "ciphertext" in password ? { password_ciphertext: password.ciphertext, password_iv: password.iv, password_tag: password.tag } : password;
+    const disableDisplayResize = request.body.protocol === "vnc" && (request.body.disableDisplayResize ?? Boolean(existing.rows[0].disable_display_resize));
+    const vncEncodings = request.body.protocol === "vnc"
+      ? request.body.vncEncodings === undefined ? existing.rows[0].vnc_encodings : request.body.vncEncodings.trim() || null
+      : null;
+    const vncColorDepth = request.body.protocol === "vnc"
+      ? request.body.vncColorDepth === undefined ? existing.rows[0].vnc_color_depth : request.body.vncColorDepth
+      : null;
     try {
       const result = await pool.query(
         `UPDATE remote_desktop_destinations SET name=$3, host=$4, port=$5, protocol=$6, username=$7,
-                password_ciphertext=$8, password_iv=$9, password_tag=$10, autologin=$11, updated_at=now()
+                password_ciphertext=$8, password_iv=$9, password_tag=$10, autologin=$11, disable_display_resize=$12, vnc_encodings=$13, vnc_color_depth=$14, updated_at=now()
           WHERE id=$1 AND department_id=$2
-          RETURNING id, department_id AS "departmentId", name, host, port, protocol, username, autologin, password_ciphertext, password_iv, password_tag`,
-        [request.params.id, departmentId, name, host, request.body.port, request.body.protocol, request.body.username?.trim() ?? "", encrypted.password_ciphertext, encrypted.password_iv, encrypted.password_tag, request.body.autologin],
+          RETURNING id, department_id AS "departmentId", name, host, port, protocol, username, autologin, disable_display_resize, vnc_encodings, vnc_color_depth, password_ciphertext, password_iv, password_tag`,
+        [request.params.id, departmentId, name, host, request.body.port, request.body.protocol, request.body.username?.trim() ?? "", encrypted.password_ciphertext, encrypted.password_iv, encrypted.password_tag, request.body.autologin, disableDisplayResize, vncEncodings, vncColorDepth],
       );
       await pool.query("INSERT INTO remote_desktop_site_settings (department_id, managed) VALUES ($1, true) ON CONFLICT (department_id) DO UPDATE SET managed = true, updated_at = now()", [departmentId]);
       return publicDestination(result.rows[0] as StoredDestination);
@@ -272,7 +340,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
   });
 
   app.get<{ Querystring: { destinationId?: string } }>("/api/modules/remote-desktop/status", async (request, reply) => {
-    const access = await requireSystemLaptopAccess(request, reply);
+    const access = await requireRemoteDesktopAccess(request, reply);
     if (!access) return reply;
     if (controllerLease && !controllerLease.active && controllerLease.expiresAt <= Date.now()) controllerLease = null;
     const destinationId = request.query.destinationId ?? "";
@@ -294,7 +362,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
   });
 
   app.get("/api/modules/remote-desktop/client.js", async (request, reply) => {
-    if (!await requireSystemLaptopAccess(request, reply, true)) return reply;
+    if (!await requireRemoteDesktopAccess(request, reply, true)) return reply;
     const settings = gatewaySettings();
     if (!settings.configured) return reply.code(503).send({ error: "The remote desktop gateway is not configured." });
     if (!cachedClientLibrary) {
@@ -317,7 +385,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
 
   app.post("/api/modules/remote-desktop/size", async (request, reply) => {
     if (!validateMutation(request, reply)) return reply;
-    const access = await requireSystemLaptopAccess(request, reply);
+    const access = await requireRemoteDesktopAccess(request, reply);
     if (!access) return reply;
     const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
     const proxyTicket = typeof body.proxyTicket === "string" ? body.proxyTicket : "";
@@ -340,6 +408,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     try { incoming = new URL(request.url ?? "/", "http://localhost"); }
     catch { return; }
     if (incoming.pathname !== "/api/modules/remote-desktop/tunnel") return;
+    if (!dependencies.activation.isEnabled()) return rejectUpgrade(clientSocket, 404, "Remote desktop is disabled.");
 
     const key = request.headers["sec-websocket-key"];
     const originHeader = request.headers.origin;
@@ -388,6 +457,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
     incoming.searchParams.delete("SC_PROXY_TICKET");
     target.search = incoming.searchParams.toString();
     const makeRequest = target.protocol === "https:" ? httpsRequest : httpRequest;
+    tunnelSockets.add(clientSocket);
     const outgoing = makeRequest(target, {
       method: "GET",
       headers: {
@@ -400,6 +470,10 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         ...(request.headers.origin ? { origin: request.headers.origin } : {}),
         ...(request.headers["user-agent"] ? { "user-agent": request.headers["user-agent"] } : {}),
       },
+    });
+    clientSocket.once("close", () => {
+      tunnelSockets.delete(clientSocket);
+      outgoing.destroy();
     });
     const fail = () => rejectUpgrade(clientSocket, 502, "The remote desktop gateway could not open a tunnel.");
     outgoing.setTimeout(10_000, () => outgoing.destroy(new Error("Guacamole tunnel handshake timed out.")));
@@ -447,7 +521,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
 
   app.post<{ Body: { destinationId: string; width?: number; height?: number; takeover?: boolean } }>("/api/modules/remote-desktop/session", async (request, reply) => {
     if (!validateMutation(request, reply)) return reply;
-    const access = await requireSystemLaptopAccess(request, reply);
+    const access = await requireRemoteDesktopAccess(request, reply);
     if (!access) return reply;
     const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
     const destinationId = typeof body.destinationId === "string" ? body.destinationId : "";
@@ -554,6 +628,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       role: role === "takeover" ? "controller" : role,
       width,
       height,
+      disableDisplayResize: destination.protocol === "vnc" && destination.disableDisplayResize,
       tunnelUrl: "/api/modules/remote-desktop/tunnel",
       libraryUrl: `/api/modules/remote-desktop/client.js?departmentId=${encodeURIComponent(access.department)}`,
     };

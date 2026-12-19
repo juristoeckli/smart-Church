@@ -1,0 +1,59 @@
+.website-people-import {
+  margin-block: .8rem;
+}
+
+.website-people-import > section {
+  display: grid;
+  gap: .75rem;
+  padding-top: .25rem;
+}
+
+.website-people-import :is(h3, p, ul, dl) {
+  margin-block: 0;
+}
+
+.website-people-import label {
+  min-width: 0;
+}
+
+.website-people-import label:has(input:not([type="checkbox"]), select) {
+  display: grid;
+  gap: .3rem;
+}
+
+.website-people-import fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .65rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .6rem;
+  padding: .6rem;
+}
+
+.website-people-import fieldset label {
+  flex: 1 1 12rem;
+}
+
+.website-people-import select {
+  width: 100%;
+}
+
+.website-people-import dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .3rem .8rem;
+}
+
+.website-people-import dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.website-people-import li + li {
+  margin-top: .25rem;
+}
+
+.website-people-import section[aria-label] > form {
+  margin-block: .6rem;
+}

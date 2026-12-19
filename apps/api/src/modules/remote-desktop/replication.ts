@@ -7,7 +7,7 @@ type Snapshot = { version: 1; settings: Array<Record<string, unknown>>; destinat
 const maxBytes = 50 * 1024 * 1024;
 
 function encryptionKey() {
-  const value = process.env.SYSTEM_LAPTOP_JSON_SECRET_KEY?.trim() ?? "";
+  const value = process.env.REMOTE_DESKTOP_JSON_SECRET_KEY?.trim() ?? "";
   if (!/^[\da-f]{32}$/i.test(value)) return null;
   return createHash("sha256").update(Buffer.from(value, "hex")).digest();
 }
@@ -35,15 +35,15 @@ function encryptPassword(password: string, key: Buffer) {
 
 async function collect(client: Pick<PoolClient, "query">, departmentId: string): Promise<Snapshot> {
   const settings = await client.query("SELECT managed,updated_at FROM remote_desktop_site_settings WHERE department_id=$1", [departmentId]);
-  const destinations = await client.query("SELECT id,name,host,port,protocol,username,password_ciphertext,password_iv,password_tag,autologin,created_at,updated_at FROM remote_desktop_destinations WHERE department_id=$1 ORDER BY id", [departmentId]);
+  const destinations = await client.query("SELECT id,name,host,port,protocol,username,password_ciphertext,password_iv,password_tag,autologin,disable_display_resize,vnc_encodings,vnc_color_depth,created_at,updated_at FROM remote_desktop_destinations WHERE department_id=$1 ORDER BY id", [departmentId]);
   return { version: 1, settings: settings.rows as Array<Record<string, unknown>>, destinations: destinations.rows as StoredDestination[] };
 }
 
 export function registerRemoteDesktopReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: "2",
-    getSchemaVersion: async () => "2",
+    schemaVersion: "5",
+    getSchemaVersion: async () => "5",
     inspect: async (departmentId) => {
       if (!pool || !isDatabaseReady()) return { ready: false, blockers: ["Remote Desktop database is unavailable."], recordCount: 0 };
       try {
@@ -53,10 +53,10 @@ export function registerRemoteDesktopReplication(context: ModuleServerContext) {
         if (bytes > maxBytes) blockers.push("Remote Desktop settings and destinations exceed the 50 MiB snapshot limit.");
         const key = encryptionKey();
         if (snapshot.destinations.length) {
-          if (!key) blockers.push("Set SYSTEM_LAPTOP_JSON_SECRET_KEY on this server before replicating Remote Desktop credentials.");
+          if (!key) blockers.push("Set REMOTE_DESKTOP_JSON_SECRET_KEY on this server before replicating Remote Desktop credentials.");
           else for (const destination of snapshot.destinations) {
             try { decryptPassword(destination, key); }
-            catch { blockers.push(`The saved password for ${String(destination.name ?? destination.id)} cannot be decrypted with SYSTEM_LAPTOP_JSON_SECRET_KEY.`); break; }
+            catch { blockers.push(`The saved password for ${String(destination.name ?? destination.id)} cannot be decrypted with REMOTE_DESKTOP_JSON_SECRET_KEY.`); break; }
           }
         }
         return { ready: !blockers.length, blockers, recordCount: snapshot.destinations.length + snapshot.settings.length };
@@ -67,7 +67,7 @@ export function registerRemoteDesktopReplication(context: ModuleServerContext) {
       const snapshot = structuredClone(input) as Snapshot & { credentialTransferVersion?: number };
       const key = encryptionKey();
       for (const destination of snapshot.destinations) {
-        if (!key) throw new Error("Configure SYSTEM_LAPTOP_JSON_SECRET_KEY locally before sending Remote Desktop credentials.");
+        if (!key) throw new Error("Configure REMOTE_DESKTOP_JSON_SECRET_KEY locally before sending Remote Desktop credentials.");
         const plaintext = decryptPassword(destination, key);
         const record = destination as Record<string, unknown>;
         record.password_ciphertext = { sealedCredential: sealForPeer(plaintext) };
@@ -86,7 +86,7 @@ export function registerRemoteDesktopReplication(context: ModuleServerContext) {
         const record = destination as Record<string, unknown>;
         const value = record.password_ciphertext;
         if (value && typeof value === "object" && "sealedCredential" in value && typeof value.sealedCredential === "string") {
-          if (!key) throw new Error("Set SYSTEM_LAPTOP_JSON_SECRET_KEY on the standby before restoring Remote Desktop credentials.");
+          if (!key) throw new Error("Set REMOTE_DESKTOP_JSON_SECRET_KEY on the standby before restoring Remote Desktop credentials.");
           Object.assign(record, encryptPassword(openForLocal(value.sealedCredential), key));
         } else throw new Error("A Remote Desktop password was not protected for this standby server.");
       }
@@ -95,20 +95,20 @@ export function registerRemoteDesktopReplication(context: ModuleServerContext) {
     restoreSnapshot: async (client, departmentId, input) => {
       const snapshot = input as Snapshot;
       if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.settings) || snapshot.settings.length > 1 || !Array.isArray(snapshot.destinations) || snapshot.destinations.length > 2000) throw new Error("The Remote Desktop snapshot is invalid or exceeds the supported limits.");
-      if (snapshot.destinations.length && !encryptionKey()) throw new Error("Set SYSTEM_LAPTOP_JSON_SECRET_KEY locally before restoring Remote Desktop credentials.");
+      if (snapshot.destinations.length && !encryptionKey()) throw new Error("Set REMOTE_DESKTOP_JSON_SECRET_KEY locally before restoring Remote Desktop credentials.");
       await client.query("DELETE FROM remote_desktop_destinations WHERE department_id=$1", [departmentId]);
       await client.query("DELETE FROM remote_desktop_site_settings WHERE department_id=$1", [departmentId]);
       for (const row of snapshot.settings) await client.query("INSERT INTO remote_desktop_site_settings(department_id,managed,updated_at) VALUES($1,$2,$3)", [departmentId, row.managed, row.updated_at]);
       for (const row of snapshot.destinations) await client.query(`INSERT INTO remote_desktop_destinations
-        (id,department_id,name,host,port,protocol,username,password_ciphertext,password_iv,password_tag,autologin,created_at,updated_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [row.id, departmentId, row.name, row.host, row.port, row.protocol, row.username, row.password_ciphertext, row.password_iv, row.password_tag, row.autologin, row.created_at, row.updated_at]);
+        (id,department_id,name,host,port,protocol,username,password_ciphertext,password_iv,password_tag,autologin,disable_display_resize,vnc_encodings,vnc_color_depth,created_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, [row.id, departmentId, row.name, row.host, row.port, row.protocol, row.username, row.password_ciphertext, row.password_iv, row.password_tag, row.autologin, row.disable_display_resize ?? false, row.vnc_encodings ?? null, row.vnc_color_depth ?? null, row.created_at, row.updated_at]);
       return { recordCount: snapshot.settings.length + snapshot.destinations.length };
     },
     verifySnapshot: async (client, departmentId, input) => {
       const expected = input as Snapshot;
       if (!expected || expected.version !== 1 || !Array.isArray(expected.settings) || !Array.isArray(expected.destinations)) return { ready: false, blockers: ["No supported Remote Desktop snapshot is available."] };
       const actual = await collect(client, departmentId);
-      return canonical(actual) === canonical({ ...expected, settings: expected.settings.map((row) => ({ ...row })) })
+      return canonical(actual) === canonical({ ...expected, settings: expected.settings.map((row) => ({ ...row })), destinations: expected.destinations.map((row) => ({ ...row, disable_display_resize: row.disable_display_resize ?? false, vnc_encodings: row.vnc_encodings ?? null, vnc_color_depth: row.vnc_color_depth ?? null })) })
         ? { ready: true, blockers: [] }
         : { ready: false, blockers: ["Remote Desktop settings or destinations do not match the verified snapshot."] };
     },

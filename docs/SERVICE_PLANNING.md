@@ -1,0 +1,65 @@
+# Service planning
+
+Service-plan roles can have separate staff notes. These notes are stored independently from public run-sheet items and are never returned with the general event list. Event managers can read and edit notes for any role. A member assigned to a role can read only that role's note after linking their location membership to the assigned People record; assigned members cannot edit notes. Each change records the actor, timestamp, action, and note length in a location-scoped audit table. Deleting an event cascades its notes and audit history.
+
+Imported ChurchTools and Elvanto event assignments remain read-only, so staff notes cannot be changed on those events. Notes are limited to 500 characters. This first version does not provide separate note visibility groups, attachments, or per-item note threads.
+
+## Follow a staffing role
+
+In Services & Events, open an eligible staffing role in the roster or an event's Staffing section. Choose immediate email, a three-hour digest, or Off. The setting follows the catalog role across dates and applies once even when an event has more than one seat for that role. An email includes signed-in links to the affected events. Location email delivery and the recipient's email preference must be enabled.
+
+Smart-Church checks current role visibility before delivery. Native upcoming events can trigger updates when managers change staffing, when volunteers respond or undo a response, when a volunteer claims a duty or accepts a swap, and when Calendar generates a staffed event. Free-text roles and unlinked imported assignments are outside the watch catalog. Core standby restores each subscription and delivery mode. Delivery jobs are local to the site that queued them.
+
+### Follow staffing imported from ChurchTools
+
+A site administrator can open **ChurchTools Sync → ChurchTools staffing role mappings**, choose **Review staffing roles**, and link an upstream service definition to an active Smart-Church staffing role. Run an event sync or refresh staffing on an existing linked event to establish the source assignment. Members can follow the mapped role when both the imported slot and the native role are visible to them. The event keeps the original ChurchTools role name and assignment.
+
+The first import establishes a baseline. Later verified changes to the same visible source assignment can trigger the normal immediate email or digest. Concealed assignments and ambiguous source matches are excluded. The connection, mapping, current event, and recipient permissions are checked again before delivery.
+
+## Volunteer duty swaps
+
+An assigned volunteer can request a swap with someone on the same upcoming event or someone serving in the same role on a different upcoming event. Select one or more eligible volunteers and send swap requests together. Smart-Church verifies the whole selection before sending requests. If one volunteer accepts, the assignments are exchanged and the other pending offers for those assignments close. A volunteer can decline their own offer while the others stay open. The requester can cancel pending offers individually. Swaps within one event return both assignments to pending. Swaps across events confirm both assignments. Requests appear in Services & Events and on Home, and opted-in recipients can also receive email notifications.
+
+To disable exchanges for all assignments linked to a role, turn off **Allow volunteer swaps for this role** in **Staffing roles**. An event slot can also disable exchanges independently. Both settings are checked when creating or accepting a request. A volunteer can still decline or cancel a pending swap after the role is disabled. Imported assignments remain read-only.
+
+## Comment when accepting a duty
+
+Managers can enable confirmation comments in **Staffing roles**. Volunteers can add an optional note when accepting that role from Home or Services & Events. Authorized event managers can read the note in staffing request history.
+
+## Undo a duty response
+
+Use **Undo response** next to a recent acceptance or decline on Home or in Services & Events. You have ten minutes to return the request to pending while the original assignment and response are still current.
+
+## Claim an open duty
+
+In **Staffing roles**, enable volunteer self-claim and choose which linked groups can claim the role. Active volunteers in those groups can use **Claim duty** on an eligible open slot in Services & Events. A successful claim confirms the assignment. Smart-Church checks the slot, group membership, qualifications, and schedule before confirming it.
+
+## Weekly duty email
+
+Open **Weekly open-duty email** in Services & Events and select the groups you want to follow. Event managers can choose active groups in their location. Group leaders can choose the active groups they lead that are linked to staffing roles. The weekly email lists upcoming unfilled, declined, and recently swapped duties you can view. Saving an empty selection turns it off.
+
+## Bulk assignment
+
+An event manager can choose one location People record and assign that volunteer to multiple currently unfilled roles on a single event. The API checks event-management permission, locks the event, verifies each submitted role index and name still matches an unfilled role, checks that the volunteer belongs to the same location, and writes the position list and pending response rows in one transaction. If a role was filled or renamed after the page loaded, the entire request is rejected and the manager can refresh. Imported ChurchTools and Elvanto events remain read-only. Qualification matching for event positions is described in the next section.
+
+In the event list and roster matrix, managers can mark several events and assign one volunteer to a catalog role across them. The preview identifies unavailable events, occupied and repeated slots, and scheduling or qualification conflicts. Choose a slot for repeated roles, whether to skip or replace occupied slots, and whether to request or confirm the assignments. The server rechecks the preview before applying the batch. Replaced assignments preserve request history and cancel pending swaps for the replaced slots.
+
+## Staffing slot counts
+
+Set the number of people needed for each catalog role in an event or its reusable template. Additional slots inherit the first slot’s category, qualifications, and swap setting. Reducing a count removes unassigned slots first. Clear any additional assignments individually before reducing the count further. Run-sheet items stay linked to a role while any slot with that name remains. New recurring gatherings use the same slot counts throughout the series. When Calendar generates an event or a series from a service-plan template, the manager can adjust the role counts for that generation and keep the original template.
+
+## Recorded facts and agenda PDF
+
+Event and service-plan template editors can select which built-in and custom facts will be recorded. New events inherit the template’s selection, including events generated from Calendar. The recorded facts panel keeps previous values available after a selection changes or a fact is archived.
+
+Open a run sheet and choose **Download agenda PDF** to save a paginated copy with timings, song details, and responsibilities you can view. **Print run sheet** opens the browser’s printing controls.
+
+## Volunteer qualifications
+
+Event managers can define location-scoped qualifications and free-text categories, then maintain which member records hold each qualification. A service-event role or reusable service-plan template role can require one or more active qualifications. Applying a template copies its requirements to the event while preserving matching volunteer assignments; generating service events from a calendar series copies requirements to every generated event. Direct assignment and bulk assignment filter candidates to volunteers who hold every selected requirement; the API independently checks qualifications on create, edit, bulk assignment, duty-swap acceptance, template save, and calendar-series generation. Removing a qualification from a volunteer or deactivating a qualification is blocked while a future service role or active template still requires it, so requirements cannot silently become invalid. Qualification definitions and volunteer mappings are included in core site replication snapshots.
+
+This first slice has no expiry dates, credential attachments, approval workflow, or verification reminders. It uses manually maintained member-to-qualification mappings; it does not verify certificates externally.
+
+## Role categories
+
+Managers can give each event or reusable service-plan role an optional category, such as Audio or Welcome. Categories are limited to 80 characters and can be left blank; existing event and template data continues to work. In the Events list, managers can filter the duty roster to one category or uncategorized roles. The staffing CSV follows the selected category and includes the category label as its own column. Applying a service-plan template carries category labels and qualification requirements forward while keeping matching volunteer assignments.

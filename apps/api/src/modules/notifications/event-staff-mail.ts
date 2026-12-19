@@ -1,0 +1,214 @@
+import type { PoolClient } from "pg";
+import type { UserLanguage } from "@smart-church/contracts";
+
+import { storedFileWikiAudienceFor, wikiFileAudienceSchema } from "../../stored-file-wiki-access.js";
+import { worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
+
+import type { StaffEmailRecipient } from "./staff-email-format.js";
+
+export type EventStaffMailScope = { eventIds: string[]; includeAgendaLinks: boolean; includeAttachmentLinks?: boolean; includeSongList?: boolean; format?: "rich" };
+
+export async function loadStaffEmailRecipients(db: Pick<PoolClient, "query">, departmentId: string, contactIds: readonly string[]) {
+  const { rows } = await db.query<StaffEmailRecipient & { id: string }>(
+    `SELECT id,first_name AS "firstName",last_name AS "lastName"
+       FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[]) AND archived_at IS NULL`,
+    [departmentId, contactIds],
+  );
+  return new Map(rows.map(({ id, firstName, lastName }) => [id, { firstName, lastName }]));
+}
+
+type EventStaffMail = { id: string; title: string; hasAgenda: boolean; staffIds: Set<string> };
+
+export async function loadEventStaffMail(
+  db: Pick<PoolClient, "query">,
+  departmentId: string,
+  eventIds: readonly string[],
+  lock = false,
+): Promise<Map<string, EventStaffMail>> {
+  if (!eventIds.length) return new Map();
+  if (lock) {
+    // A fresh statement after locking observes responses committed by a writer
+    // that held the event lock when this transaction reached it.
+    const { rows } = await db.query<{ id: string }>(
+      "SELECT id FROM service_events WHERE department_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR SHARE",
+      [departmentId, eventIds],
+    );
+    eventIds = rows.map(row => row.id);
+    if (!eventIds.length) return new Map();
+  }
+  const { rows } = await db.query<Omit<EventStaffMail, "staffIds"> & { staffIds: string[] }>(`
+    SELECT event.id,event.title,
+      CASE WHEN jsonb_typeof(event.time_plan)='array' THEN jsonb_array_length(event.time_plan)>0 ELSE false END AS "hasAgenda",
+      ARRAY(
+        SELECT DISTINCT person.id
+          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END)
+               WITH ORDINALITY position(item,ordinal)
+          JOIN contacts person ON person.id::text=lower(position.item->>'contactId')
+            AND person.department_id=event.department_id AND person.archived_at IS NULL
+          LEFT JOIN event_position_responses response ON response.event_id=event.id
+            AND response.position_index=position.ordinal-1 AND response.contact_id=person.id
+         WHERE COALESCE(response.status,position.item->>'sourceResponseStatus','pending')<>'declined'
+         ORDER BY person.id
+      ) AS "staffIds"
+      FROM service_events event
+     WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
+     ORDER BY event.id`, [departmentId, eventIds]);
+  return new Map(rows.map(row => [row.id, { ...row, staffIds: new Set(row.staffIds) }]));
+}
+
+export async function loadStaffAttachmentEvents(
+  db: Pick<PoolClient, "query">,
+  departmentId: string,
+  eventIds: readonly string[],
+  userIds: readonly string[],
+): Promise<Map<string, Set<string>>> {
+  if (!eventIds.length || !userIds.length || await wikiFileAudienceSchema(db) !== "complete") return new Map();
+  const canManageWiki = "viewer.role='site_admin' OR (viewer.module_permissions->'wiki') @> '[\"manage\"]'::jsonb";
+  const { rows } = await db.query<{ user_id: string; event_ids: string[] }>(`
+    SELECT viewer.user_id,array_agg(event.id ORDER BY event.id) AS event_ids
+      FROM department_memberships viewer
+      JOIN service_events event ON event.department_id=viewer.department_id
+        AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL AND event.source_system IS NULL
+     WHERE viewer.department_id=$1 AND viewer.user_id=ANY($3::uuid[])
+       AND EXISTS (
+         SELECT 1 FROM service_event_files attachment
+         JOIN stored_files stored ON stored.department_id=attachment.department_id AND stored.id=attachment.file_id
+          AND stored.deleted_at IS NULL
+         WHERE attachment.department_id=event.department_id AND attachment.event_id=event.id
+           AND ${storedFileWikiAudienceFor("viewer.user_id", canManageWiki)}
+       )
+     GROUP BY viewer.user_id`, [departmentId, eventIds, userIds]);
+  return new Map(rows.map(row => [row.user_id, new Set(row.event_ids)]));
+}
+
+const maximumSongLines = 40;
+type StaffSongSection = { eventTitle: string; songs: string[] };
+type StaffSongLists = Map<string, Map<string, string[]>>;
+const staffSongActorKey = (contactId: string, userId: string | null) => contactId.toLowerCase() + ":" + (userId?.toLowerCase() ?? "");
+
+function songListText(value: string | null | undefined, limit: number) {
+  return value?.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, limit) ?? "";
+}
+
+export async function loadStaffSongLists(
+  db: Pick<PoolClient, "query">,
+  departmentId: string,
+  eventIds: readonly string[],
+) {
+  const lists: StaffSongLists = new Map();
+  if (!eventIds.length) return lists;
+  const { rows } = await db.query<{ event_id: string; contact_id: string; user_id: string | null; title: string; arrangement: string | null; key: string | null }>(`
+    WITH policy AS (
+      SELECT EXISTS (SELECT 1 FROM worship_song_category_settings WHERE department_id=$1 AND enabled) AS governed
+    )
+    SELECT event.id AS event_id, staff.contact_id, staff.user_id, song_item.title, song_item.arrangement, song_item.key
+    FROM service_events event CROSS JOIN policy
+    CROSS JOIN LATERAL (
+      SELECT DISTINCT person.id AS contact_id, membership.user_id
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.positions)='array' THEN event.positions ELSE '[]'::jsonb END) slot(value)
+      JOIN contacts person ON person.id::text=lower(slot.value->>'contactId')
+        AND person.department_id=event.department_id AND person.archived_at IS NULL
+      LEFT JOIN department_memberships membership ON membership.department_id=person.department_id AND membership.contact_id=person.id
+    ) staff
+    CROSS JOIN LATERAL (
+      SELECT song.title, arrangement.name AS arrangement,
+             COALESCE(NULLIF(arrangement.musical_key,''),song.default_key) AS key, item.ordinal
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END)
+           WITH ORDINALITY item(value,ordinal)
+      JOIN worship_songs song ON song.department_id=event.department_id AND song.active
+        AND song.id=CASE WHEN item.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          THEN (item.value->>'songId')::uuid END
+      LEFT JOIN worship_song_arrangements arrangement ON arrangement.song_id=song.id AND arrangement.active
+        AND arrangement.id=CASE WHEN item.value->>'arrangementId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          THEN (item.value->>'arrangementId')::uuid END
+      WHERE NOT policy.governed OR ${worshipSongCategoryAccessSql("song", "$1", "staff.user_id", "view")}
+      ORDER BY item.ordinal
+      LIMIT ${maximumSongLines}
+    ) song_item
+    WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
+    ORDER BY event.id, staff.contact_id, song_item.ordinal`, [departmentId, eventIds]);
+  for (const row of rows) {
+    const title = songListText(row.title, 160);
+    if (!title) continue;
+    const actor = staffSongActorKey(row.contact_id, row.user_id);
+    const events = lists.get(actor) ?? new Map<string, string[]>();
+    const list = events.get(row.event_id) ?? [];
+    list.push([title, songListText(row.arrangement, 100), songListText(row.key, 16)].filter(Boolean).join(" · "));
+    events.set(row.event_id, list);
+    lists.set(actor, events);
+  }
+  return lists;
+}
+
+export function staffSongSections(
+  events: ReadonlyMap<string, EventStaffMail>,
+  eventIds: readonly string[],
+  contactId: string,
+  recipientUserId: string | null,
+  songLists: StaffSongLists,
+): StaffSongSection[] {
+  const sections: StaffSongSection[] = [];
+  const recipientSongs = songLists.get(staffSongActorKey(contactId, recipientUserId));
+  let remaining = maximumSongLines;
+  for (const id of eventIds) {
+    const event = events.get(id);
+    if (!event?.staffIds.has(contactId.toLowerCase())) continue;
+    const songs = recipientSongs?.get(id)?.slice(0, remaining);
+    if (!songs?.length) continue;
+    sections.push({ eventTitle: songListText(event.title, 120), songs });
+    remaining -= songs.length;
+    if (!remaining) break;
+  }
+  return sections;
+}
+
+const songListHeadings: Record<UserLanguage, string> = {
+  en: "Songs by event",
+  de: "Lieder pro Anlass",
+  fr: "Chants par événement",
+  it: "Canti per evento",
+};
+
+export function staffSongListText(sections: readonly StaffSongSection[], language: UserLanguage) {
+  if (!sections.length) return "";
+  return [songListHeadings[language], ...sections.map(({ eventTitle, songs }) =>
+    [eventTitle, ...songs.map(song => "• " + song)].join("\n"))].join("\n\n");
+}
+
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+export function eventStaffMailOrigin(configuredOrigin?: string | null) {
+  const value = configuredOrigin?.trim();
+  if (!value || !/^https?:\/\/[^/?#\\\s@\u0000-\u001f\u007f]+\/?$/i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.href === url.origin + "/" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+export function staffMailActions(
+  events: ReadonlyMap<string, EventStaffMail>,
+  eventIds: readonly string[],
+  contactId: string,
+  includeAgendaLinks: boolean,
+  configuredOrigin: string | null | undefined,
+  departmentId: string,
+  attachmentEvents?: ReadonlySet<string>,
+): Array<{ label: string; url: string }> {
+  if ((!includeAgendaLinks && !attachmentEvents?.size) || !uuid.test(departmentId)) return [];
+  const origin = eventStaffMailOrigin(configuredOrigin);
+  if (!origin) return [];
+  const contactKey = contactId.toLowerCase();
+  const locationKey = departmentId.toLowerCase();
+  return [...new Set(eventIds.map(id => id.toLowerCase()))].flatMap(id => {
+    const event = events.get(id);
+    if (!uuid.test(id) || !event?.staffIds.has(contactKey)) return [];
+    const eventUrl = origin + "/#services-events/" + locationKey + "/" + id;
+    return [
+      ...(includeAgendaLinks && event.hasAgenda ? [{ label: "View run sheet: " + event.title, url: eventUrl }] : []),
+      ...(attachmentEvents?.has(id) ? [{ label: "View event attachments: " + event.title, url: eventUrl + "/attachments" }] : []),
+    ];
+  });
+}

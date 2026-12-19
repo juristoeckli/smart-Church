@@ -1,0 +1,33 @@
+.support-administration {
+  display: grid;
+  gap: .9rem;
+  min-width: 0;
+}
+.support-administration > section,
+.support-administration .support-confirm {
+  display: grid;
+  gap: .7rem;
+  padding: .8rem;
+  border-radius: .65rem;
+  border: 1px solid var(--line,currentColor);
+}
+.support-administration :is(h3,h4,p,ul,dl) { margin-block: 0; }
+.support-administration ul { list-style: none; padding: 0; display: grid; gap: .45rem; }
+.support-administration li,
+.support-operator { border: 1px solid var(--line,currentColor); padding: .55rem; border-radius: .45rem; }
+.support-administration li { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.support-administration li small { display: block; margin-top: .2rem; overflow-wrap: anywhere; }
+.support-revision,
+.support-picker,
+.support-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; }
+.support-revision { justify-content: space-between; }
+.support-picker label { flex: 1 1 15rem; display: grid; gap: .25rem; min-width: 0; }
+.support-picker select { width: 100%; }
+.support-operator { display: grid; gap: .55rem; }
+.support-operator > div:first-child { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+.support-active { font-weight: 700; color: var(--success,#2d9b61); }
+.support-administration dl { display: grid; grid-template-columns: minmax(7rem,max-content) minmax(0,1fr); gap: .25rem .5rem; }
+.support-administration dd { margin: 0; overflow-wrap: anywhere; }
+.support-administration summary { cursor: pointer; font-weight: 600; }
+.support-administration details dl { margin-top: .45rem; padding-block: .3rem; }
+.support-confirm label { display: grid; gap: .25rem; }

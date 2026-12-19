@@ -2,11 +2,12 @@
 
 Status: implementation in progress, 30 October 2026. Pairing, signed requests,
 scoped manual sharing, automatic chunked full-site snapshots over the existing
-HTTPS API, and module-owned snapshot adapters are implemented for core site data
-and every module currently shipped in this repository. Sync settings use exactly
-three tabs: ChurchTools, Elvanto, and Server-to-server. The Server-to-server tab
-can configure a standby, push and verify a snapshot, fence this installation as
-read-only, promote a standby, and rejoin a fenced installation as a standby.
+authenticated WebSocket channel, and module-owned snapshot adapters for core
+site data and every module currently shipped in this repository. Sync settings
+use exactly three tabs: ChurchTools, Elvanto, and Server-to-server. The
+Server-to-server tab configures a standby, pushes and verifies a snapshot,
+fences this installation as read-only, promotes a standby, and rejoins a fenced
+installation as a standby.
 Promotion is manual and requires an administrator to attest that the old
 primary was externally fenced. Redundancy remains blocked until all enabled
 modules pass readiness and recovery is verified between two independent
@@ -21,11 +22,18 @@ because the servers are paired.
 
 - Each installation has one persistent Ed25519 signing identity. It is separate
   from TLS certificates, passwords, OAuth credentials, and encryption keys.
-- Every network operation is initiated by the configured sync-client server.
-  The source only answers authenticated requests and never opens a connection
-  back to the client.
-- Federation uses the existing Smart-Church HTTPS/API origin and listener. It
-  adds no listener, network service, or firewall port.
+- Each trusted peer may open an outbound WebSocket to the other peer when it
+  has a reachable HTTPS/API origin. Either peer can send authenticated requests
+  over any open channel, including replies, snapshot pushes, and pulls. One
+  direction is sufficient when one server is behind NAT; when both servers can
+  reach one another, both directions may be open at once. No peer initiates a
+  second connection just to answer a request received on an existing channel.
+- Federation uses the existing Smart-Church HTTPS/API origin and listener. Peer
+  discovery, pairing, status, replication, and data transfer use the
+  authenticated WebSocket channel; federation v1 HTTP handlers are internal
+  dispatch targets and reject direct network requests. The WebSocket HTTP
+  upgrade is the only HTTP exchange used by federation. No listener, network
+  service, or firewall port is added.
 - Administrators pair peers explicitly and verify fingerprints through an
   independent channel before approving either direction of trust.
 - HTTPS protects requests in transit. Signed requests bind the sender, method,
@@ -91,8 +99,9 @@ Pairing uses a one-time invitation created by the receiving installation:
    it after 30 minutes. It is single-use and bound to B's current installation
    identity. Revoke it at any time.
 2. An administrator on server A enters B's base URL and invitation code. A
-   fetches B's public identity over HTTPS: protocol version, installation UUID,
-   display name, public key, fingerprint, and a signature over the response.
+   opens the authenticated WebSocket channel to B and requests its public
+   identity: protocol version, installation UUID, display name, public key,
+   fingerprint, and a signature over the response.
    A shows the exact URL, identity, and full fingerprint. The administrator
    compares that fingerprint with B through a separate trusted channel.
 3. After explicit confirmation, A sends a pairing request containing A's
@@ -111,9 +120,10 @@ Pairing uses a one-time invitation created by the receiving installation:
 
 Invitation codes are secrets: never log them, put them in URLs, or store them
 in clear text. The base URL must be an HTTP(S) origin with no credentials,
-query, or fragment. Production peer connections require HTTPS. Local development
-may use HTTP for loopback fixtures only. Redirects are disabled for all peer
-requests.
+query, or fragment; it supplies the existing API listener address used for the
+WebSocket upgrade. Production peer connections require WSS over HTTPS. Local
+development may use WS over HTTP for loopback fixtures only. Federation does
+not fall back to standalone HTTP requests.
 
 ## Signed request protocol
 
@@ -165,21 +175,30 @@ Trust is installation-wide; sharing is location-scoped. Each grant contains:
 The owner creates or revokes grants. The recipient may accept or reject an
 incoming grant; a rejected grant cannot be reactivated without a new explicit
 request. Each grant selects one initiator: either the receiving server pulls,
-or the owner server pushes outbound to the receiving server. This supports a
-source behind NAT with no port forwarding when the destination has its normal
-HTTPS/API endpoint reachable. The destination never opens a callback to the
-source. There is no extra listener, service, or port. Neither server may widen
-the other's field scope. A person, group,
+or the owner server requests a push over an already-open WebSocket channel.
+This supports a server behind NAT with no port forwarding when the other peer
+can open an outbound WebSocket to it. The responding peer sends data back over
+that same connection; it does not need to accept a callback or open a new
+connection. There is no extra listener, service, or port. Neither server may
+widen the other's field scope. A person, group,
 event, or resource remains owned by the source installation and location.
 
 Peer pairing can also be outbound-only. Set
 `SMART_CHURCH_SYNC_PEER_BASE_URL=outbound-only` on a server with no inbound
-HTTPS URL; it can still initiate signed requests to its reachable peer. The
-receiving server stores the peer without a callback address, so operations
-that require reaching that server must be initiated there. The default `auto`
-uses `SMART_CHURCH_WEB_ORIGIN` (or the request origin in production); set the
-variable to the server's externally reachable HTTPS origin when callback
-access is available.
+HTTPS URL; that server opens its outbound WebSocket to its reachable peer.
+Both sides can then initiate signed requests over that open channel. The
+default `auto` uses `SMART_CHURCH_WEB_ORIGIN` (or the request origin in
+production); set the variable to the server's externally reachable HTTPS origin
+when it can accept inbound connections. This setting controls the advertised
+connection address, not a separate transport or request direction.
+
+To prevent this server from initiating persistent WebSocket channels, set
+`SMART_CHURCH_SYNC_OUTBOUND_ADDRESS=0.0.0.0`. It will continue to accept inbound
+channels and send sync requests over them. Keep
+`SMART_CHURCH_SYNC_PEER_BASE_URL` configured with this server's reachable HTTPS
+origin so the peer can initiate the channel. `0.0.0.0` is a disable-outbound
+sentinel here; it is not advertised or used as a bind address. Pairing and
+initial peer discovery still use their short-lived outbound bootstrap request.
 
 For full-site redundancy, either server can initiate setup. If the primary can
 reach the standby, it sends a standby request and the standby's Server
@@ -188,7 +207,7 @@ standby can reach the primary, its administrator selects the primary and sends
 a signed outbound standby request. A Server Administrator on the primary
 approves that exact installation and site before any snapshot is released.
 After approval, the standby pulls snapshots over its existing outbound
-HTTPS/API connection. Both paths bind authorization to the source site, target
+WebSocket channel. Both paths bind authorization to the source site, target
 installation, target site, and source epoch. Neither path requires a callback
 to an outbound-only server or an additional network port.
 
@@ -273,7 +292,7 @@ identity verification; do not offer an unauthenticated reset.
 Redundancy is a special replication relationship, not a second ordinary copy
 of selected records. The intended topology is one writable primary and one or
 more read-only standby servers carrying the same location ID. The primary may
-push to a reachable standby over the same existing HTTPS/API endpoint, so the
+push to a reachable standby over the existing bidirectional WSS channel, so the
 primary does not need port forwarding. A standby never sends writes back while
 it is in standby mode. The site administrator explicitly chooses the primary,
 standby, and supported modules/data, and sees per-module replication health.
@@ -290,8 +309,8 @@ both isolated servers cannot otherwise know which one is allowed to write.
 The primary pushes complete site snapshots to each configured, reachable
 standby automatically. The default interval is 60 seconds and can be set with
 `SMART_CHURCH_REDUNDANCY_SYNC_INTERVAL_SECONDS` (30–240 seconds). Transfers use
-only the existing signed HTTPS/API connection. A verified snapshot proves that
-the standby matches the source at that snapshot time, not that it contains
+only the existing authenticated WebSocket channel. A verified snapshot proves
+that the standby matches the source at that snapshot time, not that it contains
 writes made during or after the transfer. The interface shows per-standby
 replication health and requires explicit acknowledgment before promotion with
 possible data loss. Promotion is blocked if the last verified snapshot is more
@@ -300,7 +319,7 @@ After promotion, the old primary can only rejoin as a standby and must discard
 or explicitly reconcile any unreplicated writes; it must not merge concurrent
 site histories automatically. The promoted primary retains the former standby
 identity and site ID. Once the old primary is manually reconfigured as that
-primary's standby, it initiates signed snapshot pulls over its outbound HTTPS
+primary's standby, it initiates signed snapshot pulls over its outbound WebSocket
 connection. This supports rejoin when the old primary has no inbound port
 forwarding. Each pull replaces the standby with a complete module-owned
 snapshot and verifies it before marking the replica current. New promotions

@@ -1,10 +1,25 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Church, LockKeyhole } from "lucide-react";
-import type { AuthenticatedUser } from "@smart-church/contracts";
+import type { AuthenticatedUser, UserLanguage } from "@smart-church/contracts";
 import { AuthLanguageSelect, useAuthLanguage } from "./auth-language";
+import { ThemeControl, type ThemePreference } from "./ThemeControl";
+import { MfaCodeField, MfaEnrollmentDetails, MfaRecoveryCodes, mfaFailureKey, type MfaEnrollment } from "./MfaPresentation";
+import { mfaText, type MfaKey } from "./mfa-copy";
+import { privacyText } from "./privacy-copy";
+import "./auth-demo.css";
 
 const smartChurchLogoUrl = "/smart-church-mark.svg";
 const usernamePattern = "[A-Za-z0-9][A-Za-z0-9._-]{2,31}";
+type MfaChallenge = { token: string; expiresAt: string };
+
+export function DemoResetBanner() {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    fetch("/api/auth/status", { cache: "no-store" }).then(response => response.json())
+      .then((result: { demoMode?: boolean }) => setEnabled(result.demoMode === true)).catch(() => setEnabled(false));
+  }, []);
+  return enabled ? <aside className="demo-reset-banner" role="note"><span><strong>Public demo:</strong> content and accounts reset daily at 03:00 (Europe/Zurich).</span><span>Email sending is disabled in this demo.</span></aside> : null;
+}
 function authValidationMessage(message: string | undefined, t: ReturnType<typeof useAuthLanguage>["t"]) {
   const detail = message?.toLowerCase() ?? "";
   if (detail.includes("username")) return t("invalidUsername");
@@ -40,7 +55,14 @@ function AuthDove({ className }: { className: string }) {
   </svg>;
 }
 
-function AuthBackdrop() {
+function AuthBackdrop({ language }: { language: UserLanguage }) {
+  const words: Record<UserLanguage, [string, string, string]> = {
+    en: ["Faith", "Hope", "Love"],
+    de: ["Glaube", "Hoffnung", "Liebe"],
+    fr: ["Foi", "Espérance", "Amour"],
+    it: ["Fede", "Speranza", "Amore"],
+  };
+  const [faith, hope, love] = words[language];
   return <>
     <svg className="auth-cross" viewBox="0 0 240 400" aria-hidden="true">
       <path d="M89 10h17l5 27 5-27h11l7 20 4-20h13v94h85l-7 7 7 3v41l-40 5 40 5v11h-85v214h-13l-4-20-7 20h-11l-5-27-5 27H89V176H4v-11l40-5-40-5v-41l12-3-7-7h80V10z" fill="currentColor" />
@@ -50,18 +72,18 @@ function AuthBackdrop() {
     </svg>
     <AuthDove className="auth-dove auth-dove-main" />
     <AuthDove className="auth-dove auth-dove-follower" />
-    <span className="auth-word auth-word-faith" aria-hidden="true">Faith</span>
-    <span className="auth-word auth-word-hope" aria-hidden="true">Hope</span>
-    <span className="auth-word auth-word-love" aria-hidden="true">Love</span>
-    <span className="auth-word auth-word-faith auth-word-duplicate" aria-hidden="true">Faith</span>
-    <span className="auth-word auth-word-hope auth-word-duplicate" aria-hidden="true">Hope</span>
-    <span className="auth-word auth-word-love auth-word-duplicate" aria-hidden="true">Love</span>
+    <span className="auth-word auth-word-faith" aria-hidden="true">{faith}</span>
+    <span className="auth-word auth-word-hope" aria-hidden="true">{hope}</span>
+    <span className="auth-word auth-word-love" aria-hidden="true">{love}</span>
+    <span className="auth-word auth-word-faith auth-word-duplicate" aria-hidden="true">{faith}</span>
+    <span className="auth-word auth-word-hope auth-word-duplicate" aria-hidden="true">{hope}</span>
+    <span className="auth-word auth-word-love auth-word-duplicate" aria-hidden="true">{love}</span>
     <img className="auth-book" src="/auth-cartoon-bible-flat.png" alt="" aria-hidden="true" />
     <img className="auth-book auth-book-secondary" src="/auth-cartoon-bible-flat.png" alt="" aria-hidden="true" />
   </>;
 }
 
-export function PasswordChangeRequired({ onChanged }: { onChanged: (user: AuthenticatedUser) => void }) {
+export function PasswordChangeRequired({ onChanged, themePreference, onThemeChange }: { onChanged: (user: AuthenticatedUser) => void; themePreference: ThemePreference; onThemeChange: (preference: ThemePreference) => void }) {
   const { language, selectLanguage, t } = useAuthLanguage();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -75,19 +97,40 @@ export function PasswordChangeRequired({ onChanged }: { onChanged: (user: Authen
     if (password !== confirmation) { setError(t("passwordMismatch")); return; }
     setError("");
     setIsSubmitting(true);
+    let localizedFailure: string | undefined;
     try {
       const response = await fetch("/api/auth/change-password", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
       const result = await response.json() as { user?: AuthenticatedUser; error?: string };
-      if (!response.ok || !result.user) throw new Error(result.error ?? t("signInError"));
+      if (!response.ok || !result.user) {
+        localizedFailure = result.error?.toLowerCase().includes("account database is unavailable")
+          ? t("accountUnavailable")
+          : t("signInError");
+        throw new Error(localizedFailure);
+      }
       onChanged(result.user);
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : t("signInError"));
+    } catch {
+      setError(localizedFailure ?? t("signInError"));
     } finally {
       setIsSubmitting(false);
     }
   }
 
-  return <main className="auth-page"><AuthBackdrop /><section className="auth-card" aria-labelledby="password-change-title"><div className="auth-language-row"><AuthLanguageSelect language={language} onChange={selectLanguage} label={t("language")} /></div><a className="auth-brand" href="#home" aria-label={t("brandHome")}><img src={smartChurchLogoUrl} alt="" /><span className="auth-brand-name"><span>smart</span>-Church</span></a><div className="auth-icon"><LockKeyhole size={20} /></div><div className="auth-heading"><span className="eyebrow">{t("accountSecurity")}</span><h1 id="password-change-title">{t("choosePassword")}</h1><p>{t("choosePasswordHelp")}</p></div>{error && <div className="auth-message auth-message-error" role="alert">{error}</div>}<form className="auth-form" onSubmit={submit}><label>{t("newPassword")}<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" autoFocus /></label><p className="auth-hint">{t("passwordMin")}</p><label>{t("confirmPassword")}<input name="confirmation" type="password" required minLength={12} maxLength={128} autoComplete="new-password" /></label><button className="button button-primary" type="submit" disabled={isSubmitting}>{isSubmitting ? t("updating") : t("setPassword")}<ArrowRight size={16} /></button></form><p className="auth-footer">{t("accountStored")}</p></section></main>;
+  return <main className="auth-page"><AuthBackdrop language={language} /><section className="auth-card" aria-labelledby="password-change-title"><div className="auth-language-row"><ThemeControl preference={themePreference} onChange={onThemeChange} language={language} /><AuthLanguageSelect language={language} onChange={selectLanguage} label={t("language")} /></div><a className="auth-brand" href="#home" aria-label={t("brandHome")}><img src={smartChurchLogoUrl} alt="" /><span className="auth-brand-name"><span>smart</span>-Church</span></a><div className="auth-icon"><LockKeyhole size={20} /></div><div className="auth-heading"><span className="eyebrow">{t("accountSecurity")}</span><h1 id="password-change-title">{t("choosePassword")}</h1><p>{t("choosePasswordHelp")}</p></div>{error && <div className="auth-message auth-message-error" role="alert">{error}</div>}<form className="auth-form" onSubmit={submit}><label>{t("newPassword")}<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" autoFocus /></label><p className="auth-hint">{t("passwordMin")}</p><label>{t("confirmPassword")}<input name="confirmation" type="password" required minLength={12} maxLength={128} autoComplete="new-password" /></label><button className="button button-primary" type="submit" disabled={isSubmitting}>{isSubmitting ? t("updating") : t("setPassword")}<ArrowRight size={16} /></button></form><p className="auth-footer">{t("accountStored")}</p></section></main>;
+}
+
+function AuthLegalLinks({ language }: { language: UserLanguage }) {
+  const labels = privacyText(language);
+  const [showImprint, setShowImprint] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/public/legal-documents", { cache: "no-store", signal: controller.signal }).then(async response => {
+      if (!response.ok) return;
+      const result = await response.json() as { documents: Array<{ kind: string; mode: string }> };
+      if (!controller.signal.aborted) setShowImprint(result.documents.some(document => document.kind === "imprint" && document.mode !== "hidden"));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, []);
+  return <nav className="auth-legal-links" aria-label={labels.legalInfo}><a href="/privacy-policy">{labels.privacy}</a><a href="/terms-of-service">{labels.terms}</a>{showImprint && <a href="/imprint">{labels.imprint}</a>}</nav>;
 }
 
 export function Authentication({
@@ -96,6 +139,8 @@ export function Authentication({
   selfSignupEnabled,
   selfSignupSites = [],
   unavailableMessage,
+  themePreference,
+  onThemeChange,
   onAuthenticated,
 }: {
   setupRequired: boolean;
@@ -103,6 +148,8 @@ export function Authentication({
   selfSignupEnabled?: boolean;
   selfSignupSites?: Array<{ id: string; name: string }>;
   unavailableMessage: string;
+  themePreference: ThemePreference;
+  onThemeChange: (preference: ThemePreference) => void;
   onAuthenticated: (user: AuthenticatedUser) => void;
 }) {
   const { language, selectLanguage, t } = useAuthLanguage();
@@ -110,6 +157,32 @@ export function Authentication({
   const [error, setError] = useState("");
   const [showSignup, setShowSignup] = useState(false);
   const [signupFeedback, setSignupFeedback] = useState("");
+  const [demoMode, setDemoMode] = useState(false);
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
+  const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
+  const [recovery, setRecovery] = useState<{ user: AuthenticatedUser; codes: string[] } | null>(null);
+  const mfa = (key: MfaKey) => mfaText(language, key);
+  const completingMfa = Boolean(challenge || enrollment || recovery);
+
+  useEffect(() => {
+    fetch("/api/auth/status", { cache: "no-store" }).then(response => response.json())
+      .then((result: { demoMode?: boolean }) => setDemoMode(result.demoMode === true)).catch(() => setDemoMode(false));
+  }, []);
+
+  async function directDemoLogin(role: "server_admin" | "site_admin" | "user") {
+    setIsSubmitting(true);
+    setError("");
+    try {
+      const response = await fetch("/api/demo/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ role }) });
+      const result = await response.json() as { user?: AuthenticatedUser };
+      if (!response.ok || !result.user) throw new Error("Sign in failed.");
+      onAuthenticated(result.user);
+    } catch {
+      setError(t("signInError"));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
 
   async function requestSignup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -146,46 +219,118 @@ export function Authentication({
 
     setError("");
     setIsSubmitting(true);
+    let localizedFailure: string | undefined;
     try {
       const response = await fetch(setupRequired ? "/api/auth/setup" : "/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const result = await response.json() as { user?: AuthenticatedUser; error?: string; message?: string };
+      const result = await response.json() as { user?: AuthenticatedUser; error?: string; message?: string; mfaChallenge?: MfaChallenge; mfaEnrollment?: MfaEnrollment };
+      if (!setupRequired && response.ok && result.mfaChallenge) {
+        form.reset();
+        setChallenge(result.mfaChallenge);
+        return;
+      }
+      if (!setupRequired && response.ok && result.mfaEnrollment) {
+        form.reset();
+        setEnrollment(result.mfaEnrollment);
+        return;
+      }
       if (!response.ok || !result.user) {
         const message = response.status === 400 && result.error === "Bad Request"
           ? authValidationMessage(result.message, t)
           : authApiMessage(result.error ?? result.message, t);
+        localizedFailure = message;
         throw new Error(message);
       }
+      form.reset();
       onAuthenticated(result.user);
     } catch {
-      setError(t("signInError"));
+      setError(localizedFailure ?? t("signInError"));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  function cancelMfa() {
+    setChallenge(null);
+    setEnrollment(null);
+    setError("");
+  }
+
+  async function completeMfa(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const pending = enrollment ?? challenge;
+    if (!pending || isSubmitting) return;
+    const form = event.currentTarget;
+    const code = String(new FormData(form).get("code") ?? "").trim();
+    form.reset();
+    if (Date.now() >= new Date(pending.expiresAt).getTime()) {
+      cancelMfa();
+      setError(mfa(enrollment ? "expired" : "challengeExpired"));
+      return;
+    }
+    setError("");
+    setIsSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/mfa/" + (enrollment ? "complete-enrollment" : "complete-login"), {
+        method: "POST", cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: pending.token, code }),
+      });
+      const result = await response.json() as { user?: AuthenticatedUser; recoveryCodes?: string[]; error?: string };
+      if (!response.ok || !result.user) {
+        const failure = mfaFailureKey(result.error, response.status);
+        if (failure === "expired" || failure === "settingsChanged") cancelMfa();
+        setError(mfa(failure === "expired" || failure === "settingsChanged" ? (enrollment ? "expired" : "challengeExpired")
+          : failure === "codeInvalid" && enrollment ? "setupCodeInvalid" : failure));
+        return;
+      }
+      setChallenge(null);
+      setEnrollment(null);
+      if (enrollment) {
+        if (!Array.isArray(result.recoveryCodes) || !result.recoveryCodes.length) {
+          setError(mfa("operationFailed"));
+          return;
+        }
+        setRecovery({ user: result.user, codes: result.recoveryCodes });
+      } else {
+        onAuthenticated(result.user);
+      }
+    } catch {
+      setError(mfa("operationFailed"));
     } finally {
       setIsSubmitting(false);
     }
   }
 
   return (
+    <>
     <main className="auth-page">
-      <AuthBackdrop />
+      <AuthBackdrop language={language} />
       <section className="auth-card" aria-labelledby="auth-title">
-        <div className="auth-language-row"><AuthLanguageSelect language={language} onChange={selectLanguage} label={t("language")} /></div>
+        <div className="auth-language-row"><ThemeControl preference={themePreference} onChange={onThemeChange} language={language} /><AuthLanguageSelect language={language} onChange={selectLanguage} label={t("language")} /></div>
         <a className="auth-brand" href="#home" aria-label={t("brandHome")}>
           <img src={smartChurchLogoUrl} alt="" />
           <span className="auth-brand-name"><span>smart</span>-Church</span>
         </a>
         <div className="auth-heading">
           <span className="eyebrow">{t("smartChurch")}</span>
-          <h1 id="auth-title">{setupRequired ? t("setupTitle") : showSignup ? t("signupTitle") : t("welcome")}</h1>
-          <p>{setupRequired ? t("setupHelp") : showSignup ? t("signupHelp") : t("loginHelp")}</p>
+          <h1 id="auth-title">{recovery ? mfa("recoveryTitle") : enrollment ? mfa("enrollmentTitle") : challenge ? mfa("verifyTitle") : setupRequired ? t("setupTitle") : showSignup ? t("signupTitle") : t("welcome")}</h1>
+          {!recovery && <p>{enrollment ? mfa("requiredHelp") : challenge ? mfa("verifyHelp") : setupRequired ? t("setupHelp") : showSignup ? t("signupHelp") : t("loginHelp")}</p>}
         </div>
 
         {(unavailableMessage || !setupRequired && showSignup && selfSignupEnabled === false) && <div className="auth-message auth-message-error" role="alert">{t("unavailable")}</div>}
         {error && <div className="auth-message auth-message-error" role="alert">{error}</div>}
 
-        {showSignup ? <form className="auth-form" onSubmit={(event) => void requestSignup(event)}>
+        {recovery ? <div className="auth-form"><MfaRecoveryCodes codes={recovery.codes} language={language} showHeading={false} onDone={() => { const user = recovery.user; setRecovery(null); onAuthenticated(user); }} /></div>
+          : challenge || enrollment ? <form className="auth-form" onSubmit={event => void completeMfa(event)}>
+            {enrollment && <MfaEnrollmentDetails enrollment={enrollment} language={language} />}
+            <MfaCodeField language={language} enrollment={Boolean(enrollment)} disabled={isSubmitting} />
+            <button className="button button-primary auth-submit" type="submit" disabled={isSubmitting}>{isSubmitting ? mfa("working") : mfa(enrollment ? "enable" : "verify")}<ArrowRight size={16} /></button>
+            <button className="auth-link-button" type="button" disabled={isSubmitting} onClick={cancelMfa}>{mfa("back")}</button>
+          </form> : showSignup ? <form className="auth-form" onSubmit={(event) => void requestSignup(event)}>
           <label>{t("site")}<select name="signupSite" required defaultValue=""><option value="" disabled>{t("chooseSite")}</option>{selfSignupSites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
           <label>{t("email")}<input name="signupEmail" type="email" required autoComplete="email" maxLength={254} placeholder="you@example.com" autoFocus /></label>
           {signupFeedback && <p className="auth-hint" role="status">{signupFeedback}</p>}
@@ -203,7 +348,7 @@ export function Authentication({
           </>}
           {setupRequired
             ? <label>{t("email")}<input name="email" type="email" required autoComplete="email" maxLength={254} placeholder="you@example.com" /></label>
-            : <label>{t("usernameOrEmail")}<input name="identifier" required autoComplete="username" maxLength={254} placeholder={t("identifierPlaceholder")} /></label>}
+            : <label>{t("usernameOrEmail")}<input name="identifier" required autoComplete="username" maxLength={254} placeholder={t("identifierPlaceholder")} autoFocus /></label>}
           <label>{t("password")}<input name="password" type="password" required autoComplete={setupRequired ? "new-password" : "current-password"} minLength={setupRequired ? 12 : 1} maxLength={128} aria-describedby={setupRequired ? "setup-password-help" : undefined} placeholder={setupRequired ? t("passwordPlaceholder") : t("currentPasswordPlaceholder")} /></label>
           {setupRequired && <p className="auth-hint" id="setup-password-help">{t("use12Chars")}</p>}
           <button className="button button-primary auth-submit" type="submit" disabled={isSubmitting || Boolean(unavailableMessage)}>
@@ -212,10 +357,21 @@ export function Authentication({
           </button>
         </form>}
 
-        {!setupRequired && selfSignupEnabled && !showSignup && <button className="auth-link-button" type="button" onClick={() => { setShowSignup(true); setError(""); }}>{t("createAccount")}</button>}
+        {!completingMfa && !setupRequired && demoMode && !showSignup && <div className="auth-demo-logins" aria-label="Demo accounts">
+          <p>Explore the public demo</p>
+          <button type="button" disabled={isSubmitting} onClick={() => void directDemoLogin("server_admin")}>Continue as Server Admin</button>
+          <button type="button" disabled={isSubmitting} onClick={() => void directDemoLogin("site_admin")}>Continue as Site Admin</button>
+          <button type="button" disabled={isSubmitting} onClick={() => void directDemoLogin("user")}>Continue as User</button>
+        </div>}
+
+        {!completingMfa && !setupRequired && selfSignupEnabled && !showSignup && <button className="auth-link-button" type="button" onClick={() => { setShowSignup(true); setError(""); }}>{t("createAccount")}</button>}
 
         <div className="auth-footnote"><Church size={14} /> {t("accountStored")}</div>
+        <p className="auth-public-description">Smart‑Church helps participating churches manage people, groups, services, events, and livestreams.</p>
+        <AuthLegalLinks language={language} />
       </section>
     </main>
+    <DemoResetBanner />
+    </>
   );
 }

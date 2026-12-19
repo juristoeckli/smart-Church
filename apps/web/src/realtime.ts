@@ -13,6 +13,23 @@ function dispatch(event: RealtimeEvent) {
   for (const listener of listeners.get(event.topic) ?? []) listener(event);
 }
 
+async function redirectIfMaintenanceIsActive(connectionGeneration: number) {
+  try {
+    const response = await fetch("/api/health", {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    if (enabled && connectionGeneration === generation && response.headers.get("X-Smart-Church-Maintenance") === "1") {
+      window.location.replace(window.location.href);
+      return true;
+    }
+  } catch {
+    // A transient network failure should only trigger the normal WebSocket reconnect.
+  }
+  return false;
+}
+
 function scheduleReconnect(connectionGeneration: number) {
   if (!enabled || connectionGeneration !== generation || reconnectTimer !== null) return;
   const delay = Math.min(30_000, 500 * (2 ** Math.min(reconnectAttempt, 6)));
@@ -37,12 +54,22 @@ function openSocket(connectionGeneration: number) {
     if (connectionGeneration !== generation || typeof message.data !== "string") return;
     try {
       const event = JSON.parse(message.data) as RealtimeEvent;
-      if (event && typeof event.topic === "string" && event.departmentId === departmentId) dispatch(event);
+      if (event && typeof event.topic === "string" && (event.departmentId === departmentId || event.departmentId === "*")) {
+        if (event.topic === "system:maintenance") {
+          window.location.replace(window.location.href);
+          return;
+        }
+        dispatch(event);
+      }
     } catch { /* Ignore malformed notifications and keep the connection available. */ }
   };
   connection.onclose = () => {
     if (socket === connection) socket = null;
-    scheduleReconnect(connectionGeneration);
+    if (!enabled || connectionGeneration !== generation) return;
+    dispatch({topic:"realtime:disconnected",departmentId});
+    void redirectIfMaintenanceIsActive(connectionGeneration).then((redirecting) => {
+      if (!redirecting) scheduleReconnect(connectionGeneration);
+    });
   };
   connection.onerror = () => connection.close();
 }

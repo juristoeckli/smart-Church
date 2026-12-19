@@ -1,0 +1,32 @@
+.privacy-settings { display: grid; gap: 18px; margin: 24px 0; }
+.privacy-settings .privacy-editor { display: grid; gap: 12px; }
+.privacy-settings .privacy-toggle { display: flex; align-items: center; gap: 8px; }
+.privacy-settings .privacy-toggle input { width: auto; }
+.privacy-settings textarea { resize: vertical; }
+.privacy-settings .privacy-actions, .confidentiality-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.privacy-revision { opacity: .75; font-size: .85rem; margin: 0; }
+.privacy-document { border: 1px solid var(--border, #9198aa65); border-radius: 8px; padding: 14px 18px; overflow-wrap: anywhere; font-size: .95rem; line-height: 1.6; }
+.privacy-document :first-child { margin-top: 0; }
+.privacy-document :last-child { margin-bottom: 0; }
+.privacy-document a { text-decoration: underline; }
+.auth-card.confidentiality-card { width: min(760px, 100%); max-width: 760px; }
+.confidentiality-card .privacy-document { max-height: 44vh; overflow: auto; text-align: left; }
+.confidentiality-card .confidentiality-actions { margin-top: 16px; }
+.confidentiality-card .confidentiality-actions button { flex: 1 1 170px; }
+.privacy-consent-banner { display: grid; gap: 10px; margin: 14px 0 20px; padding: 16px; border: 1px solid var(--line, #9ba5a4); background: var(--panel, #fff); border-radius: 12px; }
+.privacy-consent-banner-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.privacy-consent-banner h2, .privacy-consent-banner h3, .privacy-consent-banner p { margin: 0; }
+.privacy-consent-banner-heading h2 { font-size: 1.12rem; }
+.privacy-consent-subjects { display: grid; gap: 12px; }
+.privacy-consent-subject { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line, #9ba5a4); border-radius: 8px; }
+.privacy-consent-subject h3 { font-size: 1rem; }
+.privacy-consent-subject .privacy-toggle { display: flex; gap: 8px; align-items: flex-start; }
+.privacy-consent-subject .privacy-toggle input { flex: 0 0 auto; width: auto; }
+.privacy-consent-subject > button, .privacy-consent-banner > button { justify-self: start; }
+.consent-markdown-field { display: grid; gap: 8px; }
+
+.privacy-method-list { display:grid; gap:8px; padding:0; margin:0; list-style:none; }
+.privacy-method-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--border, #9198aa45); }
+.privacy-method-row form, .privacy-method-add { display:flex; align-items:end; gap:8px; flex-wrap:wrap; flex:1; }
+.privacy-method-row form label, .privacy-method-add label { flex:1 1 180px; }
+.privacy-method-row small { opacity:.75; white-space:nowrap; }

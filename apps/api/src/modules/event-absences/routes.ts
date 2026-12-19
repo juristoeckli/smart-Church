@@ -1,0 +1,324 @@
+import { canonicalTimeZone } from "../../calendar-time.js";
+import { volunteerEventWindow } from "../../volunteer-absence-time.js";
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { PoolClient } from "pg";
+import type { ModuleServerContext } from "../module-sdk.js";
+
+const uuid = { type: "string", format: "uuid" };
+const date = { type: "string", format: "date" };
+type AbsenceReason = "holiday" | "illness" | "family" | "work" | "other";
+type AbsenceRange = { startsOn: string; endsOn: string; reason: AbsenceReason };
+type AbsenceInput = AbsenceRange & { privateNote?: string };
+const absencePath = "/api/modules/event-absences/absences";
+const peoplePath = "/api/modules/event-absences/people";
+const managedAbsencePath = peoplePath + "/:contactId/absences";
+const absenceParams = { type: "object", additionalProperties: false, required: ["id"], properties: { id: uuid } };
+const personParams = { type: "object", additionalProperties: false, required: ["contactId"], properties: { contactId: uuid } };
+const managedAbsenceParams = { ...personParams, required: ["contactId", "id"], properties: { contactId: uuid, id: uuid } };
+const absenceRangeBody = { type: "object", additionalProperties: false, required: ["startsOn", "endsOn", "reason"], properties: {
+  startsOn: date, endsOn: date, reason: { type: "string", enum: ["holiday", "illness", "family", "work", "other"] },
+} };
+const absenceBody = { ...absenceRangeBody, properties: {
+  ...absenceRangeBody.properties, privateNote: { type: "string", maxLength: 1000 },
+} };
+const managedAbsenceBody = { ...absenceRangeBody, properties: { ...absenceRangeBody.properties, privateNote: false } };
+const absenceColumns = `id,starts_on::text AS "startsOn",ends_on::text AS "endsOn",reason,status,
+  created_at AS "createdAt",cancelled_at AS "cancelledAt"`;
+
+function isIsoDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && Number.isFinite(Date.parse(`${value}T00:00:00Z`))
+    && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+export function registerModuleRoutes(app: FastifyInstance, context: ModuleServerContext) {
+  const { pool, isDatabaseReady, resolveDepartmentId, validateMutation, lockDepartmentForWrite, realtime } = context;
+  const isManager = (request: FastifyRequest) => request.activeDepartmentRole === "site_admin"
+    || (request.activeDepartmentPermissions ?? []).includes("events_manage")
+    || (request.activeDepartmentModulePermissions?.["event-absences"] ?? []).includes("manage");
+
+  async function site(request: FastifyRequest, reply: FastifyReply) {
+    if (!pool || !isDatabaseReady()) { reply.code(503).send({ error: "Volunteer absences are unavailable while the database is offline." }); return null; }
+    const departmentId = await resolveDepartmentId(request, reply);
+    if (!departmentId) return null;
+    return departmentId;
+  }
+
+  async function managerSite(request: FastifyRequest, reply: FastifyReply) {
+    const departmentId = await site(request, reply);
+    if (!departmentId) return null;
+    if (!isManager(request)) {
+      reply.code(403).send({ error: "Event manager access is required to manage team absences." });
+      return null;
+    }
+    return departmentId;
+  }
+
+  async function linkedContact(request: FastifyRequest, departmentId: string, client?: PoolClient) {
+    const result = await (client ?? pool!).query<{ contact_id: string }>(
+      `SELECT membership.contact_id FROM department_memberships membership
+        JOIN contacts person ON person.id=membership.contact_id AND person.department_id=membership.department_id
+       WHERE membership.user_id=$1 AND membership.department_id=$2 AND membership.contact_id IS NOT NULL
+       LIMIT 1${client ? " FOR SHARE OF membership,person" : ""}`,
+      [request.authenticatedUser!.id, departmentId],
+    );
+    return result.rows[0]?.contact_id ?? null;
+  }
+
+  async function lockContact(client: PoolClient, departmentId: string, contactId: string) {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`absence:${departmentId.toLowerCase()}:${contactId.toLowerCase()}`]);
+  }
+
+  async function audit(client: PoolClient, departmentId: string, absenceId: string, actorId: string,
+    action: "created" | "updated" | "cancelled", details: object) {
+    await client.query("INSERT INTO event_person_absence_audit(id,department_id,absence_id,actor_user_id,action,details) VALUES($1,$2,$3,$4,$5,$6::jsonb)",
+      [randomUUID(), departmentId, absenceId, actorId, action, JSON.stringify(details)]);
+  }
+
+  app.get("/api/modules/event-absences/bootstrap", async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await site(request, reply);
+    if (!departmentId) return reply;
+    const contactId = await linkedContact(request, departmentId);
+    if (!contactId && !isManager(request)) return reply.code(409).send({ error: "Link your user account to a People record before recording availability." });
+    if (!contactId) return { absences: [], canManage: true };
+    const absences = await pool!.query(
+      `SELECT ${absenceColumns},private_note AS "privateNote"
+         FROM event_person_absences WHERE department_id=$1 AND contact_id=$2 ORDER BY starts_on DESC,id DESC LIMIT 300`,
+      [departmentId, contactId],
+    );
+    return { absences: absences.rows, canManage: isManager(request) };
+  });
+
+  app.get<{ Querystring: { q: string } }>(peoplePath, {
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["q"], properties: {
+      q: { type: "string", minLength: 2, maxLength: 120 },
+    } } },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await managerSite(request, reply);
+    if (!departmentId) return reply;
+    const q = request.query.q.trim();
+    if (q.length < 2) return reply.code(400).send({ error: "Enter at least two characters to search for people." });
+    const people = await pool!.query(
+      `SELECT id,concat_ws(' ',first_name,last_name) AS "displayName" FROM contacts
+        WHERE department_id=$1 AND archived_at IS NULL
+          AND strpos(lower(concat_ws(' ',first_name,last_name)),lower($2))>0
+        ORDER BY last_name,first_name,id LIMIT 30`,
+      [departmentId, q]);
+    return { people: people.rows };
+  });
+
+  app.get<{ Params: { contactId: string } }>(managedAbsencePath, { schema: { params: personParams } }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await managerSite(request, reply);
+    if (!departmentId) return reply;
+    const { rows: [person] } = await pool!.query<{ absences: unknown[] }>(
+      `SELECT COALESCE(
+          (SELECT jsonb_agg(absence ORDER BY absence."startsOn" DESC,absence.id DESC) FROM (
+            SELECT ${absenceColumns} FROM event_person_absences
+             WHERE department_id=person.department_id AND contact_id=person.id
+             ORDER BY starts_on DESC,id DESC LIMIT 300
+          ) absence), '[]'::jsonb
+        ) AS absences
+        FROM contacts person WHERE person.department_id=$1 AND person.id=$2 AND person.archived_at IS NULL`,
+      [departmentId, request.params.contactId]);
+    return person ?? reply.code(404).send({ error: "Active People record not found." });
+  });
+
+  async function saveAbsence(request: FastifyRequest, reply: FastifyReply, input: AbsenceInput, existingId?: string, managedContactId?: string) {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await (managedContactId ? managerSite(request, reply) : site(request, reply));
+    if (!departmentId || !validateMutation(request, reply)) return reply;
+    const { startsOn, endsOn, reason, privateNote } = input;
+    if (!isIsoDate(startsOn) || !isIsoDate(endsOn) || endsOn < startsOn) return reply.code(400).send({ error: "Choose a valid absence date range." });
+
+    const client = await pool!.connect();
+    const actorId = request.authenticatedUser!.id;
+    const id = existingId ?? randomUUID();
+    const range = { startsOn, endsOn, reason };
+    try {
+      await client.query("BEGIN");
+      if (!await lockDepartmentForWrite(client, departmentId)) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "This location is read-only." });
+      }
+      const contactId = managedContactId
+        ? (await client.query<{ id: string }>(
+          "SELECT id FROM contacts WHERE department_id=$1 AND id=$2 AND archived_at IS NULL FOR SHARE",
+          [departmentId, managedContactId])).rows[0]?.id
+        : await linkedContact(request, departmentId, client);
+      if (!contactId) {
+        await client.query("ROLLBACK");
+        return managedContactId ? reply.code(404).send({ error: "Active People record not found." })
+          : reply.code(409).send({ error: "Link your user account to a People record before recording availability." });
+      }
+      await lockContact(client, departmentId, contactId);
+      const previous = existingId ? (await client.query<AbsenceRange>(
+        `SELECT starts_on::text AS "startsOn",ends_on::text AS "endsOn",reason FROM event_person_absences
+          WHERE department_id=$1 AND contact_id=$2 AND id=$3 AND status='active' FOR UPDATE`,
+        [departmentId, contactId, id])).rows[0] : undefined;
+      if (existingId && !previous) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Active absence not found." });
+      }
+      const overlap = await client.query(
+        `SELECT 1 FROM event_person_absences WHERE department_id=$1 AND contact_id=$2 AND status='active'
+          AND starts_on<=$4::date AND ends_on>=$3::date AND id<>$5 LIMIT 1`,
+        [departmentId, contactId, startsOn, endsOn, id]);
+      if (overlap.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "This date range overlaps an active absence. Edit the existing range or cancel it first." });
+      }
+      if (previous) {
+        await client.query(
+          `UPDATE event_person_absences SET starts_on=$4,ends_on=$5,reason=$6,private_note=COALESCE($7,private_note)
+            WHERE department_id=$1 AND contact_id=$2 AND id=$3 AND status='active'`,
+          [departmentId, contactId, id, startsOn, endsOn, reason, privateNote?.trim() ?? null]);
+        await audit(client, departmentId, id, actorId, "updated", { before: previous, after: range });
+      } else {
+        await client.query(
+          "INSERT INTO event_person_absences(id,department_id,contact_id,starts_on,ends_on,reason,private_note,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+          [id, departmentId, contactId, startsOn, endsOn, reason, privateNote?.trim() ?? "", actorId]);
+        await audit(client, departmentId, id, actorId, "created", range);
+      }
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+    realtime.publish("module:event-absences:changed", departmentId, { action: existingId ? "absence-updated" : "absence-created", absenceId: id });
+    return reply.code(existingId ? 200 : 201).send({ id });
+  }
+
+  app.post<{ Body: AbsenceInput }>(absencePath, { schema: { body: absenceBody } },
+    (request, reply) => saveAbsence(request, reply, request.body));
+  app.put<{ Params: { id: string }; Body: AbsenceInput }>(absencePath + "/:id", { schema: { params: absenceParams, body: absenceBody } },
+    (request, reply) => saveAbsence(request, reply, request.body, request.params.id));
+
+  app.post<{ Params: { contactId: string }; Body: AbsenceRange }>(managedAbsencePath, {
+    schema: { params: personParams, body: managedAbsenceBody },
+  }, (request, reply) => saveAbsence(request, reply, request.body, undefined, request.params.contactId));
+  app.put<{ Params: { contactId: string; id: string }; Body: AbsenceRange }>(managedAbsencePath + "/:id", {
+    schema: { params: managedAbsenceParams, body: managedAbsenceBody },
+  }, (request, reply) => saveAbsence(request, reply, request.body, request.params.id, request.params.contactId));
+
+  app.post<{ Params: { id: string } }>(absencePath + "/:id/cancel", { schema: { params: absenceParams } }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await site(request, reply);
+    if (!departmentId || !validateMutation(request, reply)) return reply;
+    const manager = isManager(request);
+    const { id } = request.params;
+    const actorId = request.authenticatedUser!.id;
+    const client = await pool!.connect();
+    try {
+      await client.query("BEGIN");
+      if (!await lockDepartmentForWrite(client, departmentId)) {
+        await client.query("ROLLBACK");
+        return reply.code(423).send({ error: "This location is read-only." });
+      }
+      const contactId = manager
+        ? (await client.query<{ contact_id: string }>(
+          "SELECT contact_id FROM event_person_absences WHERE department_id=$1 AND id=$2 AND status='active'",
+          [departmentId, id])).rows[0]?.contact_id
+        : await linkedContact(request, departmentId, client);
+      if (!contactId) {
+        await client.query("ROLLBACK");
+        return manager ? reply.code(404).send({ error: "Active absence not found." })
+          : reply.code(409).send({ error: "Link your user account to a People record before managing availability." });
+      }
+      await lockContact(client, departmentId, contactId);
+      const result = await client.query(
+        `UPDATE event_person_absences SET status='cancelled',cancelled_by=$4,cancelled_at=now()
+          WHERE department_id=$1 AND contact_id=$2 AND id=$3 AND status='active' RETURNING id`,
+        [departmentId, contactId, id, actorId]);
+      if (!result.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Active absence not found." });
+      }
+      await audit(client, departmentId, id, actorId, "cancelled", { contactId });
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+    realtime.publish("module:event-absences:changed", departmentId, { action: "absence-cancelled", absenceId: id });
+    return { cancelled: true };
+  });
+
+  const conflictPageSize = 50;
+  const legacyConflictLimit = 5000;
+  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number } }>("/api/modules/event-absences/role-conflicts", {
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
+      from: date, to: date, category: { type: "string", maxLength: 80 }, q: { type: "string", maxLength: 120 },
+      page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / conflictPageSize) },
+    } } },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const departmentId = await site(request, reply);
+    if (!departmentId) return reply;
+    if (!isManager(request)) return reply.code(403).send({ error: "Event manager access is required to view team absence conflicts." });
+    const { from, to, category, q, page } = request.query;
+    if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) return reply.code(400).send({ error: "Choose a valid page." });
+    if (!isIsoDate(from) || !isIsoDate(to) || to < from) return reply.code(400).send({ error: "Choose a valid date range." });
+    const daysBetween = (Date.parse(to) - Date.parse(from)) / 86_400_000;
+    if (daysBetween >= 366) return reply.code(400).send({ error: "Choose a date range of 366 days or fewer." });
+    const { rows: timedEvents } = await pool!.query<{ id: string; date: string; allDay: boolean; from: string | null; to: string | null; zone: string }>(`
+      SELECT event.id,event.event_date::text AS date,event.is_all_day AS "allDay",
+             to_char(event.start_time,'HH24:MI:SS') AS "from",to_char(event.end_time,'HH24:MI:SS') AS "to",location.time_zone AS zone
+        FROM service_events event
+        JOIN departments location ON location.id=event.department_id
+       WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
+         AND EXISTS (SELECT 1 FROM event_volunteer_absences absence WHERE absence.department_id=$1
+           AND absence.starts_at IS NOT NULL AND event.event_date BETWEEN absence.starts_on AND absence.ends_on
+           AND EXISTS (SELECT 1 FROM jsonb_array_elements(event.positions) AS assigned(role)
+             WHERE assigned.role->>'contactId'=absence.contact_id::text))`,
+      [departmentId, from, to]);
+    const windows = timedEvents.flatMap(event => {
+      const zone = canonicalTimeZone(event.zone);
+      if (!zone) return [];
+      const window = volunteerEventWindow(event.date, event.allDay, event.from, event.to, zone);
+      return window.startsAtUtc ? [{ id: event.id, starts_at: window.startsAtUtc, ends_at: window.endsAtUtc }] : [];
+    });
+    const limit = page === undefined ? legacyConflictLimit : conflictPageSize;
+    const offset = page === undefined ? 0 : (page - 1) * conflictPageSize;
+    const result = await pool!.query(
+      `SELECT event.id AS "eventId",event.event_date::text AS "eventDate",event.title AS "eventTitle",
+              role_item.value->>'name' AS role,NULLIF(trim(role_item.value->>'category'),'') AS category,role_item.position_number::int AS "roleNumber",person.id AS "contactId",concat_ws(' ',person.first_name,person.last_name) AS "personName",
+              COALESCE(response.status,role_item.value->>'sourceResponseStatus','pending') AS "responseStatus",absence.id AS "absenceId",absence.starts_on::text AS "absenceStartsOn",
+              absence.ends_on::text AS "absenceEndsOn",absence.reason,
+              absence.starts_at AS "absenceStartsAtUtc",absence.ends_at AS "absenceEndsAtUtc"
+         FROM service_events event
+         CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS role_item(value,position_number)
+         JOIN contacts person ON person.department_id=event.department_id
+          AND person.id::text=role_item.value->>'contactId' AND person.archived_at IS NULL
+         LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=(role_item.position_number-1)::int AND response.contact_id=person.id
+         LEFT JOIN jsonb_to_recordset($5::jsonb) AS event_window(id uuid,starts_at timestamptz,ends_at timestamptz) ON event_window.id=event.id
+         JOIN LATERAL (
+           SELECT personal.id,personal.starts_on,personal.ends_on,personal.reason,NULL::timestamptz AS starts_at,NULL::timestamptz AS ends_at
+             FROM event_person_absences personal
+            WHERE personal.department_id=event.department_id AND personal.contact_id=person.id AND personal.status='active'
+              AND event.event_date BETWEEN personal.starts_on AND personal.ends_on
+           UNION ALL
+           SELECT volunteer.id,volunteer.starts_on,volunteer.ends_on,NULL::text,volunteer.starts_at,volunteer.ends_at
+             FROM event_volunteer_absences volunteer
+            WHERE volunteer.department_id=event.department_id AND volunteer.contact_id=person.id
+              AND event.event_date BETWEEN volunteer.starts_on AND volunteer.ends_on
+              AND ((volunteer.starts_at IS NULL AND NOT EXISTS (
+                SELECT 1 FROM event_person_absences personal WHERE personal.department_id=volunteer.department_id
+                  AND personal.contact_id=volunteer.contact_id AND personal.status='active'
+                  AND personal.starts_on=volunteer.starts_on AND personal.ends_on=volunteer.ends_on
+              )) OR (volunteer.starts_at IS NOT NULL AND volunteer.ends_at>event_window.starts_at
+                AND (CASE WHEN event_window.ends_at IS NULL THEN volunteer.starts_at<=event_window.starts_at
+                  ELSE volunteer.starts_at<event_window.ends_at END)))
+         ) absence ON true
+        WHERE event.department_id=$1 AND event.cancelled_at IS NULL AND event.event_date BETWEEN $2::date AND $3::date
+          AND ($4::text IS NULL OR lower(trim(role_item.value->>'category'))=lower($4))
+          AND ($6::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($6))>0
+            OR strpos(lower(event.title),lower($6))>0 OR strpos(lower(role_item.value->>'name'),lower($6))>0
+            OR strpos(lower(role_item.value->>'category'),lower($6))>0)
+        ORDER BY event.event_date,event.start_time,lower(role_item.value->>'name'),person.last_name,person.first_name,event.id,role_item.position_number,absence.id
+        LIMIT $7 OFFSET $8`,
+      [departmentId, from, to, category?.trim() || null, JSON.stringify(windows), q?.trim() || null, limit + 1, offset],
+    );
+    reply.header(page === undefined ? "X-Smart-Church-Results-Truncated" : "X-Smart-Church-Has-More", String(result.rows.length > limit));
+    return result.rows.slice(0, limit);
+  });
+}

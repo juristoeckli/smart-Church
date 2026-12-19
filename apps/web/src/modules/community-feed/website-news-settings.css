@@ -1,0 +1,29 @@
+.website-news-settings fieldset {
+  display: grid;
+  gap: .6rem;
+  min-inline-size: 0;
+}
+
+.website-news-settings fieldset > button {
+  justify-self: start;
+}
+
+.website-news-settings .website-news-publish {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.website-news-settings .website-news-publish input {
+  width: auto;
+}
+
+.website-news-settings dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: .35rem .9rem;
+}
+
+.website-news-settings dd {
+  margin: 0;
+}

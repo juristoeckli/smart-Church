@@ -1,0 +1,14 @@
+.person-guardian-authorizations { display: grid; gap: 12px; border: 1px solid var(--line,#a0a6a5); border-radius: 10px; padding: 14px; margin: 16px 0; }
+.person-guardian-authorizations h3, .person-guardian-authorizations p { margin: 0; }
+.person-guardian-authorizations form, .guardian-authorization-list, .guardian-authorization-history { display: grid; gap: 10px; }
+.guardian-search { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
+.guardian-authorization-list article { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: center; border: 1px solid var(--line,#a0a6a5); padding: 10px; border-radius: 8px; }
+.guardian-authorization-list article > div, .guardian-authorization-history article { display: grid; gap: 4px; }
+.guardian-authorization-history article { padding: 10px 0; border-bottom: 1px solid var(--line,#a0a6a5); }
+.guardian-authorization-history span, .guardian-authorization-list span, .guardian-authorization-list small { color: var(--muted,#6b746f); font-size: .84rem; }
+.guardian-pagination { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.person-guardian-authorizations .guardian-verification { display: flex; align-items: start; gap: 8px; }
+.person-guardian-authorizations .guardian-verification input { width: auto; flex: 0 0 auto; }
+.person-guardian-authorizations form > button { justify-self: start; }
+@media(max-width: 570px) { .guardian-search { grid-template-columns: 1fr; } }
+.person-guardian-authorizations > .guardian-reload { justify-self: start; }

@@ -1,53 +1,373 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowDown, ArrowUp, Music2, Plus, Search, Trash2, X } from "lucide-react";
-import type { ServicePlanItem, ServicePlanTemplate, WorshipSong, WorshipSongArrangement } from "@smart-church/contracts";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ArrowDown, ArrowUp, Bookmark, Music2, Plus, Search, Trash2, X } from "lucide-react";
+import { servicePlanHeadingDurations, type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlanTemplate, type WorshipSong, type WorshipSongArrangement } from "@smart-church/contracts";
+import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
+import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
+import { WorshipFiles } from "./WorshipFiles";
+import { ServiceEventDefaultsFields } from "./ServiceEventDefaultsFields";
+import { WorshipSongComments, type WorshipCommentAccess } from "./WorshipSongComments";
+import { songCategoryPath, WorshipSongCategories, type SongCategories } from "./WorshipSongCategories";
+import { songSourcePath, WorshipSongSources, type SongSources } from "./WorshipSongSources";
+import { SongSelectLookup } from "./modules/churchtools-sync/SongSelectLookup";
+import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
+import { formatArrangementDuration, parseArrangementDuration, servicePlanArrangementPatch, servicePlanSongPatch, UseArrangementDuration } from "./WorshipArrangementDuration";
+import { AppointmentTagFilter, EventCalendarFilter, eventMatchesAppointmentTags, eventMatchesCalendar, type EventCalendarIndex } from "./EventCalendarFilter";
+import { StaffingRolePicker, type ServiceStaffingRole } from "./StaffingRoleCatalog";
+import { servicePlanContactNames } from "./service-plan-responsibility-ui";
+import { StaffingRoleSlotCounts, updateServicePlanRoleReference, updateStaffingSlotCount } from "./StaffingRoleSlotCounts";
 import { getActiveLanguage, translate } from "./i18n";
+import { formatUserDate } from "./date-format";
+import { buildWorshipSongUsage } from "./worship-song-usage";
+import { activeDefaultArrangementId, availableSongArrangements, collectAgendaSongs, songFilterKey, songMatchesArrangementFilters, worshipArrangementSourceName } from "./worship-song-filters";
+import { openServicePlanPrint } from "./service-plan-print";
+import { useAgendaTemplateCalendars } from "./service-plan-template-metadata";
+import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
+import { ServicePlanHeadingEditor } from "./ServicePlanHeadingEditor";
+import { normalizeServicePlanTiming, ServicePlanTimingBoundary, withoutSourceOffsets } from "./ServicePlanTimingBoundary";
+import type { DirectorySearchNavigation } from "./module-registry";
 import { translateModuleMessage } from "./modules/translations";
 
 type Tab = "songs" | "plans";
-type SongDraft = Omit<WorshipSong, "id" | "arrangements"> & { id?: string; arrangements: Array<Omit<WorshipSongArrangement, "id"> & { id?: string }> };
+type ArrangementDraft = Omit<WorshipSongArrangement, "id" | "managedSource"> & { id?: string; durationText?: string; isDefault?: boolean; managedSourceId?: string | null };
+type SongDraft = Omit<WorshipSong, "id" | "arrangements" | "categories" | "tags" | "defaultArrangementId" | "canEdit"> & { id?: string; categoriesText: string; tagsText: string; arrangements: ArrangementDraft[]; defaultArrangementChanged?: boolean };
 type PlanDraft = Omit<ServicePlanTemplate, "id"> & { id?: string };
+type VolunteerQualification = { id: string; name: string; category: string; active: boolean; contactIds: string[] };
 
-const emptySong = (): SongDraft => ({ title: "", authors: "", defaultKey: "", notes: "", arrangements: [], active: true });
+const SONGS_PER_PAGE = 30;
+
+const emptySong = (): SongDraft => ({ title: "", authors: "", defaultKey: "", notes: "", categoriesText: "", tagsText: "", arrangements: [], active: true });
+const splitSongLabels = (text: string) => text.split(",").map(label => label.trim()).filter(Boolean);
+const labelKey = (label: string) => label.normalize("NFC").toLowerCase();
+function songLabels(songs: WorshipSong[], field: "categories" | "tags") {
+  const labels = new Map<string, string>();
+  for (const song of songs) {
+    for (const label of song[field] ?? []) {
+      if (!labels.has(labelKey(label))) labels.set(labelKey(label), label);
+    }
+  }
+  return [...labels].sort((left, right) => left[1].localeCompare(right[1]));
+}
+
+function editSongDraft(song: WorshipSong): SongDraft {
+  const { categories, tags, defaultArrangementId, canEdit: _canEdit, ...rest } = song;
+  return { ...rest, categoriesText: (categories ?? []).join(", "), tagsText: (tags ?? []).join(", "),
+    arrangements: song.arrangements.filter(arrangement => arrangement.active)
+      .map(({ managedSource, ...arrangement }) => ({ ...arrangement, managedSourceId: managedSource?.id,
+        isDefault: arrangement.id === defaultArrangementId || undefined })) };
+}
+
+function arrangementMetadata(song: WorshipSong, arrangement?: WorshipSongArrangement, includeName = false) {
+  const bpm = arrangement?.bpm ?? song.bpm;
+  return [
+    includeName ? arrangement?.name : undefined,
+    arrangement?.key || song.defaultKey,
+    bpm ? `${bpm} BPM` : undefined,
+    arrangement?.timeSignature || song.timeSignature,
+    arrangement?.durationSeconds != null ? translate("events.arrangementDurationValue").replace("{duration}", formatArrangementDuration(arrangement.durationSeconds)) : undefined,
+    arrangement && worshipArrangementSourceName(arrangement),
+  ].filter(Boolean).join(" · ");
+}
+
+function SongArrangementDetails({ song, arrangements, files, churchToolsFiles, comments, showAll }: {
+  song: WorshipSong; arrangements: readonly WorshipSongArrangement[];
+  showAll: boolean;
+  comments?: WorshipCommentAccess;
+  churchToolsFiles?: { departmentId: string; csrfToken: string };
+  files?: { departmentId: string; csrfToken: string; canManage: boolean; canUpload: boolean };
+}) {
+  const [selectedId, setSelectedId] = useState<string>();
+  const defaultId = activeDefaultArrangementId(song);
+  const selected = arrangements.find(arrangement => arrangement.id === selectedId)
+    ?? arrangements.find(arrangement => arrangement.id === defaultId) ?? arrangements[0];
+  const listArrangements = showAll && arrangements.length > 1;
+  const metadata = listArrangements ? "" : arrangementMetadata(song, selected, arrangements.length === 1);
+  const arrangementLabel = `${translate("events.arrangement")} · ${song.title}`;
+
+  return <>
+    {listArrangements ? <ul className="worship-arrangements-list" aria-label={arrangementLabel}>
+      {arrangements.map(arrangement => <li key={arrangement.id}>
+        <button className="button button-quiet" type="button" aria-pressed={arrangement.id === selected?.id}
+          onClick={() => setSelectedId(arrangement.id)}>{arrangementMetadata(song, arrangement, true)}
+          {arrangement.id === defaultId ? " · " + translate("events.worshipDefaultArrangement") : ""}</button>
+      </li>)}
+    </ul> : arrangements.length > 1 && <label>{translate("events.arrangement")}
+      <select aria-label={arrangementLabel} value={selected?.id}
+        onChange={event => setSelectedId(event.currentTarget.value)}>
+        {arrangements.map(arrangement => <option key={arrangement.id} value={arrangement.id}>{arrangement.name}
+          {arrangement.id === defaultId ? " · " + translate("events.worshipDefaultArrangement") : ""}</option>)}
+      </select>
+    </label>}
+    {(metadata || selected?.chartUrl || selected?.audioUrl) && <small aria-live="polite">
+      {metadata}
+      {selected?.chartUrl && <>{metadata && " · "}<a href={selected.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}
+      {selected?.audioUrl && <>{(metadata || selected.chartUrl) && " · "}<a href={selected.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}
+    </small>}
+    {files && selected?.active && <WorshipFiles key={selected.id} id={selected.id} target="arrangements" {...files} />}
+    {churchToolsFiles && selected?.active && <ChurchToolsArrangementFiles key={"churchtools:" + selected.id}
+      arrangementId={selected.id} {...churchToolsFiles} />}
+    {comments && selected?.active && <WorshipSongComments key={`${comments.departmentId}:${selected.id}`}
+      songId={song.id} arrangementId={selected.id} {...comments} />}
+  </>;
+}
+
 const emptyPlan = (): PlanDraft => ({ name: "", description: "", positions: [], items: [], active: true });
 const localizedError = (message: string) => translateModuleMessage("core-events", getActiveLanguage(), message);
 
-export function WorshipPlanning({ departmentId, canManage, onClose, onChanged, onNotice }: { departmentId: string; canManage: boolean; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void }) {
-  const [tab, setTab] = useState<Tab>("songs");
+export function WorshipPlanning({ departmentId, csrfToken, canManage, canLookupSongSelect, canViewChurchToolsArrangementFiles, onClose, onChanged, onNotice, selectedSongId, directorySearch, selectedSongRequestId, onSelectedSongHandled, initialTemplate, contacts, staffingRoles, usageEvents, calendarIndex, today, onOpenUsageEvent, agenda, worshipFileAccess }: { departmentId: string; csrfToken: string; canManage: boolean; canLookupSongSelect?: boolean; canViewChurchToolsArrangementFiles?: boolean; contacts: Contact[]; staffingRoles: ServiceStaffingRole[]; usageEvents?: readonly ServiceEvent[]; calendarIndex?: EventCalendarIndex; today: string; worshipFileAccess?: { canUpload: boolean }; agenda?: Pick<ServiceEvent, "title" | "timePlan">; onOpenUsageEvent: (eventId: string) => void; onClose: () => void; onChanged: () => void; onNotice: (message: string) => void; selectedSongId?: string; directorySearch?: DirectorySearchNavigation; selectedSongRequestId?: number; onSelectedSongHandled?: (requestId: number) => void; initialTemplate?: Omit<ServicePlanTemplate, "id"> }) {
+  const filePermissions = worshipFileAccess ? {
+    departmentId, csrfToken, canManage, canUpload: canManage && worshipFileAccess.canUpload,
+  } : undefined;
+  const [tab, setTab] = useState<Tab>(canManage && initialTemplate ? "plans" : "songs");
+  const planCalendars = useAgendaTemplateCalendars(departmentId, tab === "plans");
   const [songs, setSongs] = useState<WorshipSong[]>([]);
   const [plans, setPlans] = useState<ServicePlanTemplate[]>([]);
+  const [qualifications, setQualifications] = useState<VolunteerQualification[]>([]);
   const [songDraft, setSongDraft] = useState<SongDraft | null>(null);
-  const [planDraft, setPlanDraft] = useState<PlanDraft | null>(null);
+  const [planDraft, setPlanDraft] = useState<PlanDraft | null>(canManage ? initialTemplate ?? null : null);
+  const planHeadingDurations = servicePlanHeadingDurations(planDraft?.items ?? []);
+  const runSheetOrdering = useRunSheetOrdering(planDraft?.items ?? [], (items) => setPlanDraft((current) => current ? { ...current, items: normalizeServicePlanTiming(current.items, items) } : current));
   const [search, setSearch] = useState("");
+  const [songPagination, setSongPagination] = useState({ scope: "", index: 0 });
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [songCategoryFilter, setSongCategoryFilter] = useState("");
+  const [songCategoryAccess, setSongCategoryAccess] = useState<SongCategories>();
+  const [songCategoryEditorOpen, setSongCategoryEditorOpen] = useState(false);
+  const [songCategoryRevision, setSongCategoryRevision] = useState(0);
+  const [songSources, setSongSources] = useState<SongSources>();
+  const [songSourceEditorOpen, setSongSourceEditorOpen] = useState(false);
+  const [songSourceRevision, setSongSourceRevision] = useState(0);
+  const [tagFilter, setTagFilter] = useState("");
+  const [agendaOnly, setAgendaOnly] = useState(Boolean(agenda));
+  const [songStatus, setSongStatus] = useState<"active" | "archived" | "all">("active");
+  const [practiceOnly, setPracticeOnly] = useState(false);
+  const [showAllArrangements, setShowAllArrangements] = useState(false);
+  const [markedOnly, setMarkedOnly] = useState(false);
+  const [markedSongs, setMarkedSongs] = useState<Set<string>>();
+  const [marksRevision, setMarksRevision] = useState(0);
+  const [marksFailed, setMarksFailed] = useState(false);
+  const [markSaving, setMarkSaving] = useState(false);
+  const [keyFilter, setKeyFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [usagePeriod, setUsagePeriod] = useState("all");
+  const [usageFrom, setUsageFrom] = useState("");
+  const [usageTo, setUsageTo] = useState("");
+  const [usageCalendar, setUsageCalendar] = useState("");
+  const [usageAppointmentTags, setUsageAppointmentTags] = useState(() => new Set<string>());
+  const [usageFilter, setUsageFilter] = useState("all");
+  const [usageOrder, setUsageOrder] = useState("name");
+  const [expandedUsage, setExpandedUsage] = useState<string>();
+  const customUsage = usagePeriod === "custom";
+  const usageRangeInvalid = customUsage && usageFrom !== "" && usageTo !== "" && usageFrom > usageTo;
+  const usage = useMemo(() => {
+    if (!usageEvents || usageRangeInvalid) return undefined;
+    const period = customUsage ? { from: usageFrom, to: usageTo } : usagePeriod === "all" ? null : Number(usagePeriod);
+    const events = usageCalendar || usageAppointmentTags.size ? usageEvents.filter(event =>
+      eventMatchesCalendar(calendarIndex, usageCalendar, event.id)
+      && eventMatchesAppointmentTags(calendarIndex, usageCalendar, usageAppointmentTags, event.id)) : usageEvents;
+    return buildWorshipSongUsage(events, today, period);
+  }, [usageEvents, today, usagePeriod, customUsage, usageFrom, usageTo, usageRangeInvalid, calendarIndex, usageCalendar, usageAppointmentTags]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const handledSongRequestId = useRef<number | null>(null);
+  const [linkedSongId, setLinkedSongId] = useState("");
 
   async function load(signal?: AbortSignal) {
     setLoading(true); setError("");
     try {
       const headers = { "x-department-id": departmentId };
-      const [songResponse, planResponse] = await Promise.all([
-        fetch("/api/worship/songs", { headers, signal }),
+      const [songResponse, planResponse, qualificationResponse] = await Promise.all([
+        fetch(canManage ? "/api/worship/songs?includeArchived=true" : "/api/worship/songs", { headers, signal }),
         fetch("/api/service-plan-templates", { headers, signal }),
+        canManage ? fetch("/api/events/volunteer-qualifications", { headers, signal }) : Promise.resolve(null),
       ]);
       const [songData, planData] = await Promise.all([songResponse.json(), planResponse.json()]) as [WorshipSong[] | { error?: string }, ServicePlanTemplate[] | { error?: string }];
       if (!songResponse.ok || !Array.isArray(songData)) throw new Error(!Array.isArray(songData) ? songData.error ?? translate("events.worshipLoadFailed") : translate("events.worshipLoadFailed"));
       if (!planResponse.ok || !Array.isArray(planData)) throw new Error(!Array.isArray(planData) ? planData.error ?? translate("events.worshipLoadFailed") : translate("events.worshipLoadFailed"));
       setSongs(songData); setPlans(planData);
+      if (qualificationResponse?.ok) {
+        const qualificationData = await qualificationResponse.json() as VolunteerQualification[] | { error?: string };
+        if (Array.isArray(qualificationData)) setQualifications(qualificationData.filter((item) => item.active));
+      }
     } catch (cause) {
       if (!signal?.aborted) setError(localizedError(cause instanceof Error ? cause.message : "The worship library is unavailable."));
     } finally { if (!signal?.aborted) setLoading(false); }
   }
 
-  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [departmentId]);
+  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [departmentId, canManage]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(songCategoryPath, { headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal })
+      .then(async response => response.ok ? await response.json() as SongCategories : undefined)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setSongCategoryAccess(result);
+        setSongCategoryFilter(current => result?.categories.some(category => category.id === current) ? current : "");
+      }).catch(() => { if (!controller.signal.aborted) setSongCategoryAccess(undefined); });
+    return () => controller.abort();
+  }, [departmentId, songCategoryRevision]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(songSourcePath, { headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal })
+      .then(async response => response.ok ? await response.json() as SongSources : undefined)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setSongSources(result);
+        if (!result) return;
+        const sources = new Map(result.sources.map(source => [source.id, source]));
+        setSongs(current => current.map(song => ({ ...song, arrangements: song.arrangements.map(arrangement => {
+          const source = arrangement.managedSource && sources.get(arrangement.managedSource.id);
+          return source ? { ...arrangement, managedSource: source } : arrangement;
+        }) })));
+      }).catch(() => { if (!controller.signal.aborted) setSongSources(undefined); });
+    return () => controller.abort();
+  }, [departmentId, songSourceRevision]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setMarksFailed(false);
+    void fetch("/api/worship/song-marks", {
+      headers: { "x-department-id": departmentId }, cache: "no-store", signal: controller.signal,
+    }).then(async response => {
+      const result = await response.json() as { songIds?: string[] };
+      if (!response.ok || !Array.isArray(result.songIds)) throw new Error();
+      if (!controller.signal.aborted) setMarkedSongs(new Set(result.songIds));
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setMarkedSongs(undefined);
+        setMarksFailed(true);
+      }
+    });
+    return () => controller.abort();
+  }, [departmentId, marksRevision]);
+
+  useEffect(() => {
+    if (!selectedSongId || selectedSongRequestId === undefined || loading || handledSongRequestId.current === selectedSongRequestId) return;
+    const song = songs.find((item) => item.id === selectedSongId);
+    if (song) {
+      setTab("songs");
+      setSearch(song.title);
+      setCategoryFilter(""); setSongCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
+      setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
+      setSongStatus(song.active ? "active" : "archived");
+      setPracticeOnly(false); setMarkedOnly(false);
+      setLinkedSongId(song.id);
+    }
+    handledSongRequestId.current = selectedSongRequestId;
+    onSelectedSongHandled?.(selectedSongRequestId);
+  }, [selectedSongId, selectedSongRequestId, loading, songs, onSelectedSongHandled]);
+
+  useEffect(() => {
+    if (!directorySearch) return;
+    setTab("songs");
+    setSearch(directorySearch.query);
+    setCategoryFilter(""); setSongCategoryFilter(""); setTagFilter(""); setUsageFilter("all"); setUsagePeriod("all"); setUsageCalendar("");
+    setKeyFilter(""); setSourceFilter(""); setAgendaOnly(false); setUsageAppointmentTags(new Set());
+    setSongStatus("active");
+    setPracticeOnly(false); setMarkedOnly(false);
+    setLinkedSongId("");
+    setSongDraft(null);
+    setPlanDraft(null);
+    directorySearch.onHandled(directorySearch.requestId);
+  }, [directorySearch]);
+
+  const agendaSongs = useMemo(() => collectAgendaSongs(agenda?.timePlan ?? []), [agenda]);
+  const planned = agenda && agendaOnly ? agendaSongs : undefined;
+  const activeSongs = useMemo(() => {
+    if (!planned) return songs.filter(song => songStatus === "all" || song.active === (songStatus === "active"));
+    const byId = new Map(songs.map(song => [song.id, song]));
+    return [...planned.keys()].flatMap(id => { const song = byId.get(id); return song ? [song] : []; });
+  }, [songs, songStatus, planned]);
+  const arrangementFilters = useMemo(() => {
+    const keys = new Map<string, string>();
+    const sources = new Map<string, string>();
+    for (const song of activeSongs) {
+      const options = availableSongArrangements(song, planned?.get(song.id));
+      const effectiveKeys = options.length ? options.map(option => option.key || song.defaultKey) : [song.defaultKey];
+      for (const key of effectiveKeys) if (key?.trim()) keys.set(songFilterKey(key), key);
+      for (const option of options) {
+        const source = worshipArrangementSourceName(option);
+        if (source.trim()) sources.set(songFilterKey(source), source);
+      }
+    }
+    const byLabel = (a: [string, string], b: [string, string]) => a[1].localeCompare(b[1]);
+    return { keys: [...keys].sort(byLabel), sources: [...sources].sort(byLabel) };
+  }, [activeSongs, planned]);
+  useEffect(() => {
+    if (keyFilter && !arrangementFilters.keys.some(([key]) => key === keyFilter)) setKeyFilter("");
+    if (sourceFilter && !arrangementFilters.sources.some(([source]) => source === sourceFilter)) setSourceFilter("");
+  }, [arrangementFilters, keyFilter, sourceFilter]);
+  const categories = useMemo(() => songLabels(activeSongs, "categories"), [activeSongs]);
+  const tags = useMemo(() => songLabels(activeSongs, "tags"), [activeSongs]);
+  useEffect(() => {
+    if (!categories.some(([key]) => key === categoryFilter)) setCategoryFilter("");
+    if (!tags.some(([key]) => key === tagFilter)) setTagFilter("");
+  }, [categories, tags, categoryFilter, tagFilter]);
+
+  const songsMatchingOtherFilters = useMemo(() => {
+    const value = labelKey(search.trim());
+    return activeSongs.filter(song => {
+      if (practiceOnly && !song.practiceRequested) return false;
+      if (markedOnly && markedSongs && !markedSongs.has(song.id)) return false;
+      if (categoryFilter && !song.categories?.some(label => labelKey(label) === categoryFilter)) return false;
+      if (songCategoryFilter && !song.categoryIds?.includes(songCategoryFilter)) return false;
+      if (!songMatchesArrangementFilters(song, keyFilter, sourceFilter, planned?.get(song.id))) return false;
+      if (usage && usageFilter !== "all" && usage.has(song.id) !== (usageFilter === "used")) return false;
+      return !value || [song.title, song.authors, song.copyright, song.defaultKey, song.ccliNumber, ...(song.categories ?? []), ...(song.tags ?? []),
+        ...availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter).flatMap(arrangement => [arrangement.name, arrangement.key, worshipArrangementSourceName(arrangement), arrangement.managedSource?.shortCode]),
+      ].some(field => field && labelKey(field).includes(value));
+    });
+  }, [activeSongs, search, categoryFilter, songCategoryFilter, keyFilter, sourceFilter, planned, usage, usageFilter, practiceOnly, markedOnly, markedSongs]);
+
+  const tagCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const song of songsMatchingOtherFilters) {
+      for (const key of new Set(song.tags?.map(labelKey))) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [songsMatchingOtherFilters]);
+  const visibleTags = tags.filter(([key]) => tagCounts.has(key) || key === tagFilter);
+  const songCountFormat = new Intl.NumberFormat(getActiveLanguage());
   const filteredSongs = useMemo(() => {
-    const value = search.trim().toLocaleLowerCase();
-    return songs.filter((song) => song.active && (!value || `${song.title} ${song.authors ?? ""} ${song.defaultKey ?? ""} ${song.arrangements.map((arrangement) => `${arrangement.name} ${arrangement.key ?? ""}`).join(" ")}`.toLocaleLowerCase().includes(value)));
-  }, [songs, search]);
+    const matches = songsMatchingOtherFilters.filter(song => !tagFilter || song.tags?.some(label => labelKey(label) === tagFilter));
+    if (usage && !planned && usageOrder !== "name") matches.sort((left, right) => {
+      const a = usage.get(left.id);
+      const b = usage.get(right.id);
+      return (usageOrder === "recent" ? (b?.[0].eventDate ?? "").localeCompare(a?.[0].eventDate ?? "") : (b?.length ?? 0) - (a?.length ?? 0))
+        || left.title.localeCompare(right.title);
+    });
+    return matches;
+  }, [songsMatchingOtherFilters, tagFilter, planned, usage, usageOrder]);
 
-  function updateArrangement(index: number, patch: Partial<WorshipSongArrangement>) {
+  const songPageScope = JSON.stringify([
+    departmentId, agendaOnly, songStatus, search, categoryFilter, songCategoryFilter, tagFilter, keyFilter, sourceFilter,
+    practiceOnly, markedOnly, usageFilter, usageOrder, usagePeriod, usageFrom, usageTo,
+    usageCalendar, [...usageAppointmentTags],
+  ]);
+  const songPageCount = Math.ceil(filteredSongs.length / SONGS_PER_PAGE);
+  const linkedSongIndex = linkedSongId ? filteredSongs.findIndex(song => song.id === linkedSongId) : -1;
+  const requestedSongPage = songPagination.scope === songPageScope ? songPagination.index : 0;
+  const songPage = linkedSongIndex >= 0
+    ? Math.floor(linkedSongIndex / SONGS_PER_PAGE)
+    : Math.min(requestedSongPage, Math.max(0, songPageCount - 1));
+  const firstSongIndex = songPage * SONGS_PER_PAGE;
+  const lastSongIndex = Math.min(firstSongIndex + SONGS_PER_PAGE, filteredSongs.length);
+
+  useEffect(() => {
+    setSongPagination(current => current.scope === songPageScope ? current : { scope: songPageScope, index: 0 });
+  }, [songPageScope]);
+
+  useEffect(() => {
+    if (tab !== "songs" || linkedSongIndex < 0) return;
+    const target = document.getElementById(`worship-song-${linkedSongId}`);
+    if (!target) return;
+    target.scrollIntoView({ block: "center" });
+    target.focus({ preventScroll: true });
+    setSongPagination({ scope: songPageScope, index: songPage });
+    setLinkedSongId("");
+  }, [tab, linkedSongId, linkedSongIndex, songPageScope, songPage, songDraft]);
+
+  function updateArrangement(index: number, patch: Partial<ArrangementDraft>) {
     setSongDraft((current) => current ? { ...current, arrangements: current.arrangements.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item) } : current);
   }
 
@@ -56,14 +376,44 @@ export function WorshipPlanning({ departmentId, canManage, onClose, onChanged, o
     if (!songDraft) return;
     setBusy(true);
     try {
-      const { id, ...body } = songDraft;
-      const response = await fetch(id ? `/api/worship/songs/${id}` : "/api/worship/songs", { method: id ? "PUT" : "POST", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify(body) });
+      const { id, categoriesText, tagsText, arrangements, defaultArrangementChanged, ...body } = songDraft;
+      const savedArrangements = arrangements.map(({ durationText, isDefault, ...details }) => {
+        const arrangement = { ...details, ...(defaultArrangementChanged && isDefault ? { isDefault: true } : {}) };
+        if (durationText === undefined) return arrangement;
+        const durationSeconds = parseArrangementDuration(durationText);
+        if (durationSeconds === undefined) throw new Error(translate("events.arrangementDurationInvalid"));
+        return { ...arrangement, durationSeconds };
+      });
+      const response = await fetch(id ? `/api/worship/songs/${id}` : "/api/worship/songs", { method: id ? "PUT" : "POST", headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken }, body: JSON.stringify({ ...body, bpm: body.bpm ?? null,
+        timeSignature: body.timeSignature ?? null, ccliNumber: body.ccliNumber || null,
+        categories: splitSongLabels(categoriesText), tags: splitSongLabels(tagsText), arrangements: savedArrangements }) });
       const result = await response.json() as WorshipSong | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? translate("events.worshipLoadFailed") : translate("events.worshipLoadFailed"));
       setSongs((current) => [...current.filter((item) => item.id !== result.id), result].sort((a, b) => a.title.localeCompare(b.title)));
       setSongDraft(null); onChanged(); onNotice(localizedError(id ? "Song updated." : "Song saved."));
     } catch (cause) { onNotice(localizedError(cause instanceof Error ? cause.message : "Could not save this song.")); }
     finally { setBusy(false); }
+  }
+
+  async function toggleSongMark(song: WorshipSong) {
+    if (!markedSongs || markSaving || busy || !song.active) return;
+    const shouldMark = !markedSongs.has(song.id);
+    setMarkSaving(true);
+    try {
+      const response = await fetch("/api/worship/song-marks/" + encodeURIComponent(song.id), {
+        method: shouldMark ? "PUT" : "DELETE",
+        headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken },
+      });
+      if (!response.ok) throw new Error();
+      setMarkedSongs(current => {
+        const next = new Set(current);
+        if (shouldMark) next.add(song.id);
+        else next.delete(song.id);
+        return next;
+      });
+    } catch {
+      onNotice(translate("events.worshipMarkSaveFailed"));
+    } finally { setMarkSaving(false); }
   }
 
   async function archiveSong(song: WorshipSong) {
@@ -73,7 +423,20 @@ export function WorshipPlanning({ departmentId, canManage, onClose, onChanged, o
       const response = await fetch(`/api/worship/songs/${song.id}`, { method: "DELETE", headers: { "x-department-id": departmentId } });
       const result = await response.json() as { archived?: true; error?: string };
       if (!response.ok || !result.archived) throw new Error(result.error ?? translate("events.worshipLoadFailed"));
-      setSongs((current) => current.filter((item) => item.id !== song.id)); setSongDraft(null); onChanged(); onNotice(localizedError("Song archived."));
+      setSongs(current => current.map(item => item.id === song.id ? { ...item, active: false } : item));
+      setSongDraft(null); setMarkedSongs(undefined); setMarksRevision(current => current + 1); onChanged(); onNotice(localizedError("Song archived."));
+    } catch (cause) { onNotice(localizedError(cause instanceof Error ? cause.message : "The worship library is unavailable.")); }
+    finally { setBusy(false); }
+  }
+
+  async function restoreSong(song: WorshipSong) {
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/worship/songs/${song.id}/restore`, { method: "POST", headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken } });
+      const result = await response.json() as { restored?: true; error?: string };
+      if (!response.ok || !result.restored) throw new Error(result.error ?? translate("events.worshipLoadFailed"));
+      setSongs(current => current.map(item => item.id === song.id ? { ...item, active: true } : item));
+      setMarkedSongs(undefined); setMarksRevision(current => current + 1); onChanged(); onNotice(translate("events.songRestored"));
     } catch (cause) { onNotice(localizedError(cause instanceof Error ? cause.message : "The worship library is unavailable.")); }
     finally { setBusy(false); }
   }
@@ -83,8 +446,14 @@ export function WorshipPlanning({ departmentId, canManage, onClose, onChanged, o
     if (!planDraft) return;
     setBusy(true);
     try {
-      const { id, ...body } = planDraft;
-      const response = await fetch(id ? `/api/service-plan-templates/${id}` : "/api/service-plan-templates", { method: id ? "PUT" : "POST", headers: { "content-type": "application/json", "x-department-id": departmentId }, body: JSON.stringify(body) });
+      const { id, calendarId, revision, ...body } = planDraft;
+      const priorCalendar = id ? plans.find(plan => plan.id === id)?.calendarId : undefined;
+      const response = await fetch(id ? `/api/service-plan-templates/${id}` : "/api/service-plan-templates", {
+        method: id ? "PUT" : "POST",
+        headers: { "content-type": "application/json", "x-department-id": departmentId, "x-csrf-token": csrfToken },
+        body: JSON.stringify({ ...body, ...(calendarId === priorCalendar ? {} : { calendarId: calendarId ?? null }),
+          ...(id && revision ? { expectedRevision: revision } : {}), items: withoutSourceOffsets(body.items) }),
+      });
       const result = await response.json() as ServicePlanTemplate | { error?: string };
       if (!response.ok || !("id" in result)) throw new Error("error" in result ? result.error ?? translate("events.worshipLoadFailed") : translate("events.worshipLoadFailed"));
       setPlans((current) => [...current.filter((item) => item.id !== result.id), result].sort((a, b) => a.name.localeCompare(b.name)));
@@ -106,22 +475,50 @@ export function WorshipPlanning({ departmentId, canManage, onClose, onChanged, o
   }
 
   function updatePlanItem(index: number, patch: Partial<ServicePlanItem>) {
-    setPlanDraft((current) => current ? { ...current, items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item) } : current);
-  }
-
-  function updatePlanPosition(index: number, name: string) {
     setPlanDraft((current) => {
       if (!current) return current;
-      const previousName = current.positions[index]?.name.trim().toLocaleLowerCase();
-      return { ...current, positions: current.positions.map((item, itemIndex) => itemIndex === index ? { name } : item), items: previousName ? current.items.map((item) => item.position?.trim().toLocaleLowerCase() === previousName ? { ...item, position: name } : item) : current.items };
+      const items = current.items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item);
+      return { ...current, items: Object.prototype.hasOwnProperty.call(patch, "durationMinutes") ? withoutSourceOffsets(items) : items };
+    });
+  }
+
+  function movePlanItem(index: number, target: number) {
+    setPlanDraft((current) => {
+      if (!current || !current.items[index] || !current.items[target]) return current;
+      const items = [...current.items];
+      [items[index], items[target]] = [items[target], items[index]];
+      return { ...current, items: normalizeServicePlanTiming(current.items, items) };
+    });
+  }
+
+  function removePlanItem(index: number) {
+    setPlanDraft((current) => current ? { ...current, items: normalizeServicePlanTiming(current.items, current.items.filter((_, itemIndex) => itemIndex !== index)) } : current);
+  }
+
+  function updatePlanPosition(index: number, name: string, catalogRole?: ServiceStaffingRole | null) {
+    setPlanDraft((current) => {
+      if (!current) return current;
+      const positions = current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, name, ...(catalogRole !== undefined ? { staffingRoleId: catalogRole?.id } : {}), ...(catalogRole ? { category: catalogRole.category } : {}) } : item);
+      return { ...current, positions, items: updateServicePlanRoleReference(current.items, positions, current.positions[index]?.name, name) };
     });
   }
 
   function removePlanPosition(index: number) {
     setPlanDraft((current) => {
       if (!current) return current;
-      const removedName = current.positions[index]?.name.trim().toLocaleLowerCase();
-      return { ...current, positions: current.positions.filter((_, itemIndex) => itemIndex !== index), items: removedName ? current.items.map((item) => item.position?.trim().toLocaleLowerCase() === removedName ? { ...item, position: undefined } : item) : current.items };
+      const positions = current.positions.filter((_, itemIndex) => itemIndex !== index);
+      return { ...current, positions, items: updateServicePlanRoleReference(current.items, positions, current.positions[index]?.name) };
+    });
+  }
+
+  function setTemplateStaffingCount(role: ServiceStaffingRole, count: number) {
+    setPlanDraft(current => {
+      if (!current) return current;
+      const positions = updateStaffingSlotCount(current.positions, role, count);
+      if (positions === current.positions) return current;
+      const items = current.positions.filter(position => position.staffingRoleId === role.id)
+        .reduce((plan, position) => updateServicePlanRoleReference(plan, positions, position.name), current.items);
+      return { ...current, positions, items };
     });
   }
 
@@ -129,42 +526,294 @@ export function WorshipPlanning({ departmentId, canManage, onClose, onChanged, o
     <section className="modal worship-modal" role="dialog" aria-modal="true" aria-labelledby="worship-title">
       <div className="modal-heading"><div><span className="eyebrow">{translate("events.worshipLibrary")}</span><h2 id="worship-title">{translate("events.worshipLibrary")}</h2><p>{translate("events.songCatalogHelp")}</p></div><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={onClose}><X size={19} /></button></div>
       <div className="filter-tabs worship-tabs" role="tablist" aria-label={translate("events.worshipLibrary")}>
-        <button className={tab === "songs" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={tab === "songs"} onClick={() => { setTab("songs"); setSongDraft(null); setPlanDraft(null); }}>{translate("events.songCatalog")} <span>{songs.length}</span></button>
+        <button className={tab === "songs" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={tab === "songs"} onClick={() => { setTab("songs"); setSongDraft(null); setPlanDraft(null); }}>{translate("events.songCatalog")} <span>{songs.filter(song => song.active).length}</span></button>
         <button className={tab === "plans" ? "filter-tab filter-tab-active" : "filter-tab"} type="button" role="tab" aria-selected={tab === "plans"} onClick={() => { setTab("plans"); setSongDraft(null); setPlanDraft(null); }}>{translate("events.servicePlanTemplates")} <span>{plans.length}</span></button>
       </div>
       {error && <p className="user-access-feedback user-access-feedback-error" role="alert">{error}</p>}
       {loading ? <p className="community-empty">{translate("events.loadingWorship")}</p> : tab === "songs" ? <div className="worship-content">
         <div className="worship-toolbar"><label className="search-field"><Search size={16} /><input aria-label={translate("events.searchSongs")} placeholder={translate("events.searchSongs")} value={search} onChange={(event) => setSearch(event.target.value)} /></label>{canManage && <button className="button button-primary" type="button" onClick={() => setSongDraft(emptySong())}><Plus size={15} />{translate("events.addSong")}</button>}</div>
+        {songCategoryAccess?.canManage && !songDraft && <>
+          <button className="button button-secondary" type="button" aria-expanded={songCategoryEditorOpen}
+            onClick={() => setSongCategoryEditorOpen(current => !current)}>{translate("events.songCategorySettings")}</button>
+          {songCategoryEditorOpen && <WorshipSongCategories departmentId={departmentId} csrfToken={csrfToken}
+            categories={songCategoryAccess.categories} enabled={songCategoryAccess.enabled}
+            onChanged={() => setSongCategoryRevision(current => current + 1)}
+            onPolicyChanged={enabled => {
+              setSongCategoryAccess(current => current && { ...current, enabled });
+              if (!enabled) setSongCategoryFilter("");
+              void load();
+              onChanged();
+            }} />}
+        </>}
+        {songSources?.canManage && !songDraft && <>
+          <button className="button button-secondary" type="button" aria-expanded={songSourceEditorOpen}
+            onClick={() => setSongSourceEditorOpen(current => !current)}>{translate("events.songSourceSettings")}</button>
+          {songSourceEditorOpen && <WorshipSongSources departmentId={departmentId} csrfToken={csrfToken}
+            sources={songSources.sources} onChanged={() => { setSongSourceRevision(current => current + 1); onChanged(); }} />}
+        </>}
+        {agenda && !songDraft && <label className="qualification-manager-active">
+          <input type="checkbox" checked={agendaOnly} onChange={event => setAgendaOnly(event.target.checked)} />
+          {translate("events.agendaSongsFor").replace("{event}", agenda.title)}
+        </label>}
+        {canManage && !songDraft && !planned && <label>{translate("events.songStatus")}<select value={songStatus} onChange={event => {
+          const status = event.target.value;
+          setSongStatus(status === "all" || status === "archived" ? status : "active");
+          setLinkedSongId("");
+        }}>
+          <option value="active">{translate("events.activeSongs")}</option>
+          <option value="archived">{translate("events.archivedSongs")}</option>
+          <option value="all">{translate("events.allSongs")}</option>
+        </select></label>}
+        {!songDraft && <div className="worship-song-filters">
+          {songCategoryAccess?.enabled && songCategoryAccess.categories.length > 0 && <label>{translate("events.songAccessCategories")}
+            <select value={songCategoryFilter} onChange={event => setSongCategoryFilter(event.target.value)}>
+              <option value="">{translate("events.allSongs")}</option>
+              {songCategoryAccess.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+            </select>
+          </label>}
+          <label className="qualification-manager-active"><input type="checkbox" checked={showAllArrangements}
+            onChange={event => setShowAllArrangements(event.currentTarget.checked)} />{translate("events.worshipShowAllArrangements")}</label>
+          <label className="qualification-manager-active"><input type="checkbox" checked={practiceOnly}
+            onChange={event => setPracticeOnly(event.currentTarget.checked)} />{translate("events.worshipPracticeOnly")}</label>
+          {markedSongs && <label className="qualification-manager-active"><input type="checkbox" checked={markedOnly}
+            onChange={event => setMarkedOnly(event.currentTarget.checked)} />{translate("events.worshipMarkedOnly")}</label>}
+          {marksFailed && <p role="status">{translate("events.worshipMarksUnavailable")}{" "}
+            <button className="button button-quiet" type="button" onClick={() => setMarksRevision(current => current + 1)}>{translate("events.tryAgain")}</button>
+          </p>}
+        </div>}
+        {!songDraft && (categories.length > 0 || tags.length > 0 || arrangementFilters.keys.length > 0 || arrangementFilters.sources.length > 0) && <div className="form-row">
+          {categories.length > 0 && <label>{translate("events.songCategories")}<select value={categoryFilter} onChange={event => {
+            setCategoryFilter(event.target.value); setLinkedSongId("");
+          }}><option value="">{translate("events.allSongCategories")}</option>
+            {categories.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>}
+          {visibleTags.length > 0 && <label>{translate("events.songTags")}<select value={tagFilter} onChange={event => {
+            setTagFilter(event.target.value); setLinkedSongId("");
+          }}><option value="">{translate("events.allSongTags")}</option>
+            {visibleTags.map(([key, label]) => <option key={key} value={key}>{label} ({songCountFormat.format(tagCounts.get(key) ?? 0)})</option>)}
+          </select></label>}
+          {arrangementFilters.keys.length > 0 && <label>{translate("events.songKeyFilter")}<select value={keyFilter} onChange={event => setKeyFilter(event.target.value)}>
+            <option value="">{translate("events.allSongKeys")}</option>
+            {arrangementFilters.keys.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>}
+          {arrangementFilters.sources.length > 0 && <label>{translate("events.arrangementSource")}<select value={sourceFilter} onChange={event => setSourceFilter(event.target.value)}>
+            <option value="">{translate("events.allSongSources")}</option>
+            {arrangementFilters.sources.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>}
+        </div>}
+        {!songDraft && usageEvents && <div className="form-row">
+          <EventCalendarFilter index={calendarIndex} value={usageCalendar} onChange={setUsageCalendar} songUsage />
+          <AppointmentTagFilter index={calendarIndex} calendar={usageCalendar} value={usageAppointmentTags} onChange={setUsageAppointmentTags} songUsage />
+          <label>{translate("events.songUsagePeriod")}<select value={usagePeriod} onChange={event => setUsagePeriod(event.target.value)}>
+            <option value="all">{translate("events.songUsageAllPast")}</option><option value="90">{translate("events.songUsage90")}</option>
+            <option value="365">{translate("events.songUsage365")}</option>
+            <option value="custom">{translate("events.songUsageCustom")}</option>
+          </select></label>
+          <label>{translate("events.songUsage")}<select disabled={usageRangeInvalid} value={usageFilter} onChange={event => { setUsageFilter(event.target.value); setLinkedSongId(""); }}>
+            <option value="all">{translate("events.songUsageAny")}</option><option value="used">{translate("events.songUsageScheduled")}</option>
+            <option value="unused">{translate("events.songUsageUnused")}</option>
+          </select></label>
+          {!planned && <label>{translate("events.songUsageOrder")}<select disabled={usageRangeInvalid} value={usageOrder} onChange={event => setUsageOrder(event.target.value)}>
+            <option value="name">{translate("events.songTitle")}</option><option value="most">{translate("events.songUsageMost")}</option>
+            <option value="recent">{translate("events.songUsageRecent")}</option>
+          </select></label>}
+        </div>}
+        {!songDraft && usageEvents && customUsage && <>
+          <div className="form-row">
+            <label>{translate("events.songUsageFrom")}<input type="date" value={usageFrom} onChange={event => setUsageFrom(event.currentTarget.value)}
+              aria-invalid={usageRangeInvalid} aria-describedby={usageRangeInvalid ? "song-usage-range-error" : undefined} /></label>
+            <label>{translate("events.songUsageTo")}<input type="date" value={usageTo} onChange={event => setUsageTo(event.currentTarget.value)}
+              aria-invalid={usageRangeInvalid} aria-describedby={usageRangeInvalid ? "song-usage-range-error" : undefined} /></label>
+          </div>
+          {usageRangeInvalid && <p id="song-usage-range-error" role="alert" className="user-access-feedback user-access-feedback-error">{translate("events.songUsageRangeInvalid")}</p>}
+        </>}
         {songDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void saveSong(event)}>
           <div className="worship-editor-heading"><h3>{songDraft.id ? translate("events.songTitle") : translate("events.addSong")}</h3><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={() => setSongDraft(null)}><X size={17} /></button></div>
+          {canLookupSongSelect && <SongSelectLookup key={departmentId + ":" + (songDraft.id ?? "new")} departmentId={departmentId}
+            title={songDraft.title} ccliNumber={songDraft.ccliNumber} onUse={metadata => setSongDraft(current => current && { ...current, ...metadata })} />}
           <div className="form-row"><label>{translate("events.songTitle")}<input required maxLength={200} value={songDraft.title} onChange={(event) => setSongDraft((current) => current ? { ...current, title: event.target.value } : current)} /></label><label>{translate("events.authors")}<input maxLength={500} value={songDraft.authors ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, authors: event.target.value } : current)} /></label><label>{translate("events.defaultKey")}<input maxLength={16} value={songDraft.defaultKey ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, defaultKey: event.target.value } : current)} /></label></div>
+          <div className="form-row">
+            <label>Tempo (BPM)<input type="number" min={1} max={400} step={1} value={songDraft.bpm ?? ""} onChange={(event) => { const bpm = event.currentTarget.valueAsNumber; setSongDraft((current) => current ? { ...current, bpm: Number.isFinite(bpm) ? bpm : undefined } : current); }} /></label>
+            <label>Time signature<input placeholder="4/4" maxLength={5} pattern="(?:[1-9]|[1-5][0-9]|6[0-4])/(?:1|2|4|8|16|32|64)" value={songDraft.timeSignature ?? ""} onChange={(event) => { const timeSignature = event.currentTarget.value; setSongDraft((current) => current ? { ...current, timeSignature: timeSignature || undefined } : current); }} /></label>
+          </div>
+          <div className="form-row">
+            <label>{translate("events.ccliNumber")}<input inputMode="numeric" maxLength={12} pattern="[1-9][0-9]{0,11}"
+              value={songDraft.ccliNumber ?? ""} onChange={event => setSongDraft(current => current && { ...current, ccliNumber: event.target.value })} /></label>
+            {songCategoryAccess?.categories.some(category => category.canEdit) && <fieldset className="worship-song-category-choices">
+              <legend>{translate("events.songAccessCategories")}</legend>
+              {songCategoryAccess.categories.filter(category => category.canEdit).map(category => <label key={category.id}>
+                <input type="checkbox" checked={songDraft.categoryIds?.includes(category.id) ?? false}
+                  onChange={event => {
+                    const checked = event.target.checked;
+                    setSongDraft(current => current && { ...current, categoryIds: checked
+                      ? [...current.categoryIds ?? [], category.id] : (current.categoryIds ?? []).filter(id => id !== category.id) });
+                  }} /> {category.name}
+              </label>)}
+            </fieldset>}
+            <label>{translate("events.songCategories")}<input maxLength={1240} value={songDraft.categoriesText}
+              onChange={event => setSongDraft(current => current && { ...current, categoriesText: event.target.value })} /></label>
+            <label>{translate("events.songTags")}<input maxLength={1240} value={songDraft.tagsText}
+              onChange={event => setSongDraft(current => current && { ...current, tagsText: event.target.value })} /></label>
+          </div>
+          <p className="worship-license-notice">{translate("events.songLabelHelp")}</p>
+          <label>{translate("events.songCopyright")}<input maxLength={500} value={songDraft.copyright ?? ""}
+            onChange={event => {
+              const copyright = event.currentTarget.value;
+              setSongDraft(current => current ? { ...current, copyright } : current);
+            }} /></label>
+          <label className="qualification-manager-active"><input type="checkbox" checked={songDraft.practiceRequested ?? false} onChange={event => {
+            const practiceRequested = event.currentTarget.checked;
+            setSongDraft(current => current ? { ...current, practiceRequested } : current);
+          }} />{translate("events.worshipFlagForPractice")}</label>
           <label>{translate("events.songNotes")}<textarea rows={2} maxLength={2000} value={songDraft.notes ?? ""} onChange={(event) => setSongDraft((current) => current ? { ...current, notes: event.target.value } : current)} /></label>
-          <div className="worship-section-heading"><strong>{translate("events.arrangements")}</strong><button className="button button-secondary" type="button" onClick={() => setSongDraft((current) => current ? { ...current, arrangements: [...current.arrangements, { name: "", active: true }] } : current)}><Plus size={14} />{translate("events.addArrangement")}</button></div>
-          {songDraft.arrangements.map((arrangement, index) => <div className="worship-arrangement" key={arrangement.id ?? index}><label>{translate("events.arrangementName")}<input required maxLength={160} value={arrangement.name} onChange={(event) => updateArrangement(index, { name: event.target.value })} /></label><label>{translate("events.defaultKey")}<input maxLength={16} value={arrangement.key ?? ""} onChange={(event) => updateArrangement(index, { key: event.target.value })} /></label><label>{translate("events.chartLink")}<input type="url" maxLength={2048} placeholder="https://" value={arrangement.chartUrl ?? ""} onChange={(event) => updateArrangement(index, { chartUrl: event.target.value })} /></label><label>{translate("events.audioLink")}<input type="url" maxLength={2048} placeholder="https://" value={arrangement.audioUrl ?? ""} onChange={(event) => updateArrangement(index, { audioUrl: event.target.value })} /></label><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.archiveSong")} onClick={() => setSongDraft((current) => current ? { ...current, arrangements: current.arrangements.filter((_, itemIndex) => itemIndex !== index) } : current)}><Trash2 size={14} /></button></div>)}
-          <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
-        </form> : <div className="worship-list">{filteredSongs.map((song) => <article className="worship-list-item" key={song.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{song.title}</strong><small>{[song.authors, song.defaultKey].filter(Boolean).join(" · ") || translate("events.arrangements")}</small>{song.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => <small key={arrangement.id}>{arrangement.name}{arrangement.key ? ` · ${arrangement.key}` : ""}{arrangement.chartUrl && <> · <a href={arrangement.chartUrl} target="_blank" rel="noreferrer">{translate("events.chartLink")}</a></>}{arrangement.audioUrl && <> · <a href={arrangement.audioUrl} target="_blank" rel="noreferrer">{translate("events.audioLink")}</a></>}</small>)}</div>{canManage && <button className="button button-secondary" type="button" onClick={() => setSongDraft({ ...song, arrangements: song.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => ({ ...arrangement })) })}>{translate("events.editSong")}</button>}</article>)}{filteredSongs.length === 0 && <p className="community-empty">{translate("events.noSongs")}</p>}</div>}
+          <div className="worship-section-heading"><strong>{translate("events.arrangements")}</strong><button className="button button-secondary" type="button" disabled={songDraft.arrangements.length >= 40} onClick={() => setSongDraft((current) => current ? { ...current, arrangements: [...current.arrangements, { name: "", active: true }] } : current)}><Plus size={14} />{translate("events.addArrangement")}</button></div>
+          {songDraft.arrangements.map((arrangement, index) => <fieldset className="worship-editor" key={arrangement.id ?? index}>
+            <legend>{translate("events.arrangement")} {index + 1}</legend>
+            <label className="qualification-manager-active">
+              <input type="radio" name="defaultArrangement" checked={arrangement.isDefault === true
+                || (index === 0 && !songDraft.arrangements.some(candidate => candidate.isDefault))}
+                onChange={() => setSongDraft(current => current && { ...current, defaultArrangementChanged: true,
+                  arrangements: current.arrangements.map((candidate, choice) => ({ ...candidate, isDefault: index === choice || undefined })) })} />
+              {translate("events.worshipDefaultArrangement")}
+            </label>
+            <div className="form-row">
+              <label>{translate("events.arrangementName")}<input required maxLength={160} value={arrangement.name} onChange={event => updateArrangement(index, { name: event.target.value })} /></label>
+              <label>{translate("events.defaultKey")}<input maxLength={16} value={arrangement.key ?? ""} onChange={event => updateArrangement(index, { key: event.target.value })} /></label>
+              {!!songSources?.sources.length && <label>{translate("events.songManagedSource")}
+                <select value={arrangement.managedSourceId ?? ""} onChange={event =>
+                  updateArrangement(index, { managedSourceId: event.target.value || null })}>
+                  <option value="">{translate("events.songSourceNone")}</option>
+                  {songSources.sources.map(source => <option key={source.id} value={source.id}>
+                    {source.name}{source.shortCode ? " · " + source.shortCode : ""}
+                  </option>)}
+                </select>
+              </label>}
+              <label>{translate("events.arrangementSource")}<input maxLength={160} value={arrangement.source ?? ""} onChange={event => updateArrangement(index, { source: event.target.value })} /></label>
+            </div>
+            <div className="form-row">
+              <label>{translate("events.arrangementTempo")}<input type="number" min={1} max={400} step={1} value={arrangement.bpm ?? ""}
+                onChange={event => updateArrangement(index, { bpm: event.currentTarget.value ? event.currentTarget.valueAsNumber : null })} /></label>
+              <label>{translate("events.arrangementMeter")}<input placeholder="4/4" maxLength={5} pattern="(?:[1-9]|[1-5][0-9]|6[0-4])/(?:1|2|4|8|16|32|64)" value={arrangement.timeSignature ?? ""}
+                onChange={event => updateArrangement(index, { timeSignature: event.currentTarget.value || null })} /></label>
+              <label>{translate("events.arrangementDuration")}<input maxLength={7} placeholder="4:30"
+                value={arrangement.durationText ?? formatArrangementDuration(arrangement.durationSeconds)}
+                onChange={event => updateArrangement(index, { durationText: event.currentTarget.value })} /></label>
+            </div>
+            <div className="form-row">
+              <label>{translate("events.chartLink")}<input type="url" maxLength={2048} placeholder="https://" value={arrangement.chartUrl ?? ""} onChange={event => updateArrangement(index, { chartUrl: event.target.value })} /></label>
+              <label>{translate("events.audioLink")}<input type="url" maxLength={2048} placeholder="https://" value={arrangement.audioUrl ?? ""} onChange={event => updateArrangement(index, { audioUrl: event.target.value })} /></label>
+              <button className="button button-secondary" type="button" onClick={() => setSongDraft(current => current && { ...current,
+                arrangements: current.arrangements.filter((_, itemIndex) => itemIndex !== index) })}><Trash2 size={14} />{translate("events.removeArrangement")}</button>
+            </div>
+            {arrangement.id && <WorshipProjectionFiles key={arrangement.id} arrangementId={arrangement.id} departmentId={departmentId} csrfToken={csrfToken} />}
+            {arrangement.id && arrangement.active && filePermissions?.canUpload
+              && songs.some(song => song.id === songDraft.id && song.active && song.canEdit !== false)
+              && <WorshipFiles key={"arrangement-files:" + arrangement.id} target="arrangements" id={arrangement.id} {...filePermissions} />}
+          </fieldset>)}
+          <p className="worship-license-notice">{translate("events.linkLicenseNotice")}</p><div className="form-actions">{songDraft.id && <button className="button button-danger" type="button" disabled={busy || markSaving} onClick={() => { const current = songs.find((song) => song.id === songDraft.id); if (current) void archiveSong(current); }}><Trash2 size={14} />{translate("events.archiveSong")}</button>}<button className="button button-secondary" type="button" onClick={() => setSongDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveSong")}</button></div>
+        </form> : usageRangeInvalid ? null : <div className="worship-list">{filteredSongs.slice(firstSongIndex, lastSongIndex).map((song) => {
+          const history = usage?.get(song.id) ?? [];
+          const canEditSong = canManage && song.canEdit !== false;
+          const songFiles = song.active && filePermissions ? { ...filePermissions, canManage: canEditSong, canUpload: canEditSong && filePermissions.canUpload } : undefined;
+          const songComments = song.active ? { departmentId, csrfToken, canManage: canEditSong } : undefined;
+          const accessCategories = songCategoryAccess?.categories.filter(category => song.categoryIds?.includes(category.id)).map(category => category.name) ?? [];
+          return <article id={`worship-song-${song.id}`} tabIndex={-1} className="worship-list-item" key={song.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{song.title}</strong>{!song.active && <small>{translate("events.songArchivedStatus")}</small>}{(song.authors || song.ccliNumber) && <small>{[song.authors, song.ccliNumber && `CCLI #${song.ccliNumber}`].filter(Boolean).join(" · ")}</small>}
+          {song.copyright && <small>{translate("events.songCopyright")} · {song.copyright}</small>}
+          {song.practiceRequested && <small>{translate("events.worshipForPractice")}</small>}
+          {usage && (history.length ? <details onToggle={event => {
+            if (event.currentTarget.open) setExpandedUsage(song.id);
+            else setExpandedUsage(current => current === song.id ? undefined : current);
+          }} open={expandedUsage === song.id}>
+            <summary>{translate("events.songUsageCount").replace("{count}", String(history.length))} · {formatUserDate(history[0].eventDate)}</summary>
+            {expandedUsage === song.id && <ul>{history.map(event => <li key={event.id}><button className="button button-quiet" type="button"
+              onClick={() => onOpenUsageEvent(event.id)}>{formatUserDate(event.eventDate)} · {event.title}</button></li>)}</ul>}
+          </details> : <small>{translate("events.songUsageUnused")}</small>)}
+          {!!song.categories?.length && <small>{translate("events.songCategories")} · {song.categories.join(", ")}</small>}
+          {accessCategories.length > 0 && <small>{translate("events.songAccessCategories")} · {accessCategories.join(", ")}</small>}
+          {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
+          {songFiles && <WorshipFiles id={song.id} target="songs" {...songFiles} />}
+          {songComments && <WorshipSongComments key={`${departmentId}:${song.id}`} songId={song.id} {...songComments} />}
+          <SongArrangementDetails song={song} showAll={showAllArrangements} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter)}
+            files={songFiles} comments={songComments}
+            churchToolsFiles={song.active && canViewChurchToolsArrangementFiles ? { departmentId, csrfToken } : undefined} />
+          </div><div className="worship-song-actions">
+            {song.active && markedSongs && <button className="button button-secondary" type="button" disabled={markSaving || busy}
+              aria-pressed={markedSongs.has(song.id)} aria-label={`${translate("events.worshipMarkSong")} · ${song.title}`}
+              onClick={() => void toggleSongMark(song)}>
+              <Bookmark size={14} fill={markedSongs.has(song.id) ? "currentColor" : "none"} />{translate("events.worshipMarkSong")}
+            </button>}
+            {canEditSong && (song.active ? <button className="button button-secondary" type="button" onClick={() => setSongDraft(editSongDraft(song))}>{translate("events.editSong")}</button>
+              : <button className="button button-secondary" type="button" disabled={busy || markSaving} onClick={() => void restoreSong(song)}>{translate("events.restoreSong")}</button>)}
+          </div></article>;
+        })}
+          {filteredSongs.length === 0 && <p className="community-empty">{translate("events.noSongs")}</p>}
+          {songPageCount > 1 && <nav className="worship-song-pagination" aria-label={translate("events.songPagination")}>
+            <button className="button button-secondary" type="button" disabled={songPage === 0}
+              onClick={() => setSongPagination({ scope: songPageScope, index: songPage - 1 })}>{translate("events.previousSongPage")}</button>
+            <span role="status">{translate("events.songPageRange").replace("{first}", String(firstSongIndex + 1))
+              .replace("{last}", String(lastSongIndex)).replace("{total}", String(filteredSongs.length))}</span>
+            <button className="button button-secondary" type="button" disabled={songPage === songPageCount - 1}
+              onClick={() => setSongPagination({ scope: songPageScope, index: songPage + 1 })}>{translate("events.nextSongPage")}</button>
+          </nav>}
+        </div>}
       </div> : <div className="worship-content">
         {canManage && <div className="worship-toolbar"><span>{translate("events.planTemplatesHelp")}</span><button className="button button-primary" type="button" onClick={() => setPlanDraft(emptyPlan())}><Plus size={15} />{translate("events.addTemplate")}</button></div>}
         {planDraft && canManage ? <form className="worship-editor" onSubmit={(event) => void savePlan(event)}>
           <div className="worship-editor-heading"><h3>{planDraft.id ? planDraft.name : translate("events.addTemplate")}</h3><button className="icon-button" type="button" aria-label={translate("events.close")} onClick={() => setPlanDraft(null)}><X size={17} /></button></div>
           <label>{translate("events.templateName")}<input required maxLength={160} value={planDraft.name} onChange={(event) => setPlanDraft((current) => current ? { ...current, name: event.target.value } : current)} /></label>
+          <ServiceEventDefaultsFields departmentId={departmentId} contacts={contacts} value={planDraft.eventDefaults}
+            onChange={eventDefaults => setPlanDraft(current => current && { ...current, eventDefaults })} />
           <label>{translate("events.templateDescription")}<textarea rows={2} maxLength={1000} value={planDraft.description ?? ""} onChange={(event) => setPlanDraft((current) => current ? { ...current, description: event.target.value } : current)} /></label>
-          <div className="worship-section-heading"><strong>{translate("events.planPositions")}</strong><button className="button button-secondary" type="button" onClick={() => setPlanDraft((current) => current ? { ...current, positions: [...current.positions, { name: "" }] } : current)}><Plus size={14} />{translate("events.addPosition")}</button></div>
-          {planDraft.positions.map((position, index) => <div className="worship-position" key={index}><input aria-label={translate("events.planPositions")} required maxLength={80} value={position.name} onChange={(event) => updatePlanPosition(index, event.target.value)} /><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removePlanPosition(index)}><Trash2 size={14} /></button></div>)}
-          <div className="worship-section-heading"><strong>{translate("events.planItems")}</strong><button className="button button-secondary" type="button" onClick={() => setPlanDraft((current) => current ? { ...current, items: [...current.items, { title: "" }] } : current)}><Plus size={14} />{translate("events.addPlanItem")}</button></div>
+          <div className="form-row">
+            {(planCalendars.loading || planCalendars.calendars.length > 0 || planDraft.calendarId) && <label>{translate("events.templateCalendar")}
+              <select value={planDraft.calendarId ?? ""} disabled={busy || planCalendars.loading} onChange={event => {
+                const calendarId = event.target.value || null;
+                setPlanDraft(current => current ? { ...current, calendarId } : current);
+              }}>
+                <option value="">{translate("events.templateAnyCalendar")}</option>
+                {planDraft.calendarId && !planCalendars.calendars.some(calendar => calendar.id === planDraft.calendarId) && <option value={planDraft.calendarId}>
+                  {translate("events.templateCalendarUnavailable")}
+                </option>}
+                {planCalendars.calendars.map(calendar => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
+              </select>
+            </label>}
+            <label>{translate("events.templateSermonSeries")}<input maxLength={160} value={planDraft.sermonSeries ?? ""} disabled={busy}
+              onChange={event => { const sermonSeries = event.target.value; setPlanDraft(current => current ? { ...current, sermonSeries } : current); }} /></label>
+          </div>
+          {planCalendars.failed && <p role="status">{translate("events.templateCalendarsLoadFailed")} <button type="button" className="button button-secondary"
+            onClick={planCalendars.retry}>{translate("events.tryAgain")}</button></p>}
+          <div className="worship-section-heading"><strong>{translate("events.planPositions")}</strong><button className="button button-secondary" type="button" disabled={planDraft.positions.length >= 40} onClick={() => setPlanDraft((current) => current ? { ...current, positions: [...current.positions, { name: "" }] } : current)}><Plus size={14} />{translate("events.addPosition")}</button></div>
+          <StaffingRoleSlotCounts roles={staffingRoles} positions={planDraft.positions} onApply={setTemplateStaffingCount} disabled={busy} />
+          {planDraft.positions.map((position, index) => <div className="worship-position" key={index}><StaffingRolePicker roles={staffingRoles} selectedId={position.staffingRoleId} onChange={(role) => updatePlanPosition(index, role?.name ?? position.name, role)} /><input aria-label={translate("events.planPositions")} required maxLength={80} value={position.name} onChange={(event) => updatePlanPosition(index, event.target.value)} /><input aria-label="Role category" maxLength={80} placeholder="Optional category" value={position.category ?? ""} onChange={(event) => setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item) } : current)} />{qualifications.length > 0 && <label className="worship-position-qualifications">Required qualifications<select multiple aria-label={`Required qualifications for ${position.name || "this role"}`} value={position.qualificationIds ?? []} onChange={(event) => { const qualificationIds = Array.from(event.currentTarget.selectedOptions, (option) => option.value); setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) => itemIndex === index ? { ...item, qualificationIds } : item) } : current); }}>{qualifications.map((item) => <option key={item.id} value={item.id}>{item.category} · {item.name}</option>)}</select></label>}<button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => removePlanPosition(index)}><Trash2 size={14} /></button>
+            <label className="worship-position-swap"><input type="checkbox" checked={position.swapAllowed !== false}
+              onChange={(event) => setPlanDraft((current) => current ? { ...current, positions: current.positions.map((item, itemIndex) =>
+                itemIndex === index ? { ...item, swapAllowed: event.target.checked } : item) } : current)} />{translate("events.allowRoleSwaps")}</label>
+          </div>)}
+          <div className="worship-section-heading"><strong>{translate("events.planItems")}</strong><ServicePlanTimingBoundary items={planDraft.items} onChange={(items) => setPlanDraft((current) => current ? { ...current, items } : current)} /><button className="button button-secondary" type="button" onClick={() => setPlanDraft((current) => current ? { ...current, items: normalizeServicePlanTiming(current.items, [...current.items, { title: "" }]) } : current)}><Plus size={14} />{translate("events.addPlanItem")}</button>
+            <button className="button button-secondary" type="button" disabled={planDraft.items.length >= 100}
+              onClick={() => setPlanDraft(current => current ? { ...current,
+                items: normalizeServicePlanTiming(current.items, [...current.items, { title: "", isSectionHeading: true }]),
+              } : current)}><Plus size={14} />{translate("events.addHeading")}</button></div>
           {planDraft.items.map((item, index) => {
             const selectedSong = songs.find((song) => song.id === item.songId);
-            return <div className="worship-plan-item" key={index}><div className="worship-plan-item-heading"><strong>{translate("events.planItems")} {index + 1}</strong><div><button className="community-row-action" type="button" aria-label={`${translate("events.planItems")} ${translate("events.add")}`} disabled={index === 0} onClick={() => setPlanDraft((current) => { if (!current) return current; const items = [...current.items]; [items[index - 1], items[index]] = [items[index], items[index - 1]]; return { ...current, items }; })}><ArrowUp size={14} /></button><button className="community-row-action" type="button" aria-label={`${translate("events.planItems")} ${translate("events.add")}`} disabled={index === planDraft.items.length - 1} onClick={() => setPlanDraft((current) => { if (!current) return current; const items = [...current.items]; [items[index], items[index + 1]] = [items[index + 1], items[index]]; return { ...current, items }; })}><ArrowDown size={14} /></button><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} onClick={() => setPlanDraft((current) => current ? { ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) } : current)}><Trash2 size={14} /></button></div></div>
-              <div className="form-row"><label>{translate("events.chooseSong")}<select value={item.songId ?? ""} onChange={(event) => { const song = songs.find((candidate) => candidate.id === event.target.value); updatePlanItem(index, { songId: song?.id, arrangementId: undefined, title: song?.title ?? item.title }); }}><option value="">{translate("events.noSong")}</option>{songs.filter((song) => song.active).map((song) => <option key={song.id} value={song.id}>{song.title}</option>)}</select></label>{selectedSong && <label>{translate("events.arrangement")}<select value={item.arrangementId ?? ""} onChange={(event) => updatePlanItem(index, { arrangementId: event.target.value || undefined })}><option value="">{translate("events.noSong")}</option>{selectedSong.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => <option key={arrangement.id} value={arrangement.id}>{arrangement.name}{arrangement.key ? ` · ${arrangement.key}` : ""}</option>)}</select></label>}</div>
-              <div className="form-row"><label>{translate("events.planItems")}<input required maxLength={160} value={item.title} onChange={(event) => updatePlanItem(index, { title: event.target.value })} /></label><label>{translate("events.startTime")}<input type="time" value={item.startTime ?? ""} onChange={(event) => updatePlanItem(index, { startTime: event.target.value || undefined })} /></label><label>{translate("events.minutes")}<input type="number" min="1" max="1440" value={item.durationMinutes ?? ""} onChange={(event) => updatePlanItem(index, { durationMinutes: event.target.value ? Number(event.target.value) : undefined })} /></label></div>
-              <label>{translate("events.responsiblePosition")}<select value={item.position ?? ""} onChange={(event) => updatePlanItem(index, { position: event.target.value || undefined })}><option value="">{translate("events.noPosition")}</option>{planDraft.positions.filter((position) => position.name.trim()).map((position, positionIndex) => <option key={positionIndex} value={position.name}>{position.name}</option>)}</select></label><label>{translate("events.itemNotes")}<input maxLength={500} value={item.notes ?? ""} onChange={(event) => updatePlanItem(index, { notes: event.target.value })} /></label>
+            return <div className="worship-plan-item" key={index} {...runSheetOrdering.row(index)}><div className="worship-plan-item-heading"><strong>{translate(item.isSectionHeading ? "events.headingTitle" : "events.planItems")} {index + 1}</strong><div><RunSheetRowActions index={index} item={item} ordering={runSheetOrdering} /><button className="community-row-action" type="button" aria-label={`${translate("events.planItems")} ${translate("events.add")}`} disabled={index === 0} onClick={() => movePlanItem(index, index - 1)}><ArrowUp size={14} /></button><button className="community-row-action" type="button" aria-label={`${translate("events.planItems")} ${translate("events.add")}`} disabled={index === planDraft.items.length - 1} onClick={() => movePlanItem(index, index + 1)}><ArrowDown size={14} /></button><button className="community-row-action community-row-delete" type="button" aria-label={translate("events.remove")} disabled={item.songRestricted} onClick={() => removePlanItem(index)}><Trash2 size={14} /></button></div></div>
+              {item.isSectionHeading
+                ? <ServicePlanHeadingEditor item={item} duration={planHeadingDurations.get(index) ?? 0} onChange={patch => updatePlanItem(index, patch)} />
+                : <><label>Section (optional)<input maxLength={80} value={item.section ?? ""} onChange={(event) => updatePlanItem(index, { section: event.target.value })} /></label>
+              <div className="form-row"><label>{translate("events.chooseSong")}<select value={item.songId ?? ""} disabled={item.songRestricted} onChange={(event) => { const song = songs.find((candidate) => candidate.id === event.target.value); updatePlanItem(index, servicePlanSongPatch(item, song)); }}><option value="">{translate("events.noSong")}</option>{songs.filter((song) => song.active).map((song) => <option key={song.id} value={song.id}>{song.title}</option>)}</select></label>{selectedSong && <label>{translate("events.arrangement")}<select value={item.arrangementId ?? ""} onChange={(event) => updatePlanItem(index, servicePlanArrangementPatch(item, selectedSong, event.target.value || undefined))}><option value="">{translate("events.noSong")}</option>{selectedSong.arrangements.filter((arrangement) => arrangement.active).map((arrangement) => <option key={arrangement.id} value={arrangement.id}>{arrangement.name}{arrangement.key ? ` · ${arrangement.key}` : ""}</option>)}</select></label>}</div>
+              <div className="form-row"><label>{translate("events.planItems")}<input required maxLength={160} readOnly={item.songRestricted} value={item.title} onChange={(event) => updatePlanItem(index, { title: event.target.value })} /></label><label>{translate("events.startTime")}<input type="time" value={item.startTime ?? ""} onChange={(event) => updatePlanItem(index, { startTime: event.target.value || undefined })} /></label><label>{translate("events.minutes")}<input type="number" min={item.songId || item.songRestricted ? 0 : 1} max="1440" value={item.durationMinutes ?? ""} onChange={(event) => updatePlanItem(index, { durationMinutes: event.target.value ? Number(event.target.value) : undefined })} /></label></div>
+              <UseArrangementDuration item={item} songs={songs} onUse={durationMinutes => updatePlanItem(index, { durationMinutes })} />
+              <label>{translate("events.itemNotes")}<input maxLength={500} readOnly={item.songRestricted} value={item.notes ?? ""} onChange={(event) => updatePlanItem(index, { notes: event.target.value })} /></label><ServicePlanResponsibilityEditor item={item} contacts={contacts} roles={planDraft.positions} onChange={(patch) => updatePlanItem(index, patch)} /></>}
             </div>;
           })}
           <div className="form-actions">{planDraft.id && <button className="button button-danger" type="button" disabled={busy} onClick={() => { const current = plans.find((plan) => plan.id === planDraft.id); if (current) void archivePlan(current); }}><Trash2 size={14} />{translate("events.archiveTemplate")}</button>}<button className="button button-secondary" type="button" onClick={() => setPlanDraft(null)}>{translate("events.cancel")}</button><button className="button button-primary" type="submit" disabled={busy}>{translate("events.saveTemplate")}</button></div>
-        </form> : <div className="worship-list">{plans.map((plan) => <article className="worship-list-item" key={plan.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{plan.name}</strong>{plan.description && <small>{plan.description}</small>}<small>{plan.positions.map((position) => position.name).join(" · ")}</small><small>{plan.items.map((item) => item.title).join(" → ")}</small></div>{canManage && <button className="button button-secondary" type="button" onClick={() => setPlanDraft({ ...plan, positions: plan.positions.map((position) => ({ ...position })), items: plan.items.map((item) => ({ ...item })) })}>{translate("events.editTemplate")}</button>}</article>)}{plans.length === 0 && <p className="community-empty">{translate("events.noTemplates")}</p>}</div>}
+        </form> : <div className="worship-list">{plans.map((plan) => <article className="worship-list-item" key={plan.id}><div className="worship-list-icon"><Music2 size={18} /></div><div className="worship-list-info"><strong>{plan.name}</strong>{plan.description && <small>{plan.description}</small>}
+          {plan.calendarId && <small>{translate("events.templateCalendar")} · {planCalendars.calendars.find(calendar => calendar.id === plan.calendarId)?.name
+            ?? translate("events.templateCalendarUnavailable")}</small>}
+          {plan.sermonSeries && <small>{translate("events.templateSermonSeries")} · {plan.sermonSeries}</small>}
+          <small>{plan.positions.map((position) => position.name).join(" · ")}</small><small>{plan.items.map((item) => item.title).join(" → ")}</small></div>{canManage && plan.items.length > 0 && <button className="button button-secondary" type="button" onClick={() => { if (!openServicePlanPrint({ title: plan.name, context: plan.description, plan: plan.items, songs, responsiblesForItem: (item) => servicePlanContactNames(item, contacts) })) onNotice("Allow pop-ups to print the service plan template."); }}>Print template</button>}{canManage && <button className="button button-secondary" type="button" onClick={() => setPlanDraft({ ...plan, positions: plan.positions.map((position) => ({ ...position, qualificationIds: position.qualificationIds ? [...position.qualificationIds] : undefined })), items: plan.items.map((item) => ({ ...item })) })}>{translate("events.editTemplate")}</button>}</article>)}{plans.length === 0 && <p className="community-empty">{translate("events.noTemplates")}</p>}</div>}
       </div>}
       <div className="form-actions worship-footer"><button className="button button-secondary" type="button" onClick={onClose}>{translate("events.close")}</button></div>
     </section>
   </div>;
 }
-

@@ -5,10 +5,10 @@ import type { Socket } from "node:net";
 const websocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const maxFrameBytes = 64 * 1024;
 
-export type RealtimeIdentity = { id: string; role: string };
+export type RealtimeIdentity = { id: string; role: string; sessionHash?: string; accessDeadline?: number };
 export type RealtimeMessageContext = { userId: string; departmentId: string };
 export type RealtimeMessageHandler = (context: RealtimeMessageContext, payload: unknown) => void | Promise<void>;
-type RealtimeClient = { socket: Socket; userId: string; departmentId: string; buffer: Buffer; lastPongAt: number; heartbeat: NodeJS.Timeout; messageWindowAt: number; messageCount: number };
+type RealtimeClient = { socket: Socket; identity: RealtimeIdentity; ready: boolean; userId: string; departmentId: string; buffer: Buffer; lastPongAt: number; heartbeat: NodeJS.Timeout; expiryTimer?: NodeJS.Timeout; messageWindowAt: number; messageCount: number };
 type Authenticate = (request: IncomingMessage) => Promise<RealtimeIdentity | null>;
 type Authorize = (identity: RealtimeIdentity, departmentId: string) => Promise<boolean>;
 type IsOriginAllowed = (request: IncomingMessage, origin: string | undefined) => boolean;
@@ -52,14 +52,22 @@ export class RealtimeHub {
     private readonly authenticate: Authenticate,
     private readonly authorize: Authorize,
     private readonly isOriginAllowed: IsOriginAllowed,
+    private readonly options: {path?: string; revalidate?: boolean} = {},
   ) {
     this.server.on("upgrade", this.onUpgrade);
   }
 
-  publish(topic: string, departmentId: string, payload?: unknown) {
+  publish(topic: string, departmentId: string, payload?: unknown, userId?: string) {
     const message = Buffer.from(JSON.stringify({ topic, departmentId, payload }));
     for (const client of this.clients) {
-      if (client.departmentId === departmentId && !client.socket.destroyed) writeFrame(client.socket, 1, message);
+      if (client.ready && client.departmentId === departmentId && (!userId || client.userId === userId)) this.deliver(client,message);
+    }
+  }
+
+  publishAll(topic: string, payload?: unknown) {
+    const message = Buffer.from(JSON.stringify({ topic, departmentId: "*", payload }));
+    for (const client of this.clients) {
+      if (client.ready) this.deliver(client,message);
     }
   }
 
@@ -73,16 +81,56 @@ export class RealtimeHub {
     };
   }
 
+  disconnectUser(userId: string) {
+    for (const client of this.clients) {
+      if (client.userId === userId) { this.disconnect(client); client.socket.destroy(); }
+    }
+  }
+
+  disconnectSession(sessionHash: string) {
+    for (const client of this.clients) {
+      if (client.identity.sessionHash === sessionHash) { this.disconnect(client); client.socket.destroy(); }
+    }
+  }
+
+  disconnectAll() {
+    for (const client of this.clients) { this.disconnect(client); client.socket.destroy(); }
+  }
+
   close() {
     this.server.off("upgrade", this.onUpgrade);
-    for (const client of this.clients) this.disconnect(client);
+    this.disconnectAll();
+  }
+
+  private withinAccessDeadline(client: RealtimeClient) {
+    if (client.identity.accessDeadline===undefined || performance.now()<client.identity.accessDeadline) return true;
+    this.disconnect(client);
+    client.socket.destroy();
+    return false;
+  }
+
+  private scheduleAccessExpiry(client: RealtimeClient) {
+    if (client.identity.accessDeadline===undefined || !this.withinAccessDeadline(client)) return;
+    const remaining=client.identity.accessDeadline-performance.now();
+    client.expiryTimer=setTimeout(()=>this.scheduleAccessExpiry(client),Math.max(1,Math.min(Math.ceil(remaining),2_147_483_647)));
+    client.expiryTimer.unref();
+  }
+
+  private deliver(client: RealtimeClient,message:Buffer) {
+    if (!client.ready || client.socket.destroyed || !this.withinAccessDeadline(client)) return;
+    if (client.identity.accessDeadline===undefined) { writeFrame(client.socket,1,message); return; }
+    // Do not deliver protected updates after a managed grant revocation even
+    // before the next heartbeat. Ordinary sessions retain their usual path.
+    void this.stillAuthorized(client).then(allowed=>{
+      if (allowed && client.ready && this.clients.has(client) && !client.socket.destroyed && this.withinAccessDeadline(client)) writeFrame(client.socket,1,message);
+    });
   }
 
   private onUpgrade = (request: IncomingMessage, socket: Socket, head: Buffer) => {
     let url: URL;
     try { url = new URL(request.url ?? "/", "http://localhost"); }
     catch { return; }
-    if (url.pathname !== "/api/realtime") return;
+    if (url.pathname !== (this.options.path ?? "/api/realtime")) return;
     void this.accept(request, socket, head, url);
   };
 
@@ -112,16 +160,14 @@ export class RealtimeHub {
     let allowed = false;
     try { allowed = await this.authorize(identity, departmentId); }
     catch { allowed = false; }
-    if (!allowed) {
+    if (!allowed || (identity.accessDeadline!==undefined && identity.accessDeadline<=performance.now())) {
       reject(socket, 403, "You do not have access to this location.");
       return;
     }
     if (socket.destroyed) return;
 
-    const acceptKey = createHash("sha1").update(key + websocketGuid).digest("base64");
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey}\r\n\r\n`);
     const client: RealtimeClient = {
-      socket,
+      socket, identity, ready: false,
       userId: identity.id,
       departmentId,
       buffer: Buffer.from(head),
@@ -129,21 +175,32 @@ export class RealtimeHub {
       messageWindowAt: Date.now(),
       messageCount: 0,
       heartbeat: setInterval(() => {
-        if (socket.destroyed) return;
+        if (socket.destroyed || !client.ready || !this.withinAccessDeadline(client)) return;
         if (Date.now() - client.lastPongAt > 60_000) return socket.destroy();
+        if (this.options.revalidate) void this.stillAuthorized(client);
         writeFrame(socket, 9, Buffer.alloc(0));
       }, 25_000),
     };
     client.heartbeat.unref();
     this.clients.add(client);
-    socket.on("data", (chunk: Buffer) => this.consume(client, chunk));
+    this.scheduleAccessExpiry(client);
     socket.on("close", () => this.disconnect(client));
     socket.on("error", () => this.disconnect(client));
+    // Make the pending client visible to revocation before checking again. This
+    // closes the gap between initial authorization and registration; until then
+    // it receives no messages and no WebSocket frames.
+    if (this.options.revalidate && !await this.stillAuthorized(client, true)) return;
+    if (socket.destroyed || !this.clients.has(client) || !this.withinAccessDeadline(client)) return;
+    client.ready = true;
+    const acceptKey = createHash("sha1").update(key + websocketGuid).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey}\r\n\r\n`);
+    socket.on("data", (chunk: Buffer) => this.consume(client, chunk));
     if (client.buffer.length) this.consume(client, Buffer.alloc(0));
     writeFrame(socket, 1, Buffer.from(JSON.stringify({ topic: "realtime:connected", departmentId })));
   }
 
   private consume(client: RealtimeClient, chunk: Buffer) {
+    if (!this.withinAccessDeadline(client)) return;
     client.buffer = Buffer.concat([client.buffer, chunk]);
     while (client.buffer.length >= 2) {
       const first = client.buffer[0]!;
@@ -191,14 +248,33 @@ export class RealtimeHub {
     if (typeof candidate.topic !== "string" || candidate.topic.length > 120) return client.socket.destroy();
     const handlers = this.messageHandlers.get(candidate.topic);
     if (!handlers) return;
-    for (const handler of handlers) {
-      void Promise.resolve(handler({ userId: client.userId, departmentId: client.departmentId }, candidate.payload)).catch(() => undefined);
-    }
+    const dispatch = () => {
+      if (!client.ready || client.socket.destroyed || !this.clients.has(client) || !this.withinAccessDeadline(client)) return;
+      for (const handler of handlers) {
+        void Promise.resolve(handler({ userId: client.userId, departmentId: client.departmentId }, candidate.payload)).catch(() => undefined);
+      }
+    };
+    if (this.options.revalidate) void this.stillAuthorized(client).then(allowed => { if (allowed) dispatch(); });
+    else dispatch();
+  }
+
+  private async stillAuthorized(client: RealtimeClient, handshake = false) {
+    if (!this.withinAccessDeadline(client)) return false;
+    let allowed = false;
+    try { allowed = await this.authorize(client.identity, client.departmentId); }
+    catch { /* Authorization failures are fail-closed. */ }
+    if (!this.clients.has(client) || client.socket.destroyed || !this.withinAccessDeadline(client)) return false;
+    if (allowed) return true;
+    this.disconnect(client);
+    if (handshake) reject(client.socket, 403, "You do not have access to this location.");
+    else client.socket.destroy();
+    return false;
   }
 
   private disconnect(client: RealtimeClient) {
     if (!this.clients.delete(client)) return;
     clearInterval(client.heartbeat);
+    if (client.expiryTimer) clearTimeout(client.expiryTimer);
   }
 }
 

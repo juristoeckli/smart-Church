@@ -1,0 +1,80 @@
+import { useState } from "react";
+import type { Contact } from "@smart-church/contracts";
+import { getActiveLanguage } from "./i18n";
+
+export type VolunteerQualification = {
+  id: string;
+  name: string;
+  category: string;
+  active: boolean;
+  contactIds: string[];
+  expirations?: Record<string, string>;
+  requiresVerification?: boolean;
+  verifiedContactIds?: string[];
+};
+
+type Status = "expired" | "expiring" | "verification";
+const statusLabels: Record<Status, string> = {
+  expired: "Expired", expiring: "Expiring soon", verification: "Verification required",
+};
+
+export function VolunteerQualificationReview({ qualifications, contacts, today, onReview }: {
+  qualifications: VolunteerQualification[];
+  contacts: Contact[];
+  today: string;
+  onReview: (qualificationId: string, contactId: string, status: Status) => void;
+}) {
+  const [filter, setFilter] = useState<Status | "all">("all");
+  const [days, setDays] = useState(30);
+  const [search, setSearch] = useState("");
+  const [limit, setLimit] = useState(25);
+  const end = new Date(Date.parse(today + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
+  const members = new Map(contacts.filter(person => person.status === "member" && !person.archivedAt).map(person => [person.id, person]));
+  const query = search.trim().toLocaleLowerCase();
+  const rows = qualifications.filter(qualification => qualification.active).flatMap(qualification => {
+    const verified = new Set(qualification.verifiedContactIds);
+    return qualification.contactIds.flatMap(contactId => {
+      const person = members.get(contactId);
+      if (!person) return [];
+      const personName = [person.firstName, person.lastName].filter(Boolean).join(" ");
+      const matches = [personName, qualification.name, qualification.category].some(value => value.toLocaleLowerCase().includes(query));
+      if (!matches) return [];
+      const expiresOn = qualification.expirations?.[contactId];
+      const statuses: Status[] = [];
+      if (expiresOn && expiresOn < today) statuses.push("expired");
+      else if (expiresOn && expiresOn <= end) statuses.push("expiring");
+      if (qualification.requiresVerification && !verified.has(contactId)) statuses.push("verification");
+      return statuses.length && (filter === "all" || statuses.includes(filter))
+        ? [{ contactId, personName, qualification, expiresOn, statuses }] : [];
+    });
+  }).sort((a, b) => Number(b.statuses.includes("expired")) - Number(a.statuses.includes("expired"))
+    || (a.expiresOn ?? "9999-12-31").localeCompare(b.expiresOn ?? "9999-12-31")
+    || a.personName.localeCompare(b.personName) || a.qualification.name.localeCompare(b.qualification.name));
+  const dateFormat = new Intl.DateTimeFormat(getActiveLanguage(), { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+
+  return <details className="qualification-verification">
+    <summary>Qualifications needing attention</summary>
+    <div className="qualification-review-controls">
+      <label>Status<select value={filter} onChange={event => { setFilter(event.currentTarget.value as typeof filter); setLimit(25); }}>
+        <option value="all">All statuses</option>
+        {Object.entries(statusLabels).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+      </select></label>
+      <label>Expiration window<select value={days} onChange={event => { setDays(Number(event.currentTarget.value)); setLimit(25); }}>
+        {[14, 30, 90].map(value => <option key={value} value={value}>Next {value} days</option>)}
+      </select></label>
+      <label>Find a qualification or volunteer<input type="search" value={search} onChange={event => { setSearch(event.currentTarget.value); setLimit(25); }} /></label>
+    </div>
+    {!rows.length && <p>No qualifications match this review.</p>}
+    {rows.length > 0 && <ul className="qualification-review-list">
+      {rows.slice(0, limit).map(({ contactId, personName, qualification, expiresOn, statuses }) => <li key={qualification.id + ":" + contactId}>
+        <div><strong>{personName}</strong><span>{qualification.name} · {qualification.category}</span>
+          {expiresOn && <span>Expires {dateFormat.format(new Date(expiresOn + "T00:00:00Z"))}</span>}
+        </div>
+        <div>{statuses.map(status => <button key={status} className="button button-secondary" type="button"
+          aria-label={`${statusLabels[status]} · ${personName} · ${qualification.name}`}
+          onClick={() => onReview(qualification.id, contactId, status)}>{statusLabels[status]}</button>)}</div>
+      </li>)}
+    </ul>}
+    {rows.length > limit && <button className="button button-secondary" type="button" onClick={() => setLimit((current) => current + 25)}>Show more qualifications</button>}
+  </details>;
+}

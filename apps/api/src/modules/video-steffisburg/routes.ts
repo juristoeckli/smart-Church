@@ -1,11 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { ServicePlanItem } from "@smart-church/contracts";
+import { readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "../../worship-agenda-song-access.js";
 import { readFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { ModuleServerContext } from "../module-sdk.js";
 import { registerVideoSteffisburgReplication } from "./replication.js";
 import { BmdConverterWorker } from "./bmd-converter-worker.js";
-import { addYoutubeVideoToPlaylist, createYoutubeBroadcast, decryptYoutubeToken, deleteYoutubeBroadcast, encryptYoutubeToken, ensureYoutubeTokenKey, exchangeYoutubeCode, refreshYoutubeAccessToken, setYoutubeVideoUnlisted, transitionYoutubeBroadcast, updateYoutubeBroadcast, youtubeApi, youtubeAuthorizationUrl, youtubeChannel, youtubeOAuthConfigured, youtubePlaylists } from "./youtube.js";
+import { addYoutubeVideoToPlaylist, bindYoutubeBroadcastToStream, createYoutubeBroadcast, decryptYoutubeToken, deleteYoutubeBroadcast, encryptYoutubeToken, ensureYoutubeTokenKey, exchangeYoutubeCode, refreshYoutubeAccessToken, setYoutubeVideoUnlisted, transitionYoutubeBroadcast, updateYoutubeBroadcast, youtubeApi, youtubeAuthorizationUrl, youtubeChannel, youtubeOAuthConfigured, youtubePlaylists } from "./youtube.js";
 
 type VideoPermission = "video_basic" | "streaming_operator" | "stream_admin" | "routing_user" | "routing_admin";
 const videoPostOperations = new Set(["command", "restart-site", "encoder-settings", "videohub-route", "videohub-presets"]);
@@ -59,8 +61,18 @@ function youtubeMonitorUrl(embedHtml?: string) {
   try {
     const url = new URL(source, "https://www.youtube.com");
     if (!["www.youtube.com", "youtube.com", "www.youtube-nocookie.com"].includes(url.hostname) || !url.pathname.startsWith("/embed/")) return null;
+    // Keep YouTube's monitor URL intact: it is generated for this broadcast,
+    // and extra player parameters can interfere with its private preview mode.
     return url.toString();
   } catch { return null; }
+}
+
+function assignedSpeakerName(position: { name: string; contactId?: string; sourceAssigneeName?: string }, speakers: Map<string, string>) {
+  const linkedName = position.contactId ? speakers.get(position.contactId) : undefined;
+  if (linkedName) return linkedName;
+  if (position.sourceAssigneeName?.trim()) return position.sourceAssigneeName.trim();
+  const separator = position.name.indexOf(" — ");
+  return separator >= 0 ? position.name.slice(separator + 3).trim() : "";
 }
 
 export function registerModuleRoutes(app: FastifyInstance, context: ModuleServerContext) {
@@ -183,7 +195,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const connection = await youtubeConnection(departmentId);
     if (!connection) throw new Error("Connect a YouTube channel before scheduling this stream.");
     const settings = await youtubeOAuthSettings(departmentId);
-    const oauthClientId = connection.oauth_client_id || settings.clientId;
+    if (connection.oauth_client_id && settings.clientId && connection.oauth_client_id !== settings.clientId) {
+      throw new Error("The YouTube OAuth client changed. Reconnect the YouTube channel from Video overview to refresh its credentials.");
+    }
+    const oauthClientId = settings.clientId;
     if (!oauthClientId || !settings.clientSecret || !process.env.SMART_CHURCH_VIDEO_STEFFISBURG_YOUTUBE_TOKEN_KEY?.trim()) throw new Error("Configure the YouTube client ID and secret in Video module settings.");
     return refreshYoutubeAccessToken(decryptYoutubeToken(connection.encrypted_refresh_token), oauthClientId, settings.clientSecret);
   }
@@ -260,11 +275,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
   }
 
-  async function currentOrNextService(departmentId: string) {
+  async function currentOrNextService(departmentId: string, userId: string) {
     const result = await pool!.query<{
       id: string; title: string; event_date: string; start_time: string; end_time: string | null;
-      description: string | null; positions: Array<{ name: string; contactId?: string }>;
-      time_plan: Array<{ title: string; notes?: string }>; is_current: boolean;
+      description: string | null; positions: Array<{ name: string; contactId?: string; sourceAssigneeName?: string }>;
+      time_plan: ServicePlanItem[]; is_current: boolean;
       starts_at_epoch: string; source_system: string | null;
     }>(
       `SELECT e.id, e.title, e.event_date::text, to_char(e.start_time, 'HH24:MI') AS start_time,
@@ -292,8 +307,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       ? await pool!.query<{ id: string; first_name: string; last_name: string }>("SELECT id, first_name, last_name FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[])", [departmentId, speakerIds])
       : { rows: [] as Array<{ id: string; first_name: string; last_name: string }> };
     const speakers = new Map(contacts.rows.map((contact) => [contact.id, `${contact.first_name} ${contact.last_name}`.trim()]));
-    const speaker = speakerPositions.map((position) => position.contactId ? speakers.get(position.contactId) : "").filter(Boolean).join(", ");
-    const themeItem = (event.time_plan ?? []).find((item) => /^(theme|thema)\b/i.test(item.title.trim()));
+    const speaker = speakerPositions.map((position) => assignedSpeakerName(position, speakers)).filter(Boolean).join(", ");
+    const access = await readWorshipAgendaSongAccess(pool!, departmentId, userId, [event.time_plan ?? []]);
+    const themeItem = sanitizeWorshipAgendaSongs(event.time_plan ?? [], access, event.id).find(item => /^(theme|thema)\b/i.test(item.title.trim()));
     const theme = themeItem ? (themeItem.notes?.trim() || themeItem.title.replace(/^(theme|thema)\s*:?\s*/i, "")) : (event.description ?? "").slice(0, 300);
     return {
       id: event.id, title: event.title, eventDate: event.event_date, startTime: event.start_time,
@@ -303,11 +319,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     };
   }
 
-  async function previousAndFollowingServices(departmentId: string) {
+  async function previousAndFollowingServices(departmentId: string, userId: string) {
     const result = await pool!.query<{
       relation: "previous" | "following"; id: string; title: string; event_date: string; start_time: string; end_time: string | null;
-      description: string | null; positions: Array<{ name: string; contactId?: string }>;
-      time_plan: Array<{ title: string; notes?: string }>; is_current: boolean;
+      description: string | null; positions: Array<{ name: string; contactId?: string; sourceAssigneeName?: string }>;
+      time_plan: ServicePlanItem[]; is_current: boolean;
       starts_at_epoch: string; source_system: string | null;
     }>(
       `WITH eligible AS (
@@ -340,6 +356,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       [departmentId],
     );
     const eventRows = result.rows;
+    const access = await readWorshipAgendaSongAccess(pool!, departmentId, userId, eventRows.map(event => event.time_plan ?? []));
     const speakerPositions = eventRows.flatMap((event) => (event.positions ?? []).filter((position) => /speaker|preach|predig|pastor|minister|sermon/i.test(position.name)));
     const speakerIds = [...new Set(speakerPositions.flatMap((position) => position.contactId ? [position.contactId] : []))];
     const contacts = speakerIds.length
@@ -348,8 +365,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const speakers = new Map(contacts.rows.map((contact) => [contact.id, `${contact.first_name} ${contact.last_name}`.trim()]));
     return eventRows.map((event) => {
       const positions = (event.positions ?? []).filter((position) => /speaker|preach|predig|pastor|minister|sermon/i.test(position.name));
-      const speaker = positions.map((position) => position.contactId ? speakers.get(position.contactId) : "").filter(Boolean).join(", ");
-      const themeItem = (event.time_plan ?? []).find((item) => /^(theme|thema)\b/i.test(item.title.trim()));
+      const speaker = positions.map((position) => assignedSpeakerName(position, speakers)).filter(Boolean).join(", ");
+      const themeItem = sanitizeWorshipAgendaSongs(event.time_plan ?? [], access, event.id).find(item => /^(theme|thema)\b/i.test(item.title.trim()));
       const theme = themeItem ? (themeItem.notes?.trim() || themeItem.title.replace(/^(theme|thema)\s*:?\s*/i, "")) : (event.description ?? "").slice(0, 300);
       return {
         id: event.id, title: event.title, eventDate: event.event_date, startTime: event.start_time,
@@ -362,7 +379,35 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   async function scheduleYoutubeBroadcast(departmentId: string, stream: { title: string; description: string; scheduledStartAt: string; privacyStatus: "private" | "unlisted" | "public" }) {
     const accessToken = await youtubeAccessToken(departmentId);
-    return createYoutubeBroadcast(accessToken, { title: stream.title, description: stream.description, scheduledStartTime: stream.scheduledStartAt, privacyStatus: stream.privacyStatus });
+    const streamKeys: Array<{ id?: string; snippet?: { title?: string } }> = [];
+    let pageToken = "";
+    do {
+      const query = new URLSearchParams({ part: "id,snippet,contentDetails", mine: "true", maxResults: "50", ...(pageToken ? { pageToken } : {}) });
+      const page = await youtubeApi<{ items?: Array<{ id?: string; snippet?: { title?: string } }>; nextPageToken?: string }>(accessToken, `liveStreams?${query}`);
+      streamKeys.push(...(page.items ?? []));
+      pageToken = page.nextPageToken ?? "";
+    } while (pageToken && streamKeys.length < 500);
+
+    const matchingKeys = streamKeys.filter((key) => key.id && key.snippet?.title?.trim() === "BMD Streamingencoder 4K");
+    if (matchingKeys.length !== 1) {
+      throw new Error(matchingKeys.length
+        ? "YouTube has multiple reusable streams named 'BMD Streamingencoder 4K'. Rename or remove duplicates so the correct stream key can be selected."
+        : "The reusable YouTube stream 'BMD Streamingencoder 4K' was not found. Create or restore it in YouTube Studio before scheduling events.");
+    }
+
+    const broadcast = await createYoutubeBroadcast(accessToken, { title: stream.title, description: stream.description, scheduledStartTime: stream.scheduledStartAt, privacyStatus: stream.privacyStatus });
+    try {
+      await bindYoutubeBroadcastToStream(accessToken, broadcast.id, matchingKeys[0].id!);
+      return broadcast;
+    } catch (error) {
+      try { await deleteYoutubeBroadcast(accessToken, broadcast.id); }
+      catch (cleanupError) {
+        const message = error instanceof Error ? error.message : "YouTube could not bind the selected stream key.";
+        const cleanupMessage = cleanupError instanceof Error ? cleanupError.message : "unknown YouTube error";
+        throw new Error(`${message} The unbound broadcast could not be removed: ${cleanupMessage}`);
+      }
+      throw error;
+    }
   }
 
   function youtubeServiceDescription(eventDate: string, eventTime: string) {
@@ -418,29 +463,39 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const selectedDepartmentId = await activeVideoDepartment(request, reply);
     if (!selectedDepartmentId) return reply;
     try {
-      const connection = await youtubeConnection(selectedDepartmentId);
-      const remoteSync = connection ? await syncUpcomingYoutubeStreams(selectedDepartmentId) : { broadcasts: [] as YoutubeBroadcast[], created: 0, updated: 0 };
+      const [connection, oauthSettings] = await Promise.all([
+        youtubeConnection(selectedDepartmentId),
+        youtubeOAuthSettings(selectedDepartmentId),
+      ]);
+      const needsReconnect = Boolean(connection?.oauth_client_id?.trim() && oauthSettings.clientId && connection.oauth_client_id.trim() !== oauthSettings.clientId);
+      let connectionNeedsReconnect = needsReconnect;
+      const remoteSync = connection && !needsReconnect
+        ? await syncUpcomingYoutubeStreams(selectedDepartmentId).catch((error) => {
+          request.log.warn({ err: error, departmentId: selectedDepartmentId }, "Could not sync upcoming YouTube streams; local services will still be shown.");
+          connectionNeedsReconnect = true;
+          return { broadcasts: [] as YoutubeBroadcast[], created: 0, updated: 0 };
+        })
+        : { broadcasts: [] as YoutubeBroadcast[], created: 0, updated: 0 };
       const youtubeIds = remoteSync.broadcasts.flatMap((broadcast) => broadcast.id ? [broadcast.id] : []);
-      const [streams, nextEvent, adjacentEvents, oauthSettings] = await Promise.all([
+      const [streams, nextEvent, adjacentEvents] = await Promise.all([
         youtubeIds.length ? pool!.query<{ id: string; event_id: string | null; speaker: string; theme: string; youtube_broadcast_id: string; youtube_error: string | null; youtube_playlist_id: string | null; youtube_playlist_title: string | null }>(
           `SELECT id,event_id,speaker,theme,youtube_broadcast_id,youtube_error,youtube_playlist_id,youtube_playlist_title
              FROM video_planned_streams
             WHERE department_id=$1 AND youtube_broadcast_id=ANY($2::text[])`, [selectedDepartmentId, youtubeIds],
         ) : { rows: [] as Array<{ id: string; event_id: string | null; speaker: string; theme: string; youtube_broadcast_id: string; youtube_error: string | null; youtube_playlist_id: string | null; youtube_playlist_title: string | null }> },
-        currentOrNextService(selectedDepartmentId),
-        previousAndFollowingServices(selectedDepartmentId),
-        youtubeOAuthSettings(selectedDepartmentId),
+        currentOrNextService(selectedDepartmentId, request.authenticatedUser!.id),
+        previousAndFollowingServices(selectedDepartmentId, request.authenticatedUser!.id),
       ]);
       const streamByBroadcastId = new Map(streams.rows.map((stream) => [stream.youtube_broadcast_id, stream]));
       let playlists: Array<{ id: string; title: string }> = [];
-      if (connection) {
+      if (connection && !connectionNeedsReconnect) {
         try { playlists = await youtubePlaylists(await youtubeAccessToken(selectedDepartmentId)); }
         catch (error) { request.log.warn({ err: error }, "Could not load YouTube playlists for the stream wizard."); }
       }
       return {
         nextEvent,
         adjacentEvents,
-        youtube: { configured: youtubeOAuthConfigured(oauthSettings.clientId, oauthSettings.clientSecret, oauthSettings.redirectUri), connected: Boolean(connection), ...(connection ? { channelId: connection.channel_id, channelTitle: connection.channel_title } : {}) },
+        youtube: { configured: youtubeOAuthConfigured(oauthSettings.clientId, oauthSettings.clientSecret, oauthSettings.redirectUri), connected: Boolean(connection) && !connectionNeedsReconnect, ...(connectionNeedsReconnect ? { needsReconnect: true } : {}), ...(connection ? { channelId: connection.channel_id, channelTitle: connection.channel_title } : {}) },
         playlists,
         streams: remoteSync.broadcasts.flatMap((broadcast) => {
           const youtubeBroadcastId = broadcast.id;
@@ -555,16 +610,19 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
   });
 
-  app.get("/api/video/youtube/past-streams", async (request, reply) => {
+  app.get<{ Querystring: { pageToken?: string } }>("/api/video/youtube/past-streams", {
+    schema: { querystring: { type: "object", additionalProperties: false, properties: { pageToken: { type: "string", maxLength: 1024 } } } },
+  }, async (request, reply) => {
     const selectedDepartmentId = await activeVideoDepartment(request, reply);
     if (!selectedDepartmentId) return reply;
-    if (!await youtubeConnection(selectedDepartmentId)) return { streams: [] };
+    if (!await youtubeConnection(selectedDepartmentId)) return { streams: [], nextPageToken: null };
     try {
       const accessToken = await youtubeAccessToken(selectedDepartmentId);
-      const query = new URLSearchParams({ part: "id,snippet,status", broadcastStatus: "completed", broadcastType: "event", maxResults: "50" });
-      const broadcasts = await youtubeApi<{ items?: YoutubeBroadcast[] }>(accessToken, `liveBroadcasts?${query}`);
+      const query = new URLSearchParams({ part: "id,snippet,status", broadcastStatus: "completed", broadcastType: "event", maxResults: "6" });
+      if (request.query.pageToken) query.set("pageToken", request.query.pageToken);
+      const broadcasts = await youtubeApi<{ items?: YoutubeBroadcast[]; nextPageToken?: string }>(accessToken, `liveBroadcasts?${query}`);
       const completed = (broadcasts.items ?? []).filter((broadcast) => broadcast.id && broadcast.snippet?.title);
-      if (!completed.length) return { streams: [] };
+      if (!completed.length) return { streams: [], nextPageToken: broadcasts.nextPageToken ?? null };
       const videoQuery = new URLSearchParams({ part: "snippet,statistics,liveStreamingDetails", id: completed.map((broadcast) => broadcast.id!).join(",") });
       const videos = await youtubeApi<{ items?: Array<{ id?: string; snippet?: { publishedAt?: string; thumbnails?: Record<string, { url?: string }> }; statistics?: { viewCount?: string; likeCount?: string }; liveStreamingDetails?: { actualStartTime?: string; actualEndTime?: string } }> }>(accessToken, `videos?${videoQuery}`);
       const videosById = new Map((videos.items ?? []).flatMap((video) => video.id ? [[video.id, video] as const] : []));
@@ -583,9 +641,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           watchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(broadcast.id!)}`,
           studioUrl: `https://studio.youtube.com/video/${encodeURIComponent(broadcast.id!)}/livestreaming`,
         };
-      }).sort((a, b) => new Date(b.sortTime).getTime() - new Date(a.sortTime).getTime()).slice(0, 6)
+      }).sort((a, b) => new Date(b.sortTime).getTime() - new Date(a.sortTime).getTime())
         .map(({ sortTime: _sortTime, ...stream }) => stream);
-      return { streams };
+      return { streams, nextPageToken: broadcasts.nextPageToken ?? null };
     } catch (error) {
       request.log.error({ err: error }, "Could not load past YouTube livestreams.");
       return reply.code(502).send({ error: error instanceof Error ? `Could not load past YouTube livestreams: ${error.message}` : "Could not load past YouTube livestreams." });
@@ -644,7 +702,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!validateMutation(request, reply)) return reply;
     const selectedDepartmentId = await activeVideoDepartment(request, reply, "stream_admin");
     if (!selectedDepartmentId) return reply;
-    const [anchor, adjacent] = await Promise.all([currentOrNextService(selectedDepartmentId), previousAndFollowingServices(selectedDepartmentId)]);
+    const [anchor, adjacent] = await Promise.all([
+      currentOrNextService(selectedDepartmentId, request.authenticatedUser!.id),
+      previousAndFollowingServices(selectedDepartmentId, request.authenticatedUser!.id),
+    ]);
     const event = [anchor, ...adjacent].find((item) => item?.id === request.body.eventId);
     if (!event) return reply.code(409).send({ error: "The selected service is no longer in the overview. Refresh the service details and try again." });
     const title = request.body.title.trim();
@@ -829,7 +890,11 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       }
     }
     try {
-      const current = await pool!.query<{ youtube_client_secret_encrypted: string | null }>("SELECT youtube_client_secret_encrypted FROM video_module_department_settings WHERE department_id=$1", [selectedDepartmentId]);
+      const current = await pool!.query<{ youtube_client_id: string; youtube_client_secret_encrypted: string | null }>("SELECT youtube_client_id, youtube_client_secret_encrypted FROM video_module_department_settings WHERE department_id=$1", [selectedDepartmentId]);
+      const currentClientId = current.rows[0]?.youtube_client_id?.trim() ?? "";
+      if (clientId && clientId !== currentClientId && !clientSecret) {
+        return reply.code(400).send({ error: "Enter the OAuth client secret when changing the client ID." });
+      }
       let encryptedSecret = current.rows[0]?.youtube_client_secret_encrypted ?? null;
       if (clientSecret) {
         if (!process.env.SMART_CHURCH_VIDEO_STEFFISBURG_YOUTUBE_TOKEN_KEY?.trim()) return reply.code(503).send({ error: "Set the module's YOUTUBE_TOKEN_KEY in the server environment before saving a client secret." });

@@ -1,0 +1,38 @@
+.website-news-tag-settings > section {
+  display: grid;
+  gap: .75rem;
+  margin-block: 1rem;
+}
+
+.website-news-tag-settings > section > :is(h4, p) {
+  margin: 0;
+}
+
+.website-news-tag-settings > section > button {
+  justify-self: start;
+}
+
+.website-news-tag-settings fieldset {
+  display: grid;
+  gap: .6rem;
+  min-inline-size: 0;
+}
+
+.website-news-tag-settings .community-upcoming-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow-wrap: anywhere;
+}
+
+.website-news-post-tags {
+  grid-column: 1 / -1;
+}
+
+.website-news-tag-settings .website-news-tag-checkbox {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.website-news-tag-settings .website-news-tag-checkbox input {
+  width: auto;
+}

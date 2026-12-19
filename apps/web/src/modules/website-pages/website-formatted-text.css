@@ -1,0 +1,50 @@
+.website-formatted-toolbar,
+.website-formatted-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .4rem;
+  margin: .5rem 0;
+}
+.website-formatted-toolbar button {
+  min-height: 2rem;
+  padding: .3rem .6rem;
+}
+.website-formatted-link label {
+  flex: 1 1 10rem;
+}
+.website-formatted-destination {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.website-formatted-managed-link {
+  color: var(--accent, LinkText);
+  text-decoration: underline;
+}
+.website-formatted-editor textarea {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  resize: vertical;
+}
+.website-formatted-help {
+  font-size: .875rem;
+}
+.website-formatted-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.website-formatted-text h2,
+.website-formatted-text h3,
+.website-formatted-text h4,
+.website-formatted-text p {
+  margin: .65em 0;
+}
+.website-formatted-text ul,
+.website-formatted-text ol {
+  margin: .65em 0;
+  padding-inline-start: 1.5em;
+}
+.website-formatted-text blockquote {
+  margin: .65em 0;
+  padding-inline-start: .8em;
+  border-inline-start: 3px solid currentColor;
+}

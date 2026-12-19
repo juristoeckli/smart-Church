@@ -1,0 +1,64 @@
+.website-image-library-layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr);
+  gap: 1rem;
+  margin-top: .8rem;
+}
+
+.website-image-library-layout ul {
+  display: grid;
+  gap: .35rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.website-image-library-layout li button {
+  display: grid;
+  gap: .15rem;
+  text-align: left;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.website-image-library-layout li button[aria-pressed="true"] { outline: .125rem solid currentColor; }
+.website-image-library-layout li span { opacity: .8; font-size: .875em; }
+.website-image-library-layout h3 { margin-block: 0 .55rem; }
+.website-image-library-layout p { margin-block: 0 .4rem; }
+
+.website-image-library-preview {
+  width: min(100%, 24rem);
+  margin: 0 0 .75rem;
+}
+
+.website-image-library-preview img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  display: block;
+  border-radius: .45rem;
+  background: var(--surface, transparent);
+}
+
+.website-image-library-preview figcaption { margin-top: .2rem; font-size: .875em; opacity: .8; }
+
+.website-image-focal-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: .65rem;
+}
+
+.website-image-focal-controls label { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.website-image-focal-controls input { grid-column: 1; width: 100%; min-width: 0; }
+.website-image-focal-controls output { grid-column: 2; }
+
+.website-image-withdraw {
+  border: 1px solid var(--line, currentColor);
+  border-radius: .45rem;
+  padding: .65rem;
+  margin-top: .65rem;
+}
+
+@media (max-width: 50rem) {
+  .website-image-library-layout { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,0 +1,27 @@
+.group-favorites-shelf {
+  margin: .65rem 0;
+}
+
+.group-favorites-shelf summary {
+  cursor: pointer;
+  margin-bottom: .45rem;
+}
+
+.group-favorites-list {
+  display: grid;
+  gap: .4rem;
+  list-style: none;
+  padding: 0;
+}
+
+.group-favorites-list li,
+.group-favorite-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .35rem;
+}
+
+.group-favorite-button[aria-pressed="true"] {
+  color: var(--ink);
+}

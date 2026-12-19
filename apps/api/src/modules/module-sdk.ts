@@ -2,6 +2,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { LocationPermission } from "@smart-church/contracts";
 import type { ManagedWorkerDiagnostics } from "../runtime-diagnostics.js";
+import { IsolatedModuleProcess } from "./isolated-module-process.js";
+
+export type ReplicationExportContext = {
+  moduleIds: ReadonlySet<string>;
+  /** Decoded, dependency-validated incoming modules, available during target checks and preparation. */
+  snapshots?: ReadonlyMap<string, unknown>;
+};
 
 export type ModuleReplicationAdapter = {
   moduleId: string;
@@ -9,21 +16,33 @@ export type ModuleReplicationAdapter = {
   schemaVersion: string;
   getSchemaVersion?: (departmentId: string) => Promise<string>;
   isEnabled: () => boolean;
-  inspect: (departmentId: string) => Promise<{ ready: boolean; blockers: string[]; recordCount: number }>;
-  exportSnapshot: (client: PoolClient, departmentId: string) => Promise<unknown>;
+  requiresSnapshot?: (departmentId: string) => Promise<boolean>;
+  inspect: (departmentId: string, context?: ReplicationExportContext) => Promise<{ ready: boolean; blockers: string[]; recordCount: number }>;
+  exportSnapshot: (client: PoolClient, departmentId: string, context?: ReplicationExportContext) => Promise<unknown>;
   prepareSnapshotForPeer?: (snapshot: unknown, sealForPeer: (plaintext: string) => string) => Promise<unknown>;
   restoreSnapshotFromPeer?: (snapshot: unknown, openForLocal: (envelope: string) => string) => Promise<unknown>;
+  restoreDependencies?: {
+    moduleIds: readonly string[];
+    validate: (snapshot: unknown, dependencies: ReadonlyMap<string, unknown>) => void | Promise<void>;
+  };
+  validateRestoreTarget?: (client: PoolClient, departmentId: string, snapshot: unknown, context: ReplicationExportContext) => Promise<void>;
+  prepareRestore?: (client: PoolClient, departmentId: string, snapshot?: unknown, context?: ReplicationExportContext) => Promise<void>;
+  // Runs after Core restores bookable resources and before it inserts their bookings.
+  restoreBeforeCoreResourceBookings?: (client: PoolClient, departmentId: string, snapshot: unknown, context: ReplicationRestoreContext) => Promise<void>;
   restoreSnapshot: (client: PoolClient, departmentId: string, snapshot: unknown, context: ReplicationRestoreContext) => Promise<{ recordCount: number }>;
   verifySnapshot: (client: PoolClient, departmentId: string, snapshot?: unknown, context?: ReplicationRestoreContext) => Promise<{ ready: boolean; blockers: string[] }>;
 };
 
 export type ReplicationRestoreContext = {
   userIdMap: Map<string, string>;
+  beforeCoreResourceBookings?: (client: PoolClient, departmentId: string) => Promise<void>;
   onCommit: (callback: () => Promise<void>) => void;
   onRollback: (callback: () => Promise<void>) => void;
 };
 
 export interface ModuleServerContext {
+  followRuntimeLogFile: (source: string, filePath: string | undefined) => () => void;
+  authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<boolean>;
   activation: {
     isEnabled: () => boolean;
     onChange: (listener: (enabled: boolean) => void) => () => void;
@@ -42,6 +61,7 @@ export interface ModuleServerContext {
   getDefaultDepartmentId: () => string;
   resolveDepartmentId: (request: FastifyRequest, reply: FastifyReply, requireSiteAdmin?: boolean, allowQueryLocation?: boolean, requiredPermission?: LocationPermission) => Promise<string | null>;
   validateMutation: (request: FastifyRequest, reply: FastifyReply) => boolean;
+  validateAccountSecuritySession?: (request: FastifyRequest, client: PoolClient, departmentId: string, permission: LocationPermission) => Promise<boolean>;
   getVideoWorker: () => {
     state: { state: string; error: string | null };
     request: (operation: string, data: Record<string, unknown>, departmentId: string, actor: string, timeout: number) => Promise<unknown>;
@@ -58,7 +78,10 @@ type EmailContent = {
   text: string;
   html?: string;
   replyTo?: string;
+  attachments?: EmailAttachment[];
 };
+
+export type EmailAttachment = { filename: string; contentType: string; content: Buffer };
 
 export type EmailMessage = EmailContent & (
   | { recipientUserId: string; recipientEmail?: never }
@@ -80,6 +103,7 @@ export interface ServerModuleManifest {
   id: string;
   version: string;
   name?: string;
+  description?: string;
   required?: boolean;
   enabledByDefault?: boolean;
   clientManaged?: boolean;
@@ -89,10 +113,16 @@ export interface ServerModuleManifest {
   };
   runtimeDependencies?: string[];
   serverEntry?: string;
+  workerEntry?: string;
+  accessGrants?: string[];
 }
 
-type DiscoveredModule = { id: string; root: string; manifest: ServerModuleManifest; entry: string };
+type DiscoveredModule = { id: string; root: string; manifest: ServerModuleManifest; entry?: string; workerEntry?: string };
 const requiredServerModuleIds = new Set<string>();
+const registeredServerModuleIds = new Set<string>();
+const registeredServerModuleCatalog = new Map<string, { id: string; name: string; description?: string; version: string; required: boolean; enabledByDefault: boolean }>();
+export function getRegisteredServerModuleIds() { return [...registeredServerModuleIds]; }
+export function getRegisteredServerModuleCatalog() { return [...registeredServerModuleCatalog.values()]; }
 const requiredModuleDependencies = new Map<string, string[]>();
 const moduleActivation = new Map<string, boolean>();
 const activationListeners = new Map<string, Set<(enabled: boolean) => void>>();
@@ -208,6 +238,7 @@ function validateManifest(value: unknown, directoryName: string): ServerModuleMa
     throw new Error("The module manifest must declare a semantic version.");
   }
   if (manifest.name !== undefined && (typeof manifest.name !== "string" || !manifest.name.trim())) throw new Error("The module name must be a non-empty string.");
+  if (manifest.description !== undefined && (typeof manifest.description !== "string" || manifest.description.length > 500)) throw new Error("The module description must be a string of at most 500 characters.");
   if (manifest.required !== undefined && typeof manifest.required !== "boolean") throw new Error("The required flag must be a boolean.");
   if (manifest.enabledByDefault !== undefined && typeof manifest.enabledByDefault !== "boolean") throw new Error("The enabledByDefault flag must be a boolean.");
   if (manifest.clientManaged !== undefined && typeof manifest.clientManaged !== "boolean") throw new Error("The clientManaged flag must be a boolean.");
@@ -220,6 +251,9 @@ function validateManifest(value: unknown, directoryName: string): ServerModuleMa
   if ((dependencies.required ?? []).some((id) => (dependencies.optional ?? []).includes(id))) throw new Error("A module dependency cannot be both required and optional.");
   if (manifest.runtimeDependencies !== undefined && (!Array.isArray(manifest.runtimeDependencies) || manifest.runtimeDependencies.some((item) => typeof item !== "string" || !item.trim()))) {
     throw new Error("Runtime dependencies must be non-empty strings.");
+  }
+  if (manifest.accessGrants !== undefined && (!Array.isArray(manifest.accessGrants) || manifest.accessGrants.some((item) => typeof item !== "string" || !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(item)) || new Set(manifest.accessGrants).size !== manifest.accessGrants.length)) {
+    throw new Error("Access grants must be a unique list of lowercase grant IDs.");
   }
   return { ...manifest, dependencies } as ServerModuleManifest;
 }
@@ -269,30 +303,49 @@ export async function registerServerModules(app: FastifyInstance, context: Modul
   const { readdir, readFile } = await import("node:fs/promises");
   const { dirname, join, resolve, sep } = await import("node:path");
   const { fileURLToPath, pathToFileURL } = await import("node:url");
-  const modulesRoot = join(dirname(fileURLToPath(import.meta.url)));
-  const directories = await readdir(modulesRoot, { withFileTypes: true });
+  const builtInModulesRoot = join(dirname(fileURLToPath(import.meta.url)));
+  const optionalModulesRoot = process.env.SMART_CHURCH_MODULES_DIR?.trim();
+  const moduleRoots = [...new Set([builtInModulesRoot, optionalModulesRoot].filter((root): root is string => Boolean(root)))];
 
   const discovered: DiscoveredModule[] = [];
   const invalid = new Set<string>();
   const manifestIds = new Set<string>();
-  for (const directory of directories) {
-    if (!directory.isDirectory()) continue;
-    const moduleRoot = resolve(modulesRoot, directory.name);
+  for (const modulesRoot of moduleRoots) {
+    let directories;
     try {
-      const manifest = validateManifest(JSON.parse(await readFile(join(moduleRoot, "manifest.json"), "utf8")) as unknown, directory.name);
-      if (manifestIds.has(manifest.id)) throw new Error(`Duplicate module ID ${manifest.id}.`);
-      manifestIds.add(manifest.id);
-      if (manifest.required) requiredServerModuleIds.add(manifest.id);
-      requiredModuleDependencies.set(manifest.id, manifest.dependencies?.required ?? []);
-      if (!manifest.serverEntry) continue;
-      if (manifest.serverEntry.includes("..") || !/^\.\/[-a-zA-Z0-9._]+\.ts$/.test(manifest.serverEntry)) throw new Error("The server entry must be a module-local TypeScript file.");
-      const entry = resolve(moduleRoot, manifest.serverEntry.slice(2));
-      if (!entry.startsWith(`${moduleRoot}${sep}`)) throw new Error("The server entry must stay inside its module folder.");
-      discovered.push({ id: manifest.id, root: moduleRoot, manifest, entry });
+      directories = await readdir(modulesRoot, { withFileTypes: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      invalid.add(directory.name);
-      app.log.error({ err: error, module: directory.name }, "Optional server module manifest is invalid; the core server will continue.");
+      throw error;
+    }
+    for (const directory of directories) {
+      if (!directory.isDirectory()) continue;
+      const moduleRoot = resolve(modulesRoot, directory.name);
+      try {
+        const manifest = validateManifest(JSON.parse(await readFile(join(moduleRoot, "manifest.json"), "utf8")) as unknown, directory.name);
+        if (manifestIds.has(manifest.id)) throw new Error(`Duplicate module ID ${manifest.id}.`);
+        manifestIds.add(manifest.id);
+        if (manifest.required) requiredServerModuleIds.add(manifest.id);
+        requiredModuleDependencies.set(manifest.id, manifest.dependencies?.required ?? []);
+        let entry: string | undefined;
+        let workerEntry: string | undefined;
+        if (manifest.serverEntry) {
+          if (manifest.serverEntry.includes("..") || !/^\.\/[-a-zA-Z0-9._]+\.ts$/.test(manifest.serverEntry)) throw new Error("The server entry must be a module-local TypeScript file.");
+          entry = resolve(moduleRoot, manifest.serverEntry.slice(2));
+          if (!entry.startsWith(`${moduleRoot}${sep}`)) throw new Error("The server entry must stay inside its module folder.");
+        }
+        if (manifest.workerEntry) {
+          if (manifest.workerEntry.includes("..") || !/^\.\/[-a-zA-Z0-9._]+\.js$/.test(manifest.workerEntry)) throw new Error("The worker entry must be a module-local JavaScript file.");
+          workerEntry = resolve(moduleRoot, manifest.workerEntry.slice(2));
+          if (!workerEntry.startsWith(`${moduleRoot}${sep}`)) throw new Error("The worker entry must stay inside its module folder.");
+        }
+        if (entry && workerEntry) throw new Error("Choose an in-process server entry or an isolated worker entry, not both.");
+        discovered.push({ id: manifest.id, root: moduleRoot, manifest, ...(entry ? { entry } : {}), ...(workerEntry ? { workerEntry } : {}) });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        invalid.add(directory.name);
+        app.log.error({ err: error, module: directory.name }, "Optional server module manifest is invalid; the core server will continue.");
+      }
     }
   }
 
@@ -344,7 +397,11 @@ export async function registerServerModules(app: FastifyInstance, context: Modul
            SET version=EXCLUDED.version,
                required=EXCLUDED.required,
                client_managed=EXCLUDED.client_managed,
-               enabled=CASE WHEN EXCLUDED.required THEN TRUE ELSE installation_modules.enabled END,
+               enabled=CASE
+                 WHEN EXCLUDED.required THEN TRUE
+                 WHEN EXCLUDED.module_id='sync' AND installation_modules.version='0.1.7' THEN FALSE
+                 ELSE installation_modules.enabled
+               END,
                updated_at=now()`,
         [installationId, module.id, module.manifest.version, Boolean(module.manifest.required || module.manifest.enabledByDefault), Boolean(module.manifest.required), module.manifest.clientManaged ?? true],
       );
@@ -367,7 +424,7 @@ export async function registerServerModules(app: FastifyInstance, context: Modul
     );
   }
   for (const module of ordered) {
-    const { id: moduleId, root: moduleRoot, manifest, entry } = module;
+    const { id: moduleId, root: moduleRoot, manifest, entry, workerEntry } = module;
     try {
       if (context.pool && context.isDatabaseReady()) {
         const migrationsRoot = join(moduleRoot, "migrations");
@@ -383,7 +440,8 @@ export async function registerServerModules(app: FastifyInstance, context: Modul
           try {
             await client.query("BEGIN");
             await client.query("SELECT pg_advisory_xact_lock(hashtext('smart-church-module-migrations'))");
-            const applied = await client.query("SELECT version FROM schema_migrations WHERE version = $1", [version]);
+            const legacyVersion = moduleId === "elvanto-sync" ? `churchtools-sync:${file}` : null;
+            const applied = await client.query("SELECT version FROM schema_migrations WHERE version = $1 OR ($2::text IS NOT NULL AND version = $2)", [version, legacyVersion]);
             if (!applied.rowCount) {
               await client.query(await readFile(join(migrationsRoot, file), "utf8"));
               await client.query("INSERT INTO schema_migrations (version) VALUES ($1)", [version]);
@@ -395,6 +453,48 @@ export async function registerServerModules(app: FastifyInstance, context: Modul
           } finally { client.release(); }
         }
         await installSiteWriteFenceTriggers(context.pool);
+      }
+      if (!entry) {
+        if (workerEntry) {
+          const worker = new IsolatedModuleProcess(moduleId, moduleRoot, workerEntry.slice(moduleRoot.length + 1), (message) => app.log.error({ module: moduleId, message }, "Isolated module process log."));
+          const alwaysEnabled = manifest.required || manifest.clientManaged === false;
+          const unsubscribe = alwaysEnabled ? () => undefined : onServerModuleActivationChange(moduleId, (enabled) => worker.setEnabled(enabled));
+          let unregisterWorker: () => void = () => {};
+          try {
+            unregisterWorker = context.workers.register(moduleId, manifest.name ?? moduleId, () => worker.diagnostics, () => worker.restart());
+            app.addHook("onClose", async () => { unsubscribe(); unregisterWorker(); worker.close(); });
+            app.all(`/api/modules/${moduleId}/*`, async (request, reply) => {
+              if (!alwaysEnabled && !isServerModuleEnabled(moduleId)) return reply.code(404).send({ error: "This module is not enabled for this installation." });
+              const method = request.method.toUpperCase();
+              if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) return reply.code(405).send({ error: "Method not allowed." });
+              if (method !== "GET" && !context.validateMutation(request, reply)) return reply;
+              const departmentId = await context.resolveDepartmentId(request, reply);
+              if (!departmentId) return reply;
+              const grants = request.activeDepartmentModulePermissions?.[moduleId] ?? [];
+              if (request.activeDepartmentRole !== "site_admin" && manifest.accessGrants?.length && !manifest.accessGrants.some((grant) => grants.includes(grant))) return reply.code(403).send({ error: "You do not have access to this module." });
+              const actor = request.authenticatedUser?.id;
+              if (!actor) return reply.code(401).send({ error: "Sign in to continue." });
+              try {
+                const result = await worker.proxy(method, request.url, request.body, departmentId, actor, grants);
+                return reply.code(result.status).type(result.contentType).send(result.body);
+              } catch (error) {
+                app.log.error({ err: error, module: moduleId }, "Isolated module request failed.");
+                return reply.code(503).send({ error: `Module ${moduleId} is currently unavailable.` });
+              }
+            });
+            worker.setEnabled(alwaysEnabled || isServerModuleEnabled(moduleId));
+          } catch (error) {
+            unsubscribe();
+            unregisterWorker();
+            worker.close();
+            throw error;
+          }
+        }
+        registered.add(moduleId);
+        registeredServerModuleIds.add(moduleId);
+        registeredServerModuleCatalog.set(moduleId, { id: moduleId, name: manifest.name ?? moduleId, ...(manifest.description ? { description: manifest.description } : {}), version: manifest.version, required: Boolean(manifest.required), enabledByDefault: Boolean(manifest.enabledByDefault) });
+        app.log.info({ module: moduleId }, "Module manifest registered without API routes.");
+        continue;
       }
       const loaded = await import(pathToFileURL(entry).href) as { registerModuleRoutes?: (app: FastifyInstance, context: ModuleServerContext) => void };
       if (typeof loaded.registerModuleRoutes !== "function") throw new Error("The server entry must export registerModuleRoutes(app, context).");
@@ -448,6 +548,8 @@ export async function registerServerModules(app: FastifyInstance, context: Modul
         try {
           registerModuleRoutes(isolateOptionalModule(scope, manifest.id), moduleContext);
           registered.add(moduleId);
+          registeredServerModuleIds.add(moduleId);
+          registeredServerModuleCatalog.set(moduleId, { id: moduleId, name: manifest.name ?? moduleId, ...(manifest.description ? { description: manifest.description } : {}), version: manifest.version, required: Boolean(manifest.required), enabledByDefault: Boolean(manifest.enabledByDefault) });
           scope.log.info({ module: manifest.id }, "Optional server module registered.");
         } catch (error) {
           replicationAdapters.delete(moduleId);

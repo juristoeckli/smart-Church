@@ -1,10 +1,30 @@
 .community-overview-stats{margin-bottom:20px}
+.dashboard-widget-settings{display:grid;gap:8px;margin:16px 0}.dashboard-widget-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line,#e5e7eb)}.dashboard-widget-setting>label{display:flex;align-items:center;gap:9px;cursor:pointer}.dashboard-widget-setting>span{display:flex;gap:4px}.dashboard-widget-setting .icon-button:disabled{opacity:.4;cursor:not-allowed}
 .community-stat-card{width:100%;text-align:left;cursor:pointer;transition:border-color .15s,transform .15s}
 .community-stat-card:hover{border-color:#9bbda4;transform:translateY(-1px)}
 .community-stat-arrow{margin-left:auto;align-self:center;color:var(--muted)}
 .community-upcoming-card{overflow:hidden}
+.home-upcoming-staffing ul{list-style:none;margin:0}
+.home-upcoming-staffing li{border-bottom:1px solid var(--line);padding-bottom:8px}
+.home-upcoming-staffing li:last-child{border-bottom:0}
+.home-upcoming-staffing details{padding:0 8px 4px}
+.home-upcoming-staffing summary{cursor:pointer;color:var(--muted);font-size:11px}
+.home-upcoming-staffing-roles{display:grid;gap:4px;margin:4px 8px 8px;font-size:11px}
+.home-upcoming-staffing-roles>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);align-items:start;gap:8px}
+.home-upcoming-staffing-roles dt,.home-upcoming-staffing-roles dd{min-width:0;overflow-wrap:anywhere;margin:0}
+.home-upcoming-staffing-roles dd{display:flex;flex-wrap:wrap;gap:3px 7px}
+.home-upcoming-staffing-roles small{color:var(--muted)}
 .community-upcoming-list{padding:0 20px 8px}
+.home-welcome-actions{display:flex;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+.home-welcome-copy{min-width:0;overflow-wrap:anywhere}
+.dashboard-layout-scope{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px}
+.dashboard-layout-scope button[aria-pressed=true]{background:var(--green-soft);color:var(--green)}
+.home-welcome-form{display:grid;gap:8px;margin-bottom:12px;padding:14px}
+.home-welcome-form label{display:grid;gap:4px}.home-welcome-form input{width:100%;padding:8px;border:1px solid var(--line);border-radius:7px;color:var(--ink);background:var(--panel)}
+.home-duty-list{list-style:none;margin:0}.community-upcoming-item.home-duty-item small{white-space:normal;overflow-wrap:anywhere}.community-upcoming-item>.home-duty-actions{flex-direction:row;flex-wrap:wrap}
+@media(max-width:640px){.community-upcoming-item.home-duty-item{grid-template-columns:1fr;padding:10px 0;gap:6px}}
 .community-upcoming-item{min-height:58px;display:grid;grid-template-columns:115px minmax(0,1fr) auto;align-items:center;gap:14px;border-top:1px solid var(--line)}
+.community-upcoming-button{width:100%;padding:0;border-right:0;border-bottom:0;border-left:0;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}.community-upcoming-button:hover{background:var(--green-soft)}.community-upcoming-button:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
 .community-upcoming-date{font-size:10px;color:var(--muted);font-weight:600}
 .community-upcoming-item>div,.community-resource-title{min-width:0;display:flex;flex-direction:column;gap:4px}
 .community-upcoming-item strong,.community-resource-title strong{font-size:11px;color:var(--ink);font-weight:650}
@@ -44,7 +64,8 @@
 .button-danger:hover{background:#fff0f1;border-color:#e4b8bc}
 .community-group-form{padding:16px 20px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1.3fr auto;align-items:end;gap:10px}
 .community-group-form label,.community-new-group label{display:flex;flex-direction:column;gap:6px;color:var(--muted);font-size:10px}
-.community-group-form input,.community-group-form textarea,.community-new-group input,.community-new-group textarea{width:100%;min-height:35px;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font-size:10px;resize:vertical}
+.community-group-form input,.community-group-form textarea,.community-group-form select,.community-new-group input,.community-new-group textarea,.community-new-group select{width:100%;min-height:35px;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font-size:10px;resize:vertical}
+.community-group-lifecycle{display:block;margin-top:5px;color:var(--muted);font-size:10px}
 .community-group-form .button{height:35px}
 .community-members-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;border-top:1px solid var(--line)}
 .community-members-heading h3{font-size:12px;color:var(--ink);font-weight:700}
@@ -99,6 +120,7 @@
 .community-booking-form .button{height:35px}
 .community-booking-list{padding:0 20px 8px}
 .community-booking-row{min-height:64px;display:flex;align-items:center;gap:11px;border-top:1px solid var(--line)}
+.community-booking-row[data-focused="true"]{border-radius:8px;background:var(--green-soft);box-shadow:inset 0 0 0 2px var(--green)}
 .community-booking-status{width:max-content;padding:3px 7px;border-radius:999px;background:var(--green-soft);color:var(--green);font-size:8px;text-transform:capitalize}
 .community-booking-status.status-requested{background:#fff4dd;color:#936411}
 .community-booking-status.status-declined,.community-booking-status.status-cancelled{background:#f5e8e9;color:#9b4a50}
@@ -128,8 +150,10 @@
 @media(max-width:700px){.service-timeplan-row{grid-template-columns:repeat(2,minmax(0,1fr))}.service-timeplan-order{justify-content:flex-end}.service-timeplan-row .service-timeplan-notes{grid-column:1/-1}}
 :root[data-theme="dark"] .community-group-form input,
 :root[data-theme="dark"] .community-group-form textarea,
+:root[data-theme="dark"] .community-group-form select,
 :root[data-theme="dark"] .community-new-group input,
 :root[data-theme="dark"] .community-new-group textarea,
+:root[data-theme="dark"] .community-new-group select,
 :root[data-theme="dark"] .community-bookable-form input,:root[data-theme="dark"] .community-bookable-form select,:root[data-theme="dark"] .community-booking-form input{color-scheme:dark}
 :root[data-theme="dark"] .button-danger{border-color:#593b46;background:#2d222b;color:#f0a1aa}
 :root[data-theme="dark"] .button-danger:hover{background:#38252e;border-color:#70434c}
@@ -148,3 +172,38 @@
 @media (max-width: 720px) { .group-join-request { grid-template-columns: 1fr; } .group-join-request-actions { justify-content: flex-start; } }
 
 .sync-song-json{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:10px;border-radius:6px;background:var(--surface,#191b22);color:var(--text-color,#e9e9ef);font-size:.78rem}
+.community-group-directory-tools,.community-saved-group-views{display:grid;gap:7px;margin:0 10px 9px}.community-group-directory-tools .search-field{min-width:0}.community-group-status-filter{display:grid;grid-template-columns:90px minmax(0,1fr);align-items:center;gap:7px;color:var(--muted);font-size:9px}.community-group-status-filter select,.community-saved-group-views select,.community-saved-group-views input{min-width:0;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit;font-size:9px}.community-saved-group-views{grid-template-columns:minmax(0,1fr) minmax(80px,1fr) auto auto}.community-saved-group-views .button{height:32px;padding:0 8px;font-size:8px}@media(max-width:520px){.community-saved-group-views{grid-template-columns:1fr 1fr}.community-group-directory-tools .search-field{width:auto}}
+
+.service-timeplan-item{display:grid;gap:6px}
+.service-plan-responsibility-editor{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0;padding:9px;border:1px solid var(--line);border-radius:7px;min-width:0}
+.service-plan-responsibility-editor legend{padding:0 4px;color:var(--muted);font-size:10px}
+.service-plan-responsibility-editor>label{grid-column:1/-1}
+.service-plan-responsibility-editor label,.service-plan-responsibility-list{display:grid;gap:5px;min-width:0;color:var(--muted);font-size:10px}
+.service-plan-responsibility-editor select,.service-plan-responsibility-editor textarea{width:100%;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit}
+.service-plan-responsibility-chip{display:flex;align-items:center;gap:4px;padding:3px 5px;border:1px solid var(--line);border-radius:6px;color:var(--ink);font-size:10px}
+.service-plan-responsibility-chip span{flex:1;overflow-wrap:anywhere}
+@media(max-width:700px){.service-plan-responsibility-editor{grid-template-columns:1fr}}
+
+.event-agenda-table-scroll{max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:.65rem}
+.event-agenda-table{width:100%;border-collapse:collapse;font-size:.9rem}
+.event-agenda-table th,.event-agenda-table td{padding:.6rem;vertical-align:top;text-align:start;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.event-agenda-table thead th,.event-agenda-table-section th{background:var(--surface, var(--panel));color:var(--ink)}
+.event-agenda-table tr:last-child>td,.event-agenda-table tr:last-child>th{border-bottom:0}
+.event-agenda-table td:first-child,.event-agenda-table td:nth-child(2){white-space:nowrap}
+.event-agenda-table th[scope=row],.event-agenda-table td:nth-child(4){min-width:8rem}
+.event-agenda-table th[scope=row]{font-weight:normal}
+.event-agenda-table small{display:block;color:var(--muted);white-space:pre-wrap}
+.event-agenda-category-cell{min-width:10rem;border-inline-start:1px solid var(--line)}
+.event-agenda-category-cell p{margin:0;white-space:pre-wrap}
+.event-agenda-category-cell p+p{margin-top:.4rem}
+.event-agenda-note-edit{margin-top:.25rem}
+.event-agenda-cell-editor{display:grid;gap:.4rem}
+.event-agenda-cell-editor textarea{width:100%;min-width:0;font:inherit}
+.event-agenda-cell-editor>div,.event-agenda-column-picker,.event-agenda-column-actions{display:flex;flex-wrap:wrap;align-items:end;gap:.4rem}
+.event-agenda-column-settings{margin-bottom:.65rem}
+.event-agenda-column-settings summary{cursor:pointer;font-weight:600}
+.event-agenda-column-settings[open] summary,.event-agenda-column-picker{margin-bottom:.5rem}
+.event-agenda-column-order{list-style:none;padding:0}
+.event-agenda-column-order li{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.2rem .4rem}
+.event-agenda-column-order li>div{display:flex;gap:.2rem}
+.event-agenda-notes-error button{margin-inline-start:.4rem}

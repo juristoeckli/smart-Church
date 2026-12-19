@@ -33,6 +33,7 @@ Common errors are JSON objects with an `error` message. Typical status codes are
 | `POST` | `/api/auth/login` | Create a session using username/email and password. |
 | `POST` | `/api/auth/logout` | Revoke the current session. |
 | `POST` | `/api/auth/change-password` | Change the current user's password; also used to satisfy a forced password change. |
+| `POST` | `/api/auth/accept-setup-invitation` | Public single-use account setup with `setupCode` and `password`. The account holder signs in separately after setting a password. |
 | `PUT` | `/api/auth/preferences` | Save the user's date/time format and language preferences. |
 | `GET` | `/api/auth/sessions` | List the current user's signed-in devices. |
 | `DELETE` | `/api/auth/sessions/:id` | Revoke one of the current user's sessions. |
@@ -51,9 +52,14 @@ These routes include server-wide administration. Most writes require a Server Ad
 | `GET`, `POST` | `/api/users` | List users or create an account. |
 | `PUT`, `DELETE` | `/api/users/:id` | Edit or delete an account. |
 | `POST` | `/api/users/:id/reset-password` | Set a temporary password and optionally require a change at next login. |
+| `GET`, `POST`, `DELETE` | `/api/users/:id/setup-invitation` | Server Administrator browser sessions can read setup status, issue or replace a 14-day link, and revoke it. Only enabled person accounts with an initial password and no previous activity or installation grants qualify. The setup code is returned once on issue and is shared directly by the administrator. Changing the account's sign-in details or location grants invalidates the link. |
+| `POST` | `/api/contacts/:id/onboard-account` | A Server Administrator who also administers the selected location can create an account for an active local person. Pass `username` and `role: "member"`. Creates the account, the linked location membership with no additional rights, the access history entry and the one-time setup invitation together. The account uses the chosen username to sign in. |
 | `GET`, `POST` | `/api/departments` | List locations or create one. |
 | `GET`, `PUT` | `/api/department` | Read/update the selected location profile. |
-| `GET`, `PUT` | `/api/location-access`, `/api/location-access/:userId` | List, grant, edit, or revoke a user's membership in the selected location. |
+| `GET`, `PUT`, `DELETE` | `/api/location-access`, `/api/location-access/:userId` | List, grant, edit, or revoke a user's membership in the selected location. |
+| `GET` | `/api/location-access/history` | Site administrators can review the latest 100 committed membership changes at the selected location. Optional `q` matches account or actor name, and `action` can be `granted`, `changed`, or `revoked`. |
+| `GET` | `/api/location-access/:userId/preview` | Site administrator browser sessions can review a selected location member's account status, direct and inherited location permissions, and configured module grants. The preview stays in the administrator's session and covers the currently selected location. |
+| `GET` | `/api/location-access/matrix` | Site administrator browser sessions can compare saved grants across accounts at the selected location. Filters are literal account name or username `q`, `withGrants=true` and one-based `page`. Each page returns up to 50 accounts. |
 | `GET` | `/api/people-options` | People choices used by account/access forms; fields are permission-filtered. |
 | `GET`, `PUT` | `/api/branding` | Read or update installation branding. |
 
@@ -77,9 +83,16 @@ Request/response TypeScript contracts, including `Contact`, `ContactProfileData`
 | `PUT`, `DELETE` | `/api/events/:id` | Update or delete a single event. |
 | `PUT`, `DELETE` | `/api/events/:id/series` | Update or remove a recurring series. |
 | `PUT` | `/api/events/:id/positions/:positionIndex/response` | Save an assigned person's pending/accepted/declined response. |
+| `POST`, `PUT` | `/api/events/:id/position-swaps`, `/api/event-position-swaps/:id` | Request or respond to a service swap. The other participant receives a notification if service requests are enabled. Email also requires current email opt-in and the matching swap state. |
+| `GET` | `/api/modules/notifications/home-duty-requests` | Show the current member's upcoming pending assignments and incoming swaps at the selected location. Each list is limited to 20. |
+| `GET`, `PUT` | `/api/modules/notifications/home-welcome` | Members can read the selected location's welcome text. Site administrators can update the plain-text `heading` and `subtitle`. Empty values use the translated defaults. |
+| `GET`, `PUT`, `DELETE` | `/api/modules/notifications/home-widgets` | Read the effective widget layout, save personal `order` and `visible` arrays, or reset personal preferences to the location default. |
+| `PUT`, `DELETE` | `/api/modules/notifications/home-widgets/defaults` | Site administrators can save the selected location's default layout or restore application defaults. Saved personal preferences take precedence. |
 | `PUT` | `/api/events/:id/attendance` | Save adult and child attendance totals. |
 | `GET`, `PUT`, `DELETE` | `/api/events/:id/check-ins` and `/api/events/:id/check-ins/:contactId` | List, record, or remove individual check-ins. |
 | `GET` | `/api/events/:id/registrations` | List registrations and waitlist for an event. |
+| `PUT` | `/api/events/:id/registrations/:registrationId/cancel` | Cancel an unchecked-in registration; retains the row for roster history and frees the place. Requires `events_manage`. |
+| `PUT` | `/api/events/:id/registrations/:registrationId/promote` | Manually move a waitlisted registrant into an available place. Requires `events_manage`. |
 | `PUT` | `/api/events/:id/registrations/:registrationId/check-in` | Check in a registrant. |
 | `PUT` | `/api/events/:id/check-ins/:contactId/follow-up` | Assign or update a visitor follow-up. |
 
@@ -113,7 +126,7 @@ Module availability is installation-wide, while most module records and settings
 | --- | --- | --- |
 | Community feed | `/api/modules/community-feed/posts` and nested `/:postId/likes`, `/:postId/comments` | Location feed, posts, comments, reactions, and deletion. |
 | Chat | `/api/modules/chat/contacts`, `/conversations`, `/conversations/:id/messages`, `/presence`, `/typing` | Conversation membership and role operations are nested under `/conversations/:id/members`. |
-| Notifications | `/api/modules/notifications`, `/preferences`, `/announcements`, `/:id/read`, `/read-all` | User inbox/preferences and authorized location announcements. |
+| Notifications | `/api/modules/notifications`, `/preferences`, `/announcements`, `/announcements/preview`, `/announcements/people`, `/announcements/history`, `/:id/read`, `/read-all` | Site admins can search active people by name with `q`. Pass `audience: "people"` and `personIds` to preview or queue email to selected linked accounts with current opt-in. The preview has no side effects. History lists committed batches and aggregate email statuses, with `audience=location\|groups\|people` and one-based `page`. |
 | File Storage | `/api/files`, `/api/files/:id`, `/api/files/:id/download` | Upload/download bodies are binary or multipart as configured; metadata and file access are location-scoped. |
 | Email delivery | `/api/modules/email-worker/settings`, `/self-signup/settings`, `/self-signup/requests` | Server-admin email configuration and application review. The public application paths are listed below. |
 | Sync | `/api/modules/sync/churchtools/*`, `/api/modules/sync/elvanto/*`, `/api/modules/sync/federation/*` | ChurchTools/Elvanto setup, previews, imports/exports, and audit endpoints require module management access. Financial reads additionally require explicit site-admin authorization. Federation v1 uses signed requests; see [`SERVER_TO_SERVER_SYNC.md`](SERVER_TO_SERVER_SYNC.md) and [`ELVANTO_SYNC.md`](ELVANTO_SYNC.md). |
@@ -133,7 +146,7 @@ The exact route schemas and per-operation permission checks are maintained besid
 | `GET` | `/api/public/self-signup/form/:token` | Read the applicant form using its expiring token. |
 | `POST` | `/api/public/self-signup/profile`, `/api/public/self-signup/confirm` | Submit profile details or confirm the email using the token. |
 | `POST` | `/api/webhooks/resend` | Resend webhook signature verification. |
-| `GET`, `POST` | `/api/modules/sync/federation/v1/*` | Installation signature, freshness, and replay checks; browser session auth is not used. |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/modules/sync/federation/v1/*` | Internal federation dispatch only. Direct HTTP requests are rejected; peers exchange signed requests over `/api/modules/sync/federation/v1/channel` WebSocket. Browser session auth is not used. |
 | `GET` | `/api/modules/presenter/public/output/:token/*` | Presenter output token. |
 
 There is no general unauthenticated data API. Do not expose the API port publicly without TLS and the configured origin/proxy protections.

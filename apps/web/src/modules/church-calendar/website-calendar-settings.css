@@ -1,0 +1,60 @@
+.website-calendar-settings {
+  display: grid;
+  gap: .75rem;
+  padding: 1rem;
+}
+
+.website-calendar-settings > :is(h3, p),
+.website-calendar-settings fieldset > p {
+  margin: 0;
+}
+
+.website-calendar-settings > button,
+.website-calendar-settings fieldset > button {
+  justify-self: start;
+}
+
+.website-calendar-settings form,
+.website-calendar-settings fieldset,
+.website-calendar-settings label {
+  display: grid;
+  gap: .5rem;
+  min-inline-size: 0;
+}
+
+.website-calendar-settings .website-calendar-publish {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.website-calendar-settings .website-calendar-publish input {
+  width: auto;
+}
+
+.website-calendar-settings ul {
+  display: grid;
+  gap: .35rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.website-calendar-settings li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .4rem .7rem;
+  overflow-wrap: anywhere;
+}
+
+.website-calendar-settings dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: .35rem .9rem;
+}
+
+.website-calendar-settings dd {
+  margin: 0;
+}

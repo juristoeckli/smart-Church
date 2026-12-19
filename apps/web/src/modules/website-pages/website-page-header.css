@@ -1,0 +1,102 @@
+.website-page-header-fields > summary,
+.website-page-header-slot > summary,
+.website-page-header-picker > summary {
+  cursor: pointer;
+}
+
+.website-page-header-settings,
+.website-page-header-slide-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: .6rem;
+  margin-block: .65rem;
+}
+
+.website-page-header-slide-list,
+.website-page-header-choices {
+  display: grid;
+  gap: .45rem;
+  padding-inline-start: 0;
+  margin-block: .6rem;
+  list-style: none;
+}
+
+.website-page-header-slide-list li {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: .55rem;
+  border-block-start: 1px solid var(--line, currentColor);
+  padding-block-start: .45rem;
+}
+
+.website-page-header-slide-list li > button {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.website-page-header-slide-list [aria-pressed="true"],
+.website-page-header-preview [aria-pressed="true"] {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+}
+
+.website-page-header-slot,
+.website-page-header-picker {
+  min-width: 0;
+  padding: .5rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .4rem;
+}
+
+.website-page-header-slot > button {
+  margin-block-start: .5rem;
+}
+
+.website-page-header-choices {
+  overflow: auto;
+  max-height: 14rem;
+}
+
+.website-page-header-choices button {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .3rem;
+  width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.website-page-header-preview {
+  min-width: 0;
+  margin-block: .75rem;
+}
+
+.website-page-header-preview-frame {
+  --header-preview-height: 15rem;
+  display: grid;
+  gap: .35rem;
+  margin-block-start: .4rem;
+  padding: .5rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .4rem;
+  overflow-wrap: anywhere;
+}
+
+.website-page-header-preview-frame[data-height="compact"] { --header-preview-height: 9rem; }
+.website-page-header-preview-frame[data-height="tall"] { --header-preview-height: 22rem; }
+.website-page-header-preview-frame[data-width="content"] { margin-inline: clamp(0px, 4%, 2rem); }
+.website-page-header-preview-frame[data-viewport="mobile"] {
+  max-width: 24rem;
+  margin-inline: auto;
+}
+
+.website-page-header-preview-frame .website-image-block-figure img,
+.website-page-header-preview-frame .website-image-block-placeholder {
+  height: var(--header-preview-height);
+  aspect-ratio: auto;
+}
+
+.website-page-header-preview-frame .website-asset-preview video { max-height: var(--header-preview-height); }

@@ -149,10 +149,19 @@ export async function createYoutubeBroadcast(accessToken: string, input: { title
     accessToken,
     "liveBroadcasts?part=snippet,status,contentDetails",
     "POST",
-    { snippet: { title: input.title.slice(0, 100), description: input.description.slice(0, 5000), scheduledStartTime: input.scheduledStartTime }, status: { privacyStatus: input.privacyStatus }, contentDetails: { enableAutoStart: false, enableAutoStop: false, enableDvr: true, recordFromStart: true } },
+    { snippet: { title: input.title.slice(0, 100), description: input.description.slice(0, 5000), scheduledStartTime: input.scheduledStartTime }, status: { privacyStatus: input.privacyStatus, selfDeclaredMadeForKids: false }, contentDetails: { enableAutoStart: false, enableAutoStop: false, enableDvr: true, recordFromStart: true } },
   );
   if (!resource.id) throw new Error("YouTube did not return a broadcast ID.");
   return { id: resource.id, status: resource.status?.lifeCycleStatus ?? "created" };
+}
+
+export async function bindYoutubeBroadcastToStream(accessToken: string, broadcastId: string, streamId: string) {
+  const query = new URLSearchParams({ id: broadcastId, part: "id,contentDetails", streamId });
+  const result = await youtubeApi<{ id?: string; contentDetails?: { boundStreamId?: string } }>(accessToken, `liveBroadcasts/bind?${query}`, "POST");
+  if (result.id !== broadcastId || result.contentDetails?.boundStreamId !== streamId) {
+    throw new Error("YouTube did not confirm the broadcast was connected to the selected stream key.");
+  }
+  return { id: result.id, streamId: result.contentDetails.boundStreamId };
 }
 
 export async function transitionYoutubeBroadcast(accessToken: string, broadcastId: string, status: "testing" | "live" | "complete") {

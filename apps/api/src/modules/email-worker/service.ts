@@ -3,7 +3,7 @@ import { resolveMx } from "node:dns/promises";
 import net, { type Socket } from "node:net";
 import tls from "node:tls";
 import type { Pool } from "pg";
-import type { EmailConnector, EmailMessage } from "../module-sdk.js";
+import type { EmailAttachment, EmailConnector, EmailMessage } from "../module-sdk.js";
 
 export type EmailMode = "direct" | "smtp";
 export type SmtpSecurity = "none" | "starttls" | "tls";
@@ -44,12 +44,42 @@ function validEmail(value: string) {
   return value.length <= 254 && /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(value);
 }
 
-type SmtpMessage = { subject: string; text: string; html?: string; replyTo?: string; to: string[] };
+type SmtpMessage = {
+  subject: string; text: string; html?: string; replyTo?: string; to: string[]; attachment?: EmailAttachment;
+};
+
+const calendarAttachmentBytes = 64 * 1024;
+const calendarAttachmentType = "text/calendar; charset=UTF-8";
+
+function calendarAttachment(attachments: EmailMessage["attachments"]): EmailAttachment | undefined {
+  if (attachments === undefined) return undefined;
+  if (!Array.isArray(attachments) || attachments.length > 1) {
+    throw new Error("An email can contain at most one Calendar file.");
+  }
+  if (attachments.length === 0) return undefined;
+  const attachment = attachments[0];
+  if (!attachment || typeof attachment.filename !== "string" || attachment.filename !== cleanHeader(attachment.filename)
+    || !/^[a-z0-9][a-z0-9 _-]{0,79}\.ics$/i.test(attachment.filename)
+    || typeof attachment.contentType !== "string" || attachment.contentType !== cleanHeader(attachment.contentType)
+    || !/^text\/calendar(?:; *charset=UTF-8)?$/i.test(attachment.contentType)
+    || !Buffer.isBuffer(attachment.content) || attachment.content.length < 1 || attachment.content.length > calendarAttachmentBytes) {
+    throw new Error("Use a valid .ics file of up to 64 KiB for the Calendar attachment.");
+  }
+  return { filename: attachment.filename, contentType: calendarAttachmentType, content: Buffer.from(attachment.content) };
+}
 
 function ready(settings: DbSettings) {
   return settings.enabled && validEmail(settings.from_email) && (settings.mode === "direct" || Boolean(settings.smtp_host.trim()));
 }
 
+/** A rejected SMTP submission never reached an accepting server. An
+ * interrupted DATA acknowledgement may already have accepted delivery. */
+export class EmailDeliveryError extends Error {
+  constructor(message:string,readonly outcome:"not-delivered"|"uncertain",readonly retryable=true){super(message);}
+}
+class SmtpReplyError extends Error {
+  constructor(readonly replyCode:number,message:string){super(message);}
+}
 class SmtpChannel {
   private buffer = "";
   private lines: string[] = [];
@@ -78,22 +108,33 @@ class SmtpChannel {
     const code = first.slice(0, 3);
     const lines = [first];
     let current = first;
-    while (current.startsWith(`${code}-`)) { current = await this.readLine(); lines.push(current); }
+    while (current.startsWith(`${code}-`)) {
+      current = await this.readLine();
+      if (!current.startsWith(`${code}-`) && !current.startsWith(`${code} `)) throw new Error("SMTP multiline response was interrupted or invalid.");
+      lines.push(current);
+    }
     return { code: Number(code), lines };
   }
   async expect(...codes: number[]) {
     const result = await this.response();
-    if (!codes.includes(result.code)) throw new Error(`SMTP server replied ${result.code}: ${result.lines.at(-1)?.slice(4, 300) ?? "request rejected"}`);
+    if (!codes.includes(result.code)) throw new SmtpReplyError(result.code,`SMTP server replied ${result.code}: ${result.lines.at(-1)?.slice(4, 300) ?? "request rejected"}`);
     return result;
   }
   async upgradeTls(host: string) {
     this.socket.off("data", this.onData);
     const secure = tls.connect({ socket: this.socket, servername: host, rejectUnauthorized: true });
-    await new Promise<void>((resolve, reject) => { secure.once("secureConnect", resolve); secure.once("error", reject); });
+    secure.setTimeout(20_000,()=>secure.destroy(new Error("SMTP TLS connection timed out.")));
+    await new Promise<void>((resolve, reject) => {
+      secure.once("secureConnect", resolve);
+      secure.once("error", reject);
+      secure.once("close",()=>reject(new Error("SMTP TLS connection closed.")));
+    });
     this.socket = secure;
     this.buffer = "";
     this.lines = [];
-    secure.on("data", this.onData);
+    secure.on("data",this.onData);
+    secure.on("close",()=>{this.ended=true;this.waiter?.("");this.waiter=undefined;});
+    secure.on("error",()=>{this.ended=true;this.waiter?.("");this.waiter=undefined;});
   }
   close() { this.socket.end(); }
   private readLine() {
@@ -120,8 +161,19 @@ async function smtpConnect(host: string, port: number, secure: boolean) {
 function cleanHeader(value: string) { return value.replace(/[\r\n]+/g, " ").trim(); }
 function encodedHeader(value: string) { return /^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value).toString("base64")}?=`; }
 function formatAddress(name: string, email: string) { return name.trim() ? `"${cleanHeader(name).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}" <${email}>` : email; }
-function mimeMessage(fromName: string, fromEmail: string, message: SmtpMessage) {
+function base64MimePart(data: string | Buffer, headers: string[]) {
+  const bytes = typeof data === "string" ? Buffer.from(data) : data;
+  const encoded = bytes.toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
+  return [...headers, "Content-Transfer-Encoding: base64", "", encoded].join("\r\n");
+}
+
+function multipartMime(subtype: "alternative" | "mixed", parts: string[]) {
   const boundary = `smart-church-${randomBytes(16).toString("hex")}`;
+  return [`Content-Type: multipart/${subtype}; boundary="${boundary}"`, "",
+    ...parts.map(part => `--${boundary}\r\n${part}`), `--${boundary}--`].join("\r\n");
+}
+
+function mimeMessage(fromName: string, fromEmail: string, message: SmtpMessage) {
   const to = message.to.map((address) => address.trim());
   const headers = [
     `From: ${formatAddress(fromName, fromEmail)}`, `To: ${to.join(", ")}`,
@@ -129,13 +181,23 @@ function mimeMessage(fromName: string, fromEmail: string, message: SmtpMessage) 
     `Message-ID: <${randomUUID()}@${fromEmail.split("@").at(-1)}>`, "MIME-Version: 1.0",
     ...(message.replyTo ? [`Reply-To: ${cleanHeader(message.replyTo)}`] : []),
   ];
-  if (message.html) return `${headers.join("\r\n")}\r\nContent-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n--${boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(message.text).toString("base64").replace(/.{1,76}/g, "$&\r\n")}\r\n--${boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(message.html).toString("base64").replace(/.{1,76}/g, "$&\r\n")}\r\n--${boundary}--\r\n`;
-  return `${headers.join("\r\n")}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(message.text).toString("base64").replace(/.{1,76}/g, "$&\r\n")}\r\n`;
+  const plain = base64MimePart(message.text, ["Content-Type: text/plain; charset=UTF-8"]);
+  const body = message.html ? multipartMime("alternative", [
+    plain, base64MimePart(message.html, ["Content-Type: text/html; charset=UTF-8"]),
+  ]) : plain;
+  const attachment = message.attachment && base64MimePart(message.attachment.content, [
+    `Content-Type: ${message.attachment.contentType}`,
+    `Content-Disposition: attachment; filename="${message.attachment.filename}"`,
+  ]);
+  return [...headers, attachment ? multipartMime("mixed", [body, attachment]) : body, ""].join("\r\n");
 }
 
 async function deliver(host: string, port: number, security: SmtpSecurity, opportunisticTls: boolean, username: string, password: string, fromName: string, fromEmail: string, message: SmtpMessage) {
   const senderDomain = fromEmail.split("@").at(-1)!;
-  const channel = await smtpConnect(host, port, security === "tls");
+  let channel: SmtpChannel;
+  try { channel = await smtpConnect(host,port,security==="tls"); }
+  catch (error) { throw new EmailDeliveryError(error instanceof Error ? error.message : "SMTP connection failed.","not-delivered"); }
+  let messageWritten=false;
   try {
     await channel.expect(220);
     channel.write(`EHLO ${senderDomain}`);
@@ -161,9 +223,15 @@ async function deliver(host: string, port: number, security: SmtpSecurity, oppor
     for (const recipient of message.to) { channel.write(`RCPT TO:<${recipient}>`); await channel.expect(250, 251); }
     channel.write("DATA"); await channel.expect(354);
     const raw = mimeMessage(fromName, fromEmail, message);
+    messageWritten=true;
     channel.writeData(raw.replace(/\r?\n/g, "\r\n").replace(/\r\n\./g, "\r\n..").replace(/\.$/g, "..") + "\r\n.\r\n");
     await channel.expect(250);
-    channel.write("QUIT"); await channel.expect(221);
+    // A successful DATA acknowledgement is acceptance. A failed QUIT cannot
+    // turn it into a retryable error or cause a second delivery via another MX.
+    try { channel.write("QUIT"); await channel.expect(221); } catch { /* already accepted */ }
+  } catch(error) {
+    const rejected=error instanceof SmtpReplyError && error.replyCode>=400 && error.replyCode<600;
+    throw new EmailDeliveryError(error instanceof Error ? error.message : "SMTP delivery failed.",messageWritten&&!rejected?"uncertain":"not-delivered",!(error instanceof SmtpReplyError&&error.replyCode>=500));
   } finally { channel.close(); }
 }
 
@@ -187,21 +255,28 @@ export function createEmailConnector(pool: Pool | null, isDatabaseReady: () => b
   return {
     isConfigured: async (departmentId) => { const current = await settings(departmentId); return current ? ready(current) : false; },
     send: async (message, departmentId) => {
+      if (process.env.SMART_CHURCH_DEMO_MODE === "1") {
+        throw new EmailDeliveryError("Email sending is disabled in this demo.","not-delivered");
+      }
+      const attachment = calendarAttachment(message.attachments);
       const current = await settings(departmentId);
-      if (!current || !ready(current)) throw new Error("Email delivery is not configured by the server administrator.");
-      if (!pool || !isDatabaseReady()) throw new Error("User email addresses are unavailable because the database is offline.");
+      if (!current || !ready(current)) throw new EmailDeliveryError("Email delivery is not configured by the server administrator.","not-delivered");
+      if (!pool || !isDatabaseReady()) throw new EmailDeliveryError("User email addresses are unavailable because the database is offline.","not-delivered");
       const recipientEmail = "recipientUserId" in message
         ? (await pool.query<{ email: string | null }>("SELECT email FROM app_users WHERE id=$1", [message.recipientUserId])).rows[0]?.email?.trim()
         : message.recipientEmail.trim();
-      if (!recipientEmail || !validEmail(recipientEmail)) throw new Error("The selected recipient has no valid email address.");
+      if (!recipientEmail || !validEmail(recipientEmail)) throw new EmailDeliveryError("The selected recipient has no valid email address.","not-delivered");
       const recipientList = [recipientEmail];
-      if (!recipientList.length || recipientList.some((address) => !validEmail(address.trim()))) throw new Error("Enter valid recipient email addresses.");
+      if (!recipientList.length || recipientList.some((address) => !validEmail(address.trim()))) throw new EmailDeliveryError("Enter valid recipient email addresses.","not-delivered");
       if (pool && isDatabaseReady()) {
-        const suppressed = await pool.query("SELECT 1 FROM module_notification_email_suppressions WHERE email=ANY($1::text[])", [recipientList.map((address) => address.trim().toLowerCase())]);
-        if (suppressed.rowCount) throw new Error("Email delivery is unavailable for this recipient.");
+        const {rows:[storage]}=await pool.query<{present:boolean}>("SELECT to_regclass('public.module_notification_email_suppressions') IS NOT NULL AS present");
+        if(storage?.present){
+          const suppressed = await pool.query("SELECT 1 FROM module_notification_email_suppressions WHERE email=ANY($1::text[])", [recipientList.map((address) => address.trim().toLowerCase())]);
+          if (suppressed.rowCount) throw new EmailDeliveryError("Email delivery is unavailable for this recipient.","not-delivered",false);
+        }
       }
-      if (!message.subject.trim() || message.subject.length > 998 || message.text.length > 1_000_000 || (message.html?.length ?? 0) > 1_000_000) throw new Error("The email content is empty or too large.");
-      if (message.replyTo && !validEmail(message.replyTo.trim())) throw new Error("The reply-to email address is invalid.");
+      if (!message.subject.trim() || message.subject.length > 998 || message.text.length > 1_000_000 || (message.html?.length ?? 0) > 1_000_000) throw new EmailDeliveryError("The email content is empty or too large.","not-delivered");
+      if (message.replyTo && !validEmail(message.replyTo.trim())) throw new EmailDeliveryError("The reply-to email address is invalid.","not-delivered");
       const password = current.encrypted_smtp_password ? decrypt(current.encrypted_smtp_password) : "";
       const messageId = `<${randomUUID()}@${current.from_email.split("@").at(-1)}>`;
       for (const recipientEmail of recipientList) {
@@ -209,15 +284,22 @@ export function createEmailConnector(pool: Pool | null, isDatabaseReady: () => b
         const hosts = current.mode === "smtp"
           ? [{ exchange: current.smtp_host, priority: 0 }]
           : await resolveMx(recipientDomain).then((mx) => mx.sort((a, b) => a.priority - b.priority)).catch(() => [{ exchange: recipientDomain, priority: 0 }]);
+        if(current.mode==="direct"&&hosts.some(mx=>mx.exchange==="."||mx.exchange==="")){
+          throw new EmailDeliveryError("The recipient domain does not accept email.","not-delivered",false);
+        }
+        if(!hosts.length)hosts.push({exchange:recipientDomain,priority:0});
         let lastError: unknown;
         for (const mx of hosts) {
           try {
-            await deliver(mx.exchange, current.mode === "smtp" ? current.smtp_port : 25, current.mode === "smtp" ? current.smtp_security : "none", current.mode === "direct", current.mode === "smtp" ? current.smtp_username : "", current.mode === "smtp" ? password : "", current.from_name, current.from_email, { ...message, to: [recipientEmail] });
+            await deliver(mx.exchange, current.mode === "smtp" ? current.smtp_port : 25, current.mode === "smtp" ? current.smtp_security : "none", current.mode === "direct", current.mode === "smtp" ? current.smtp_username : "", current.mode === "smtp" ? password : "", current.from_name, current.from_email, { ...message, attachment, to: [recipientEmail] });
             lastError = null;
             break;
-          } catch (error) { lastError = error; }
+          } catch (error) {
+            if (error instanceof EmailDeliveryError && error.outcome==="uncertain") throw error;
+            lastError=error;
+          }
         }
-        if (lastError) throw lastError instanceof Error ? lastError : new Error("Email could not be delivered.");
+        if (lastError) throw lastError instanceof EmailDeliveryError ? lastError : new EmailDeliveryError(lastError instanceof Error ? lastError.message : "Email could not be delivered.","not-delivered");
       }
       return { messageId };
     },

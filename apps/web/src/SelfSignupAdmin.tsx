@@ -2,11 +2,13 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Check, X } from "lucide-react";
 import { ModuleTranslationHost, type ModuleRegistration } from "./module-registry";
 import { getActiveLanguage } from "./i18n";
+import { SignupConsentEvidenceDetails, type SignupConsentEvidence } from "./PublicSignupConsent";
 import { translationsForModule } from "./modules/translations";
+import { mergeModuleTranslationOverrides } from "./modules/ui-translation-overrides";
 
-type SignupRequest = { id: string; email: string; firstName: string; lastName: string; phone: string; street: string; streetNumber: string; postalCode: string; city: string; username: string; status: "pending_admin" | "approved_delivery_failed"; createdAt: string; lastError: string | null };
+type SignupRequest = { id: string; email: string; firstName: string; lastName: string; phone: string; street: string; streetNumber: string; postalCode: string; city: string; username: string; status: "pending_admin" | "approved_delivery_failed"; createdAt: string; lastError: string | null; consentEvidence?: SignupConsentEvidence|null };
 type Site = { id: string; name: string; enabledModules?: string[] };
-type Draft = Omit<SignupRequest, "id" | "email" | "status" | "createdAt" | "lastError"> & { role: "member" | "site_admin"; permissions: string[]; videoPermissions: string[]; presenterPermissions: string[]; modulePermissions: Record<string, string[]> };
+type Draft = Omit<SignupRequest, "id" | "email" | "status" | "createdAt" | "lastError" | "consentEvidence"> & { role: "member" | "site_admin"; permissions: string[]; videoPermissions: string[]; presenterPermissions: string[]; modulePermissions: Record<string, string[]> };
 const permissionOptions = [
   ["people_view_private", "View private contact details"], ["people_manage", "Manage people"],
   ["events_manage", "Manage services and events"], ["groups_manage", "Manage groups"], ["resources_manage", "Manage resources"],
@@ -81,8 +83,8 @@ export function SelfSignupAdmin({ refreshCsrfToken, modules, departmentId, depar
     finally { setBusyId(""); }
   }
 
-  if (loading) return <ModuleTranslationHost translations={translationsForModule("core-admin")} language={getActiveLanguage()}><p className="server-settings-empty">Loading self sign-up settings…</p></ModuleTranslationHost>;
-  return <ModuleTranslationHost translations={translationsForModule("core-admin")} language={getActiveLanguage()}><section className="self-signup-admin">
+  if (loading) return <ModuleTranslationHost translations={mergeModuleTranslationOverrides("core-admin", translationsForModule("core-admin"))} language={getActiveLanguage()}><p className="server-settings-empty">Loading self sign-up settings…</p></ModuleTranslationHost>;
+  return <ModuleTranslationHost translations={mergeModuleTranslationOverrides("core-admin", translationsForModule("core-admin"))} language={getActiveLanguage()}><section className="self-signup-admin">
     <form className="self-signup-config" onSubmit={(event) => void saveSettings(event)}>
       <div className="server-admin-panel-heading"><h3>Self sign-up · {departmentName}</h3><p>Let people request an account for this site. Their email is verified before requests appear for review.</p></div>
       <label className="global-admin-option"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /><span><strong>{enabled ? "Self sign-up enabled" : "Self sign-up disabled"}</strong><small>Off by default. Email delivery must be configured first.</small></span></label>
@@ -94,7 +96,7 @@ export function SelfSignupAdmin({ refreshCsrfToken, modules, departmentId, depar
       const draft = drafts[request.id];
       if (!draft) return null;
       if (request.status === "approved_delivery_failed") return <article className="self-signup-request" key={request.id}><div className="self-signup-request-heading"><div><strong>{request.email}</strong><small>Account created · login email needs retry</small></div><button className="button button-primary" type="button" disabled={busyId === request.id} onClick={() => void review(request, "retry_login")}>{busyId === request.id ? "Sending…" : "Send login details again"}</button></div>{request.lastError && <p className="user-access-feedback user-access-feedback-error" role="alert">{request.lastError}</p>}</article>;
-      return <article className="self-signup-request" key={request.id}><div className="self-signup-request-heading"><div><strong>{request.email}</strong><small>Verified {new Date(request.createdAt).toLocaleString()}</small></div></div><form className="self-signup-review-form" onSubmit={(event) => void review(request, "approve", event)}>
+      return <article className="self-signup-request" key={request.id}><div className="self-signup-request-heading"><div><strong>{request.email}</strong><small>Verified {new Intl.DateTimeFormat(getActiveLanguage(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(request.createdAt))}</small></div></div><SignupConsentEvidenceDetails evidence={request.consentEvidence} language={getActiveLanguage()} /><form className="self-signup-review-form" onSubmit={(event) => void review(request, "approve", event)}>
         <label>First name *<input required maxLength={80} value={draft.firstName} onChange={(event) => update(request.id, { firstName: event.target.value })} /></label>
         <label>Last name *<input required maxLength={80} value={draft.lastName} onChange={(event) => update(request.id, { lastName: event.target.value })} /></label>
         <label>Username *<input required minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" value={draft.username} onChange={(event) => update(request.id, { username: event.target.value })} /></label>

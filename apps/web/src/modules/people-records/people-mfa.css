@@ -1,0 +1,34 @@
+.people-mfa-dialog {
+  background: var(--panel, #fff);
+  color: var(--ink, #1f2a24);
+  border: 1px solid var(--line, currentColor);
+  border-radius: .75rem;
+  width: min(calc(100vw - 2rem), 32rem);
+  max-width: 100%;
+  padding: 1.25rem;
+}
+.people-mfa-dialog::backdrop {
+  background: rgba(0, 0, 0, .45);
+}
+.people-mfa-dialog h3, .people-mfa-dialog p {
+  margin: 0 0 .75rem;
+}
+.people-mfa-check {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-block: .65rem;
+}
+.people-mfa-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  justify-content: end;
+  margin-block-start: 1rem;
+}
+.people-directory-mfa {
+  display: block;
+  font-size: .78rem;
+  margin-block-start: .2rem;
+  overflow-wrap: anywhere;
+}

@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import type { VideoTab } from "./video-tabs";
 import { Activity, AlertTriangle, Check, ChevronDown, Clock3, Cloud, Download, LockKeyhole, Monitor, Play, Plus, Radio, RefreshCw, Route, Save, Settings2, Shield, Square, Trash2, Video } from "lucide-react";
 import type { ModuleRealtime } from "../../module-registry";
+import { ModuleTranslationHost } from "../../module-registry";
+import type { UserLanguage } from "@smart-church/contracts";
+import { translationsForModule } from "../translations";
+import { mergeModuleTranslationOverrides } from "../ui-translation-overrides";
 import { formatUserDate } from "../../date-format";
 import { BmdVolumeMenu } from "./BmdVolumeMenu";
 import { IpAddress } from "./IpAddress";
@@ -34,7 +39,7 @@ type XmlPreflight = { filename?: string; services?: string[]; replaces_existing?
 type PlannedEvent = { id: string; title: string; eventDate: string; startTime: string; endTime?: string; speaker: string; theme: string; source: string; startsAt: string; isCurrent: boolean; relation?: "previous" | "following" | "anchor" | "current" };
 type YoutubePlaylist = { id: string; title: string };
 type PlannedStream = { id: string; eventId?: string | null; title: string; description: string; speaker: string; theme: string; startsAt: string; privacyStatus: "private" | "unlisted" | "public"; youtubeBroadcastId?: string | null; youtubeStatus: "local" | "scheduled" | "error" | "recorded_unlisted"; youtubeError?: string | null; youtubePlaylistId?: string | null; youtubePlaylistTitle?: string | null; studioUrl: string };
-type PlannedStreamsState = { nextEvent: PlannedEvent | null; adjacentEvents: PlannedEvent[]; streams: PlannedStream[]; playlists: YoutubePlaylist[]; youtube: { configured: boolean; connected: boolean; channelTitle?: string } };
+type PlannedStreamsState = { nextEvent: PlannedEvent | null; adjacentEvents: PlannedEvent[]; streams: PlannedStream[]; playlists: YoutubePlaylist[]; youtube: { configured: boolean; connected: boolean; needsReconnect?: boolean; channelTitle?: string } };
 type YoutubeStudioBroadcast = { id: string; title: string; startsAt: string | null; status: string; privacyStatus: "private" | "unlisted" | "public"; previewUrl: string | null; studioUrl: string };
 type YoutubeStudioSelection = YoutubeStudioBroadcast & {
   broadcastId: string;
@@ -44,6 +49,7 @@ type YoutubeStudioSelection = YoutubeStudioBroadcast & {
   likeCount: number | null;
 };
 type YoutubePastStream = { id: string; title: string; startsAt: string | null; endedAt: string | null; thumbnailUrl: string | null; privacyStatus: "private" | "unlisted" | "public"; viewCount: number | null; likeCount: number | null; watchUrl: string; studioUrl: string };
+type YoutubePastStreamsPage = { streams: YoutubePastStream[]; nextPageToken?: string | null };
 type StreamWizard = { step: "choose" | "settings"; service: PlannedEvent; streamId: string | null; title: string; speaker: string; theme: string; startsAt: string; privacyStatus: "private" | "unlisted" | "public"; playlistId: string };
 function eventSourceLabel(source: string) {
   if (!source || source.toLowerCase() === "local") return "Local";
@@ -72,13 +78,15 @@ function youtubeQualityLabel(status?: string | null) {
   }
 }
 
-export const videoTabs = ["Overview", "Routing", "Names & locks", "Streaming", "XML tools"] as const;
-export type VideoTab = typeof videoTabs[number];
+export { videoTabs } from "./video-tabs";
+export type { VideoTab } from "./video-tabs";
 const starterXml = `<?xml version="1.0" encoding="UTF-8"?>\n<streaming>\n  <service customizable-url="false">\n    <name>Service 1</name>\n    <servers>\n      <server>\n        <name>Primary</name>\n        <url>rtmp://example.com/live</url>\n      </server>\n    </servers>\n    <profiles default="Streaming High">\n      <profile>\n        <name>Streaming High</name>\n        <config resolution="1080p" fps="30" codec="H264">\n          <bitrate>6000000</bitrate>\n          <audio-bitrate>128000</audio-bitrate>\n        </config>\n      </profile>\n    </profiles>\n  </service>\n</streaming>`;
-export function VideoModule({ departmentId, csrfToken, realtime, capabilities, tab, onTabChange }: { departmentId: string; csrfToken: string; realtime?: ModuleRealtime; capabilities: { canOperateStreaming: boolean; canManageEncoders: boolean; canManageRouting: boolean; canAdminRouting: boolean }; tab: VideoTab; onTabChange: (tab: VideoTab) => void }) {
+const videoTranslations = mergeModuleTranslationOverrides("video-steffisburg", translationsForModule("video-steffisburg"));
+export function VideoModule({ language, departmentId, csrfToken, realtime, capabilities, tab, onTabChange }: { language: UserLanguage; departmentId: string; csrfToken: string; realtime?: ModuleRealtime; capabilities: { canOperateStreaming: boolean; canManageEncoders: boolean; canManageRouting: boolean; canAdminRouting: boolean }; tab: VideoTab; onTabChange: (tab: VideoTab) => void }) {
   const [snapshot, setSnapshot] = useState<ApiSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [pendingEncoderCommands, setPendingEncoderCommands] = useState<Record<string, "Start" | "Stop">>({});
   const [notice, setNotice] = useState("");
   const [history, setHistory] = useState<RouteHistoryEvent[]>([]);
   const [historyLive, setHistoryLive] = useState(true);
@@ -90,7 +98,7 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
   const [presetName, setPresetName] = useState("");
   const [pendingPresetAction, setPendingPresetAction] = useState<{ kind: "recall" | "delete"; preset: Preset } | null>(null);
   const presetsMenuRef = useRef<HTMLDivElement>(null);
-  const [hoveredCrosspoint, setHoveredCrosspoint] = useState<{ output: number; input: number } | null>(null);
+  const matrixWrapRef = useRef<HTMLDivElement>(null);
   const [selectedEncoder, setSelectedEncoder] = useState("");
   const [xml, setXml] = useState(starterXml);
   const [xmlPreview, setXmlPreview] = useState<{ services?: XmlService[] } | null>(null);
@@ -112,6 +120,7 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
   const [includeSecrets, setIncludeSecrets] = useState(false);
   const [plannedStreamsState, setPlannedStreamsState] = useState<PlannedStreamsState | null>(null);
   const [plannedStreamsLoading, setPlannedStreamsLoading] = useState(false);
+  const [waitingForYoutubeStream, setWaitingForYoutubeStream] = useState(false);
   const [plannedStreamsError, setPlannedStreamsError] = useState("");
   const [nextServiceCollapsed, setNextServiceCollapsed] = useState(false);
   const [remoteSitePowerCollapsed, setRemoteSitePowerCollapsed] = useState(true);
@@ -130,6 +139,8 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
   const [youtubeStudioNotice, setYoutubeStudioNotice] = useState("");
   const [youtubePastStreams, setYoutubePastStreams] = useState<YoutubePastStream[]>([]);
   const [youtubePastStreamsLoading, setYoutubePastStreamsLoading] = useState(false);
+  const [youtubePastStreamsLoadingMore, setYoutubePastStreamsLoadingMore] = useState(false);
+  const [youtubePastStreamsNextPageToken, setYoutubePastStreamsNextPageToken] = useState<string | null>(null);
   const [youtubePastStreamsError, setYoutubePastStreamsError] = useState("");
   const xmlFileInput = useRef<HTMLInputElement>(null);
 
@@ -188,6 +199,30 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
     }
   }, [api]);
 
+  const refreshPlannedStreamsUntilFound = useCallback(async (broadcastId: string) => {
+    const deadline = Date.now() + 30_000;
+    setPlannedStreamsLoading(true);
+    setWaitingForYoutubeStream(true);
+    try {
+      while (true) {
+        try {
+          const result = await api<PlannedStreamsState>("/api/video/planned-streams");
+          setPlannedStreamsState(result);
+          setPlannedStreamsError("");
+          if (result.streams.some((stream) => stream.youtubeBroadcastId === broadcastId)) return true;
+        } catch (error) {
+          setPlannedStreamsError(error instanceof Error ? error.message : "Could not load planned streams.");
+        }
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return false;
+        await new Promise((resolve) => window.setTimeout(resolve, Math.min(2_000, remaining)));
+      }
+    } finally {
+      setPlannedStreamsLoading(false);
+      setWaitingForYoutubeStream(false);
+    }
+  }, [api]);
+
   useEffect(() => {
     if (tab !== "Overview") return;
     void refreshPlannedStreams();
@@ -233,13 +268,18 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
   const refreshYoutubePastStreams = useCallback(async () => {
     if (tab !== "Overview" || !plannedStreamsState?.youtube.connected) {
       setYoutubePastStreams([]);
+      setYoutubePastStreamsNextPageToken(null);
       setYoutubePastStreamsError("");
       return;
     }
     setYoutubePastStreamsLoading(true);
     try {
-      const result = await api<{ streams: YoutubePastStream[] }>("/api/video/youtube/past-streams");
-      setYoutubePastStreams(result.streams);
+      const result = await api<YoutubePastStreamsPage>("/api/video/youtube/past-streams");
+      setYoutubePastStreams((current) => {
+        const latestIds = new Set(result.streams.map((stream) => stream.id));
+        return [...result.streams, ...current.filter((stream) => !latestIds.has(stream.id))];
+      });
+      setYoutubePastStreamsNextPageToken(result.nextPageToken ?? null);
       setYoutubePastStreamsError("");
     } catch (error) {
       setYoutubePastStreamsError(error instanceof Error ? error.message : "Could not load past YouTube livestreams.");
@@ -247,6 +287,24 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
       setYoutubePastStreamsLoading(false);
     }
   }, [api, plannedStreamsState?.youtube.connected, tab]);
+
+  const loadMoreYoutubePastStreams = useCallback(async () => {
+    if (!youtubePastStreamsNextPageToken || youtubePastStreamsLoadingMore) return;
+    setYoutubePastStreamsLoadingMore(true);
+    try {
+      const result = await api<YoutubePastStreamsPage>(`/api/video/youtube/past-streams?pageToken=${encodeURIComponent(youtubePastStreamsNextPageToken)}`);
+      setYoutubePastStreams((current) => {
+        const existingIds = new Set(current.map((stream) => stream.id));
+        return [...current, ...result.streams.filter((stream) => !existingIds.has(stream.id))];
+      });
+      setYoutubePastStreamsNextPageToken(result.nextPageToken ?? null);
+      setYoutubePastStreamsError("");
+    } catch (error) {
+      setYoutubePastStreamsError(error instanceof Error ? error.message : "Could not load more past YouTube livestreams.");
+    } finally {
+      setYoutubePastStreamsLoadingMore(false);
+    }
+  }, [api, youtubePastStreamsLoadingMore, youtubePastStreamsNextPageToken]);
 
   useEffect(() => {
     void refreshYoutubePastStreams();
@@ -352,6 +410,59 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
   const hubs = useMemo(() => sites.flatMap((site) => site.devices.filter((device) => device.type === "videohub").map((device) => ({ ...device, site, key: `${site.id}|${device.id}` }))), [sites]);
   const hub = hubs[0];
   const matrix = snapshot?.status?.videohubs?.[hub?.key ?? ""];
+
+  useEffect(() => {
+    if (tab !== "Routing") return;
+    const wrap = matrixWrapRef.current;
+    if (!wrap) return;
+    let activeRow: HTMLElement | null = null;
+    let activeOutputHeader: HTMLElement | null = null;
+    let activeInputHeader: HTMLElement | null = null;
+    let activeColumnCells: NodeListOf<HTMLElement> | null = null;
+    const clear = () => {
+      activeRow?.classList.remove("video-matrix-hover-row");
+      activeOutputHeader?.classList.remove("video-matrix-axis-highlight");
+      activeInputHeader?.classList.remove("video-matrix-axis-highlight");
+      activeColumnCells?.forEach((cell) => cell.classList.remove("video-matrix-hover-column"));
+      activeRow = activeOutputHeader = activeInputHeader = null;
+      activeColumnCells = null;
+    };
+    const highlight = (target: EventTarget | null) => {
+      const crosspoint = target instanceof Element ? target.closest<HTMLElement>("[data-matrix-output][data-matrix-input]") : null;
+      if (!crosspoint || !wrap.contains(crosspoint)) return;
+      const row = crosspoint.closest<HTMLElement>("tr[data-matrix-output]");
+      const output = crosspoint.dataset.matrixOutput;
+      const input = crosspoint.dataset.matrixInput;
+      if (!row || output === undefined || input === undefined || activeRow === row && activeColumnCells?.[0]?.dataset.matrixInput === input) return;
+      clear();
+      activeRow = row;
+      activeRow.classList.add("video-matrix-hover-row");
+      activeOutputHeader = wrap.querySelector<HTMLElement>(`[data-matrix-output-header="${output}"]`);
+      activeOutputHeader?.classList.add("video-matrix-axis-highlight");
+      activeInputHeader = wrap.querySelector<HTMLElement>(`[data-matrix-input-header="${input}"]`);
+      activeInputHeader?.classList.add("video-matrix-axis-highlight");
+      activeColumnCells = wrap.querySelectorAll<HTMLElement>(`td[data-matrix-input="${input}"]`);
+      activeColumnCells.forEach((cell) => cell.classList.add("video-matrix-hover-column"));
+    };
+    const onPointerOver = (event: PointerEvent) => highlight(event.target);
+    const onFocusIn = (event: FocusEvent) => highlight(event.target);
+    const onPointerLeave = () => clear();
+    const onFocusOut = (event: FocusEvent) => {
+      if (event.relatedTarget instanceof Node && wrap.contains(event.relatedTarget)) return;
+      clear();
+    };
+    wrap.addEventListener("pointerover", onPointerOver);
+    wrap.addEventListener("focusin", onFocusIn);
+    wrap.addEventListener("pointerleave", onPointerLeave);
+    wrap.addEventListener("focusout", onFocusOut);
+    return () => {
+      wrap.removeEventListener("pointerover", onPointerOver);
+      wrap.removeEventListener("focusin", onFocusIn);
+      wrap.removeEventListener("pointerleave", onPointerLeave);
+      wrap.removeEventListener("focusout", onFocusOut);
+      clear();
+    };
+  }, [hub?.key, matrix?.connected, tab]);
   const xmlEncoder = encoders.find((encoder) => encoder.key === selectedEncoder) ?? encoders[0];
   const visualDocument = useMemo(() => parseStreamingXml(xml), [xml]);
   const visualServices = visualDocument ? xmlChildren(visualDocument.documentElement, "service") : [];
@@ -379,18 +490,56 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
     return () => { unsubscribeStatus?.(); unsubscribeChanged?.(); };
   }, [tab, hub?.key, historyLive, realtime]);
 
-  async function send(operation: string, data: Record<string, unknown>, successMessage?: string) {
+  async function send(operation: string, data: Record<string, unknown>, successMessage?: string, showSuccessNotice = true) {
     setBusy(true);
     try {
       const result = await api<unknown>(`/api/video/${operation}`, { method: "POST", body: JSON.stringify(data) });
       await refresh();
-      setNotice(successMessage ?? messageOf(result) ?? "Video operation completed.");
+      if (showSuccessNotice) setNotice(successMessage ?? messageOf(result) ?? "Video operation completed.");
       return result;
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Video operation failed.");
       return null;
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function sendEncoderCommand(siteId: string, encoderId: string, encoderName: string, action: "Start" | "Stop") {
+    const key = `${siteId}|${encoderId}`;
+    setPendingEncoderCommands((current) => ({ ...current, [key]: action }));
+    setNotice("");
+    try {
+      await api<unknown>("/api/video/command", { method: "POST", body: JSON.stringify({ site_id: siteId, encoder: encoderId, action }) });
+      await refresh();
+      const targetIsLive = action === "Start";
+      const deadline = Date.now() + 45_000;
+      let confirmed = false;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+        try {
+          const latest = await api<ApiSnapshot>("/api/video/status");
+          setSnapshot(latest);
+          const currentEncoder = latest.status?.sites?.find((site) => site.id === siteId)?.encoders.find((encoder) => encoder.id === encoderId);
+          if (currentEncoder?.control === "Connected" && encoderIsLive(currentEncoder) === targetIsLive) {
+            confirmed = true;
+            break;
+          }
+        } catch {
+          // Keep the encoder covered while a transient status poll fails.
+        }
+      }
+      setNotice(confirmed
+        ? `${encoderName}: ${action === "Start" ? "streaming" : "stopped"} status confirmed.`
+        : `${encoderName}: command accepted; the device has not confirmed ${action.toLowerCase()} yet.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : `${encoderName}: command failed.`);
+    } finally {
+      setPendingEncoderCommands((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
     }
   }
 
@@ -447,15 +596,17 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
       ...(!streamWizard.streamId ? { eventId: streamWizard.service.id } : {}),
     });
     try {
-      const saved = await api<{ id?: string; youtube_status?: string; youtube_error?: string }>(streamWizard.streamId ? `/api/video/planned-streams/${encodeURIComponent(streamWizard.streamId)}` : "/api/video/planned-streams", {
+      const saved = await api<{ id?: string; youtube_broadcast_id?: string | null; youtube_status?: string; youtube_error?: string }>(streamWizard.streamId ? `/api/video/planned-streams/${encodeURIComponent(streamWizard.streamId)}` : "/api/video/planned-streams", {
         method: streamWizard.streamId ? "PUT" : "POST", body,
       });
-      await refreshPlannedStreams();
       const wasExisting = Boolean(streamWizard.streamId);
+      const broadcastFound = !wasExisting && saved.youtube_status === "scheduled" && saved.youtube_broadcast_id
+        ? await refreshPlannedStreamsUntilFound(saved.youtube_broadcast_id)
+        : (await refreshPlannedStreams(), true);
       setStreamWizard(null);
       setNextServiceCollapsed(true);
       setHighlightedStreamId(saved.id ?? streamWizard.streamId ?? "");
-      setNotice(saved.youtube_status === "error" ? `The stream was saved locally, but YouTube scheduling failed: ${saved.youtube_error || "try again from the planned streams list."}` : wasExisting ? "The planned stream settings were saved." : plannedStreamsState?.youtube.connected ? "The stream was created and scheduled on YouTube." : "The stream was saved locally. Connect YouTube to schedule it on the channel.");
+      setNotice(saved.youtube_status === "error" ? `The stream was saved locally, but YouTube scheduling failed: ${saved.youtube_error || "try again from the planned streams list."}` : !broadcastFound ? "The stream was created, but YouTube has not listed it yet. Use Sync YouTube to try again." : wasExisting ? "The planned stream settings were saved." : plannedStreamsState?.youtube.connected ? "The stream was created and scheduled on YouTube." : "The stream was saved locally. Connect YouTube to schedule it on the channel.");
     } catch (error) {
       setStreamWizardError(error instanceof Error ? error.message : "Could not save the planned stream.");
     } finally {
@@ -925,19 +1076,21 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
     }
     return <section className={`video-site-card${origin ? " video-site-origin" : ""}`} key={site.id}>
       <header className="video-site-heading"><div><h2>{site.name}</h2><p>{origin ? "Streaming source" : "Remote location"} · {site.encoders.length + devices.length} connected assets</p></div><span className={`video-state ${gatewayStatus === "Reachable" ? "video-state-good" : ""}`}>{gatewayStatus}</span></header>
-      <article className="video-gateway"><div className="video-equipment-icon"><Activity size={20} /></div><div className="video-equipment-copy"><strong>{site.router_model || "Network gateway"}</strong><small><IpAddress value={site.router_ip} fallback="Gateway address not configured" /></small></div><span className={`video-state ${gatewayStatus === "Reachable" ? "video-state-good" : ""}`}>{gatewayStatus === "Reachable" ? "Reachable" : gatewayStatus}</span></article>
+      <article className="video-gateway"><div className="video-equipment-icon"><Activity size={20} /></div><div className="video-equipment-copy"><strong>{site.router_model || "Network gateway"}</strong><small><IpAddress language={language} value={site.router_ip} fallback="Gateway address not configured" /></small></div><span className={`video-state ${gatewayStatus === "Reachable" ? "video-state-good" : ""}`}>{gatewayStatus === "Reachable" ? "Reachable" : gatewayStatus}</span></article>
       {site.encoders.map((encoder) => {
         const settings = encoder.streaming_settings ?? {};
         const control = encoder.control ?? "Unknown";
         const encoderState = streamState(encoder);
+        const commandInProgress = pendingEncoderCommands[`${site.id}|${encoder.id}`] ?? null;
         return <article className="video-encoder-card" key={`${site.id}|${encoder.id}`}>
-          <EncoderHardware encoder={encoder} status={encoderState.label} />
+          {commandInProgress && <div className="video-encoder-command-overlay" role="status" aria-live="polite"><span className="video-encoder-command-spinner" aria-hidden="true" /><strong>{commandInProgress === "Start" ? "Starting encoder…" : "Stopping encoder…"}</strong></div>}
+          <EncoderHardware language={language} encoder={encoder} status={encoderState.label} />
           <div className="video-encoder-details">
-            <div className="video-encoder-info"><strong>{encoder.name}</strong><IpAddress value={encoder.ip} /><span className={`video-state ${control === "Connected" ? "video-state-good" : ""}`}>{control === "Connected" ? "Reachable" : control}</span><span className={`video-state ${encoderState.ready ? "video-state-ready" : ""}`}>{encoderState.label}</span><small>Target: {stringValue(settings.server_name) || stringValue(settings.platform) || "Not reported"}</small><small>{stateMetric(encoder.state, "Duration")} · {stateBitrate(encoder.state)} · Buffer {stateMetric(encoder.state, "Cache Used")}</small><small>Control: {control}</small></div>
+            <div className="video-encoder-info"><strong>{encoder.name}</strong><IpAddress language={language} value={encoder.ip} /><span className={`video-state ${control === "Connected" ? "video-state-good" : ""}`}>{control === "Connected" ? "Reachable" : control}</span><span className={`video-state ${encoderState.ready ? "video-state-ready" : ""}`}>{encoderState.label}</span><small>Target: {stringValue(settings.server_name) || stringValue(settings.platform) || "Not reported"}</small><small>{stateMetric(encoder.state, "Duration")} · {stateBitrate(encoder.state)} · Buffer {stateMetric(encoder.state, "Cache Used")}</small><small>Control: {control}</small></div>
             <div className="video-encoder-info"><strong>Streaming profile</strong><small>Profile: {stringValue(settings.platform) || "Not reported"}</small><small>Server name: {stringValue(settings.server_name) || "Not reported"}</small><code>Server address: {stringValue(settings.server) || "Not reported"}</code><small>Key: {stringValue(settings.key_masked) || "Not reported"}</small><small>Quality: {stringValue(settings.quality) || "Not reported"}</small></div>
           </div>
-          {!origin && <div className="video-remote-restriction"><Shield size={14} /> Nur für Übertragungen zwischen den Pflegeheimen</div>}
-          {(capabilities.canOperateStreaming || capabilities.canManageEncoders) && <div className="video-site-actions">{capabilities.canOperateStreaming && <><button type="button" className="video-small-button video-button-primary" disabled={busy || control !== "Connected"} onClick={() => void send("command", { site_id: site.id, encoder: encoder.id, action: "Start" }, `${encoder.name}: start accepted; waiting for device status.`)}><Play size={13} /> Start</button><button type="button" className="video-small-button" disabled={busy || control !== "Connected"} onClick={() => void send("command", { site_id: site.id, encoder: encoder.id, action: "Stop" }, `${encoder.name}: stop accepted; waiting for device status.`)}><Square size={12} /> Stop</button></>}{capabilities.canManageEncoders && <button type="button" className="video-small-button" disabled={busy} onClick={() => { const key = `${site.id}|${encoder.id}`; const target = { ...encoder, site, key }; setSelectedEncoder(key); setSettingsOpen(true); void loadEncoderSettings(target); }}><Settings2 size={13} /> Settings</button>}</div>}
+          {!origin && <div className="video-remote-restriction"><Shield size={14} /> Only for streams between the nursing homes</div>}
+          {(capabilities.canOperateStreaming || capabilities.canManageEncoders) && <div className="video-site-actions">{capabilities.canOperateStreaming && <><button type="button" className="video-small-button video-button-primary" disabled={busy || commandInProgress !== null || control !== "Connected"} onClick={() => void sendEncoderCommand(site.id, encoder.id, encoder.name, "Start")}><Play size={13} /> Start</button><button type="button" className="video-small-button" disabled={busy || commandInProgress !== null || control !== "Connected"} onClick={() => void sendEncoderCommand(site.id, encoder.id, encoder.name, "Stop")}><Square size={12} /> Stop</button></>}{capabilities.canManageEncoders && <button type="button" className="video-small-button" disabled={busy || commandInProgress !== null} onClick={() => { const key = `${site.id}|${encoder.id}`; const target = { ...encoder, site, key }; setSelectedEncoder(key); setSettingsOpen(true); void loadEncoderSettings(target); }}><Settings2 size={13} /> Settings</button>}</div>}
           {encoder.error && <small className="video-error-text">{encoder.error}</small>}
         </article>;
       })}
@@ -945,7 +1098,7 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
         <div className="video-equipment-icon"><Settings2 size={19} /></div>
         <div className="video-equipment-copy">
           <strong>{device.name}</strong>
-          <small>{device.type === "converter" ? "USB over Silex" : <>{device.type || "Equipment"} · <IpAddress value={device.ip} /></>}</small>
+          <small>{device.type === "converter" ? "USB over Silex" : <>{device.type || "Equipment"} · <IpAddress language={language} value={device.ip} /></>}</small>
           {device.power && <small>Power: {String(device.power)}</small>}
           {device.type === "streamingbridge" && <>
             <small>Video: {device.stream_state?.["Video Mode"] ?? "—"} · {device.stream_state?.["Video Bitrate"] ?? "—"} · Audio: {device.stream_state?.["Audio Bitrate"] ?? "—"}</small>
@@ -955,7 +1108,7 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
           <span className={`video-state video-state-bridge ${device.ping === "Reachable" ? "video-state-good" : ""}`}>Network: {device.ping ?? "Status pending"}</span>
           <span className={`video-state video-state-bridge ${bridgeStreamStatus(device) === "Live" ? "video-state-live" : ""}`}>Stream Status: {bridgeStreamStatus(device)}</span>
         </> : <span className={`video-state ${device.ping === "Reachable" ? "video-state-good" : ""}`}>{device.type === "converter" ? "Silex USB" : device.ping ?? "Status pending"}</span>}
-        {device.converterControlsId && <BmdVolumeMenu departmentId={departmentId} siteId={site.id} converterId={device.converterControlsId} csrfToken={csrfToken} canControl={capabilities.canManageEncoders} />}
+        {device.converterControlsId && <BmdVolumeMenu language={language} departmentId={departmentId} siteId={site.id} converterId={device.converterControlsId} csrfToken={csrfToken} canControl={capabilities.canManageEncoders} />}
         <div className="video-device-actions">
           {capabilities.canOperateStreaming && (device.id === "shelly" || device.type === "shelly") && <button type="button" className="video-small-button" disabled={busy || device.ping !== "Reachable"} onClick={() => { if (window.confirm(`Power-cycle equipment at ${site.name}? Streaming may be interrupted.`)) void send("restart-site", { site_id: site.id, confirmed: true }, `Power cycle requested for ${site.name}.`); }}><RefreshCw size={13} /> Cycle site power</button>}
         </div>
@@ -964,7 +1117,7 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
     </section>;
   }
 
-  return <section className="video-module">
+  return <ModuleTranslationHost translations={videoTranslations} language={language}><section className="video-module">
     {presetsOpen && createPortal(<div className="video-popup-backdrop" aria-hidden="true" />, document.body)}
     <div className="video-heading">
       <div><h1>Video &amp; streaming</h1><p>Monitor encoders, inspect routing, and manage streaming equipment for this location.</p></div>
@@ -980,15 +1133,32 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
     {ready && tab === "Overview" && <>
       {activeRemoteEncoders.length > 0 && <div className="video-remote-live-warning" role="alert"><AlertTriangle size={19} /><div><strong>Remote encoder active</strong><p>{activeRemoteEncoders.map((encoder) => `${encoder.site.name} · ${encoder.name}`).join(" · ")} is currently streaming. Check the remote stream before starting an encoder in Steffisburg.</p></div></div>}
       <section className="video-panel video-overview-encoders"><div className="video-panel-heading"><div><h2>Steffisburg encoders</h2><p>Live status and quick start/stop controls.</p></div><button className="video-small-button" type="button" onClick={() => onTabChange("Streaming")}><Radio size={14} /> Full streaming view</button></div>
-        {steffisburgSite?.encoders.length ? <div className="video-overview-encoder-grid">{steffisburgSite.encoders.map((encoder) => {
-          const status = streamState(encoder);
-          const connected = encoder.control === "Connected";
-          return <article className="video-overview-encoder" key={encoder.id}><EncoderHardware encoder={encoder} status={status.label} /><div className="video-overview-encoder-top"><div><h3>{encoder.name}</h3><IpAddress value={encoder.ip} /></div><span className={`video-state ${status.label === "LIVE" ? "video-state-live" : status.ready ? "video-state-ready" : ""}`}>{status.label}</span></div><p>{connected ? "Control connection available" : encoder.control ?? "Status pending"}</p><div className="video-overview-actions"><button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canOperateStreaming || busy || !connected || status.label === "LIVE"} onClick={() => void send("command", { site_id: steffisburgSite.id, encoder: encoder.id, action: "Start" }, `${encoder.name}: start requested.`)}><Play size={13} /> Start</button><button type="button" className="video-small-button" disabled={!capabilities.canOperateStreaming || busy || !connected || status.label !== "LIVE"} onClick={() => void send("command", { site_id: steffisburgSite.id, encoder: encoder.id, action: "Stop" }, `${encoder.name}: stop requested.`)}><Square size={12} /> Stop</button></div>{encoder.error && <small className="video-error-text">{encoder.error}</small>}</article>;
-        })}</div> : <Empty text="The three Steffisburg encoders are not available in the current equipment configuration." />}
+        {steffisburgSite?.encoders.length ? (
+          <div className="video-overview-encoder-grid">{steffisburgSite.encoders.map((encoder) => {
+            const status = streamState(encoder);
+            const connected = encoder.control === "Connected";
+            return (
+              <article className="video-overview-encoder" key={encoder.id}>
+                {pendingEncoderCommands[`${steffisburgSite.id}|${encoder.id}`] && <div className="video-encoder-command-overlay" role="status" aria-live="polite"><span className="video-encoder-command-spinner" aria-hidden="true" /><strong>{pendingEncoderCommands[`${steffisburgSite.id}|${encoder.id}`] === "Start" ? "Starting encoder…" : "Stopping encoder…"}</strong></div>}
+                <EncoderHardware language={language} encoder={encoder} status={status.label} />
+                <div className="video-overview-encoder-top">
+                  <div><h3>{encoder.name}</h3><IpAddress language={language} value={encoder.ip} /></div>
+                  <span className={`video-state ${status.label === "LIVE" ? "video-state-live" : status.ready ? "video-state-ready" : ""}`}>{status.label}</span>
+                </div>
+                <p>{connected ? "Control connection available" : encoder.control ?? "Status pending"}</p>
+                <div className="video-overview-actions">
+                  <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canOperateStreaming || busy || Boolean(pendingEncoderCommands[`${steffisburgSite.id}|${encoder.id}`]) || !connected || status.label === "LIVE"} onClick={() => void sendEncoderCommand(steffisburgSite.id, encoder.id, encoder.name, "Start")}><Play size={13} /> Start</button>
+                  <button type="button" className="video-small-button" disabled={!capabilities.canOperateStreaming || busy || Boolean(pendingEncoderCommands[`${steffisburgSite.id}|${encoder.id}`]) || !connected || status.label !== "LIVE"} onClick={() => void sendEncoderCommand(steffisburgSite.id, encoder.id, encoder.name, "Stop")}><Square size={12} /> Stop</button>
+                </div>
+                {encoder.error && <small className="video-error-text">{encoder.error}</small>}
+              </article>
+            );
+          })}</div>
+        ) : <Empty language={language} text="The three Steffisburg encoders are not available in the current equipment configuration." />}
       </section>
       <section className="video-panel video-overview-shelly video-next-service-panel">
         <div className="video-panel-heading"><button type="button" className="video-collapse-toggle" aria-expanded={!remoteSitePowerCollapsed} aria-controls="video-remote-site-power-content" onClick={() => setRemoteSitePowerCollapsed((collapsed) => !collapsed)}><span><h2>Remote site power</h2><p>Shelly Pro 1 relay status and site power-cycle controls.</p></span><ChevronDown className={remoteSitePowerCollapsed ? "video-collapse-icon video-collapse-icon-closed" : "video-collapse-icon"} size={16} /></button></div>
-        {!remoteSitePowerCollapsed && <div id="video-remote-site-power-content">{remoteShellys.length ? <div className="video-overview-shelly-grid">{remoteShellys.map(({ site, device }) => <article className="video-overview-shelly-card" key={site.id}><ShellyProHardware power={device.power} reachable={device.ping === "Reachable"} /><div className="video-overview-shelly-copy"><h3>{site.name}</h3><IpAddress value={device.ip} /><p>Shelly Pro 1 · Power {device.power ?? "unknown"}{device.power_error ? ` · ${device.power_error}` : ""}</p><button type="button" className="video-small-button video-button-danger" disabled={!capabilities.canOperateStreaming || busy || device.ping !== "Reachable"} onClick={() => { if (window.confirm(`Power-cycle the ${site.name} site? This can interrupt streaming equipment.`)) void send("restart-site", { site_id: site.id, confirmed: true }, `Power-cycle requested for ${site.name}.`); }}><RefreshCw size={13} /> Power-cycle site</button></div></article>)}</div> : <Empty text="Seewinkel and Sonnenhof Shelly relays are not available in the current equipment configuration." />}</div>}
+        {!remoteSitePowerCollapsed && <div id="video-remote-site-power-content">{remoteShellys.length ? <div className="video-overview-shelly-grid">{remoteShellys.map(({ site, device }) => <article className="video-overview-shelly-card" key={site.id}><ShellyProHardware language={language} power={device.power} reachable={device.ping === "Reachable"} /><div className="video-overview-shelly-copy"><h3>{site.name}</h3><IpAddress language={language} value={device.ip} /><p>Shelly Pro 1 · Power {device.power ?? "unknown"}{device.power_error ? ` · ${device.power_error}` : ""}</p><button type="button" className="video-small-button video-button-danger" disabled={!capabilities.canOperateStreaming || busy || device.ping !== "Reachable"} onClick={() => { if (window.confirm(`Power-cycle the ${site.name} site? This can interrupt streaming equipment.`)) void send("restart-site", { site_id: site.id, confirmed: true }, `Power-cycle requested for ${site.name}.`); }}><RefreshCw size={13} /> Power-cycle site</button></div></article>)}</div> : <Empty language={language} text="Seewinkel and Sonnenhof Shelly relays are not available in the current equipment configuration." />}</div>}
       </section>
       <section className="video-panel video-next-service-panel"><div className="video-panel-heading"><button type="button" className="video-collapse-toggle" aria-expanded={!nextServiceCollapsed} aria-controls="video-next-service-content" onClick={() => setNextServiceCollapsed((collapsed) => !collapsed)}><span><h2>Next Service</h2><p>Event details currently loaded from local service data.</p></span><ChevronDown className={nextServiceCollapsed ? "video-collapse-icon video-collapse-icon-closed" : "video-collapse-icon"} size={16} /></button><span className="video-youtube-connection">Local Data</span></div>
         {!nextServiceCollapsed && <div id="video-next-service-content">{plannedStreamsState?.nextEvent ? <div className="video-next-service-list">{[
@@ -1000,18 +1170,18 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
           return <article className="video-next-service" key={event.id}><div className="video-next-service-top"><span className="video-eyebrow">{relationLabel}</span><span className="video-source-label">{eventSourceLabel(event.source)}</span></div><h3>{event.title}</h3><p>{formatTimestamp(event.startsAt)}{event.endTime ? ` · ends ${event.endTime}` : ""}</p><dl><div><dt>Service name</dt><dd>{event.title}</dd></div><div><dt>Preacher</dt><dd>{event.speaker || "Not assigned"}</dd></div><div><dt>Service title / theme</dt><dd>{event.theme || "Not listed"}</dd></div><div><dt>Data source</dt><dd>{eventSourceLabel(event.source)}</dd></div></dl><button type="button" className="video-small-button video-button-primary video-create-stream-button" disabled={!capabilities.canManageEncoders || planningStream} onClick={() => openStreamWizard(event)}><Plus size={13} /> Create Stream</button></article>;
         })}</div> : <div className="video-next-service video-next-service-empty">{plannedStreamsLoading ? "Looking for the current or next service…" : "No current or upcoming service is scheduled."}</div>}</div>}
       </section>
-      <section className="video-panel video-planned-streams"><div className="video-panel-heading"><div><h2>YouTube streaming</h2><p>Plan broadcasts and view upcoming streams directly from YouTube Studio.</p></div><span className={`video-youtube-connection ${plannedStreamsState?.youtube.connected ? "video-youtube-connected" : ""}`}>{plannedStreamsState?.youtube.connected ? `Connected · ${plannedStreamsState.youtube.channelTitle}` : "YouTube not connected"}</span></div>
+      <section className="video-panel video-planned-streams"><div className="video-panel-heading"><div><h2>YouTube streaming</h2><p>Plan broadcasts and view upcoming streams directly from YouTube Studio.</p></div><span className={`video-youtube-connection ${plannedStreamsState?.youtube.connected ? "video-youtube-connected" : ""}`}>{plannedStreamsState?.youtube.needsReconnect ? `Reconnect required · ${plannedStreamsState.youtube.channelTitle ?? "YouTube channel"}` : plannedStreamsState?.youtube.connected ? `Connected · ${plannedStreamsState.youtube.channelTitle}` : "YouTube not connected"}</span></div>
         {plannedStreamsError && <p className="video-youtube-error" role="alert">{plannedStreamsError}</p>}
-        <div className="video-planned-create-row"><div className="video-planned-create-controls">{plannedStreamsState?.nextEvent && <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canManageEncoders || planningStream} onClick={() => openStreamWizard(plannedStreamsState.nextEvent!)}><Plus size={14} /> Create Stream</button>}{plannedStreamsState?.youtube.connected ? <><button type="button" className="video-small-button" disabled={!capabilities.canManageEncoders || planningStream} onClick={() => void syncYoutube()}><RefreshCw size={13} /> {planningStream ? "Syncing…" : "Sync YouTube"}</button><button type="button" className="video-small-button" onClick={() => window.open("https://studio.youtube.com/", "_blank", "noopener,noreferrer")}>Open YouTube Studio</button></> : plannedStreamsState?.youtube.configured ? <button type="button" className="video-small-button" disabled={!capabilities.canManageEncoders || connectingYoutube} onClick={() => void connectYoutube()}>{connectingYoutube ? "Connecting…" : "Connect YouTube"}</button> : <small>Live scheduling needs YouTube OAuth credentials in this module’s environment.</small>}</div>
+        <div className="video-planned-create-row"><div className="video-planned-create-controls">{plannedStreamsState?.nextEvent && <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canManageEncoders || planningStream} onClick={() => openStreamWizard(plannedStreamsState.nextEvent!)}><Plus size={14} /> Create Stream</button>}{plannedStreamsState?.youtube.needsReconnect ? <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canManageEncoders || connectingYoutube} onClick={() => void connectYoutube()}>{connectingYoutube ? "Connecting…" : "Reconnect YouTube"}</button> : plannedStreamsState?.youtube.connected ? <><button type="button" className="video-small-button" disabled={!capabilities.canManageEncoders || planningStream} onClick={() => void syncYoutube()}><RefreshCw size={13} /> {planningStream ? "Syncing…" : "Sync YouTube"}</button><button type="button" className="video-small-button" onClick={() => window.open("https://studio.youtube.com/", "_blank", "noopener,noreferrer")}>Open YouTube Studio</button></> : plannedStreamsState?.youtube.configured ? <button type="button" className="video-small-button" disabled={!capabilities.canManageEncoders || connectingYoutube} onClick={() => void connectYoutube()}>{connectingYoutube ? "Connecting…" : "Connect YouTube"}</button> : <small>Live scheduling needs YouTube OAuth credentials in this module’s environment.</small>}</div>
         </div>
-        <div className="video-planned-list-heading"><h3>Planned YouTube streams</h3>{plannedStreamsLoading && <small>Refreshing…</small>}</div>
-        {plannedStreamsState?.streams.length ? <div className="video-planned-list">{plannedStreamsState.streams.map((stream) => <article className={`video-planned-row${stream.id === highlightedStreamId ? " video-planned-row-highlighted" : ""}`} key={stream.id}><div className="video-planned-main"><div><h4>{stream.title}</h4><p>{formatTimestamp(stream.startsAt)} · {stream.privacyStatus}</p></div><span className="video-state video-state-good">Planned in YouTube Studio</span>{stream.youtubeError && <small className="video-youtube-error">{stream.youtubeError}</small>}</div><div className="video-planned-actions"><a className="video-small-button" href={stream.studioUrl} target="_blank" rel="noreferrer">Control in Studio</a>{capabilities.canManageEncoders && <button type="button" className="video-small-button video-button-danger" disabled={planningStream} onClick={() => void deletePlannedStream(stream)}><Trash2 size={13} /> Delete</button>}</div></article>)}</div> : !plannedStreamsLoading && <Empty text={plannedStreamsState?.youtube.connected ? "No planned streams in YouTube Studio." : "Connect YouTube to view planned streams from Studio."} />}
+        <div className="video-planned-list-heading"><h3>Planned YouTube streams</h3>{plannedStreamsLoading && <small><RefreshCw size={12} className="video-refresh-spinning" /> {waitingForYoutubeStream ? "Waiting for the new stream…" : "Refreshing…"}</small>}</div>
+        {plannedStreamsState?.streams.length ? <div className="video-planned-list">{plannedStreamsState.streams.map((stream) => <article className={`video-planned-row${stream.id === highlightedStreamId ? " video-planned-row-highlighted" : ""}`} key={stream.id}><div className="video-planned-main"><div><h4>{stream.title}</h4><p>{formatTimestamp(stream.startsAt)} · {stream.privacyStatus}</p></div><span className="video-state video-state-good">Planned in YouTube Studio</span>{stream.youtubeError && <small className="video-youtube-error">{stream.youtubeError}</small>}</div><div className="video-planned-actions"><a className="video-small-button" href={stream.studioUrl} target="_blank" rel="noreferrer">Control in Studio</a>{capabilities.canManageEncoders && <button type="button" className="video-small-button video-button-danger" disabled={planningStream} onClick={() => void deletePlannedStream(stream)}><Trash2 size={13} /> Delete</button>}</div></article>)}</div> : !plannedStreamsLoading && <Empty language={language} text={plannedStreamsState?.youtube.connected ? "No planned streams in YouTube Studio." : "Connect YouTube to view planned streams from Studio."} />}
         {!capabilities.canManageEncoders && <p className="video-settings-help">Stream planning requires stream administrator access.</p>}
       </section>
       <section className="video-panel video-youtube-studio" aria-labelledby="video-youtube-studio-title">
         <div className="video-panel-heading"><div><h2 id="video-youtube-studio-title">YouTube Studio</h2><p>Monitor active broadcasts or select a planned stream to preview and control it.</p></div><a className="video-small-button" href={youtubeStudioSelection?.studioUrl ?? "https://studio.youtube.com/"} target="_blank" rel="noreferrer">Open in Studio</a></div>
         {youtubeStudioError && <p className="video-youtube-error" role="alert">{youtubeStudioError}</p>}
-        {!plannedStreamsState?.youtube.connected ? <Empty text="Connect YouTube to preview and control broadcasts." /> : youtubeStudioBroadcasts.length === 0 && youtubeStudioActiveBroadcasts.length === 0 && !youtubeStudioLoading && !youtubeStudioSelection ? <Empty text="No planned or active YouTube streams are available." /> : <>
+        {!plannedStreamsState?.youtube.connected ? <Empty language={language} text="Connect YouTube to preview and control broadcasts." /> : youtubeStudioBroadcasts.length === 0 && youtubeStudioActiveBroadcasts.length === 0 && !youtubeStudioLoading && !youtubeStudioSelection ? <Empty language={language} text="No planned or active YouTube streams are available." /> : <>
           <div className="video-youtube-studio-toolbar">
             <label htmlFor="video-youtube-broadcast">Broadcast</label>
             <select id="video-youtube-broadcast" value={youtubeStudioBroadcasts.some((broadcast) => broadcast.id === youtubeStudioBroadcastId) ? youtubeStudioBroadcastId : ""} onChange={(event) => { setYoutubeStudioBroadcastId(event.target.value); setYoutubeStudioSelection(null); setYoutubeStudioNotice(""); }} disabled={youtubeStudioLoading || youtubeStudioBroadcasts.length === 0}>
@@ -1027,13 +1197,15 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
           </div>
           {youtubeStudioSelection?.streamQuality.issues.length ? <ul className="video-youtube-quality-issues">{youtubeStudioSelection.streamQuality.issues.slice(0, 3).map((issue, index) => <li className={`video-youtube-quality-issue video-youtube-quality-issue-${issue.severity}`} key={`${issue.type}-${index}`} title={issue.description || issue.reason}>{issue.reason}{issue.description ? ` · ${issue.description}` : ""}</li>)}</ul> : null}
           <div className="video-youtube-studio-layout">
-            <div className="video-youtube-preview" aria-label="YouTube stream preview">
-              {youtubeStudioSelection?.previewUrl && youtubeStudioSelection.streamStatus === "active" && ["testing", "testStarting", "live", "liveStarting"].includes(youtubeStudioSelection.status) ? <iframe src={youtubeStudioSelection.previewUrl} title={`YouTube preview: ${youtubeStudioSelection.title}`} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : <div className="video-youtube-preview-placeholder"><Video size={30} /><strong>{youtubeStudioLoading ? "Loading stream preview…" : "Preview unavailable"}</strong><p>{youtubeStudioSelection?.streamStatus !== "active" ? "Start the encoder and wait for YouTube to receive its signal." : youtubeStudioSelection?.status === "ready" ? "The encoder signal is active. Start the private preview before going live." : "YouTube's monitor preview is not available for this broadcast yet."}</p>{youtubeStudioSelection && <a className="video-small-button video-button-primary" href={youtubeStudioSelection.studioUrl} target="_blank" rel="noreferrer"><Video size={13} /> Preview in YouTube Studio</a>}</div>}
+            <div className="video-youtube-preview-column">
+              <div className="video-youtube-preview" aria-label="YouTube stream preview">
+                {youtubeStudioSelection?.previewUrl && !(youtubeStudioSelection.status === "ready" && youtubeStudioSelection.streamStatus === "active") ? <iframe src={youtubeStudioSelection.previewUrl} title={`YouTube preview: ${youtubeStudioSelection.title}`} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : <div className="video-youtube-preview-placeholder"><Video size={30} /><strong>{youtubeStudioLoading ? "Loading stream preview…" : youtubeStudioSelection?.status === "ready" && youtubeStudioSelection.streamStatus === "active" ? "Ready to preview" : "Preview unavailable"}</strong><p>{youtubeStudioSelection?.streamStatus !== "active" ? "Start the encoder and wait for YouTube to receive its signal." : youtubeStudioSelection?.status === "ready" ? "The encoder signal is active. Start the private preview before going live." : "YouTube's monitor preview is not available for this broadcast yet."}</p>{youtubeStudioSelection?.status === "ready" && youtubeStudioSelection.streamStatus === "active" && <button type="button" className="video-small-button video-button-primary video-preview-start-button" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy} onClick={() => void transitionYoutubeStream("testing")}><Play size={14} /> {youtubeStudioActionBusy ? "Starting preview…" : "Start preview"}</button>}{youtubeStudioSelection && <a className="video-small-button video-preview-studio-link" href={youtubeStudioSelection.studioUrl} target="_blank" rel="noopener noreferrer"><Video size={13} /> Preview in YouTube Studio</a>}</div>}
+              </div>
+              {youtubeStudioSelection?.previewUrl && <a className="video-youtube-preview-link" href={youtubeStudioSelection.previewUrl} target="_blank" rel="noopener" referrerPolicy="strict-origin-when-cross-origin">Open monitor preview in a new tab</a>}
             </div>
             <div className="video-youtube-studio-controls">
               <div><strong>{youtubeStudioSelection?.title ?? "Select a YouTube broadcast"}</strong><span>{youtubeStudioSelection?.startsAt ? formatTimestamp(youtubeStudioSelection.startsAt) : ""}</span><span>{youtubeStudioSelection ? `Encoder signal: ${youtubeStudioSelection.streamStatus}` : ""}</span><small>Starting or ending the YouTube broadcast does not start or stop the encoder.</small></div>
               <div className="video-overview-actions">
-                {youtubeStudioSelection?.status === "ready" && <button type="button" className="video-small-button" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy || youtubeStudioSelection.streamStatus !== "active"} onClick={() => void transitionYoutubeStream("testing")}><Video size={13} /> {youtubeStudioActionBusy ? "Working…" : "Start preview"}</button>}
                 <button type="button" className="video-small-button video-button-primary" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy || !youtubeStudioSelection || !["testing"].includes(youtubeStudioSelection.status) || youtubeStudioSelection.streamStatus !== "active"} onClick={() => void transitionYoutubeStream("live")}><Play size={13} /> {youtubeStudioActionBusy ? "Working…" : "Go live"}</button>
                 <button type="button" className="video-small-button video-button-danger" disabled={!capabilities.canOperateStreaming || youtubeStudioActionBusy || !youtubeStudioSelection || !["live", "liveStarting", "testing", "testStarting"].includes(youtubeStudioSelection.status)} onClick={() => void transitionYoutubeStream("complete")}><Square size={12} /> End stream</button>
               </div>
@@ -1044,20 +1216,21 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
         {youtubeStudioNotice && <p className="video-youtube-notice" role="status">{youtubeStudioNotice}</p>}
       </section>
       <section className="video-panel video-youtube-past-streams" aria-labelledby="video-youtube-past-title">
-        <div className="video-panel-heading"><div><h2 id="video-youtube-past-title">Last 6 past livestreams</h2><p>Recently completed broadcasts from the connected YouTube channel.</p></div><button type="button" className="video-small-button" disabled={!plannedStreamsState?.youtube.connected || youtubePastStreamsLoading} onClick={() => void refreshYoutubePastStreams()}><RefreshCw size={13} className={youtubePastStreamsLoading ? "video-refresh-spinning" : ""} /> Refresh</button></div>
+        <div className="video-panel-heading"><div><h2 id="video-youtube-past-title">Past livestreams</h2><p>Recently completed broadcasts from the connected YouTube channel.</p></div><button type="button" className="video-small-button" disabled={!plannedStreamsState?.youtube.connected || youtubePastStreamsLoading} onClick={() => void refreshYoutubePastStreams()}><RefreshCw size={13} className={youtubePastStreamsLoading ? "video-refresh-spinning" : ""} /> Refresh</button></div>
         {youtubePastStreamsError && <p className="video-youtube-error" role="alert">{youtubePastStreamsError}</p>}
-        {youtubePastStreams.length ? <div className="video-youtube-past-list">{youtubePastStreams.map((stream) => <article className="video-youtube-past-row" key={stream.id}>{stream.thumbnailUrl ? <a className="video-youtube-past-thumbnail" href={stream.watchUrl} target="_blank" rel="noreferrer" aria-label={`Watch ${stream.title}`}><img src={stream.thumbnailUrl} alt="" loading="lazy" /></a> : <div className="video-youtube-past-thumbnail video-youtube-past-thumbnail-empty"><Video size={24} /></div>}<div className="video-youtube-past-content"><div className="video-youtube-past-main"><h3>{stream.title}</h3><p>{stream.endedAt ? `Ended ${formatTimestamp(stream.endedAt)}` : stream.startsAt ? formatTimestamp(stream.startsAt) : "Completed livestream"} · {stream.privacyStatus}</p><div className="video-youtube-past-stats"><span>{stream.viewCount == null ? "Views unavailable" : `${new Intl.NumberFormat().format(stream.viewCount)} views`}</span><span>{stream.likeCount == null ? "Likes unavailable" : `${new Intl.NumberFormat().format(stream.likeCount)} likes`}</span></div></div><div className="video-planned-actions"><a className="video-small-button" href={stream.watchUrl} target="_blank" rel="noreferrer">Watch</a><a className="video-small-button" href={stream.studioUrl} target="_blank" rel="noreferrer">Open in Studio</a></div></div></article>)}</div> : !youtubePastStreamsLoading && <Empty text={plannedStreamsState?.youtube.connected ? "No completed livestreams were found on this channel." : "Connect YouTube to view past livestreams."} />}
+        {youtubePastStreams.length ? <div className="video-youtube-past-list">{youtubePastStreams.map((stream) => <article className="video-youtube-past-row" key={stream.id}>{stream.thumbnailUrl ? <a className="video-youtube-past-thumbnail" href={stream.watchUrl} target="_blank" rel="noreferrer" aria-label={`Watch ${stream.title}`}><img src={stream.thumbnailUrl} alt="" loading="lazy" /></a> : <div className="video-youtube-past-thumbnail video-youtube-past-thumbnail-empty"><Video size={24} /></div>}<div className="video-youtube-past-content"><div className="video-youtube-past-main"><h3>{stream.title}</h3><p>{stream.endedAt ? `Ended ${formatTimestamp(stream.endedAt)}` : stream.startsAt ? formatTimestamp(stream.startsAt) : "Completed livestream"} · {stream.privacyStatus}</p><div className="video-youtube-past-stats"><span>{stream.viewCount == null ? "Views unavailable" : `${new Intl.NumberFormat().format(stream.viewCount)} views`}</span><span>{stream.likeCount == null ? "Likes unavailable" : `${new Intl.NumberFormat().format(stream.likeCount)} likes`}</span></div></div><div className="video-planned-actions"><a className="video-small-button" href={stream.watchUrl} target="_blank" rel="noreferrer">Watch</a><a className="video-small-button" href={stream.studioUrl} target="_blank" rel="noreferrer">Open in Studio</a></div></div></article>)}</div> : !youtubePastStreamsLoading && <Empty language={language} text={plannedStreamsState?.youtube.connected ? "No completed livestreams were found on this channel." : "Connect YouTube to view past livestreams."} />}
+        {youtubePastStreamsNextPageToken && <div className="video-youtube-load-more"><button type="button" className="video-small-button" disabled={youtubePastStreamsLoadingMore} onClick={() => void loadMoreYoutubePastStreams()}><ChevronDown size={13} className={youtubePastStreamsLoadingMore ? "video-refresh-spinning" : ""} />{youtubePastStreamsLoadingMore ? "Loading…" : "Load more"}</button></div>}
       </section>
     </>}
 
     {ready && tab === "Streaming" && <>
       <div className="video-overview-banner"><div><span className="video-eyebrow">LIVE EQUIPMENT MAP</span><h2>Streaming locations</h2><p>Encoder and network status across the sites assigned to this location.</p></div><div className="video-overview-count"><strong>{encoders.filter((encoder) => encoder.control === "Connected").length}</strong><span>of {encoders.length} encoders connected</span></div></div>
-      {sites.length ? <div className="video-network-board"><div className="video-board-origin">{primarySite && renderSite(primarySite, true)}</div><div className="video-board-internet"><span className="video-network-line" /><div className="video-internet-node"><Cloud size={40} strokeWidth={1.5} /><strong>Internet</strong><small>Network connection</small><span>Availability not monitored</span></div><span className="video-network-line" /></div><div className="video-board-remote">{remoteSites.map((site) => renderSite(site, false))}</div></div> : <Empty text="No equipment is configured for this location." />}
-      <section className="video-panel"><div className="video-panel-heading"><div><h2>Streaming status</h2><p>Live encoder telemetry for assigned locations</p></div></div>{encoders.length ? <div className="video-stream-grid">{encoders.map((encoder) => { const settings = encoder.streaming_settings ?? {}; return <article className="video-stream-card" key={encoder.key}><div className="video-device-icon"><Radio size={18} /></div><h3>{encoder.name}</h3><p>{encoder.site.name} · {encoder.model ?? "Blackmagic Web Presenter"}</p><dl><div><dt>Stream</dt><dd>{readState(encoder.state)}</dd></div><div><dt>Control</dt><dd>{encoder.control ?? "Unknown"}</dd></div><div><dt>Platform</dt><dd>{stringValue(settings.platform) || "—"}</dd></div><div><dt>Quality</dt><dd>{stringValue(settings.quality) || "—"}</dd></div><div><dt>Last checked</dt><dd>{formatTimestamp(settings.checked_at)}</dd></div></dl>{typeof settings.error === "string" && <p className="video-error-text">{settings.error}</p>}</article>; })}</div> : <Empty text="No streaming encoders are configured." />}</section>
+      {sites.length ? <div className="video-network-board"><div className="video-board-origin">{primarySite && renderSite(primarySite, true)}</div><div className="video-board-internet"><span className="video-network-line" /><div className="video-internet-node"><Cloud size={40} strokeWidth={1.5} /><strong>Internet</strong><small>Network connection</small><span>Availability not monitored</span></div><span className="video-network-line" /></div><div className="video-board-remote">{remoteSites.map((site) => renderSite(site, false))}</div></div> : <Empty language={language} text="No equipment is configured for this location." />}
+      <section className="video-panel"><div className="video-panel-heading"><div><h2>Streaming status</h2><p>Live encoder telemetry for assigned locations</p></div></div>{encoders.length ? <div className="video-stream-grid">{encoders.map((encoder) => { const settings = encoder.streaming_settings ?? {}; return <article className="video-stream-card" key={encoder.key}><div className="video-device-icon"><Radio size={18} /></div><h3>{encoder.name}</h3><p>{encoder.site.name} · {encoder.model ?? "Blackmagic Web Presenter"}</p><dl><div><dt>Stream</dt><dd>{readState(encoder.state)}</dd></div><div><dt>Control</dt><dd>{encoder.control ?? "Unknown"}</dd></div><div><dt>Platform</dt><dd>{stringValue(settings.platform) || "—"}</dd></div><div><dt>Quality</dt><dd>{stringValue(settings.quality) || "—"}</dd></div><div><dt>Last checked</dt><dd>{formatTimestamp(settings.checked_at)}</dd></div></dl>{typeof settings.error === "string" && <p className="video-error-text">{settings.error}</p>}</article>; })}</div> : <Empty language={language} text="No streaming encoders are configured." />}</section>
     </>}
 
     {ready && tab === "Routing" && <div className="video-routing-layout video-routing-page"><section className="video-panel video-routing-matrix-panel">
-        {hubs.length ? <><div className="video-routing-device-row">{hub && <><div className="video-routing-device-info"><strong>{hub.site.name} · {hub.name}</strong><IpAddress value={hub.ip} /><span className={`video-state ${matrix?.connected ? "video-state-good" : ""}`}>{matrix?.connected ? "Connected" : "Disconnected"}</span>{matrix?.inputs && matrix.outputs && <small>{matrix.inputs.length} inputs · {matrix.outputs.length} outputs</small>}</div><div className={`video-preset-menu-anchor${presetsOpen ? " video-preset-menu-anchor-open" : ""}`} ref={presetsMenuRef}>
+        {hubs.length ? <><div className="video-routing-device-row">{hub && <><div className="video-routing-device-info"><strong>{hub.site.name} · {hub.name}</strong><IpAddress language={language} value={hub.ip} /><span className={`video-state ${matrix?.connected ? "video-state-good" : ""}`}>{matrix?.connected ? "Connected" : "Disconnected"}</span>{matrix?.inputs && matrix.outputs && <small>{matrix.inputs.length} inputs · {matrix.outputs.length} outputs</small>}</div><div className={`video-preset-menu-anchor${presetsOpen ? " video-preset-menu-anchor-open" : ""}`} ref={presetsMenuRef}>
           <button className="video-small-button" type="button" aria-haspopup="dialog" aria-expanded={presetsOpen} aria-controls="video-routing-presets" disabled={busy} onClick={() => { const opening = !presetsOpen; setPresetsOpen(opening); if (opening) void loadPresets(hub.id, hub.site.id); else { setPresetNameOpen(false); setPresetName(""); setPendingPresetAction(null); } }}><ChevronDown size={14} /> Presets</button>
           {presetsOpen && <div className="video-preset-menu" id="video-routing-presets" role="dialog" aria-label="Routing presets">
             <div className="video-preset-menu-heading"><strong>Routing presets</strong>{!presetNameOpen && !pendingPresetAction && <button className="video-small-button" type="button" disabled={busy || !matrix?.connected || !capabilities.canManageRouting} onClick={() => { setPresetName(""); setPresetNameOpen(true); }}><Save size={12} /> Save current</button>}</div>
@@ -1065,8 +1238,8 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
             {pendingPresetAction ? <div className="video-preset-confirm" role="alertdialog" aria-labelledby="video-preset-confirm-title"><strong id="video-preset-confirm-title">{pendingPresetAction.kind === "recall" ? "Recall this preset?" : "Delete this preset?"}</strong><p>{pendingPresetAction.kind === "recall" ? <>This will change the current router outputs to <b>{pendingPresetAction.preset.name}</b>.</> : <>This will remove <b>{pendingPresetAction.preset.name}</b>. Current routing will stay unchanged.</>}</p><div><button className="video-small-button" type="button" disabled={busy} onClick={() => setPendingPresetAction(null)}>Cancel</button><button className={`video-small-button ${pendingPresetAction.kind === "delete" ? "video-preset-delete" : ""}`} type="button" autoFocus disabled={busy} onClick={() => void (pendingPresetAction.kind === "recall" ? recallRoutingPreset(pendingPresetAction.preset) : deleteRoutingPreset(pendingPresetAction.preset))}>{pendingPresetAction.kind === "recall" ? <><Play size={12} /> Recall</> : <><Trash2 size={12} /> Delete</>}</button></div></div> : busy && presets.length === 0 ? <p className="video-preset-menu-empty">Loading presets…</p> : presets.length ? presets.map((preset) => <div className="video-preset-row" key={preset.id}><div className="video-preset-actions"><button type="button" className="video-small-button" disabled={busy || !hub || !matrix?.routes || !capabilities.canManageRouting} onClick={() => setPendingPresetAction({ kind: "recall", preset })}><Play size={12} /> Recall</button><button type="button" className="video-small-button video-preset-delete" disabled={busy || !capabilities.canAdminRouting} onClick={() => setPendingPresetAction({ kind: "delete", preset })} aria-label={`Delete preset ${preset.name}`} title={`Delete ${preset.name}`}><Trash2 size={12} /> Delete</button></div><span><strong>{preset.name}</strong><small>Saved routing preset</small></span></div>) : <p className="video-preset-menu-empty">No saved routing presets.</p>}
           </div>}
         </div></>}</div>
-        {matrix?.connected && matrix.inputs && matrix.outputs && matrix.routes ? <div className="video-matrix-wrap" role="region" aria-label="Videohub crosspoint routing matrix" tabIndex={0}><table className="video-matrix"><thead><tr><th className="video-matrix-corner"><span>Inputs →</span><span>Outputs ↓</span></th>{matrix.inputs.map((label, inputIndex) => <th className={hoveredCrosspoint?.input === inputIndex ? "video-matrix-input video-matrix-axis-highlight" : "video-matrix-input"} scope="col" key={`${inputIndex}-${label}`}><div title={label}><span>{label}</span></div><small>{inputIndex + 1}</small></th>)}</tr></thead><tbody>{matrix.outputs.map((label, outputIndex) => { const locked = matrix.locks?.[outputIndex] !== "U"; return <tr key={`${outputIndex}-${label}`}><th className={hoveredCrosspoint?.output === outputIndex ? "video-matrix-output video-matrix-axis-highlight" : "video-matrix-output"} scope="row"><small>{outputIndex + 1}</small><span title={label}>{label}</span>{locked && <LockKeyhole className="video-matrix-lock" size={11} aria-label="Output locked" />}</th>{matrix.inputs?.map((inputLabel, inputIndex) => { const active = matrix.routes?.[outputIndex] === inputIndex; const highlighted = hoveredCrosspoint?.output === outputIndex || hoveredCrosspoint?.input === inputIndex; return <td className={`video-matrix-crosspoint${active ? " video-matrix-crosspoint-active" : ""}${hoveredCrosspoint?.output === outputIndex ? " video-matrix-hover-row" : ""}${hoveredCrosspoint?.input === inputIndex ? " video-matrix-hover-column" : ""}`} key={`${outputIndex}-${inputIndex}`}><button type="button" className={`${active ? "video-crosspoint video-crosspoint-active" : "video-crosspoint"}${highlighted ? " video-crosspoint-highlighted" : ""}`} aria-label={`Route output ${outputIndex + 1}, ${label}, to input ${inputIndex + 1}, ${inputLabel}${active ? "; current route" : ""}${locked ? "; locked" : ""}`} aria-pressed={active} title={`${label} ← ${inputLabel}${active ? " · current route" : ""}${locked ? " · locked" : ""}`} disabled={busy || locked || active || !capabilities.canManageRouting} onMouseEnter={() => setHoveredCrosspoint({ output: outputIndex, input: inputIndex })} onMouseLeave={() => setHoveredCrosspoint(null)} onFocus={() => setHoveredCrosspoint({ output: outputIndex, input: inputIndex })} onBlur={() => setHoveredCrosspoint(null)} onClick={() => void changeRoute(outputIndex, inputIndex)}><span /></button></td>; })}</tr>; })}</tbody></table></div> : <Empty text={matrix?.error ?? "Waiting for a Videohub connection."} />}
-      </> : <Empty text="No Videohub is configured for this location." />}</section>
+        {matrix?.connected && matrix.inputs && matrix.outputs && matrix.routes ? <div ref={matrixWrapRef} className="video-matrix-wrap" role="region" aria-label="Videohub crosspoint routing matrix" tabIndex={0}><table className="video-matrix"><thead><tr><th className="video-matrix-corner"><span>Inputs →</span><span>Outputs ↓</span></th>{matrix.inputs.map((label, inputIndex) => <th className="video-matrix-input" data-matrix-input-header={inputIndex} scope="col" key={`${inputIndex}-${label}`}><div title={label}><span>{label}</span></div><small>{inputIndex + 1}</small></th>)}</tr></thead><tbody>{matrix.outputs.map((label, outputIndex) => { const locked = matrix.locks?.[outputIndex] !== "U"; return <tr data-matrix-output={outputIndex} key={`${outputIndex}-${label}`}><th className="video-matrix-output" data-matrix-output-header={outputIndex} scope="row"><small>{outputIndex + 1}</small><span title={label}>{label}</span>{locked && <LockKeyhole className="video-matrix-lock" size={11} aria-label="Output locked" />}</th>{matrix.inputs?.map((inputLabel, inputIndex) => { const active = matrix.routes?.[outputIndex] === inputIndex; return <td className={`video-matrix-crosspoint${active ? " video-matrix-crosspoint-active" : ""}`} data-matrix-input={inputIndex} data-matrix-output={outputIndex} key={`${outputIndex}-${inputIndex}`}><button type="button" className={active ? "video-crosspoint video-crosspoint-active" : "video-crosspoint"} data-matrix-input={inputIndex} data-matrix-output={outputIndex} aria-label={`Route output ${outputIndex + 1}, ${label}, to input ${inputIndex + 1}, ${inputLabel}${active ? "; current route" : ""}${locked ? "; locked" : ""}`} aria-pressed={active} title={`${label} ← ${inputLabel}${active ? " · current route" : ""}${locked ? " · locked" : ""}`} disabled={busy || locked || active || !capabilities.canManageRouting} onClick={() => void changeRoute(outputIndex, inputIndex)}><span /></button></td>; })}</tr>; })}</tbody></table></div> : <Empty language={language} text={matrix?.error ?? "Waiting for a Videohub connection."} />}
+      </> : <Empty language={language} text="No Videohub is configured for this location." />}</section>
       <section className="video-panel video-history-panel" aria-label="Routing timeline">
         <div className="video-panel-heading video-timeline-heading">
           <div><h2>Timeline</h2><p>{history.length} events · {Intl.DateTimeFormat().resolvedOptions().timeZone || "Local time"}</p></div>
@@ -1113,18 +1286,18 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
 
     {ready && tab === "Names & locks" && capabilities.canAdminRouting && <div className="video-router-admin-page">
       <section className="video-panel video-label-panel"><div className="video-panel-heading"><div><h2>Input names</h2><p>Rename the sources shown in the routing matrix.</p></div></div>
-        {matrix?.connected && matrix.inputs ? <div className="video-label-list">{matrix.inputs.map((name, index) => { const draftKey = `input:${index}`; const draft = labelDrafts[draftKey] ?? name; return <form className="video-label-row" key={`${index}-${name}`} onSubmit={(event) => { event.preventDefault(); void renameRouterLabel("input", index, name); }}><span className="video-label-index">{index + 1}</span><input aria-label={`Input ${index + 1} name`} value={draft} maxLength={64} onChange={(event) => setLabelDrafts((current) => ({ ...current, [draftKey]: event.target.value }))} /><button className="video-small-button" type="submit" disabled={busy || !draft.trim() || draft.trim() === name}><Save size={12} /> Save</button></form>; })}</div> : <Empty text={matrix?.error ?? "Waiting for a Videohub connection."} />}
+        {matrix?.connected && matrix.inputs ? <div className="video-label-list">{matrix.inputs.map((name, index) => { const draftKey = `input:${index}`; const draft = labelDrafts[draftKey] ?? name; return <form className="video-label-row" key={`${index}-${name}`} onSubmit={(event) => { event.preventDefault(); void renameRouterLabel("input", index, name); }}><span className="video-label-index">{index + 1}</span><input aria-label={`Input ${index + 1} name`} value={draft} maxLength={64} onChange={(event) => setLabelDrafts((current) => ({ ...current, [draftKey]: event.target.value }))} /><button className="video-small-button" type="submit" disabled={busy || !draft.trim() || draft.trim() === name}><Save size={12} /> Save</button></form>; })}</div> : <Empty language={language} text={matrix?.error ?? "Waiting for a Videohub connection."} />}
       </section>
       <section className="video-panel video-label-panel"><div className="video-panel-heading"><div><h2>Output names and locks</h2><p>Rename destinations and control their lock state.</p></div></div>
-        {matrix?.connected && matrix.outputs ? <div className="video-label-list">{matrix.outputs.map((name, index) => { const draftKey = `output:${index}`; const draft = labelDrafts[draftKey] ?? name; const lockState = matrix.locks?.[index] ?? "U"; const locked = lockState !== "U"; return <div className="video-label-row video-label-row-output" key={`${index}-${name}`}><span className="video-label-index">{index + 1}</span><form className="video-label-edit" onSubmit={(event) => { event.preventDefault(); void renameRouterLabel("output", index, name); }}><input aria-label={`Output ${index + 1} name`} value={draft} maxLength={64} onChange={(event) => setLabelDrafts((current) => ({ ...current, [draftKey]: event.target.value }))} /><button className="video-small-button" type="submit" disabled={busy || !draft.trim() || draft.trim() === name} aria-label={`Save output ${index + 1} name`} title="Save name"><Save size={12} /></button></form><button className={`video-small-button video-lock-toggle${locked ? " video-lock-toggle-locked" : ""}`} type="button" disabled={busy} aria-pressed={locked} onClick={() => void toggleRouterOutputLock(index, lockState)}><LockKeyhole size={13} />{locked ? "Unlock" : "Lock"}</button></div>; })}</div> : <Empty text={matrix?.error ?? "Waiting for a Videohub connection."} />}
+        {matrix?.connected && matrix.outputs ? <div className="video-label-list">{matrix.outputs.map((name, index) => { const draftKey = `output:${index}`; const draft = labelDrafts[draftKey] ?? name; const lockState = matrix.locks?.[index] ?? "U"; const locked = lockState !== "U"; return <div className="video-label-row video-label-row-output" key={`${index}-${name}`}><span className="video-label-index">{index + 1}</span><form className="video-label-edit" onSubmit={(event) => { event.preventDefault(); void renameRouterLabel("output", index, name); }}><input aria-label={`Output ${index + 1} name`} value={draft} maxLength={64} onChange={(event) => setLabelDrafts((current) => ({ ...current, [draftKey]: event.target.value }))} /><button className="video-small-button" type="submit" disabled={busy || !draft.trim() || draft.trim() === name} aria-label={`Save output ${index + 1} name`} title="Save name"><Save size={12} /></button></form><button className={`video-small-button video-lock-toggle${locked ? " video-lock-toggle-locked" : ""}`} type="button" disabled={busy} aria-pressed={locked} onClick={() => void toggleRouterOutputLock(index, lockState)}><LockKeyhole size={13} />{locked ? "Unlock" : "Lock"}</button></div>; })}</div> : <Empty language={language} text={matrix?.error ?? "Waiting for a Videohub connection."} />}
       </section>
     </div>}
 
     {ready && tab === "XML tools" && <section className="video-panel video-settings-panel">
       <div className="video-panel-heading"><div><h2>Streaming profile XML tools</h2><p>Create, validate, import, export and distribute encoder profiles.</p></div><button type="button" className="video-small-button" disabled={busy || !xmlEncoder || !capabilities.canManageEncoders} onClick={() => void exportXml(includeSecrets)}><Download size={14} /> Export active XML</button></div>
-      {!xmlEncoder ? <Empty text="No streaming encoder is configured for this location." /> : <>
+      {!xmlEncoder ? <Empty language={language} text="No streaming encoder is configured for this location." /> : <>
         <label className="video-field">Encoder<select value={xmlEncoder.key} onChange={(event) => { setSelectedEncoder(event.target.value); setXmlPreview(null); setXmlPlan(null); setReviewedXml(""); }}><option value="">Select encoder</option>{encoders.map((encoder) => <option value={encoder.key} key={encoder.key}>{encoder.site.name} · {encoder.name}</option>)}</select></label>
-        <div className="video-settings-identity"><strong>{xmlEncoder.site.name} · {xmlEncoder.name}</strong><IpAddress value={xmlEncoder.ip} /><button type="button" className="video-small-button" disabled={!capabilities.canManageEncoders} onClick={newXmlFile}><Plus size={13} /> New XML</button></div>
+        <div className="video-settings-identity"><strong>{xmlEncoder.site.name} · {xmlEncoder.name}</strong><IpAddress language={language} value={xmlEncoder.ip} /><button type="button" className="video-small-button" disabled={!capabilities.canManageEncoders} onClick={newXmlFile}><Plus size={13} /> New XML</button></div>
         <fieldset className="video-settings-box"><legend>Import / Export</legend>
           <input ref={xmlFileInput} className="video-hidden-file" type="file" accept=".xml,text/xml,application/xml" onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (!file) return; if (file.size > 262144) return setNotice("Choose an XML file smaller than 256 KB."); void file.text().then((source) => void previewXml(source)).catch(() => setNotice("Could not read that XML file.")); }} />
           <div className="video-settings-toolbar"><button type="button" className="video-small-button" disabled={busy || !capabilities.canManageEncoders} onClick={() => xmlFileInput.current?.click()}>Import XML…</button><button type="button" className="video-small-button" disabled={busy || !capabilities.canManageEncoders} onClick={() => void exportXml(includeSecrets)}>Export XML…</button></div>
@@ -1133,7 +1306,7 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
           <div className="video-xml-workspace">
             <section className="video-xml-pane" aria-label="Plain XML editor"><header><div><h3>Plain XML</h3><p>Raw Blackmagic Streaming XML</p></div><button type="button" className="video-small-button" disabled={!xml.trim()} onClick={() => { const document = parseStreamingXml(xml); if (!document) return setNotice("Fix XML syntax before formatting."); setXml(formatStreamingXml(document)); setXmlPreview(null); setReviewedXml(""); }}>Format</button></header><textarea className="video-xml-editor" aria-label="Streaming XML source" value={xml} onChange={(event) => { setXml(event.target.value); setXmlPreview(null); setXmlPlan(null); setReviewedXml(""); }} spellCheck={false} /></section>
             <section className="video-xml-pane video-xml-visual" aria-label="Visual XML editor"><header><div><h3>Visual editor</h3><p>{visualDocument ? `${visualServices.length} service${visualServices.length === 1 ? "" : "s"}` : "Valid <streaming> XML is required"}</p></div><button type="button" className="video-small-button" disabled={!capabilities.canManageEncoders || !visualDocument} onClick={addXmlService}><Plus size={13} /> Add service</button></header>
-              {!visualDocument ? <Empty text="The XML is malformed or does not use a <streaming> root. Fix it in the left editor to continue." /> : !visualService ? <Empty text="Add a service to begin building a streaming profile." /> : <div className="video-xml-form">
+              {!visualDocument ? <Empty language={language} text="The XML is malformed or does not use a <streaming> root. Fix it in the left editor to continue." /> : !visualService ? <Empty language={language} text="Add a service to begin building a streaming profile." /> : <div className="video-xml-form">
                 <div className="video-xml-form-toolbar"><label className="video-field">Service<select value={Math.max(0, visualServices.indexOf(visualService))} onChange={(event) => { setXmlServiceIndex(Number(event.target.value)); setXmlServerIndex(0); setXmlProfileIndex(0); setXmlModeIndex(0); }} aria-label="Select service">{visualServices.map((service, index) => <option key={index} value={index}>{xmlChild(service, "name")?.textContent || `Service ${index + 1}`}</option>)}</select></label><button type="button" className="video-small-button video-button-danger" disabled={!capabilities.canManageEncoders || visualServices.length < 2} aria-label="Delete selected service" onClick={() => removeXmlNode("service")}><Trash2 size={13} /> Remove</button></div>
                 <label className="video-field">Service name<input value={xmlChild(visualService, "name")?.textContent ?? ""} onChange={(event) => editXmlText("service", "name", event.target.value)} /></label>
                 <label className="video-field">Stream key (optional)<input type="password" autoComplete="new-password" value={xmlChild(visualService, "key")?.textContent ?? ""} onChange={(event) => editXmlText("service", "key", event.target.value)} placeholder="Only include when required" /></label>
@@ -1176,9 +1349,9 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
 
     {settingsOpen && <div className="video-settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setSettingsForm((current) => ({ ...current, key: "", passphrase: "" })); setSettingsOpen(false); } }}>
       <section className="video-settings-modal" role="dialog" aria-modal="true" aria-labelledby="video-settings-title">
-        <header className="video-settings-modal-heading"><div><span className="video-eyebrow">ENCODER STREAMING</span><h2 id="video-settings-title">Encoder settings</h2><p>{xmlEncoder ? `${xmlEncoder.site.name} · ${xmlEncoder.name}` : "Loading encoder…"}</p>{xmlEncoder && <IpAddress value={xmlEncoder.ip} />}</div><button type="button" className="video-settings-close" aria-label="Close settings" onClick={() => { setSettingsForm((current) => ({ ...current, key: "", passphrase: "" })); setSettingsOpen(false); }}>×</button></header>
+        <header className="video-settings-modal-heading"><div><span className="video-eyebrow">ENCODER STREAMING</span><h2 id="video-settings-title">Encoder settings</h2><p>{xmlEncoder ? `${xmlEncoder.site.name} · ${xmlEncoder.name}` : "Loading encoder…"}</p>{xmlEncoder && <IpAddress language={language} value={xmlEncoder.ip} />}</div><button type="button" className="video-settings-close" aria-label="Close settings" onClick={() => { setSettingsForm((current) => ({ ...current, key: "", passphrase: "" })); setSettingsOpen(false); }}>×</button></header>
         {notice && <p className="video-settings-modal-notice" role="status">{notice}</p>}
-        {settingsLoading && !encoderSettings ? <Empty text="Loading presets and settings from the encoder…" /> : !encoderSettings ? <Empty text="Could not load settings from this encoder." /> : <div className="video-settings-panel">
+        {settingsLoading && !encoderSettings ? <Empty language={language} text="Loading presets and settings from the encoder…" /> : !encoderSettings ? <Empty language={language} text="Could not load settings from this encoder." /> : <div className="video-settings-panel">
           <div className="video-settings-identity"><span className={`video-state ${encoderSettings.status === "Idle" ? "video-state-good" : ""}`}>Stream: {encoderSettings.status}</span></div>
           <fieldset className="video-settings-box"><legend>Encoder presets</legend>
             <label className="video-field">Preset<select value={settingsForm.preset} disabled={settingsLoading} onChange={(event) => { const value = event.target.value; setSettingsForm((current) => ({ ...current, preset: value })); void loadEncoderPreset(value); }}><option value="">Select a preset…</option>{encoderPresetNames.map((name) => <option value={name} key={name}>{name}</option>)}</select></label>
@@ -1214,7 +1387,7 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
         </div> : <form className="video-stream-settings" onSubmit={(event) => void saveStreamWizard(event)}>
           <div className="video-stream-settings-summary"><strong>{streamWizard.streamId ? "Editing an existing planned event" : "New stream from service data"}</strong><span>{streamWizard.service.title}{streamWizard.service.speaker ? ` · ${streamWizard.service.speaker}` : ""}</span></div>
           <label className="video-field">Stream title<input required maxLength={100} value={streamWizard.title} onChange={(event) => setStreamWizard((current) => current ? { ...current, title: event.target.value } : current)} /></label>
-          <div className="video-stream-settings-grid"><label className="video-field">Start time<input required type="datetime-local" value={streamWizard.startsAt} onChange={(event) => setStreamWizard((current) => current ? { ...current, startsAt: event.target.value } : current)} /></label><label className="video-field">Visibility<select value={streamWizard.privacyStatus} onChange={(event) => setStreamWizard((current) => current ? { ...current, privacyStatus: event.target.value as StreamWizard["privacyStatus"] } : current)}><option value="unlisted">Nicht gelistet</option><option value="private">Privat</option><option value="public">Öffentlich</option></select></label></div>
+          <div className="video-stream-settings-grid"><label className="video-field">Start time<input required type="datetime-local" value={streamWizard.startsAt} onChange={(event) => setStreamWizard((current) => current ? { ...current, startsAt: event.target.value } : current)} /></label><label className="video-field">Visibility<select value={streamWizard.privacyStatus} onChange={(event) => setStreamWizard((current) => current ? { ...current, privacyStatus: event.target.value as StreamWizard["privacyStatus"] } : current)}><option value="unlisted">Unlisted</option><option value="private">Private</option><option value="public">Public</option></select></label></div>
           <div className="video-stream-settings-details"><span><small>Speaker</small><strong>{streamWizard.speaker || "Not assigned"}</strong></span><span><small>Service title / theme</small><strong>{streamWizard.theme || "Not listed"}</strong></span></div>
           <label className="video-field">Add recording to playlist<select value={streamWizard.playlistId} onChange={(event) => setStreamWizard((current) => current ? { ...current, playlistId: event.target.value } : current)}><option value="">Do not add to a playlist</option>{plannedStreamsState?.playlists.map((playlist) => <option key={playlist.id} value={playlist.id}>{playlist.title}{playlist.title === "GfC Steffisburg Livestream" ? " (default)" : ""}</option>)}</select></label>
           <p className="video-settings-help">The recording is added after YouTube finishes processing the stream.{!plannedStreamsState?.playlists.some((playlist) => playlist.title === "GfC Steffisburg Livestream") && plannedStreamsState?.youtube.connected ? " Create a playlist named GfC Steffisburg Livestream in YouTube first to use the default." : ""}</p>
@@ -1224,14 +1397,14 @@ export function VideoModule({ departmentId, csrfToken, realtime, capabilities, t
       </section>
     </div>}
 
-  </section>;
+  </section></ModuleTranslationHost>;
 }
 
 function Summary({ label, value, note, icon }: { label: string; value: number; note: string; icon: ReactNode }) {
   return <article className="video-summary-card"><span className="video-summary-icon">{icon}</span><div><small>{label}</small><strong>{value}</strong><span>{note}</span></div></article>;
 }
 
-function EncoderHardware({ encoder, status }: { encoder: Encoder; status: string }) {
+function EncoderHardware({ language, encoder, status }: { language: UserLanguage; encoder: Encoder; status: string }) {
   const connected = encoder.control === "Connected";
   const showUltraHdBranding = encoder.id === "encoder-3";
   const ready = status === "BEREIT";
@@ -1243,7 +1416,7 @@ function EncoderHardware({ encoder, status }: { encoder: Encoder; status: string
   const onAirTextClass = live ? `video-onair-lit${streamProblem ? " video-onair-flash" : ""}` : undefined;
   const statusColor = live ? "#f51d34" : ready ? "#edf1f4" : "#f0b64c";
   const telemetryLed = !connected ? "#e9a536" : live ? "#f51d34" : "#64db86";
-  return <svg className="video-encoder-hardware" viewBox="0 0 1500 500" role="img" aria-label={`${encoder.model || `Blackmagic Web Presenter${showUltraHdBranding ? " Ultra HD" : ""}`} illustrated front panel, ${status}`}>
+  return <ModuleTranslationHost translations={videoTranslations} language={language}><svg className="video-encoder-hardware" viewBox="0 0 1500 500" role="img" aria-label={`${encoder.model || `Blackmagic Web Presenter${showUltraHdBranding ? " Ultra HD" : ""}`} illustrated front panel, ${status}`}>
     <rect x="3" y="5" width="1494" height="490" rx="20" fill="#111214" stroke="#08090a" strokeWidth="5" />
     <rect x="8" y="10" width="1484" height="480" rx="16" fill="#1c1e21" stroke="#45484d" strokeWidth="3" />
     <path d="M20 24h1460M20 476h1460" stroke="#292c30" strokeWidth="2" opacity=".8" />
@@ -1280,15 +1453,15 @@ function EncoderHardware({ encoder, status }: { encoder: Encoder; status: string
     <circle cx="1379" cy="272" r="80" fill="#2d3034" stroke="#55585d" strokeWidth="5" />
     <circle cx="1379" cy="272" r="69" fill="#303337" stroke="#3b3e42" strokeWidth="2" />
     <text x="1378" y="408" fill="#999da2" fontFamily="Arial, sans-serif" fontSize="13" textAnchor="middle">STREAMING ENCODER</text>
-  </svg>;
+  </svg></ModuleTranslationHost>;
 }
 
 
-function ShellyProHardware({ power, reachable }: { power?: string; reachable: boolean }) {
+function ShellyProHardware({ language, power, reachable }: { language: UserLanguage; power?: string; reachable: boolean }) {
   const isOn = /^(?:on|true|1)$/i.test(power?.trim() ?? "");
   const known = Boolean(power && !/^(?:unknown|unavailable)$/i.test(power));
   const led = (label: string) => label === "Out" && known ? (isOn ? "#49e680" : "#778899") : reachable ? "#6ba4d8" : "#f2b548";
-  return <svg className="video-shelly-hardware" viewBox="0 0 590 180" role="img" aria-label={`Blue Shelly 1 Pro DIN-rail relay, output ${known ? isOn ? "on" : "off" : "status unknown"}`}>
+  return <ModuleTranslationHost translations={videoTranslations} language={language}><svg className="video-shelly-hardware" viewBox="0 0 590 180" role="img" aria-label={`Blue Shelly 1 Pro DIN-rail relay, output ${known ? isOn ? "on" : "off" : "status unknown"}`}>
     <g transform="translate(0 180) rotate(-90)">
     <ellipse cx="90" cy="574" rx="54" ry="9" fill="#05080b" opacity=".42" />
     <path d="M39 23h102l7 24v500l-8 28H40l-8-28V47z" fill="#0758d2" stroke="#0646a9" strokeWidth="3" />
@@ -1310,10 +1483,10 @@ function ShellyProHardware({ power, reachable }: { power?: string; reachable: bo
     <path d="M34 542h112v42H34z" fill="#0572d8" stroke="#034ba6" strokeWidth="2" />
     {[52, 90, 128].map((x) => <g key={`bottom-${x}`}><circle cx={x} cy="554" r="9" fill="#b7bdc3" stroke="#6e7780" strokeWidth="2"/><path d={`M${x - 6} 558l12-9`} stroke="#4c555e" strokeWidth="2.5" strokeLinecap="round"/><circle cx={x} cy="575" r="8" fill="#aeb6be" stroke="#626d77" strokeWidth="2"/><path d={`M${x - 5} 579l10-8`} stroke="#4c555e" strokeWidth="2" strokeLinecap="round"/></g>)}
     </g>
-  </svg>;
+  </svg></ModuleTranslationHost>;
 }
 
-function Empty({ text }: { text: string }) { return <div className="video-empty video-empty-small"><Video size={20} /><p>{text}</p></div>; }
+function Empty({ language, text }: { language: UserLanguage; text: string }) { return <ModuleTranslationHost translations={videoTranslations} language={language}><div className="video-empty video-empty-small"><Video size={20} /><p>{text}</p></div></ModuleTranslationHost>; }
 function parseStreamingXml(source: string): Document | null {
   if (!source.trim() || typeof DOMParser === "undefined") return null;
   const document = new DOMParser().parseFromString(source, "application/xml");

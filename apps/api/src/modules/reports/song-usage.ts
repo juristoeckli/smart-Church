@@ -1,0 +1,82 @@
+import { worshipSongCategoryAccessSql } from "../../worship-song-category-access.js";
+import { eventCommunityCalendarLinksSql } from "./event-community-calendars.js";
+
+function songEntries() {
+  return `SELECT event.id AS event_id, event.event_date, song.id AS song_id, song.title
+  FROM service_events event
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END) item(value)
+  JOIN worship_songs song ON song.department_id=event.department_id AND song.id=CASE
+    WHEN item.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (item.value->>'songId')::uuid END
+  WHERE event.department_id=$1 AND ($2::date IS NULL OR event.event_date >= $2::date)
+    AND ($3::date IS NULL OR event.event_date <= $3::date)
+    AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}`;
+}
+
+export const ccliSongUsageSql = `WITH entries AS (
+    SELECT event.id AS event_id,event.event_date,event.song_usage_review IS NOT NULL AS reviewed,
+      song.id AS song_id,song.title,song.authors,song.ccli_number
+    FROM service_events event
+    JOIN departments department ON department.id=event.department_id
+    LEFT JOIN pg_timezone_names zone ON zone.name=department.time_zone
+    CROSS JOIN LATERAL (
+      SELECT item.value->>'songId' AS song_id
+      FROM jsonb_array_elements(CASE WHEN event.song_usage_review IS NULL AND jsonb_typeof(event.time_plan)='array'
+        THEN event.time_plan ELSE '[]'::jsonb END) item(value)
+      UNION ALL
+      SELECT reviewed.value AS song_id
+      FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(event.song_usage_review->'songIds')='array'
+        THEN event.song_usage_review->'songIds' ELSE '[]'::jsonb END) reviewed(value)
+    ) selected
+    JOIN worship_songs song ON song.department_id=event.department_id AND song.id=CASE
+      WHEN selected.song_id ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN selected.song_id::uuid END
+    WHERE event.department_id=$1 AND event.cancelled_at IS NULL
+      AND ($2::date IS NULL OR event.event_date >= $2::date)
+      AND ($3::date IS NULL OR event.event_date <= $3::date)
+      AND CASE WHEN event.song_usage_review IS NULL OR event.is_all_day OR event.end_time IS NULL
+        THEN event.event_date < (statement_timestamp() AT TIME ZONE COALESCE(zone.name,'UTC'))::date
+        ELSE (event.event_date + event.end_time + CASE WHEN event.end_time < event.start_time
+          THEN interval '1 day' ELSE interval '0' END) AT TIME ZONE COALESCE(zone.name,'UTC') <= statement_timestamp()
+      END
+      AND ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}
+  )
+  SELECT title AS "songTitle", authors, ccli_number AS "ccliNumber",
+    count(DISTINCT event_id)::int AS events,max(event_date)::text AS "latestUse",
+    (count(DISTINCT event_id) FILTER (WHERE reviewed))::int AS "reviewedEvents"
+  FROM entries GROUP BY song_id,title,authors,ccli_number ORDER BY lower(title),song_id LIMIT 5001`;
+
+export const overallSongUsageSql = `WITH entries AS (${songEntries()})
+  SELECT title AS "songTitle",count(*)::int AS uses,max(event_date)::text AS "latestUse"
+  FROM entries GROUP BY song_id,title ORDER BY uses DESC,title,song_id LIMIT 2000`;
+
+export const servicePlanReportSql = `WITH policy AS (
+    SELECT EXISTS (SELECT 1 FROM worship_song_category_settings WHERE department_id=$1 AND enabled) AS governed
+  )
+  SELECT event.event_date::text AS "eventDate",event.title AS "eventTitle",event.location,
+    plan.position_number::int AS "itemNumber",COALESCE(plan.value->>'startTime','') AS "startTime",
+    CASE WHEN plan.value->>'durationMinutes' ~ '^[0-9]{1,4}$' THEN (plan.value->>'durationMinutes')::int END AS "durationMinutes",
+    CASE WHEN scope.restricted THEN 'Restricted song' ELSE plan.value->>'title' END AS "itemTitle",
+    CASE WHEN scope.restricted THEN '' ELSE COALESCE(song.title,plan.value->>'title') END AS "songTitle",
+    COALESCE(plan.value->>'position','') AS position, CASE WHEN scope.restricted THEN '' ELSE COALESCE(plan.value->>'notes','') END AS notes
+  FROM service_events event CROSS JOIN policy
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(event.time_plan)='array' THEN event.time_plan ELSE '[]'::jsonb END)
+    WITH ORDINALITY AS plan(value,position_number)
+  LEFT JOIN worship_songs song ON song.department_id=event.department_id AND song.id=CASE
+    WHEN plan.value->>'songId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (plan.value->>'songId')::uuid END
+  CROSS JOIN LATERAL (
+    SELECT policy.governed AND (NULLIF(plan.value->>'songId','') IS NOT NULL OR NULLIF(plan.value->>'arrangementId','') IS NOT NULL)
+      AND (song.id IS NULL OR NOT ${worshipSongCategoryAccessSql("song", "$1", "$4", "view")}) AS restricted
+  ) scope
+  WHERE event.department_id=$1 AND ($2::date IS NULL OR event.event_date >= $2::date) AND ($3::date IS NULL OR event.event_date <= $3::date)
+  ORDER BY event.event_date DESC,event.start_time DESC,event.title,plan.position_number LIMIT 10000`;
+
+export function calendarSongUsageSql(appointments: boolean, generations: boolean) {
+  const calendarLinks = eventCommunityCalendarLinksSql(appointments, generations);
+  return `WITH entries AS (${songEntries()}), relevant_events AS (SELECT DISTINCT event_id FROM entries),
+    calendar_links AS (${calendarLinks})
+    SELECT entries.title AS "songTitle",COALESCE(calendar_links.calendar_name,'No community calendar') AS "calendar",
+      location.name AS campus,count(*)::int AS uses,max(entries.event_date)::text AS "latestUse"
+    FROM entries JOIN departments location ON location.id=$1
+    LEFT JOIN calendar_links ON calendar_links.event_id=entries.event_id
+    GROUP BY entries.song_id,entries.title,calendar_links.calendar_id,calendar_links.calendar_name,location.name
+    ORDER BY uses DESC,entries.title,calendar_links.calendar_name,entries.song_id,calendar_links.calendar_id LIMIT 2000`;
+}

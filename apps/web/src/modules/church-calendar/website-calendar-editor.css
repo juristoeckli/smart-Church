@@ -1,0 +1,18 @@
+.website-calendar-editor .website-calendar-occurrence {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: .65rem;
+  border-top: 1px solid var(--line);
+}
+
+.website-calendar-occurrence p {
+  margin: .25rem 0 0;
+}
+
+.website-calendar-occurrence textarea {
+  resize: vertical;
+}
+
+.website-calendar-editor .website-calendar-occurrence-form > button {
+  justify-self: start;
+}
