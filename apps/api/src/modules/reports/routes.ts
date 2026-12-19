@@ -20,7 +20,7 @@ import { groupGrowthSql, validGroupGrowthRange } from "./group-growth.js";
 import { canonicalTimeZone } from "../../calendar-time.js";
 
 type ReportKey = "people-directory" | "people-consent-history" | "people-status-changes" | "people-first-contact-trend" | "people-membership-growth" | "upcoming-birthdays" | "upcoming-anniversaries" | "group-summary" | "group-roster" | "group-leaders" | "group-hierarchy" | "group-growth" | "group-type-development" | "group-meeting-attendance" | "group-attendance-by-role" | "group-meeting-feedback" | "group-lifecycle" | "event-attendance" | "event-recorded-facts-monthly" | "event-staffing" | "event-absence-conflicts" | "event-service-plan" | "event-registration-summary" | "event-registration-details" | "check-in-trend" | "visitor-follow-up" | "worship-song-usage" | "worship-ccli-usage" | "resource-bookings" | "resource-utilization" | "finance-account-summary" | "finance-budget-vs-actual" | "finance-donor-giving";
-type ReportFilters = { from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; milestones?: "5"; songBreakdown?: "calendar" };
+type ReportFilters = { dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: "member" | "visitor"; followUpStatus?: "needed" | "done" | "not_needed"; accountingYear?: number; period?: "month" | "week"; milestones?: "5"; songBreakdown?: "calendar" };
 type ReportRow = Record<string, string | number | boolean | null>;
 type SavedReport = { id: string; report_key: ReportKey; name: string; filters: ReportFilters; owner_user_id: string; updated_at: Date | string; share_scope: "private" | "department"; can_edit: boolean; schedule_days: number | null; notify_when_ready: boolean; next_run_at: Date | null; last_run_at: Date | null; last_run_status: string | null; run_history: { ranAt: string; status: string }[] };
 
@@ -83,11 +83,18 @@ function cleanText(value: unknown, limit: number) {
 function validDate(value: unknown) {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value + "T00:00:00Z"));
 }
-function normalizeFilters(input: unknown): ReportFilters | string {
+function normalizeFilters(input: unknown, reportKey: ReportKey): ReportFilters | string {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
   const value = input as Record<string, unknown>;
-  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "milestones", "songBreakdown"].includes(key)) return "This report includes an unsupported filter.";
+  for (const key of Object.keys(value)) if (!["from", "to", "groupId", "groupType", "status", "followUpStatus", "accountingYear", "period", "milestones", "songBreakdown", "dutyCategory", "dutyPerson"].includes(key)) return "This report includes an unsupported filter.";
   const filters: ReportFilters = {};
+  for (const key of ["dutyCategory", "dutyPerson"] as const) {
+    const text = value[key];
+    if (text === undefined || text === "") continue;
+    if (reportKey !== "event-absence-conflicts" || typeof text !== "string" || text.length > 80 || /[\u0000-\u001f\u007f]/.test(text))
+      return "Choose a valid duty category or person.";
+    if (text.trim()) filters[key] = text.trim();
+  }
   if (value.from !== undefined) { if (!validDate(value.from)) return "Choose a valid start date."; filters.from = String(value.from); }
   if (value.to !== undefined) { if (!validDate(value.to)) return "Choose a valid end date."; filters.to = String(value.to); }
   if (filters.from && filters.to && filters.from > filters.to) return "The start date must be before the end date.";
@@ -489,7 +496,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         { key: "absenceStartsOn", label: "Absence starts" }, { key: "absenceEndsOn", label: "Absence ends" },
         { key: "times", label: "Absence times (UTC)" }, { key: "reason", label: "Absence reason" },
       ];
-      rows = await absenceConflictReport(db, departmentId, filters.from, filters.to);
+      rows = await absenceConflictReport(db, departmentId, filters.from, filters.to, filters.dutyCategory, filters.dutyPerson);
     } else if (reportKey === "visitor-follow-up") {
       columns = [{ key: "eventDate", label: "Event date" }, { key: "eventTitle", label: "Event" }, { key: "firstName", label: "First name" }, { key: "lastName", label: "Last name" }, { key: "followUpStatus", label: "Follow-up" }, { key: "checkedInAt", label: "Checked in" }];
       const result = await db.query("SELECT event.event_date::text AS \"eventDate\",event.title AS \"eventTitle\",contact.first_name AS \"firstName\",contact.last_name AS \"lastName\",checkin.follow_up_status AS \"followUpStatus\",checkin.checked_in_at AS \"checkedInAt\" FROM event_attendance_checkins checkin JOIN service_events event ON event.id=checkin.event_id JOIN contacts contact ON contact.id=checkin.contact_id WHERE event.department_id=$1 AND contact.department_id=$1 AND checkin.first_time_visitor=TRUE AND ($2::date IS NULL OR event.event_date >= $2::date) AND ($3::date IS NULL OR event.event_date <= $3::date) AND ($4::text IS NULL OR checkin.follow_up_status=$4) ORDER BY event.event_date DESC,contact.last_name,contact.first_name LIMIT 3000", [departmentId, filters.from ?? null, filters.to ?? null, filters.followUpStatus ?? null]);
@@ -620,7 +627,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     return reply.header("Cache-Control","private, no-store").send(result.rows.map(row => row.label));
   });
   app.get<{ Querystring: ExportFormatQuery & ReportFilters & { reportKey?: ReportKey } }>("/api/modules/reports/run", {
-    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, milestones: { type: "string", enum: ["5"] }, songBreakdown: { type: "string", enum: ["calendar"] } } } },
+    schema: { querystring: { type: "object", additionalProperties: false, required: ["reportKey"], properties: { ...exportFormatQuery.properties, dutyCategory: { type: "string", maxLength: 80 }, dutyPerson: { type: "string", maxLength: 80 }, reportKey: { type: "string", enum: catalog.map((item) => item.key) }, from: { type: "string", format: "date" }, to: { type: "string", format: "date" }, groupId: uuid, groupType: { type: "string", maxLength: 85 }, status: { type: "string", enum: ["member", "visitor"] }, followUpStatus: { type: "string", enum: ["needed", "done", "not_needed"] }, accountingYear: { type: "integer", minimum: 1900, maximum: 2200 }, period: { type: "string", enum: ["month", "week"] }, milestones: { type: "string", enum: ["5"] }, songBreakdown: { type: "string", enum: ["calendar"] } } } },
   }, async (request, reply) => {
     const departmentId = await department(request, reply);
     if (!departmentId) return reply;
@@ -629,7 +636,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const filterInput: Record<string, unknown> = { ...request.query };
     delete filterInput.reportKey;
     delete filterInput.format;
-    const filters = normalizeFilters(filterInput);
+    const filters = normalizeFilters(filterInput, reportKey);
     if (filterError(filters)) return reply.code(400).send({ error: filters });
     try {
       const report = await runReport(departmentId, reportKey, filters, request, request.authenticatedUser!.id);
@@ -653,7 +660,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!canModule(request, "manage")) return denied(reply);
     if (!validateMutation(request, reply)) return reply;
     if (request.body.reportKey !== "people-first-contact-trend" && !(await installedReports(departmentId, request)).some((item) => item.key === request.body.reportKey)) return denied(reply);
-    const filters = normalizeFilters(request.body.filters);
+    const filters = normalizeFilters(request.body.filters, request.body.reportKey);
     if (filterError(filters)) return reply.code(400).send({ error: filters });
     if (["group-growth","people-first-contact-trend","group-attendance-by-role","event-recorded-facts-monthly","group-type-development"].includes(request.body.reportKey) && !validGroupGrowthRange(filters.from, filters.to)) {
       return reply.code(400).send({ error: "Choose a valid date range of up to 731 calendar days." });

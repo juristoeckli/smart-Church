@@ -167,6 +167,8 @@ try {
     [dept,JSON.stringify([{contactId:people[25],name:"Audio"}])]);
   const localConflicts = await conflicts({calendar:"true",from:"2027-01-31",to:"2027-01-31"});
   assert.deepEqual(localConflicts.map(row=>row.startTime),["00:30"]);
+  await db.query(`CREATE TEMP TABLE saved_report_definitions(id uuid,department_id uuid,owner_user_id uuid,
+    report_key text,name text,filters jsonb,share_scope text,updated_at timestamptz DEFAULT now())`);
   const reports = Fastify();
   try {
     registerReports(reports, {
@@ -175,10 +177,10 @@ try {
         if (sql.includes("AS \"absenceConflicts\"")) return {rows:[{absenceConflicts:true}]};
         return db.query(sql,args);
       } },
-      activation:{isEnabled:()=>false}, isDatabaseReady:()=>true,
+      activation:{isEnabled:()=>false}, isDatabaseReady:()=>true, validateMutation:()=>true,
       resolveDepartmentId(request) {
         request.authenticatedUser={id:randomUUID()};
-        request.activeDepartmentModulePermissions={reports:["view"]};
+        request.activeDepartmentModulePermissions={reports:[request.headers.manage ? "manage" : "view"]};
         request.activeDepartmentPermissions=request.headers.manager ? ["events_manage"] : [];
         return dept;
       },
@@ -190,7 +192,24 @@ try {
     assert.match(response.headers["cache-control"],/no-store/);
     assert.equal(response.json().rows.length,1);
     assert.doesNotMatch(response.body,/do not disclose|contactId|absenceId|eventId/);
-    const workbook=await reports.inject({url:url+"&format=xlsx",headers:{manager:"yes"}});
+    const dayUrl=url.replaceAll("2027-01-31","2027-01-01");
+    async function runFiltered(filter,expected=200) {
+      const result=await reports.inject({url:dayUrl+filter,headers:{manager:"yes"}});
+      assert.equal(result.statusCode,expected,result.body);
+      return result.json().rows;
+    }
+    assert.equal((await runFiltered("&dutyCategory=%20aUdIo%20&dutyPerson=staFF00")).length,2);
+    assert.equal((await runFiltered("&dutyCategory=Aud")).length,0);
+    assert.equal((await runFiltered("&dutyPerson=Staff15")).length,0);
+    assert.equal((await runFiltered("&dutyPerson=%25")).length,0);
+    await runFiltered("&dutyCategory="+"x".repeat(81),400);
+    await runFiltered("&dutyPerson=foo%0Abar",400);
+    const save = await reports.inject({method:"POST",url:"/api/modules/reports/saved",headers:{manager:"yes",manage:"yes"},
+      payload:{reportKey:"event-absence-conflicts",name:"Audio team",filters:{from:"2027-01-01",to:"2027-01-01",dutyCategory:" Audio ",dutyPerson:" Staff00 "}}});
+    assert.ok(save.statusCode<300,save.body);
+    const saved=(await db.query("SELECT filters FROM saved_report_definitions")).rows[0];
+    assert.deepEqual(saved.filters,{from:"2027-01-01",to:"2027-01-01",dutyCategory:"Audio",dutyPerson:"Staff00"});
+    const workbook=await reports.inject({url:url+"&format=xlsx&dutyPerson=Staff25",headers:{manager:"yes"}});
     assert.equal(workbook.statusCode,200);
     assert.match(workbook.headers["cache-control"],/no-store/);
     const zip=workbook.rawPayload;

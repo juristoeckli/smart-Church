@@ -90,8 +90,9 @@ export async function readDutyConflicts(db: Pool | PoolClient, departmentId: str
   return result.rows;
 }
 
-export async function absenceConflictReport(db: Pool | PoolClient, departmentId: string, from: string, to: string) {
-  const conflicts = await readDutyConflicts(db, departmentId, from, to, { calendar: true, limit: 5001, offset: 0 });
+export async function absenceConflictReport(db: Pool | PoolClient, departmentId: string, from: string, to: string,
+  category?: string, q?: string) {
+  const conflicts = await readDutyConflicts(db, departmentId, from, to, { category, q, calendar: true, limit: 5001, offset: 0 });
   if (conflicts.length > 5000) throw new Error("Choose a shorter date range. This report contains more than 5,000 conflicting duties.");
   return conflicts.map(row => {
     const periods = row.periods ?? [];
