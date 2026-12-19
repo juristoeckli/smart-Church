@@ -6,7 +6,7 @@ import { staffingPlaceholder } from "./StaffingPerson";
 import { ServicePlanPeople } from "./ServicePlanPeople";
 import { effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibilityText, servicePlanRoleAssignees } from "./service-plan-responsibility-ui";
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
-import { scheduledRunSheetProgress, timedRunSheet } from "./live-run-sheet-schedule";
+import { scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet } from "./live-run-sheet-schedule";
 import { useLiveTeamNotes } from "./use-live-team-notes";
 import { viewLabels, type NoteView } from "./agenda-note-view";
 import { getActiveLanguage, translate } from "./i18n";
@@ -115,6 +115,17 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
 
   if (!event.timePlan?.some(item => !item.isSectionHeading) || event.cancelledAt) return null;
   const { current, next, minutesLeft } = scheduledRunSheetProgress(rows, localMinutesFromEventDate(clock, now, event.eventDate));
+  const groups = scheduledSongGroups(event.timePlan);
+  function includedSongs(entry: typeof current) {
+    const songsInItem = entry && groups.get(entry.item);
+    return songsInItem && <div>
+      <p>{translate("events.liveIncludedSongs")}</p>
+      <ul>{songsInItem.map((item, index) => <li key={item.agendaItemId ?? index}>
+        <span data-no-translate>{item.title}</span>
+        {servicePlanDetails(item, event, contacts, songs, teamNotes, openPerson, openSong)}
+      </li>)}</ul>
+    </div>;
+  }
   const session = visible && <>
     {teamNotes.choices.length > 0 && <label>{view}<select value={teamNotes.active} onChange={e => noteView.setFocus(e.target.value)}>
       <option value="">{all}</option>
@@ -129,8 +140,10 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     canManage={canManage && hasLiveRunSheet(event)}>
     <p>Scheduled times · {timeZone}</p>
     <p role="status">{current ? <>Current item{current.derived && ` · ${scheduledLabel(current)}`} · <strong>{current.item.title}</strong>{servicePlanDetails(current.item, event, contacts, songs, teamNotes, openPerson, openSong)}</> : "No timed item is scheduled now."}</p>
+    {includedSongs(current)}
     {current && <p>{minutesLeft} {minutesLeft === 1 ? "minute" : "minutes"} remaining</p>}
     {next ? <p>Next · {scheduledLabel(next)} · <strong>{next.item.title}</strong>{servicePlanDetails(next.item, event, contacts, songs, teamNotes, openPerson, openSong)}</p> : <p>No later timed item.</p>}
+    {includedSongs(next)}
   </LiveRunSheetSession></>;
   if (expanded) return session;
   return <details onToggle={(change) => setOpen(change.currentTarget.open)}>

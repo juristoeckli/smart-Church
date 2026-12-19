@@ -13,8 +13,25 @@ const hooks = registerHooks({
   },
 });
 const { scheduleServicePlan, servicePlanHeadingDurations, validServicePlanHeading, validServicePlanTiming } = await import("../../../packages/contracts/src/index.ts");
-const { scheduledRunSheetProgress, timedRunSheet } = await import("../src/live-run-sheet-schedule.ts");
+const { scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet } = await import("../src/live-run-sheet-schedule.ts");
 hooks.deregister();
+
+const segmentPlan = [
+  { title: "Opening cue", startTime: "09:59", songId: "s1", durationMinutes: 0 },
+  { title: "Set", startTime: "10:00", durationMinutes: 15 },
+  { title: "Second", startTime: "10:02", songId: "s2", durationMinutes: 0 },
+  { title: "Heading", isSectionHeading: true },
+  { title: "Restricted", songRestricted: true, durationMinutes: 0 },
+  { title: "Set", startTime: "10:15", durationMinutes: 10 },
+  { title: "Closing", songId: "s1", durationMinutes: 0 },
+];
+const groups = scheduledSongGroups(segmentPlan);
+assert.deepEqual(groups.get(segmentPlan[1]), [segmentPlan[0], segmentPlan[2], segmentPlan[4]]);
+assert.deepEqual(groups.get(segmentPlan[5]), [segmentPlan[6]]);
+const segmentTimes = timedRunSheet({ timePlan: segmentPlan, startTime: "10:00", isAllDay: false });
+assert.equal(scheduledRunSheetProgress(segmentTimes, 598).next.item, segmentPlan[1]);
+assert.equal(scheduledRunSheetProgress(segmentTimes, 601).next.item, segmentPlan[5]);
+assert.equal(scheduledRunSheetProgress(segmentTimes, 603).current.item, segmentPlan[1]);
 
 const overnight = timedRunSheet({
   startTime: "23:30",

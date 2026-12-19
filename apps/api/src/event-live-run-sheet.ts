@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { readWorshipAgendaSongAccess, sanitizeWorshipAgendaSongs } from "./worship-agenda-song-access.js";
-import { isZeroDurationSong, timedRunSheet, type LiveRunSheetAction, type LiveRunSheetStatus, type ServicePlanItem } from "@smart-church/contracts";
+import { liveSegments, type LiveSegment, timedRunSheet, type LiveRunSheetAction, type LiveRunSheetStatus, type ServicePlanItem } from "@smart-church/contracts";
 import { canonicalTimeZone, resolveAppointmentWallTime } from "./calendar-time.js";
 import { hasLocationPermission } from "./location-grants.js";
 
@@ -84,22 +84,6 @@ function agenda(row: EventRow) {
     && (active.remainingMs === null || (Number.isFinite(active.remainingMs) && Math.abs(active.remainingMs) <= maxDurationMs))))
     ? saved : null;
   return { plan, planHash, state };
-}
-
-type LiveSegment = { start: number; anchor: number; end: number };
-
-function liveSegments(plan: ServicePlanItem[]): LiveSegment[] {
-  const segments: LiveSegment[] = [];
-  for (const [index, item] of plan.entries()) {
-    if (item.isSectionHeading || isZeroDurationSong(item)) continue;
-    const previous = segments.at(-1);
-    if (previous) previous.end = index;
-    segments.push({ start: previous ? index : 0, anchor: index, end: plan.length });
-  }
-  // An all-zero-song agenda still has one untimed live segment.
-  const firstContent = plan.findIndex(item => !item.isSectionHeading);
-  if (firstContent >= 0 && !segments.length) segments.push({ start: 0, anchor: firstContent, end: plan.length });
-  return segments;
 }
 
 function segmentPosition(segments: LiveSegment[], itemIndex: number) {

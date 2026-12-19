@@ -228,6 +228,22 @@ function timeInMinutes(value?: string) {
   return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
 }
 
+export type LiveSegment = { start: number; anchor: number; end: number };
+
+export function liveSegments(plan: ServicePlanItem[]): LiveSegment[] {
+  const segments: LiveSegment[] = [];
+  for (const [index, item] of plan.entries()) {
+    if (item.isSectionHeading || isZeroDurationSong(item)) continue;
+    const previous = segments.at(-1);
+    if (previous) previous.end = index;
+    segments.push({ start: previous ? index : 0, anchor: index, end: plan.length });
+  }
+  // An all-zero-song agenda still has one untimed live segment.
+  const firstContent = plan.findIndex(item => !item.isSectionHeading);
+  if (firstContent >= 0 && !segments.length) segments.push({ start: 0, anchor: firstContent, end: plan.length });
+  return segments;
+}
+
 export type TimedRunSheetItem = { item: ServicePlanItem; start: number; end: number; derived?: boolean; scheduledTime?: string; dayOffset?: number; relativeMinutes?: number };
 
 function nextTimedStart(rows: readonly { item: ServicePlanItem; start: number }[], index: number) {
