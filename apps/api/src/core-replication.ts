@@ -26,10 +26,10 @@ import { assertCoreMfaExportAvailable, coreMfaColumns, coreMfaSnapshotVersion, h
   protectCoreMfaAccount, protectExistingCoreMfa, restoreExistingCoreMfa, verifyCoreMfaAccount, withoutCoreMfa } from "./core-mfa-replication.js";
 import { collectCoreConfidentiality, coreConfidentialitySnapshotVersion, normalizeCoreConfidentiality,
   protectCoreConfidentiality, restoreCoreConfidentiality, validateCoreConfidentialityTarget, verifyCoreConfidentiality, type CoreConfidentialitySnapshot } from "./core-confidentiality-replication.js";
-import { collectCorePrivacyConsent, corePrivacyConsentSnapshotVersion, normalizeCorePrivacyConsent,
+import { collectCorePrivacyConsent, corePrivacyConsentSnapshotVersion, coreConsentMetadataAdapterVersion, coreConsentMetadataSnapshotVersion, normalizeCorePrivacyConsent,
   protectCorePrivacyConsent, readLocalPrivacyConsentRecords, restoreCorePrivacyConsent, validateCorePrivacyConsentTarget,
   verifyCorePrivacyConsent, type CorePrivacyConsentSnapshot } from "./core-privacy-consent-replication.js";
-import { collectCoreGuardianSupport, coreGuardianSupportAdapterVersion, coreGuardianSupportSnapshotVersion, normalizeCoreGuardianSupport,
+import { collectCoreGuardianSupport, coreGuardianSupportSnapshotVersion, normalizeCoreGuardianSupport,
   protectCoreGuardianSupport, readLocalGuardians, restoreCoreGuardians, restoreCoreSupportOperators, validateCoreGuardianSupportTarget,
   verifyCoreGuardianSupport, type CoreGuardianSupportSnapshot } from "./core-guardian-support-replication.js";
 import { createHash } from "node:crypto";
@@ -167,7 +167,7 @@ function validParticipantUpdateSnapshot(tables: CoreSnapshot["tables"], departme
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > coreGuardianSupportSnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > coreConsentMetadataSnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -228,7 +228,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
   } else if (Object.hasOwn(snapshot, "confidentiality")) return null;
   let privacyConsent: CorePrivacyConsentSnapshot | undefined;
   if (snapshot.version >= corePrivacyConsentSnapshotVersion) {
-    try { privacyConsent = normalizeCorePrivacyConsent(snapshot.privacyConsent,snapshot.sourceDepartmentId,tables.contacts ?? [],tables.app_users ?? [],openDutyCalendarHash); }
+    try { privacyConsent = normalizeCorePrivacyConsent(snapshot.privacyConsent,snapshot.sourceDepartmentId,tables.contacts ?? [],tables.app_users ?? [],openDutyCalendarHash,snapshot.version>=coreConsentMetadataSnapshotVersion); }
     catch { return null; }
   } else if (Object.hasOwn(snapshot,"privacyConsent")) return null;
   let guardianSupport: CoreGuardianSupportSnapshot | undefined;
@@ -804,7 +804,7 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
   const confidentiality = await collectCoreConfidentiality(client, departmentId, tables.app_users ?? []);
   const privacyConsent = await collectCorePrivacyConsent(client,departmentId,tables.contacts ?? [],tables.app_users ?? []);
   const guardianSupport = await collectCoreGuardianSupport(client,departmentId,tables.contacts ?? [],tables.app_users ?? [],tables.department_memberships ?? []);
-  return { version: coreGuardianSupportSnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables, confidentiality, privacyConsent, guardianSupport };
+  return { version: coreConsentMetadataSnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables, confidentiality, privacyConsent, guardianSupport };
 }
 
 const dependentModuleRecords = [
@@ -898,7 +898,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: coreGuardianSupportAdapterVersion,
+    schemaVersion: coreConsentMetadataAdapterVersion,
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const { count, mfaReady } = await countRecords(pool, departmentId);
@@ -944,7 +944,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       await validateCoreConfidentialityTarget(client,departmentId,snapshot?.version ?? 0,confidentiality,true);
       let privacyConsent: CorePrivacyConsentSnapshot | undefined;
       if ((snapshot?.version ?? 0) >= corePrivacyConsentSnapshotVersion && snapshot) {
-        privacyConsent = normalizeCorePrivacyConsent(snapshot.privacyConsent,snapshot.sourceDepartmentId,snapshot.tables?.contacts ?? [],snapshot.tables?.app_users ?? []);
+        privacyConsent = normalizeCorePrivacyConsent(snapshot.privacyConsent,snapshot.sourceDepartmentId,snapshot.tables?.contacts ?? [],snapshot.tables?.app_users ?? [],undefined,snapshot.version>=coreConsentMetadataSnapshotVersion);
       } else if (snapshot && Object.hasOwn(snapshot,"privacyConsent")) throw new Error("The older Core snapshot contains unsupported personal-data consent state.");
       await validateCorePrivacyConsentTarget(client,departmentId,snapshot?.version ?? 0,privacyConsent,true);
       let guardianSupport: CoreGuardianSupportSnapshot | undefined;

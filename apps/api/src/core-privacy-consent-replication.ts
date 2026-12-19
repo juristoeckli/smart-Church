@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
-import { normalizePrivacyConsentEvidence, privacyConsentSources, readPrivacyConsentPolicy, type PrivacyConsentEvidence, type PrivacyConsentSource } from "./privacy-consent.js";
+import { isManualPrivacyConsentSource, normalizePrivacyConsentEvidence, privacyConsentSources, readPrivacyConsentPolicy, type PrivacyConsentEvidence, type PrivacyConsentSource } from "./privacy-consent.js";
 
 export const corePrivacyConsentSnapshotVersion = 99;
 export const corePrivacyConsentAdapterVersion = "90";
+export const coreConsentMetadataSnapshotVersion = 101;
+export const coreConsentMetadataAdapterVersion = "92";
 
 type Db = Pick<PoolClient,"query">;
 type Row = Record<string,unknown>;
@@ -49,7 +51,10 @@ function record(value:unknown):ConsentRecord {
       ||!optionalUuid(row.actorUserId)||!privacyConsentSources.includes(row.source as PrivacyConsentSource)
       ||(row.status!=="granted"&&row.status!=="withdrawn")||!timestamp(row.recordedAt))throw new Error(invalid);
   const evidence=normalizePrivacyConsentEvidence(row.evidence);
-  if(((row.source==="manual"||row.source==="api")!==(evidence.kind==="manual"))
+  if((isManualPrivacyConsentSource(row.source)!==(evidence.kind==="manual"))
+      ||(row.source==="churchtools-import")!==Boolean(evidence.external)
+      ||(row.source==="group-signup"&&evidence.methodCode!==undefined&&evidence.methodCode!=="group-form")
+      ||(["self-signup","self","guardian"].includes(String(row.source))&&evidence.methodCode!==undefined&&evidence.methodCode!=="direct-online")
       ||(row.source==="guardian")!==(evidence.kind==="guardian")||(row.status==="withdrawn"&&evidence.kind!=="manual"))throw new Error(invalid);
   return {...row,evidence} as ConsentRecord;
 }
@@ -63,7 +68,7 @@ function openEnvelope(value:unknown,open:(sealed:string)=>string) {
   } catch {throw new Error(invalid);}
 }
 
-export function normalizeCorePrivacyConsent(input:unknown,departmentId:string,contacts:readonly Row[],accounts:readonly Row[],open?:(sealed:string)=>string):CorePrivacyConsentSnapshot {
+export function normalizeCorePrivacyConsent(input:unknown,departmentId:string,contacts:readonly Row[],accounts:readonly Row[],open?:(sealed:string)=>string,allowMetadata=true):CorePrivacyConsentSnapshot {
   if(!isUuid(departmentId))throw new Error(invalid);
   const root=object(input,["policy","records"]);
   let policy:Policy;
@@ -84,6 +89,7 @@ export function normalizeCorePrivacyConsent(input:unknown,departmentId:string,co
       value=body.record;
     }
     const entry=record(value);
+    if(!allowMetadata&&(entry.evidence.methodCode!==undefined||entry.evidence.external!==undefined))throw new Error(invalid);
     if(seen.has(entry.id)||entry.contactId&&!allowedContacts.has(entry.contactId)||entry.userId&&!allowedUsers.has(entry.userId))throw new Error(invalid);
     seen.add(entry.id);
     return entry;

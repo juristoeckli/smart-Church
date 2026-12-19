@@ -24,3 +24,9 @@
 .privacy-consent-subject .privacy-toggle input { flex: 0 0 auto; width: auto; }
 .privacy-consent-subject > button, .privacy-consent-banner > button { justify-self: start; }
 .consent-markdown-field { display: grid; gap: 8px; }
+
+.privacy-method-list { display:grid; gap:8px; padding:0; margin:0; list-style:none; }
+.privacy-method-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--border, #9198aa45); }
+.privacy-method-row form, .privacy-method-add { display:flex; align-items:end; gap:8px; flex-wrap:wrap; flex:1; }
+.privacy-method-row form label, .privacy-method-add label { flex:1 1 180px; }
+.privacy-method-row small { opacity:.75; white-space:nowrap; }

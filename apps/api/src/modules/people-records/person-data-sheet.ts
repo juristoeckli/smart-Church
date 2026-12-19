@@ -171,6 +171,7 @@ function reportSections(departmentId:string,contactId:string,actorId:string,gran
     { id:"privacyAcceptance",values:period,tables:["privacy_consent_records"],sql:`SELECT consent.source,consent.status,
       consent.evidence->>'revision' AS "acceptedRevision",consent.evidence->>'acceptedOn' AS date,
       consent.evidence->>'acceptedAt' AS "acceptedAt",consent.evidence->>'kind' AS kind,
+      consent.evidence->>'methodCode' AS "methodCode",consent.evidence->>'methodLabel' AS "methodLabel",consent.evidence->>'grantor' AS grantor,
       consent.evidence->>'minimumAge' AS "minimumAge",consent.evidence->>'ageAtAcceptance' AS "ageAtAcceptance",
       consent.evidence->>'birthDate' AS "birthDate",consent.evidence->>'noticeText' AS "noticeText",
       consent.evidence->>'statementText' AS "statementText",consent.recorded_at AS "recordedAt"

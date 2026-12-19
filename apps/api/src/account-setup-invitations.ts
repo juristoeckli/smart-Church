@@ -1,3 +1,4 @@
+import { enqueuePrivacyNotice } from "./modules/email-worker/privacy-notices.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -104,6 +105,7 @@ export function registerAccountSetupInvitations(app: FastifyInstance, dependenci
        VALUES ($1, $2, 'member', $3, '{}', '{}', '{}', '{}'::jsonb)`,
       [id, departmentId, contactId],
     );
+    await enqueuePrivacyNotice(client,{departmentId,userId:id,email});
     const { rows: [account] } = await client.query<Account>(`${accounts} WHERE id = $1`, [id]);
     if (!account?.eligible) throw new Error("The new linked account is not eligible for setup.");
     const invitation = await issueInvitation(client, account, actor.id);

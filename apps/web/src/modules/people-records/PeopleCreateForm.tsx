@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postalAddressFields, type PostalAddress } from "./postal-address";
 import type { UserLanguage } from "@smart-church/contracts";
-import { CreationConsentDateField, useCreationConsentPolicy } from "../../person-creation-consent";
+import { CreationConsentDateField, readCreationConsentFields, useCreationConsentPolicy, type CreationConsentInput } from "../../person-creation-consent";
 import { CreationGroupPicker, type CreationGroupRequest } from "./CreationGroupPicker";
 
 export type CreationField = { id: string; label: string; type: "text" | "date" | "boolean" | "select" | "number" | "multiline" | "datetime" | "multiselect"; required: boolean; options: string[]; textMaxLength?: number | null };
-export type CreatePersonInput = {
+export type CreatePersonInput = CreationConsentInput & {
   firstName: string; lastName: string; email?: string; phone?: string; status: "member" | "visitor";
   postalAddress: PostalAddress; fields: Record<string, string | boolean | number | string[]>;
   initialGroupIds?: string[];
-  consentDate?: string;
 };
 
 export function PeopleCreateForm({ fields, timeZone, departmentId, language, groupRequest, onCreate, onClose }: {
@@ -60,7 +59,7 @@ export function PeopleCreateForm({ fields, timeZone, departmentId, language, gro
         email: string("email").trim() || undefined, phone: string("phone").trim() || undefined,
         status: string("status") === "visitor" ? "visitor" : "member", postalAddress, fields: values,
         ...(initialGroupIds.length ? { initialGroupIds } : {}),
-        ...(string("consentDate")?{consentDate:string("consentDate")} : {}),
+        ...readCreationConsentFields(data),
       }, controller.signal);
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not create the person.");

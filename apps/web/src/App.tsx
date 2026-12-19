@@ -1,5 +1,5 @@
 import { WikiAttachmentDownload } from "./WikiAttachmentDownload";
-import { CreationConsentDateField, readCreationConsentPolicy, useCreationConsentPolicy } from "./person-creation-consent";
+import { CreationConsentDateField, readCreationConsentFields, readCreationConsentPolicy, useCreationConsentPolicy } from "./person-creation-consent";
 import { isPeopleTagLookup, peopleGroupNavigationState, peopleTagNavigationState } from "./people-group-navigation";
 import { AccountSetupInvitation, PersonAccountOnboarding } from "./AccountSetupInvitation";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -236,7 +236,7 @@ const importedProfileLabels: Record<string, string> = {
   demographics: "Demographics", serviceTypes: "Service types", locations: "Locations", customFields: "Custom fields",
 };
 
-function parseContactsCsv(source: string): Array<Omit<Contact, "id"> & {consentDate?:string}> {
+function parseContactsCsv(source: string): Array<Omit<Contact, "id"> & {consentDate?:string;consentMethodCode?:string;consentGrantor?:string}> {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
@@ -272,7 +272,9 @@ function parseContactsCsv(source: string): Array<Omit<Contact, "id"> & {consentD
     const email = at(values, "email");
     const phone = at(values, "phone");
     const consentDate=at(values,"consentdate")||at(values,"datastorageconsentdate")||at(values,"einwilligungsdatum");
-    return { firstName, lastName, ...(email ? { email } : {}), ...(phone ? { phone } : {}), status, ...(consentDate?{consentDate}:{}) };
+    const consentMethodCode=at(values,"consentmethodcode")||at(values,"consentmethod")||at(values,"consentmethodname")||at(values,"einwilligungsart");
+    const consentGrantor=at(values,"consentgrantor")||at(values,"grantor")||at(values,"eingewilligtvon");
+    return { firstName, lastName, ...(email ? { email } : {}), ...(phone ? { phone } : {}), status, ...(consentDate?{consentDate}:{}), ...(consentMethodCode?{consentMethodCode}:{}), ...(consentGrantor?{consentGrantor}:{}) };
   });
 }
 
@@ -1235,10 +1237,10 @@ function WorkspaceApp() {
     const formData = new FormData(form);
     const email = String(formData.get("email")).trim();
     const phone = String(formData.get("phone")).trim();
-    const consentDate=String(formData.get("consentDate")??"");
+    const consent=readCreationConsentFields(formData);
     if(!editingContact&&!creationConsent.policy)return;
     const payload = {
-      ...(!editingContact&&consentDate?{consentDate}:{}),
+      ...(!editingContact?consent:{}),
       firstName: String(formData.get("firstName")).trim(),
       lastName: String(formData.get("lastName")).trim(),
       ...(email ? { email } : {}),
@@ -1276,7 +1278,7 @@ function WorkspaceApp() {
       if (file.size > 2 * 1024 * 1024) throw new Error("CSV files must be 2 MiB or smaller.");
       const imported = parseContactsCsv(await file.text());
       const policy=await readCreationConsentPolicy(department.id);
-      if(policy.required&&imported.some(person=>!person.consentDate))throw new Error("Include a consentDate (YYYY-MM-DD) column for every new person in this CSV.");
+      if(policy.required&&imported.some(person=>!person.consentDate||!person.consentMethodCode||!person.consentGrantor))throw new Error("Include consentDate (YYYY-MM-DD), consentMethodCode (active method code or unique label), and consentGrantor (self or guardian) for every new person in this CSV.");
       if (imported.length > 1000) throw new Error("Import up to 1,000 people at a time.");
       const response = await departmentFetch("/api/contacts/import", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contacts: imported }),

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
-import { captureManualConsent, PrivacyConsentError, recordPrivacyConsent } from "../../privacy-consent.js";
-import { creationConsentRequirements, validatePersonCreationMutation } from "../../person-creation-consent.js";
+import { PrivacyConsentError, recordPrivacyConsent } from "../../privacy-consent.js";
+import { creationConsentRequirements, creationConsentProperties, prepareCreationConsent, validatePersonCreationMutation, type CreationConsentInput } from "../../person-creation-consent.js";
 
 const uuid={type:"string",format:"uuid"} as const;
 type Resolver=(request:FastifyRequest,reply:FastifyReply,write?:boolean)=>Promise<string|null>;
@@ -21,9 +21,9 @@ export function registerPersonPrivacyConsent(routes:FastifyInstance,context:Modu
          ORDER BY consent.recorded_at DESC,consent.id DESC LIMIT 251`,[d,contactId]);
     return {records:rows.slice(0,250),truncated:rows.length>250,canManage:request.activeDepartmentRole==="site_admin"||(request.activeDepartmentPermissions??[]).includes("people_manage")};
   });
-  routes.post<{Params:{contactId:string};Body:{consentDate:string;status:"granted"|"withdrawn"}}>(route,{
+  routes.post<{Params:{contactId:string};Body:CreationConsentInput & {consentDate:string;status:"granted"|"withdrawn"}}>(route,{
     schema:{params:{type:"object",required:["contactId"],additionalProperties:false,properties:{contactId:uuid}},
-      body:{type:"object",additionalProperties:false,required:["consentDate","status"],properties:{consentDate:{type:"string",format:"date"},status:{type:"string",enum:["granted","withdrawn"]}}}},
+      body:{type:"object",additionalProperties:false,required:["consentDate","status"],properties:{...creationConsentProperties,status:{type:"string",enum:["granted","withdrawn"]}}}},
   },async(request,reply)=>{
     const d=await department(request,reply,true);if(!d||!validatePersonCreationMutation(context,request,reply))return reply;
     const {contactId}=request.params;
@@ -34,9 +34,10 @@ export function registerPersonPrivacyConsent(routes:FastifyInstance,context:Modu
       if(!(await client.query("SELECT 1 FROM contacts WHERE department_id=$1 AND id=$2 FOR KEY SHARE",[d,contactId])).rowCount){
         await client.query("ROLLBACK");return reply.code(404).send({error:"Person not found at this location."});
       }
-      const {source,policy,today}=await creationConsentRequirements(client,request,d,true);
-      const evidence=captureManualConsent(policy,request.body.consentDate,today);
-      await recordPrivacyConsent(client,{departmentId:d,contactId,source,status:request.body.status,actorUserId:request.authenticatedUser?.id??null,evidence});
+      const requirements=await creationConsentRequirements(client,request,d,true);
+      const prepared=await prepareCreationConsent(client,request,d,request.body,requirements);
+      if(!prepared)throw new PrivacyConsentError(400,"Enter a consent declaration date.");
+      await recordPrivacyConsent(client,{departmentId:d,contactId,source:prepared.source,status:request.body.status,actorUserId:request.authenticatedUser?.id??null,evidence:prepared.evidence});
       await client.query("COMMIT");
       context.realtime.publish("people-records:changed",d,{contactId});
       return reply.code(201).send({ok:true});

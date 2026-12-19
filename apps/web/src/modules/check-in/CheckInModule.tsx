@@ -3,7 +3,7 @@ import { Check, ChevronDown, Printer, RotateCcw, Search, UserPlus, Users } from 
 import type { CheckInAppointmentNavigation, ModuleContext } from "../../module-registry";
 import "./module.css";
 import { CheckInLabelTemplateEditor, useCheckInLabelTemplates } from "./CheckInLabelTemplates";
-import { CreationConsentDateField, useCreationConsentPolicy } from "../../person-creation-consent";
+import { CreationConsentDateField, readCreationConsentFields, useCreationConsentPolicy } from "../../person-creation-consent";
 import { CalendarGroupAttendance } from "./CalendarGroupAttendance";
 import { GroupMeetingAttendance } from "./GroupMeetingAttendance";
 import { checkInPrintFormats, checkInPrintItems, readCheckInPrintOptions, writeCheckInPrintDocument, type CheckInPrintMode, type CheckInPrintOptions } from "./printing";
@@ -161,7 +161,7 @@ export function CheckInModule({ csrfToken, department, departmentId, accountId, 
     const lastName = String(values.get("lastName") ?? "").trim();
     const email = String(values.get("email") ?? "").trim();
     const phone = String(values.get("phone") ?? "").trim();
-    const consentDate=String(values.get("consentDate")??"");
+    const consent=readCreationConsentFields(values);
     setVisitorBusy(true); setError("");
     const headers = { "x-department-id": departmentId };
     try {
@@ -177,8 +177,8 @@ export function CheckInModule({ csrfToken, department, departmentId, accountId, 
       let contactId = duplicate?.id;
       if (duplicate && duplicate.status !== "visitor") throw new Error("A matching person already exists in this location. Select the existing member from their group roster instead of adding a duplicate.");
       if (!contactId) {
-        if(visitorConsent.policy?.required&&!consentDate)throw new Error("Data-storage consent date is required to create this person.");
-        const createdResponse = await fetch("/api/contacts", { method: "POST", credentials: "include", headers: { ...headers, "content-type": "application/json", "x-csrf-token": csrfToken }, body: JSON.stringify({ firstName, lastName, ...(email ? { email } : {}), ...(phone ? { phone } : {}), status: "visitor", ...(consentDate?{consentDate}:{}) }) });
+        if(visitorConsent.policy?.required&&(!consent.consentDate||!consent.consentMethodCode||!consent.consentGrantor))throw new Error("Consent date, method and grantor are required to create this person.");
+        const createdResponse = await fetch("/api/contacts", { method: "POST", credentials: "include", headers: { ...headers, "content-type": "application/json", "x-csrf-token": csrfToken }, body: JSON.stringify({ firstName, lastName, ...(email ? { email } : {}), ...(phone ? { phone } : {}), status: "visitor", ...consent }) });
         const created = await createdResponse.json() as { id?: string; error?: string };
         if (!createdResponse.ok || !created.id) throw new Error(created.error ?? "Could not add this visitor.");
         contactId = created.id;

@@ -1,0 +1,6 @@
+.people-consent-filters { width: min(100%, 780px); border: 1px solid var(--line,#a0a6a5); border-radius: 8px; padding: 8px 12px; }
+.people-consent-filters summary { cursor: pointer; font-weight: 600; }
+.people-consent-filter-fields { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); margin:10px 0; }
+.people-consent-filter-fields label { min-width:0; }
+.people-consent-filter-fields input,.people-consent-filter-fields select { width:100%; min-width:0; }
+.people-consent-filters small { display:block; margin:6px 0; }

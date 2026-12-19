@@ -54,6 +54,7 @@ import { confirmsPublicStructureEdge, groupSourceGuid, groupSourceId, readStruct
 import { importChurchToolsGroupVisibility, normalizeChurchToolsInstanceUrl as normalizeUrl, readChurchToolsGroupPublicProjection, readChurchToolsGroupStatuses, readChurchToolsGroupVisibility } from "./group-visibility-import.js";
 import { isSafeGroupParent, lockGroupHierarchy } from "../../group-hierarchy-parent.js";
 import { churchToolsPersonStatus, churchToolsPersonTags } from "./person-classification.js";
+import { churchToolsPrivacyConsentObservation, enrichChurchToolsPrivacyConsentProfile, importChurchToolsPrivacyConsent } from "./privacy-consent-import.js";
 
 type JsonObject = Record<string, any>;
 type Settings = { department_id: string; instance_url: string; encrypted_login_token: string; enabled: boolean; sync_interval_minutes: number };
@@ -2018,13 +2019,17 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           const approvalValue = resource.requiresApproval ?? resource.requires_approval ?? resource.approvalRequired ?? resource.mustBeConfirmed;
           return { sourceId: idOf(resource), name: firstText(resource.name, resource.title, resource.resourceName).slice(0, 120), category: resourceCategory(resource), description: firstText(resource.description, resource.note, resource.information).slice(0, 1000), location: firstText(resource.location?.name, resource.location, resource.place?.name, resource.place).slice(0, 160), capacity: Number.isInteger(capacityValue) && capacityValue > 0 && capacityValue <= 10000 ? capacityValue : null, requiresApproval: approvalValue === true || approvalValue === 1 || approvalValue === "1", active: resource.active !== false && resource.archived !== true && resource.isArchived !== true };
         });
+        const consentMasterdata=peopleResult.items.some(person=>person.privacyPolicyAgreementDate&&
+          (!person.privacyPolicyAgreementType||!person.privacyPolicyAgreementWho))
+          ? await get(config.instance_url,token,"person/masterdata").catch(()=>null) : null;
         const records: JsonObject[] = [
           ...peopleResult.items.map((person) => {
             const sourceId = idOf(person);
-            const sourceProfile = sanitizeChurchToolsProfile(person) as JsonObject;
+            const sourceProfile = enrichChurchToolsPrivacyConsentProfile(sanitizeChurchToolsProfile(person) as JsonObject,consentMasterdata);
+            const consent=churchToolsPrivacyConsentObservation(sourceProfile,config.instance_url,sourceId);
             const relationships = relationshipsByPerson.get(sourceId) ?? [];
             return { area: "person", sourceId, ...(typeof person.id === "number" && Number.isSafeInteger(person.id) && person.id > 0
-              ? { personInstanceUrl: config.instance_url } : {}), firstName: firstText(person.firstName, person.first_name, person.firstname, person.givenName), lastName: firstText(person.lastName, person.last_name, person.lastname, person.familyName), email: firstText(person.email, person.emailAddress) || null, phone: firstText(person.mobile, person.phonePrivate, person.phoneWork, person.phone) || null, sourceProfile: { ...sourceProfile, relationships }, relationshipsCount: relationships.length, unmappedFields: Object.keys(person).filter((key) => !["id", "firstName", "first_name", "firstname", "givenName", "lastName", "last_name", "lastname", "familyName", "email", "emailAddress", "mobile", "phonePrivate", "phoneWork", "phone"].includes(key)) };
+              ? { personInstanceUrl: config.instance_url } : {}), firstName: firstText(person.firstName, person.first_name, person.firstname, person.givenName), lastName: firstText(person.lastName, person.last_name, person.lastname, person.familyName), email: firstText(person.email, person.emailAddress) || null, phone: firstText(person.mobile, person.phonePrivate, person.phoneWork, person.phone) || null, sourceProfile: { ...sourceProfile, relationships }, relationshipsCount: relationships.length, privacyConsentAvailable:Boolean(consent), unmappedFields: Object.keys(person).filter((key) => !["id", "firstName", "first_name", "firstname", "givenName", "lastName", "last_name", "lastname", "familyName", "email", "emailAddress", "mobile", "phonePrivate", "phoneWork", "phone",...(consent?["privacyPolicyAgreementDate","privacyPolicyAgreementType","privacyPolicyAgreementTypeId","privacyPolicyAgreementWho","privacyPolicyAgreementWhoId"]:[])].includes(key)) };
           }),
           ...groupsResult.items.map((group, groupIndex) => {
             const visibility = visibilityObservations[groupIndex];
@@ -2218,11 +2223,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 }
               }
               async function recordPersonSource(contactId: string) {
-                if (!instanceUrl || !/^[1-9][0-9]{0,15}$/.test(sourceId)) return;
+                if (!dept || !instanceUrl || !/^[1-9][0-9]{0,15}$/.test(sourceId)) return;
                 const result = await db.query(`INSERT INTO churchtools_migration_person_provenance(department_id,instance_url,source_person_id,contact_id)
                   VALUES($1,$2,$3,$4) ON CONFLICT (department_id,instance_url,source_person_id) DO UPDATE SET contact_id=EXCLUDED.contact_id
                   WHERE churchtools_migration_person_provenance.contact_id=EXCLUDED.contact_id`, [dept, instanceUrl, sourceId, contactId]);
                 if (!result.rowCount) throw new Error("The source person already has a different verified local contact.");
+                await importChurchToolsPrivacyConsent(db,{departmentId:dept,contactId,sourcePersonId:sourceId,instanceUrl,
+                  sourceProfile:record.sourceProfile,actorUserId:request.authenticatedUser?.id??null});
               }
               if (!linked.rowCount && record.email) {
                 const collision = await db.query("SELECT 1 FROM contacts WHERE department_id=$1 AND lower(email)=lower($2) LIMIT 1", [dept, record.email]);

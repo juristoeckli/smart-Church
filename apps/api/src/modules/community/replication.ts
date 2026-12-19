@@ -21,9 +21,16 @@ import { communityWebsiteGroupImagesVersion, hasWebsiteGroupImages, inspectWebsi
   restoreWebsiteGroupImages, websiteGroupImagesFromSnapshot, type WebsiteGroupImagesSnapshot } from "./website-groups-images-replication.js";
 import type { PoolClient } from "pg";
 import type { ModuleServerContext } from "../module-sdk.js";
-import { pendingSignupConsent } from "../../public-signup-consent-replication.js";
+import { pendingSignupConsent as normalizePendingSignupConsent } from "../../public-signup-consent-replication.js";
 
 const communitySignupConsentVersion = 27;
+const communitySignupConsentMethodVersion = 28;
+
+function pendingSignupConsent(row:Record<string,unknown>,includesEvidence:boolean,includesMethod=true){
+  const evidence=normalizePendingSignupConsent(row,includesEvidence,includesMethod);
+  if(evidence?.methodCode!==undefined&&evidence.methodCode!=="group-form")throw new Error("A group signup request has an invalid consent method.");
+  return evidence;
+}
 
 type GroupJoinRequest = Record<string, unknown>;
 type FormRow = { department_id: string; group_id: string; revision: string; questions: unknown[]; opens_at?: string | Date | null; closes_at?: string | Date | null; default_role?: string; heading?: string; active_seat_limit?: number | null; waitlist_limit?: number | null; counted_roles?: string[]; connected_admission?: boolean };
@@ -37,7 +44,7 @@ type GroupAudienceKind = "target" | "age";
 type GroupAudienceDefinition = { id: string; kind: GroupAudienceKind; name: string; sort_order: number };
 type GroupAudienceAssignment = { group_id: string; definition_id: string; kind: GroupAudienceKind };
 type GroupAudiences = { audienceDefinitions: GroupAudienceDefinition[]; audienceAssignments: GroupAudienceAssignment[] };
-type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | typeof communityGroupTypeRolesVersion | typeof communityGroupTypeSettingsVersion | typeof communityWebsiteGroupsVersion | typeof communityWebsiteGroupPreviewsVersion | typeof communityWebsiteManualGroupsVersion | typeof communityPublicGroupContactVersion | typeof communityWebsiteGroupImagesVersion | typeof communityGroupTypeRoleMfaVersion | typeof communitySignupConsentVersion; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>>; groupFavorites?: GroupFavorite[]; groupTypeDefinitions?: GroupTypeDefinition[] } & Partial<GroupTags & GroupCategories & GroupAudiences & GroupInfo & GroupTypeRoles & WebsiteGroupsSnapshot & WebsiteGroupPreviewsSnapshot & WebsiteManualGroupsSnapshot & PublicGroupContactSnapshot & WebsiteGroupImagesSnapshot>;
+type Snapshot = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | typeof communityGroupTypeRolesVersion | typeof communityGroupTypeSettingsVersion | typeof communityWebsiteGroupsVersion | typeof communityWebsiteGroupPreviewsVersion | typeof communityWebsiteManualGroupsVersion | typeof communityPublicGroupContactVersion | typeof communityWebsiteGroupImagesVersion | typeof communityGroupTypeRoleMfaVersion | typeof communitySignupConsentVersion | typeof communitySignupConsentMethodVersion; groupJoinRequests: GroupJoinRequest[]; signupForms?: FormRow[]; meetingPins?: Awaited<ReturnType<typeof loadGroupMeetingPins>>; meetingPlaces?: Awaited<ReturnType<typeof loadGroupMeetingPlaces>>; groupFavorites?: GroupFavorite[]; groupTypeDefinitions?: GroupTypeDefinition[] } & Partial<GroupTags & GroupCategories & GroupAudiences & GroupInfo & GroupTypeRoles & WebsiteGroupsSnapshot & WebsiteGroupPreviewsSnapshot & WebsiteManualGroupsSnapshot & PublicGroupContactSnapshot & WebsiteGroupImagesSnapshot>;
 const requestColumns = "id,department_id,group_id,first_name,last_name,email,status,contact_id,created_at,reviewed_at,reviewed_by,answer_snapshot,withdrawal_hash,withdrawn_at,consent_evidence";
 async function loadForms(client: PoolClient, departmentId: string) {
   return (await client.query<FormRow>(
@@ -48,7 +55,7 @@ const maxSnapshotBytes = 50 * 1024 * 1024;
 const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function supportedCommunitySnapshotVersion(version: unknown) {
-  return typeof version === "number" && Number.isInteger(version) && version >= 2 && version <= communitySignupConsentVersion;
+  return typeof version === "number" && Number.isInteger(version) && version >= 2 && version <= communitySignupConsentMethodVersion;
 }
 
 function canonical(value: unknown): string {
@@ -306,7 +313,7 @@ async function restoreGroupAudiences(client: PoolClient, departmentId: string, a
 export function registerCommunityReplication(context: ModuleServerContext) {
   const { pool, isDatabaseReady } = context;
   context.replication.register({
-    schemaVersion: String(communitySignupConsentVersion),
+    schemaVersion: String(communitySignupConsentMethodVersion),
     requiresSnapshot: async departmentId => Boolean(pool && isDatabaseReady()
       && (await hasGroupTypes(pool, departmentId) || await hasWebsiteGroups(pool, departmentId) || await hasPublicGroupContacts(pool, departmentId) || await hasWebsiteGroupImages(pool, departmentId)
       || (await pool.query("SELECT 1 FROM group_join_requests WHERE department_id=$1 AND consent_evidence IS NOT NULL LIMIT 1",[departmentId])).rowCount)),
@@ -357,7 +364,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
     exportSnapshot: async (client: PoolClient, departmentId, replication) => {
       const result = await client.query(`SELECT ${requestColumns}
         FROM group_join_requests WHERE department_id=$1 ORDER BY created_at,id`, [departmentId]);
-      const snapshot: Snapshot = { version: communitySignupConsentVersion, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
+      const snapshot: Snapshot = { version: communitySignupConsentMethodVersion, groupJoinRequests: result.rows, signupForms: await loadForms(client, departmentId),
         meetingPins: await loadGroupMeetingPins(client, departmentId), meetingPlaces: await loadGroupMeetingPlaces(client, departmentId),
         ...await loadGroupTags(client, departmentId), ...await loadGroupCategories(client, departmentId),
         ...await loadGroupAudiences(client, departmentId), groupFavorites: await loadGroupFavorites(client, departmentId),
@@ -391,7 +398,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       const snapshot = input as Snapshot;
       if (!supportedCommunitySnapshotVersion(snapshot?.version) || !Array.isArray(snapshot.groupJoinRequests) || snapshot.groupJoinRequests.length>100_000) throw new Error("The Community signup snapshot is invalid.");
       const groupJoinRequests = snapshot.groupJoinRequests.map(row=>{
-        const evidence = pendingSignupConsent(row,snapshot.version>=communitySignupConsentVersion);
+        const evidence = pendingSignupConsent(row,snapshot.version>=communitySignupConsentVersion,snapshot.version>=communitySignupConsentMethodVersion);
         return evidence ? {...row,consent_evidence:{sealed:seal(JSON.stringify({id:row.id,departmentId:row.department_id,groupId:row.group_id,evidence}))}} : row;
       });
       return {...snapshot,groupJoinRequests};
@@ -401,7 +408,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       if (!supportedCommunitySnapshotVersion(snapshot?.version) || !Array.isArray(snapshot.groupJoinRequests) || snapshot.groupJoinRequests.length>100_000) throw new Error("The Community signup snapshot is invalid.");
       const groupJoinRequests = snapshot.groupJoinRequests.map(row=>{
         if (snapshot.version<communitySignupConsentVersion || row?.consent_evidence===null) {
-          pendingSignupConsent(row,snapshot.version>=communitySignupConsentVersion);
+          pendingSignupConsent(row,snapshot.version>=communitySignupConsentVersion,snapshot.version>=communitySignupConsentMethodVersion);
           return row;
         }
         const protectedValue = row?.consent_evidence;
@@ -410,13 +417,13 @@ export function registerCommunityReplication(context: ModuleServerContext) {
         const envelope = JSON.parse(open(protectedValue.sealed)) as Record<string,unknown>;
         if (!envelope || Object.keys(envelope).length!==4 || envelope.id!==row.id || envelope.departmentId!==row.department_id || envelope.groupId!==row.group_id) throw new Error("The protected group signup consent evidence has invalid scope.");
         const decoded = {...row,consent_evidence:envelope.evidence};
-        pendingSignupConsent(decoded,true);
+        pendingSignupConsent(decoded,true,snapshot.version>=communitySignupConsentMethodVersion);
         return decoded;
       });
       return {...snapshot,groupJoinRequests};
     },
     restoreDependencies: {
-      moduleIds: ["people-records"],
+      moduleIds: ["core-site","people-records"],
       validate(input, dependencies) {
         const snapshot = input as Snapshot;
         const typeRoles = groupTypeRolesFromSnapshot(snapshot, groupTypesFromSnapshot(snapshot));
@@ -429,7 +436,8 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       const version = (input as Snapshot | undefined)?.version ?? 0;
       if (version<communitySignupConsentVersion && (await client.query("SELECT 1 FROM group_join_requests WHERE department_id=$1 AND consent_evidence IS NOT NULL LIMIT 1",[departmentId])).rowCount) throw new Error("The older Community snapshot omits existing group signup consent evidence.");
       const consentRequests = (input as Snapshot | undefined)?.groupJoinRequests;
-      if (Array.isArray(consentRequests)) for (const row of consentRequests) pendingSignupConsent(row,version>=communitySignupConsentVersion);
+      if (Array.isArray(consentRequests)) for (const row of consentRequests) pendingSignupConsent(row,version>=communitySignupConsentVersion,version>=communitySignupConsentMethodVersion);
+      if (version<communitySignupConsentMethodVersion && (await client.query("SELECT 1 FROM group_join_requests WHERE department_id=$1 AND consent_evidence ? 'methodCode' LIMIT 1",[departmentId])).rowCount) throw new Error("The older Community snapshot omits group signup consent methods.");
       if (version < 12) await protectExistingGroupTags(client, departmentId);
       if (version < 13) await protectExistingGroupCategories(client, departmentId);
       if (version < 14) await protectExistingGroupAudiences(client, departmentId);
@@ -466,7 +474,8 @@ export function registerCommunityReplication(context: ModuleServerContext) {
         throw new Error("The Community meeting-place snapshot is invalid.");
       }
       if (snapshot.version<communitySignupConsentVersion && (await client.query("SELECT 1 FROM group_join_requests WHERE department_id=$1 AND consent_evidence IS NOT NULL LIMIT 1",[departmentId])).rowCount) throw new Error("The older Community snapshot omits existing group signup consent evidence.");
-      for (const row of snapshot.groupJoinRequests) pendingSignupConsent(row,snapshot.version>=communitySignupConsentVersion);
+      if (snapshot.version<communitySignupConsentMethodVersion && (await client.query("SELECT 1 FROM group_join_requests WHERE department_id=$1 AND consent_evidence ? 'methodCode' LIMIT 1",[departmentId])).rowCount) throw new Error("The older Community snapshot omits group signup consent methods.");
+      for (const row of snapshot.groupJoinRequests) pendingSignupConsent(row,snapshot.version>=communitySignupConsentVersion,snapshot.version>=communitySignupConsentMethodVersion);
       const tags = groupTagsFromSnapshot(snapshot);
       const categories = groupCategoriesFromSnapshot(snapshot);
       const audiences = groupAudiencesFromSnapshot(snapshot);
@@ -541,7 +550,7 @@ export function registerCommunityReplication(context: ModuleServerContext) {
       if (!snapshot || !supportedCommunitySnapshotVersion(snapshot.version) || !Array.isArray(snapshot.groupJoinRequests)) return { ready: false, blockers: ["No supported Community group-join request snapshot is available."] };
       const actual = (await client.query(`SELECT ${requestColumns}
         FROM group_join_requests WHERE department_id=$1 ORDER BY created_at,id`, [departmentId])).rows as GroupJoinRequest[];
-      try { for (const row of snapshot.groupJoinRequests) pendingSignupConsent(row,snapshot.version>=communitySignupConsentVersion); }
+      try { for (const row of snapshot.groupJoinRequests) pendingSignupConsent(row,snapshot.version>=communitySignupConsentVersion,snapshot.version>=communitySignupConsentMethodVersion); }
       catch { return {ready:false,blockers:["Community group signup consent evidence is invalid."]}; }
       const expectedRows = snapshot.groupJoinRequests.map((row) => canonical(remapReviewer(row, restoreContext?.userIdMap ?? new Map(), departmentId))).sort();
       const actualRows = actual.map(canonical).sort();

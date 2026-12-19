@@ -3,8 +3,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { CreateContact } from "@smart-church/contracts";
 import { cleanContactInput, contactInputProperties } from "../../contact-input.js";
-import { creationConsentProperties, prepareCreationConsent, writeCreationConsent, PrivacyConsentError, validatePersonCreationMutation } from "../../person-creation-consent.js";
+import { creationConsentProperties, prepareCreationConsent, writeCreationConsent, PrivacyConsentError, validatePersonCreationMutation, type CreationConsentInput } from "../../person-creation-consent.js";
 import { hasLocationPermission } from "../../location-grants.js";
+import { enqueuePrivacyNotice } from "../email-worker/privacy-notices.js";
 import { lockGroupDirectoryCatalog } from "../community/group-directory-catalog.js";
 import { readGroupInfoAccount } from "../community/group-info-access.js";
 import { hasGroupTypeRoleStorage, readAssignableGroupTypeRole, replaceGroupMemberTypeRoles } from "../community/group-type-roles.js";
@@ -21,7 +22,7 @@ import { validPeopleNumber } from "./number-field.js";
 import { validPeopleChoices } from "./multiselect-field.js";
 
 type FieldValue = string | boolean | number | string[];
-type NewPerson = CreateContact & { consentDate?:string; postalAddress?: PostalAddress; fields?: Record<string, unknown>; initialGroupIds?: string[] };
+type NewPerson = CreateContact & CreationConsentInput & { postalAddress?: PostalAddress; fields?: Record<string, unknown>; initialGroupIds?: string[] };
 type CreationGroup = { id: string; name: string; typeId: string; typeName: string; roleName: string };
 const creationGroupScope = `FROM church_groups grp JOIN group_type_definitions type
   ON type.department_id=grp.department_id AND type.legacy_label=grp.group_type
@@ -164,7 +165,7 @@ export function registerPersonCreation(routes: FastifyInstance, context: ModuleS
         : { memberships: [] };
       if ("error" in initial) return initial;
 
-      const consent=await prepareCreationConsent(client,request,departmentId,request.body.consentDate);
+      const consent=await prepareCreationConsent(client,request,departmentId,request.body);
       const id = randomUUID();
       await client.query(
         `INSERT INTO contacts(id,department_id,first_name,last_name,email,phone,status,postal_address)
@@ -172,6 +173,7 @@ export function registerPersonCreation(routes: FastifyInstance, context: ModuleS
         [id, departmentId, input.firstName, input.lastName, input.email, input.phone, input.status, JSON.stringify(postalAddress)],
       );
       await writeCreationConsent(client,departmentId,id,request,consent);
+      await enqueuePrivacyNotice(client,{departmentId,contactId:id,email:input.email??null});
       await writeHistory(departmentId, id, request, "person_created", "profile", undefined, { status: input.status }, client);
       for (const { field, value } of values) {
         await client.query(

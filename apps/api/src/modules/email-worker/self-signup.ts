@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
+import { enqueuePrivacyNotice } from "./privacy-notices.js";
 import { capturePublicConsent, consentCivilDate, normalizePrivacyConsentEvidence, PrivacyConsentError, publicConsentInputProperties, publicConsentTerms,
   readPrivacyConsentPolicy, recordPrivacyConsent } from "../../privacy-consent.js";
 
@@ -468,6 +469,7 @@ export function registerSelfSignupRoutes(app: FastifyInstance, context: ModuleSe
       const modulePermissions = body.role === "member" ? { ...(body.modulePermissions ?? {}), ...(videoPermissions.length ? { "video-steffisburg": videoPermissions } : {}), ...(presenterPermissions.length ? { presenter: presenterPermissions } : {}) } : {};
       await client.query("INSERT INTO department_memberships (user_id,department_id,role,permissions,video_permissions,presenter_permissions,module_permissions) VALUES ($1,$2,$3,$4,$5,$6,$7)", [userId, departmentId, body.role, body.role === "site_admin" ? [] : permissions, videoPermissions, presenterPermissions, JSON.stringify(modulePermissions)]);
       if (evidence) await recordPrivacyConsent(client,{departmentId,userId,source:"self-signup",actorUserId:request.authenticatedUser!.id,evidence});
+      await enqueuePrivacyNotice(client,{departmentId,userId,email:signupEmail});
       await client.query("UPDATE self_signup_requests SET username=$2,status='approved_delivery_failed',account_user_id=$3,reviewed_at=now(),reviewed_by=$4,last_error=NULL,updated_at=now() WHERE id=$1", [id, body.username.trim().toLowerCase(), userId, request.authenticatedUser!.id]);
       await client.query("COMMIT");
     } catch (error) {

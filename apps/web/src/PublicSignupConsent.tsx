@@ -7,6 +7,7 @@ export type PublicSignupConsentTerms = { required: boolean; revision: number; mi
 export type SignupConsentEvidence = {
   revision: number; acceptedOn: string; acceptedAt: string; kind: "self"|"guardian"|"manual";
   minimumAge: number; ageAtAcceptance: number|null; birthDate: string|null; noticeText: string; statementText: string;
+  methodCode?:string;methodLabel?:string;grantor?:"self"|"guardian"|"unspecified";
 };
 const copy = {
   en:{title:"Privacy consent",birthday:"Date of birth",age:"Minimum age for independent consent",linked:"Your date of birth will be checked using your linked account.",agree:"I have read the privacy notice and accept the consent declaration.",accepted:"Consent given",revision:"Revision",recordedAge:"Age at consent",details:"View submitted consent",missing:"No consent evidence was submitted.",existing:"For an application matching an existing person, the submitted evidence remains with the application."},
@@ -43,6 +44,8 @@ export function SignupConsentEvidenceDetails({evidence,language,existingMatch=fa
     <summary>{text.details} · {evidence.acceptedOn}</summary>
     <dl><div><dt>{text.accepted}</dt><dd>{evidence.acceptedOn}</dd></div>
       <div><dt>{text.revision}</dt><dd>{evidence.revision}</dd></div>
+      {evidence.methodLabel && <div><dt>{{en:"Consent method",de:"Einwilligungsart",fr:"Mode de consentement",it:"Metodo di consenso"}[language]}</dt><dd data-no-translate>{evidence.methodLabel}</dd></div>}
+      {evidence.grantor && <div><dt>{{en:"Consent given by",de:"Einwilligung durch",fr:"Consentement donné par",it:"Consenso prestato da"}[language]}</dt><dd>{{self:{en:"Self",de:"Selbst",fr:"Soi-même",it:"Persona interessata"},guardian:{en:"Guardian",de:"Sorgeberechtigte Person",fr:"Représentant légal",it:"Tutore"},unspecified:{en:"Unspecified",de:"Nicht angegeben",fr:"Non précisé",it:"Non specificato"}}[evidence.grantor][language]}</dd></div>}
       {evidence.birthDate && <div><dt>{text.birthday}</dt><dd>{evidence.birthDate}</dd></div>}
       {evidence.ageAtAcceptance!==null && <div><dt>{text.recordedAge}</dt><dd>{evidence.ageAtAcceptance}</dd></div>}
     </dl>

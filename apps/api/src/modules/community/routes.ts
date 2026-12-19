@@ -25,7 +25,8 @@ import { defaultSignupPolicy, editableSignupPolicy, normalizeSignupPolicy, signu
 import { sendPublicSignupQr } from "../../public-signup-qr.js";
 import { capturePublicConsent, consentCivilDate, normalizePrivacyConsentEvidence, PrivacyConsentError, publicConsentInputProperties, publicConsentTerms,
   readPrivacyConsentPolicy, recordPrivacyConsent } from "../../privacy-consent.js";
-import { prepareCreationConsent, writeCreationConsent, validatePersonCreationMutation } from "../../person-creation-consent.js";
+import { enqueuePrivacyNotice } from "../email-worker/privacy-notices.js";
+import { creationConsentProperties, type CreationConsentInput, prepareCreationConsent, writeCreationConsent, validatePersonCreationMutation } from "../../person-creation-consent.js";
 
 import { registerGroupDuplication } from "./group-duplication.js";
 import { createGroupWithdrawalReceipt, registerPublicGroupWithdrawal } from "./group-withdrawal.js";
@@ -843,6 +844,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
                 [randomUUID(), departmentId, joinRequest.rows[0].first_name, joinRequest.rows[0].last_name, joinRequest.rows[0].email],
               );
               contactId = created.rows[0].id;
+              await enqueuePrivacyNotice(client,{departmentId,contactId,email:joinRequest.rows[0].email});
               if (evidence) {
                 await recordPrivacyConsent(client,{departmentId,contactId,source:"group-signup",actorUserId:request.authenticatedUser!.id,evidence});
                 const { rows: [peopleDates] } = await client.query<{ available: boolean }>(
@@ -937,7 +939,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
         groupDepartmentId = group.rows[0].department_id;
         if (!await dependencies.lockDepartmentForWrite(client, groupDepartmentId)) { await client.query("ROLLBACK"); return reply.code(423).send({ error: "This group's location is read-only while it is a redundancy standby or fenced site." }); }
         const policy = await readPrivacyConsentPolicy(client,groupDepartmentId,true);
-        const evidence = capturePublicConsent(policy,request.body,await consentCivilDate(client,groupDepartmentId));
+        const evidence = capturePublicConsent(policy,request.body,await consentCivilDate(client,groupDepartmentId),"group-form");
         const form = await readSignupForm(client, groupDepartmentId, groupId);
         const state = signupState(form.policy.opensAt, form.policy.closesAt);
         if (state !== "open") {
@@ -1056,7 +1058,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           }
         }
         const evidence = capturePublicConsent(policy,{consentRevision:request.body.consentRevision,consentAccepted:request.body.consentAccepted,birthDate},
-          await consentCivilDate(client,group.department_id));
+          await consentCivilDate(client,group.department_id),"group-form");
         const waiting = await client.query(
           `SELECT 1 FROM group_members member JOIN contacts person ON person.id=member.contact_id AND person.department_id=$2
             WHERE member.group_id=$1 AND member.status='waitlist' LIMIT 1`, [group.id, group.department_id],
@@ -1250,7 +1252,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
       return { people: people.rows };
     });
 
-    type MeetingAttendeeInput = { contactId?: string; joinGroup: boolean; newVisitor?: { firstName: string; lastName: string; email?: string; consentDate?: string } };
+    type MeetingAttendeeInput = { contactId?: string; joinGroup: boolean; newVisitor?: { firstName: string; lastName: string; email?: string } & CreationConsentInput };
     routes.post<{ Params: { id: string }; Body: MeetingAttendeeInput }>(meetingPeoplePath, { schema: {
       params: meetingParams, body: { type: "object", additionalProperties: false, required: ["joinGroup"],
         oneOf: [{ required: ["contactId"] }, { required: ["newVisitor"] }],
@@ -1258,7 +1260,7 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
           contactId: { type: "string", format: "uuid" }, joinGroup: { type: "boolean" },
           newVisitor: { type: "object", additionalProperties: false, required: ["firstName", "lastName"], properties: {
             firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 },
-            email: { type: "string", maxLength: 254, pattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" }, consentDate: { type: "string", format: "date" },
+            email: { type: "string", maxLength: 254, pattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" }, ...creationConsentProperties,
           } },
         } },
     } }, async (request, reply) => {
@@ -1319,12 +1321,13 @@ export function registerModuleRoutes(app: FastifyInstance, dependencies: ModuleS
               ? "A matching person exists. Select their profile to mark attendance."
               : "A matching profile is already listed or unavailable. Review the meeting roster or People before creating another profile." });
           }
-          const preparedConsent = await prepareCreationConsent(client,request,departmentId,newVisitor.consentDate);
+          const preparedConsent = await prepareCreationConsent(client,request,departmentId,newVisitor);
           contactId = randomUUID();
           await client.query("SELECT set_config('smart_church.actor_id',$1,true)", [request.authenticatedUser!.id]);
           await client.query("INSERT INTO contacts(id,department_id,first_name,last_name,email,status) VALUES($1,$2,$3,$4,$5,'visitor')",
             [contactId, departmentId, firstName, lastName, email]);
           await writeCreationConsent(client,departmentId,contactId,request,preparedConsent);
+          await enqueuePrivacyNotice(client,{departmentId,contactId,email});
         } else {
           const person = await client.query("SELECT id FROM contacts WHERE department_id=$1 AND id=$2 AND archived_at IS NULL AND status IN ('member','visitor') FOR SHARE",
             [departmentId, contactId]);

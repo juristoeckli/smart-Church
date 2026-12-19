@@ -1,7 +1,8 @@
 import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { Readable } from "node:stream";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
-import { creationConsentProperties, creationConsentRequirements, prepareCreationConsent, writeCreationConsent, PrivacyConsentError } from "./person-creation-consent.js";
+import { creationConsentProperties, csvCreationConsentProperties, creationConsentRequirements, normalizeCsvCreationConsent, prepareCreationConsent, writeCreationConsent, PrivacyConsentError, type CreationConsentInput } from "./person-creation-consent.js";
+import { enqueuePrivacyNotice } from "./modules/email-worker/privacy-notices.js";
 import { websiteRedirectRequestPath } from "./modules/website-pages/redirect-path.js";
 import { routeWebsiteDomainRequest, serveWebsiteDomainTlsAsk, isWebsiteDomainMarked, websiteDomainRequestHost } from "./modules/website-pages/website-domain-routing.js";
 import { readWebsiteDomainBinding } from "./modules/website-pages/website-custom-domain.js";
@@ -85,7 +86,8 @@ import { wikiAttachmentSignInLocation } from "@smart-church/contracts";
 import type { AuthStatus, AuthenticatedUser, Contact, ContactRelationship, CreateAdminAccount, CreateContact, CreateDepartment, CreateServiceEvent, CreateSiteUser, DepartmentProfile, EventRegistration, HttpAccessMode, LocationPermission, LoginCredentials, PublicRegistrationEvent, ServerPermission, ServiceEvent, ServiceEventCheckIn, ServicePlanTemplate, ServicePosition, SiteUser, UpdateDepartmentProfile, UserPhoneNumber, UserRelationshipInput, UserRelationshipKind, VisitorFollowUp, WorshipSong } from "@smart-church/contracts";
 import { closeDatabase, departmentId, departmentName, initializeDatabase, installationId, pool } from "./database.js";
 import { confidentialityRequired, registerConfidentialityRoutes, sendConfidentialityRequired } from "./confidentiality-declaration.js";
-import { registerPrivacyConsentAdminRoutes } from "./privacy-consent.js";
+import { registerPrivacyConsentAdminRoutes, readScopedPrivacyConsentMethods } from "./privacy-consent.js";
+import { registerPrivacyNoticeRoutes } from "./modules/email-worker/privacy-notices.js";
 import { registerPrivacyConsentPromptRoutes } from "./privacy-consent-prompt.js";
 import { registerSupportAdministrationRoutes } from "./support-administration.js";
 import { VideoWorkerSupervisor } from "./modules/video-steffisburg/worker-supervisor.js";
@@ -784,7 +786,7 @@ app.addHook("preHandler", async (request, reply) => {
   const publicWebsiteForm = request.method === "POST" && (websiteContactFormSubmissionPath.test(requestPath) || websitePrivateContactPath.test(requestPath) || websitePageUnlockPath.test(requestPath));
   if (!publicWebsiteForm && new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase()) && pool && databaseReady) {
     const path = new URL(request.url, "http://localhost").pathname;
-    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/") || path === "/api/admin/confidentiality" || path === "/api/admin/privacy-consent" || path.startsWith("/api/admin/support-access") || path.startsWith("/api/admin/legal-documents");
+    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/") || path === "/api/admin/confidentiality" || path === "/api/admin/privacy-consent" || path.startsWith("/api/admin/privacy-consent-methods") || path === "/api/admin/privacy-notice" || path.startsWith("/api/admin/support-access") || path.startsWith("/api/admin/legal-documents");
     const replicatedAccountWrite = path === "/api/auth/change-password" || path === "/api/auth/preferences";
     const redundancyControl = path.startsWith("/api/modules/sync/federation/redundancy/");
     const externalWebhook = path === "/api/webhooks/resend";
@@ -2143,6 +2145,7 @@ const privacyConsentRouteContext = {
   validateMutation: validModuleMutation,
 };
 registerPrivacyConsentAdminRoutes(app, privacyConsentRouteContext);
+registerPrivacyNoticeRoutes(app, privacyConsentRouteContext);
 registerPrivacyConsentPromptRoutes(app, {
   ...privacyConsentRouteContext,
   activeDepartment: (request,reply) => activeDepartmentId(request,reply),
@@ -3239,6 +3242,7 @@ app.post<{ Body: CreateSiteUser }>("/api/users", {
         [id, membership.departmentId, membership.role, membership.contactId ?? null, membership.permissions ?? [], membership.videoPermissions ?? [], membership.presenterPermissions ?? [], JSON.stringify(modulePermissions)],
       );
     }
+    if (!isServiceUser && memberships[0]) await enqueuePrivacyNotice(client,{departmentId:memberships[0].departmentId,userId:id,email});
     await insertUserPhoneNumbers(client, id, phoneNumbers);
     const relationshipError = await replaceUserRelationships(client, id, relationships);
     if (relationshipError) {
@@ -3993,16 +3997,25 @@ app.get("/api/contacts", async (request, reply): Promise<Contact[] | { error: st
   }));
 });
 
+app.get("/api/contacts/consent-methods", async (request,reply) => {
+  reply.header("Cache-Control","private, no-store");
+  if(!databaseReady||!pool)return reply.code(503).send({error:"Consent methods are unavailable."});
+  const selectedDepartmentId=await activeDepartmentId(request,reply);
+  if(!selectedDepartmentId)return reply;
+  if(!canReadPrivateContactDetails(request.activeDepartmentRole,request.activeDepartmentPermissions))return reply.code(403).send({error:"Private People access is required."});
+  return {methods:await readScopedPrivacyConsentMethods(pool,selectedDepartmentId)};
+});
+
 app.get("/api/contacts/creation-consent-policy", async (request,reply) => {
   reply.header("Cache-Control","private, no-store");
   if(!databaseReady||!pool)return reply.code(503).send({error:"Configure DATABASE_URL to enable saved contacts."});
   const selectedDepartmentId=await activeDepartmentId(request,reply,false,false,"people_manage");
   if(!selectedDepartmentId)return reply;
-  const {required,policy}=await creationConsentRequirements(pool,request,selectedDepartmentId);
-  return {required,revision:policy.revision};
+  const {required,policy,methods}=await creationConsentRequirements(pool,request,selectedDepartmentId);
+  return {required,revision:policy.revision,methods:methods.filter(method=>method.active)};
 });
 
-app.post<{ Body: CreateContact & { consentDate?:string } }>("/api/contacts", {
+app.post<{ Body: CreateContact & CreationConsentInput }>("/api/contacts", {
   schema: {
     body: {
       type: "object",
@@ -4028,7 +4041,7 @@ app.post<{ Body: CreateContact & { consentDate?:string } }>("/api/contacts", {
       await client.query("ROLLBACK");
       return reply.code(423).send({error:"This location is read-only."});
     }
-    const consent=await prepareCreationConsent(client,request,selectedDepartmentId,request.body.consentDate);
+    const consent=await prepareCreationConsent(client,request,selectedDepartmentId,request.body);
     const result=await client.query(
       `INSERT INTO contacts (id,department_id,first_name,last_name,email,phone,status)
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id,first_name,last_name,email,phone,status`,
@@ -4036,6 +4049,7 @@ app.post<{ Body: CreateContact & { consentDate?:string } }>("/api/contacts", {
     );
     const row=result.rows[0];
     await writeCreationConsent(client,selectedDepartmentId,row.id,request,consent);
+    await enqueuePrivacyNotice(client,{departmentId:selectedDepartmentId,contactId:row.id,email:email??null});
     await client.query("COMMIT");
     return reply.code(201).send({id:row.id,firstName:row.first_name,lastName:row.last_name,
       ...(row.email?{email:row.email}:{}),...(row.phone?{phone:row.phone}:{}),status:row.status});
@@ -4046,7 +4060,7 @@ app.post<{ Body: CreateContact & { consentDate?:string } }>("/api/contacts", {
   }finally{client.release();}
 });
 
-app.post<{ Body: { contacts: Array<CreateContact & { consentDate?:string }> } }>("/api/contacts/import", {
+app.post<{ Body: { contacts: Array<CreateContact & CreationConsentInput> } }>("/api/contacts/import", {
   schema: {
     body: {
       type: "object", additionalProperties: false, required: ["contacts"],
@@ -4056,7 +4070,7 @@ app.post<{ Body: { contacts: Array<CreateContact & { consentDate?:string }> } }>
           items: {
             type: "object", additionalProperties: false, required: ["firstName", "lastName", "status"],
             properties: {
-              ...creationConsentProperties,
+              ...csvCreationConsentProperties,
               firstName: { type: "string", minLength: 1, maxLength: 80 }, lastName: { type: "string", minLength: 1, maxLength: 80 },
               email: { type: "string", maxLength: 254, pattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" }, phone: { type: "string", maxLength: 40 },
               status: { type: "string", enum: ["member", "visitor"] },
@@ -4080,7 +4094,7 @@ app.post<{ Body: { contacts: Array<CreateContact & { consentDate?:string }> } }>
       const firstName = item.firstName.trim();
       const lastName = item.lastName.trim();
       if (!firstName || !lastName) throw new Error("Each imported person needs a first and last name.");
-      const consent=await prepareCreationConsent(client,request,selectedDepartmentId,item.consentDate,requirements);
+      const consent=await prepareCreationConsent(client,request,selectedDepartmentId,normalizeCsvCreationConsent(item,requirements.methods),requirements);
       const result = await client.query(
         `INSERT INTO contacts (id, department_id, first_name, last_name, email, phone, status)
          VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, first_name, last_name, email, phone, status`,
@@ -4088,6 +4102,7 @@ app.post<{ Body: { contacts: Array<CreateContact & { consentDate?:string }> } }>
       );
       const row = result.rows[0];
       await writeCreationConsent(client,selectedDepartmentId,row.id,request,consent);
+      await enqueuePrivacyNotice(client,{departmentId:selectedDepartmentId,contactId:row.id,email:row.email??null});
       contacts.push({ id: row.id, firstName: row.first_name, lastName: row.last_name, ...(row.email ? { email: row.email } : {}), ...(row.phone ? { phone: row.phone } : {}), status: row.status });
     }
     await client.query("COMMIT");
