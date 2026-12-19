@@ -12,6 +12,13 @@ for (const hidden of [
   assert.deepEqual(hidden, { name: "Pastor", assigneeName: "Name hidden in ChurchTools", sourceAssigneeName: "Name hidden in ChurchTools" });
   assert.deepEqual(serviceEventPastors([hidden]), []);
 }
+assert.deepEqual(serviceEventPastors([
+  { name: "Pfarrer / Pastor", assigneeName: "Sam" },
+  { name: "Pastor 2", assigneeName: "Pat" },
+  { name: "Pastor 3", assigneeName: "Jo", sourceResponseStatus: "declined" },
+  { name: "Pastor #4", assigneeName: "Name hidden in ChurchTools" },
+  { name: "Pastor / Audio", assigneeName: "Chris" },
+]), ["Sam", "Pat"]);
 const positions = [
   { ...pastor, responseStatus: "declined", sourceResponseStatus: "accepted" },
   { ...pastor, sourceResponseStatus: "declined" },
