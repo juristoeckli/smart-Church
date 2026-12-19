@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
-import { getActiveLanguage } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
+import { overlappingDuties } from "./staffing-directory";
 import { buildWorkload, previousVolunteers } from "./event-workload";
 import { csvCell, printHtml } from "./service-exports";
 
@@ -66,6 +67,21 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   }[getActiveLanguage()];
   const previous = showPrevious ? previousVolunteers(history, events, contacts, matchesCategory, today, filters) : [];
   const people = buildWorkload(events, contacts, matchesCategory, filters);
+  const [showConflicts, setShowConflicts] = useState(false);
+  const [conflictTitle, conflictHelp, noConflicts] = {
+    en: ["Overlapping duties", "Checks linked volunteers against other visible events, including those outside your filters. Declined duties are excluded.", "No overlapping duties found."],
+    de: ["Überschneidende Dienste", "Prüft verknüpfte Mitarbeitende auch ausserhalb der aktuellen Filter. Abgelehnte Dienste sind ausgeschlossen.", "Keine Überschneidungen gefunden."],
+    fr: ["Services simultanés", "Compare les contacts liés aux autres événements visibles, même hors filtres. Les services refusés sont exclus.", "Aucun chevauchement trouvé."],
+    it: ["Turni sovrapposti", "Controlla i contatti collegati anche negli eventi visibili fuori dai filtri. I turni rifiutati sono esclusi.", "Nessuna sovrapposizione trovata."],
+  }[getActiveLanguage()];
+  const selected = new Map<string, Set<string>>();
+  const names = new Map<string, string>();
+  if (showConflicts) for (const person of people) {
+    if (!person.contactId) continue;
+    selected.set(person.contactId, new Set(person.rows.filter(row => row.status !== "Declined").map(row => row.event.id)));
+    names.set(person.contactId, person.name);
+  }
+  const conflicts = showConflicts ? overlappingDuties(history, selected) : [];
   const total = people.reduce((sum, person) => sum + person.rows.length, 0);
 
   const [summary, setSummary] = useState(false);
@@ -132,6 +148,18 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
     {invalidRange && <p role="alert">{t.invalid}</p>}
+    <details onToggle={event => setShowConflicts(event.currentTarget.open)}>
+      <summary>{conflictTitle}{showConflicts && " (" + conflicts.length + ")"}</summary>
+      <p>{conflictHelp}</p>
+      {showConflicts && !conflicts.length && !invalidRange && <p role="status">{noConflicts}</p>}
+      <ul>{conflicts.map(({ contactId, first, second }) => <li key={contactId + ":" + first.id + ":" + second.id}>
+        <strong data-no-translate>{names.get(contactId)}</strong>
+        {[first, second].map(item => <button key={item.id} type="button" className="button button-secondary"
+          data-no-translate onClick={() => onOpenEvent(item)}>
+          {formatUserDate(item.eventDate)} · {item.isAllDay ? translate("events.allDay") : [item.startTime, item.endTime].filter(Boolean).join("–")} · {item.title}
+        </button>)}
+      </li>)}</ul>
+    </details>
     <details onToggle={event => setShowPrevious(event.currentTarget.open)}>
       <summary>{previousTitle}{showPrevious && " (" + previous.length + ")"}</summary>
       <p>{previousHelp}</p>

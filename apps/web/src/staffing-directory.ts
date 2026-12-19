@@ -87,6 +87,34 @@ function visibleDuties(event: ServiceEvent) {
       && (position.responseStatus ?? position.sourceResponseStatus) !== "declined" ? [position.contactId] : []);
 }
 
+export function overlappingDuties(events: ServiceEvent[], selected: ReadonlyMap<string, ReadonlySet<string>>) {
+  type Slot = { event: ServiceEvent; start: number; end: number };
+  const slots: Slot[] = [];
+  for (const event of events) {
+    if (event.cancelledAt) continue;
+    const [start, end] = eventWindow(event);
+    if (start < end) slots.push({ event, start, end });
+  }
+  slots.sort((a, b) => a.start - b.start);
+  const ongoing = new Map<string, Slot[]>();
+  const conflicts: { contactId: string; first: ServiceEvent; second: ServiceEvent }[] = [];
+  for (const current of slots) {
+    for (const contactId of new Set(visibleDuties(current.event))) {
+      const matches = selected.get(contactId);
+      if (!matches?.size) continue;
+      const concurrent = (ongoing.get(contactId) ?? []).filter(item => item.end > current.start);
+      for (const prior of concurrent) {
+        if (prior.event.id !== current.event.id && (matches.has(prior.event.id) || matches.has(current.event.id))) {
+          conflicts.push({ contactId, first: prior.event, second: current.event });
+        }
+      }
+      concurrent.push(current);
+      ongoing.set(contactId, concurrent);
+    }
+  }
+  return conflicts;
+}
+
 export function restoreConflicts(event: ServiceEvent, events: ServiceEvent[]) {
   const [start, end] = eventWindow(event);
   const volunteers = new Set(visibleDuties(event));
