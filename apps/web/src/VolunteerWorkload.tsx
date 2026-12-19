@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { formatUserDate } from "./date-format";
@@ -100,6 +100,27 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     it: ["Raggruppa per volontario", "Giorni di servizio", "Eventi", "Ogni giorno ed evento conta una sola volta, esclusi i turni rifiutati."],
   }[getActiveLanguage()];
   const columns = summary ? [t.columns[0], dateLabel, eventLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined] : t.columns;
+  type Person = typeof people[number];
+  type Metric = "share" | typeof statuses[number];
+  const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
+  function matchesMetric(row: Person["rows"][number], metric: Metric) {
+    return metric === "share" ? row.status !== "Declined" : row.status === metric;
+  }
+  function dutyList(person: Person, metric?: Metric) {
+    const rows = metric ? person.rows.filter(row => matchesMetric(row, metric)) : person.rows;
+    return <ul>{rows.map(({ event, role, category, status, index }) => <li key={event.id + ":" + index}>
+        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(event, person.contactId ? { contactId: person.contactId, role, roleNumber: index + 1 } : undefined)}>{event.title}</button>
+        <span>{formatUserDate(event.eventDate)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
+      </li>)}</ul>;
+  }
+  function metricCell(person: Person, metric: Metric, count: number) {
+    const value = metric === "share" ? workloadShare(count, eventCount) : count;
+    const label = metric === "share" ? shareLabel : t[metric];
+    const open = expanded?.id === person.id && expanded.metric === metric;
+    return <td>{count ? <button type="button" className="staffing-person-link"
+      aria-label={[person.name, label, value].join(" · ")} aria-expanded={open}
+      onClick={() => setExpanded(open ? undefined : { id: person.id, metric })}>{value}</button> : value}</td>;
+  }
   function reportRows(print: boolean) {
     if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, workloadShare(person.dutyEvents, eventCount), person.confirmed,
       person.requested, person.assigned, person.declined].map(String));
@@ -148,7 +169,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
         <option value="">{t.all}</option>{statuses.map(key => <option key={key} value={key}>{t[key]}</option>)}
       </select></label>
     </div>
-    <label><input type="checkbox" checked={summary} onChange={event => setSummary(event.target.checked)} /> {summaryLabel}</label>
+    <label><input type="checkbox" checked={summary} onChange={event => { setSummary(event.target.checked); setExpanded(undefined); }} /> {summaryLabel}</label>
     {summary && <p>{explanation} {shareHelp}</p>}
     <div className="form-actions">
       <button className="button button-secondary" type="button" onClick={() => setFilters(emptyFilters)}>{t.reset}</button>
@@ -187,23 +208,29 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     {!total ? <p className="empty-state">{t.empty}</p> : summary ? <div className="table-scroll">
       <table className="people-table">
         <thead><tr>{columns.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-        <tbody>{ranked.map(person => <tr key={person.id}>
+        <tbody>{ranked.map(person => <Fragment key={person.id}><tr>
           <th scope="row" data-no-translate>{person.contactId && openPerson
             ? <button type="button" className="staffing-person-link" onClick={() => openPerson(person.contactId!)}>{person.name}</button>
             : person.name}</th>
-          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td><td>{workloadShare(person.dutyEvents, eventCount)}</td><td>{person.confirmed}</td>
-          <td>{person.requested}</td><td>{person.assigned}</td><td>{person.declined}</td>
-        </tr>)}</tbody>
+          <td>{person.dutyDates}</td><td>{person.dutyEvents}</td>{metricCell(person, "share", person.dutyEvents)}
+          {metricCell(person, "Confirmed", person.confirmed)}
+          {metricCell(person, "Requested", person.requested)}
+          {metricCell(person, "Assigned", person.assigned)}
+          {metricCell(person, "Declined", person.declined)}
+        </tr>
+        {expanded?.id === person.id && person.rows.some(row => matchesMetric(row, expanded.metric))
+          && <tr><td colSpan={columns.length}>
+            <strong><span data-no-translate>{person.name}</span> · {expanded.metric === "share" ? shareLabel : t[expanded.metric]}</strong>
+            {dutyList(person, expanded.metric)}
+          </td></tr>}
+        </Fragment>)}</tbody>
       </table>
     </div> : people.map(person => <details key={person.id}>
       <summary><strong data-no-translate>{person.name}</strong>
         <span>{person.confirmed} {t.Confirmed} · {person.requested} {t.Requested} · {person.declined} {t.Declined}{person.assigned > 0 && <> · {person.assigned} {t.Assigned}</>}</span>
       </summary>
       {person.contactId && openPerson && <button className="button button-secondary" type="button" onClick={() => openPerson(person.contactId!)}>{t.profile}</button>}
-      <ul>{person.rows.map(({ event, role, category, status, index }) => <li key={event.id + ":" + index}>
-        <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(event, person.contactId ? { contactId: person.contactId, role, roleNumber: index + 1 } : undefined)}>{event.title}</button>
-        <span>{formatUserDate(event.eventDate)} · <span data-no-translate>{category && category + " · "}{role}</span> · {t[status]}</span>
-      </li>)}</ul>
+      {dutyList(person)}
     </details>)}
   </section>;
 }
