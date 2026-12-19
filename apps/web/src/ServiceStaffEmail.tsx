@@ -43,10 +43,10 @@ function eventLabel(event: ServiceEvent) {
   return `${event.eventDate} · ${event.title}${event.isAllDay ? " · All day" : ` · ${event.startTime}`}`;
 }
 
-export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId }: {
-  event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number;
+export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfToken, agendaRequestId, initialEventIds }: {
+  event: ServiceEvent; events: ServiceEvent[]; contacts: Contact[]; departmentId: string; csrfToken: string; agendaRequestId?: number; initialEventIds?: readonly string[];
 }) {
-  const [selectedEventIds, setSelectedEventIds] = useState<string[]>([event.id]);
+  const [selectedEventIds, setSelectedEventIds] = useState<string[]>(() => initialEventIds ? [...initialEventIds] : [event.id]);
   const [selected, setSelected] = useState<string[]>([]);
   const labels = filterLabels[getActiveLanguage()];
   const [recipientQuery, setRecipientQuery] = useState("");
@@ -60,6 +60,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   const titleField = useRef<HTMLInputElement>(null);
   const bodyField = useRef<HTMLTextAreaElement>(null);
   const composer = useRef<HTMLDetailsElement>(null);
+  const openedFromRoster = useRef(false);
   const lastAgendaRequestId = useRef<number | undefined>(undefined);
   const placeholderTarget = useRef<"subject" | "message">("message");
   const [preview, setPreview] = useState<(Preview & { requestKey: string })>();
@@ -132,6 +133,15 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     details.open = true;
     details.querySelector("summary")?.focus();
   }, [agendaRequestId, busy, canCompose]);
+
+  useEffect(() => {
+    const details = composer.current;
+    if (!initialEventIds || openedFromRoster.current || !details) return;
+    openedFromRoster.current = true;
+    details.open = true;
+    details.querySelector("summary")?.focus();
+    details.scrollIntoView({ block: "start" });
+  }, [initialEventIds, canCompose]);
 
   function changeEvents(next: string[]) {
     const bounded = [...new Set([event.id, ...next])].slice(0, 10);
