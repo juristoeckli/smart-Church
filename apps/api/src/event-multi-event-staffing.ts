@@ -150,21 +150,33 @@ async function readPreview(client: PoolClient, deps: Dependencies, departmentId:
         ...(contactName ? { contactName } : {}) };
     });
     const choice = operatorChoices.get(event.id);
-    if (choice === undefined ? matches.length > 1 : !matches.includes(choice)) {
+    if (choice !== undefined && !matches.includes(choice)) {
       row.status = "choose-slot";
-      if (choice !== undefined) row.reasons = ["invalid-choice"];
+      row.reasons = ["invalid-choice"];
       continue;
     }
-    const positionIndex = choice ?? matches[0];
+    const existing = matches.find(index => !isSourceManagedServicePosition(event.positions[index])
+      && event.positions[index].contactId?.toLowerCase() === contactId);
+    if (existing !== undefined) {
+      row.status = "already-assigned";
+      row.positionIndex = existing;
+      continue;
+    }
+    const available = matches.filter(index => {
+      const slot = event.positions[index];
+      if (isSourceManagedServicePosition(slot) || slot.guestAssigneeName) return false;
+      return !slot.contactId || occupied === "replace" || (occupied === "cover" && responseFor(index) === "declined");
+    });
+    if (choice === undefined && matches.length > 1 && available.length !== 1) {
+      row.status = available.length ? "choose-slot" : "occupied";
+      continue;
+    }
+    const positionIndex = choice ?? available[0] ?? matches[0];
     row.positionIndex = positionIndex;
     const position = event.positions[positionIndex];
     if (isSourceManagedServicePosition(position) || position.guestAssigneeName && occupied === "replace") {
       row.status = "ineligible";
       row.reasons = ["protected-slot"];
-      continue;
-    }
-    if (position.contactId?.toLowerCase() === contactId) {
-      row.status = "already-assigned";
       continue;
     }
     if (position.guestAssigneeName || (position.contactId && (occupied === "skip"

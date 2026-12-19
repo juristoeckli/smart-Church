@@ -217,7 +217,8 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
             <th scope="row">{row.title ?? translate("events.multiStaffUnavailable")}{row.eventDate && <small data-no-translate>{eventDetails(row)}</small>}</th>
             <td>{row.positions && (row.positions.length > 1 || row.status === "choose-slot")
               ? <select aria-label={translate("events.multiStaffPosition") + " · " + (row.title ?? "")}
-                  value={slots[row.eventId] ?? ""} disabled={Boolean(busy)} onChange={event => {
+                  value={row.status === "already-assigned" ? row.positionIndex ?? "" : slots[row.eventId] ?? (review.key === key ? row.positionIndex : undefined) ?? ""}
+                  disabled={Boolean(busy) || row.status === "already-assigned"} onChange={event => {
                     const value = event.currentTarget.value;
                     setSlots(current => {
                       const next = { ...current };
@@ -226,7 +227,7 @@ export function MultiEventStaffing({ eventIds, roles, contacts, groups, departme
                       return next;
                     });
                   }}>
-                  <option value="">{translate("events.multiStaffChooseSlot")}</option>
+                  <option value="">{row.status === "occupied" ? translate("events.multiStaffOccupied") : translate("events.multiStaffChooseSlot")}</option>
                   {row.positions.map(position => <option value={position.positionIndex} key={position.positionIndex}>
                     {position.name} · #{position.positionIndex + 1}{position.occupied ? " · " + assignmentLabel(position) : ""}
                   </option>)}

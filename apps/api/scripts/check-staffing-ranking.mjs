@@ -60,9 +60,9 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     await db.query("INSERT INTO service_staffing_roles VALUES($1,$2,false,null)",[staffingRoleId,dept]);
     await db.query("UPDATE service_events SET title='Sunday',room='Studio',positions=$1 WHERE id=ANY($2::uuid[])",
       [JSON.stringify([{name:"Audio",staffingRoleId}]),[target,overlapping]]);
-    const preview=async(eventIds, expectedRevision, expectedStatus=expectedRevision?409:200, confirm=false, replacement, mode)=>{
+    const preview=async(eventIds, expectedRevision, expectedStatus=expectedRevision?409:200, confirm=false, replacement, mode, slotChoices)=>{
       const res=await app.inject({method:"POST",url:"/api/events/staffing-bulk/"+(expectedRevision?"apply":"preview"),
-        payload:{contactId:replacement??contactId,staffingRoleId,eventIds,occupied:mode??(replacement?"replace":"skip"),expectedRevision,confirm}});
+        payload:{contactId:replacement??contactId,staffingRoleId,eventIds,occupied:mode??(replacement?"replace":"skip"),expectedRevision,confirm,slotChoices}});
       assert.equal(res.statusCode,expectedStatus,res.body);
       return res.json();
     };
@@ -148,6 +148,30 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     assert.equal((await cover()).readyCount,1);
     console.log("PASS cover mode fills vacancies and declined slots while preserving pending and accepted responses");
     console.log("PASS replacement preview, changed swaps, cross-event cancellation, retained responses and history");
+    const audio={name:"Audio",staffingRoleId};
+    const setSlots=async slots=>db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify(slots),target]);
+    const choose=async index=>preview([target],undefined,200,false,undefined,"skip",[{eventId:target,positionIndex:index}]);
+    await setSlots([{...audio,contactId:replacement},audio,{...audio,guestAssigneeName:"Guest"}]);
+    const auto=await preview([target]);
+    assert.equal(auto.rows[0].positionIndex,1);
+    assert.equal(auto.readyCount,1);
+    assert.equal((await choose(0)).rows[0].status,"occupied");
+    assert.deepEqual((await choose(5)).rows[0].reasons,["invalid-choice"]);
+    await setSlots([audio,audio]);
+    await preview([target],auto.revision,409);
+    assert.equal((await preview([target])).rows[0].status,"choose-slot");
+    assert.equal((await choose(1)).rows[0].status,"ready");
+    await setSlots([{...audio,contactId},audio]);
+    assert.equal((await choose(1)).rows[0].status,"already-assigned");
+    await setSlots([{...audio,contactId:replacement},{...audio,churchToolsStaffingConcealed:true}]);
+    assert.equal((await preview([target])).rows[0].status,"occupied");
+    await db.query("UPDATE event_position_responses SET status='declined' WHERE event_id=$1 AND position_index=0",[target]);
+    const declined=await preview([target],undefined,200,false,undefined,"cover");
+    assert.equal(declined.rows[0].positionIndex,0);
+    assert.equal(declined.readyCount,1);
+    await preview([target],declined.revision,200,false,undefined,"cover");
+    assert.deepEqual((await preview([target])).rows[0].status,"already-assigned");
+    console.log("PASS automatic single eligible slot, explicit choices, stale and duplicate protection and declined coverage");
     for (const flag of ["churchToolsStaffingConcealed","churchToolsUnresolvedAssignee"]) {
       await db.query("UPDATE service_events SET positions=$1 WHERE id=$2",[JSON.stringify([{name:"Audio",staffingRoleId,contactId,[flag]:true}]),target]);
       const protectedRow=(await preview([target])).rows[0];
