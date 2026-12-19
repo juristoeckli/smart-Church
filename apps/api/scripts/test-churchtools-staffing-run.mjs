@@ -323,6 +323,18 @@ try {
   assert.equal((await refreshEvent()).json().filled,1);
   assert.equal((await roster(event))[pastorIndex].contactId,recoveredContact);
   console.log("PASS conflicting source identities held for review until corrected");
+  events[1].id = 102;
+  events[0].eventServices[0] = {id:41,serviceId:1,personId:92401,isAccepted:true,isValid:true};
+  const runRoster = async () => {
+    const result = await app.inject({method:"POST",url:"/api/modules/sync/churchtools/run",headers:{admin:"yes",csrf:"yes"}});
+    assert.equal(result.statusCode,200,result.body);
+    return (await roster(event)).find(slot => slot.name === "Pastor");
+  };
+  await query("UPDATE contacts SET archived_at=null WHERE id=$1",[duplicateContact]);
+  assert.equal((await runRoster()).contactId,undefined);
+  await query("UPDATE contacts SET archived_at=now() WHERE id=$1",[duplicateContact]);
+  assert.equal((await runRoster()).contactId,recoveredContact);
+  console.log("PASS full sync resolves unique active contacts without a people feed and skips duplicates");
   console.log("PASS reopened vacancy clears obsolete acceptance and reports once");
   console.log("PASS scoped event refresh, name-only recovery, status persistence and repeat");
   console.log("PASS unresolved event paging, privacy, connection scope and recovered assignments");

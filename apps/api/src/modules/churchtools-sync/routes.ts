@@ -1379,6 +1379,31 @@ function churchToolsStaffingIdentity(instanceUrl: string, source: { sourceServic
   return ref ? { churchToolsStaffingServiceRef: ref } : {};
 }
 
+async function staffingContacts(db: PoolClient, dept: string, instanceUrl: string, personIds: string[]) {
+  const people = personIds.length ? (await db.query<{ id: string; source_id: string }>(`
+    WITH verified AS (
+      SELECT source_person_id AS source_id,contact_id FROM churchtools_migration_person_provenance
+       WHERE department_id=$1 AND instance_url=$3 AND source_person_id=ANY($2::text[])
+    ), legacy AS (
+      SELECT id,source_id FROM contacts WHERE department_id=$1 AND source_system='churchtools' AND source_id=ANY($2::text[])
+      UNION SELECT link.local_record_id,link.source_id FROM churchtools_migration_links link
+       WHERE link.department_id=$1 AND link.area='person' AND link.source_id=ANY($2::text[])
+    )
+    SELECT contact.id,candidate.source_id FROM (
+      SELECT contact_id AS id,source_id FROM verified
+      UNION ALL
+      SELECT legacy.id,legacy.source_id FROM legacy
+       WHERE NOT EXISTS (SELECT 1 FROM verified WHERE verified.source_id=legacy.source_id)
+         AND NOT EXISTS (SELECT 1 FROM churchtools_migration_person_provenance proof WHERE proof.contact_id=legacy.id)
+    ) candidate JOIN contacts contact ON contact.id=candidate.id AND contact.department_id=$1
+     WHERE contact.archived_at IS NULL`, [dept, personIds, instanceUrl])).rows : [];
+  const contactIds = new Map<string, string | null>();
+  for (const { source_id, id } of people) {
+    contactIds.set(source_id, contactIds.has(source_id) && contactIds.get(source_id) !== id ? null : id);
+  }
+  return contactIds;
+}
+
 function mapChurchToolsEventPositions(assignments: JsonObject[], serviceRoles: Map<string, ChurchToolsEventRole>, requireRoleMetadata = false, allowWatchIdentity = false) {
   const active = assignments.filter(item => item.isValid !== false);
   const uniqueAssignmentIds = uniqueChurchToolsStaffingRefs(active.map(item => ({ ref: churchToolsStaffingAssignmentId(item.id) })));
@@ -1766,13 +1791,15 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             await db.query("DELETE FROM resource_bookings WHERE department_id=$1 AND resource_id IN (SELECT id FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[]))", [departmentId, resources.map(idOf).filter(Boolean)]);
             await db.query("DELETE FROM bookable_resources WHERE department_id=$1 AND source_system='churchtools' AND source_id<>ALL($2::text[])", [departmentId, resources.map(idOf).filter(Boolean)]);
           }
+          const rosterContacts = await staffingContacts(db, departmentId, config.instance_url,
+            [...new Set(services.flatMap(event => event.positions.flatMap(slot => slot.personId ? [slot.personId] : [])))]);
           const verifiedAgendaPeople = await verifiedAgendaGroupContacts(db, departmentId, config.instance_url,
             [...protectedAgenda.grants.values()].flatMap(grants => [...grants.values()]));
           for (const event of services) {
             const assignmentRefs = event.positions.map(position => ({ ref: churchToolsStaffingRef(config.instance_url, event.sourceId, position.sourceAssignmentId) }));
             const uniqueRefs = uniqueChurchToolsStaffingRefs(assignmentRefs);
             const positions = event.positions.map(({ personId, sourceAssignmentId: _sourceAssignmentId, sourceServiceId, sourceConcealed, ...position }, index) => {
-              const contactId = personId ? personMap.get(personId) : undefined;
+              const contactId = personId ? rosterContacts.get(personId) ?? undefined : undefined;
               const { ref } = assignmentRefs[index];
               const assignmentRef = ref && uniqueRefs.has(ref) ? ref : undefined;
               return { ...position, churchToolsManaged: true, ...(contactId ? { contactId } : {}),
@@ -4049,27 +4076,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           return reply.code(409).send({ error: "The event changed. Reopen it to see the current roster." });
         }
         const personIds = [...new Set(candidates.flatMap(({ position }) => position?.personId ? [position.personId] : []))];
-        const people = personIds.length ? (await db.query<{ id: string; source_id: string }>(`
-          WITH verified AS (
-            SELECT source_person_id AS source_id,contact_id FROM churchtools_migration_person_provenance
-             WHERE department_id=$1 AND instance_url=$3 AND source_person_id=ANY($2::text[])
-          ), legacy AS (
-            SELECT id,source_id FROM contacts WHERE department_id=$1 AND source_system='churchtools' AND source_id=ANY($2::text[])
-            UNION SELECT link.local_record_id,link.source_id FROM churchtools_migration_links link
-             WHERE link.department_id=$1 AND link.area='person' AND link.source_id=ANY($2::text[])
-          )
-          SELECT contact.id,candidate.source_id FROM (
-            SELECT contact_id AS id,source_id FROM verified
-            UNION ALL
-            SELECT legacy.id,legacy.source_id FROM legacy
-             WHERE NOT EXISTS (SELECT 1 FROM verified WHERE verified.source_id=legacy.source_id)
-               AND NOT EXISTS (SELECT 1 FROM churchtools_migration_person_provenance proof WHERE proof.contact_id=legacy.id)
-          ) candidate JOIN contacts contact ON contact.id=candidate.id AND contact.department_id=$1
-           WHERE contact.archived_at IS NULL`, [dept, personIds, config.instance_url])).rows : [];
-        const contactIds = new Map<string, string | null>();
-        for (const { source_id, id } of people) {
-          contactIds.set(source_id, contactIds.has(source_id) && contactIds.get(source_id) !== id ? null : id);
-        }
+        const contactIds = await staffingContacts(db, dept, config.instance_url, personIds);
         const incoming = candidates.map(({ ref, concealed, position }): ChurchToolsStaffingCandidate => {
           if (!position) return { ref, concealed };
           const { personId, sourceAssignmentId: _privateId, sourceServiceId, sourceConcealed, ...role } = position;
