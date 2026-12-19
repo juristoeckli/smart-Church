@@ -5,7 +5,7 @@ import type { ModuleServerContext } from "../module-sdk.js";
 
 const subscriptionPath = "/api/modules/resource-scheduler/my-bookings/subscription";
 const feedPath = "/api/public/resource-scheduler/subscription.ics";
-const activeAccount = "actor.is_enabled AND NOT actor.must_change_password AND NOT actor.is_service_user";
+const activeAccount = "actor.is_enabled AND NOT actor.must_change_password AND NOT actor.is_service_user AND NOT actor.support_managed";
 const enabledLocation = "'resource-scheduler'=ANY(department.enabled_modules)";
 type FeedRow = {
   id: string | null;
@@ -36,7 +36,7 @@ export function registerResourceCalendarSubscriptions(
     if (!departmentId) return reply;
     const { rows: [flags] } = await context.pool!.query<{ active: boolean; canSubscribe: boolean }>(
       `SELECT EXISTS(SELECT 1 FROM resource_booking_calendar_subscriptions subscription
-                WHERE subscription.department_id=$1 AND subscription.user_id=$2) AS active,
+                WHERE subscription.department_id=$1 AND subscription.user_id=$2 AND EXISTS(SELECT 1 FROM app_users account WHERE account.id=subscription.user_id AND NOT account.support_managed)) AS active,
               EXISTS(SELECT 1 FROM department_memberships membership
                 JOIN departments department ON department.id=membership.department_id
                 JOIN app_users actor ON actor.id=membership.user_id

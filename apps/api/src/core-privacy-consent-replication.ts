@@ -113,7 +113,9 @@ export async function readLocalPrivacyConsentRecords(db:Db,departmentId:string):
   return rows.map(record);
 }
 export async function collectCorePrivacyConsent(db:Db,departmentId:string,contacts:readonly Row[],accounts:readonly Row[]) {
-  return normalizeCorePrivacyConsent({policy:await localPolicy(db,departmentId),records:await readLocalPrivacyConsentRecords(db,departmentId)},departmentId,contacts,accounts);
+  const accountIds=new Set(accounts.map(row=>row.id));
+  const records=(await readLocalPrivacyConsentRecords(db,departmentId)).filter(row=>row.userId===null||accountIds.has(row.userId));
+  return normalizeCorePrivacyConsent({policy:await localPolicy(db,departmentId),records},departmentId,contacts,accounts);
 }
 
 export async function validateCorePrivacyConsentTarget(db:Db,departmentId:string,version:number,source:CorePrivacyConsentSnapshot|undefined,lock=false) {
@@ -131,10 +133,10 @@ export async function validateCorePrivacyConsentTarget(db:Db,departmentId:string
       ||(policy.promptExisting&&local.guardianDigest!==policy.guardianDigest))throw new Error(mismatch);
 }
 
-function mapRecord(entry:ConsentRecord,userIdMap:Map<string,string>):ConsentRecord {
+function mapRecord(entry:ConsentRecord,userIdMap:Map<string,string>,prior?:ConsentRecord):ConsentRecord {
   const mapped=entry.userId===null?null:userIdMap.get(entry.userId);
   if(entry.userId!==null&&!mapped)throw new Error("A personal-data consent subject could not be mapped to the restored location.");
-  return {...entry,userId:mapped??null,actorUserId:entry.actorUserId===null?null:userIdMap.get(entry.actorUserId)??entry.actorUserId};
+  return {...entry,userId:mapped??null,actorUserId:entry.actorUserId===null?null:userIdMap.get(entry.actorUserId)??prior?.actorUserId??entry.actorUserId};
 }
 function canonical(value:unknown):string {
   if(Array.isArray(value))return "["+value.map(canonical).join(",")+"]";
@@ -154,7 +156,8 @@ async function insertRecords(db:Db,departmentId:string,records:ConsentRecord[]) 
 
 export async function restoreCorePrivacyConsent(db:Db,departmentId:string,source:CorePrivacyConsentSnapshot|undefined,previous:ConsentRecord[],userIdMap:Map<string,string>) {
   if(!source)return 0;
-  const mapped=source.records.map(entry=>mapRecord(entry,userIdMap));
+  const priorById=new Map(previous.map(entry=>[entry.id,entry]));
+  const mapped=source.records.map(entry=>mapRecord(entry,userIdMap,priorById.get(entry.id)));
   const incoming=new Map(mapped.map(entry=>[entry.id,entry]));
   // Preserve independently recorded target evidence for subjects that remain
   // in the location. Do not resurrect data for contacts/accounts removed by
@@ -196,5 +199,5 @@ export async function verifyCorePrivacyConsent(db:Db,departmentId:string,version
   await validateCorePrivacyConsentTarget(db,departmentId,version,source);
   if(!source)return true;
   const current=new Map((await readLocalPrivacyConsentRecords(db,departmentId)).map(entry=>[entry.id,entry]));
-  return source.records.every(entry=>canonical(current.get(entry.id))===canonical(mapRecord(entry,userIdMap)));
+  return source.records.every(entry=>canonical(current.get(entry.id))===canonical(mapRecord(entry,userIdMap,current.get(entry.id))));
 }

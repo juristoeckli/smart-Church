@@ -17,9 +17,9 @@ type Context = {
 };
 
 type SubjectKind = "self" | "guardian";
-type Subject = { userId: string; contactId: string | null; displayName: string; kind: SubjectKind; birthDate: string };
+type Subject = { userId: string | null; contactId: string | null; displayName: string; kind: SubjectKind; birthDate: string };
 type Candidate = { user_id: string; contact_id: string | null; display_name: string; birthday: string | null; person_birth_date?: string | null };
-type AcceptanceInput = { userId: string; contactId: string | null; kind: SubjectKind; consentRevision: number; consentAccepted: boolean };
+type AcceptanceInput = { userId: string | null; contactId: string | null; kind: SubjectKind; consentRevision: number; consentAccepted: boolean };
 
 async function readCandidates(client: PoolClient, departmentId: string, actorId: string, requestedSubjectId?: string) {
   const { rows } = await client.query<Candidate>(
@@ -91,12 +91,70 @@ function subjectBirthDate(candidate: Candidate | undefined) {
   return birthday ?? person_birth_date ?? null;
 }
 
-async function eligibleSubjects(client: PoolClient, departmentId: string, actorId: string, policy: PrivacyConsentPolicy, today: string, requestedSubjectId?: string) {
+async function readExplicitWardSubjects(
+  client: PoolClient, departmentId: string, actor: Candidate, minimumAge: number, today: string,
+  representedContacts: Set<string>, request?: AcceptanceInput,
+): Promise<Subject[]> {
+  // An account-only consent cannot refer to an explicit People authorization.
+  if (request && !request.contactId) return [];
+  const { rows: [storage] } = await client.query<{ present: boolean }>(
+    "SELECT to_regclass('public.people_record_person_dates') IS NOT NULL AS present",
+  );
+  if (!storage?.present) return [];
+  const { rows } = await client.query<{ child_contact_id: string }>(
+    `SELECT child_contact_id FROM privacy_consent_guardian_authorizations
+      WHERE department_id=$1 AND guardian_user_id=$2 AND active
+        AND ($3::uuid IS NULL OR child_contact_id=$3)
+      ORDER BY child_contact_id`,
+    [departmentId, actor.user_id, request?.contactId ?? null],
+  );
+  const eligible: Subject[] = [];
+  for (const row of rows) {
+    const contactId = row.child_contact_id;
+    if (contactId === actor.contact_id || representedContacts.has(contactId)) continue;
+    // A contact lock precedes the authorization lock, as in the merge route.
+    // For a mutation prevent an account linkage using a concurrent FK insert.
+    const { rows: [child] } = await client.query<{ name: string }>(
+      "SELECT concat_ws(' ',first_name,last_name) AS name FROM contacts WHERE department_id=$1 AND id=$2 AND archived_at IS NULL "
+      + (request ? "FOR UPDATE" : "FOR SHARE"),
+      [departmentId, contactId],
+    );
+    if (!child) continue;
+    const authorization = await client.query(
+      "SELECT revision FROM privacy_consent_guardian_authorizations WHERE department_id=$1 AND child_contact_id=$2 AND guardian_user_id=$3 AND active FOR SHARE",
+      [departmentId, contactId, actor.user_id],
+    );
+    if (!authorization.rowCount) continue;
+    const { rows: [date] } = await client.query<{ birth_date: string }>(
+      "SELECT date_value::text AS birth_date FROM people_record_person_dates WHERE department_id=$1 AND contact_id=$2 AND date_kind='birth_date' FOR SHARE",
+      [departmentId, contactId],
+    );
+    if (!date) continue;
+    const age = privacyConsentAge(date.birth_date, today);
+    if (age === null || age >= minimumAge) continue;
+    const { rows: [member] } = await client.query<{ user_id: string }>(
+      "SELECT user_id FROM department_memberships WHERE department_id=$1 AND contact_id=$2 FOR SHARE",
+      [departmentId, contactId],
+    );
+    if (member) {
+      const { rows: [account] } = await client.query<{ birthday: string | null }>(
+        "SELECT birthday::text FROM app_users WHERE id=$1 AND is_enabled AND NOT is_service_user AND NOT is_demo_account FOR SHARE",
+        [member.user_id],
+      );
+      if (!account || member.user_id === actor.user_id || (account.birthday && account.birthday !== date.birth_date)) continue;
+    }
+    eligible.push({ userId: member?.user_id ?? null, contactId, displayName: child.name, kind: "guardian", birthDate: date.birth_date });
+  }
+  return eligible;
+}
+
+async function eligibleSubjects(client: PoolClient, departmentId: string, actorId: string, policy: PrivacyConsentPolicy, today: string, request?: AcceptanceInput) {
   if (!policy.promptExisting) return [];
-  const candidates = await readCandidates(client, departmentId, actorId, requestedSubjectId);
-  const actorBirthday = subjectBirthDate(candidates.get(actorId));
+  const candidates = await readCandidates(client, departmentId, actorId, request ? request.userId ?? actorId : undefined);
+  const actor = candidates.get(actorId);
+  const actorBirthday = subjectBirthDate(actor);
   const actorAge = actorBirthday ? privacyConsentAge(actorBirthday, today) : null;
-  if (actorAge === null) return [];
+  if (actorAge === null || !actor) return [];
   const eligible: Subject[] = [];
   for (const candidate of candidates.values()) {
     const birthDate = subjectBirthDate(candidate);
@@ -105,6 +163,12 @@ async function eligibleSubjects(client: PoolClient, departmentId: string, actorI
     const self = candidate.user_id === actorId;
     if (self ? age < policy.minimumAge : actorAge < Math.max(18, policy.minimumAge) || age >= policy.minimumAge) continue;
     eligible.push({ userId: candidate.user_id, contactId: candidate.contact_id, displayName: candidate.display_name, kind: self ? "self" : "guardian", birthDate });
+  }
+  if (actorAge >= Math.max(18, policy.minimumAge)) {
+    const representedContacts = new Set(eligible.flatMap(subject => subject.contactId ? [subject.contactId] : []));
+    for (const subject of await readExplicitWardSubjects(client, departmentId, actor, policy.minimumAge, today, representedContacts, request)) {
+      if (subject.contactId && !representedContacts.has(subject.contactId)) eligible.push(subject);
+    }
   }
   return eligible;
 }
@@ -140,7 +204,7 @@ async function promptResponse(client: PoolClient, departmentId: string, actorId:
 const acceptanceSchema = {
   type: "object", required: ["userId", "contactId", "kind", "consentRevision", "consentAccepted"], additionalProperties: false,
   properties: {
-    userId: { type: "string", format: "uuid" }, contactId: { type: ["string", "null"], format: "uuid" },
+    userId: { type: ["string", "null"], format: "uuid" }, contactId: { type: ["string", "null"], format: "uuid" },
     kind: { type: "string", enum: ["self", "guardian"] }, consentRevision: { type: "integer", minimum: 0, maximum: 2147483647 },
     consentAccepted: { type: "boolean" },
   },
@@ -185,9 +249,13 @@ export function registerPrivacyConsentPromptRoutes(app: FastifyInstance, context
         await client.query("ROLLBACK");
         return reply.code(403).send({ error: "A current signed-in browser session is required." });
       }
-      const policy = await readPrivacyConsentPolicy(client, departmentId, true);
-      const today = await consentCivilDate(client, departmentId);
+      let policy = await readPrivacyConsentPolicy(client, departmentId, true);
+      let today = await consentCivilDate(client, departmentId);
       if (input) {
+        if ((!input.userId && !input.contactId) || (!input.userId && input.kind === "self")) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({ error: "Choose a valid consent subject." });
+        }
         if (!input.consentAccepted) {
           await client.query("ROLLBACK");
           return reply.code(400).send({ error: "Explicit consent is required." });
@@ -196,22 +264,34 @@ export function registerPrivacyConsentPromptRoutes(app: FastifyInstance, context
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "The consent policy changed or was not accepted. Reload before continuing." });
         }
-        const subjects = await eligibleSubjects(client, departmentId, actor.id, policy, today, input.userId);
+        const subjects = await eligibleSubjects(client, departmentId, actor.id, policy, today, input);
         const subject = subjects.find(candidate => candidate.userId === input.userId && candidate.contactId === input.contactId && candidate.kind === input.kind);
         if (!subject) {
           await client.query("ROLLBACK");
           return reply.code(403).send({ error: "The selected person is no longer eligible for your consent." });
         }
-        for (const subjectId of [...new Set([subject.userId, subject.contactId ?? subject.userId])].sort()) {
+        for (const subjectId of [...new Set([subject.userId, subject.contactId].filter((id): id is string => id !== null))].sort()) {
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["privacy-consent:" + departmentId + ":" + subjectId]);
         }
         if (!await hasCurrentConsent(client, departmentId, subject, policy)) {
           const evidence = captureOnlineConsent(policy, { kind: subject.kind, birthDate: subject.birthDate, consentRevision: input.consentRevision, consentAccepted: input.consentAccepted }, today);
           await recordPrivacyConsent(client, {
-            departmentId, ...(subject.contactId ? { contactId: subject.contactId } : { userId: subject.userId }),
+            departmentId, ...(subject.contactId ? { contactId: subject.contactId } : { userId: subject.userId ?? undefined }),
             source: subject.kind, actorUserId: actor.id, evidence,
           });
         }
+        // Record the selected consent before loading the remaining prompts. A
+        // fresh transaction avoids holding a child write lock while reading
+        // other children who may be consented to by a concurrent guardian.
+        await client.query("COMMIT");
+        await client.query("BEGIN");
+        await client.query("SELECT id FROM installations WHERE id=$1 AND is_current FOR SHARE", [scoped.installationId]);
+        if (!await validatePrivacyConsentBrowserSession(client, actor.id, sessionHash, false)) {
+          await client.query("ROLLBACK");
+          return reply.code(403).send({ error: "A current signed-in browser session is required." });
+        }
+        policy = await readPrivacyConsentPolicy(client, departmentId, true);
+        today = await consentCivilDate(client, departmentId);
       }
       const result = await promptResponse(client, departmentId, actor.id, policy, today);
       await client.query("COMMIT");

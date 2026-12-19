@@ -6,6 +6,7 @@ import { registerPublicWebsitePeople } from "./website-people-public.js";
 import { registerPublicWebsitePeoplePortrait, registerWebsitePeoplePortraitAdmin } from "./website-people-portraits.js";
 import { registerPersonCreation } from "./create-person.js";
 import { registerPersonPrivacyConsent } from "./person-privacy-consent.js";
+import { registerPrivacyGuardianRoutes, mergePrivacyGuardianAuthorizations, canManagePrivacyGuardians } from "./privacy-guardian-authorizations.js";
 import { creationConsentRequirements, prepareCreationConsent, writeCreationConsent, PrivacyConsentError, validatePersonCreationMutation } from "../../person-creation-consent.js";
 import { fieldActivationBlocker } from "./field-activation.js";
 import { applyChoiceRename, choiceRemovalBlocker, inspectChoiceRename, lockChoiceDefinitionWrite, lockChoiceRenameContacts, withChoiceDefinitionWrite } from "./choice-rename.js";
@@ -158,6 +159,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     }
     registerPersonCreation(routes, context, department, history);
     registerPersonPrivacyConsent(routes,context,department);
+    registerPrivacyGuardianRoutes(routes,context,department);
     registerPeopleMfaPolicyRoutes(routes, context, department);
     registerPersonAttachments(routes, context, department);
     registerPrivatePersonNotes(routes, context, department);
@@ -968,7 +970,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                     'withEmail',count(*) FILTER (WHERE NULLIF(btrim(email),'') IS NOT NULL),
                     'withPhone',count(*) FILTER (WHERE NULLIF(btrim(phone),'') IS NOT NULL))
                   FROM matched) AS statistics`, pageValues);
-        return { ...result.rows[0], canManageMfa, canAccessDataSheet: await canAccessPersonDataSheet(pool!,request,d) };
+        return { ...result.rows[0], canManageMfa, canManagePrivacyGuardians: canManagePrivacyGuardians(request), canAccessDataSheet: await canAccessPersonDataSheet(pool!,request,d) };
       }
       const result = await pool!.query(`${selection} FROM contacts c ${mfaJoin} WHERE ${match} ORDER BY ${order} LIMIT $16 OFFSET $17`, pageValues);
       return result.rows;
@@ -1594,12 +1596,17 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       const client=await pool!.connect();let committed=false;
       try{
         await client.query("BEGIN");
+        if (!await context.lockDepartmentForWrite(client,d)) { await client.query("ROLLBACK"); return reply.code(423).send({error:"This location is read-only."}); }
         const locked=await client.query<Record<string,unknown>>("SELECT * FROM contacts WHERE department_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE",[d,[keeperId,sourceId]]);
         if(locked.rowCount!==2){await client.query("ROLLBACK");return reply.code(404).send({error:"Both people must exist at the active location."});}
         const preview=await inspectMerge(d,keeperId,sourceId,request.authenticatedUser!.id,client);if(!preview){await client.query("ROLLBACK");return reply.code(404).send({error:"Both people must exist at the active location."});}
         if(preview.blockers.length){await client.query("ROLLBACK");return reply.code(409).send({error:"Resolve the listed conflicting linked records before merging.",preview});}
         if(preview.customFieldConflicts.length||preview.dateConflicts.length){await client.query("ROLLBACK");return reply.code(409).send({error:"Custom field and date conflicts must be resolved before merging.",preview});}
         if(preview.profileConflicts.length&&!confirmProfileConflicts){await client.query("ROLLBACK");return reply.code(409).send({error:"Confirm that the keeper's values will be retained for conflicting profile fields.",preview});}
+        const activeGuardianAuthorization = await client.query("SELECT 1 FROM privacy_consent_guardian_authorizations WHERE department_id=$1 AND child_contact_id=ANY($2::uuid[]) AND active LIMIT 1",[d,[keeperId,sourceId]]);
+        if (activeGuardianAuthorization.rowCount && (!canManagePrivacyGuardians(request) || !await context.validateAccountSecuritySession?.(request,client,d,"people_manage"))) {
+          await client.query("ROLLBACK"); return reply.code(403).send({error:"A server and People management session is required to merge active guardian authorizations."});
+        }
         const keeper=locked.rows.find((row)=>row.id===keeperId)!;const source=locked.rows.find((row)=>row.id===sourceId)!;
         // Preserve every keeper value. Fill blank email, phone and postal address from the source.
         await client.query("UPDATE contacts SET email=COALESCE(NULLIF(trim(email),''),NULLIF(trim($3::text),'')), phone=COALESCE(NULLIF(trim(phone),''),NULLIF(trim($4::text),'')), postal_address=CASE WHEN postal_address='{}'::jsonb THEN (SELECT postal_address FROM contacts WHERE department_id=$1 AND id=$5) ELSE postal_address END WHERE department_id=$1 AND id=$2",[d,keeperId,source.email,source.phone,sourceId]);
@@ -1667,6 +1674,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         if (!await mergePersonMfaPolicy(client,d,keeperId,sourceId,request.authenticatedUser!.id)) {
           await client.query("ROLLBACK");
           return reply.code(409).send({ error: "The merged person's security policy could not be preserved. No records were changed." });
+        }
+        if (!await mergePrivacyGuardianAuthorizations(client,d,keeperId,sourceId,request.authenticatedUser!.id)) {
+          await client.query("ROLLBACK");
+          return reply.code(409).send({ error: "Guardian authorization history could not be preserved. No records were changed." });
         }
         // Discover every FK column targeting contacts.id, including optional module tables.
         const refs=await client.query<{schema_name:string;table_name:string;column_name:string;has_department_id:boolean}>(`SELECT ns.nspname AS schema_name,rel.relname AS table_name,att.attname AS column_name,

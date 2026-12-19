@@ -194,7 +194,7 @@ export async function validatePrivacyConsentBrowserSession(client:PoolClient,use
   if (!account.rowCount) return false;
   const session = await client.query(
     `SELECT s.id FROM auth_sessions s JOIN app_users u ON u.id=s.user_id
-      WHERE s.user_id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision
+      WHERE s.user_id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision AND account_support_access_allowed(u.id)
         AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR
           (NOT u.mfa_required AND NOT account_group_mfa_required(u.id) AND NOT account_person_mfa_required(u.id) AND u.mfa_secret IS NULL))
         AND NOT account_confidentiality_required(u.id) FOR SHARE OF s`,[userId,sessionHash]);

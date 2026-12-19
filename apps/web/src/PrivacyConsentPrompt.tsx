@@ -3,9 +3,12 @@ import type { UserLanguage } from "@smart-church/contracts";
 import { consentPolicyChangedEvent } from "./ConsentPolicySettings";
 import { consentText } from "./consent-copy";
 import { LegalMarkdown } from "./LegalMarkdown";
+import { subscribeRealtime } from "./realtime";
 import "./privacy-settings.css";
 
-type Subject = { userId: string; contactId: string | null; displayName: string; kind: "self" | "guardian" };
+type Subject = { userId: string | null; contactId: string | null; displayName: string; kind: "self" | "guardian" };
+const subjectKey = (subject: Subject) => subject.contactId ?? subject.userId ?? "";
+
 type Prompt = { revision: number; minimumAge: number; noticeText: string; selfText: string; guardianText: string; subjects: Subject[] };
 
 export function PrivacyConsentPrompt({ accountId, departmentId, language, refreshCsrfToken }: {
@@ -54,15 +57,16 @@ export function PrivacyConsentPrompt({ accountId, departmentId, language, refres
   useEffect(() => {
     function reload() { setLoadVersion(value => value + 1); }
     window.addEventListener(consentPolicyChangedEvent, reload);
-    return () => window.removeEventListener(consentPolicyChangedEvent, reload);
+    const unsubscribe = subscribeRealtime("privacy-consent:guardians-changed", reload);
+    return () => { window.removeEventListener(consentPolicyChangedEvent, reload); unsubscribe(); };
   }, []);
 
   async function accept(subject: Subject) {
-    if (!prompt || !selected.includes(subject.userId) || busyUser) return;
+    if (!prompt || !selected.includes(subjectKey(subject)) || busyUser) return;
     const controller = new AbortController();
     pendingRequest.current?.abort();
     pendingRequest.current = controller;
-    setBusyUser(subject.userId);
+    setBusyUser(subjectKey(subject));
     setError("");
     setRecorded(false);
     try {
@@ -77,7 +81,7 @@ export function PrivacyConsentPrompt({ accountId, departmentId, language, refres
       const result = await response.json() as Prompt;
       if (!controller.signal.aborted && activeScope.current === scope) {
         setSnapshot({ scope, prompt: result });
-        setSelected(current => current.filter(userId => userId !== subject.userId && result.subjects.some(candidate => candidate.userId === userId)));
+        setSelected(current => result.revision === prompt.revision ? current.filter(id => id !== subjectKey(subject) && result.subjects.some(candidate => subjectKey(candidate) === id)) : []);
         setRecorded(true);
       }
     } catch {
@@ -102,11 +106,11 @@ export function PrivacyConsentPrompt({ accountId, departmentId, language, refres
       {error && <div role="alert"><p>{t.acceptError}</p><button className="button button-secondary" type="button" onClick={() => setLoadVersion(value => value + 1)}>{t.reload}</button></div>}
       <div className="privacy-document"><LegalMarkdown text={prompt.noticeText} /></div>
       <div className="privacy-consent-subjects">
-        {prompt.subjects.map(subject => <section key={subject.userId} className="privacy-consent-subject">
+        {prompt.subjects.map(subject => <section key={subjectKey(subject)} className="privacy-consent-subject">
           <h3>{subject.kind === "self" ? t.own : t.child} · {subject.displayName}</h3>
           <div className="privacy-document"><LegalMarkdown text={subject.kind === "self" ? prompt.selfText : prompt.guardianText} /></div>
-          <label className="privacy-toggle"><input type="checkbox" disabled={busyUser !== null || !!error} checked={selected.includes(subject.userId)} onChange={event => setSelected(current => event.target.checked ? [...current, subject.userId] : current.filter(id => id !== subject.userId))} />{subject.kind === "self" ? t.agree : t.guardianAgree}</label>
-          <button className="button button-primary" type="button" disabled={busyUser !== null || !!error || !selected.includes(subject.userId)} onClick={() => void accept(subject)}>{busyUser === subject.userId ? t.accepting : t.accept}</button>
+          <label className="privacy-toggle"><input type="checkbox" disabled={busyUser !== null || !!error} checked={selected.includes(subjectKey(subject))} onChange={event => setSelected(current => event.target.checked ? [...current, subjectKey(subject)] : current.filter(id => id !== subjectKey(subject)))} />{subject.kind === "self" ? t.agree : t.guardianAgree}</label>
+          <button className="button button-primary" type="button" disabled={busyUser !== null || !!error || !selected.includes(subjectKey(subject))} onClick={() => void accept(subject)}>{busyUser === subjectKey(subject) ? t.accepting : t.accept}</button>
         </section>)}
       </div>
     </>}

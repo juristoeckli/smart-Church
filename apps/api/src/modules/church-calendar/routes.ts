@@ -272,6 +272,10 @@ const calendarSubscriptionAudience = `(
   ))
 )`;
 
+const personalCalendarSubscriptionAudience = `(${calendarSubscriptionAudience} AND EXISTS (
+  SELECT 1 FROM app_users subscriber WHERE subscriber.id=membership.user_id AND NOT subscriber.support_managed
+))`;
+
 async function notifyAppointmentCreator(client: PoolClient, departmentId: string, appointmentId: string, actorId: string,
   target: { appointmentId: string; originalStartAt: string } | null,
 ) {
@@ -450,7 +454,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
        SELECT calendar.id,calendar.department_id,membership.user_id,$4
          FROM church_calendar_calendars calendar JOIN department_memberships membership
            ON membership.department_id=calendar.department_id AND membership.user_id=$3
-        WHERE calendar.id=$1 AND calendar.department_id=$2 AND calendar.archived_at IS NULL AND ${calendarSubscriptionAudience}
+        WHERE calendar.id=$1 AND calendar.department_id=$2 AND calendar.archived_at IS NULL AND ${personalCalendarSubscriptionAudience}
        ON CONFLICT(calendar_id,user_id) DO UPDATE SET token_hash=EXCLUDED.token_hash`,
       [request.params.id, departmentId, userId(request), hashFeedToken(token)],
     );
@@ -475,7 +479,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const sourceTable = audience === "subscription" ? "church_calendar_subscriptions" : "church_calendar_public_feeds";
     const accessJoin = audience === "subscription" ? `JOIN department_memberships membership
       ON membership.department_id=feed.department_id AND membership.user_id=feed.user_id` : "";
-    const accessPredicate = audience === "subscription" ? calendarSubscriptionAudience : "feed.revoked_at IS NULL AND calendar.scope='community'";
+    const accessPredicate = audience === "subscription" ? personalCalendarSubscriptionAudience : "feed.revoked_at IS NULL AND calendar.scope='community'";
     const tokenHash = hashFeedToken(token);
     const source = audience === "agenda" ? await loadPublicAgenda(context.pool, tokenHash) : (await context.pool.query<{ department_id: string; calendar_ids: string[]; calendar_choices: { id: string; name: string }[]; calendar_name: string; calendar_scope: CalendarScope; time_zone: string; local_today: string }>(
       `SELECT feed.department_id,ARRAY[feed.calendar_id] AS calendar_ids,
@@ -764,8 +768,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                 SELECT 1 FROM group_members member WHERE member.group_id=calendar.group_id AND member.contact_id=membership.contact_id AND member.status='active'
               )) AS "memberCanCreate",
               EXISTS(SELECT 1 FROM church_calendar_public_feeds feed WHERE feed.calendar_id=calendar.id AND feed.department_id=calendar.department_id AND feed.revoked_at IS NULL) AS "hasPublicFeed",
-              EXISTS(SELECT 1 FROM church_calendar_subscriptions subscription WHERE subscription.calendar_id=calendar.id AND subscription.user_id=$2) AS "hasSubscription",
-              (membership.user_id IS NOT NULL AND ${calendarSubscriptionAudience}) AS "canSubscribe",
+              EXISTS(SELECT 1 FROM church_calendar_subscriptions subscription JOIN app_users subscriber ON subscriber.id=subscription.user_id AND NOT subscriber.support_managed WHERE subscription.calendar_id=calendar.id AND subscription.user_id=$2) AS "hasSubscription",
+              (membership.user_id IS NOT NULL AND ${personalCalendarSubscriptionAudience}) AS "canSubscribe",
               church_group.name AS "groupName",(calendar.owner_user_id=$2) AS "isOwner"
          FROM church_calendar_calendars calendar
          LEFT JOIN church_groups church_group ON church_group.id=calendar.group_id AND church_group.department_id=calendar.department_id

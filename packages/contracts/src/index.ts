@@ -606,6 +606,8 @@ export type CreateDepartment = Omit<DepartmentProfile, "id">;
 
 export interface AuthenticatedUser {
   id: string;
+  supportAccessExpiresAt?: string;
+  supportAccessRemainingMs?: number;
   confidentialityRequired?: boolean;
   mfaEnabled?: boolean;
   mfaRequired?: boolean;

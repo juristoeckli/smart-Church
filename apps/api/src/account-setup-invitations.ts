@@ -11,13 +11,15 @@ type Account = {
   password_hash: string;
   membership_scope: string;
   eligible: boolean;
+  support_managed: boolean;
+  support_generation: string|null;
 };
 
-const accounts = `SELECT id, username, email, password_hash,
+const accounts = `SELECT id, username, email, password_hash, support_managed, account_support_access_generation(id) AS support_generation,
   (SELECT jsonb_agg(jsonb_build_array(department_id, role, contact_id, permissions,
                                     video_permissions, presenter_permissions, module_permissions)
                     ORDER BY department_id)::text FROM department_memberships WHERE user_id = app_users.id) AS membership_scope,
-  (is_enabled AND NOT is_service_user AND role = 'user' AND can_change_password
+  (is_enabled AND NOT is_service_user AND account_support_access_allowed(id) AND role = 'user' AND can_change_password
    AND must_change_password AND last_active_at IS NULL AND cardinality(server_permissions) = 0
    AND api_key_hash IS NULL
    AND NOT EXISTS (SELECT 1 FROM auth_sessions WHERE user_id = app_users.id)
@@ -36,7 +38,7 @@ const setupBody = {
   },
 } as const;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-const accountDigest = (account: Account) => digest(JSON.stringify([account.username, account.email, account.password_hash, account.membership_scope]));
+const accountDigest = (account: Account) => digest(JSON.stringify([account.username, account.email, account.password_hash, account.membership_scope, ...(account.support_managed ? [account.support_generation] : [])]));
 
 export function registerAccountSetupInvitations(app: FastifyInstance, dependencies: {
   pool: () => Pool | null;
@@ -341,14 +343,19 @@ ${link.href}` }, departmentId);
       const account = await lockAccount(client, candidate.user_id);
       if (!account?.eligible || !await lockMembershipLocations(client, account.id)) return false;
       const { rowCount } = await client.query(
-        `UPDATE account_setup_invitations SET accepted_at = now()
-         WHERE token_digest = $1 AND credential_digest = $2 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()`,
-        [tokenDigest, accountDigest(account)],
+        `WITH invitation AS (
+           SELECT id FROM account_setup_invitations WHERE token_digest=$1 AND credential_digest=$2
+             AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE
+         ), changed AS (
+           UPDATE app_users SET password_hash=$4,must_change_password=false WHERE id=$3
+             AND account_support_access_allowed(id) AND account_support_access_generation(id) IS NOT DISTINCT FROM $5::text
+             AND EXISTS(SELECT 1 FROM invitation) RETURNING id
+         )
+         UPDATE account_setup_invitations SET accepted_at=clock_timestamp()
+           FROM invitation,changed WHERE account_setup_invitations.id=invitation.id`,
+        [tokenDigest,accountDigest(account),account.id,dependencies.hashPassword(request.body.password),account.support_generation],
       );
-      if (!rowCount) return false;
-      await client.query("UPDATE app_users SET password_hash = $2, must_change_password = false WHERE id = $1",
-        [account.id, dependencies.hashPassword(request.body.password)]);
-      return true;
+      return Boolean(rowCount);
     });
     if (!accepted) return reply.code(400).send({ error: "This setup link is unavailable. Ask your administrator for a new link." });
     return reply.code(204).send();

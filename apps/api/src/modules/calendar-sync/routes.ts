@@ -53,10 +53,18 @@ function providerConfigured(provider: Provider) { const config = providerConfig(
 function originFor(request: FastifyRequest) { return (process.env.SMART_CHURCH_WEB_ORIGIN || `${request.protocol}://${request.headers.host}`).replace(/\/$/, ""); }
 function callbackUrl(request: FastifyRequest, provider: Provider) { return `${originFor(request)}/api/modules/calendar-sync/oauth/callback/${provider}`; }
 function validProvider(value: string): value is Provider { return providerSet.has(value as Provider); }
+async function personalCalendarAccountAllowed(pool:Pool,userId:string) {
+  return Boolean((await pool.query("SELECT 1 FROM app_users WHERE id=$1 AND NOT support_managed",[userId])).rowCount);
+}
+
 async function requireUser(request: FastifyRequest, reply: FastifyReply, context: ModuleServerContext) {
   if (!request.authenticatedUser?.id) { reply.code(401).send({ error: "Sign in to continue." }); return null; }
   const departmentId = await context.resolveDepartmentId(request, reply);
   if (!departmentId) return null;
+  if (!context.pool || !await personalCalendarAccountAllowed(context.pool,request.authenticatedUser.id)) {
+    reply.code(403).send({error:"Temporary support access does not include personal calendar synchronization."});
+    return null;
+  }
   return { departmentId, userId: request.authenticatedUser.id };
 }
 function setMutation(request: FastifyRequest, reply: FastifyReply, context: ModuleServerContext) { return context.validateMutation(request, reply); }
@@ -195,6 +203,7 @@ async function remoteDelete(provider: Provider, accessToken: string, calendarId:
   if (!response.ok && response.status !== 404) throw new Error(`Calendar event deletion failed (${response.status}).`);
 }
 async function syncConnection(pool: Pool, connection: Connection) {
+  if (!await personalCalendarAccountAllowed(pool,connection.user_id)) return;
   const accessToken = await refreshAccessToken(connection, pool);
   const zoneResult = await pool.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [connection.department_id]);
   const timeZone = zoneResult.rows[0]?.time_zone || "Europe/Zurich";
@@ -204,11 +213,13 @@ async function syncConnection(pool: Pool, connection: Connection) {
   for (const event of events) {
     const link = byEvent.get(event.id); const fingerprint = eventFingerprint(event);
     if (link && link.event_fingerprint === fingerprint) continue;
+    if (!await personalCalendarAccountAllowed(pool,connection.user_id)) return;
     const remoteId = await remoteUpsert(connection.provider, accessToken, connection.calendar_id, link?.remote_event_id ?? null, event, timeZone);
     await pool.query(`INSERT INTO calendar_sync_event_links(connection_id,event_id,remote_event_id,event_fingerprint) VALUES($1,$2,$3,$4)
       ON CONFLICT(connection_id,event_id) DO UPDATE SET remote_event_id=EXCLUDED.remote_event_id,event_fingerprint=EXCLUDED.event_fingerprint,updated_at=now()`, [connection.id,event.id,remoteId,fingerprint]);
   }
   for (const link of existing.rows) if (!activeIds.has(link.event_id)) {
+    if (!await personalCalendarAccountAllowed(pool,connection.user_id)) return;
     await remoteDelete(connection.provider, accessToken, connection.calendar_id, link.remote_event_id);
     await pool.query("DELETE FROM calendar_sync_event_links WHERE connection_id=$1 AND event_id=$2", [connection.id, link.event_id]);
   }
@@ -252,7 +263,7 @@ export function registerCalendarSyncRoutes(app: FastifyInstance, context: Module
   app.get<{ Params: { token: string } }>("/api/public/calendar-sync/feed/:token.ics", async (request, reply) => {
     const token = request.params.token;
     if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) return reply.code(404).send();
-    const found = await pool.query<{ department_id: string; user_id: string; event_kinds: EventKind[] }>("SELECT department_id,user_id,event_kinds FROM calendar_sync_preferences WHERE feed_token_hash=$1 AND feed_enabled=TRUE", [digest(token)]);
+    const found = await pool.query<{ department_id: string; user_id: string; event_kinds: EventKind[] }>("SELECT department_id,user_id,event_kinds FROM calendar_sync_preferences WHERE feed_token_hash=$1 AND feed_enabled=TRUE AND EXISTS(SELECT 1 FROM app_users account WHERE account.id=calendar_sync_preferences.user_id AND NOT account.support_managed)", [digest(token)]);
     if (!found.rowCount) return reply.code(404).send();
     const item = found.rows[0]!;
     const events = await fetchEvents(pool,item.department_id,item.event_kinds);
@@ -281,7 +292,7 @@ export function registerCalendarSyncRoutes(app: FastifyInstance, context: Module
     const finish = (result: string) => reply.redirect(`/settings?calendarSync=${encodeURIComponent(result)}`);
     if (!validProvider(provider) || !request.query.state || !request.query.code || request.query.error) return finish("failed");
     const state = await pool.query<{ department_id: string; user_id: string; provider: Provider }>("DELETE FROM calendar_sync_oauth_states WHERE state_hash=$1 AND expires_at>now() RETURNING department_id,user_id,provider", [digest(request.query.state)]);
-    const identity = state.rows[0]; if (!identity || identity.provider !== provider) return finish("expired");
+    const identity = state.rows[0]; if (!identity || identity.provider !== provider || !await personalCalendarAccountAllowed(pool,identity.user_id)) return finish("expired");
     const config = providerConfig(provider); if (!config.clientId || !config.clientSecret) return finish("failed");
     try {
       const tokenPayload = await postForm(config.token,{client_id:config.clientId,client_secret:config.clientSecret,code:request.query.code,grant_type:"authorization_code",redirect_uri:callbackUrl(request,provider)}) as OAuthTokens;
@@ -292,6 +303,7 @@ export function registerCalendarSyncRoutes(app: FastifyInstance, context: Module
       const calendar = calendars.find((item) => item.primary) || calendars.find((item) => item.id === "primary") || calendars[0];
       if (!calendar) throw new Error("The connected account has no available calendar.");
       const preferences=await pool.query<{event_kinds:EventKind[]}>("SELECT event_kinds FROM calendar_sync_preferences WHERE department_id=$1 AND user_id=$2",[identity.department_id,identity.user_id]);
+      if (!await personalCalendarAccountAllowed(pool,identity.user_id)) return finish("expired");
       await pool.query(`INSERT INTO calendar_sync_connections(id,department_id,user_id,provider,account_email,calendar_id,calendar_name,encrypted_refresh_token,event_kinds)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
         ON CONFLICT(department_id,user_id,provider,calendar_id) DO UPDATE SET account_email=EXCLUDED.account_email,calendar_name=EXCLUDED.calendar_name,encrypted_refresh_token=EXCLUDED.encrypted_refresh_token,last_sync_error=NULL,updated_at=now()`, [randomUUID(),identity.department_id,identity.user_id,provider,email,calendar.id,calendar.name,encrypt(tokenPayload.refresh_token),preferences.rows[0]?.event_kinds ?? [...kinds]]);
@@ -343,7 +355,7 @@ export function registerCalendarSyncRoutes(app: FastifyInstance, context: Module
 
   const interval = setInterval(async () => {
     try {
-      const due = await pool.query<Connection>("SELECT * FROM calendar_sync_connections WHERE last_sync_at IS NULL OR last_sync_at < now()-interval '2 minutes' ORDER BY last_sync_at NULLS FIRST LIMIT 25");
+      const due = await pool.query<Connection>("SELECT connection.* FROM calendar_sync_connections connection JOIN app_users account ON account.id=connection.user_id AND NOT account.support_managed WHERE connection.last_sync_at IS NULL OR connection.last_sync_at < now()-interval '2 minutes' ORDER BY connection.last_sync_at NULLS FIRST LIMIT 25");
       for (const connection of due.rows) {
         if(activeSyncs.has(connection.id))continue;
         activeSyncs.add(connection.id);

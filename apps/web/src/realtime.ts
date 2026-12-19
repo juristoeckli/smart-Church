@@ -66,6 +66,7 @@ function openSocket(connectionGeneration: number) {
   connection.onclose = () => {
     if (socket === connection) socket = null;
     if (!enabled || connectionGeneration !== generation) return;
+    dispatch({topic:"realtime:disconnected",departmentId});
     void redirectIfMaintenanceIsActive(connectionGeneration).then((redirecting) => {
       if (!redirecting) scheduleReconnect(connectionGeneration);
     });

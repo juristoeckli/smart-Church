@@ -17,7 +17,7 @@ const activeContact = `
   SELECT membership.department_id,membership.user_id,membership.contact_id
   FROM department_memberships membership
   JOIN contacts person ON person.department_id=membership.department_id AND person.id=membership.contact_id AND person.archived_at IS NULL
-  JOIN app_users account ON account.id=membership.user_id AND account.is_enabled AND NOT account.must_change_password AND NOT account.is_service_user`;
+  JOIN app_users account ON account.id=membership.user_id AND account.is_enabled AND NOT account.must_change_password AND NOT account.is_service_user AND NOT account.support_managed`;
 
 export const activeDutyCalendarSubscriptionsSnapshotQuery = `
   SELECT subscription.department_id,subscription.user_id,subscription.contact_id,subscription.token_hash

@@ -26,9 +26,12 @@ import { assertCoreMfaExportAvailable, coreMfaColumns, coreMfaSnapshotVersion, h
   protectCoreMfaAccount, protectExistingCoreMfa, restoreExistingCoreMfa, verifyCoreMfaAccount, withoutCoreMfa } from "./core-mfa-replication.js";
 import { collectCoreConfidentiality, coreConfidentialitySnapshotVersion, normalizeCoreConfidentiality,
   protectCoreConfidentiality, restoreCoreConfidentiality, validateCoreConfidentialityTarget, verifyCoreConfidentiality, type CoreConfidentialitySnapshot } from "./core-confidentiality-replication.js";
-import { collectCorePrivacyConsent, corePrivacyConsentAdapterVersion, corePrivacyConsentSnapshotVersion, normalizeCorePrivacyConsent,
+import { collectCorePrivacyConsent, corePrivacyConsentSnapshotVersion, normalizeCorePrivacyConsent,
   protectCorePrivacyConsent, readLocalPrivacyConsentRecords, restoreCorePrivacyConsent, validateCorePrivacyConsentTarget,
   verifyCorePrivacyConsent, type CorePrivacyConsentSnapshot } from "./core-privacy-consent-replication.js";
+import { collectCoreGuardianSupport, coreGuardianSupportAdapterVersion, coreGuardianSupportSnapshotVersion, normalizeCoreGuardianSupport,
+  protectCoreGuardianSupport, readLocalGuardians, restoreCoreGuardians, restoreCoreSupportOperators, validateCoreGuardianSupportTarget,
+  verifyCoreGuardianSupport, type CoreGuardianSupportSnapshot } from "./core-guardian-support-replication.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { registerPlatformReplicationAdapter, type ReplicationExportContext, type ReplicationRestoreContext } from "./modules/module-sdk.js";
@@ -41,7 +44,7 @@ const snapshotTableNames = [
   "event_registrations", "event_registration_waitlist_notices", "event_cancellation_emails", "event_waitlist_promotion_emails", "event_participant_update_batches", "event_participant_update_deliveries", "open_duty_digest_subscriptions", "personal_duty_calendar_subscriptions", "department_memberships", "user_phone_numbers", "user_relationships", "app_users", "check_in_event_pickups", "service_staffing_column_preferences", "service_staffing_role_subscriptions",
 ] as const;
 type SnapshotTable = typeof snapshotTableNames[number];
-type CoreSnapshot = { version: number; sourceDepartmentId: string; department: { name: string; time_zone: string }; tables: Partial<Record<SnapshotTable, Array<Record<string, unknown>>>>; confidentiality?: CoreConfidentialitySnapshot; privacyConsent?: CorePrivacyConsentSnapshot };
+type CoreSnapshot = { version: number; sourceDepartmentId: string; department: { name: string; time_zone: string }; tables: Partial<Record<SnapshotTable, Array<Record<string, unknown>>>>; confidentiality?: CoreConfidentialitySnapshot; privacyConsent?: CorePrivacyConsentSnapshot; guardianSupport?: CoreGuardianSupportSnapshot };
 type CoreAccountIdentity = Record<string, unknown> & { id: string; email: string | null; role: string; is_service_user: boolean; is_enabled: boolean };
 
 const coreAccountColumns = [
@@ -49,6 +52,24 @@ const coreAccountColumns = [
   "street_number", "postal_code", "city", "date_time_format", "language", "language_is_custom", "created_at", "menu_preferences",
   "is_enabled", "is_service_user",
 ] as const;
+
+function coreAccountBirthday(value:unknown,legacy:boolean):string|null|undefined {
+  if(value===null)return null;
+  let date=value;
+  if(legacy&&(value instanceof Date||typeof value==="string"&&/^\d{4}-\d{2}-\d{2}T/.test(value))){
+    const parsed=value instanceof Date?value:new Date(value);
+    if(!Number.isFinite(parsed.getTime()))return undefined;
+    // Older snapshots serialized pg DATE as a local-midnight Date. Recover
+    // that civil date when the receiving timezone matches; otherwise use the
+    // original ISO date component. Current snapshots always carry a DATE string.
+    date=parsed.getHours()===0&&parsed.getMinutes()===0&&parsed.getSeconds()===0&&parsed.getMilliseconds()===0
+      ? [String(parsed.getFullYear()).padStart(4,"0"),String(parsed.getMonth()+1).padStart(2,"0"),String(parsed.getDate()).padStart(2,"0")].join("-")
+      : parsed.toISOString().slice(0,10);
+  }
+  if(typeof date!=="string"||!/^(?!0000-)\d{4}-\d{2}-\d{2}$/.test(date))return undefined;
+  const parsed=new Date(date+"T00:00:00.000Z");
+  return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===date?date:undefined;
+}
 
 function legacyCoreAccount(row: Record<string, unknown>) {
   const { is_enabled: _enabled, is_service_user: _serviceUser, ...account } = row;
@@ -146,7 +167,7 @@ function validParticipantUpdateSnapshot(tables: CoreSnapshot["tables"], departme
 function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: string) => string): CoreSnapshot | null {
   if (!input || typeof input !== "object") return null;
   const snapshot = input as CoreSnapshot;
-  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > corePrivacyConsentSnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
+  if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || snapshot.version > coreGuardianSupportSnapshotVersion || !snapshot.department || !snapshot.tables || !Array.isArray(snapshot.tables.contacts) || !Array.isArray(snapshot.tables.service_events) || !Array.isArray(snapshot.tables.church_groups)) return null;
   if (snapshot.version >= 38 && !Array.isArray(snapshot.tables.check_in_label_templates)) return null;
   if (snapshot.version >= 39 && snapshot.tables.check_in_label_templates?.some(row =>
     !Array.isArray(row.pickup_tag_ids) || row.pickup_tag_ids.length > 50 ||
@@ -192,6 +213,14 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     if ((tables.app_users ?? []).some(row => row && hasCoreMfaFields(row))) return null;
     tables.app_users = (tables.app_users ?? []).map(row => row ? legacyCoreAccount(row) : row);
   }
+  if(tables.app_users){
+    for(const account of tables.app_users){
+      if(!account||!Object.hasOwn(account,"birthday"))continue;
+      const birthday=coreAccountBirthday(account.birthday,snapshot.version<coreGuardianSupportSnapshotVersion);
+      if(birthday===undefined)return null;
+      account.birthday=birthday;
+    }
+  }
   let confidentiality: CoreConfidentialitySnapshot | undefined;
   if (snapshot.version >= coreConfidentialitySnapshotVersion) {
     try { confidentiality = normalizeCoreConfidentiality(snapshot.confidentiality, snapshot.sourceDepartmentId, tables.app_users ?? [], openDutyCalendarHash); }
@@ -202,6 +231,11 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     try { privacyConsent = normalizeCorePrivacyConsent(snapshot.privacyConsent,snapshot.sourceDepartmentId,tables.contacts ?? [],tables.app_users ?? [],openDutyCalendarHash); }
     catch { return null; }
   } else if (Object.hasOwn(snapshot,"privacyConsent")) return null;
+  let guardianSupport: CoreGuardianSupportSnapshot | undefined;
+  if (snapshot.version >= coreGuardianSupportSnapshotVersion) {
+    try { guardianSupport = normalizeCoreGuardianSupport(snapshot.guardianSupport,snapshot.sourceDepartmentId,tables.contacts ?? [],tables.app_users ?? [],tables.department_memberships ?? [],openDutyCalendarHash); }
+    catch { return null; }
+  } else if (Object.hasOwn(snapshot,"guardianSupport")) return null;
   const digestUserIds = new Set();
   for (const row of dutyDigestRows) {
     if (!row || row.department_id !== snapshot.sourceDepartmentId || !memberIds.has(row.user_id) || digestUserIds.has(row.user_id)
@@ -588,7 +622,7 @@ function normalizeSnapshot(input: unknown, openDutyCalendarHash?: (envelope: str
     requester_actor_id: row.requester_actor_id ?? row.requested_by ?? null,
     requester_actor_name: row.requester_actor_name ?? null,
   }));
-  return { ...snapshot, tables, ...(confidentiality ? { confidentiality } : {}), ...(privacyConsent ? { privacyConsent } : {}) };
+  return { ...snapshot, tables, ...(confidentiality ? { confidentiality } : {}), ...(privacyConsent ? { privacyConsent } : {}), ...(guardianSupport ? { guardianSupport } : {}) };
 }
 
 async function standbyReplicatedUserIds(client: Pick<PoolClient, "query">, departmentId: string) {
@@ -664,7 +698,7 @@ const exportQueries: Record<SnapshotTable, string> = {
   user_relationships: "SELECT relation.* FROM user_relationships relation WHERE relation.user_id IN (SELECT user_id FROM department_memberships WHERE department_id=$1) AND relation.related_user_id IN (SELECT user_id FROM department_memberships WHERE department_id=$1) ORDER BY relation.user_id,relation.related_user_id",
   // Account credentials and profile follow site membership. Server-wide roles
   // and permissions intentionally stay local to each installation.
-  app_users: `SELECT DISTINCT ${[...coreAccountColumns, ...coreMfaColumns].map(column => `account.${column}`).join(",")} FROM app_users account JOIN department_memberships member ON member.user_id=account.id WHERE member.department_id=$1 ORDER BY account.id`,
+  app_users: `SELECT DISTINCT ${[...coreAccountColumns, ...coreMfaColumns].map(column => column==="birthday"?"account.birthday::text AS birthday":`account.${column}`).join(",")} FROM app_users account JOIN department_memberships member ON member.user_id=account.id WHERE member.department_id=$1 ORDER BY account.id`,
 };
 
 const deleteQueries = [
@@ -769,7 +803,8 @@ async function collect(client: PoolClient, departmentId: string): Promise<CoreSn
   }
   const confidentiality = await collectCoreConfidentiality(client, departmentId, tables.app_users ?? []);
   const privacyConsent = await collectCorePrivacyConsent(client,departmentId,tables.contacts ?? [],tables.app_users ?? []);
-  return { version: corePrivacyConsentSnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables, confidentiality, privacyConsent };
+  const guardianSupport = await collectCoreGuardianSupport(client,departmentId,tables.contacts ?? [],tables.app_users ?? [],tables.department_memberships ?? []);
+  return { version: coreGuardianSupportSnapshotVersion, sourceDepartmentId: departmentId, department: department.rows[0], tables, confidentiality, privacyConsent, guardianSupport };
 }
 
 const dependentModuleRecords = [
@@ -855,7 +890,7 @@ async function countRecords(pool: Pool, departmentId: string) {
     await client.query("COMMIT");
     let mfaReady = true;
     try { assertCoreMfaExportAvailable(snapshot.tables.app_users ?? []); } catch { mfaReady = false; }
-    return { count: Object.values(snapshot.tables).reduce((total, rows) => total + (rows?.length ?? 0), 0) + (snapshot.confidentiality?.acceptances.length ?? 0) + (snapshot.privacyConsent?.records.length ?? 0), mfaReady };
+    return { count: Object.values(snapshot.tables).reduce((total, rows) => total + (rows?.length ?? 0), 0) + (snapshot.confidentiality?.acceptances.length ?? 0) + (snapshot.privacyConsent?.records.length ?? 0) + (snapshot.guardianSupport?.guardians.current.length ?? 0) + (snapshot.guardianSupport?.guardians.history.length ?? 0) + (snapshot.guardianSupport?.supportOperators.length ?? 0), mfaReady };
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
 }
@@ -863,7 +898,7 @@ async function countRecords(pool: Pool, departmentId: string) {
 export function registerCoreReplicationAdapter(pool: Pool) {
   return registerPlatformReplicationAdapter({
     moduleId: "core-site",
-    schemaVersion: corePrivacyConsentAdapterVersion,
+    schemaVersion: coreGuardianSupportAdapterVersion,
     inspect: async (departmentId, replication) => {
       const blockers = await dependentSnapshotBlockers(pool, departmentId, replication);
       const { count, mfaReady } = await countRecords(pool, departmentId);
@@ -887,6 +922,7 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         ? (snapshot.tables.app_users ?? []).map(row => protectCoreMfaAccount(row, seal)) : snapshot.tables.app_users;
       return { ...snapshot, ...(snapshot.confidentiality ? { confidentiality: protectCoreConfidentiality(snapshot.confidentiality,snapshot.sourceDepartmentId,seal) } : {}),
         ...(snapshot.privacyConsent ? { privacyConsent: protectCorePrivacyConsent(snapshot.privacyConsent,snapshot.sourceDepartmentId,seal) } : {}),
+        ...(snapshot.guardianSupport ? { guardianSupport: protectCoreGuardianSupport(snapshot.guardianSupport,snapshot.sourceDepartmentId,seal) } : {}),
         tables: { ...snapshot.tables, app_users: accounts, personal_duty_calendar_subscriptions: subscriptions.map(row => ({
         ...row, token_hash: { sealed: seal(String(row.token_hash)) },
       })) } };
@@ -911,6 +947,11 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         privacyConsent = normalizeCorePrivacyConsent(snapshot.privacyConsent,snapshot.sourceDepartmentId,snapshot.tables?.contacts ?? [],snapshot.tables?.app_users ?? []);
       } else if (snapshot && Object.hasOwn(snapshot,"privacyConsent")) throw new Error("The older Core snapshot contains unsupported personal-data consent state.");
       await validateCorePrivacyConsentTarget(client,departmentId,snapshot?.version ?? 0,privacyConsent,true);
+      let guardianSupport: CoreGuardianSupportSnapshot | undefined;
+      if ((snapshot?.version ?? 0) >= coreGuardianSupportSnapshotVersion && snapshot) {
+        guardianSupport = normalizeCoreGuardianSupport(snapshot.guardianSupport,snapshot.sourceDepartmentId,snapshot.tables?.contacts ?? [],snapshot.tables?.app_users ?? [],snapshot.tables?.department_memberships ?? []);
+      } else if (snapshot && Object.hasOwn(snapshot,"guardianSupport")) throw new Error("The older Core snapshot contains unsupported guardian or support-account state.");
+      await validateCoreGuardianSupportTarget(client,departmentId,snapshot?.version ?? 0,guardianSupport);
       const blockers = await dependentSnapshotBlockers(client, departmentId, replication);
       if (blockers.length) throw new Error(blockers.join(" "));
     },
@@ -924,6 +965,8 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       await validateCoreConfidentialityTarget(client,targetDepartmentId,snapshot.version,snapshot.confidentiality,true);
       await validateCorePrivacyConsentTarget(client,targetDepartmentId,snapshot.version,snapshot.privacyConsent,true);
       const priorPrivacyConsent = await readLocalPrivacyConsentRecords(client,targetDepartmentId);
+      await validateCoreGuardianSupportTarget(client,targetDepartmentId,snapshot.version,snapshot.guardianSupport);
+      const priorGuardians = await readLocalGuardians(client,targetDepartmentId);
       if (snapshot.version >= coreMfaSnapshotVersion) assertCoreMfaExportAvailable(tables.app_users ?? []);
       const priorReplicatedUsers = await standbyReplicatedUserIds(client, targetDepartmentId);
       let recordCount = 0;
@@ -1267,6 +1310,8 @@ export function registerCoreReplicationAdapter(pool: Pool) {
       }
       recordCount += await restoreCoreConfidentiality(client,targetDepartmentId,snapshot.version,snapshot.confidentiality,userIdMap);
       recordCount += await restoreCorePrivacyConsent(client,targetDepartmentId,snapshot.privacyConsent,priorPrivacyConsent,userIdMap);
+      recordCount += await restoreCoreGuardians(client,targetDepartmentId,snapshot.guardianSupport,priorGuardians,userIdMap);
+      recordCount += await restoreCoreSupportOperators(client,targetDepartmentId,snapshot.guardianSupport,userIdMap);
       await client.query("UPDATE sync_site_redundancy SET replicated_user_ids=$2::uuid[] WHERE department_id=$1 AND role='standby'", [targetDepartmentId, [...replicatedUserIds]]);
       return { recordCount };
     },
@@ -1280,6 +1325,9 @@ export function registerCoreReplicationAdapter(pool: Pool) {
         }
         if (!await verifyCorePrivacyConsent(client,departmentId,snapshot.version,snapshot.privacyConsent,userIdMap)) {
           return { ready: false, blockers: ["Personal-data consent evidence verification failed."] };
+        }
+        if (!await verifyCoreGuardianSupport(client,departmentId,snapshot.version,snapshot.guardianSupport,userIdMap)) {
+          return { ready: false, blockers: ["Guardian authorization or support-account verification failed."] };
         }
       } catch (error) {
         return { ready: false, blockers: [error instanceof Error ? error.message : "Confidentiality declaration acceptance verification failed."] };

@@ -1,4 +1,5 @@
 import { isPastorServiceRole, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
+import { Readable } from "node:stream";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { creationConsentProperties, creationConsentRequirements, prepareCreationConsent, writeCreationConsent, PrivacyConsentError } from "./person-creation-consent.js";
 import { websiteRedirectRequestPath } from "./modules/website-pages/redirect-path.js";
@@ -86,6 +87,7 @@ import { closeDatabase, departmentId, departmentName, initializeDatabase, instal
 import { confidentialityRequired, registerConfidentialityRoutes, sendConfidentialityRequired } from "./confidentiality-declaration.js";
 import { registerPrivacyConsentAdminRoutes } from "./privacy-consent.js";
 import { registerPrivacyConsentPromptRoutes } from "./privacy-consent-prompt.js";
+import { registerSupportAdministrationRoutes } from "./support-administration.js";
 import { VideoWorkerSupervisor } from "./modules/video-steffisburg/worker-supervisor.js";
 import { getRegisteredServerModuleCatalog, getRegisteredServerModuleIds, getRequiredModuleDependencies, getRequiredServerModuleIds, installSiteWriteFenceTriggers, isServerModuleEnabled, onServerModuleActivationChange, registerServerModules, setServerModuleEnabled } from "./modules/module-sdk.js";
 import { registerCoreReplicationAdapter } from "./core-replication.js";
@@ -240,6 +242,17 @@ function clearSessionCookie(reply: { header: (name: string, value: string) => un
 }
 
 type SessionUser = AuthenticatedUser & { mfaRevision: number; mfaVerified: boolean };
+type SupportAccessRow = { support_managed: boolean; support_access_deadline: Date | null; support_access_remaining_ms: number | null };
+function supportAccessColumns(alias: "u" | "app_users") {
+  return `${alias}.support_managed, account_support_access_deadline(${alias}.id) AS support_access_deadline,
+    CASE WHEN ${alias}.support_managed THEN GREATEST(0,EXTRACT(EPOCH FROM (account_support_access_deadline(${alias}.id)-clock_timestamp()))*1000)::double precision END AS support_access_remaining_ms`;
+}
+function supportAccessFields(row: SupportAccessRow) {
+  if (!row.support_managed) return {};
+  if (!row.support_access_deadline || !row.support_access_remaining_ms || row.support_access_remaining_ms<=0) return null;
+  return { supportAccessExpiresAt:row.support_access_deadline.toISOString(),supportAccessRemainingMs:row.support_access_remaining_ms };
+}
+
 type MfaPolicyRow = { mfa_required: boolean; mfa_group_required: boolean; mfa_person_required: boolean; mfa_enabled: boolean };
 function mfaPolicyColumns(alias: "u" | "app_users") {
   return `${alias}.mfa_required, account_group_mfa_required(${alias}.id) AS mfa_group_required, account_person_mfa_required(${alias}.id) AS mfa_person_required, ${alias}.mfa_secret IS NOT NULL AS mfa_enabled`;
@@ -260,8 +273,9 @@ async function currentUser(token: string | undefined): Promise<SessionUser | nul
          FROM auth_sessions s
         WHERE s.token_hash = $1 AND s.expires_at > now() AND u.id = s.user_id
           AND u.is_enabled AND NOT u.is_service_user AND s.mfa_revision = u.mfa_revision
+          AND account_support_access_allowed(u.id)
           AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("u")} AND u.mfa_secret IS NULL))
-        RETURNING u.id, u.email, u.username, u.display_name, u.role, u.server_permissions, u.must_change_password, u.can_change_password, u.date_time_format, u.language, u.language_is_custom, u.menu_preferences, ${mfaPolicyColumns("u")}, s.mfa_revision, s.mfa_verified, account_confidentiality_required(u.id) AS confidentiality_required, s.id AS session_id
+        RETURNING u.id, u.email, u.username, u.display_name, u.role, u.server_permissions, u.must_change_password, u.can_change_password, u.date_time_format, u.language, u.language_is_custom, u.menu_preferences, ${mfaPolicyColumns("u")}, s.mfa_revision, s.mfa_verified, account_confidentiality_required(u.id) AS confidentiality_required, ${supportAccessColumns("u")}, s.id AS session_id
      ), touched_session AS (
        UPDATE auth_sessions s SET last_seen_at=now()
          FROM active_account u
@@ -272,7 +286,8 @@ async function currentUser(token: string | undefined): Promise<SessionUser | nul
     [hashToken(token)],
   );
   const row = result.rows[0];
-  return row ? { id: row.id, ...(row.email ? { email: row.email } : {}), username: row.username, displayName: row.display_name, role: row.role, mustChangePassword: row.must_change_password && row.can_change_password, canChangePassword: row.can_change_password, dateTimeFormat: row.date_time_format, language: row.language, languageIsCustom: row.language_is_custom, menuPreferences: row.menu_preferences, serverPermissions: serverPermissionsForUser(row.role, row.server_permissions), ...mfaPolicyFields(row), mfaRevision: row.mfa_revision, mfaVerified: row.mfa_verified, confidentialityRequired: row.confidentiality_required } : null;
+  const support = row ? supportAccessFields(row) : null;
+  return row && support ? { ...support, id: row.id, ...(row.email ? { email: row.email } : {}), username: row.username, displayName: row.display_name, role: row.role, mustChangePassword: row.must_change_password && row.can_change_password, canChangePassword: row.can_change_password, dateTimeFormat: row.date_time_format, language: row.language, languageIsCustom: row.language_is_custom, menuPreferences: row.menu_preferences, serverPermissions: serverPermissionsForUser(row.role, row.server_permissions), ...mfaPolicyFields(row), mfaRevision: row.mfa_revision, mfaVerified: row.mfa_verified, confidentialityRequired: row.confidentiality_required } : null;
 }
 
 function newApiKey() {
@@ -292,12 +307,15 @@ async function currentApiKeyUser(token: string | undefined, requestPath: string)
   if (row?.signage_display_account && !/^\/api\/signage\/device\//.test(requestPath)) return null;
   if (!row || !row.is_enabled || (!row.is_service_user && row.role !== "server_admin" && !(row.server_permissions ?? []).includes("server_api"))) return null;
   if (!row.is_service_user && (row.must_change_password || (mfaPolicyFields(row).mfaRequired && !row.mfa_enabled))) return null;
-  const active = await pool.query<{ confidentiality_required: boolean }>(
-    `UPDATE app_users SET last_active_at=now() WHERE id=$1 AND api_key_hash=$2 AND is_enabled AND (is_service_user OR (NOT must_change_password AND (NOT ${mfaRequirementSql("app_users")} OR mfa_secret IS NOT NULL))) RETURNING account_confidentiality_required(id) AS confidentiality_required`,
+  const active = await pool.query<SupportAccessRow & { confidentiality_required: boolean }>(
+    `UPDATE app_users SET last_active_at=now() WHERE id=$1 AND api_key_hash=$2 AND is_enabled AND account_support_access_allowed(id) AND (is_service_user OR (NOT must_change_password AND (NOT ${mfaRequirementSql("app_users")} OR mfa_secret IS NOT NULL))) RETURNING account_confidentiality_required(id) AS confidentiality_required, ${supportAccessColumns("app_users")}`,
     [row.id, hashToken(token)],
   );
-  if (!active.rowCount) return null;
+  if (!active.rowCount || !active.rows[0]) return null;
+  const support = supportAccessFields(active.rows[0]);
+  if (!support) return null;
   return {
+    ...support,
     id: row.id,
     ...(row.email ? { email: row.email } : {}),
     username: row.username,
@@ -349,7 +367,7 @@ async function validateAccountSecuritySession(request: FastifyRequest, client: P
   if (!grant || !hasLocationPermission(grant.role, grant.permissions, permission)) return false;
   const session = await client.query(
     `SELECT s.id FROM auth_sessions s JOIN app_users u ON u.id=s.user_id
-       WHERE u.id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision
+       WHERE u.id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision AND account_support_access_allowed(u.id)
          AND NOT account_confidentiality_required(u.id)
          AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("u")} AND u.mfa_secret IS NULL))
        FOR SHARE OF s`,
@@ -443,26 +461,46 @@ function requireServerPermission(request: FastifyRequest, reply: FastifyReply, p
   return false;
 }
 
-async function createSession(userId: string, request: FastifyRequest, reply: { header: (name: string, value: string) => unknown }, secure: boolean, verifiedPasswordHash?: string, mfaRevision = 0, mfaVerified = false) {
+async function createSession(userId: string, request: FastifyRequest, reply: { header: (name: string, value: string) => unknown }, secure: boolean, verifiedPasswordHash?: string, mfaRevision = 0, mfaVerified = false, supportGeneration:string|null = null) {
   const token = randomBytes(32).toString("base64url");
   const sessionId = randomUUID();
   const userAgent = typeof request.headers["user-agent"] === "string" ? request.headers["user-agent"].slice(0, 512) : "Unknown browser";
   const clientIp = typeof request.ip === "string" && request.ip.length <= 64 ? request.ip : null;
-  const created = await pool!.query(
-    `WITH eligible_user AS (
-       UPDATE app_users SET last_active_at = now()
-       WHERE id = $2 AND is_enabled AND NOT is_service_user AND ($7::text IS NULL OR password_hash = $7)
-         AND mfa_revision = $8 AND (($9::boolean AND mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("app_users")} AND mfa_secret IS NULL))
-       RETURNING id
-     )
-     INSERT INTO auth_sessions (id, user_id, token_hash, expires_at, user_agent, last_seen_at, client_ip, mfa_revision, mfa_verified)
-     SELECT $1, id, $3, now() + ($4 * interval '1 second'), $5, now(), $6, $8, $9 FROM eligible_user`,
-    [sessionId, userId, hashToken(token), sessionLifetimeSeconds, userAgent, clientIp, verifiedPasswordHash ?? null, mfaRevision, mfaVerified],
-  );
-  if (!created.rowCount) return false;
-  if (clientIp) refreshSessionDnsName(sessionId, clientIp);
-  setSessionCookie(reply, token, secure, sessionCookieNameFor(request));
-  return { csrfToken: moduleCsrfToken(token) };
+  const client = await pool!.connect();
+  let support: ReturnType<typeof supportAccessFields> = null;
+  try {
+    await client.query("BEGIN");
+    // Grant changes lock this account and revoke its old credentials. A
+    // verified password/factor from a different grant must not mint a session.
+    await client.query("SELECT id FROM app_users WHERE id=$1 FOR UPDATE",[userId]);
+    const created = await client.query<SupportAccessRow>(
+      `WITH eligible_user AS (
+         UPDATE app_users SET last_active_at = now()
+         WHERE id = $2 AND is_enabled AND NOT is_service_user AND ($7::text IS NULL OR password_hash = $7)
+           AND account_support_access_allowed(id) AND account_support_access_generation(id) IS NOT DISTINCT FROM $10::text
+           AND mfa_revision = $8 AND (($9::boolean AND mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("app_users")} AND mfa_secret IS NULL))
+         RETURNING id,support_managed,account_support_access_deadline(id) AS support_access_deadline
+       ), inserted AS (
+         INSERT INTO auth_sessions (id, user_id, token_hash, expires_at, user_agent, last_seen_at, client_ip, mfa_revision, mfa_verified)
+         SELECT $1,id,$3,LEAST(now()+($4*interval '1 second'),COALESCE(support_access_deadline,'infinity'::timestamptz)),$5,now(),$6,$8,$9
+         FROM eligible_user WHERE NOT support_managed OR support_access_deadline>clock_timestamp()
+         RETURNING user_id
+       )
+       SELECT e.support_managed,e.support_access_deadline,
+         CASE WHEN e.support_managed THEN GREATEST(0,EXTRACT(EPOCH FROM (e.support_access_deadline-clock_timestamp()))*1000)::double precision END AS support_access_remaining_ms
+       FROM eligible_user e JOIN inserted i ON i.user_id=e.id`,
+      [sessionId,userId,hashToken(token),sessionLifetimeSeconds,userAgent,clientIp,verifiedPasswordHash??null,mfaRevision,mfaVerified,supportGeneration],
+    );
+    support = created.rows[0] ? supportAccessFields(created.rows[0]) : null;
+    if (!support) { await client.query("ROLLBACK"); return false; }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(()=>undefined);
+    throw error;
+  } finally { client.release(); }
+  if (clientIp) refreshSessionDnsName(sessionId,clientIp);
+  setSessionCookie(reply,token,secure,sessionCookieNameFor(request));
+  return { csrfToken:moduleCsrfToken(token),...support };
 }
 
 const pendingSessionDnsLookups = new Set<string>();
@@ -556,8 +594,12 @@ const realtime = new RealtimeHub(
     }
     const cookieName = allowHttpFallback && protocol === "http" ? `${sessionCookieName}_http` : sessionCookieName;
     const token = cookieValue(request.headers.cookie, cookieName);
+    const started=performance.now();
     const user = await currentUser(token);
-    return user && !user.mustChangePassword && !user.confidentialityRequired && token ? { id: user.id, role: user.role, sessionHash: hashToken(token) } : null;
+    if (!user || user.mustChangePassword || user.confidentialityRequired || !token) return null;
+    const accessDeadline = user.supportAccessRemainingMs===undefined ? undefined : started+user.supportAccessRemainingMs;
+    if (accessDeadline!==undefined && accessDeadline<=performance.now()) return null;
+    return {id:user.id,role:user.role,sessionHash:hashToken(token),accessDeadline};
   },
   async (identity, selectedDepartmentId) => {
     if (!pool || !databaseReady) return false;
@@ -568,7 +610,7 @@ const realtime = new RealtimeHub(
        JOIN auth_sessions s ON s.user_id=u.id
        WHERE membership.department_id=$1 AND u.id=$2 AND s.token_hash=$3 AND s.expires_at>now()
          AND u.is_enabled AND NOT u.is_service_user AND NOT (u.must_change_password AND u.can_change_password)
-         AND NOT account_confidentiality_required(u.id)
+         AND NOT account_confidentiality_required(u.id) AND account_support_access_allowed(u.id)
          AND s.mfa_revision=u.mfa_revision AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("u")} AND u.mfa_secret IS NULL))`,
       [selectedDepartmentId, identity.id, identity.sessionHash],
     );
@@ -642,6 +684,62 @@ const publicWebsitePeoplePath = /^\/api\/public\/people-records\/website-people\
 const publicWebsiteGroupsPath = /^\/api\/public\/community\/website-groups\/[^/]+(?:\/groups\/[^/]+|\/images\/(?:linked|manual)\/[^/]+)?$/;
 const publicExternalFeedPath = /^\/api\/public\/community-feed\/external\/groups(?:\/[^/]+\/posts)?$/;
 
+const activeSupportStreams=new Map<string,Set<()=>void>>();
+
+function disconnectSupportStreams(userId:string) {
+  const streams=activeSupportStreams.get(userId);
+  if (!streams) return;
+  activeSupportStreams.delete(userId);
+  for (const stop of streams) stop();
+}
+
+function trackSupportStream(userId:string,payload:Readable,reply:FastifyReply,remaining:number) {
+  const streams=activeSupportStreams.get(userId)??new Set<()=>void>();
+  const stop=()=>{clear();payload.destroy();reply.raw.destroy();};
+  const cutoff=setTimeout(stop,Math.max(1,Math.ceil(remaining)));
+  cutoff.unref();
+  function clear() {
+    clearTimeout(cutoff);
+    streams.delete(stop);
+    if (streams.size===0 && activeSupportStreams.get(userId)===streams) activeSupportStreams.delete(userId);
+  }
+  streams.add(stop);
+  activeSupportStreams.set(userId,streams);
+  payload.once("close",clear);
+  reply.raw.once("finish",clear);
+  reply.raw.once("close",clear);
+  return clear;
+}
+
+async function revalidateSupportResponse(request:FastifyRequest) {
+  const original=request.authenticatedUser;
+  if (!original?.supportAccessExpiresAt||!pool) return null;
+  const authorization=request.headers.authorization;
+  const bearer=typeof authorization==="string"&&authorization.startsWith("Bearer sc_") ? authorization.slice(7) : undefined;
+  const token=bearer??cookieValue(request.headers.cookie,sessionCookieNameFor(request));
+  if (!token) return null;
+  const started=performance.now();
+  const predicate=bearer
+    ? `u.api_key_hash=$2 AND 'server_api'=ANY(u.server_permissions)
+       AND (NOT ${mfaRequirementSql("u")} OR u.mfa_secret IS NOT NULL)`
+    : `EXISTS(SELECT 1 FROM auth_sessions session WHERE session.user_id=u.id AND session.token_hash=$2
+       AND session.expires_at>clock_timestamp() AND session.mfa_revision=u.mfa_revision
+       AND ((session.mfa_verified AND u.mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("u")} AND u.mfa_secret IS NULL)))`;
+  try {
+    const {rows:[row]}=await pool.query<SupportAccessRow>(
+      `SELECT ${supportAccessColumns("u")} FROM app_users u
+       WHERE u.id=$1 AND u.is_enabled AND u.support_managed AND NOT u.is_service_user
+         AND NOT (u.must_change_password AND u.can_change_password) AND NOT account_confidentiality_required(u.id)
+         AND account_support_access_allowed(u.id) AND ${predicate}`,[original.id,hashToken(token)],
+    );
+    if (!row) return null;
+    const fields=supportAccessFields(row);
+    if (!fields || fields.supportAccessExpiresAt!==original.supportAccessExpiresAt || !fields.supportAccessRemainingMs) return null;
+    const remaining=started+fields.supportAccessRemainingMs-performance.now();
+    return remaining>0 ? remaining:null;
+  } catch { return null; }
+}
+
 app.addHook("onSend", async (request, reply, payload) => {
   reply.header("X-Content-Type-Options", "nosniff");
   const pathname = new URL(request.url, "http://localhost").pathname;
@@ -655,6 +753,22 @@ app.addHook("onSend", async (request, reply, payload) => {
   }
   reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   if (process.env.NODE_ENV === "production" && !directHttpMode && !allowHttpFallback && request.protocol === "https") reply.header("Strict-Transport-Security", "max-age=31536000");
+  if (request.authenticatedUser?.supportAccessExpiresAt) {
+    const remaining=await revalidateSupportResponse(request);
+    const deny=()=>{
+      if (payload instanceof Readable) payload.destroy();
+      for (const header of ["Content-Length","Content-Disposition","Content-Encoding","ETag","Last-Modified","Location"]) reply.removeHeader(header);
+      reply.code(401).type("application/json").header("Cache-Control","no-store");
+      return JSON.stringify({error:"Temporary support access has expired or was revoked."});
+    };
+    if (remaining===null) return deny();
+    if (payload instanceof Readable) {
+      // Register before a fresh check so revocation cannot slip between the
+      // response authorization and the stream becoming visible to the cutoff.
+      const clear=trackSupportStream(request.authenticatedUser.id,payload,reply,remaining);
+      if (await revalidateSupportResponse(request)===null) {clear();return deny();}
+    }
+  }
   return payload;
 });
 
@@ -670,7 +784,7 @@ app.addHook("preHandler", async (request, reply) => {
   const publicWebsiteForm = request.method === "POST" && (websiteContactFormSubmissionPath.test(requestPath) || websitePrivateContactPath.test(requestPath) || websitePageUnlockPath.test(requestPath));
   if (!publicWebsiteForm && new Set(["POST", "PUT", "PATCH", "DELETE"]).has(request.method.toUpperCase()) && pool && databaseReady) {
     const path = new URL(request.url, "http://localhost").pathname;
-    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/") || path === "/api/admin/confidentiality" || path === "/api/admin/privacy-consent" || path.startsWith("/api/admin/legal-documents");
+    const localServerSettings = path.startsWith("/api/installation/") || path.startsWith("/api/settings/") || path.startsWith("/api/auth/") || path === "/api/admin/confidentiality" || path === "/api/admin/privacy-consent" || path.startsWith("/api/admin/support-access") || path.startsWith("/api/admin/legal-documents");
     const replicatedAccountWrite = path === "/api/auth/change-password" || path === "/api/auth/preferences";
     const redundancyControl = path.startsWith("/api/modules/sync/federation/redundancy/");
     const externalWebhook = path === "/api/webhooks/resend";
@@ -1844,7 +1958,7 @@ app.put<{ Params: { kind: LegalDocumentKind }; Body: LegalDocumentInput }>("/api
     if (!account.rowCount) { await client.query("ROLLBACK"); return reply.code(403).send({ error: "Account management access changed." }); }
     const session = await client.query(
       `SELECT s.id FROM auth_sessions s JOIN app_users u ON u.id=s.user_id
-       WHERE s.user_id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision
+       WHERE s.user_id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision AND account_support_access_allowed(u.id)
          AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR (NOT ${mfaRequirementSql("u")} AND u.mfa_secret IS NULL))
          AND NOT account_confidentiality_required(u.id) FOR SHARE OF s`, [user.id, hashToken(token)],
     );
@@ -2034,6 +2148,19 @@ registerPrivacyConsentPromptRoutes(app, {
   activeDepartment: (request,reply) => activeDepartmentId(request,reply),
   lockDepartmentForWrite,
 });
+registerSupportAdministrationRoutes(app, {
+  ...privacyConsentRouteContext,
+  reauthenticate: async (request,reply,user,password,code,sessionHash) => {
+    const actor=await currentUser(cookieValue(request.headers.cookie,sessionCookieNameFor(request)));
+    if (!actor || actor.id!==user.id) {reply.code(403).send({error:"A current administrator browser session is required."});return null;}
+    const passwordHash=await mfaPasswordHash(actor,password,reply);
+    if(!passwordHash)return null;
+    const verified=await verifyMfaForSensitiveAction(pool!,actor.id,passwordHash,actor.mfaRevision,code,sessionHash);
+    if(verified.status!=="verified"){sendMfaFailure(reply,verified);return null;}
+    return {passwordHash:verified.passwordHash,mfaRevision:actor.mfaRevision};
+  },
+  disconnectUser: userId=>{realtime.disconnectUser(userId);disconnectSupportStreams(userId);},
+});
 
 app.get("/api/auth/status", async (request, reply): Promise<AuthStatus | { error: string }> => {
   reply.header("Cache-Control", "no-store");
@@ -2132,7 +2259,7 @@ app.post("/api/auth/api-key", async (request, reply) => {
     await client.query("SELECT id FROM app_users WHERE id=$1 FOR UPDATE", [user.id]);
     const updated = await client.query(
       `UPDATE app_users SET api_key_hash=$2 WHERE id=$1 AND mfa_revision=$3 AND is_enabled AND NOT is_service_user
-         AND NOT account_confidentiality_required(app_users.id)
+         AND NOT account_confidentiality_required(app_users.id) AND account_support_access_allowed(app_users.id)
          AND NOT (must_change_password AND can_change_password)
          AND (role='server_admin' OR COALESCE('server_api'=ANY(server_permissions),false))
          AND EXISTS (SELECT 1 FROM auth_sessions s WHERE s.user_id=app_users.id AND s.token_hash=$4 AND s.expires_at>clock_timestamp()
@@ -2316,10 +2443,12 @@ app.post<{ Body: LoginCredentials }>("/api/auth/login", {
     return { mfaEnrollment: await mfaEnrollmentResponse(challenge) };
   }
   if (challenge.status !== "not_required") return sendMfaFailure(reply, challenge);
-  if (!await createSession(user.id, request, reply, request.protocol === "https", challenge.passwordHash, challenge.mfaRevision)) {
+  const session = await createSession(user.id,request,reply,request.protocol==="https",challenge.passwordHash,challenge.mfaRevision,false,challenge.supportGeneration);
+  if (!session) {
     return reply.code(401).send({ error: "Username, email, or password is incorrect." });
   }
-  return { user: { ...user, mfaEnabled: false, mfaRequired: false, mfaDirectRequired: false, mfaGroupRequired: false, mfaPersonRequired: false, confidentialityRequired: await confidentialityRequired(pool,user.id) } };
+  const {csrfToken:_csrf,...support} = session;
+  return { user: { ...user,...support, mfaEnabled: false, mfaRequired: false, mfaDirectRequired: false, mfaGroupRequired: false, mfaPersonRequired: false, confidentialityRequired: await confidentialityRequired(pool,user.id) } };
 });
 
 type EnrollmentChallenge = Extract<MfaChallengeResult, { status: "challenge" }>;
@@ -2356,7 +2485,7 @@ async function finishMfaLogin(request: FastifyRequest<{ Body: MfaCompletionBody 
   if (!databaseReady || !pool) return reply.code(503).send({ error: "The account database is unavailable." });
   const result = await completeMfaChallenge(pool, request.body.token, request.body.code, mode);
   if (result.status !== "verified") return sendMfaFailure(reply, result);
-  if (mode === "required_enrollment") realtime.disconnectUser(result.userId);
+  if (mode === "required_enrollment") {realtime.disconnectUser(result.userId);disconnectSupportStreams(result.userId);}
   const account = await pool.query(
     `SELECT id,email,username,display_name,role,server_permissions,must_change_password,can_change_password,date_time_format,language,language_is_custom,menu_preferences,
             ${mfaPolicyColumns("app_users")} FROM app_users
@@ -2364,11 +2493,13 @@ async function finishMfaLogin(request: FastifyRequest<{ Body: MfaCompletionBody 
     [result.userId, result.passwordHash, result.mfaRevision],
   );
   const row = account.rows[0];
-  if (!row || !await createSession(row.id, request, reply, request.protocol === "https", result.passwordHash, result.mfaRevision, true)) {
+  const session = row && await createSession(row.id,request,reply,request.protocol==="https",result.passwordHash,result.mfaRevision,true,result.supportGeneration);
+  if (!row || !session) {
     return sendMfaFailure(reply, { status: "stale" });
   }
   const user: AuthenticatedUser = { id: row.id, ...(row.email ? { email: row.email } : {}), username: row.username, displayName: row.display_name, role: row.role, mustChangePassword: row.must_change_password && row.can_change_password, canChangePassword: row.can_change_password, dateTimeFormat: row.date_time_format, language: row.language, languageIsCustom: row.language_is_custom, menuPreferences: row.menu_preferences, serverPermissions: serverPermissionsForUser(row.role, row.server_permissions), ...mfaPolicyFields(row) };
-  return { user: { ...user, confidentialityRequired: await confidentialityRequired(pool,user.id) }, ...(result.recoveryCodes ? { recoveryCodes: result.recoveryCodes } : {}) };
+  const {csrfToken:_csrf,...support}=session;
+  return { user: { ...user,...support, confidentialityRequired: await confidentialityRequired(pool,user.id) }, ...(result.recoveryCodes ? { recoveryCodes: result.recoveryCodes } : {}) };
 }
 
 app.post<{ Body: MfaCompletionBody }>("/api/auth/mfa/complete-login", { schema: mfaCompletionSchema }, (request, reply) => finishMfaLogin(request, reply, "login"));
@@ -2398,7 +2529,7 @@ async function mfaPasswordHash(user: SessionUser, password: string, reply: Fasti
     sendMfaFailure(reply, { status: "locked", retryAfterSeconds: Math.ceil((previous.resetAt - now) / 1000) });
     return null;
   }
-  const result = await pool!.query("SELECT password_hash, is_demo_account FROM app_users WHERE id=$1 AND mfa_revision=$2 AND is_enabled AND NOT is_service_user", [user.id, user.mfaRevision]);
+  const result = await pool!.query("SELECT password_hash, is_demo_account FROM app_users WHERE id=$1 AND mfa_revision=$2 AND is_enabled AND NOT is_service_user AND account_support_access_allowed(id)", [user.id, user.mfaRevision]);
   const row = result.rows[0];
   const latest = failedLogins.get(key);
   if (latest && latest.resetAt > now && latest.count >= 5) {
@@ -2442,7 +2573,8 @@ app.post<{ Body: { password: string } }>("/api/auth/mfa/setup", {
 async function finishMfaSettings(request: FastifyRequest, reply: FastifyReply, result: MfaVerified | MfaFailure) {
   if (result.status !== "verified") return sendMfaFailure(reply, result);
   realtime.disconnectUser(result.userId);
-  const session = await createSession(result.userId, request, reply, request.protocol === "https", result.passwordHash, result.mfaRevision, true);
+  disconnectSupportStreams(result.userId);
+  const session = await createSession(result.userId,request,reply,request.protocol==="https",result.passwordHash,result.mfaRevision,true,result.supportGeneration);
   if (!session) return sendMfaFailure(reply, { status: "stale" });
   const status = await mfaSettingsMetadata(result.userId);
   if (!status || status.revision !== result.mfaRevision) return sendMfaFailure(reply, { status: "stale" });
@@ -2472,8 +2604,9 @@ app.post("/api/auth/logout", async (request, reply) => {
   const token = cookieValue(request.headers.cookie, sessionCookieNameFor(request));
   if (pool && token) {
     const sessionHash = hashToken(token);
-    await pool.query("DELETE FROM auth_sessions WHERE token_hash = $1", [sessionHash]);
+    const revoked=await pool.query<{user_id:string}>("DELETE FROM auth_sessions WHERE token_hash=$1 RETURNING user_id",[sessionHash]);
     realtime.disconnectSession(sessionHash);
+    if (revoked.rows[0]) disconnectSupportStreams(revoked.rows[0].user_id);
   }
   clearSessionCookie(reply, request.protocol === "https", sessionCookieNameFor(request));
   return { ok: true };
@@ -2495,19 +2628,20 @@ app.post<{ Body: { password: string } }>("/api/auth/change-password", {
   const sessionHash = hashToken(token);
   const client = await pool.connect();
   let changedUser: SessionUser | null = null;
+  let supportGeneration: string|null = null;
   try {
     await client.query("BEGIN");
     // Account first, session second: MFA enrollment/reset and password resets
     // take the same account lock before they invalidate sessions.
     const { rows: [account] } = await client.query(`
-      SELECT id,is_enabled,is_service_user,can_change_password,mfa_revision,${mfaPolicyColumns("app_users")} FROM app_users WHERE id=$1 FOR UPDATE`, [user.id]);
-    if (!account || !account.is_enabled || account.is_service_user || account.mfa_revision !== user.mfaRevision) {
+      SELECT id,is_enabled,is_service_user,can_change_password,mfa_revision,account_support_access_allowed(id) AS support_allowed,account_support_access_generation(id) AS support_generation,${mfaPolicyColumns("app_users")} FROM app_users WHERE id=$1 FOR UPDATE`, [user.id]);
+    if (!account || !account.is_enabled || account.is_service_user || !account.support_allowed || account.mfa_revision !== user.mfaRevision) {
       await client.query("ROLLBACK");
       return reply.code(401).send({ error: "Sign in to continue." });
     }
     const { rows: [session] } = await client.query(`
       SELECT mfa_verified FROM auth_sessions WHERE user_id=$1 AND token_hash=$2
-        AND mfa_revision=$3 AND expires_at>clock_timestamp() FOR UPDATE`, [user.id, sessionHash, account.mfa_revision]);
+        AND mfa_revision=$3 AND expires_at>clock_timestamp() AND account_support_access_allowed(user_id) AND account_support_access_generation(user_id) IS NOT DISTINCT FROM $4::text FOR UPDATE`, [user.id, sessionHash, account.mfa_revision,account.support_generation]);
     if (!session || (!(session.mfa_verified && account.mfa_enabled) && (mfaPolicyFields(account).mfaRequired || account.mfa_enabled))) {
       await client.query("ROLLBACK");
       return reply.code(401).send({ error: "Sign in to continue." });
@@ -2517,9 +2651,11 @@ app.post<{ Body: { password: string } }>("/api/auth/change-password", {
       return reply.code(403).send({ error: "Password changes are disabled for this account." });
     }
     const { rows: [row] } = await client.query(
-      "UPDATE app_users SET password_hash=$2,must_change_password=false WHERE id=$1 RETURNING id,email,username,display_name,role,server_permissions,date_time_format,language,language_is_custom,menu_preferences",
-      [user.id, passwordHash],
+      "UPDATE app_users SET password_hash=$2,must_change_password=false WHERE id=$1 AND account_support_access_allowed(id) AND account_support_access_generation(id) IS NOT DISTINCT FROM $3::text RETURNING id,email,username,display_name,role,server_permissions,date_time_format,language,language_is_custom,menu_preferences",
+      [user.id, passwordHash,account.support_generation],
     );
+    if (!row) { await client.query("ROLLBACK"); return reply.code(401).send({error:"Sign in to continue."}); }
+    supportGeneration=account.support_generation;
     await client.query("DELETE FROM auth_sessions WHERE user_id=$1", [user.id]);
     await client.query("DELETE FROM auth_mfa_pending WHERE user_id=$1", [user.id]);
     await client.query("COMMIT");
@@ -2541,11 +2677,14 @@ app.post<{ Body: { password: string } }>("/api/auth/change-password", {
   } finally { client.release(); }
   if (!changedUser) return reply.code(401).send({ error: "Sign in to continue." });
   realtime.disconnectUser(changedUser.id);
+  disconnectSupportStreams(changedUser.id);
   const { mfaRevision, mfaVerified, ...publicUser } = changedUser;
-  if (!await createSession(changedUser.id, request, reply, request.protocol === "https", passwordHash, mfaRevision, mfaVerified)) {
+  const session=await createSession(changedUser.id,request,reply,request.protocol==="https",passwordHash,mfaRevision,mfaVerified,supportGeneration);
+  if (!session) {
     return reply.code(401).send({ error: "Sign in to continue." });
   }
-  return { user: { ...publicUser, confidentialityRequired: await confidentialityRequired(pool,publicUser.id) } };
+  const {csrfToken:_csrf,...support}=session;
+  return { user: { ...publicUser,...support, confidentialityRequired: await confidentialityRequired(pool,publicUser.id) } };
 });
 
 app.put<{ Body: { dateTimeFormat?: import("@smart-church/contracts").DateTimeFormat; language?: import("@smart-church/contracts").UserLanguage | null; menuPreferences?: import("@smart-church/contracts").UserMenuPreferences } }>("/api/auth/preferences", {
@@ -2632,6 +2771,7 @@ app.delete<{ Params: { id: string } }>("/api/auth/sessions/:id", {
   );
   if (!revoked.rowCount) return reply.code(404).send({ error: "This sign-in session could not be found." });
   realtime.disconnectSession(revoked.rows[0].token_hash);
+  disconnectSupportStreams(user.id);
   const current = revoked.rows[0].token_hash === hashToken(token);
   if (current) clearSessionCookie(reply, request.protocol === "https", sessionCookieNameFor(request));
   return { revoked: true, current };
@@ -2701,10 +2841,14 @@ app.put<{ Params: { userId: string }; Body: { role: "site_admin" | "member"; per
       await client.query("ROLLBACK");
       return reply.code(403).send({ error: "Site administrator access is required for this action." });
     }
-    const target = await client.query<{ id: string; display_name: string }>("SELECT id,display_name FROM app_users WHERE id = $1", [request.params.userId]);
+    const target = await client.query<{ id: string; display_name: string; support_managed:boolean }>("SELECT id,display_name,support_managed FROM app_users WHERE id=$1 FOR UPDATE", [request.params.userId]);
     if (!target.rowCount) {
       await client.query("ROLLBACK");
       return reply.code(404).send({ error: "This account could not be found on this server." });
+    }
+    if (target.rows[0].support_managed && request.body.role==="site_admin") {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({error:"Managed support operators can only have member-level location access."});
     }
     const current = await readLocationAccessGrants(client, request.params.userId, selectedDepartmentId);
     if (current[0]?.role === "site_admin" && request.body.role !== "site_admin") {
@@ -2843,7 +2987,7 @@ app.put<{ Params: { id: string }; Body: { required: boolean; expectedRevision: n
   if (!actor) return reply;
   const result = await setMfaRequired(pool!, request.params.id, request.body.required, request.body.expectedRevision, actor.id, actor.mfaRevision, hashToken(cookieValue(request.headers.cookie, sessionCookieNameFor(request))!));
   if (result.status !== "updated") return sendMfaFailure(reply, result);
-  if (result.mfaRevision !== request.body.expectedRevision) realtime.disconnectUser(request.params.id);
+  if (result.mfaRevision !== request.body.expectedRevision) {realtime.disconnectUser(request.params.id);disconnectSupportStreams(request.params.id);}
   return mfaSettingsMetadata(request.params.id);
 });
 
@@ -2860,6 +3004,7 @@ app.post<{ Params: { id: string }; Body: { expectedRevision: number; password: s
   const result = await resetMfa(pool!, request.params.id, request.body.expectedRevision, actor.id, actor.mfaRevision, verified.passwordHash, hashToken(cookieValue(request.headers.cookie, sessionCookieNameFor(request))!));
   if (result.status !== "updated") return sendMfaFailure(reply, result);
   realtime.disconnectUser(request.params.id);
+    disconnectSupportStreams(request.params.id);
   return mfaSettingsMetadata(request.params.id);
 });
 
@@ -2884,7 +3029,13 @@ app.post<{ Params: { id: string }; Body: { enabled: boolean } }>("/api/users/:id
     return { enabled: false };
   }
   const apiKey = newApiKey();
-  await pool.query("UPDATE app_users SET api_key_hash=$2 WHERE id=$1", [request.params.id, hashToken(apiKey)]);
+  const issued = await pool.query(
+    `WITH eligible_actor AS (
+       SELECT id FROM app_users WHERE id=$3 AND is_enabled AND NOT support_managed FOR SHARE
+     ) UPDATE app_users SET api_key_hash=$2 FROM eligible_actor WHERE app_users.id=$1`,
+    [request.params.id,hashToken(apiKey),request.authenticatedUser!.id],
+  );
+  if (!issued.rowCount) return reply.code(403).send({error:"Managed support operators cannot issue service-user credentials."});
   return { enabled: true, apiKey };
 });
 
@@ -3064,7 +3215,7 @@ app.post<{ Body: CreateSiteUser }>("/api/users", {
     if (accountRole === "server_admin") await client.query("SELECT pg_advisory_xact_lock(1196571730, 2)");
     await client.query(locationAccessWriteLock);
     if (serviceUserOwnerId) {
-      const owner = await client.query("SELECT id FROM app_users WHERE id=$1 AND is_service_user=false", [serviceUserOwnerId]);
+      const owner = await client.query("SELECT id FROM app_users WHERE id=$1 AND is_service_user=false AND NOT support_managed FOR SHARE", [serviceUserOwnerId]);
       if (!owner.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose an existing non-service user as the owner." }); }
     }
     const user = await client.query(
@@ -3175,7 +3326,7 @@ app.put<{ Params: { id: string }; Body: Pick<CreateSiteUser, "email" | "username
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(1196571730, 2)");
     await client.query(locationAccessWriteLock);
-    const current = await client.query("SELECT role, is_service_user, is_demo_account, server_permissions, service_user_owner_id, is_enabled, can_change_password, email, username, display_name, first_name, last_name, mfa_required, account_group_mfa_required(id) AS mfa_group_required, account_person_mfa_required(id) AS mfa_person_required, mfa_secret IS NOT NULL AS mfa_enabled FROM app_users WHERE id = $1 FOR UPDATE", [request.params.id]);
+    const current = await client.query("SELECT role, is_service_user, is_demo_account, support_managed, server_permissions, service_user_owner_id, is_enabled, can_change_password, email, username, display_name, first_name, last_name, mfa_required, account_group_mfa_required(id) AS mfa_group_required, account_person_mfa_required(id) AS mfa_person_required, mfa_secret IS NOT NULL AS mfa_enabled FROM app_users WHERE id = $1 FOR UPDATE", [request.params.id]);
     if (!current.rowCount) {
       await client.query("ROLLBACK");
       return reply.code(404).send({ error: "This local user could not be found." });
@@ -3195,6 +3346,12 @@ app.put<{ Params: { id: string }; Body: Pick<CreateSiteUser, "email" | "username
       return reply.code(400).send({ error: "You cannot disable your own account." });
     }
     const isServiceUser = accountRole === "server_admin" ? false : request.body.isServiceUser ?? current.rows[0].is_service_user;
+    if (current.rows[0].support_managed && (accountRole==="server_admin" || isServiceUser
+        || (request.body.serverPermissions??current.rows[0].server_permissions??[]).includes("server_manage")
+        || memberships.some(membership=>membership.role==="site_admin"))) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({error:"Managed support operators must remain personal member-level accounts without server management permissions."});
+    }
     if (isServiceUser && (mfaPolicyFields(current.rows[0]).mfaRequired || current.rows[0].mfa_enabled)) {
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "Remove the account's two-factor requirement and authenticator before converting it into a service user." });
@@ -3235,7 +3392,7 @@ app.put<{ Params: { id: string }; Body: Pick<CreateSiteUser, "email" | "username
       return reply.code(403).send({ error: "Only a Server Administrator can change service-user status or owner." });
     }
     if (serviceUserOwnerId) {
-      const owner = await client.query("SELECT id FROM app_users WHERE id=$1 AND is_service_user=false", [serviceUserOwnerId]);
+      const owner = await client.query("SELECT id FROM app_users WHERE id=$1 AND is_service_user=false AND NOT support_managed FOR SHARE", [serviceUserOwnerId]);
       if (!owner.rowCount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: "Choose an existing non-service user as the owner." }); }
     }
     if (current.rows[0].role === "server_admin" && accountRole !== "server_admin") {
@@ -3314,6 +3471,7 @@ app.put<{ Params: { id: string }; Body: Pick<CreateSiteUser, "email" | "username
     await client.query("COMMIT");
     const policy = (await client.query(`SELECT ${mfaPolicyColumns("app_users")},mfa_revision,api_key_hash IS NOT NULL AS api_key_enabled FROM app_users WHERE id=$1`, [request.params.id])).rows[0];
     realtime.disconnectUser(request.params.id);
+    disconnectSupportStreams(request.params.id);
     const row = updated.rows[0];
     return { id: row.id, lastActiveAt: row.last_active_at ? new Date(row.last_active_at).toISOString() : null, ...(!row.is_service_user && row.email ? { email: row.email } : {}), ...(!row.is_service_user ? { username: row.username } : {}), displayName: row.display_name, ...(row.first_name ? { firstName: row.first_name } : {}), ...(row.last_name ? { lastName: row.last_name } : {}), ...(row.birthday ? { birthday: row.birthday } : {}), ...(row.street ? { street: row.street } : {}), ...(row.street_number ? { streetNumber: row.street_number } : {}), ...(row.postal_code ? { postalCode: row.postal_code } : {}), ...(row.city ? { city: row.city } : {}), phoneNumbers, relationships: row.is_service_user ? [] : await readUserRelationships(client, request.params.id), accountRole: row.role, serverPermissions: row.server_permissions ?? [], isServiceUser: row.is_service_user, apiKeyEnabled: policy.api_key_enabled, serviceUserOwnerId: row.service_user_owner_id ?? undefined, adminNote: row.admin_note ?? "", isEnabled: row.is_enabled, canChangePassword: row.can_change_password, ...mfaPolicyFields(policy), mfaRevision: policy.mfa_revision, memberships };
   } catch (error) {
@@ -3371,6 +3529,7 @@ app.delete<{ Params: { id: string } }>("/api/users/:id", {
     await recordLocationAccessChanges(client, request.authenticatedUser!, { id: request.params.id, displayName: target.rows[0].display_name }, "server_accounts", previousAccess, []);
     await client.query("COMMIT");
     realtime.disconnectUser(request.params.id);
+    disconnectSupportStreams(request.params.id);
     return { id: request.params.id };
   } catch (error) {
     await client.query("ROLLBACK");
@@ -3437,6 +3596,7 @@ app.post<{ Params: { id: string }; Body: { password: string; mustChangePassword?
     await client.query("DELETE FROM auth_mfa_pending WHERE user_id = $1", [request.params.id]);
     await client.query("COMMIT");
     realtime.disconnectUser(request.params.id);
+    disconnectSupportStreams(request.params.id);
     return { id: request.params.id, mustChangePassword };
   } catch (error) {
     await client.query("ROLLBACK");

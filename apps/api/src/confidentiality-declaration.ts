@@ -62,7 +62,7 @@ async function lockBrowserSession(client: PoolClient, userId: string, sessionHas
   if (!account) return null;
   const { rowCount } = await client.query(
     `SELECT s.id FROM auth_sessions s JOIN app_users u ON u.id=s.user_id
-       WHERE u.id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision
+       WHERE u.id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND s.mfa_revision=u.mfa_revision AND account_support_access_allowed(u.id)
          AND ((s.mfa_verified AND u.mfa_secret IS NOT NULL) OR
            (NOT u.mfa_required AND NOT account_group_mfa_required(u.id) AND NOT account_person_mfa_required(u.id) AND u.mfa_secret IS NULL))
        FOR SHARE OF s`, [userId,sessionHash],
