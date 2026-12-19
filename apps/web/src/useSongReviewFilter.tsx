@@ -48,5 +48,5 @@ export function useSongReviewFilter(departmentId: string, events: readonly unkno
     {mode && rows === undefined && <span role="status">{loading}</span>}
     {mode && rows === null && <button type="button" onClick={refresh}>{retry}</button>}
   </>;
-  return { ids, control, refresh };
+  return { ids, control, refresh, active: Boolean(mode), clear: () => setMode("") };
 }

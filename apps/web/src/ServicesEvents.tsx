@@ -1153,7 +1153,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   useEffect(() => setEventStatus(""), [departmentId]);
   const range = useMemo(() => customRange ?? schedulePeriod(today, "month"), [customRange, today]);
   const staffNames = useMemo(() => staffingDirectory(contacts), [contacts]);
-  const { ids: reviewIds, control: reviewControl, refresh: refreshReviews } = useSongReviewFilter(
+  const { ids: reviewIds, control: reviewControl, refresh: refreshReviews, active: reviewActive, clear: clearReview } = useSongReviewFilter(
     canManage && scheduleView === "list" && eventsDepartmentId === departmentId ? departmentId : "", events, () => setFilter("all"));
   const filteredEvents = useMemo(() => {
     const terms = eventSearchTerms(query);
@@ -1294,6 +1294,20 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   useEffect(() => setResponsibleFilter(""), [departmentId]);
   const comparisonAvailable = scheduleView === "list" || scheduleView === "roster";
   const comparingStaffing = comparisonAvailable && staffingComparison.onlyMarked;
+  const hasScheduleFilters = Boolean(query || calendarFilter || appointmentTags.size || reviewActive || eventStatus ||
+    roleCategoryFilter || exactRole || responsibleFilter || staffingFilter !== "all" || staffingComparison.onlyMarked);
+  function clearScheduleFilters() {
+    setQuery("");
+    setCalendarFilter("");
+    setAppointmentTags(new Set());
+    clearReview();
+    setEventStatus("");
+    setRoleCategoryFilter("");
+    setExactRole("");
+    setResponsibleFilter("");
+    setStaffingFilter("all");
+    setStaffingComparison(current => ({ ...current, onlyMarked: false }));
+  }
   const markedStaffingEventIds = [...staffingComparison.marked].sort();
   const markedMailEvents = comparisonAvailable && canEmailStaff && eventsDepartmentId === departmentId && markedStaffingEventIds.length
     ? events.filter(item => staffingComparison.marked.has(item.id) && !item.cancelledAt)
@@ -2226,6 +2240,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <StaffingColumnPreferences options={columnOptions} preferences={staffingColumnPreferences} t={translateEventText}
               onSaved={() => setShowHiddenStaffingColumns(false)} />}
           {canManage && (scheduleView === "list" || scheduleView === "month" || scheduleView === "workload" || scheduleView === "roster") && <label className="event-role-category-filter">Responsible person<select value={responsibleFilter} onChange={(change) => setResponsibleFilter(change.target.value)}><option value="">Anyone</option><option value="unassigned">No responsible person</option>{responsibleContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.firstName} {contact.lastName}</option>)}</select></label>}
+          {showStatus && hasScheduleFilters && <button type="button" className="button button-secondary event-clear-filters"
+            onClick={clearScheduleFilters}>{({
+              en: "Clear filters (keep dates)", de: "Filter löschen (Zeitraum behalten)",
+              fr: "Effacer les filtres (garder les dates)", it: "Azzera filtri (mantieni date)",
+            })[getActiveLanguage()]}</button>}
           {accountId && canManage && showStatus && eventsDepartmentId === departmentId && !isLoading && !loadError &&
             <StaffingFilterPresets today={today} key={presetKey} storageKey={presetKey} available={presetAvailable} apply={applyPreset}
               current={{ period: filter, from: filter === "range" ? range.from : "", to: filter === "range" ? range.to : "",
