@@ -3,24 +3,16 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getActiveLanguage, translate } from "../../i18n";
 import { formatUserDate } from "../../date-format";
 import { calendarLabels } from "./team-calendar-labels";
-import { absenceDay, addAbsenceDays as shift } from "./absence-days";
+import { absenceDayLabels, type AbsencePeriod, absenceDay, addAbsenceDays as shift } from "./absence-days";
 import "./team-calendar.css";
 
-type Period = { startsOn: string; endsOn: string; startsAtUtc?: string | null; endsAtUtc?: string | null };
 type Calendar = {
-  people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: Period[] }[];
+  people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: AbsencePeriod[] }[];
   categories: string[]; hasMore: boolean;
   daily?: Record<string, number>; total?: number;
 };
 type Props = { initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
   onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string) => void };
-
-function dayLabel(period: Period, day: string, time: Intl.DateTimeFormat, away: string) {
-  if (!period.startsAtUtc || !period.endsAtUtc) return away;
-  const start = day === period.startsOn ? time.format(new Date(period.startsAtUtc)) : "00:00";
-  const end = day === period.endsOn ? time.format(new Date(period.endsAtUtc)) : "24:00";
-  return start + "–" + (end === "00:00" ? "24:00" : end);
-}
 
 export function TeamAbsenceCalendar(props: Props) {
   const [open, setOpen] = useState(Boolean(props.initialDate));
@@ -148,9 +140,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
                 </small>) : <small>{person.categories.join(", ")}</small>}
               </th>
               {dates.map(day => {
-                const labels = person.absences.filter(period => period.startsOn <= day && period.endsOn >= day)
-                  .map(period => dayLabel(period, day, time, t.away));
-                const unique = [...new Set(labels)];
+                const unique = absenceDayLabels(person.absences, day, time, t.away);
                 const content = unique.map(label => <span key={label}>{label}</span>);
                 const personName = person.displayName.trim();
                 return <td key={day}>{onConflicts && unique.length > 0 && personName && personName.length <= 120
