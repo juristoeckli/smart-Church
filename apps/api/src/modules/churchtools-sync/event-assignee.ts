@@ -13,11 +13,12 @@ export function isConcealedChurchToolsPerson(person: unknown): boolean {
 export function staffingBreakdown(events: readonly { positions: readonly {
   sourceConcealed?: boolean; churchToolsUnresolvedAssignee?: boolean; personId?: string; sourceAssigneeName?: string; sourceResponseStatus?: string;
 }[] }[]) {
-  const counts = { named: 0, idOnly: 0, hidden: 0, vacant: 0, accepted: 0, pending: 0 };
+  const counts = { conflicts: 0, named: 0, idOnly: 0, hidden: 0, vacant: 0, accepted: 0, pending: 0 };
   for (const event of events) for (const slot of event.positions) {
     if (slot.sourceConcealed || slot.sourceAssigneeName === concealedChurchToolsAssigneeLabel) counts.hidden++;
     else if (slot.sourceAssigneeName?.trim()) counts.named++;
-    else if (slot.personId || slot.churchToolsUnresolvedAssignee) counts.idOnly++;
+    else if (slot.churchToolsUnresolvedAssignee) { counts.conflicts++; continue; }
+    else if (slot.personId) counts.idOnly++;
     else { counts.vacant++; continue; }
     if (slot.sourceResponseStatus === "accepted") counts.accepted++;
     if (slot.sourceResponseStatus === "pending") counts.pending++;

@@ -19,6 +19,7 @@ export type ChurchToolsStaffingCandidate = {
   ref?: string;
   concealed: boolean;
   unresolvedAssignee?: boolean;
+  identityConflict?: boolean;
   position?: StoredChurchToolsStaffingPosition;
 };
 
@@ -93,7 +94,7 @@ export function reconcileChurchToolsStaffing(
     positions[index] = { ...saved, sourceResponseStatus: status };
     responsesUpdated++;
   }
-  const reviewReasons = { ambiguous: 0, roleChanged: 0, assigneeChanged: 0, missingRole: 0, unresolved: 0, overlap: 0 };
+  const reviewReasons = { conflicts: 0, ambiguous: 0, roleChanged: 0, assigneeChanged: 0, missingRole: 0, unresolved: 0, overlap: 0 };
   let identityChanged = false;
   for (const candidate of candidates) {
     const { ref, concealed, position } = candidate;
@@ -175,7 +176,7 @@ export function reconcileChurchToolsStaffing(
         contactsLinked++;
       }
       if (!position) reviewReasons.missingRole++;
-      else if (candidate.unresolvedAssignee) reviewReasons.unresolved++;
+      else if (candidate.unresolvedAssignee) reviewReasons[candidate.identityConflict ? "conflicts" : "unresolved"]++;
       else if (!matchingRole) reviewReasons.roleChanged++;
       else if (!confirmed) reviewReasons.assigneeChanged++;
       if (confirmed && position && !vacant) syncResponse(index,position);
@@ -235,7 +236,7 @@ export function reconcileChurchToolsStaffing(
       else reviewReasons.overlap++;
       continue;
     }
-    if (candidate.unresolvedAssignee) reviewReasons.unresolved++;
+    if (candidate.unresolvedAssignee) reviewReasons[candidate.identityConflict ? "conflicts" : "unresolved"]++;
     positions.push({ ...position, churchToolsManaged: true, ...(ref ? { churchToolsStaffingRef: ref } : {}) });
     imported++;
   }

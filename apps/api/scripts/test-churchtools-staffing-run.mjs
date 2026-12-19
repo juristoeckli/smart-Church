@@ -18,8 +18,8 @@ assert.equal(churchToolsAssigneeName({ person:{firstName:{},lastName:"Smith"} },
 assert.deepEqual(staffingBreakdown([{positions:[
   {sourceAssigneeName:"Volunteer",sourceResponseStatus:"accepted"},
   {sourceConcealed:true,sourceAssigneeName:"Never disclosed"},
-  {personId:"123",sourceResponseStatus:"pending"},{}
-]}]),{named:1,idOnly:1,hidden:1,vacant:1,accepted:1,pending:1});
+  {personId:"123",sourceResponseStatus:"pending"},{churchToolsUnresolvedAssignee:true},{}
+]}]),{conflicts:1,named:1,idOnly:1,hidden:1,vacant:1,accepted:1,pending:1});
 assert.deepEqual(staffingPersonIdentity({personId:12,person:{domainType:"person",domainIdentifier:"12",id:99}}),{id:"12"});
 assert.deepEqual(staffingPersonIdentity({person_id:12}),{id:"12"});
 assert.deepEqual(staffingPersonIdentity({personId:12,person:{id:13}}),{conflict:true});
@@ -124,7 +124,7 @@ try {
   assert.deepEqual(pages, [1, 2]);
   assert.equal(staffing.eventsChecked, 2);
   assert.equal(staffing.positions, 4);
-  assert.deepEqual(staffing.breakdown,{named:4,idOnly:0,hidden:0,vacant:0,accepted:0,pending:2});
+  assert.deepEqual(staffing.breakdown,{conflicts:0,named:4,idOnly:0,hidden:0,vacant:0,accepted:0,pending:2});
   assert.equal(staffing.unmatchedPositions, 1);
   assert.equal(staffing.mixedEventsForReview, 1);
   assert.equal(staffing.reviewEvents[0].id, second);
@@ -163,7 +163,7 @@ try {
   assert.deepEqual(pages.slice(priorPageCount), [1, 2]);
   assert.equal((await roster(second))[1].sourceAssigneeName, "Scheduled Pastor");
   assert.equal((await roster(second))[1].sourceResponseStatus,"accepted");
-  assert.deepEqual((await settings()).breakdown,{named:4,idOnly:0,hidden:0,vacant:0,accepted:1,pending:1});
+  assert.deepEqual((await settings()).breakdown,{conflicts:0,named:4,idOnly:0,hidden:0,vacant:0,accepted:1,pending:1});
   assert.equal((await settings()).reviewEvents[0].title, "Current title");
   assert.deepEqual((await roster(second))[0], local);
   tick();
@@ -310,7 +310,9 @@ try {
   events[0].eventServices[0] = {id:41,serviceId:1,personId:92401,isAccepted:true,isValid:true,
     person:{domainType:"person",domainIdentifier:"92402",title:"Conflicting name"}};
   const conflict = await refreshEvent();
-  assert.equal(conflict.json().reviewReasons.unresolved,1,conflict.body);
+  assert.equal(conflict.json().reviewReasons.conflicts,1,conflict.body);
+  assert.equal(conflict.json().reviewReasons.unresolved,0);
+  assert.equal(conflict.json().reviewRequired,1);
   const disputed = (await roster(event))[pastorIndex];
   assert.equal(disputed.churchToolsUnresolvedAssignee,true);
   assert.equal(disputed.contactId,undefined);

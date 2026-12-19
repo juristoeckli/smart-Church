@@ -4074,7 +4074,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           if (!position) return { ref, concealed };
           const { personId, sourceAssignmentId: _privateId, sourceServiceId, sourceConcealed, ...role } = position;
           const contactId = personId ? contactIds.get(personId) : undefined;
-          return { ref, concealed, unresolvedAssignee: Boolean(role.churchToolsUnresolvedAssignee || (personId && !contactId && !role.sourceAssigneeName)),
+          return { ref, concealed, identityConflict: Boolean(role.churchToolsUnresolvedAssignee),
+            unresolvedAssignee: Boolean(role.churchToolsUnresolvedAssignee || (personId && !contactId && !role.sourceAssigneeName)),
             position: { ...role, ...(contactId ? { contactId } : {}),
               ...churchToolsStaffingIdentity(config.instance_url, { sourceServiceId, sourceConcealed }, ref) } };
         });
