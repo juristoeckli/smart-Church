@@ -174,6 +174,25 @@ assert.equal(uncertain.positions[1].contactId, contactId);
 
 const mixed = reviewManagedChurchToolsStaffing([local, evidenced], [evidenced, { ...vacantPastor, sourceAssigneeName: "Pastor" }]);
 assert.equal(mixed.unmatched, 1);
+const newPastor = { ...vacantPastor, churchToolsManaged: true, churchToolsStaffingServiceRef: "b".repeat(64),
+  sourceAssigneeName: "New preacher" };
+const append = (rows, source) => reviewManagedChurchToolsStaffing(rows, source, true);
+const added = append([local, evidenced], [evidenced, newPastor]);
+assert.deepEqual(added, { positions: [local, evidenced, newPastor], unmatched: 0 });
+assert.deepEqual(append(added.positions, [newPastor, evidenced]), added);
+assert.equal(append([local, evidenced], [newPastor, newPastor]).unmatched, 2);
+assert.equal(append([{name:" PASTOR "}], [newPastor]).unmatched, 1);
+assert.equal(append([evidenced], [evidenced, { ...newPastor, churchToolsStaffingServiceRef: serviceRef }]).unmatched, 1);
+for (const override of [{churchToolsStaffingRef:undefined}, {churchToolsStaffingServiceRef:undefined},
+  {churchToolsStaffingConcealed:true}, {churchToolsUnresolvedAssignee:true}, {churchToolsManaged:false}]) {
+  assert.deepEqual(append([local], [{ ...newPastor, ...override }]), {positions:[local],unmatched:1});
+}
+const full = Array.from({length:40}, (_,i)=>({name:"Local "+i}));
+assert.deepEqual(append(full, [newPastor]), {positions:full,unmatched:1});
+const secondPastor = {...newPastor, churchToolsStaffingRef:ref(73), sourceAssigneeName:"Second preacher"};
+assert.deepEqual(append([local], [newPastor,secondPastor]),{positions:[local,newPastor,secondPastor],unmatched:0});
+assert.equal(append(full.slice(1), [newPastor,secondPastor]).unmatched,2);
+console.log("PASS distinct source roles, repeat sync, overlapping roles, ambiguous identities, privacy and capacity");
 assert.deepEqual(mixed.positions, [local, evidenced]);
 assert.equal(reviewManagedChurchToolsStaffing([local, evidenced], [evidenced, evidenced]).unmatched, 2);
 assert.equal(reviewManagedChurchToolsStaffing([local, evidenced], [evidenced]).unmatched, 0);

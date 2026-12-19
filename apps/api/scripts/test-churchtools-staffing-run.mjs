@@ -53,7 +53,7 @@ const iv = randomBytes(12);
 const cipher = createCipheriv("aes-256-gcm", scryptSync(key, "smart-church/churchtools-sync/v1", 32), iv);
 const data = Buffer.concat([cipher.update("test-token"), cipher.final()]);
 const token = ["v1", iv, cipher.getAuthTag(), data].map(value => value.toString("base64url")).join(".");
-const local = { name: "Local", guestAssigneeName: "Local guest" };
+const local = { name: "Audio", guestAssigneeName: "Local guest" };
 const pages = [];
 const second = randomUUID();
 await db.connect();
@@ -100,7 +100,7 @@ try {
     const responses = {
       "/api/persons": [], "/api/groups": [], "/api/resources": [],
       "/api/events/101": events[0], "/api/events/102": events[1],
-      "/api/services": [{ id: 1, name: "Pastor" }, { id: 2, name: "Audio" }],
+      "/api/services": [{ id: 1, name: "Pastor" }, { id: 2, name: "Audio" }, { id: 3, name: "Video" }],
       "/api/servicegroups": [],
     };
     assert.ok(responses[pathname], url);
@@ -168,6 +168,7 @@ try {
   const priorPageCount = pages.length;
   events[1].eventServices[0].name = "Scheduled Pastor";
   events[1].eventServices[0].isAccepted = true;
+  events[1].eventServices.push({ id: 43, serviceId: 3, name: "Video volunteer", isValid: true });
   await query("UPDATE churchtools_sync_settings SET last_sync_attempt_at=now()-interval '2 hours', last_staffing_summary=NULL");
   tick();
   for (let attempt = 0; attempt < 150; attempt++) {
@@ -178,9 +179,15 @@ try {
   assert.deepEqual(pages.slice(priorPageCount), [1, 2]);
   assert.equal((await roster(second))[1].sourceAssigneeName, "Scheduled Pastor");
   assert.equal((await roster(second))[1].sourceResponseStatus,"accepted");
-  assert.deepEqual((await settings()).breakdown,{conflicts:0,named:4,idOnly:0,hidden:0,vacant:0,accepted:1,pending:1});
+  assert.deepEqual((await settings()).breakdown,{conflicts:0,named:5,idOnly:0,hidden:0,vacant:0,accepted:1,pending:1});
   assert.equal((await settings()).reviewEvents[0].title, "Current title");
   assert.deepEqual((await roster(second))[0], local);
+  const scheduledRoster = await roster(second);
+  assert.equal(scheduledRoster.length,3);
+  assert.equal(scheduledRoster[2].name,"Video");
+  assert.equal(scheduledRoster[2].sourceAssigneeName,"Video volunteer");
+  assert.equal((await settings()).unmatchedPositions,1,"overlapping local Audio still needs review");
+  console.log("PASS scheduled addition of a distinct Video role while preserving local Audio");
   tick();
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(pages.length, priorPageCount + 2, "not due yet");

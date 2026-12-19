@@ -1857,7 +1857,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               const sourceOwnsRoster = previous.every(position => position.churchToolsManaged === true);
               let next: StoredChurchToolsStaffingPosition[] = syncedPositions;
               if (!sourceOwnsRoster) {
-                const mixed = reviewManagedChurchToolsStaffing(previous, syncedPositions);
+                const mixed = reviewManagedChurchToolsStaffing(previous, syncedPositions, !event.cancelled);
                 next = mixed.positions;
                 if (mixed.unmatched && !event.cancelled) {
                   unmatchedPositions += mixed.unmatched;

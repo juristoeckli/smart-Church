@@ -263,6 +263,7 @@ export function refreshManagedChurchToolsStaffing(
 export function reviewManagedChurchToolsStaffing(
   current: readonly StoredChurchToolsStaffingPosition[],
   source: readonly StoredChurchToolsStaffingPosition[],
+  appendNewRoles = false,
 ) {
   const unique = (positions: readonly StoredChurchToolsStaffingPosition[]) =>
     uniqueChurchToolsStaffingRefs(positions.map(position => ({ ref: position.churchToolsStaffingRef })));
@@ -285,6 +286,22 @@ export function reviewManagedChurchToolsStaffing(
     const { churchToolsStaffingServiceRef: _unverified, ...role } = position;
     return role;
   });
+  // Retain the original slot indexes used by responses, swaps and run sheets.
+  // A distinct assignment alone is insufficient if the role already exists locally.
+  if (appendNewRoles && unmatched) {
+    const existing = [...current, ...positions];
+    const refs = new Set(existing.map(row => row.churchToolsStaffingRef));
+    const services = new Set(existing.map(row => row.churchToolsStaffingServiceRef));
+    const names = new Set(existing.map(row => label(row.name)));
+    const additions = source.filter(row => row.churchToolsManaged && !row.churchToolsStaffingConcealed
+      && !row.churchToolsUnresolvedAssignee && row.churchToolsStaffingRef && sourceRefs.has(row.churchToolsStaffingRef)
+      && !refs.has(row.churchToolsStaffingRef) && row.churchToolsStaffingServiceRef
+      && !services.has(row.churchToolsStaffingServiceRef) && label(row.name) && !names.has(label(row.name)));
+    if (positions.length + additions.length <= 40) {
+      positions.push(...additions);
+      unmatched -= additions.length;
+    }
+  }
   return { positions, unmatched };
 }
 
