@@ -266,7 +266,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
     finally { setSaving(false); }
   }
 
-  return <details className="event-details-section directory-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <details id="event-detail-facts" className="event-details-section directory-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Recorded event facts</summary>
     {open && <>
       <p>Enter visitor counts and collections recorded at the event. Collection figures are for event reporting.</p>

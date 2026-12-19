@@ -634,6 +634,27 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
 type RespondToDuty = (event: ServiceEvent, positionIndex: number, status: "accepted" | "declined",
   expectedPositionName: string, declineReason?: string) => Promise<boolean>;
 
+function EventSectionLinks({ facts, agenda }: { facts: boolean; agenda: boolean }) {
+  const labels = {
+    en: ["Event sections", "Facts"], de: ["Terminbereiche", "Fakten"],
+    fr: ["Sections de l’événement", "Statistiques"], it: ["Sezioni evento", "Statistiche"],
+  }[getActiveLanguage()];
+  function jump(id: string, label: string) {
+    return <button type="button" className="button button-secondary" aria-controls={id} onClick={e => {
+      const target = e.currentTarget.closest(".event-details-modal")?.querySelector<HTMLElement>("#" + id);
+      if (!target) return;
+      if (target instanceof HTMLDetailsElement) target.open = true;
+      (target.querySelector<HTMLElement>(":scope > summary") ?? target).focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start" });
+    }}>{label}</button>;
+  }
+  return <nav className="form-actions" aria-label={labels[0]}>
+    {jump("event-detail-roles", translate("events.positions"))}
+    {agenda && jump("event-detail-agenda", translate("events.timePlan"))}
+    {facts && jump("event-detail-facts", labels[1])}
+  </nav>;
+}
+
 function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilter" | "directRoleIndex"> & { csrfToken: string; onRefreshed: () => Promise<void>; openDuties?: boolean; mayRefreshChurchToolsStaffing?: boolean; onRespondPosition: RespondToDuty;
   onOpenStaffProfile?: (id: string) => void;
   roleWatches: ReturnType<typeof useEventStaffingSubscriptions>;
@@ -655,7 +676,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
         onRefreshed={props.onRefreshed} t={translateEventText} />
     : null;
   if (!positions.some(position => position.name)) return <>{props.openDuties && <MyDutyRequests event={event} onRespond={props.onRespondPosition} />}<section className="event-details-section">
-    <h3>{translate("events.positions")}</h3>
+    <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
     <p>{event.importedFrom === "churchtools" ? "No staffing positions were imported from ChurchTools for this event." : "No staffing positions are recorded for this event."}</p>
     {staffingRefresh}
     {canManage && !event.importedFrom && <EventDutyRequestHistory departmentId={props.departmentId} eventId={event.id} revision={event} t={translateEventText} />}
@@ -690,7 +711,7 @@ function EventDetailStaffing(props: Omit<EventRoleAssignmentProps, "categoryFilt
     setRoleIndex(index);
   }
   return <>{props.openDuties && <MyDutyRequests event={event} onRespond={props.onRespondPosition} />}<section className="event-details-section">
-    <h3>{translate("events.positions")}</h3>
+    <h3 id="event-detail-roles" tabIndex={-1}>{translate("events.positions")}</h3>
     <ul>{orderStaffingPositions(positions).map(({ position, index }) => {
       if (!position.name) return null;
       const person = contacts.find((contact) => contact.id === position.contactId);
@@ -2113,7 +2134,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} eventId={detailsEvent.id}
           csrfToken={csrfToken} canView={canViewChurchToolsAttachments} canViewSaved={Boolean(detailsEvent.churchToolsSavedAttachmentSource)}
           t={translateEventText} />}
-        {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventDetailStaffing onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
+        {!detailsEvent.cancelledAt && (detailsEvent.canViewAttachments || (canManage && detailsEvent.canManageAttachments)) && <ServiceEventFilesPanel key={`files:${departmentId}:${detailsEvent.id}:${attachmentNavigation?.eventId === detailsEvent.id ? attachmentNavigation.requestId : 0}`} initiallyOpen={attachmentNavigation?.eventId === detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken} eventId={detailsEvent.id} canManage={Boolean(canManage && detailsEvent.canManageAttachments)} />}{detailsEvent.cancelledAt && <span className="event-cancelled-badge">Cancelled</span>}</div><button className="icon-button" type="button" aria-label={translate("events.closeDialog")} onClick={() => { setDetailsEvent(null); setAttachmentNavigation(null); }}><X size={19} /></button></div><dl className="event-details-grid"><div><dt>{translate("events.date")}</dt><dd>{formatEventDate(detailsEvent.eventDate)}</dd></div><div><dt>{translate("events.time")}</dt><dd>{eventTimeLabel(detailsEvent)}</dd></div><div><dt>{translate("events.location")}</dt><dd>{detailsEvent.location}{detailsEvent.room ? ` · ${detailsEvent.room}` : ""}</dd></div>{Boolean(detailsEvent.pastorNames?.length) && <div><dt>{detailsEvent.pastorNames!.length === 1 ? "Pastor" : "Pastors"}</dt><dd>{detailsEvent.pastorNames?.join(", ")}</dd></div>}{responsibleName(detailsEvent) && <div><dt>Responsible person</dt><dd><ResponsiblePeople people={responsiblePeople(detailsEvent, staffNames)} openPerson={onOpenStaffProfile} /></dd></div>}</dl><EventSectionLinks facts={canManage} agenda={Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle)} /><EventDetailStaffing onOpenStaffProfile={onOpenStaffProfile} roleWatches={staffingRoleWatches} key={detailsEvent.id} event={detailsEvent} rosterEvents={events} contacts={contacts}
         qualifications={volunteerQualifications} staffingGroups={staffingGroups} staffingRoles={staffingRoleCatalog.roles} canManage={canManage} departmentId={departmentId} csrfToken={csrfToken} onRefreshed={async () => { await loadEvents(); }} mayRefreshChurchToolsStaffing={canViewChurchToolsAttachments} openDuties={myDutiesEventId === detailsEvent.id} onRespondPosition={respondToPosition}
         renderClaim={(position, index) => claimButton(detailsEvent, position, index)}
         renderUndo={(position, index) => responseUndoButton(detailsEvent, position, index)}
@@ -2170,7 +2191,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       {canManage && eventsDepartmentId === departmentId && !detailsEvent.cancelledAt && detailsEvent.eventDate <= today &&
         <EventSongUsageReview key={departmentId + ":" + detailsEvent.id} eventId={detailsEvent.id} departmentId={departmentId} csrfToken={csrfToken}
           songs={worshipSongsDepartment === departmentId ? worshipSongs : []} />}
-      <EventPositionStaffNotes event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
+      <EventPositionStaffNotes event={detailsEvent} departmentId={departmentId} canManage={canManage} />{Boolean(detailsEvent.timePlan?.length || detailsEvent.agendaTitle) && <section id="event-detail-agenda" tabIndex={-1} className="event-details-section"><div className="service-planning-heading"><EventAgendaTitle key={detailsEvent.id} event={detailsEvent} departmentId={departmentId} csrfToken={csrfToken}
         canRename={canManageAgenda}
         onChanged={title => {
           const update = (event: ServiceEvent) => event.id === detailsEvent.id || event.sharedAgendaSourceId === detailsEvent.id
