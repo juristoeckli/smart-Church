@@ -106,3 +106,21 @@
 .calendar-image-crop-previews img { display: block; width: 100%; aspect-ratio: 2; object-fit: cover; border-radius: 6px; }
 .calendar-image-crop-previews div:last-child img { aspect-ratio: 1; }
 .calendar-image-crop-previews span { display: block; font-size: .8rem; margin-bottom: .2rem; }
+
+details:has(> summary.church-calendar-signup-link) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+summary.church-calendar-signup-link {
+  cursor: pointer;
+  display: list-item;
+  color: inherit;
+  font-size: 0.8rem;
+}
+summary.church-calendar-signup-link ~ div {
+  padding: 0.45rem;
+  border-inline-start: 2px solid currentColor;
+  margin: 0.3rem;
+  font-size: 0.875rem;
+}

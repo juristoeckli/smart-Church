@@ -1370,6 +1370,8 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         }
         const resourceBookings = bookings.map((booking) => ({
           id: booking.resource_booking_id, name: booking.name, status: booking.status,
+          startsAt: booking.starts_at.toISOString(), endsAt: booking.ends_at.toISOString(),
+          locationZone: canonicalTimeZone(row.location_time_zone) ?? "UTC",
           leadInMinutes: booking.lead_in_minutes, cleanupMinutes: booking.cleanup_minutes,
           ...(booking.occurrence_start ? { scope: "occurrence", canManageStatus: booking.can_manage_status, timeMismatch: !resourceWindow
             || booking.starts_at.getTime() !== Date.parse(resourceWindow.startsAtUtc) || booking.ends_at.getTime() !== Date.parse(resourceWindow.endsAtUtc) } : { scope: "series", canEditLink: booking.can_edit_link }),
