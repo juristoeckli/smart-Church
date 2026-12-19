@@ -11,10 +11,10 @@ const reviewLabels = {
 };
 
 const filterLabels = {
-  en: ["Name or role", "Response", "All responses", "Confirmed", "Awaiting response", "No matching staff.", "Reset filters"],
-  de: ["Name oder Dienst", "Antwort", "Alle Antworten", "Zugesagt", "Antwort ausstehend", "Keine passenden Mitarbeitenden.", "Filter zurücksetzen"],
-  fr: ["Nom ou rôle", "Réponse", "Toutes les réponses", "Confirmé", "En attente", "Aucun membre correspondant.", "Réinitialiser les filtres"],
-  it: ["Nome o ruolo", "Risposta", "Tutte le risposte", "Confermato", "In attesa", "Nessuna corrispondenza.", "Azzera filtri"],
+  en: ["Name, role, event or date", "Response", "All responses", "Confirmed", "Awaiting response", "No matching staff.", "Reset filters"],
+  de: ["Name, Dienst, Veranstaltung oder Datum", "Antwort", "Alle Antworten", "Zugesagt", "Antwort ausstehend", "Keine passenden Mitarbeitenden.", "Filter zurücksetzen"],
+  fr: ["Nom, rôle, événement ou date", "Réponse", "Toutes les réponses", "Confirmé", "En attente", "Aucun membre correspondant.", "Réinitialiser les filtres"],
+  it: ["Nome, ruolo, evento o data", "Risposta", "Tutte le risposte", "Confermato", "In attesa", "Nessuna corrispondenza.", "Azzera filtri"],
 };
 
 type Preview = {
@@ -124,7 +124,8 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
     if ((effectiveCategory && categoryKey(role.category) !== effectiveCategory)
       || (effectiveRole && categoryKey(role.name.trim()) !== effectiveRole)
       || (responseFilter && role.response !== responseFilter)) continue;
-    const text = eventSearchTerms([person.firstName, person.lastName, role.name, role.category].join(" ")).join(" ");
+    const text = eventSearchTerms([person.firstName, person.lastName, role.name, role.category,
+      eventLabel(role.event), role.event.eventDate.split("-").reverse().join(".")].join(" ")).join(" ");
     if (!terms.every(term => text.includes(term))) continue;
     const roles = matches.get(person.id) ?? new Set<string>();
     roles.add(selectedEvents.length > 1 ? description : role.name + " · " + statusLabel);
@@ -369,6 +370,12 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
           {(selectionWouldExceedLimit || personIds.length >= maxStaffRecipients) &&
             <small>{translate("events.staffMailRecipientLimit").replace("{limit}", String(maxStaffRecipients))}</small>}
         </div>}
+        {selectedEvents.length > 1 && recipientQuery.trim() && <small role="note">{({
+          en: "Search filters people. Use event selection above to limit the dates included in the email.",
+          de: "Die Suche filtert Personen. Begrenze die Termine in der E-Mail über die Veranstaltungsauswahl oben.",
+          fr: "La recherche filtre les personnes. Sélectionnez les événements ci-dessus pour limiter les dates du mail.",
+          it: "La ricerca filtra le persone. Seleziona gli eventi sopra per limitare le date incluse nella mail.",
+        })[getActiveLanguage()]}</small>}
         <div className="event-staff-email-recipients">{shown.map((person) => <label key={person.id}>
           <input type="checkbox" checked={selected.includes(person.id)} disabled={personIds.length >= maxStaffRecipients && !selected.includes(person.id)}
             onChange={change => changeRecipients([person.id], change.currentTarget.checked)} /><span data-no-translate>{person.firstName} {person.lastName} · {[...matches.get(person.id)!].join(", ")}</span>
