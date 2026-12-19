@@ -1232,6 +1232,15 @@ function churchToolsAssignments(row: JsonObject): JsonObject[] {
   return objectRows(row.eventServices ?? row.event_services ?? row.services);
 }
 
+// Direct sync stores the source on the event. Reviewed migrations use provenance,
+// which must take precedence even if a direct link has the same source ID.
+const visibleStaffingConflictSql = `SELECT e.id,e.title,e.event_date::text AS date,
+    CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time
+  FROM service_events e LEFT JOIN churchtools_service_event_provenance p
+    ON p.event_id=e.id AND p.department_id=e.department_id
+  WHERE e.department_id=$1 AND e.cancelled_at IS NULL AND
+    (p.instance_url=$2 OR (p.event_id IS NULL AND e.source_system='churchtools' AND e.source_id IS NOT NULL))`;
+
 async function readChurchToolsEventAssignments(config: Settings, token: string, events: JsonObject[], skipped?: Set<string>) {
   const results = await mapConcurrent(events, 6, async (row) => {
     // The event index can contain just part of the roster even when eventServices is present.
@@ -1925,12 +1934,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             }
           }
           const activeServices = services.filter(event => !event.cancelled);
-          const emptyRosterEvents = emptyRosterConflicts.size ? (await db.query(`SELECT e.id,e.title,e.event_date::text AS date,
-            CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time
-          FROM service_events e JOIN churchtools_service_event_provenance p
-            ON p.event_id=e.id AND p.department_id=e.department_id
-          WHERE e.department_id=$1 AND p.instance_url=$2 AND e.cancelled_at IS NULL
-            AND p.source_event_id=ANY($3::text[]) ORDER BY date,time,e.id`,
+          const emptyRosterEvents = emptyRosterConflicts.size ? (await db.query(`${visibleStaffingConflictSql}
+            AND COALESCE(p.source_event_id,e.source_id)=ANY($3::text[]) ORDER BY date,time,e.id`,
             [departmentId, config.instance_url, [...emptyRosterConflicts]])).rows : [];
           staffing = {
             emptyRosterEvents,
@@ -4009,11 +4014,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         return { lastSyncAt: row.last_sync_at, staffing: { reviewEvents: page.events, reviewTotal: page.total, reviewSlots: page.slots, reviewRoles: page.roles } };
       }
       if (staffing?.emptyRosterEvents?.length) {
-        staffing.emptyRosterEvents = (await pool!.query(`SELECT e.id,e.title,e.event_date::text AS date,
-            CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time
-          FROM service_events e JOIN churchtools_service_event_provenance p
-            ON p.event_id=e.id AND p.department_id=e.department_id
-          WHERE e.department_id=$1 AND p.instance_url=$2 AND e.cancelled_at IS NULL
+        staffing.emptyRosterEvents = (await pool!.query(`${visibleStaffingConflictSql}
             AND e.id=ANY($3::uuid[]) ORDER BY date,time,e.id`,
           [dept,row.instance_url,staffing.emptyRosterEvents])).rows;
       }

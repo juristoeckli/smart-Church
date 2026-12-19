@@ -367,6 +367,19 @@ try {
   assert.deepEqual(skippedEvents.map(({id,title,time})=>[id,title,time]),[[event,"Renamed service","10:00"]]);
   assert.match(skippedEvents[0].date,/^\d{4}-\d{2}-\d{2}$/);
   assert.equal((await roster(second))[1].sourceAssigneeName,"Updated during conflict");
+  await query("DELETE FROM churchtools_service_event_provenance WHERE event_id=$1",[event]);
+  await query("UPDATE service_events SET source_system='churchtools',source_id='101' WHERE id=$1",[event]);
+  await runRoster();
+  assert.deepEqual((await settings()).emptyRosterEvents,skippedEvents);
+  await query("UPDATE service_events SET cancelled_at=now() WHERE id=$1",[event]);
+  assert.deepEqual((await settings()).emptyRosterEvents,[]);
+  await query("UPDATE service_events SET cancelled_at=null WHERE id=$1",[event]);
+  await query("INSERT INTO churchtools_service_event_provenance VALUES($1,$2,'101','https://previous.example.test')",[dept,event]);
+  assert.deepEqual((await settings()).emptyRosterEvents,[]);
+  await runRoster();
+  assert.deepEqual((await settings()).emptyRosterEvents,[]);
+  await query("UPDATE churchtools_service_event_provenance SET instance_url=$2 WHERE event_id=$1",[event,instance]);
+  await query("UPDATE service_events SET source_system=null,source_id=null WHERE id=$1",[event]);
   reads=0;
   globalThis.fetch=async url=>{
     if(new URL(url).pathname==="/api/events/101" && ++reads===1)
