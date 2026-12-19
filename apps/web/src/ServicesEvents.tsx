@@ -823,8 +823,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const [customRange, setCustomRange] = useState<EventDateRange>();
   useEffect(() => setCustomRange(undefined), [departmentId]);
   const [attendanceFilters, setAttendanceFilters] = useState(emptyAttendanceFilters);
-  const { from: attendanceFrom, to: attendanceTo } = attendanceFilters;
-  useEffect(() => setAttendanceFilters(emptyAttendanceFilters), [departmentId]);
+  const [attendanceMonth, setAttendanceMonth] = useState("");
+  const selectedMonth = attendanceMonth ? schedulePeriod(attendanceMonth + "-01", "month") : null;
+  const attendanceFrom = selectedMonth && selectedMonth.from > attendanceFilters.from ? selectedMonth.from : attendanceFilters.from;
+  const attendanceTo = selectedMonth && (!attendanceFilters.to || selectedMonth.to < attendanceFilters.to) ? selectedMonth.to : attendanceFilters.to;
+  useEffect(() => { setAttendanceFilters(emptyAttendanceFilters); setAttendanceMonth(""); }, [departmentId]);
   const [roleCategoryFilter, setRoleCategoryFilter] = useState("");
   const [calendarFilter, setCalendarFilter] = useState("");
   const [appointmentTags, setAppointmentTags] = useState(() => new Set<string>());
@@ -1999,7 +2002,19 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           <div className="attendance-report-heading">
             <div>
               <AttendanceFilters today={today} kinds={eventKinds} locations={attendanceLocations}
-                filters={attendanceFilters} onChange={setAttendanceFilters} />
+                filters={{ ...attendanceFilters, from: attendanceFrom, to: attendanceTo }}
+                onChange={next => {
+                  if (attendanceMonth && next.from === attendanceFrom && next.to === attendanceTo &&
+                    (next.location !== attendanceFilters.location || next.kind !== attendanceFilters.kind)) {
+                    setAttendanceFilters({ ...attendanceFilters, location: next.location, kind: next.kind });
+                  } else {
+                    setAttendanceMonth("");
+                    setAttendanceFilters(next);
+                  }
+                }} />
+              {attendanceMonth && <button type="button" className="button button-secondary" onClick={() => setAttendanceMonth("")}>
+                {{ en: "Back to date range", de: "Zurück zum Zeitraum", fr: "Retour à la période", it: "Torna al periodo" }[getActiveLanguage()]}
+              </button>}
               {attendanceDatesInvalid ? <p role="alert">The start date must be on or before the end date.</p> : <>
                 <p>{translate("events.attendanceReportSummary").replace("{gatherings}", String(attendanceEvents.length)).replace("{visits}", String(attendanceCounts.adults + attendanceCounts.children))} · {translate("events.adults")}: {attendanceCounts.adults} · {translate("events.children")}: {attendanceCounts.children}</p>
                 {priorAttendanceEvents && !isLoading && !loadError && <p>
@@ -2012,7 +2027,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <button className="button button-secondary" type="button" onClick={downloadAttendanceReport} disabled={attendanceEvents.length === 0}><Download size={15} />{translate("events.exportAttendance")}</button>
           </div>
           {eventsDepartmentId === departmentId && !attendanceDatesInvalid && !isLoading && !loadError &&
-            <AttendanceTrends current={attendanceEvents} previous={priorAttendanceEvents} />}
+            <AttendanceTrends current={attendanceEvents} previous={priorAttendanceEvents} onMonth={attendanceMonth ? undefined : setAttendanceMonth} />}
           {canManage && eventsDepartmentId === departmentId && !attendanceDatesInvalid && !isLoading && !loadError &&
             <MissingAttendance key={departmentId} events={attendanceScope} today={today} from={attendanceFrom} to={attendanceTo}
               responsible={responsibleName} onOpen={setDetailsEvent} onRecord={openAttendance} />}

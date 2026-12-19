@@ -10,7 +10,7 @@ const labels = {
   it: ["Presenze mensili", "Mese", "Rapporti", "Media per incontro", "Media anno precedente", "Variazione della media", "Esporta per mese", "Seleziona entrambe le date per confrontare con l’anno precedente."],
 };
 
-export function AttendanceTrends({ current, previous }: { current: ServiceEvent[]; previous: ServiceEvent[] | null }) {
+export function AttendanceTrends({ current, previous, onMonth }: { onMonth?: (month: string) => void; current: ServiceEvent[]; previous: ServiceEvent[] | null }) {
   const lang = getActiveLanguage();
   const t = labels[lang];
   const report = attendanceTrends(current, previous);
@@ -46,7 +46,9 @@ export function AttendanceTrends({ current, previous }: { current: ServiceEvent[
     <div className="table-scroll"><table className="people-table">
       <thead><tr>{headers.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
       <tbody>{report.months.map(row => <tr key={row.month}>
-        <th scope="row">{month.format(new Date(row.month + "-01T00:00:00Z"))}</th>
+        <th scope="row">{onMonth ? <button type="button" className="event-name-trigger" onClick={() => onMonth(row.month)}>
+          {month.format(new Date(row.month + "-01T00:00:00Z"))}
+        </button> : month.format(new Date(row.month + "-01T00:00:00Z"))}</th>
         {cells(row).map((cell, i) => <td key={i}>{cell}</td>)}
       </tr>)}</tbody>
       <tfoot><tr><th scope="row">{translate("events.total")}</th>{cells(report.total).map((cell, i) => <td key={i}>{cell}</td>)}</tr></tfoot>
