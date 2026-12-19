@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { hasEmptyChurchToolsRoster, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const names = staffingDirectory([
   {id:"1", firstName:"Pat", lastName:"Example"},
@@ -40,11 +40,11 @@ for (const [position, expected] of [
   [{ contactId: "1", responseStatus: "declined" }, ["cover", "declined"]],
   [{ contactId: "2", responseStatus: "accepted" }, ["confirmed"]],
   [{ guestAssigneeName: "Guest" }, ["assigned"]],
-  [{ assigneeName: "Name hidden in ChurchTools" }, ["assigned"]],
+  [{ assigneeName: "Name hidden in ChurchTools" }, ["concealed", "assigned"]],
   [{ assigneeName: "Assigned in ChurchTools (name unavailable)" }, ["assigned", "unresolved"]],
   [{ assigneeName: "Assigned in ChurchTools (name unavailable)", responseStatus: "accepted" }, ["confirmed", "unresolved"]],
   [{ assigneeName: "Assigned in ChurchTools (name unavailable)", responseStatus: "pending" }, ["awaiting", "unresolved"]],
-  [{ assigneeName: "Name hidden in ChurchTools", responseStatus: "accepted" }, ["confirmed"]],
+  [{ assigneeName: "Name hidden in ChurchTools", responseStatus: "accepted" }, ["concealed", "confirmed"]],
   [{ assigneeName: "Guest", responseStatus: "pending" }, ["awaiting"]],
 ]) {
   assert.deepEqual(Object.keys(teamStaffingFilters).filter(filter => matchesTeamStaffing(position, filter)), expected);
@@ -58,6 +58,11 @@ for (const query of ["MULLER rene", "sam technik", "Elodie weiss band", "29.11.2
   "2026-11-29", "audio Zurich", "Worship Advent", "  "]) assert.ok(search(query), query);
 for (const query of ["Pat Example", "Archived", "ChurchTools", "Advent missing"]) assert.ok(!search(query), query);
 assert.ok(search("Pat Example", { ...service, positions: [{ name: "Audio", contactId: "1" }] }));
+assert.ok(hasEmptyChurchToolsRoster({ importedFrom: "churchtools" }));
+assert.ok(hasEmptyChurchToolsRoster({ churchToolsAttachmentSource: true, positions: [] }));
+assert.ok(!hasEmptyChurchToolsRoster({ importedFrom: "churchtools", cancelledAt: "2026-01-01" }));
+assert.ok(!hasEmptyChurchToolsRoster({ importedFrom: "churchtools", positions: [{name:"Audio"}] }));
+assert.ok(!hasEmptyChurchToolsRoster({ positions: [] }));
 const unavailable = "Assigned in ChurchTools (name unavailable)";
 const imported = { ...service, pastorNames: [], positions: [
   {name:"Pastor",sourcePastorName:"René Keller",sourceResponseStatus:"accepted"},

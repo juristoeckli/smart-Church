@@ -71,7 +71,13 @@ export function matchesEventSearch(event: ServiceEvent, directory: ReadonlyMap<s
   return terms.every(term => text.includes(term));
 }
 
+export function hasEmptyChurchToolsRoster(event: ServiceEvent) {
+  return !event.cancelledAt && (event.importedFrom === "churchtools" || Boolean(event.churchToolsAttachmentSource))
+    && !event.positions?.some(position => position.name.trim());
+}
+
 export const teamStaffingFilters = {
+  concealed: "Names hidden by ChurchTools",
   unfilled: "Unfilled roles only",
   cover: "Needs cover (unfilled or declined)",
   declined: "Declined roles",
@@ -122,6 +128,7 @@ export function matchesTeamStaffing(position: ServicePosition, filter: TeamStaff
     case "awaiting": return status === "Requested";
     case "confirmed": return status === "Confirmed";
     case "assigned": return status === "Assigned";
+    case "concealed": return staffingLabel(position) === "Name hidden in ChurchTools";
     case "unresolved": return staffingLabel(position) === "Assigned in ChurchTools (name unavailable)";
   }
 }
