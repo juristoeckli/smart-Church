@@ -69,6 +69,30 @@ export const teamStaffingFilters = {
 };
 export type TeamStaffingFilter = keyof typeof teamStaffingFilters;
 
+export function buildDutyCandidateContext(events: ServiceEvent[], contactId: string, targetDate: string, language: string) {
+  const assignments = events
+    .filter((event) => !event.cancelledAt)
+    .flatMap((event) => (event.positions ?? [])
+      .filter((position) => position.contactId === contactId && !isStaffingPlaceholder(staffingLabel(position)))
+      .map((position) => ({ event, position, status: staffingStatus(position) })))
+    .sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate)
+      || (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""));
+  const active = assignments.filter(({ status }) => status !== "Declined");
+  const target = new Date(targetDate + "T12:00:00Z");
+  const monthLabel = new Intl.DateTimeFormat(language, { month: "short", year: "numeric", timeZone: "UTC" });
+  return {
+    workload: [-2, -1, 0, 1].map(offset => {
+      const date = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + offset, 1));
+      const key = date.toISOString().slice(0, 7);
+      const duties = active.filter(({ event }) => event.eventDate.startsWith(key));
+      const confirmed = duties.filter(duty => duty.status === "Confirmed").length;
+      return { label: monthLabel.format(date), count: duties.length, confirmed, requested: duties.length - confirmed };
+    }),
+    nextDuty: active.find(({ event }) => event.eventDate >= targetDate),
+    recentImportedDuties: assignments.filter(({ event }) => event.importedFrom && event.eventDate <= targetDate).reverse().slice(0, 5),
+  };
+}
+
 function staffingStatus(position: ServicePosition) {
   const assignee = position.contactId || staffingLabel(position);
   const response = position.responseStatus ?? position.sourceResponseStatus;

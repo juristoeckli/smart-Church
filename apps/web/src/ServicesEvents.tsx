@@ -1,5 +1,5 @@
 import { VolunteerWorkload } from "./VolunteerWorkload";
-import { responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -450,28 +450,6 @@ function EventPositionSwapControls({ event, rosterEvents, contacts, swaps, categ
   </div>;
 }
 
-function buildDutyCandidateContext(events: ServiceEvent[], contactId: string, targetDate: string) {
-  const assignments = events
-    .filter((event) => !event.cancelledAt)
-    .flatMap((event) => (event.positions ?? [])
-      .filter((position) => position.contactId === contactId)
-      .map((position) => ({ event, position })))
-    .sort((a, b) => a.event.eventDate.localeCompare(b.event.eventDate)
-      || (a.event.startTime ?? "").localeCompare(b.event.startTime ?? ""));
-  const active = assignments.filter(({ position }) => position.responseStatus !== "declined");
-  const target = new Date(targetDate + "T12:00:00Z");
-  const monthLabel = new Intl.DateTimeFormat(getActiveLanguage(), { month: "short", year: "numeric", timeZone: "UTC" });
-  return {
-    workload: [-2, -1, 0, 1].map(offset => {
-      const date = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + offset, 1));
-      const key = date.toISOString().slice(0, 7);
-      return { label: monthLabel.format(date), count: active.filter(({ event }) => event.eventDate.startsWith(key)).length };
-    }),
-    nextDuty: active.find(({ event }) => event.eventDate >= targetDate),
-    recentImportedDuties: assignments.filter(({ event }) => event.importedFrom && event.eventDate <= targetDate).reverse().slice(0, 5),
-  };
-}
-
 type DirectoryGroup = import("@smart-church/contracts").ChurchGroup;
 function staffingGroupsFromDirectory(groups: DirectoryGroup[]): StaffingCandidateGroup[] {
   return groups.filter((group) => group.status === "active" && Array.isArray(group.memberDetails)).map((group) => ({
@@ -541,7 +519,7 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
   const checkingAvailability = availability?.kind === "checking";
   if (!canAssign) return null;
   const unavailableCandidate = contactId && !candidate ? contacts.find((person) => person.id === contactId) : undefined;
-  const context = candidate ? buildDutyCandidateContext(rosterEvents, candidate.id, event.eventDate) : undefined;
+  const context = candidate ? buildDutyCandidateContext(rosterEvents, candidate.id, event.eventDate, getActiveLanguage()) : undefined;
 
   function chooseContact(id: string) {
     setContactId(id);
@@ -607,8 +585,14 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
         .filter(Boolean).map(translateEventText).join(" · ")}
     </p>}
     {canManage && context && candidate && <div className="event-duty-candidate-context">
-      <p>{translateEventText("Assigned roles by month")}: {context.workload.map(month => month.label + " " + month.count).join(" · ")}</p>
-      <p>{context.nextDuty ? <>{translateEventText("Next duty from this service date")}: {formatEventDate(context.nextDuty.event.eventDate)} · {context.nextDuty.event.title} · {context.nextDuty.position.name}</> : translateEventText("No duty from this service date in the loaded roster.")}</p>
+      <table>
+        <caption>{translateEventText("Assigned roles by month")}</caption>
+        <thead><tr><th scope="col">{translateEventText("Month")}</th><th scope="col">{translateEventText("Confirmed")}</th>
+          <th scope="col">{translateEventText("Requested")}</th><th scope="col">{translateEventText("Total")}</th></tr></thead>
+        <tbody>{context.workload.map(month => <tr key={month.label}><th scope="row">{month.label}</th>
+          <td>{month.confirmed}</td><td>{month.requested}</td><td>{month.count}</td></tr>)}</tbody>
+      </table>
+      <p>{context.nextDuty ? <>{translateEventText("Next duty from this service date")}: {formatEventDate(context.nextDuty.event.eventDate)} · {context.nextDuty.event.title} · {context.nextDuty.position.name} · {translateEventText(context.nextDuty.status)}</> : translateEventText("No duty from this service date in the loaded roster.")}</p>
       {csrfToken && <button className="button button-secondary" type="button" onClick={() => setCandidatePreferences({
         id: candidate.id, name: [candidate.firstName, candidate.lastName].filter(Boolean).join(" "),
         staffingRoleId: targetPosition?.staffingRoleId ?? selectedPositions[0]?.staffingRoleId,
@@ -616,8 +600,8 @@ function EventBulkRoleAssignment({ event, rosterEvents, contacts, qualifications
       <EventDutyRequestHistory key={candidate.id} departmentId={departmentId} eventId={event.id} contactId={candidate.id} revision={event} t={translateEventText} />
       {context.recentImportedDuties.length > 0 && <details>
         <summary>{translateEventText("Recent imported duties")}</summary>
-        <ul>{context.recentImportedDuties.map(({ event: recentEvent, position }, index) => <li key={recentEvent.id + ":" + index}>
-          {formatEventDate(recentEvent.eventDate)} · {recentEvent.title} · {position.name} · {translateEventText(position.responseStatus === "accepted" ? "Confirmed" : position.responseStatus === "declined" ? "Declined" : position.responseStatus === "pending" ? "Requested" : "Assigned")}
+        <ul>{context.recentImportedDuties.map(({ event: recentEvent, position, status }, index) => <li key={recentEvent.id + ":" + index}>
+          {formatEventDate(recentEvent.eventDate)} · {recentEvent.title} · {position.name} · {translateEventText(status)}
         </li>)}</ul>
       </details>}
     </div>}
