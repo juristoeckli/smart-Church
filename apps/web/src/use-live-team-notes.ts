@@ -37,9 +37,10 @@ export function useLiveTeamNotes(event: ServiceEvent, departmentId: string, visi
   })).values()];
   const imported = [...new Set((data?.importedNotes ?? []).map(n => n.category))].sort((a,b) => a.localeCompare(b));
   const choices = noteChoices(columns, imported);
-  const active = choices.some(choice => choice.id === focus) ? focus : "";
+  const active = focus;
+  const missing = Boolean(focus && !choices.some(choice => choice.id === focus));
   return {
-    choices, active,
+    choices, active, missing, loaded: Boolean(data),
     unavailable: Boolean(scope && snapshot?.scope === scope && !data),
     forItem(id?: string) {
       if (!id || !data) return [];

@@ -8,6 +8,7 @@ import { effectiveServicePlanRoles, servicePlanPeople, servicePlanResponsibility
 import { LiveRunSheetSession } from "./LiveRunSheetSession";
 import { runSheetSections, scheduledRunSheetProgress, scheduledSongGroups, timedRunSheet, untimedRunSheetItems } from "./live-run-sheet-schedule";
 import { useLiveTeamNotes } from "./use-live-team-notes";
+import { AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { viewLabels, type NoteView } from "./agenda-note-view";
 import { getActiveLanguage, translate } from "./i18n";
 
@@ -149,9 +150,12 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     !item.songRestricted && !item.isSectionHeading && teamNotes.forItem(item.agendaItemId).length > 0) : [];
   const session = visible && <>
     {teamNotes.choices.length > 0 && <label>{view}<select value={teamNotes.active} onChange={e => noteView.setFocus(e.target.value)}>
+      {teamNotes.missing && <option value={teamNotes.active} disabled>{unavailableTeam()}</option>}
       <option value="">{all}</option>
       {teamNotes.choices.map(c => <option key={c.id} value={c.id} data-no-translate>{c.label}</option>)}
     </select></label>}
+    {teamNotes.choices.length > 0 && <AgendaTeamPreference view={noteView} missing={teamNotes.missing} />}
+    {teamNotes.loaded && teamNotes.missing && !teamNotes.choices.length && <p role="status">{unavailableTeam()}</p>}
     {teamNotes.unavailable && <p role="status">Could not load run-sheet notes.</p>}
     <LiveRunSheetSession eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
     renderItemDetails={(index, title, agendaItemId) => {

@@ -1,3 +1,4 @@
+import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
@@ -890,10 +891,12 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   const [staffAgendaRequestId, setStaffAgendaRequestId] = useState<number>();
   useEffect(() => setStaffAgendaRequestId(undefined), [departmentId, detailsEvent?.id]);
   const [noteSelection, setNoteSelection] = useState<{ scope: string; focus: string }>();
+  const teamPreference = useTeamPreference(accountId, departmentId);
   function noteView(event: ServiceEvent) {
-    const scope = JSON.stringify([departmentId, event.id, event.sharedAgendaSourceId]);
+    const scope = JSON.stringify([accountId, departmentId, event.id, event.sharedAgendaSourceId]);
     return {
-      focus: noteSelection?.scope === scope ? noteSelection.focus : "",
+      ...teamPreference,
+      focus: noteSelection?.scope === scope ? noteSelection.focus : teamPreference.preferred,
       setFocus: (focus: string) => setNoteSelection({ scope, focus }),
     };
   }

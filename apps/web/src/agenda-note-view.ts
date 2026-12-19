@@ -5,7 +5,18 @@ export const viewLabels = {
   it: ["La mia vista", "Tutte le colonne", "Solo elementi con note", "Nessuna nota corrispondente."],
 };
 
-export type NoteView = { focus: string; setFocus: (id: string) => void };
+export type NoteView = {
+  focus: string; setFocus: (id: string) => void;
+  preferred?: string; remember?: (id: string) => void;
+};
+
+export function readTeamPreference(key: string) {
+  if (!key) return "";
+  try {
+    const value = window.sessionStorage.getItem(key) ?? "";
+    return /^(local|import):.+/u.test(value) ? value : "";
+  } catch { return ""; }
+}
 
 export function noteChoices(columns: { key: string; label: string }[], imported: string[]) {
   return [

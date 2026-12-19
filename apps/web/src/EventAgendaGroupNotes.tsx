@@ -1,3 +1,4 @@
+import { AgendaTeamPreference, unavailableTeam } from "./AgendaTeamPreference";
 import { noteChoices, viewLabels, type NoteView } from "./agenda-note-view";
 import { downloadAgendaView, downloadAgendaViewPdf, printAgendaView } from "./print-agenda-view";
 import { Fragment, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -105,7 +106,8 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
   const managingColumns = working || Boolean(edit);
   const canManage = payload?.canManage === true;
   const choicesForView = noteChoices(columns, importedColumns);
-  const selected = choicesForView.some(choice => choice.id === focus) ? focus : "";
+  const missing = Boolean(focus && !choicesForView.some(choice => choice.id === focus));
+  const selected = focus;
   const local = columns.filter(column => !selected || selected === "local:" + column.key);
   const imported = importedColumns.filter(label => !selected || selected === "import:" + label);
   const span = 4 + local.length + imported.length;
@@ -210,26 +212,29 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
           onClick={() => saveColumns(null)}>{t("Show columns with notes automatically")}</button>}
       </div>
     </details>}
+    {missing && !loading && !error && !choicesForView.length && <p role="status">{unavailableTeam()}</p>}
     {choicesForView.length > 0 && <div className="form-actions">
       <label>{view}<select value={selected} disabled={managingColumns} onChange={event => setFocus(event.target.value)}>
+        {missing && <option value={focus} disabled>{unavailableTeam()}</option>}
         <option value="">{all}</option>
         {choicesForView.map(choice => <option key={choice.id} value={choice.id} data-no-translate>{choice.label}</option>)}
       </select></label>
+      {!managingColumns && <AgendaTeamPreference view={noteView} missing={missing} />}
       <label><input type="checkbox" checked={notesOnly} disabled={managingColumns}
         onChange={event => setNotesOnly(event.target.checked)} />{withNotes}</label>
       <button className="button button-secondary" type="button"
-        disabled={managingColumns || draftChanged || Boolean(error) || (filtered && !visible.size)}
+        disabled={managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
           if (table.current) setBlocked(!printAgendaView(table.current, title,
             [context, choicesForView.find(choice => choice.id === selected)?.label ?? all, filtered && withNotes].filter(Boolean).join(" · ")));
         }}>{print}</button>
       <button className="button button-secondary" type="button"
-        disabled={loading || managingColumns || draftChanged || Boolean(error) || (filtered && !visible.size)}
+        disabled={loading || managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
           if (table.current) downloadAgendaView(table.current, [title, context, choicesForView.find(choice => choice.id === selected)?.label ?? all].join("-"));
         }}>{downloadLabels[getActiveLanguage()]}</button>
       <button className="button button-secondary" type="button"
-        disabled={pdfState === "working" || loading || managingColumns || draftChanged || Boolean(error) || (filtered && !visible.size)}
+        disabled={pdfState === "working" || loading || managingColumns || draftChanged || missing || Boolean(error) || (filtered && !visible.size)}
         onClick={() => {
           if (!table.current) return;
           setPdfState("working");
