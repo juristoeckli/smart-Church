@@ -1231,6 +1231,14 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }, [contacts, events]);
   const preachingLabel = { en: "Preaching", de: "Predigt", fr: "Prédication", it: "Predicazione" }[getActiveLanguage()];
   const preachingNames = (event: ServiceEvent) => eventPreachers(event, staffNames).join(", ");
+  const nextGathering = eventsDepartmentId === departmentId ? upcomingEvents[0] : undefined;
+  function gatheringLeaders(event: ServiceEvent) {
+    if (event.cancelledAt || eventsDepartmentId !== departmentId) return null;
+    const pastors = event.pastorNames?.join(", ");
+    const preaching = preachingNames(event);
+    const summary = [pastors && "Pastor · " + pastors, preaching && preachingLabel + " · " + preaching].filter(Boolean).join(" / ");
+    return summary ? <small className="event-gathering-leaders" title={summary} data-no-translate>{summary}</small> : null;
+  }
   const responsibleName = (event: ServiceEvent) => responsiblePeople(event, staffNames).map(person => person.name).join(", ");
   const responsibleMatches = (event: ServiceEvent) => !canManage || !responsibleFilter
     || (responsibleFilter === "unassigned" ? responsibleIdsForEvent(event).length === 0 : responsibleIdsForEvent(event).includes(responsibleFilter));
@@ -2100,7 +2108,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       <section className="stat-grid event-stat-grid" aria-label={translate("events.summaryLabel")}>
         <article className="stat-card"><div className="stat-icon stat-icon-green"><CalendarDays size={19} /></div><div className="stat-content"><span>{translate("events.upcoming")}</span><strong>{upcomingEvents.length}</strong><small>{translate("events.fromToday")}</small></div></article>
         <article className="stat-card"><div className="stat-icon stat-icon-blue"><Clock3 size={19} /></div><div className="stat-content"><span>{translate("events.thisMonth")}</span><strong>{thisMonthCount}</strong><small>{translate("events.stillToCome")}</small></div></article>
-        <article className="stat-card event-next-card"><div className="stat-icon stat-icon-amber"><MapPin size={19} /></div><div className="stat-content"><span>{translate("events.nextGathering")}</span><strong className="event-next-title">{upcomingEvents[0]?.title ?? translate("events.nothingPlanned")}</strong><small>{upcomingEvents[0] ? `${formatEventDate(upcomingEvents[0].eventDate)} · ${eventTimeLabel(upcomingEvents[0])}` : translate("events.addFirst")}</small></div></article>
+        <article className="stat-card event-next-card"><div className="stat-icon stat-icon-amber"><MapPin size={19} /></div><div className="stat-content"><span>{translate("events.nextGathering")}</span>{nextGathering
+          ? <button className="event-next-title event-next-open" type="button" onClick={() => setDetailsEvent(nextGathering)}>{nextGathering.title}</button>
+          : <strong className="event-next-title">{translate("events.nothingPlanned")}</strong>}
+          <small>{nextGathering ? `${formatEventDate(nextGathering.eventDate)} · ${eventTimeLabel(nextGathering)}` : translate("events.addFirst")}</small>
+          {nextGathering && gatheringLeaders(nextGathering)}</div></article>
         {canManage && <button className="stat-card stat-card-action event-create-card" type="button" onClick={openCreateModal}><span className="import-icon"><Plus size={19} /></span><span className="stat-content"><span>{translate("events.planningAhead")}</span><strong className="stat-action-title">{translate("events.scheduleGathering")}</strong><small>{translate("events.forCommunity")}</small></span><span className="card-arrow">↗</span></button>}
       </section>
 
@@ -2278,7 +2290,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             return <article className={`schedule-calendar-day${day.inMonth ? "" : " is-outside"}${day.date === today ? " is-today" : ""}`} role="gridcell" key={day.date}><time dateTime={day.date}>{Number(day.date.slice(-2))}</time>
               {absence && <span className="schedule-calendar-absence">{translate(absence === "timed" ? "events.ownTimedAbsence" : "events.ownAllDayAbsence")}</span>}
               {dayEvents.map((event) => <button className={`schedule-calendar-event event-kind-${event.kind}`} type="button" key={event.id} onClick={() => setDetailsEvent(event)} title={`${eventTimeLabel(event)} · ${event.title}`}>{eventTimeLabel(event)} {event.title}
-              {eventsDepartmentId === departmentId && <><OwnCalendarDuty event={event} />
+              {eventsDepartmentId === departmentId && <>{gatheringLeaders(event)}<OwnCalendarDuty event={event} />
                 <CalendarStaffing event={event} matches={canManage ? dutyPositionMatches : undefined} /></>}
             </button>)}</article>;
           })}</div></div>
