@@ -44,7 +44,7 @@ const emptyRosterWarnings = {
   fr: "Événements ignorés après deux réponses vides malgré des affectations dans la liste. Vérifiez les droits et relancez la synchronisation.",
   it: "Eventi saltati dopo due risposte vuote nonostante gli incarichi in elenco. Controlla le autorizzazioni e sincronizza di nuovo.",
 };
-type StaffingSyncSummary = { emptyRosterEvents?: ReviewService[]; emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
+type StaffingSyncSummary = { appendedEvents?: (ReviewService & { roles: string[] })[]; emptyRosterEvents?: ReviewService[]; emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
   breakdown?: { conflicts?: number; named: number; idOnly: number; hidden: number; vacant: number; accepted: number; pending: number };
   reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 type ChurchToolsMigrationPreview = { omittedEnds?: OmittedEventEnd[]; previewAt?: string; personStatuses?: PersonStatuses; personLocations?: {addresses:number; pins:number; invalid:number}; complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; personStatusName?: string; personStatusTarget?: StatusTarget; locationAddressAvailable?: boolean; locationPinAvailable?: boolean; locationInvalid?: boolean; unmappedFields?: string[] }> };
@@ -261,6 +261,12 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
           (message,[key,count]) => message.replace("{" + key + "}",String(count)),
           t("ChurchTools staffing: {named} named, {idOnly} ID only, {hidden} hidden, {vacant} vacant. Responses: {accepted} accepted, {pending} pending."))}</p>}
         {staffingSummary.breakdown?.conflicts ? <p>{staffingReviewReasons({ conflicts: staffingSummary.breakdown.conflicts })}</p> : null}
+        {!!staffingSummary.appendedEvents?.length && <details>
+          <summary>{{ en: "Roles added to mixed rosters", de: "Neue Dienste in gemischten Dienstplänen", fr: "Services ajoutés aux plannings mixtes", it: "Ruoli aggiunti ai turni misti" }[getActiveLanguage()]} ({staffingSummary.appendedEvents.reduce((sum, event) => sum + event.roles.length, 0)})</summary>
+          <ul>{staffingSummary.appendedEvents.map(event => <li key={event.id}>
+            <ReviewServiceLink event={event} onOpenEvent={onOpenEvent}> · {event.roles.join(", ")}</ReviewServiceLink>
+          </li>)}</ul>
+        </details>}
         {staffingSummary.unmatchedPositions && staffingSummary.mixedEventsForReview
           ? <p>{mixedRosterNotice(staffingSummary.unmatchedPositions, staffingSummary.mixedEventsForReview)}</p> : null}
         <StaffingReviewEvents unresolved repair={{ csrfToken, t }} key={"unresolved:" + departmentId + ":" + status?.lastSyncAt}

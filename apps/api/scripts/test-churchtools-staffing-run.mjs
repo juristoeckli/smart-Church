@@ -187,6 +187,16 @@ try {
   assert.equal(scheduledRoster[2].name,"Video");
   assert.equal(scheduledRoster[2].sourceAssigneeName,"Video volunteer");
   assert.equal((await settings()).unmatchedPositions,1,"overlapping local Audio still needs review");
+  const afterAddition = await settings();
+  assert.equal(afterAddition.appendedRefs,undefined);
+  assert.deepEqual(afterAddition.appendedEvents.map(({id,title,roles})=>({id,title,roles})),
+    [{id:second,title:"Current title",roles:["Video"]}]);
+  const storedAdditions = (await query("SELECT last_staffing_summary FROM churchtools_sync_settings")).rows[0].last_staffing_summary;
+  assert.deepEqual(storedAdditions.appendedRefs,[{id:second,refs:[scheduledRoster[2].churchToolsStaffingRef]}]);
+  assert.doesNotMatch(JSON.stringify(storedAdditions),/Video|Current title/);
+  await query("UPDATE service_events SET cancelled_at=now() WHERE id=$1",[second]);
+  assert.deepEqual((await settings()).appendedEvents,[]);
+  await query("UPDATE service_events SET cancelled_at=NULL WHERE id=$1",[second]);
   console.log("PASS scheduled addition of a distinct Video role while preserving local Audio");
   tick();
   await new Promise(resolve => setTimeout(resolve, 50));

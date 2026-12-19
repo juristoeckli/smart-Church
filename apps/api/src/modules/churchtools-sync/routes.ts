@@ -1672,6 +1672,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const assignmentsByEvent = new Map(staffedEvents.map(event => [idOf(event), churchToolsAssignments(event)]));
         let skippedAmbiguousRoster = 0;
         let unmatchedPositions = 0;
+        const appendedRefs: { id: string; refs: string[] }[] = [];
+        const appendedEvents: { id: string; title: string; date: string; time: string; roles: string[] }[] = [];
         let staffing;
         let mixedEventsForReview = 0;
         const reviewEvents: { id: string; title: string; date: string; time: string; unmatched: number }[] = [];
@@ -1859,6 +1861,12 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               if (!sourceOwnsRoster) {
                 const mixed = reviewManagedChurchToolsStaffing(previous, syncedPositions, !event.cancelled);
                 next = mixed.positions;
+                const added = next.slice(previous.length);
+                if (added.length) {
+                  appendedRefs.push({ id: migrated.id, refs: added.map(position => position.churchToolsStaffingRef!) });
+                  appendedEvents.push({ id: migrated.id, title: migrated.title, date: migrated.date, time: migrated.time,
+                    roles: added.map(position => position.name) });
+                }
                 if (mixed.unmatched && !event.cancelled) {
                   unmatchedPositions += mixed.unmatched;
                   mixedEventsForReview++;
@@ -1959,13 +1967,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           await db.query(`UPDATE churchtools_sync_settings SET last_sync_at=clock_timestamp(),last_sync_error=NULL,
             people_count=$2,group_count=$3,service_count=$4,last_staffing_summary=$5::jsonb,updated_at=clock_timestamp()
             WHERE department_id=$1`, [departmentId, people.length, groups.length, services.length,
-            JSON.stringify({ ...staffing, emptyRosterEvents: emptyRosterEvents.map(event => event.id), reviewEvents: reviewEvents.map(({ id, unmatched }) => ({ id, unmatched })) })]);
+            JSON.stringify({ ...staffing, appendedRefs, emptyRosterEvents: emptyRosterEvents.map(event => event.id), reviewEvents: reviewEvents.map(({ id, unmatched }) => ({ id, unmatched })) })]);
           await db.query("COMMIT");
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
         if (groupVisibilityChanged) deps.realtime.publish("core:groups:changed", departmentId, { action: "group-visibility-changed" });
         return { people: people.length, groups: groups.length, services: services.length, resources: resources.length,
-          staffing: { ...staffing, reviewEvents: reviewEvents.slice(0, 50), reviewTotal: reviewEvents.length } };
+          staffing: { ...staffing, appendedEvents, reviewEvents: reviewEvents.slice(0, 50), reviewTotal: reviewEvents.length } };
       } catch (error) {
         await statusError(departmentId, error instanceof Error ? error.message : "Sync failed.");
         throw error;
@@ -4022,6 +4030,26 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           [dept,row.instance_url,request.query.reviewTitle?.trim() ?? "",request.query.reviewDate ?? null,
             ((request.query.reviewPage ?? 1)-1)*50,request.query.reviewRole?.trim() ?? "",request.query.reviewExactRole === true]);
         return { lastSyncAt: row.last_sync_at, staffing: { reviewEvents: page.events, reviewTotal: page.total, reviewSlots: page.slots, reviewRoles: page.roles } };
+      }
+      if (staffing?.appendedRefs) {
+        const added = staffing.appendedRefs;
+        delete staffing.appendedRefs;
+        if (added.length) {
+          staffing.appendedEvents = (await pool!.query(`
+            SELECT e.id,e.title,e.event_date::text AS date,
+              CASE WHEN e.is_all_day THEN '' ELSE to_char(e.start_time,'HH24:MI') END AS time,
+              array_agg(slot->>'name' ORDER BY ordinal) AS roles
+            FROM jsonb_to_recordset($2::jsonb) AS item(id uuid, refs text[])
+            JOIN service_events e ON e.id=item.id AND e.department_id=$1
+            CROSS JOIN LATERAL jsonb_array_elements(e.positions) WITH ORDINALITY AS slots(slot,ordinal)
+            WHERE e.cancelled_at IS NULL AND slot->>'churchToolsManaged'='true'
+              AND slot->>'churchToolsStaffingRef'=ANY(item.refs)
+              AND NULLIF(trim(slot->>'name'),'') IS NOT NULL
+              AND EXISTS (SELECT 1 FROM churchtools_service_event_provenance p
+                WHERE p.department_id=e.department_id AND p.event_id=e.id AND p.instance_url=$3)
+            GROUP BY e.id,e.title,e.event_date,e.is_all_day,e.start_time
+            ORDER BY e.event_date,e.start_time,e.id`, [dept,JSON.stringify(added),row.instance_url])).rows;
+        }
       }
       if (staffing?.emptyRosterEvents?.length) {
         staffing.emptyRosterEvents = (await pool!.query(`${visibleStaffingConflictSql}
