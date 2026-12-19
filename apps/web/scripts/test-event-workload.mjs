@@ -20,6 +20,16 @@ const events = [event, { ...event, id: "cancelled", cancelledAt: "2026-11-28" },
 const run = (filters = {}, match = () => true) =>
   buildWorkload(events, contacts, match, { query: "", status: "", fromDate: "", toDate: "", ...filters });
 
+const imported = buildWorkload([{ ...event, positions: [
+  { name: "Pastor", sourcePastorName: "Alex", sourceResponseStatus: "accepted" },
+  { name: "Audio", sourceAssigneeName: "Alex", sourceResponseStatus: "pending" },
+  { name: "Band", contactId: "a", sourceResponseStatus: "accepted", responseStatus: "declined" },
+  { name: "Host", contactId: "a", sourceAssigneeName: "Name hidden in ChurchTools" },
+  { name: "Video", contactId: "a", sourcePastorName: "Assigned in ChurchTools (name unavailable)" },
+] }], contacts, () => true, {query:"", status:"", fromDate:"", toDate:""});
+assert.deepEqual(imported.map(p => [p.name,p.confirmed,p.requested,p.declined]),
+  [["Alex",1,0,0],["Alex",0,1,0],["Sam Jones",0,0,1]]);
+
 const people = run();
 assert.equal(people.length, 6);
 assert.equal(new Set(people.map(p => p.id)).size, 6);

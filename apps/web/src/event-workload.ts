@@ -21,9 +21,13 @@ export function buildWorkload(
     if (event.cancelledAt || (fromDate && event.eventDate < fromDate) || (toDate && event.eventDate > toDate)) continue;
     for (const [index, position] of (event.positions ?? []).entries()) {
       if (!matchesCategory(position) || !position.name.trim()) continue;
-      const { contactId, responseStatus } = position;
-      const display = position.assigneeName?.trim() || position.guestAssigneeName?.trim();
-      if (display === "Name hidden in ChurchTools" || display === "Assigned in ChurchTools (name unavailable)" || (!contactId && !display)) continue;
+      const { contactId } = position;
+      const responseStatus = position.responseStatus ?? position.sourceResponseStatus;
+      const labels = [position.assigneeName, position.guestAssigneeName, position.sourceAssigneeName, position.sourcePastorName]
+        .map(name => name?.trim());
+      if (labels.includes("Name hidden in ChurchTools") || labels.includes("Assigned in ChurchTools (name unavailable)")) continue;
+      const display = labels.find(Boolean);
+      if (!contactId && !display) continue;
       const state = responseStatus === "accepted" ? "Confirmed" : responseStatus === "declined" ? "Declined"
         : contactId || responseStatus === "pending" ? "Requested" : "Assigned";
       if (status && status !== state) continue;

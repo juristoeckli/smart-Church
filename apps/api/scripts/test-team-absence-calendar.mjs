@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
+import { registerPersonServiceWorkload } from "../src/modules/people-records/person-service-workload.ts";
 import { checkServicePlanReport } from "./check-service-plan-report.mjs";
 import { inflateRawSync } from "node:zlib";
 import { registerModuleRoutes as registerReports } from "../src/modules/reports/routes.ts";
@@ -172,6 +173,10 @@ try {
     report_key text,name text,filters jsonb,share_scope text,updated_at timestamptz DEFAULT now())`);
   const reports = Fastify();
   try {
+    registerPersonServiceWorkload(reports,{pool:db},async request=>{
+      request.activeDepartmentPermissions=request.headers.manager?["events_manage"]:[];
+      return dept;
+    });
     registerReports(reports, {
       pool: { query(sql, args) {
         // Module discovery normally checks public tables. This test uses temporary tables.
@@ -287,6 +292,27 @@ try {
       }
       return sheet;
     }
+    await db.query("BEGIN");
+    const contactId = randomUUID();
+    await db.query("INSERT INTO contacts VALUES($1,$2,'Casey','Test',null)",[contactId,dept]);
+    await db.query("UPDATE service_events SET event_date=(now() AT TIME ZONE 'Europe/Zurich')::date,positions=$1 WHERE id=$2",[JSON.stringify([
+      {contactId,name:"Pastor",sourceResponseStatus:"accepted"},
+      {contactId,name:"Audio",sourceResponseStatus:"pending"},
+      {contactId,name:"Video",sourceResponseStatus:"accepted"},
+      {contactId,name:"Band",churchToolsStaffingConcealed:true},
+      {contactId,name:"Host",sourceAssigneeName:"Name hidden in ChurchTools"},
+      {contactId,name:"Keys",churchToolsUnresolvedAssignee:true}
+    ]),rosterId]);
+    await db.query("INSERT INTO event_position_responses VALUES($1,2,$2,'declined')",[rosterId,contactId]);
+    const workloadUrl="/api/people-records/"+contactId+"/service-workload";
+    assert.equal((await reports.inject({url:workloadUrl})).statusCode,403);
+    const workload=await reports.inject({url:workloadUrl,headers:{manager:"yes"}});
+    assert.equal(workload.statusCode,200,workload.body);
+    const summary=workload.json();
+    assert.deepEqual(summary.assignments.map(a=>[a.role,a.status]),[["Pastor","confirmed"],["Audio","requested"],["Video","declined"]]);
+    assert.deepEqual(summary.months.find(m=>m.month===summary.selectedMonth),{month:summary.selectedMonth,confirmed:1,requested:1,declined:1});
+    await db.query("ROLLBACK");
+    console.log("PASS profile workload permissions, imported responses, overrides and hidden roles");
     await checkServicePlanReport(db,reports,dept,rosterId,worksheet,people,reportMember);
     const staffingBook=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&format=xlsx",headers:{manager:"yes"}});
     assert.equal(staffingBook.statusCode,200);

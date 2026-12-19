@@ -1,3 +1,4 @@
+import { identifiableAssignmentSql } from "../churchtools-sync/visible-staffing.js";
 import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "../churchtools-sync/event-assignee.js";
 import type { PoolClient } from "pg";
 import type { UserLanguage } from "@smart-church/contracts";
@@ -26,13 +27,7 @@ const eligibleStaffSql = `SELECT DISTINCT person.id
   LEFT JOIN event_position_responses response ON response.event_id=event.id
     AND response.position_index=position.ordinal-1 AND response.contact_id=person.id
  WHERE COALESCE(response.status,position.item->>'sourceResponseStatus','pending')<>'declined'
-   AND position.item->>'churchToolsStaffingConcealed' IS DISTINCT FROM 'true'
-   AND position.item->>'churchToolsUnresolvedAssignee' IS DISTINCT FROM 'true'
-   AND NOT EXISTS (
-     SELECT 1 FROM (VALUES (position.item->>'sourceAssigneeName'), (position.item->>'sourcePastorName'),
-       (position.item->>'assigneeName')) labels(name)
-     WHERE trim(labels.name) IN ($3::text,$4::text)
-   )`;
+   AND ${identifiableAssignmentSql("position.item", "$3", "$4")}`;
 
 type EventStaffMail = { id: string; title: string; hasAgenda: boolean; staffIds: Set<string> };
 

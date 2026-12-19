@@ -1,3 +1,5 @@
+import { identifiableAssignmentSql } from "../churchtools-sync/visible-staffing.js";
+import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "../churchtools-sync/event-assignee.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ModuleServerContext } from "../module-sdk.js";
 
@@ -35,7 +37,7 @@ export function registerPersonServiceWorkload(app: FastifyInstance, context: Mod
          SELECT event.id AS "eventId",event.title,event.event_date::text AS "eventDate",
                 (position.ordinality-1)::int AS "positionIndex",position.value->>'name' AS role,
                 NULLIF(btrim(position.value->>'category'),'') AS category,
-                CASE response.status WHEN 'accepted' THEN 'confirmed' WHEN 'declined' THEN 'declined' ELSE 'requested' END AS status,
+                CASE COALESCE(response.status,position.value->>'sourceResponseStatus') WHEN 'accepted' THEN 'confirmed' WHEN 'declined' THEN 'declined' ELSE 'requested' END AS status,
                 date_trunc('month',event.event_date)::date AS month
            FROM scope JOIN service_events event ON event.department_id=$1 AND event.cancelled_at IS NULL
             AND event.event_date>=scope.current_month-interval '2 months' AND event.event_date<scope.current_month+interval '2 months'
@@ -45,6 +47,7 @@ export function registerPersonServiceWorkload(app: FastifyInstance, context: Mod
            LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.contact_id=scope.id
             AND response.position_index=position.ordinality-1
           WHERE lower(position.value->>'contactId')=scope.id::text
+            AND ${identifiableAssignmentSql("position.value", "$6", "$7")}
        ), monthly AS (
          SELECT months.start_date,count(assigned."eventId") FILTER(WHERE assigned.status='confirmed')::int AS confirmed,
                 count(assigned."eventId") FILTER(WHERE assigned.status='requested')::int AS requested,
@@ -60,7 +63,7 @@ export function registerPersonServiceWorkload(app: FastifyInstance, context: Mod
                        ORDER BY start_date) FROM monthly) AS months,
               (SELECT COUNT(*)::int FROM assigned WHERE month=selected_month.start_date) AS total,
               COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY "eventDate","eventId","positionIndex") FROM page),'[]'::jsonb) AS assignments
-         FROM selected_month`, [departmentId, request.params.contactId, month ?? null, pageSize, offset],
+         FROM selected_month`, [departmentId, request.params.contactId, month ?? null, pageSize, offset, concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel],
     );
     if (!workload) return reply.code(404).send({ error: "Person not found in this location." });
     return reply.header("Cache-Control", "private, no-store").send({ ...workload, offset, pageSize });
