@@ -54,7 +54,7 @@ type EventRegistration = Pick<PublicRegistrationEvent, "registrationState" | "wa
 };
 type LinkedResourceBooking = {
   id: string; name: string; status: string; scope: "series" | "occurrence";
-  leadInMinutes: number; cleanupMinutes: number; timeMismatch?: boolean; canManageStatus?: boolean;
+  leadInMinutes: number; cleanupMinutes: number; timeMismatch?: boolean; canManageStatus?: boolean; canEditLink?: boolean;
 };
 type MeetingRequestScope = "all" | "mine" | "invitations";
 const requestLabels = { pending: "Awaiting response", accepted: "Accepted", declined: "Declined" } as const;
@@ -199,6 +199,8 @@ function CalendarBookingPicker({ headers, initial, more, linked, ids, onChange }
   const page = search ? result : { items: initial, more };
   return <fieldset>
     <legend>Link approved resource bookings to the appointment ({ids.length}/10)</legend>
+    {linked?.filter(item => item.scope === "series" && item.canEditLink === false).map(item =>
+      <div key={item.id}>{item.name} · {item.status} (read-only)</div>)}
     {ids.map(id => {
       const row = initial.find(choice => choice.id === id);
       const label = labels[id] ?? (row ? bookingLabel(row) : linked?.find(item => item.id === id)?.name ?? "Linked booking");

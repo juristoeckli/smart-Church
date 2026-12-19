@@ -12,3 +12,16 @@ export async function calendarBookingChoices(pool: Pick<Pool, "query">, departme
     [departmentId,manager,viewer,query.trim(),offset]);
   return { items: rows.slice(0,50), more: rows.length>50 };
 }
+
+export async function updateCalendarSeriesResources(db: Pick<Pool, "query">, id: string, resourceIds: string[], actor: string, canManageResources: boolean) {
+  await db.query(`DELETE FROM church_calendar_resource_links link
+    USING resource_bookings booking, bookable_resources resource
+    WHERE link.appointment_id=$1 AND link.occurrence_start IS NULL AND booking.id=link.resource_booking_id
+      AND resource.id=booking.resource_id AND resource.department_id=booking.department_id
+      AND booking.status='approved' AND NOT (link.resource_booking_id=ANY($2::uuid[]))
+      AND (booking.requested_by=$3 OR $4)`, [id, resourceIds, actor, canManageResources]);
+  if (resourceIds.length) await db.query(
+    `INSERT INTO church_calendar_resource_links(appointment_id,resource_booking_id,created_by)
+     SELECT $1,booking_id,$3 FROM unnest($2::uuid[]) booking(booking_id) ON CONFLICT DO NOTHING`, [id, resourceIds, actor],
+  );
+}

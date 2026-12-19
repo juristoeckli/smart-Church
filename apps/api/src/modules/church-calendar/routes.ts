@@ -1,4 +1,4 @@
-import { calendarBookingChoices } from "./booking-choices.js";
+import { calendarBookingChoices, updateCalendarSeriesResources } from "./booking-choices.js";
 import { searchCalendarEvents } from "./service-event-calendar-index.js";
 import { buildServiceEventCalendarIndex, calendarLinksForService, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
 import { loadSelectedFactDefinitions } from "../../service-event-fact-selection.js";
@@ -314,18 +314,7 @@ async function lockCalendarSeries(db: PoolClient, id: string, departmentId: stri
   return row?.recurrence ? { ...row, recurrence: row.recurrence } : null;
 }
 
-async function updateCalendarSeriesResources(db: Pick<PoolClient, "query">, id: string, resourceIds: string[], actor: string, canManageResources: boolean) {
-  await db.query(`DELETE FROM church_calendar_resource_links link
-    USING resource_bookings booking, bookable_resources resource
-    WHERE link.appointment_id=$1 AND link.occurrence_start IS NULL AND booking.id=link.resource_booking_id
-      AND resource.id=booking.resource_id AND resource.department_id=booking.department_id
-      AND NOT (link.resource_booking_id=ANY($2::uuid[]))
-      AND (resource.visibility_group_id IS NULL OR booking.requested_by=$3 OR $4)`, [id, resourceIds, actor, canManageResources]);
-  if (resourceIds.length) await db.query(
-    `INSERT INTO church_calendar_resource_links(appointment_id,resource_booking_id,created_by)
-     SELECT $1,booking_id,$3 FROM unnest($2::uuid[]) booking(booking_id) ON CONFLICT DO NOTHING`, [id, resourceIds, actor],
-  );
-}
+
 
 async function moveCalendarOccurrenceLinks(db: PoolClient, oldId: string, newId: string, boundary: string, selectedOverrides: Record<string, unknown>,
   targetOccurrence: (value: string) => string | null,
@@ -1210,7 +1199,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     const screenResources = infoScreen?.settings.resourceIds;
     type OccurrenceResourceLink = {
       appointment_id: string; resource_booking_id: string; occurrence_start: string | null; name: string; status: string;
-      lead_in_minutes: number; cleanup_minutes: number; starts_at: Date; ends_at: Date; can_manage_status: boolean;
+      lead_in_minutes: number; cleanup_minutes: number; starts_at: Date; ends_at: Date; can_manage_status: boolean; can_edit_link: boolean;
     };
     const resourceLinks = infoScreen && (!resourceSchedulerEnabled || !screenResources?.length) ? [] : (await context.pool.query<OccurrenceResourceLink>(
       `SELECT link.appointment_id,link.resource_booking_id,to_char(link.occurrence_start,'YYYY-MM-DD"T"HH24:MI:SS') AS occurrence_start,
@@ -1218,6 +1207,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
               COALESCE((to_jsonb(booking)->>'lead_in_minutes')::int,0) AS lead_in_minutes,
               COALESCE((to_jsonb(booking)->>'cleanup_minutes')::int,0) AS cleanup_minutes,
               booking.starts_at,booking.ends_at,
+              COALESCE(booking.status='approved' AND ($4 OR booking.requested_by=$3),false) AS can_edit_link,
               ($4 AND link.occurrence_start IS NOT NULL AND booking.ends_at>now() AND booking.status IN ('requested','approved')
                 AND NOT COALESCE((to_jsonb(booking)->>'is_intake_request')::boolean,false)
                 AND NOT EXISTS (SELECT 1 FROM church_calendar_resource_links other WHERE other.resource_booking_id=booking.id
@@ -1382,7 +1372,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           id: booking.resource_booking_id, name: booking.name, status: booking.status,
           leadInMinutes: booking.lead_in_minutes, cleanupMinutes: booking.cleanup_minutes,
           ...(booking.occurrence_start ? { scope: "occurrence", canManageStatus: booking.can_manage_status, timeMismatch: !resourceWindow
-            || booking.starts_at.getTime() !== Date.parse(resourceWindow.startsAtUtc) || booking.ends_at.getTime() !== Date.parse(resourceWindow.endsAtUtc) } : { scope: "series" }),
+            || booking.starts_at.getTime() !== Date.parse(resourceWindow.startsAtUtc) || booking.ends_at.getTime() !== Date.parse(resourceWindow.endsAtUtc) } : { scope: "series", canEditLink: booking.can_edit_link }),
         }));
         output.push({
           appointmentId: row.id, occurrenceStartAt: startAt, occurrenceEndAt: endAt, originalOccurrenceStartAt: original, seriesTimeZone, timeZone,
@@ -1396,7 +1386,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
           internalOnly, tags: override.tags ?? row.tags,
           recurrence: row.recurrence, linkedEventId: linkedEvent?.id ?? null, linkedEventCancelled: linkedEvent?.cancelled ?? false, eventRegistration,
           ...(myMeetingResponse ? { myMeetingResponse } : {}),
-          resourceBookingIds: seriesBookings.map((booking) => booking.resource_booking_id), resourceBookings,
+          resourceBookingIds: seriesBookings.filter(booking => booking.can_edit_link).map((booking) => booking.resource_booking_id), resourceBookings,
           resourceWindow: resourceWindow && { startsAt: resourceWindow.startsAtUtc, endsAt: resourceWindow.endsAtUtc },
           signupGroupId: signupGroup?.group_visible ? signupGroupId : null,
            signupGroupName: signupGroup?.group_visible ? signupGroup.name : null,

@@ -1,4 +1,4 @@
-import { calendarBookingChoices } from "../src/modules/church-calendar/booking-choices.ts";
+import { calendarBookingChoices, updateCalendarSeriesResources } from "../src/modules/church-calendar/booking-choices.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -78,6 +78,18 @@ try {
   assert.equal((await calendarBookingChoices(db,dept,viewer,true,"pending")).items.length,0);
   assert.equal((await calendarBookingChoices(db,randomUUID(),viewer,true)).items.length,0);
   console.log("PASS resource search, historical bookings, pagination and booking permissions");
+  await db.query("CREATE TEMP TABLE church_calendar_resource_links(appointment_id uuid,resource_booking_id uuid,created_by uuid,occurrence_start timestamp)");
+  await db.query(`INSERT INTO church_calendar_resource_links
+    SELECT $1,id,requested_by,NULL FROM resource_bookings WHERE purpose IN ('Archive','Other','Pending')`,[event]);
+  await db.query(`INSERT INTO church_calendar_resource_links
+    SELECT $1,id,requested_by,now() FROM resource_bookings WHERE purpose='Practice' LIMIT 1`,[event]);
+  const linkedPurposes = async () => (await db.query(`SELECT purpose FROM resource_bookings b
+    JOIN church_calendar_resource_links l ON l.resource_booking_id=b.id ORDER BY purpose`)).rows.map(row=>row.purpose);
+  await updateCalendarSeriesResources(db,event,[],viewer,false);
+  assert.deepEqual(await linkedPurposes(),["Other","Pending","Practice"]);
+  await updateCalendarSeriesResources(db,event,[],viewer,true);
+  assert.deepEqual(await linkedPurposes(),["Pending","Practice"]);
+  console.log("PASS series link edits preserve other requesters, pending and occurrence bookings");
 } finally {
   await db.query("ROLLBACK");
   await db.end();
