@@ -80,7 +80,7 @@ export function reconcileChurchToolsStaffing(
   let redacted = 0;
   let filled = 0;
   let adopted = 0;
-  let reviewRequired = 0;
+  const reviewReasons = { ambiguous: 0, roleChanged: 0, assigneeChanged: 0, missingRole: 0, unresolved: 0, overlap: 0 };
   let identityChanged = false;
   for (const candidate of candidates) {
     const { ref, concealed, position } = candidate;
@@ -92,7 +92,7 @@ export function reconcileChurchToolsStaffing(
         positions[index] = role;
         identityChanged = true;
       }
-      reviewRequired++;
+      reviewReasons.ambiguous++;
       continue;
     }
     if (!indexes.length) {
@@ -120,7 +120,7 @@ export function reconcileChurchToolsStaffing(
     } else {
       if (currentPosition.churchToolsStaffingServiceRef && position?.churchToolsStaffingServiceRef
         && currentPosition.churchToolsStaffingServiceRef !== position.churchToolsStaffingServiceRef) {
-        reviewRequired++;
+        reviewReasons.roleChanged++;
         continue;
       }
       const matchingRole = position && !candidate.unresolvedAssignee && sameRole(currentPosition, position)
@@ -144,7 +144,10 @@ export function reconcileChurchToolsStaffing(
         filled++;
       }
       const confirmed = matchingRole && position && sameVisibleAssignee(positions[index], position);
-      if (hasVolunteer && !confirmed) reviewRequired++;
+      if (!position) reviewReasons.missingRole++;
+      else if (candidate.unresolvedAssignee) reviewReasons.unresolved++;
+      else if (!matchingRole) reviewReasons.roleChanged++;
+      else if (!confirmed) reviewReasons.assigneeChanged++;
       const nextServiceRef = confirmed ? position.churchToolsStaffingServiceRef : undefined;
       if (currentPosition.churchToolsStaffingServiceRef !== nextServiceRef
         || (confirmed && currentPosition.churchToolsStaffingConcealed)) {
@@ -196,18 +199,28 @@ export function reconcileChurchToolsStaffing(
     const { ref, concealed, position } = candidate;
     if (!position || legacy.some(({ row, index }) => !matched.has(index)
       && (concealed ? label(row.name) === label(position.name) : sameRole(row, position)))) {
-      reviewRequired++;
+      if (!position) reviewReasons.missingRole++;
+      else reviewReasons.overlap++;
       continue;
     }
+    if (candidate.unresolvedAssignee) reviewReasons.unresolved++;
     positions.push({ ...position, churchToolsManaged: true, ...(ref ? { churchToolsStaffingRef: ref } : {}) });
     imported++;
   }
-  return { positions, imported, filled, redacted, adopted, reviewRequired, concealedIndexes, identityChanged };
+  const reviewRequired = Object.values(reviewReasons).reduce((total, count) => total + count, 0);
+  return { positions, imported, filled, redacted, adopted, reviewRequired, reviewReasons, concealedIndexes, identityChanged };
 }
 
 // Refresh only source-owned slots proven equivalent by their occurrence assignment ID.
 // Locally edited and ambiguous slots stay in their original order.
 export function refreshManagedChurchToolsStaffing(
+  current: readonly StoredChurchToolsStaffingPosition[],
+  source: readonly StoredChurchToolsStaffingPosition[],
+) {
+  return reviewManagedChurchToolsStaffing(current, source).positions;
+}
+
+export function reviewManagedChurchToolsStaffing(
   current: readonly StoredChurchToolsStaffingPosition[],
   source: readonly StoredChurchToolsStaffingPosition[],
 ) {
@@ -219,15 +232,20 @@ export function refreshManagedChurchToolsStaffing(
     const ref = position.churchToolsStaffingRef;
     return ref && sourceRefs.has(ref) ? [[ref, position] as const] : [];
   }));
-  return current.map(position => {
+  let unmatched = source.length;
+  const positions = current.map(position => {
     if (!position.churchToolsManaged) return position;
     const ref = position.churchToolsStaffingRef;
     const replacement = ref && currentRefs.has(ref) ? replacements.get(ref) : undefined;
-    if (replacement) return replacement;
+    if (replacement) {
+      unmatched--;
+      return replacement;
+    }
     if (!position.churchToolsStaffingServiceRef) return position;
     const { churchToolsStaffingServiceRef: _unverified, ...role } = position;
     return role;
   });
+  return { positions, unmatched };
 }
 
 type EditableStaffingPosition = {

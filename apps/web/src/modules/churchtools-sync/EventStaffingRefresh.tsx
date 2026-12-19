@@ -1,3 +1,4 @@
+import { staffingReviewReasons } from "./staffing-review";
 import { useState } from "react";
 
 type StaffingRefreshResult = {
@@ -5,6 +6,7 @@ type StaffingRefreshResult = {
   filled?: number;
   redacted?: number;
   reviewRequired?: number;
+  reviewReasons?: Record<string, number>;
   catalog?: "complete" | "limited";
   status?: "updated" | "current" | "no_visible_staffing" | "review_required";
   error?: string;
@@ -48,6 +50,7 @@ export function EventStaffingRefresh({ eventId, departmentId, csrfToken, onRefre
       if (filled) updates.push(t("Filled {count} existing ChurchTools staffing positions.").replace("{count}", String(filled)));
       if (redacted) updates.push(t("Updated {count} positions with concealed assignees.").replace("{count}", String(redacted)));
       if (review) updates.push(t("Some ChurchTools staffing positions need review ({count}).").replace("{count}", String(review)));
+      if (review) updates.push(...staffingReviewReasons(result.reviewReasons));
       if (result.catalog === "limited") {
         updates.push(t("ChurchTools returned an incomplete role catalog. Some positions may be missing details."));
       }

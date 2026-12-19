@@ -15,6 +15,7 @@ const {
   preserveUnchangedChurchToolsStaffing,
   reconcileChurchToolsStaffing,
   refreshManagedChurchToolsStaffing,
+  reviewManagedChurchToolsStaffing,
 } = await import("../src/modules/churchtools-sync/event-staffing-repair.ts");
 const { concealedChurchToolsAssigneeLabel } = await import("../src/modules/churchtools-sync/event-assignee.ts");
 hook.deregister();
@@ -124,6 +125,12 @@ assert.equal(uncertain.identityChanged, true);
 assert.equal(uncertain.positions[1].churchToolsStaffingServiceRef, undefined);
 assert.equal(uncertain.positions[1].contactId, contactId);
 
+const mixed = reviewManagedChurchToolsStaffing([local, evidenced], [evidenced, { ...vacantPastor, sourceAssigneeName: "Pastor" }]);
+assert.equal(mixed.unmatched, 1);
+assert.deepEqual(mixed.positions, [local, evidenced]);
+assert.equal(reviewManagedChurchToolsStaffing([local, evidenced], [evidenced, evidenced]).unmatched, 2);
+assert.equal(reviewManagedChurchToolsStaffing([local, evidenced], [evidenced]).unmatched, 0);
+assert.equal(repeatedSourceId.reviewReasons.ambiguous, 2);
 const replacement = { ...evidenced, contactId: undefined, sourceAssigneeName: "New volunteer" };
 assert.deepEqual(refreshManagedChurchToolsStaffing([local, evidenced], [replacement]), [local, replacement]);
 assert.deepEqual(refreshManagedChurchToolsStaffing([local, evidenced], [

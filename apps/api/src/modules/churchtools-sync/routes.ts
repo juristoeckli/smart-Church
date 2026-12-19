@@ -14,7 +14,8 @@ import { churchToolsAgendaSourceId, normalizeChurchToolsAgenda, normalizeChurchT
 import { validStoredAgendaTitle } from "../../event-agenda-status.js";
 import { churchToolsEventResponsibleIds, normalizeChurchToolsResponsibleIds, saveChurchToolsEventResponsibles } from "./event-responsibles.js";
 import { concealedChurchToolsAssigneeLabel, isConcealedChurchToolsPerson } from "./event-assignee.js";
-import { churchToolsStaffingAssignmentId, churchToolsStaffingRef, reconcileChurchToolsStaffing, refreshManagedChurchToolsStaffing, uniqueChurchToolsStaffingRefs,
+import { readEventIndex } from "./event-index.js";
+import { churchToolsStaffingAssignmentId, churchToolsStaffingRef, reconcileChurchToolsStaffing, reviewManagedChurchToolsStaffing, uniqueChurchToolsStaffingRefs,
   type ChurchToolsStaffingCandidate, type StoredChurchToolsStaffingPosition } from "./event-staffing-repair.js";
 import { cancelReplacedPositionSwaps } from "../../event-multi-event-staffing.js";
 import { churchToolsStaffingServiceRef, registerChurchToolsEventStaffingRoleMappings } from "./event-staffing-role-mappings.js";
@@ -1589,7 +1590,8 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const to = new Date(Date.now() + 400 * 86400000).toISOString().slice(0, 10);
         const [people, groups, events, resources] = await Promise.all([
           list(config.instance_url, token, "persons"), list(config.instance_url, token, "groups"),
-          get(config.instance_url, token, "events?from=" + from + "&to=" + to + "&include=eventServices").then(rows),
+          readEventIndex("events?from=" + from + "&to=" + to + "&include=eventServices",
+            path => get(config.instance_url, token, path), rows, idOf),
           list(config.instance_url, token, "resources"),
         ]);
         const visibilityStatuses = groups.some(group => groupSourceId(group.id) && groupSourceGuid(group.guid))
@@ -1624,6 +1626,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool, config, token, staffedEvents, false);
         const assignmentsByEvent = new Map(staffedEvents.map(event => [idOf(event), churchToolsAssignments(event)]));
         let skippedAmbiguousRoster = 0;
+        let unmatchedPositions = 0;
+        let mixedEventsForReview = 0;
+        const reviewEvents: { id: string; title: string; date: string; time: string; unmatched: number }[] = [];
         let groupVisibilityChanged = false;
         const db = await pool.connect();
         try {
@@ -1780,8 +1785,10 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                 ...churchToolsStaffingIdentity(config.instance_url, { sourceServiceId, sourceConcealed },
                   !personId || contactId || position.sourceAssigneeName ? assignmentRef : undefined) };
             });
-            const { rows: [migrated] } = await db.query<{ id: string; positions: StoredChurchToolsStaffingPosition[] }>(`
-              SELECT local.id,local.positions FROM churchtools_service_event_provenance provenance
+            const { rows: [migrated] } = await db.query<{ id: string; title: string; date: string; time: string; positions: StoredChurchToolsStaffingPosition[] }>(`
+              SELECT local.id,local.title,local.event_date::text AS date,
+                     CASE WHEN local.is_all_day THEN '' ELSE to_char(local.start_time,'HH24:MI') END AS time,
+                     local.positions FROM churchtools_service_event_provenance provenance
               JOIN service_events local ON local.id=provenance.event_id AND local.department_id=provenance.department_id
               WHERE provenance.department_id=$1 AND provenance.instance_url=$2 AND provenance.source_event_id=$3
               FOR UPDATE OF local`, [departmentId, config.instance_url, event.sourceId]);
@@ -1799,8 +1806,17 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               });
               const previous = migrated.positions ?? [];
               const sourceOwnsRoster = previous.every(position => position.churchToolsManaged === true);
-              let next = sourceOwnsRoster ? syncedPositions : refreshManagedChurchToolsStaffing(previous, syncedPositions);
+              let next: StoredChurchToolsStaffingPosition[] = syncedPositions;
               if (!sourceOwnsRoster) {
+                const mixed = reviewManagedChurchToolsStaffing(previous, syncedPositions);
+                next = mixed.positions;
+                if (mixed.unmatched && !event.cancelled) {
+                  unmatchedPositions += mixed.unmatched;
+                  mixedEventsForReview++;
+                  if (reviewEvents.length < 50) reviewEvents.push({
+                    id: migrated.id, title: migrated.title, date: migrated.date, time: migrated.time, unmatched: mixed.unmatched,
+                  });
+                }
                 const active = (assignmentsByEvent.get(event.sourceId) ?? []).filter(assignment => assignment.isValid !== false);
                 const unique = uniqueChurchToolsStaffingRefs(active.map(assignment => ({ ref: churchToolsStaffingRef(config.instance_url, event.sourceId, assignment.id) })));
                 const included = new Set(syncedPositions.map(position => position.churchToolsStaffingRef));
@@ -1878,6 +1894,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           people: people.length, groups: groups.length, services: services.length, resources: resources.length,
           staffing: {
             skippedAmbiguousRoster,
+            unmatchedPositions, mixedEventsForReview, reviewEvents,
             positions: activeServices.reduce((count, event) => count + event.positions.length, 0),
             eventsWithPositions: activeServices.filter(event => event.positions.length > 0).length,
             eventsChecked: activeServices.length,
@@ -4031,7 +4048,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         }
         await db.query("COMMIT");
         const status = imported || filled || redacted ? "updated" : reviewRequired ? "review_required" : candidates.length ? "current" : "no_visible_staffing";
-        return { imported, filled, redacted, reviewRequired, catalog, status };
+        return { imported, filled, redacted, reviewRequired, ...(reviewRequired ? { reviewReasons: result.reviewReasons } : {}), catalog, status };
       } catch (error) {
         await db.query("ROLLBACK");
         throw error;

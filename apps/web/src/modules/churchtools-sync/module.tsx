@@ -4,8 +4,8 @@ import { translationsForModule } from "../translations";
 import { SyncModule } from "./ChurchToolsSyncSettings";
 import "../sync/federation.css";
 
-function ChurchToolsSettings({ departmentId, csrfToken }: ModuleSettingsContext) {
-  return <ChurchToolsModule departmentId={departmentId} csrfToken={csrfToken} settingsPanel />;
+function ChurchToolsSettings({ departmentId, csrfToken, onOpenEvent }: ModuleSettingsContext) {
+  return <ChurchToolsModule departmentId={departmentId} csrfToken={csrfToken} onOpenEvent={onOpenEvent} settingsPanel />;
 }
 
 export const moduleRegistration: ModuleRegistration = {
@@ -20,6 +20,6 @@ export const moduleRegistration: ModuleRegistration = {
   settings: ChurchToolsSettings,
 };
 
-function ChurchToolsModule(props: { departmentId: string; csrfToken: string; settingsPanel?: boolean }) {
+function ChurchToolsModule(props: { departmentId: string; csrfToken: string; settingsPanel?: boolean; onOpenEvent?: (id: string) => void }) {
   return <SyncModule {...props} />;
 }

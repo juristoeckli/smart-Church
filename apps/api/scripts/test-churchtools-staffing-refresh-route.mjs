@@ -1,0 +1,114 @@
+// STAFFING_TEST_DATABASE_URL=... node --import tsx scripts/test-churchtools-staffing-refresh-route.mjs
+// Use a disposable PostgreSQL database. All fixture tables are session-local.
+import assert from "node:assert/strict";
+import { createCipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
+import Fastify from "fastify";
+import pg from "pg";
+import { registerModuleRoutes } from "../src/modules/churchtools-sync/routes.ts";
+import { concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
+
+assert.ok(process.env.STAFFING_TEST_DATABASE_URL);
+const db = new pg.Client({ connectionString: process.env.STAFFING_TEST_DATABASE_URL });
+const app = Fastify();
+const [dept, event, person] = [randomUUID(), randomUUID(), randomUUID()];
+const instance = "https://staffing.example.test";
+const originalFetch = globalThis.fetch;
+const originalKey = process.env.SMART_CHURCH_SYNC_ENCRYPTION_KEY;
+const key = process.env.SMART_CHURCH_SYNC_ENCRYPTION_KEY = randomBytes(32).toString("hex");
+const iv = randomBytes(12);
+const cipher = createCipheriv("aes-256-gcm", scryptSync(key, "smart-church/churchtools-sync/v1", 32), iv);
+const data = Buffer.concat([cipher.update("test-token"), cipher.final()]);
+const token = ["v1", iv, cipher.getAuthTag(), data].map(value => value.toString("base64url")).join(".");
+const local = { name: "Local", guestAssigneeName: "Local guest" };
+const assignment = { id: 41, serviceId: 1, isValid: true };
+let calls = 0;
+await db.connect();
+try {
+  await db.query(`
+    SET search_path TO pg_temp;
+    CREATE TEMP TABLE service_events(id uuid, department_id uuid, source_system text, source_id text, positions jsonb, cancelled_at timestamptz, updated_at timestamptz);
+    CREATE TEMP TABLE churchtools_service_event_provenance(department_id uuid, event_id uuid, source_event_id text, instance_url text);
+    CREATE TEMP TABLE churchtools_sync_settings(department_id uuid, instance_url text, encrypted_login_token text, enabled bool, sync_interval_minutes int);
+    CREATE TEMP TABLE churchtools_migration_person_provenance(department_id uuid, instance_url text, source_person_id text, contact_id uuid);
+    CREATE TEMP TABLE contacts(id uuid, department_id uuid, source_system text, source_id text, archived_at timestamptz);
+    CREATE TEMP TABLE churchtools_migration_links(source_id text, local_record_id uuid, department_id uuid, area text);
+    CREATE TEMP TABLE event_position_responses(event_id uuid, position_index int, contact_id uuid);
+    CREATE TEMP TABLE event_position_swap_requests(event_id uuid, target_event_id uuid, from_position_index int, to_position_index int,
+      requester_contact_id uuid, target_contact_id uuid, status text, responded_at timestamptz);
+  `);
+  await db.query("INSERT INTO churchtools_sync_settings VALUES($1,$2,$3,true,60)", [dept, instance, token]);
+  await db.query("INSERT INTO service_events VALUES($1,$2,NULL,NULL,$3)", [event, dept, JSON.stringify([local])]);
+  await db.query("INSERT INTO churchtools_service_event_provenance VALUES($1,$2,'123',$3)", [dept, event, instance]);
+  await db.query("INSERT INTO contacts VALUES($1,$2,'churchtools','42')", [person, dept]);
+  globalThis.fetch = async url => {
+    calls++;
+    const responses = {
+      "/api/events/123": { id: 123, eventServices: [assignment] },
+      "/api/services": [{ id: 1, name: "Pastor", serviceGroupId: 1 }],
+      "/api/servicegroups": [{ id: 1, name: "Team" }],
+    };
+    assert.equal(new URL(url).origin, instance);
+    const data = responses[new URL(url).pathname];
+    assert.ok(data, url);
+    return Response.json({ data });
+  };
+  const query = db.query.bind(db);
+  registerModuleRoutes(app, {
+    pool: { query, connect: async () => ({ query, release() {} }) },
+    isDatabaseReady: () => true,
+    resolveDepartmentId: async (request, reply, manage) => {
+      assert.equal(manage, true);
+      if (request.headers.admin) return dept;
+      reply.code(403).send({});
+      return null;
+    },
+    validateMutation(request, reply) {
+      if (request.headers.csrf) return true;
+      reply.code(403).send({});
+      return false;
+    },
+    lockDepartmentForWrite: async () => true,
+    activation: { isEnabled: () => false, onChange: () => () => {} },
+    workers: { register() {} }, replication: { register() {} },
+  });
+  async function refresh(headers = { admin: "yes", csrf: "yes" }, status = 200) {
+    const result = await app.inject({ method: "POST", url: "/api/modules/sync/churchtools/events/" + event + "/staffing", headers });
+    assert.equal(result.statusCode, status, result.body);
+    return result.json();
+  }
+  const roster = async () => (await query("SELECT positions FROM service_events")).rows[0].positions;
+  await refresh({ csrf: "yes" }, 403);
+  await refresh({ admin: "yes" }, 403);
+  assert.equal(calls, 0);
+  assert.equal((await refresh()).imported, 1);
+  assert.equal((await roster())[1].contactId, undefined);
+  Object.assign(assignment, { personId: 42, personName: "Fixture Pastor", isAccepted: true });
+  const update = await refresh();
+  assert.equal(update.filled, 1);
+  assert.equal(update.status, "updated");
+  const filled = await roster();
+  assert.equal(filled.length, 2);
+  assert.equal(filled[1].contactId, person);
+  assert.equal(filled[1].sourceAssigneeName, "Fixture Pastor");
+  assert.equal((await refresh()).status, "current");
+  assert.deepEqual(await roster(), filled);
+  Object.assign(assignment, { personId: 43, personName: "A different person" });
+  const conflict = await refresh();
+  assert.equal(conflict.status, "review_required");
+  assert.equal(conflict.reviewReasons.assigneeChanged, 1);
+  assert.equal(JSON.stringify(conflict).includes("A different person"), false);
+  assert.equal((await roster())[1].contactId, person);
+  assignment.person = { icon: "user-shield" };
+  assert.equal((await refresh()).redacted, 1);
+  const hidden = await roster();
+  assert.deepEqual(hidden[0], local);
+  assert.equal(hidden[1].contactId, undefined);
+  assert.equal(hidden[1].sourceAssigneeName, concealedChurchToolsAssigneeLabel);
+  console.log("PASS mounted staffing refresh, permissions, fill, repeat, concealment and local slot preservation");
+} finally {
+  globalThis.fetch = originalFetch;
+  if (originalKey === undefined) delete process.env.SMART_CHURCH_SYNC_ENCRYPTION_KEY;
+  else process.env.SMART_CHURCH_SYNC_ENCRYPTION_KEY = originalKey;
+  await app.close();
+  await db.end();
+}

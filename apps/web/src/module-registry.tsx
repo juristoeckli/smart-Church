@@ -44,6 +44,7 @@ export interface ModuleContext {
 }
 
 export interface ModuleSettingsContext {
+  onOpenEvent?: (id: string) => void;
   language: UserLanguage;
   departmentId: string;
   csrfToken: string;
