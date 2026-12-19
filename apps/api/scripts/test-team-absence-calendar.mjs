@@ -149,6 +149,21 @@ try {
   assert.equal((await conflicts({calendar:"true"})).length,4);
   assert.equal((await conflicts({calendar:"true",category:"audio",q:"staff00"})).length,2);
   await conflicts({calendar:"true"},false);
+  const dayKey = scoped.people[0].dayKeys["2027-01-01"];
+  assert.match(dayKey, /^[0-9a-f]{64}$/);
+  assert.notEqual(dayKey, scoped.people[1].dayKeys["2027-01-01"]);
+  await db.query("UPDATE contacts SET last_name='Staff00' WHERE id=$1", [people[2]]);
+  try {
+    const sameName = await conflicts({calendar:"true",q:"Test Staff00"});
+    const exact = await conflicts({calendar:"true",q:"Test Staff00",dayKey});
+    assert.ok(sameName.length > exact.length && exact.length > 0);
+    assert.ok(exact.every(row => row.contactId === people[0]));
+    assert.deepEqual(await conflicts({calendar:"true",dayKey:"0".repeat(64)}),[]);
+    await conflicts({calendar:"true",dayKey},false);
+  } finally {
+    await db.query("UPDATE contacts SET last_name='Staff02' WHERE id=$1", [people[2]]);
+  }
+  console.log("PASS same-name conflict selection, invalid lookup and manager access");
   const concurrentService=randomUUID();
   await db.query("INSERT INTO service_events (id,department_id,event_date,positions) VALUES ($1,$2,'2027-01-01',$3)",
     [concurrentService,dept,JSON.stringify([{contactId:people[0],category:"Audio",name:"Monitor"}])]);

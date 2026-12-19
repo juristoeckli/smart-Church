@@ -368,6 +368,9 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
         ARRAY(SELECT min(label) FROM assignments WHERE key <> '' GROUP BY key ORDER BY key) AS categories,
         ARRAY(SELECT json_build_object(
           'displayName',concat_ws(' ',person.first_name,person.last_name),
+          'dayKeys',(SELECT json_object_agg(day::text,encode(sha256(convert_to($1::uuid::text || ':' || person.id::text || ':' || day::text,'UTF8')),'hex'))
+            FROM (SELECT $2::date + n AS day FROM generate_series(0,$3::date-$2::date) n) days
+            WHERE EXISTS (SELECT 1 FROM ranges r WHERE r.contact_id=person.id AND day BETWEEN r.starts_on AND r.ends_on)),
           'duties',ARRAY(SELECT json_build_object('role',role,'category',label,'accepted',status='accepted')
             FROM duties WHERE $9::uuid IS NOT NULL AND id=person.id AND role <> ''
               AND ($4::text IS NULL OR key=lower($4)) ORDER BY num),
@@ -383,10 +386,10 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
   const conflictPageSize = 50;
   const legacyConflictLimit = 5000;
-  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; eventId?: string; calendar?: boolean } }>("/api/modules/event-absences/role-conflicts", {
+  app.get<{ Querystring: { from: string; to: string; category?: string; q?: string; page?: number; eventId?: string; calendar?: boolean; dayKey?: string } }>("/api/modules/event-absences/role-conflicts", {
     schema: { querystring: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: date, to: date, category: { type: "string", maxLength: 80 }, q: { type: "string", maxLength: 120 },
-      eventId: uuid, calendar: { type: "boolean" },
+      eventId: uuid, calendar: { type: "boolean" }, dayKey: { type: "string", pattern: "^[0-9a-f]{64}$" },
       page: { type: "integer", minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / conflictPageSize) },
     } } },
   }, async (request, reply) => {
@@ -399,10 +402,13 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (!isIsoDate(from) || !isIsoDate(to) || to < from) return reply.code(400).send({ error: "Choose a valid date range." });
     const daysBetween = (Date.parse(to) - Date.parse(from)) / 86_400_000;
     if (daysBetween >= 366) return reply.code(400).send({ error: "Choose a date range of 366 days or fewer." });
+    if (request.query.dayKey && (from !== to || !request.query.calendar)) {
+      return reply.code(400).send({ error: "Choose one calendar day for this person." });
+    }
     const limit = page === undefined ? legacyConflictLimit : conflictPageSize;
     const offset = page === undefined ? 0 : (page - 1) * conflictPageSize;
     const rows = await readDutyConflicts(pool!, departmentId, from, to,
-      { eventId: request.query.eventId, category, q, calendar: request.query.calendar === true, limit: limit + 1, offset });
+      { eventId: request.query.eventId, dayKey: request.query.dayKey, category, q, calendar: request.query.calendar === true, limit: limit + 1, offset });
     reply.header(page === undefined ? "X-Smart-Church-Results-Truncated" : "X-Smart-Church-Has-More", String(rows.length > limit));
     return rows.slice(0, limit);
   });

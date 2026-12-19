@@ -8,12 +8,12 @@ import "./team-calendar.css";
 
 type Period = { startsOn: string; endsOn: string; startsAtUtc?: string | null; endsAtUtc?: string | null };
 type Calendar = {
-  people: { displayName: string; categories: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: Period[] }[];
+  people: { dayKeys?: Record<string, string>; displayName: string; categories: string[]; duties?: {role: string; category: string | null; accepted: boolean}[]; absences: Period[] }[];
   categories: string[]; hasMore: boolean;
   daily?: Record<string, number>; total?: number;
 };
 type Props = { initialDate?: string; eventId?: string; departmentId: string; timeZone: string; revision: number;
-  onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean) => void };
+  onConflicts?: (from: string, to: string, category: string, person: string, eventOnly: boolean, dayKey?: string) => void };
 
 function dayLabel(period: Period, day: string, time: Intl.DateTimeFormat, away: string) {
   if (!period.startsAtUtc || !period.endsAtUtc) return away;
@@ -156,7 +156,7 @@ function CalendarBody({ initialDate, eventId, departmentId, timeZone, revision, 
                 return <td key={day}>{onConflicts && unique.length > 0 && personName && personName.length <= 120
                   ? <button type="button" className="team-calendar-conflict" title={searchDuty}
                       aria-label={[searchDuty, personName, formatUserDate(day), ...unique].join(" · ")}
-                      onClick={() => onConflicts(day, day, category, personName, eventOnly)}>{content}</button>
+                      onClick={() => onConflicts(day, day, category, personName, eventOnly, person.dayKeys?.[day])}>{content}</button>
                   : content}</td>;
               })}
             </tr>)}</tbody>
