@@ -1,3 +1,4 @@
+import { identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -129,6 +130,8 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
              LEFT JOIN event_position_responses response ON response.event_id=event.id
                AND response.position_index=position.ordinal-1 AND response.contact_id=subscription.contact_id
              WHERE lower(position.item->>'contactId')=subscription.contact_id::text
+               AND NULLIF(trim(position.item->>'name'),'') IS NOT NULL
+               AND ${identifiableAssignmentSql("position.item", "$2", "$3")}
            ) assignment WHERE assignment.status IN ('pending','accepted')
          ) roles ON roles.entries IS NOT NULL
          WHERE event.department_id=subscription.department_id AND event.cancelled_at IS NULL
@@ -138,7 +141,7 @@ export function registerPersonalDutyCalendar(app: FastifyInstance, context: Cont
        ) duty ON true
        WHERE subscription.token_hash=$1
        ORDER BY duty.starts,duty.id`,
-      [hashFeedToken(request.query.key)],
+      [hashFeedToken(request.query.key), ...staffingPrivacyLabels],
     );
     if (!rows.length) return reply.code(404).send({ error: "Duty calendar feed not found." });
 

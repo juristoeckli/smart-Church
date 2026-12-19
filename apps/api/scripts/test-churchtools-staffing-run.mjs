@@ -1,7 +1,7 @@
 // STAFFING_TEST_DATABASE_URL=... node --import tsx scripts/test-churchtools-staffing-run.mjs
 // Use a disposable PostgreSQL database. All fixture tables are session-local.
 import { staffingPersonIdentity, staffingBreakdown, churchToolsAssigneeName, concealedChurchToolsAssigneeLabel } from "../src/modules/churchtools-sync/event-assignee.ts";
-import { myServiceDutiesSql } from "../src/modules/church-calendar/my-service-duties.ts";
+import { myServiceDutiesSql, staffingPrivacyLabels } from "../src/modules/church-calendar/my-service-duties.ts";
 import assert from "node:assert/strict";
 import { createCipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import Fastify from "fastify";
@@ -299,7 +299,7 @@ try {
   await query("CREATE TEMP TABLE department_memberships(user_id uuid,department_id uuid,contact_id uuid); ALTER TABLE event_position_responses ADD status text");
   const viewer = randomUUID();
   await query("INSERT INTO department_memberships VALUES ($1,$2,$3)",[viewer,dept,recoveredContact]);
-  const personal = async id => (await query(`SELECT ${myServiceDutiesSql} AS roles FROM service_events event WHERE event.id=$1 AND event.department_id=$2`,[event,dept,id])).rows[0].roles;
+  const personal = async id => (await query(`SELECT ${myServiceDutiesSql} AS roles FROM service_events event WHERE event.id=$1 AND event.department_id=$2`,[event,dept,id,...staffingPrivacyLabels])).rows[0].roles;
   assert.deepEqual(await personal(viewer),[{name:"Pastor",status:"accepted"}]);
   assert.deepEqual(await personal(randomUUID()),[]);
   console.log("PASS recovered pastor appears on the linked volunteer's personal calendar only");

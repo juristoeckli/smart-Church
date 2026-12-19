@@ -1,4 +1,4 @@
-import { linkedServiceTiming, myServiceDutiesSql, type CalendarDuty, type LinkedServiceTiming } from "./my-service-duties.js";
+import { linkedServiceTiming, myServiceDutiesSql, staffingPrivacyLabels, type CalendarDuty, type LinkedServiceTiming } from "./my-service-duties.js";
 import { bookingCoverage, calendarBookingChoices, updateCalendarSeriesResources } from "./booking-choices.js";
 import { searchCalendarEvents } from "./service-event-calendar-index.js";
 import { buildServiceEventCalendarIndex, calendarLinksForService, loadServiceEventCalendarLinks } from "./service-event-calendar-index.js";
@@ -1271,7 +1271,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
                   count(*) FILTER (WHERE status='waitlisted')::int AS waitlist_count
              FROM event_registrations WHERE event_id=event.id AND event.registration_enabled AND event.cancelled_at IS NULL
          ) counts
-        WHERE event.department_id=$1 AND event.id=ANY($2::uuid[])`, [departmentId, eventIds, userId(request)],
+        WHERE event.department_id=$1 AND event.id=ANY($2::uuid[])`, [departmentId, eventIds, userId(request), ...staffingPrivacyLabels],
     )).rows.map((event) => [event.id, event] as const) : []);
     const staffingTitleAdditions = infoScreen && !infoScreen.settings.showStaffing ? new Map<string, string>()
       : await loadCalendarStaffingTitleAdditions(context.pool, departmentId, eventIds, userId(request), canManageServiceEvents(request));

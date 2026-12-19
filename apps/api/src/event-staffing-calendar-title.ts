@@ -1,3 +1,4 @@
+import { identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
 import type { Pool } from "pg";
 import { canViewStaffingPosition, readStaffingCategoryMap } from "./event-staffing-categories.js";
 
@@ -68,8 +69,9 @@ export async function loadCalendarStaffingTitleAdditions(db: Pick<Pool, "query">
       LEFT JOIN department_memberships viewer ON viewer.department_id=event.department_id AND viewer.user_id=$3
      WHERE event.department_id=$1 AND event.id=ANY($2::uuid[]) AND event.cancelled_at IS NULL
        AND (person.id IS NOT NULL OR guest.name IS NOT NULL)
+       AND ${identifiableAssignmentSql("slot.item", "$4", "$5")}
        AND COALESCE(response.status,slot.item->>'sourceResponseStatus','pending')<>'declined'
-     ORDER BY event.id,slot.ordinal`, [departmentId, eventIds, viewerId]);
+     ORDER BY event.id,slot.ordinal`, [departmentId, eventIds, viewerId, ...staffingPrivacyLabels]);
   const categories = !canManage && rows.length ? await readStaffingCategoryMap(db, departmentId) : undefined;
   const additions = new Map<string, Set<string>>();
   for (const row of rows) {

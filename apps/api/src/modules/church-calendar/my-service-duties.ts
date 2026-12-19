@@ -1,3 +1,5 @@
+import { identifiableAssignmentSql } from "../churchtools-sync/visible-staffing.js";
+export { staffingPrivacyLabels } from "../churchtools-sync/visible-staffing.js";
 import { appointmentWallTime } from "../../calendar-time.js";
 
 export type LinkedServiceTiming = {
@@ -38,5 +40,6 @@ export const myServiceDutiesSql = `(
     AND response.position_index=slot.ordinal-1 AND response.contact_id=person.id
   WHERE viewer.department_id=event.department_id AND viewer.user_id=$3
     AND event.cancelled_at IS NULL AND lower(slot.item->>'contactId')=person.id::text
+    AND ${identifiableAssignmentSql("slot.item", "$4", "$5")}
     AND NULLIF(trim(slot.item->>'name'),'') IS NOT NULL
 )`;

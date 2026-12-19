@@ -1,5 +1,10 @@
+import Fastify from "fastify";
+import { registerUpcomingDuties } from "../src/event-upcoming-duties.ts";
+import { registerPersonalDutyCalendar, personalDutyFeedPath } from "../src/personal-duty-calendar.ts";
+import { hashFeedToken } from "../src/calendar-feed-format.ts";
+import { loadCalendarStaffingTitleAdditions } from "../src/event-staffing-calendar-title.ts";
 import { calendarBookingChoices, updateCalendarSeriesResources } from "../src/modules/church-calendar/booking-choices.ts";
-import { myServiceDutiesSql } from "../src/modules/church-calendar/my-service-duties.ts";
+import { myServiceDutiesSql, staffingPrivacyLabels } from "../src/modules/church-calendar/my-service-duties.ts";
 import { upcomingDutyClaimSql } from "../src/event-duty-claim.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -110,17 +115,51 @@ try {
     CREATE TEMP TABLE contacts(id uuid,department_id uuid,archived_at timestamp);
     CREATE TEMP TABLE event_position_responses(event_id uuid,position_index int,contact_id uuid,status text);
   `);
-  const me = randomUUID(), other = randomUUID();
+  const me = randomUUID(), other = randomUUID(), hiddenRole=randomUUID(), visibleRole=randomUUID();
   await db.query("INSERT INTO contacts VALUES ($1,$2,null)",[me,dept]);
   await db.query("INSERT INTO department_memberships VALUES ($1,$2,$3)",[viewer,me,dept]);
   await db.query("UPDATE service_events SET cancelled_at=null,positions=$2 WHERE id=$1",[event,JSON.stringify([
-    {name:"Pastor",contactId:other},{name:"Video",contactId:me},{name:"Band",contactId:me,sourceResponseStatus:"accepted"},
-    {name:"Audio",contactId:me},{name:"Guest",guestAssigneeName:"Other"}
+    {name:"Pastor",contactId:other},{name:"Video",contactId:me,staffingRoleId:visibleRole},{name:"Band",contactId:me,sourceResponseStatus:"accepted"},
+    {name:"Audio",contactId:me},{name:"Guest",guestAssigneeName:"Other"},
+    {name:"Secret",contactId:me,churchToolsStaffingConcealed:true,staffingRoleId:hiddenRole},
+    {name:"Hidden",contactId:me,sourcePastorName:"Name hidden in ChurchTools"},
+    {name:"Unknown",contactId:me,churchToolsUnresolvedAssignee:true}
   ])]);
   await db.query("INSERT INTO event_position_responses VALUES ($1,1,$2,'accepted'),($1,3,$3,'declined')",[event,other,me]);
-  const duties = async user => (await db.query(`SELECT ${myServiceDutiesSql} AS duties FROM service_events event WHERE event.department_id=$1 AND event.id=$2`,[dept,event,user])).rows[0].duties;
+  const duties = async user => (await db.query(`SELECT ${myServiceDutiesSql} AS duties FROM service_events event WHERE event.department_id=$1 AND event.id=$2`,[dept,event,user,...staffingPrivacyLabels])).rows[0].duties;
   assert.deepEqual(await duties(viewer),[{name:"Video",status:"pending"},{name:"Band",status:"accepted"},{name:"Audio",status:"declined"}]);
   assert.deepEqual(await duties(randomUUID()),[]);
+  await db.query(`
+    ALTER TABLE service_events ADD end_time time, ADD is_all_day boolean DEFAULT false, ADD room text, ADD source_system text;
+    ALTER TABLE contacts ADD first_name text DEFAULT 'Test', ADD last_name text DEFAULT 'Volunteer';
+    CREATE TEMP TABLE app_users(id uuid,is_enabled boolean DEFAULT true,is_service_user boolean DEFAULT false,
+      must_change_password boolean DEFAULT false,can_change_password boolean DEFAULT true,support_managed boolean DEFAULT false);
+    CREATE TEMP TABLE personal_duty_calendar_subscriptions(department_id uuid,user_id uuid,contact_id uuid,token_hash text);
+    CREATE TEMP TABLE service_staffing_roles(id uuid,department_id uuid,calendar_title_addition text,category text,archived_at timestamp);
+  `);
+  await db.query("INSERT INTO app_users(id) VALUES($1)",[viewer]);
+  await db.query("UPDATE service_events SET event_date=current_date+2,title='Gathering',location='Hall',start_time='10:00' WHERE id=$1",[event]);
+  await db.query("INSERT INTO service_staffing_roles VALUES($1,$3,'Secret [first name]',null,null),($2,$3,'Video [first name]',null,null)",[hiddenRole,visibleRole,dept]);
+  const additions=await loadCalendarStaffingTitleAdditions(db,dept,[event],viewer,true);
+  assert.equal(additions.get(event),"Video Test");
+  const key="a".repeat(43);
+  await db.query("INSERT INTO personal_duty_calendar_subscriptions VALUES($1,$2,$3,$4)",[dept,viewer,me,hashFeedToken(key)]);
+  const app=Fastify();
+  app.addHook("onRequest",async request=>{request.authenticatedUser={id:viewer}});
+  const context={pool:db,available:()=>true,resolveScope:async()=>dept};
+  registerUpcomingDuties(app,context);
+  registerPersonalDutyCalendar(app,context);
+  try {
+    const home=await app.inject({url:"/api/events/my-upcoming-duties"});
+    assert.equal(home.statusCode,200,home.body);
+    assert.deepEqual(home.json().events[0].positions,[{name:"Video",responseStatus:"pending"},{name:"Band",responseStatus:"accepted"}]);
+    const feed=await app.inject({url:personalDutyFeedPath+"?key="+key});
+    assert.equal(feed.statusCode,200,feed.body);
+    assert.match(feed.body,/Video/);
+    assert.match(feed.body,/Band/);
+    assert.doesNotMatch(feed.body,/Secret|Hidden|Unknown|Audio|Pastor/);
+    console.log("PASS Home, calendar titles and subscribed duties exclude concealed and unresolved assignments");
+  } finally {await app.close();}
   await db.query("UPDATE service_events SET cancelled_at=now() WHERE id=$1",[event]);
   assert.deepEqual(await duties(viewer),[]);
   console.log("PASS personal service assignments, local and imported responses, viewer isolation and cancellation");

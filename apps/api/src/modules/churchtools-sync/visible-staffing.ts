@@ -1,6 +1,10 @@
+import { concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel } from "./event-assignee.js";
+
+export const staffingPrivacyLabels = [concealedChurchToolsAssigneeLabel, unresolvedChurchToolsAssigneeLabel] as const;
+
 // Callers supply fixed SQL expressions and bind the two ChurchTools placeholder labels.
 export function identifiableAssignmentSql(slot: "position.value" | "position.item" | "slot.item" | "role_item.value",
-  hidden: "$3" | "$6" | "$10" | "$15", unresolved: "$4" | "$7" | "$11" | "$16") {
+  hidden: "$2" | "$4" | "$3" | "$6" | "$10" | "$15", unresolved: "$3" | "$5" | "$4" | "$7" | "$11" | "$16") {
   return `${slot}->>'churchToolsStaffingConcealed' IS DISTINCT FROM 'true'
    AND ${slot}->>'churchToolsUnresolvedAssignee' IS DISTINCT FROM 'true'
    AND NOT EXISTS (

@@ -1,3 +1,4 @@
+import { identifiableAssignmentSql, staffingPrivacyLabels } from "./modules/churchtools-sync/visible-staffing.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 
@@ -56,6 +57,7 @@ export function registerUpcomingDuties(app: FastifyInstance, context: Context) {
           LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=slot.ordinal-1
             AND response.contact_id=member.contact_id
           WHERE lower(slot.item->>'contactId')=member.contact_id::text
+            AND ${identifiableAssignmentSql("slot.item", "$4", "$5")}
         ) assigned
         WHERE assigned.name<>'' AND assigned.status IN ('pending','accepted')
       ) duties ON duties.positions IS NOT NULL
@@ -63,7 +65,7 @@ export function registerUpcomingDuties(app: FastifyInstance, context: Context) {
         AND event.event_date>=member.local_now::date
         AND (event.is_all_day OR event.event_date+COALESCE(event.end_time,event.start_time)>=member.local_now)
       ORDER BY event.event_date,event.is_all_day DESC,event.start_time,event.id
-      LIMIT $3`, [departmentId, user.id, eventLimit + 1]);
+      LIMIT $3`, [departmentId, user.id, eventLimit + 1, ...staffingPrivacyLabels]);
 
     return {
       events: rows.slice(0, eventLimit).map(({ endTime, ...event }) => ({ ...event, ...(endTime ? { endTime } : {}) })),
