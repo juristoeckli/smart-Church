@@ -13,7 +13,7 @@ type ReportDefinition = { key: ReportKey; title: string; description: string; pe
 type ReportColumn = { key: string; label: string };
 type ReportResult = { eventLinks?: string[]; songLinks?: (string | null)[]; reportKey: ReportKey; title: string; generatedAt: string; columns: ReportColumn[]; rows: Array<Record<string, string | number | boolean | null>> };
 type GroupOption = { id: string; name: string };
-type Filters = { dutyState?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string; includeUnusedSongs?: string };
+type Filters = { dutyState?: string; dutyCategory?: string; dutyPerson?: string; from?: string; to?: string; groupId?: string; groupType?: string; status?: string; followUpStatus?: string; accountingYear?: string; period?: string; milestones?: string; songBreakdown?: string; includeUnusedSongs?: string; songSearch?: string; missingCcli?: string };
 type ScheduleStatus = "ready" | "unavailable" | "failed" | "too_large";
 const scheduleStatusLabels: Record<ScheduleStatus, string> = { ready: "Ready", unavailable: "Report unavailable", failed: "Failed", too_large: "Result too large" };
 type ScheduleFields = { notifyWhenReady?: boolean | null; scheduleDays?: 1 | 7 | null; nextRunAt?: string | null; lastRunAt?: string | null; lastRunStatus?: ScheduleStatus | null; runHistory?: { ranAt: string; status: ScheduleStatus }[] | null };
@@ -394,8 +394,20 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
     </> : definitions.length === 0 ? <p className="reports-empty">No reports are available for your permissions. Ask an administrator for Reports access and the relevant People, Groups, Events or Finance permissions.</p> : <div className="reports-layout">
       <section className="reports-panel">
         <h2>Choose a report</h2>
-        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("includeUnusedSongs", ""); setFilter("milestones", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); setResult(null); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
+        <label>Report<select value={reportKey} onChange={(event) => { setReportKey(event.target.value as ReportKey); setFilter("includeUnusedSongs", ""); setFilter("songSearch", ""); setFilter("missingCcli", ""); setFilter("milestones", ""); setFilter("dutyCategory", ""); setFilter("dutyPerson", ""); setFilter("dutyState", ""); setResult(null); }}><option value="">Select a report</option>{definitions.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}</select></label>
         {selected && <p className="reports-description">{selected.description}</p>}
+        {reportKey === "worship-ccli-usage" && <>
+          <label>{{ en: "Song, author or CCLI number", de: "Lied, Autor oder CCLI-Nummer",
+            fr: "Chant, auteur ou numéro CCLI", it: "Brano, autore o numero CCLI" }[getActiveLanguage()]}
+            <input type="search" disabled={running} maxLength={120} value={filters.songSearch ?? ""}
+              onChange={event => { setFilter("songSearch", event.currentTarget.value); setResult(null); }} />
+          </label>
+          <label><input type="checkbox" disabled={running} checked={filters.missingCcli === "yes"}
+            onChange={event => { setFilter("missingCcli", event.currentTarget.checked ? "yes" : ""); setResult(null); }} />
+            {{ en: "Only songs missing a CCLI number", de: "Nur Lieder ohne CCLI-Nummer",
+              fr: "Chants sans numéro CCLI uniquement", it: "Solo brani senza numero CCLI" }[getActiveLanguage()]}
+          </label>
+        </>}
         {reportKey === "worship-ccli-usage" && <label>
           <input type="checkbox" disabled={running} checked={filters.includeUnusedSongs === "yes"} onChange={event => {
             setFilter("includeUnusedSongs", event.currentTarget.checked ? "yes" : "");

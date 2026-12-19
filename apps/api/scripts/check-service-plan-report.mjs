@@ -167,11 +167,21 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
       ($1,$2,'Unused hymn',true),(gen_random_uuid(),$2,'Archived hymn',false),
       (gen_random_uuid(),gen_random_uuid(),'Foreign hymn',true)`, [unused,dept]);
     const catalog = (extra="") => reports.inject({url:"/api/modules/reports/run?reportKey=worship-ccli-usage&from=2020-03-01&to=2020-03-01&includeUnusedSongs=yes"+extra,headers:{manager:"yes"}});
+    await db.query("UPDATE worship_songs SET authors='Example Writer', ccli_number='1009123' WHERE id=$1",[song]);
     const result = await catalog();
     assert.equal(result.statusCode,200,result.body);
     assert.deepEqual(result.json().songLinks,[song,unused]);
     assert.deepEqual(result.json().rows.map(row=>[row.songTitle,row.events,row.reviewedEvents]),[["Hymn",1,0],["Unused hymn",0,0]]);
     assert.ok(!result.json().rows[1].latestUse);
+    for (const search of ["%20wRiTeR%20", "0091"]) {
+      assert.deepEqual((await catalog("&songSearch="+search)).json().songLinks,[song]);
+    }
+    assert.deepEqual((await catalog("&songSearch=%25")).json().rows,[], "percent is literal");
+    assert.deepEqual((await catalog("&songSearch=HYMN&missingCcli=yes")).json().songLinks,[unused]);
+    assert.equal((await catalog("&songSearch="+"x".repeat(121))).statusCode,400);
+    const filteredBook = worksheet((await catalog("&format=xlsx&songSearch=writer")).rawPayload);
+    assert.match(filteredBook,/Example Writer/);
+    assert.doesNotMatch(filteredBook,/Unused hymn/);
     const book = worksheet((await catalog("&format=xlsx")).rawPayload);
     assert.match(book,/Unused hymn/);
     assert.doesNotMatch(book,/Archived hymn|Foreign hymn/);
@@ -184,6 +194,8 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     assert.equal(privateResult.statusCode,200,privateResult.body);
     assert.deepEqual(privateResult.json().rows,[]);
     assert.ok(!privateResult.body.includes(unused));
+    assert.deepEqual((await catalog("&songSearch=unused&missingCcli=yes")).json().rows,[]);
+    console.log("PASS CCLI search, literal matches, missing numbers, workbook filtering and category permissions");
     assert.doesNotMatch(worksheet((await catalog("&format=xlsx")).rawPayload),/Unused hymn|Hymn/);
     console.log("PASS CCLI zero-use catalog, reviewed counts, links and XLSX privacy");
   } finally { await db.query("ROLLBACK"); }
