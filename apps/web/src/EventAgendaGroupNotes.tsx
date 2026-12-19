@@ -1,4 +1,4 @@
-import { printAgendaView } from "./print-agenda-view";
+import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { Fragment, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { getActiveLanguage } from "./i18n";
 import { ArrowDown, ArrowUp, Pencil, Plus, X } from "lucide-react";
@@ -10,6 +10,11 @@ type NotesPayload = { notes: ItemNote[]; importedNotes?: ItemNote[]; canManage: 
 type AgendaRow = { itemId?: string; section?: string; isHeading?: boolean; time: string; duration: string;
   title: string; item: ReactNode; responsibility: ReactNode };
 type Edit = { itemId: string; key: string; baseNote: string | null; value: string };
+
+const downloadLabels = {
+  en: "Export my view (CSV)", de: "Meine Ansicht exportieren (CSV)",
+  fr: "Exporter ma vue (CSV)", it: "Esporta la mia vista (CSV)"
+};
 
 const printLabels = {
   en: ["Print my view", "Allow pop-ups to print this view."],
@@ -219,6 +224,11 @@ export function EventAgendaGroupNotes({ eventId, departmentId, csrfToken, rows, 
           if (table.current) setBlocked(!printAgendaView(table.current, title,
             [context, choicesForView.find(choice => choice.id === selected)?.label ?? all, filtered && withNotes].filter(Boolean).join(" · ")));
         }}>{print}</button>
+      <button className="button button-secondary" type="button"
+        disabled={loading || managingColumns || draftChanged || Boolean(error) || (filtered && !visible.size)}
+        onClick={() => {
+          if (table.current) downloadAgendaView(table.current, [title, context, choicesForView.find(choice => choice.id === selected)?.label ?? all].join("-"));
+        }}>{downloadLabels[getActiveLanguage()]}</button>
       {blocked && <p role="alert">{warning}</p>}
     </div>}
     {filtered && !visible.size && <p role="status">{empty}</p>}

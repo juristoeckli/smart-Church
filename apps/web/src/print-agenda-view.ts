@@ -1,3 +1,21 @@
+import { csvCell } from "./service-exports";
+
+export function agendaViewCsv(table: HTMLTableElement) {
+  return Array.from(table.rows, row => Array.from(row.cells, cell => {
+    const text = cell.innerText.trim();
+    return [text, ...Array<string>(cell.colSpan - 1).fill("")];
+  }).flat().map(csvCell).join(",")).join("\r\n");
+}
+
+export function downloadAgendaView(table: HTMLTableElement, title: string) {
+  const data = new Blob(["\uFEFF", agendaViewCsv(table)], { type: "text/csv;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(data);
+  link.download = "run-sheet-" + title.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 90) + ".csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 export function printAgendaView(table: HTMLTableElement, title: string, context: string) {
   const popup = window.open("", "_blank", "width=1100,height=760");
   if (!popup) return false;
