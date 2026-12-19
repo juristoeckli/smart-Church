@@ -1,6 +1,6 @@
 import { isServerModuleEnabled, setServerModuleEnabled } from "../src/modules/module-sdk.ts";
 import Fastify from "fastify";
-import { archivedResponsiblesSql } from "../src/service-responsible-counts.ts";
+import { archivedResponsiblesSql, confirmedResponsibleChanges } from "../src/service-responsible-counts.ts";
 import { registerEventSongUsageReviewRoutes } from "../src/event-song-usage-review.ts";
 import { loadEventStaffMail, loadStaffSongLists } from "../src/modules/notifications/event-staff-mail.ts";
 import assert from "node:assert/strict";
@@ -17,6 +17,18 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
     FROM service_events CROSS JOIN (VALUES(true),(false)) roles(manager) ORDER BY manager DESC`,
     [dept,randomUUID(),randomUUID(),randomUUID(),randomUUID()]);
   assert.deepEqual(archived.rows,[{counts:{local:1,synced:1}},{counts:null}]);
+  const later = randomUUID();
+  const scopeDb = {query:(sql,args)=>db.query(`WITH service_events AS (
+    SELECT $1::uuid AS department_id,$4::uuid AS id,NULL::uuid AS responsible_contact_id,ARRAY[$5::uuid] AS additional_responsible_contact_ids
+    ), contacts(id,department_id,archived_at) AS (VALUES ($5::uuid,$1::uuid,now())) `+sql,[...args,later,foreign])};
+  const check = (ids, confirmedArchivedRemovals) => confirmedResponsibleChanges(scopeDb,dept,ids,{localResponsibleContactIds:[],confirmedArchivedRemovals});
+  assert.equal(await check([eventId],[]),true);
+  assert.equal(await check([eventId,later],[]),false);
+  assert.equal(await check([eventId,later],[{eventId,count:1}]),false);
+  assert.equal(await check([eventId,later],[{eventId:later,count:2}]),false);
+  assert.equal(await check([eventId,later],[{eventId:later,count:1}]),true);
+  assert.equal(await confirmedResponsibleChanges(scopeDb,dept,[later],{}),true);
+  console.log("PASS archived responsible confirmations, stale counts, series scope and unrelated edits");
   console.log("PASS archived responsible counts, duplicate, active, foreign and member exclusion");
   await db.query(`
     ALTER TABLE service_events ADD time_plan jsonb, ADD song_usage_review jsonb;

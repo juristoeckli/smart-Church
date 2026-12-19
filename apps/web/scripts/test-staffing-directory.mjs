@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { nextServiceGatherings, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, archivedRemovalScope, matchesResponsibility, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
 
 const morning = { eventDate: "2027-06-12", startTime: "10:00", endTime: "11:00" };
 const evening = { ...morning, startTime: "18:00", endTime: "19:00" };
@@ -41,6 +41,11 @@ assert.deepEqual(eventPreachers({ positions: [
   { name: "Preacher", contactId: "2", sourceResponseStatus: "declined" },
   { name: "Predigt Video", contactId: "2" }
 ] }, names), ["Pat Example", "Guest"]);
+const recurring = ["a","b","c"].map(id => ({...morning, id, seriesId:"one", archivedResponsibles:{local:1,synced:2}}));
+const gatherings = [...recurring, {...recurring[0],id:"other",seriesId:"two"}];
+assert.deepEqual(archivedRemovalScope(gatherings, recurring[1], "following"), [{eventId:"b",count:1},{eventId:"c",count:1}]);
+assert.equal(archivedRemovalScope(gatherings, recurring[1], "all").length, 3);
+assert.deepEqual(archivedRemovalScope(gatherings, recurring[1], "single"), [{eventId:"b",count:1}]);
 const archivedOnly = { responsibleContactIds: [], archivedResponsibles: {local:1,synced:1} };
 assert.ok(matchesResponsibility(archivedOnly, "shared", names));
 assert.ok(matchesResponsibility(archivedOnly, "unavailable", names));

@@ -418,8 +418,9 @@ export interface EventRecurrence {
   endDate: string;
 }
 
-export type CreateServiceEvent = Omit<ServiceEvent, "id" | "seriesId" | "registrationToken" | "registrationCount" | "registrationWaitlistMode" | "positions"> & {
+export type CreateServiceEvent = Omit<ServiceEvent, "archivedResponsibles" | "id" | "seriesId" | "registrationToken" | "registrationCount" | "registrationWaitlistMode" | "positions"> & {
   positions?: (Omit<ServicePosition, "guestAssigneeName"> & { guestAssigneeName?: string | null })[];
+  confirmedArchivedRemovals?: { eventId: string; count: number }[];
   recurrence?: EventRecurrence;
 };
 

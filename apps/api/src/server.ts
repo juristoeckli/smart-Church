@@ -1,4 +1,4 @@
-import { archivedResponsiblesSql } from "./service-responsible-counts.js";
+import { archivedResponsiblesSql, confirmedResponsibleChanges } from "./service-responsible-counts.js";
 import { serviceEventPastors } from "./service-event-pastors.js";
 import { validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { Readable } from "node:stream";
@@ -990,6 +990,8 @@ function localServiceResponsibles(event: CreateServiceEvent) {
 const serviceEventProperties = {
   ...factSelectionProperties,
   responsibleContactId: { type: ["string", "null"], format: "uuid" },
+  confirmedArchivedRemovals: { type: "array", items: { type: "object", additionalProperties: false,
+    required: ["eventId", "count"], properties: { eventId: { type: "string", format: "uuid" }, count: { type: "integer", minimum: 1 } } } },
   localResponsibleContactIds: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", format: "uuid" } },
   delegateStaffing: { type: "boolean" },
   title: { type: "string", minLength: 1, maxLength: 160 },
@@ -1077,6 +1079,8 @@ function validateServicePlanTemplateInput(input: ServicePlanTemplateInput) {
 
 function mapServiceEvent(row: ServiceEventRow): ServiceEvent {
   return {
+    ...(row.archived_responsibles && (row.archived_responsibles.local || row.archived_responsibles.synced)
+      ? { archivedResponsibles: row.archived_responsibles } : {}),
     id: row.id,
     title: row.title,
     kind: row.kind,
@@ -4180,9 +4184,6 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
   const visibleEvents = result.rows.map((row) => {
     const event = mapServiceEvent({ ...row, time_plan: sanitizeWorshipAgendaSongs(row.time_plan ?? [], songAccess, row.id),
       asset_ids: (row.asset_ids ?? []).filter((id) => visibleAssets.has(id)) });
-    if (canManageRegistrations && row.archived_responsibles && (row.archived_responsibles.local || row.archived_responsibles.synced)) {
-      event.archivedResponsibles = row.archived_responsibles;
-    }
     const visibleEvent = canManageRegistrations ? event : serviceEventMemberView(event);
     const openLocalEvent = !row.source_system && !row.cancelled_at;
     const canClaimEventDuty = openLocalEvent && row.duty_claim_future && claimRoles.size > 0
@@ -4503,6 +4504,10 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
     if (previousPositionsResult.rows[0].cancelled_at) { await client.query("ROLLBACK"); return reply.code(409).send({ error: "This event has been cancelled. Restore it before editing assignments." }); }
     const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
+    if (!await confirmedResponsibleChanges(client, selectedDepartmentId, [request.params.id], event)) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "Archived responsible contacts changed or need confirmation. Refresh the schedule and review the selected gatherings." });
+    }
     const previous = previousPositionsResult.rows[0];
     if (!await validSelectedFactDefinitions(client, selectedDepartmentId, factSelection.factDefinitionIds, previous.fact_definition_ids ?? [])) {
       await client.query("ROLLBACK");
@@ -4543,7 +4548,7 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
       RETURNING id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
                 CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
                 location, description, description_markdown, room, asset_ids, positions, time_plan, shared_agenda_source_id, agenda_locked, agenda_title, attendance_adults, attendance_children, attendance_recorded_at, recurrence_id, source_system,
-                 registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, delegate_staffing, fact_definition_ids, built_in_fact_keys, cancelled_at, cancellation_reason,
+                 registration_enabled, registration_capacity, registration_waitlist_mode, registration_token, responsible_contact_id, ${serviceEventResponsiblesSql}, ${archivedResponsiblesSql} AS archived_responsibles, delegate_staffing, fact_definition_ids, built_in_fact_keys, cancelled_at, cancellation_reason,
                 (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
     [request.params.id, selectedDepartmentId, event.title, event.kind, event.eventDate, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positions), timePlan ? JSON.stringify(timePlan) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, event.registrationEnabled ? randomUUID() : null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null,
       factSelection.factDefinitionIds !== undefined, factSelection.factDefinitionIds ?? null,
@@ -4644,6 +4649,10 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
     const lastDate = new Date(utcDate(affected.at(-1)!.event_date) + dateShift).toISOString().slice(0, 10);
     const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, lastDate);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
+    if (!await confirmedResponsibleChanges(client, selectedDepartmentId, affected.map(row => row.id), event)) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "Archived responsible contacts changed or need confirmation. Refresh the schedule and review the selected gatherings." });
+    }
     const existingFactIds = (affected[0].fact_definition_ids ?? []).filter(id => affected.every(row => row.fact_definition_ids?.includes(id)));
     if (!await validSelectedFactDefinitions(client, selectedDepartmentId, factSelection.factDefinitionIds, existingFactIds)) {
       await client.query("ROLLBACK");
@@ -4679,7 +4688,7 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following" }; 
      RETURNING id,title,kind,event_date::text,is_all_day,to_char(start_time,'HH24:MI') AS start_time,
        CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time,'HH24:MI') END AS end_time,
        location,description,description_markdown,room,asset_ids,positions,time_plan,agenda_locked,agenda_title,attendance_adults,attendance_children,attendance_recorded_at,recurrence_id,source_system,
-       registration_enabled,registration_capacity,registration_waitlist_mode,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},delegate_staffing,fact_definition_ids,built_in_fact_keys,cancelled_at,cancellation_reason,
+       registration_enabled,registration_capacity,registration_waitlist_mode,registration_token,responsible_contact_id,${serviceEventResponsiblesSql},${archivedResponsiblesSql} AS archived_responsibles,delegate_staffing,fact_definition_ids,built_in_fact_keys,cancelled_at,cancellation_reason,
        (SELECT count(*)::int FROM event_registrations registration WHERE registration.event_id=service_events.id AND registration.status='registered') AS registration_count`,
     [selectedDepartmentId, affected.map(row => row.id), dayDelta, event.title, event.kind, event.isAllDay ?? false, event.isAllDay ? "00:00" : event.startTime, event.isAllDay ? null : event.endTime ?? null, event.location, event.description ?? null, event.room?.trim() ?? "", event.assetIds ?? [], JSON.stringify(positionsByEvent), plansByEvent ? JSON.stringify(plansByEvent) : null, event.registrationEnabled ?? false, event.registrationCapacity ?? null, responsibles.primary, responsibles.updatePrimary, request.authenticatedUser!.id, isResourceBookingManager(request, isServerModuleEnabled("resource-scheduler")), responsibles.additional, event.delegateStaffing ?? null, following && selectedIndex > 0 ? randomUUID() : source.recurrence_id,
       factSelection.factDefinitionIds !== undefined, factSelection.factDefinitionIds ?? null,

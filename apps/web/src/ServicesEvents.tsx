@@ -1,7 +1,7 @@
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
-import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { isPreachingRole, nextServiceGatherings, restoreConflicts, hasEmptyChurchToolsRoster, isChurchToolsRosterFilter, withVisiblePastors, missingChurchToolsPreaching, eventPreachers, buildDutyCandidateContext, archivedRemovalScope, matchesResponsibility, responsibilityFilters, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -1044,6 +1044,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }
   const [recurrenceInterval, setRecurrenceInterval] = useState<"" | "weekly" | "biweekly" | "monthly">("");
   const [seriesEditScope, setSeriesEditScope] = useState<"single" | "following" | "all">("single");
+  const archivedRemovals = useMemo(() => archivedRemovalScope(events, editingEvent, seriesEditScope), [events, editingEvent, seriesEditScope]);
+  const changingPeople = localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
+    || localResponsibleContactIds.some(id => !initialLocalResponsibleContactIds.includes(id));
 
   async function loadVolunteerQualifications(signal?: AbortSignal) {
     if (!canManage) return;
@@ -1544,10 +1547,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       return Boolean(guest || (position.contactId && !draftRoleCandidates.allowed(position.contactId, required)));
     });
     if (invalidNewAssignment) { onNotice(translate("events.strictGroupsCheckSelection")); return; }
-    const removeArchived = Boolean(editingEvent?.archivedResponsibles?.local && form.querySelector<HTMLInputElement>("[name=removeArchivedResponsibles]")?.checked);
-    const responsibleIdsChanged = removeArchived || localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
-      || localResponsibleContactIds.some((id) => !initialLocalResponsibleContactIds.includes(id));
-    if (responsibleIdsChanged && editingEvent?.archivedResponsibles?.local && !removeArchived) {
+    const removeArchived = Boolean(archivedRemovals.length && form.querySelector<HTMLInputElement>("[name=removeArchivedResponsibles]")?.checked);
+    const responsibleIdsChanged = removeArchived || changingPeople;
+    if (responsibleIdsChanged && archivedRemovals.length && !removeArchived) {
       onNotice({ en: "Confirm removal of archived contacts before changing responsible people.", de: "Bitte bestätige das Entfernen archivierter Kontakte vor dem Ändern der Verantwortlichen.", fr: "Confirmez le retrait des contacts archivés avant de modifier les responsables.", it: "Conferma la rimozione dei contatti archiviati prima di modificare i responsabili." }[getActiveLanguage()]);
       return;
     }
@@ -1561,7 +1563,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       ...(JSON.stringify(selectedFacts ?? null) !== JSON.stringify(editingEvent?.factDefinitionIds ?? null) ? { factDefinitionIds: selectedFacts } : {}),
       ...(JSON.stringify(factSelection.builtInFactKeys ?? null) !== JSON.stringify(editingEvent?.builtInFactKeys ?? null) ? { builtInFactKeys: factSelection.builtInFactKeys } : {}),
     };
-    const payload: CreateServiceEvent = { ...formPayload, ...changedFacts, ...(includeDelegation ? { delegateStaffing } : {}), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, guestAssigneeName, qualificationIds, swapAllowed, staffingRoleId }) => ({
+    const payload: CreateServiceEvent = { ...formPayload, ...changedFacts, ...(includeDelegation ? { delegateStaffing } : {}), ...(removeArchived ? { confirmedArchivedRemovals: archivedRemovals } : {}), ...(responsibleIdsChanged ? { localResponsibleContactIds: safeResponsibleIds } : {}), room, assetIds, positions: positions.filter((position) => position.name.trim()).map(({ name, category, contactId, guestAssigneeName, qualificationIds, swapAllowed, staffingRoleId }) => ({
       name, staffingRoleId, ...(guestAssigneeName !== undefined ? { guestAssigneeName: guestAssigneeName.trim() || null } : {}), ...(swapAllowed === false ? { swapAllowed: false } : {}), ...(category?.trim() ? { category: category.trim() } : {}), ...(contactId ? { contactId } : {}), ...(qualificationIds?.length ? { qualificationIds } : {}) })),
       ...(!editingEvent?.agendaStatus?.locked ? { timePlan: timePlan.filter((item) => item.title.trim()).map((item) => ({ ...item, section: item.section?.trim() || undefined })) } : {}) };
     setIsSaving(true);
@@ -2614,9 +2616,10 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} defaultValue={editingEvent?.location ?? departmentLocation} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
         <ServiceResponsiblePeopleFields contacts={contacts} ids={localResponsibleContactIds} onChange={setLocalResponsibleContactIds}
           help={translate("events.localResponsiblePeopleHint")}>
-          {Boolean(editingEvent?.archivedResponsibles?.local) && <label className="event-all-day-toggle">
+          {archivedRemovals.length > 0 && (seriesEditScope === "single" || changingPeople) && <label key={seriesEditScope + JSON.stringify(archivedRemovals)} className="event-all-day-toggle">
             <input type="checkbox" name="removeArchivedResponsibles" />
-            <span>{{ en: "Remove archived local contacts on save", de: "Archivierte lokale Kontakte beim Speichern entfernen", fr: "Retirer les contacts locaux archivés à l’enregistrement", it: "Rimuovi i contatti locali archiviati al salvataggio" }[getActiveLanguage()]} ({editingEvent?.archivedResponsibles?.local})</span>
+            <span>{{ en: "Remove archived local contacts on save", de: "Archivierte lokale Kontakte beim Speichern entfernen", fr: "Retirer les contacts locaux archivés à l’enregistrement", it: "Rimuovi i contatti locali archiviati al salvataggio" }[getActiveLanguage()]} ({archivedRemovals.reduce((sum, item) => sum + item.count, 0)})</span>
+            {seriesEditScope !== "single" && <small>{{ en: "Affected gatherings", de: "Betroffene Anlässe", fr: "Événements concernés", it: "Eventi interessati" }[getActiveLanguage()]} · {archivedRemovals.length}</small>}
           </label>}
           {editingEvent && (() => {
             const localIds = new Set(localResponsibleIdsForEdit(editingEvent));
