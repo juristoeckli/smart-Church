@@ -22,6 +22,7 @@ import { CalendarInitialSeriesAdjustments, duplicateInitialSeriesAdjustments, em
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, Printer, Repeat2, RotateCcw, Trash2, X } from "lucide-react";
 import { checkInAppointmentTarget } from "../../check-in-navigation";
+import { CalendarDutyResponse } from "./CalendarDutyResponse";
 import { isGroupAccessChange } from "../../group-access-realtime";
 import type { ModuleContext } from "../../module-registry";
 import { EventDescription, EventDescriptionEditor } from "../../EventDescription";
@@ -181,13 +182,14 @@ function savedCalendarSelection(key?: string): string[] | null {
   } catch { return null; }
 }
 
-function CalendarStaffing({ eventId, headers, realtime }: {
+function CalendarStaffing({ eventId, headers, realtime, csrfToken, onSaved }: {
+  csrfToken: string; onSaved: () => void;
   eventId: string; headers: Record<string,string>; realtime?: ModuleContext["realtime"];
 }) {
   const [needsAttention, setNeedsAttention] = useState(false);
   const [open, setOpen] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [positions, setPositions] = useState<ServicePosition[] | null>();
+  const [positions, setPositions] = useState<(ServicePosition & { slot: number })[] | null>();
   useEffect(() => {
     if (!open) return;
     let timer: number | undefined;
@@ -212,13 +214,14 @@ function CalendarStaffing({ eventId, headers, realtime }: {
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    setPositions(undefined);
-    api<Array<{ id: string; positions?: ServicePosition[] }>>("/api/events?eventId=" + encodeURIComponent(eventId), {
+    api<Array<{ id: string; positions?: ServicePosition[]; importedFrom?: string; cancelledAt?: string }>>("/api/events?eventId=" + encodeURIComponent(eventId), {
       headers, signal: controller.signal
     }).then(events => {
       if (controller.signal.aborted) return;
       const event = events.find(row => row.id === eventId);
-      setPositions(event ? (event.positions ?? []).filter(position => position.name.trim()) : null);
+      setPositions(event ? (event.positions ?? []).map((position,slot) => ({
+        ...position, slot, canRespond: !!position.canRespond && !event.importedFrom && !event.cancelledAt,
+      })).filter(position => position.name.trim()) : null);
     }).catch(() => { if (!controller.signal.aborted) setPositions(null); });
     return () => controller.abort();
   }, [eventId, headers, open, retry]);
@@ -240,11 +243,13 @@ function CalendarStaffing({ eventId, headers, realtime }: {
           <button type="button" onClick={() => setRetry(value => value+1)}>Refresh team</button>
           {needsAttention && !attention.length && <p role="status">No outstanding positions.</p>}
         </div>
-        {(needsAttention ? attention : positions).map((position,index) => {
+        {(needsAttention ? attention : positions).map(position => {
         const name = position.assigneeName || position.guestAssigneeName;
-        return <div key={index}>
+        return <div key={JSON.stringify([position.slot,position.name,position.contactId,position.responseStatus])}>
           <strong>{[position.category,position.name].filter(Boolean).join(" · ")}</strong>
           <div>{name || (position.contactId ? "Assigned" : "Unassigned")}{position.responseStatus && " · " + position.responseStatus}</div>
+          {position.canRespond && <CalendarDutyResponse position={position} slot={position.slot} eventId={eventId}
+            headers={headers} csrfToken={csrfToken} onSaved={() => { setRetry(value => value+1); onSaved(); }} />}
         </div>;
       })}</>)}
   </details>;
@@ -1386,7 +1391,7 @@ export function ChurchCalendarModule({ departmentId, accountId, csrfToken, depar
         aria-label={"Open Check-in for " + item.title} onClick={() => openCheckIn(item)}>Open Check-in</button>}
       {item.linkedEventCancelled && <span className="church-calendar-signup-link">Linked event cancelled</span>}
       {item.myDuties?.length ? <strong>My service roles · {dutyText(item,dutyFilter)}</strong> : null}
-      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} />}
+      {linkedEventId && !item.linkedEventCancelled && <CalendarStaffing key={JSON.stringify([departmentId,accountId,linkedEventId])} eventId={linkedEventId} headers={headers} realtime={realtime} csrfToken={csrfToken} onSaved={() => { void load(); }} />}
       {linkedEventId && onNavigateEntity && <button type="button" className="church-calendar-event-link" aria-label={`Open event for ${item.title}`} onClick={() => onNavigateEntity("event", linkedEventId)}>Open linked event</button>}
     </>;
   }
