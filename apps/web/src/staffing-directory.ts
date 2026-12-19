@@ -81,6 +81,27 @@ function eventWindow(event: ServiceEvent) {
   return [start, end < start ? end + 1440 : end === start ? start + 1 : end];
 }
 
+export function nextServiceGathering(events: readonly ServiceEvent[], timeZone: string, now: Date) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(now);
+  const local = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const today = Date.parse(local.year + "-" + local.month + "-" + local.day + "T00:00:00Z") / 60000;
+  const minute = today + Number(local.hour) * 60 + Number(local.minute);
+  let next: ServiceEvent | undefined;
+  let earliest = Infinity;
+  for (const event of events) {
+    if (event.cancelledAt) continue;
+    const [start, end] = eventWindow(event);
+    if (end > minute && start < earliest) {
+      earliest = start;
+      next = event;
+    }
+  }
+  return next;
+}
+
 export function visibleDutySlots(event: ServiceEvent) {
   return (event.positions ?? []).flatMap((position, index) =>
     position.contactId && !isStaffingPlaceholder(staffingLabel(position))

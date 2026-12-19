@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { isPastorServiceRole } from "../../../packages/contracts/src/pastor-service-role.ts";
-import { conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+import { nextServiceGathering, conflictingVolunteerSlots, visibleDutySlots, overlappingDuties, restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, responsiblePeople, staffingAssignment, staffingDirectory } from "../src/staffing-directory.ts";
+
+const morning = { eventDate: "2027-06-12", startTime: "10:00", endTime: "11:00" };
+const evening = { ...morning, startTime: "18:00", endTime: "19:00" };
+const overnight = { eventDate: "2027-06-11", startTime: "23:00", endTime: "01:00" };
+const upcoming = (instant, events = [evening, overnight, { ...morning, startTime: "08:00", cancelledAt: "cancelled" }, morning]) =>
+  nextServiceGathering(events, "Europe/Zurich", new Date(instant));
+assert.equal(upcoming("2027-06-11T22:30Z"), overnight);
+assert.equal(upcoming("2027-06-11T23:00Z"), morning);
+assert.equal(upcoming("2027-06-12T08:59Z"), morning);
+assert.equal(upcoming("2027-06-12T09:00Z"), evening);
+assert.equal(upcoming("2027-06-12T17:00Z"), undefined);
+const holiday = { ...morning, isAllDay: true };
+assert.equal(upcoming("2027-06-12T21:59Z", [holiday]), holiday);
+assert.equal(upcoming("2027-06-12T22:00Z", [holiday]), undefined);
+console.log("PASS next gathering in church time, overnight, cancelled, all-day and exact end times");
 
 const names = staffingDirectory([
   {id:"1", firstName:"Pat", lastName:"Example"},

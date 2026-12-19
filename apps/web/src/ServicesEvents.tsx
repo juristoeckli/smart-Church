@@ -1,6 +1,6 @@
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
-import { restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
+import { nextServiceGathering, restoreConflicts, hasEmptyChurchToolsRoster, eventPreachers, buildDutyCandidateContext, responsibleIdsForEvent, responsiblePeople, staffingAssignment, staffingLabel, staffingDirectory, eventSearchTerms, matchesEventSearch, matchesTeamStaffing, teamStaffingFilters, type TeamStaffingFilter } from "./staffing-directory";
 import { ResponsiblePeople, StaffingPerson, staffingPlaceholder } from "./StaffingPerson";
 import { EventRegistrationFormSettings } from "./EventRegistrationFormSettings";
 import { EventRegistrationWindow } from "./EventRegistrationWindow";
@@ -1105,7 +1105,17 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [detailsEvent]);
 
-  const today = departmentDateString(departmentTimeZone);
+  const [clockMinute, setClockMinute] = useState(() => Math.floor(Date.now() / 60000));
+  useEffect(() => {
+    const update = () => setClockMinute(Math.floor(Date.now() / 60000));
+    const timer = window.setTimeout(update, 60001 - Date.now() % 60000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [clockMinute]);
+  const today = departmentDateString(departmentTimeZone, new Date(clockMinute * 60000));
   const currentMonth = today.slice(0, 7);
   function openLiveRunSheet(event: ServiceEvent) {
     setLiveRunSheet({ departmentId, eventId: event.id });
@@ -1231,7 +1241,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
   }, [contacts, events]);
   const preachingLabel = { en: "Preaching", de: "Predigt", fr: "Prédication", it: "Predicazione" }[getActiveLanguage()];
   const preachingNames = (event: ServiceEvent) => eventPreachers(event, staffNames).join(", ");
-  const nextGathering = eventsDepartmentId === departmentId ? upcomingEvents[0] : undefined;
+  const nextGathering = useMemo(() => eventsDepartmentId === departmentId
+    ? nextServiceGathering(events, departmentTimeZone, new Date(clockMinute * 60000)) : undefined,
+    [events, departmentTimeZone, clockMinute, departmentId, eventsDepartmentId]);
   function gatheringLeaders(event: ServiceEvent) {
     if (event.cancelledAt || eventsDepartmentId !== departmentId) return null;
     const pastors = event.pastorNames?.join(", ");
