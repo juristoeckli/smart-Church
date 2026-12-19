@@ -22,4 +22,16 @@ assert.deepEqual(rows, [
 ]);
 assert.equal(csvCell(rows[0][6]), '"\'=Fixture"');
 assert.deepEqual(buildWorshipSongUsage(events, today, { from: event.eventDate, to: event.eventDate }).get("a").map(item => item.id), ["first"]);
+const future = [
+  ...events, { ...event, id: "early", eventDate: today, startTime: "07:00" },
+  { ...event, id: "last", eventDate: "2026-04-01" },
+  { ...event, id: "outside", eventDate: "2026-04-02" },
+  { ...event, id: "cancelledFuture", cancelledAt: today, eventDate: "2026-03-04" },
+];
+const upcoming = period => buildWorshipSongUsage(future, today, period, true).get("a")?.map(row => row.id);
+assert.deepEqual(upcoming(30), ["early", "today", "last"]);
+assert.deepEqual(upcoming(null), ["early", "today", "last", "outside"]);
+assert.deepEqual(upcoming({ from: "2026-04-01", to: "2026-04-01" }), ["last"]);
+assert.equal(upcoming({ to: "2026-03-02" }), undefined);
+console.log("PASS upcoming periods, today ordering and cancelled events");
 console.log("PASS song history, event counts, ranges, arrangement grouping, restrictions and CSV escaping");

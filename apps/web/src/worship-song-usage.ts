@@ -4,18 +4,19 @@ type SongUsageEvent = Pick<ServiceEvent, "id" | "title" | "eventDate" | "startTi
 
 export type SongUsageRange = { from?: string; to?: string };
 
-export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: string, period: number | SongUsageRange | null) {
+export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: string, period: number | SongUsageRange | null, upcoming = false) {
   let range: SongUsageRange = {};
   if (typeof period === "number") {
     const start = new Date(today + "T00:00:00Z");
-    start.setUTCDate(start.getUTCDate() - period);
-    range = { from: start.toISOString().slice(0, 10) };
+    start.setUTCDate(start.getUTCDate() + (upcoming ? period - 1 : -period));
+    const boundary = start.toISOString().slice(0, 10);
+    range = upcoming ? { to: boundary } : { from: boundary };
   } else if (period) range = period;
   const { from, to } = range;
   const usage = new Map<string, SongUsageEvent[]>();
   const seen = new Set<string>();
   for (const event of events) {
-    if (event.cancelledAt || event.eventDate >= today || seen.has(event.id)) continue;
+    if (event.cancelledAt || (upcoming ? event.eventDate < today : event.eventDate >= today) || seen.has(event.id)) continue;
     if ((from && event.eventDate < from) || (to && event.eventDate > to)) continue;
     seen.add(event.id);
     const bySong = new Map<string, Set<string | undefined>>();
@@ -27,12 +28,13 @@ export function buildWorshipSongUsage(events: readonly ServiceEvent[], today: st
     }
     for (const [id, versions] of bySong) {
       const history = usage.get(id) ?? [];
-      history.push({ id: event.id, title: event.title, eventDate: event.eventDate, startTime: event.isAllDay ? "" : event.startTime, arrangements: [...versions] });
+      history.push({ id: event.id, title: event.title, eventDate: event.eventDate, startTime: event.isAllDay ? "" : event.startTime ?? "", arrangements: [...versions] });
       usage.set(id, history);
     }
   }
   for (const history of usage.values()) history.sort((a, b) =>
-    b.eventDate.localeCompare(a.eventDate) || (b.startTime ?? "").localeCompare(a.startTime ?? "") || a.title.localeCompare(b.title));
+    (upcoming ? 1 : -1) * (a.eventDate.localeCompare(b.eventDate) || (a.startTime ?? "").localeCompare(b.startTime ?? ""))
+    || a.title.localeCompare(b.title));
   return usage;
 }
 
