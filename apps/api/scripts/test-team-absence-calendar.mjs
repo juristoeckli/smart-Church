@@ -35,6 +35,8 @@ try {
     VALUES ($1,$2,'2026-12-31','2027-01-01',NULL,NULL),
       ($1,$3,'2027-01-31','2027-01-31','2027-01-30T23:30:00Z','2027-01-31T01:00:00Z')`, [dept, people[0], people[25]]);
   const positions = ["Audio", "Declined", "Audio helper"].map((category,i) => ({ contactId: people[i], category, name: "Role" }));
+  positions.push({contactId: people[0], category: "Video", name: "Camera"},
+    {contactId: people[0], category: "Audio", name: "Monitor"});
   await db.query(`INSERT INTO service_events VALUES ($1,$2,'2027-01-18',NULL,$3),
     (gen_random_uuid(),$2,'2027-01-02',now(),$4),(gen_random_uuid(),$2,'2027-02-01',NULL,$4)`,
     [service, dept, JSON.stringify(positions), JSON.stringify([{ contactId: people[0], category: "Excluded", name: "Role" }])]);
@@ -61,9 +63,18 @@ try {
   for (const params of [{ page: 0 }, { to: "2027-02-01" }, { to: "2026-12-31" }, { from: "2027-02-30" }]) await read(params, 400);
   const first = await read();
   assert.equal(first.people.length, 25);
+  assert.equal(first.total, 26);
+  assert.deepEqual(first.daily, { "2027-01-01": 25, "2027-01-31": 1 });
+  assert.deepEqual((await read({ page: 2 })).daily, first.daily);
+  assert.deepEqual((await read({ category: "Audio" })).daily, { "2027-01-01": 1 });
+  assert.deepEqual((await read({ q: "Staff25" })).daily, { "2027-01-31": 1 });
+  assert.deepEqual((await read({ category: "Declined" })).daily, {});
   assert.equal(first.hasMore, true);
   assert.equal(first.people[0].absences.length, 1, "duplicate full-day rows");
-  assert.deepEqual(first.categories.slice().sort(), ["Audio", "Audio helper"]);
+  assert.deepEqual(first.categories.slice().sort(), ["Audio", "Audio helper", "Video"]);
+  assert.deepEqual(first.people[0].categories.slice().sort(), ["Audio", "Video"]);
+  assert.equal((await read({category:"Video"})).total,1);
+  assert.equal((await read({category:"Audio"})).total,1);
   const last = await read({ page: 2 });
   assert.equal(last.people.length, 1);
   assert.equal(last.hasMore, false);
@@ -80,6 +91,9 @@ try {
   const midnight = await read({ from: "2027-01-03", to: "2027-01-03" });
   assert.equal(midnight.people[0].absences[0].endsOn, "2027-01-03");
   assert.equal((await read({ from: "2027-01-04", to: "2027-01-04" })).people.length, 0);
+  await db.query(`INSERT INTO event_volunteer_absences(department_id,contact_id,starts_on,ends_on,starts_at,ends_at)
+    VALUES ($1,$2,'2027-01-03','2027-01-04','2027-01-03T22:30:00Z','2027-01-04T01:00:00Z')`, [dept, people[25]]);
+  assert.deepEqual((await read({from:"2027-01-03",to:"2027-01-04"})).daily, {"2027-01-03":1,"2027-01-04":1});
   console.log("PASS team absence calendar access, privacy, location boundaries, paging, timed absences and category filters");
 } finally {
   await app.close();

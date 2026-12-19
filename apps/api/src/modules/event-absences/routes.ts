@@ -290,7 +290,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
 
     // UNION collapses duplicate all-day records across the two absence sources.
     // Timed absences use a half-open window in the location's time zone.
-    const { rows: [result] } = await pool!.query<{ people: unknown[]; categories: string[] }>(`
+    const { rows: [result] } = await pool!.query<{ people: unknown[]; categories: string[]; daily: Record<string, number>; total: number }>(`
       WITH ranges AS (
         SELECT contact_id, starts_on, ends_on, NULL::timestamptz AS starts_at, NULL::timestamptz AS ends_at
           FROM event_person_absences
@@ -317,16 +317,25 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
            AND trim(slot.value->>'category') <> ''
            AND COALESCE(response.status,slot.value->>'sourceResponseStatus','pending') <> 'declined'
          GROUP BY person.id, lower(trim(slot.value->>'category'))
-      ), selected AS (
+      ), matching AS (
         SELECT person.id, person.first_name, person.last_name
           FROM contacts person
          WHERE person.department_id=$1 AND person.archived_at IS NULL
            AND EXISTS (SELECT 1 FROM ranges WHERE contact_id=person.id)
            AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM assignments WHERE id=person.id AND key=lower($4)))
            AND ($5::text IS NULL OR strpos(lower(concat_ws(' ',person.first_name,person.last_name)),lower($5))>0)
-         ORDER BY person.last_name, person.first_name, person.id LIMIT $6 OFFSET $7
+      ), selected AS (
+        SELECT * FROM matching ORDER BY last_name, first_name, id LIMIT $6 OFFSET $7
+      ), daily AS (
+        SELECT ($2::date + day_offset)::text AS day, count(DISTINCT person.id)::int AS away
+          FROM matching person JOIN ranges r ON r.contact_id=person.id
+          CROSS JOIN LATERAL generate_series(greatest(0,r.starts_on-$2::date),
+            least($3::date,r.ends_on)-$2::date) AS day_offset
+         GROUP BY day_offset
       )
-      SELECT ARRAY(SELECT min(label) FROM assignments GROUP BY key ORDER BY key) AS categories,
+      SELECT (SELECT count(*)::int FROM matching) AS total,
+        COALESCE((SELECT json_object_agg(day,away) FROM daily),'{}'::json) AS daily,
+        ARRAY(SELECT min(label) FROM assignments GROUP BY key ORDER BY key) AS categories,
         ARRAY(SELECT json_build_object(
           'displayName',concat_ws(' ',person.first_name,person.last_name),
           'categories',ARRAY(SELECT label FROM assignments WHERE id=person.id ORDER BY key),
@@ -335,7 +344,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             ORDER BY starts_on,ends_on,starts_at,ends_at)
         ) FROM selected person ORDER BY person.last_name,person.first_name,person.id) AS people`,
       [departmentId, from, to, category?.trim() || null, q?.trim() || null, calendarPageSize + 1, (page - 1) * calendarPageSize]);
-    return { categories: result.categories, people: result.people.slice(0, calendarPageSize), hasMore: result.people.length > calendarPageSize };
+    return { daily: result.daily, total: result.total, categories: result.categories, people: result.people.slice(0, calendarPageSize), hasMore: result.people.length > calendarPageSize };
   });
 
   const conflictPageSize = 50;

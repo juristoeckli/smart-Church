@@ -10,6 +10,7 @@ type Period = { startsOn: string; endsOn: string; startsAtUtc?: string | null; e
 type Calendar = {
   people: { displayName: string; categories: string[]; absences: Period[] }[];
   categories: string[]; hasMore: boolean;
+  daily?: Record<string, number>; total?: number;
 };
 type Props = { departmentId: string; timeZone: string; revision: number };
 
@@ -31,6 +32,12 @@ export function TeamAbsenceCalendar(props: Props) {
 function CalendarBody({ departmentId, timeZone, revision }: Props) {
   const language = getActiveLanguage();
   const t = calendarLabels[language];
+  const summary = {
+    en: ["People absent during this period", "Daily counts include partial days and all matching pages."],
+    de: ["Abwesende Personen im Zeitraum", "Die Tageszahlen umfassen auch stundenweise Abwesenheiten und alle Ergebnisseiten."],
+    fr: ["Personnes absentes sur la période", "Les totaux quotidiens incluent les absences partielles et toutes les pages de résultats."],
+    it: ["Persone assenti nel periodo", "I totali giornalieri includono le assenze parziali e tutte le pagine dei risultati."],
+  }[language];
   const today = absenceDay(timeZone);
   const [from, setFrom] = useState(today);
   const [days, setDays] = useState(7);
@@ -97,8 +104,11 @@ function CalendarBody({ departmentId, timeZone, revision }: Props) {
       onClick={() => setRetry(value => value + 1)}>{t.retry}</button></p> :
       !data.people.length ? <p role="status">{t.empty}</p> :
         <div className="event-conflict-table-wrap" tabIndex={0} role="region" aria-label={t.title}>
-          <table><thead><tr><th scope="col">{t.person}</th>{dates.map(day =>
-            <th key={day} scope="col" aria-current={day === today ? "date" : undefined}>{weekday.format(new Date(day))}<br/>{formatUserDate(day)}</th>)}</tr></thead>
+          <table>
+            {data.total !== undefined && <caption>{summary[0]} · {data.total}. {summary[1]}</caption>}
+            <thead><tr><th scope="col">{t.person}</th>{dates.map(day =>
+            <th key={day} scope="col" aria-current={day === today ? "date" : undefined}>{weekday.format(new Date(day))}<br/>{formatUserDate(day)}
+              {data.daily && <small>{t.away} · {data.daily[day] ?? 0}</small>}</th>)}</tr></thead>
             <tbody>{data.people.map((person,index) => <tr key={index}>
               <th scope="row" data-no-translate>{person.displayName}<small>{person.categories.join(", ")}</small></th>
               {dates.map(day => {
