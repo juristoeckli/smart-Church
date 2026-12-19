@@ -47,6 +47,7 @@ import { ChurchToolsEventAttachments } from "./ChurchToolsEventAttachments";
 import { VolunteerQualificationReview, type VolunteerQualification } from "./VolunteerQualificationReview";
 import { VolunteerQualificationVerification } from "./VolunteerQualificationVerification";
 import { EventVolunteerAvailabilityWarning, VolunteerAvailability } from "./VolunteerAvailability";
+import { AttendanceTrends } from "./AttendanceTrends";
 import { MissingAttendance } from "./MissingAttendance";
 import { EventDateRangeControls, rangeLabel } from "./EventDateRangeControls";
 import { schedulePeriod, withinScheduleRange, type EventDateRange } from "./event-date-range";
@@ -2004,6 +2005,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             </div>
             <button className="button button-secondary" type="button" onClick={downloadAttendanceReport} disabled={attendanceEvents.length === 0}><Download size={15} />{translate("events.exportAttendance")}</button>
           </div>
+          {eventsDepartmentId === departmentId && !attendanceDatesInvalid && !isLoading && !loadError &&
+            <AttendanceTrends current={attendanceEvents} previous={priorAttendanceEvents} />}
           {canManage && eventsDepartmentId === departmentId && !attendanceDatesInvalid && !isLoading && !loadError &&
             <MissingAttendance key={departmentId} events={filteredEvents} today={today} from={attendanceFrom} to={attendanceTo}
               responsible={responsibleName} onOpen={setDetailsEvent} onRecord={openAttendance} />}
