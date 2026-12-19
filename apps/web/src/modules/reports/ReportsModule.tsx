@@ -429,7 +429,7 @@ export function ReportsModule({ department, departmentId, csrfToken, canManageSi
           </select></label>
           <p>Based on audited changes for existing groups. Reversed changes within a period cancel out. The first and last periods can be partial.</p>
         </>}
-        {reportKey === "event-absence-conflicts" && <div className="reports-filters">
+        {(reportKey === "event-absence-conflicts" || reportKey === "event-staffing") && <div className="reports-filters">
           <label>Role category<input type="search" maxLength={80} placeholder="Exact category" value={filters.dutyCategory ?? ""}
             onChange={event => { setFilter("dutyCategory", event.target.value); setResult(null); }} /></label>
           <label>Assigned person<input type="search" maxLength={80} placeholder="Name contains" value={filters.dutyPerson ?? ""}

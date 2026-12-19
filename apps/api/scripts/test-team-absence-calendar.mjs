@@ -204,6 +204,34 @@ try {
     assert.equal((await runFiltered("&dutyPerson=%25")).length,0);
     await runFiltered("&dutyCategory="+"x".repeat(81),400);
     await runFiltered("&dutyPerson=foo%0Abar",400);
+    const rosterId=randomUUID();
+    await db.query(`INSERT INTO service_events (id,department_id,event_date,positions) VALUES ($1,$2,'2027-03-01',$3)`,
+      [rosterId,dept,JSON.stringify([
+        {name:"Pastor",sourceAssigneeName:"Alex Guest",sourceResponseStatus:"accepted"},
+        {name:"Audio",category:"Tech",guestAssigneeName:"Taylor"},
+        {name:"Video",category:"Tech"},
+        {name:"Band",contactId:people[0],sourceResponseStatus:"pending"},
+        {name:"Host",contactId:people[1],churchToolsStaffingConcealed:true},
+        {name:"Keys",churchToolsUnresolvedAssignee:true},
+        {name:"Speaker",sourcePastorName:"Legacy pastor"},
+        {name:"Lights",contactId:"invalid"},
+      ])]);
+    await db.query("INSERT INTO event_position_responses VALUES($1,3,$2,'accepted')",[rosterId,people[1]]);
+    const staffing=async(filter="")=>{
+      const res=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01"+filter,headers:{manager:"yes"}});
+      assert.equal(res.statusCode,200,res.body);
+      assert.match(res.headers["cache-control"],/no-store/);
+      return res.json().rows;
+    };
+    assert.deepEqual((await staffing()).map(row=>[row.person,row.response]),[
+      ["Alex Guest","confirmed"],["Taylor","assigned"],["","unfilled"],["Test Staff00","requested"],
+      ["Name hidden in ChurchTools","requested"],["Assigned in ChurchTools (name unavailable)","assigned"],
+      ["Legacy pastor","assigned"],["Assigned person unavailable","requested"],
+    ]);
+    assert.equal((await staffing("&dutyPerson=Staff01")).length,0);
+    assert.equal((await staffing("&dutyCategory=tech&dutyPerson=TaY")).length,1);
+    assert.equal((await staffing("&dutyPerson=Guest")).length,1);
+    console.log("PASS staffing report imported names, guests, open slots, hidden assignments and stale replies");
     const save = await reports.inject({method:"POST",url:"/api/modules/reports/saved",headers:{manager:"yes",manage:"yes"},
       payload:{reportKey:"event-absence-conflicts",name:"Audio team",filters:{from:"2027-01-01",to:"2027-01-01",dutyCategory:" Audio ",dutyPerson:" Staff00 "}}});
     assert.ok(save.statusCode<300,save.body);
@@ -212,17 +240,28 @@ try {
     const workbook=await reports.inject({url:url+"&format=xlsx&dutyPerson=Staff25",headers:{manager:"yes"}});
     assert.equal(workbook.statusCode,200);
     assert.match(workbook.headers["cache-control"],/no-store/);
-    const zip=workbook.rawPayload;
-    let sheet="";
-    for (let offset=0;zip.readUInt32LE(offset)===0x04034b50;) {
-      const length=zip.readUInt16LE(offset+26);
-      const start=offset+30+length+zip.readUInt16LE(offset+28);
-      const end=start+zip.readUInt32LE(offset+18);
-      if (zip.toString("utf8",offset+30,offset+30+length)==="xl/worksheets/sheet1.xml") {
-        sheet=inflateRawSync(zip.subarray(start,end)).toString();
+    function worksheet(zip) {
+      let sheet="";
+      for (let offset=0;zip.readUInt32LE(offset)===0x04034b50;) {
+        const length=zip.readUInt16LE(offset+26);
+        const start=offset+30+length+zip.readUInt16LE(offset+28);
+        const end=start+zip.readUInt32LE(offset+18);
+        if (zip.toString("utf8",offset+30,offset+30+length)==="xl/worksheets/sheet1.xml") {
+          sheet=inflateRawSync(zip.subarray(start,end)).toString();
+        }
+        offset=end;
       }
-      offset=end;
+      return sheet;
     }
+    const staffingBook=await reports.inject({url:"/api/modules/reports/run?reportKey=event-staffing&from=2027-03-01&to=2027-03-01&format=xlsx",headers:{manager:"yes"}});
+    assert.equal(staffingBook.statusCode,200);
+    const staffingSheet=worksheet(staffingBook.rawPayload);
+    assert.match(staffingSheet,/Alex Guest/);
+    assert.match(staffingSheet,/Taylor/);
+    assert.match(staffingSheet,/Name hidden in ChurchTools/);
+    assert.match(staffingSheet,/unfilled/);
+    assert.doesNotMatch(staffingSheet,/Staff01|contactId|invalid/);
+    const sheet=worksheet(workbook.rawPayload);
     assert.match(sheet,/Test Staff25/);
     assert.match(sheet,/00:30 - 01:00/);
     assert.match(sheet,/2027-01-30T23:30:00.000Z/);

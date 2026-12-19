@@ -1,3 +1,4 @@
+import { eventStaffingSql, staffingLabels } from "./event-staffing.js";
 import { absenceConflictReport } from "../../event-absence-conflicts.js";
 import { withChoiceDefinitionWrite } from "../people-records/choice-rename.js";
 import { peopleMembershipGrowthSql } from "./people-membership-growth.js";
@@ -91,7 +92,7 @@ function normalizeFilters(input: unknown, reportKey: ReportKey): ReportFilters |
   for (const key of ["dutyCategory", "dutyPerson"] as const) {
     const text = value[key];
     if (text === undefined || text === "") continue;
-    if (reportKey !== "event-absence-conflicts" || typeof text !== "string" || text.length > 80 || /[\u0000-\u001f\u007f]/.test(text))
+    if ((reportKey !== "event-absence-conflicts" && reportKey !== "event-staffing") || typeof text !== "string" || text.length > 80 || /[\u0000-\u001f\u007f]/.test(text))
       return "Choose a valid duty category or person.";
     if (text.trim()) filters[key] = text.trim();
   }
@@ -441,19 +442,15 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
       );
       rows = result.rows;
     } else if (reportKey === "event-staffing") {
-      columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "role", label: "Role" }, { key: "person", label: "Assigned person" }, { key: "response", label: "Response" }];
-      const result = await db.query(
-        `SELECT event.event_date::text AS "eventDate",event.title AS "eventTitle",position.value->>'name' AS role,
-                concat_ws(' ',contact.first_name,contact.last_name) AS person,
-                CASE COALESCE(response.status,'pending') WHEN 'accepted' THEN 'confirmed' WHEN 'declined' THEN 'declined' ELSE 'requested' END AS response
-           FROM service_events event
-           CROSS JOIN LATERAL jsonb_array_elements(event.positions) WITH ORDINALITY AS position(value,position_number)
-           LEFT JOIN contacts contact ON contact.id=NULLIF(position.value->>'contactId','')::uuid AND contact.department_id=event.department_id
-           LEFT JOIN event_position_responses response ON response.event_id=event.id AND response.position_index=(position.position_number-1)::int
-          WHERE event.department_id=$1 AND ($2::date IS NULL OR event.event_date >= $2::date) AND ($3::date IS NULL OR event.event_date <= $3::date)
-          ORDER BY event.event_date DESC,event.start_time DESC,position.position_number LIMIT 10000`,
-        [departmentId, filters.from ?? null, filters.to ?? null],
-      );
+      columns = [
+        { key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "time", label: "Local time" },
+        { key: "location", label: "Location" }, { key: "room", label: "Room" }, { key: "cancelled", label: "Cancelled" },
+        { key: "category", label: "Category" }, { key: "role", label: "Role" },
+        { key: "person", label: "Assigned person" }, { key: "response", label: "Response" },
+      ];
+      const result = await db.query(eventStaffingSql, [departmentId, filters.from ?? null, filters.to ?? null,
+        filters.dutyCategory ?? null, filters.dutyPerson ?? null, ...staffingLabels]);
+      if (result.rows.length > 10000) throw new Error("Choose a shorter date range or filter by role category or person. More than 10,000 duties matched.");
       rows = result.rows;
     } else if (reportKey === "event-service-plan") {
       columns = [{ key: "eventDate", label: "Date" }, { key: "eventTitle", label: "Event" }, { key: "location", label: "Location" }, { key: "itemNumber", label: "Order" }, { key: "startTime", label: "Start time" }, { key: "durationMinutes", label: "Duration (minutes)" }, { key: "itemTitle", label: "Plan item" }, { key: "songTitle", label: "Song" }, { key: "position", label: "Role category" }, { key: "notes", label: "Notes" }];
@@ -640,7 +637,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
     if (filterError(filters)) return reply.code(400).send({ error: filters });
     try {
       const report = await runReport(departmentId, reportKey, filters, request, request.authenticatedUser!.id);
-      if (reportKey === "event-absence-conflicts" || reportKey === "people-first-contact-trend" || reportKey === "people-membership-growth" || reportKey === "event-recorded-facts-monthly" || reportKey === "event-service-plan" || reportKey.startsWith("worship-")) reply.header("Cache-Control","private, no-store");
+      if (reportKey === "event-staffing" || reportKey === "event-absence-conflicts" || reportKey === "people-first-contact-trend" || reportKey === "people-membership-growth" || reportKey === "event-recorded-facts-monthly" || reportKey === "event-service-plan" || reportKey.startsWith("worship-")) reply.header("Cache-Control","private, no-store");
       return request.query.format === "xlsx" ? sendReportWorkbook(reply, report, reportKey) : report;
     }
     catch (error) { return reply.code(error instanceof Error && error.message.startsWith("Choose") ? 400 : 503).send({ error: error instanceof Error ? error.message : "The report could not be generated." }); }
