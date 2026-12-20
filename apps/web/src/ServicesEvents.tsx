@@ -2714,7 +2714,7 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <><InsertTemplateItems templates={availablePlanTemplates} draft={timePlan} positions={positions}
               key={departmentId + ":" + (editingEvent?.id ?? "new")}
               onApply={(plan, slots) => { setTimePlanRaw(plan); setPositions(slots); }} />
-            <CopyEventAgenda draft={timePlan} templateId={selectedPlanTemplateId} key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
+            <CopyEventAgenda positions={positions} draft={timePlan} templateId={selectedPlanTemplateId} key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
               targetId={editingEvent?.id} date={draftEventDate} today={today} formatTime={eventTimeLabel}
               onCopy={(plan, templateId) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(templateId); }} /></>}
           {canManage && eventsDepartmentId === departmentId && worshipSongsDepartment === departmentId &&

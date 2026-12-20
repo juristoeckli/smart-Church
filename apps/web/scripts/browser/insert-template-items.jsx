@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { InsertTemplateItems, changedSongSlots, insertAgendaItems } from "../../src/CopyEventAgenda";
+import { CopyEventAgenda, InsertTemplateItems, changedSongSlots, insertAgendaItems } from "../../src/CopyEventAgenda";
 
 const button = text => [...document.querySelectorAll("button")].find(el => el.textContent.includes(text));
 async function waitFor(condition) {
@@ -77,6 +77,37 @@ async function check() {
   await waitFor(() => document.body.textContent.includes("Reprise → #2 Talk"));
   document.querySelectorAll("li input")[1].click();
   await waitFor(() => !document.body.textContent.includes("Songs changing time slots"));
+  const source = { id: "previous", eventDate: "2026-12-20", title: "Sunday", timePlan: [
+    { title: "Start", isSectionHeading: true },
+    { title: "Hidden", songRestricted: true, position: "Private" },
+    { title: "Music", position: "Ton", responsiblePositions: ["Band"], responsibleContactIds: ["old"], notes: "Private" },
+    { title: "Talk", position: "Ton", responsibilityText: "Private" },
+  ] };
+  let copied;
+  root.render(<CopyEventAgenda positions={[{ name: "Audio", contactId: "new" }, { name: "Band" }]}
+    draft={original} events={[source]} today={source.eventDate} date={source.eventDate}
+    formatTime={() => "10:00"} onCopy={next => { copied = next; }} />);
+  await waitFor(() => document.querySelector(".service-agenda-copy select"));
+  const previous = document.querySelector(".service-agenda-copy select");
+  previous.value = "previous";
+  previous.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => button("Match identical names"));
+  if (document.body.textContent.includes("Private")) throw Error("Restricted source role");
+  document.querySelector(".agenda-role-mapping summary").click();
+  const link = document.querySelector(".agenda-role-mapping select");
+  link.value = "Audio";
+  link.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("1/2"));
+  button("Match identical names").click();
+  await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("2/2"));
+  button("Replace draft agenda").click();
+  if (copied.length !== 3 || copied[1].responsiblePositions.join() !== "Audio,Band" ||
+      copied[2].position !== "Audio" || copied.some(row => row.notes || row.responsibleContactIds || row.responsibilityText))
+    throw Error("Unsafe role copy");
+  button("Clear role links").click();
+  await waitFor(() => document.querySelector(".agenda-role-mapping summary").textContent.includes("0/2"));
+  button("Insert selected").click();
+  if (copied.length !== 5 || copied.some(row => row.position || row.responsiblePositions)) throw Error("Stale role link");
 }
 check().then(() => { document.body.textContent = "PASS template insertion"; })
   .catch(error => { document.body.textContent = "FAIL " + error; });

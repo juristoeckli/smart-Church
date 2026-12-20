@@ -37,7 +37,65 @@ export function insertAgendaItems(draft: ServicePlanItem[], selected: ServicePla
   return withoutSourceOffsets([...draft.slice(0, at), ...additions, ...draft.slice(at)]);
 }
 
-export function CopyEventAgenda({ events, targetId, date, today, formatTime, onCopy, draft = [], templateId = "" }: {
+function EventAgendaMapping({ source, targets, draft, onCopy }: {
+  source: ServicePlanItem[]; targets: string[]; draft: ServicePlanItem[]; onCopy: (items: ServicePlanItem[]) => void;
+}) {
+  const [mapping, setMapping] = useState(new Map<string, string>());
+  const [heading, skip, match, clear] = {
+    en: ["Link roles to this event", "Skip role", "Match identical names", "Clear role links"],
+    de: ["Dienste mit diesem Anlass verknüpfen", "Dienst überspringen", "Gleiche Namen zuordnen", "Zuordnungen löschen"],
+    fr: ["Associer les rôles à cet événement", "Ignorer ce rôle", "Associer les noms identiques", "Effacer les associations"],
+    it: ["Collega i ruoli a questo evento", "Ignora ruolo", "Abbina nomi identici", "Cancella collegamenti"],
+  }[getActiveLanguage()];
+  const sourceRoles = source.filter(item => !item.songRestricted && !item.isSectionHeading && item.title.trim())
+    .map(item => effectiveServicePlanRoles(item));
+  const roles = new Map(sourceRoles.flat().map(name => [roleKey(name), name]));
+  const matches = new Map(targets.map(name => [roleKey(name), name]));
+  const items = source.flatMap(original => {
+    const [item] = copiedEventAgenda([original]);
+    if (!item) return [];
+    if (item.isSectionHeading) return [item];
+    const names = new Set<string>();
+    for (const name of effectiveServicePlanRoles(original)) {
+      const selected = mapping.get(roleKey(name));
+      if (selected && targets.includes(selected)) names.add(selected);
+    }
+    if (!names.size) return [item];
+    const responsiblePositions = [...names];
+    return [{ ...item, responsiblePositions, ...(names.size === 1 ? { position: responsiblePositions[0] } : {}) }];
+  });
+  return <>
+    {roles.size > 0 && targets.length > 0 && <details className="agenda-role-mapping">
+      <summary>{heading} ({mapping.size}/{roles.size})</summary>
+      <button type="button" className="button button-quiet" disabled={![...roles.keys()].some(key => matches.has(key) && !mapping.has(key))}
+        onClick={() => {
+          const next = new Map(mapping);
+          for (const key of roles.keys()) {
+            const target = matches.get(key);
+            if (target && !next.has(key)) next.set(key, target);
+          }
+          setMapping(next);
+        }}>{match}</button>
+      <button type="button" className="button button-quiet" disabled={!mapping.size} onClick={() => setMapping(new Map())}>{clear}</button>
+      {[...roles].map(([key, name]) => <label key={key}>
+        <span data-no-translate>{name}</span>
+        <select value={mapping.get(key) ?? ""} onChange={event => {
+          const next = new Map(mapping);
+          if (event.target.value) next.set(key, event.target.value);
+          else next.delete(key);
+          setMapping(next);
+        }}>
+          <option value="">{skip}</option>
+          {targets.map(target => <option key={target} value={target} data-no-translate>{target}</option>)}
+        </select>
+      </label>)}
+    </details>}
+    <AgendaSelection items={items} draft={draft} onCopy={onCopy} />
+  </>;
+}
+
+export function CopyEventAgenda({ events, positions = [], targetId, date, today, formatTime, onCopy, draft = [], templateId = "" }: {
+  positions?: ServicePosition[];
   draft?: ServicePlanItem[];
   templateId?: string;
   events: readonly ServiceEvent[]; targetId?: string; date: string; today: string; formatTime: (event: ServiceEvent) => string;
@@ -64,6 +122,8 @@ export function CopyEventAgenda({ events, targetId, date, today, formatTime, onC
   const { sameDay, recent } = eventAgendaSources(events, targetId, date, today);
   const source = sameDay.find(({ id }) => id === sourceId) ?? recent.find(({ id }) => id === sourceId);
   if (!sameDay.length && !recent.length && !canRestore) return null;
+  const targets = [...new Map(positions.map(({ name }) => name.trim()).filter(name => name && name.length <= 80)
+    .map(name => [roleKey(name), name])).values()];
   const options = (sources: ServiceEvent[]) => sources.map(event => <option key={event.id} value={event.id}>
     {formatUserDate(event.eventDate)} · {event.title}{event.agendaTitle ? " · " + event.agendaTitle : ""} · {formatTime(event)}
   </option>);
@@ -75,8 +135,9 @@ export function CopyEventAgenda({ events, targetId, date, today, formatTime, onC
       {sameDay.length > 0 && <optgroup label={translate("events.copyAgendaSameDay")}>{options(sameDay)}</optgroup>}
       {recent.length > 0 && <optgroup label={translate("events.copyAgendaRecent")}>{options(recent)}</optgroup>}
     </select></label>
-    {source?.timePlan && <AgendaSelection key={JSON.stringify([source.id, copiedEventAgenda(source.timePlan)])}
-      items={copiedEventAgenda(source.timePlan)} draft={draft} onCopy={copy} />}
+    {source?.timePlan && <EventAgendaMapping key={JSON.stringify([source.id, copiedEventAgenda(source.timePlan),
+      source.timePlan.map(item => item.songRestricted ? [] : effectiveServicePlanRoles(item)), targets])}
+      source={source.timePlan} targets={targets} draft={draft} onCopy={copy} />}
     {history && canRestore && <div className="form-actions">
       {!history.undone && <p role="status">{translate("events.copyAgendaDone")}</p>}
       <button type="button" className="button button-secondary" onClick={() => {
@@ -234,6 +295,7 @@ function AgendaSelection({ items, draft, onCopy, template }: {
           change(next);
         }} /> <span data-no-translate>{item.isSectionHeading ? <strong>{item.title}</strong> : item.title}</span>
           {item.startTime && " · " + item.startTime}
+          {item.responsiblePositions?.length ? <span data-no-translate> · {item.responsiblePositions.join(", ")}</span> : null}
           {item.durationMinutes != null && " · " + item.durationMinutes + " min"}
           {item.arrangementUnavailable && " · " + unavailableArrangementLabels[getActiveLanguage()]}
         </label>
