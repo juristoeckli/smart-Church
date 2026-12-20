@@ -13,31 +13,59 @@ const department = randomUUID(), actor = randomUUID(), calendar = randomUUID();
 const ids = Array.from({ length: 4 }, () => randomUUID());
 await db.connect();
 try {
-  await db.query(`SET search_path TO pg_temp;
+  await db.query(`BEGIN;
+    CREATE TEMP TABLE departments(id uuid,time_zone text,enabled_modules text[]);
+    CREATE TEMP TABLE church_calendar_event_generations(appointment_id uuid,department_id uuid,occurrence_start timestamp,service_event_id uuid);
+    CREATE TEMP TABLE church_calendar_calendars(id uuid,department_id uuid,name text,scope text,owner_user_id uuid,group_id uuid,archived_at timestamp);
+    CREATE TEMP TABLE church_calendar_appointments(id uuid,calendar_id uuid,department_id uuid,title text,starts_at timestamp,all_day boolean,
+      linked_event_id uuid,tags text[],recurrence jsonb,signup_group_id uuid,internal_only boolean,archived_at timestamp,time_zone text);
+    CREATE TEMP TABLE church_calendar_appointment_exceptions(appointment_id uuid,original_start timestamp,overrides jsonb,cancelled boolean);
+    CREATE TEMP TABLE church_calendar_extra_dates(appointment_id uuid,starts_at timestamp);
+    CREATE TEMP TABLE church_groups(id uuid,department_id uuid,status text,source_system text,name text,public_signup_enabled boolean,public_signup_token text);
+    CREATE TEMP TABLE department_memberships(user_id uuid,contact_id uuid,department_id uuid);
+    CREATE TEMP TABLE group_members(group_id uuid,contact_id uuid,status text);
+    CREATE SCHEMA calendar_link_fixture;
+    SET LOCAL search_path TO pg_temp,calendar_link_fixture;
+    CREATE FUNCTION calendar_link_fixture.smart_church_group_visible(uuid,uuid,uuid) RETURNS boolean LANGUAGE sql AS 'SELECT false';
+
     CREATE TEMP TABLE service_events(id uuid, department_id uuid, event_date date, recorded_facts jsonb, cancelled_at timestamptz);
-    CREATE TEMP TABLE service_event_fact_definitions(id uuid, department_id uuid, kind text);`);
+    CREATE TEMP TABLE service_event_fact_definitions(id uuid, department_id uuid, kind text, label text, unit text,
+      options jsonb, archived_at timestamp, sort_order integer);`);
   for (const [i, date] of ["2024-02-29", "2023-02-01", "2024-02-10", "2024-02-11"].entries()) {
     await db.query("INSERT INTO service_events VALUES ($1,$2,$3,$4,$5)", [
       ids[i], department, date, { visitors: i + 1 }, i === 3 ? new Date() : null,
     ]);
   }
-  // Stand in for the optional calendar schema. Exercise the real aggregation and route.
-  const pool = { async query(sql, args) {
-    if (sql.includes("to_regclass")) return { rows: [{ ready: true }] };
-    if (sql.includes("church_calendar_appointments")) {
-      assert.equal(args[0], department);
-      assert.equal(args[2], actor);
-      assert.deepEqual(args.slice(6), ["2023-02-01", "2024-02-29"]);
-      return { rows: args[5].includes(calendar) ? [0, 1, 3, 0].map(i => ({ eventId: ids[i], extra: true })) : [] };
-    }
-    return db.query(sql, args);
-  }};
+  await db.query("ALTER TABLE service_events ADD title text DEFAULT 'Service'");
+  const privateId = randomUUID(), own = randomUUID(), recurring = randomUUID();
+  await db.query("INSERT INTO departments VALUES ($1,'UTC',ARRAY['church-calendar'])", [department]);
+  await db.query(`INSERT INTO church_calendar_calendars VALUES
+    ($1,$2,'Shared','community',null),($3,$2,'Private','personal',$4),($5,$2,'Mine','personal',$6)`,
+    [calendar, department, privateId, randomUUID(), own, actor]);
+  for (const [cal, index, date] of [[calendar,0,"2024-02-29"], [calendar,0,"2024-02-29"],
+      [calendar,1,"2023-02-01"], [calendar,3,"2024-02-11"], [privateId,2,"2024-02-10"], [own,2,"2024-02-10"]]) {
+    await db.query(`INSERT INTO church_calendar_appointments
+      (id,calendar_id,department_id,starts_at,linked_event_id) VALUES (gen_random_uuid(),$1,$2,$3,$4)`,
+      [cal,department,date,ids[index]]);
+  }
+  await db.query(`INSERT INTO church_calendar_appointments
+    (id,calendar_id,department_id,starts_at,recurrence) VALUES ($1,$2,$3,'2024-02-03 09:00',$4)`,
+    [recurring,calendar,department,{ frequency: "weekly", count: 3 }]);
+  await db.query(`INSERT INTO church_calendar_appointment_exceptions VALUES
+    ($1,'2024-02-10 09:00',$2,true)`,[recurring,{ linkedEventId: ids[2] }]);
   app.addHook("onRequest", async request => { request.authenticatedUser = { id: actor }; });
-  registerServiceEventFactsRoutes(app, { pool, available: () => true, resolveScope: async () => department });
+  registerServiceEventFactsRoutes(app, { pool: db, available: () => true, resolveScope: async () => department });
   async function counts(filter, expected = 200) {
     const response = await app.inject("/api/events/recorded-facts-summary?period=2024-02" + (filter ? "&calendarIds=" + filter : ""));
     assert.equal(response.statusCode, expected, response.body);
     return response.json().periods?.map(row => row.visitors);
+  }
+  async function checkExport(filter, expected) {
+    const response = await app.inject("/api/events/recorded-facts-export?from=2023-02-01&to=2024-02-29&calendarIds=" + filter);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.match(response.headers["content-type"], /text\/csv/);
+    const rows = response.body.trim().split(/\r?\n/).slice(1);
+    assert.deepEqual(rows.map(row => ids.findIndex(id => row.includes(id))), expected);
   }
   setServerModuleEnabled("church-calendar", false);
   assert.deepEqual(await counts(), ["4", "2"]);
@@ -47,8 +75,24 @@ try {
   setServerModuleEnabled("church-calendar", true);
   assert.deepEqual(await counts(randomUUID()), [null, null]);
   assert.deepEqual(await counts(calendar + "," + randomUUID()), ["1", "2"]);
-  console.log("PASS calendar comparison, empty results, leap day, cancelled events and invalid filters");
+  assert.deepEqual(await counts(privateId), [null, null]);
+  assert.deepEqual(await counts(own), ["3", null]);
+  assert.deepEqual(await counts(calendar + "," + privateId), ["1", "2"]);
+  assert.deepEqual(await counts(calendar + "," + own), ["4", "2"]);
+  await checkExport(privateId, []);
+  await checkExport(calendar + "," + privateId, [1, 0]);
+  await checkExport(calendar + "," + own, [1, 2, 0]);
+  await db.query("UPDATE church_calendar_appointment_exceptions SET cancelled=false");
+  await checkExport(calendar, [1, 2, 0]);
+  assert.deepEqual(await counts(calendar), ["4", "2"]);
+  await db.query("UPDATE church_calendar_appointments SET recurrence=$1 WHERE id=$2", [{ frequency: "weekly", count: 1 }, recurring]);
+  assert.deepEqual(await counts(calendar), ["1", "2"]);
+  await db.query("UPDATE church_calendar_calendars SET archived_at=now() WHERE id=$1", [calendar]);
+  assert.deepEqual(await counts(calendar), [null, null]);
+  await checkExport(calendar, []);
+  console.log("PASS CSV, calendar ownership, recurrence, cancellation, duplicate links, leap day and invalid filters");
 } finally {
   await app.close();
+  await db.query('ROLLBACK');
   await db.end();
 }
