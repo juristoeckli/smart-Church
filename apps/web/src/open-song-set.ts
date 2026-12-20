@@ -17,20 +17,22 @@ type OpenSongLibrarySong = Pick<WorshipSong, "id" | "title">
   & Partial<Pick<WorshipSong, "arrangements" | "defaultArrangementId" | "categoryIds" | "categories">>;
 type OpenSongOptions = { arrangementNames?: boolean; categoryNames?: ReadonlyMap<string, string> };
 type SongFileReference = { name: string; folder?: string };
-type ResolvedSong = SongFileReference & { arrangementKey: string; hasArrangementName: boolean };
+type ResolvedSong = SongFileReference & { arrangementKey: string };
 
 function resolveSongReference(item: OpenSongPlanItem, song: OpenSongLibrarySong, { arrangementNames, categoryNames }: OpenSongOptions): ResolvedSong | undefined {
+  if (item.arrangementUnavailable) return undefined;
   const active = song.arrangements?.filter(row => row.active) ?? [];
   const arrangement = active.find(row => row.id === (item.arrangementId ?? song.defaultArrangementId))
     ?? (!item.arrangementId && active.length === 1 ? active[0] : undefined);
   const base = song.title.trim();
   const suffix = arrangementNames && item.arrangementId && arrangement?.name.trim();
+  if (arrangementNames && item.arrangementId && !suffix) return undefined;
   const name = portableName(suffix ? base + " - " + suffix : base);
   if (!name) return undefined;
   const folder = categoryNames ? [
     ...(song.categoryIds ?? []).map(id => categoryNames.get(id)), ...(song.categories ?? []),
   ].map(portableName).find(Boolean) : undefined;
-  return { name, folder, arrangementKey: song.id + ":" + (arrangement?.id ?? song.defaultArrangementId ?? ""), hasArrangementName: Boolean(suffix) };
+  return { name, folder, arrangementKey: song.id + ":" + (arrangement?.id ?? song.defaultArrangementId ?? "") };
 }
 
 function openSongSetReferences(plan: readonly OpenSongPlanItem[], songs: readonly OpenSongLibrarySong[], options: OpenSongOptions = {}) {
@@ -40,8 +42,8 @@ function openSongSetReferences(plan: readonly OpenSongPlanItem[], songs: readonl
   const text = buildOpenSongSet(plan.filter(item => !item.songRestricted), item => {
     if (item.isSectionHeading || !item.songId) return undefined;
     const song = library.get(item.songId);
-    const reference = !item.arrangementUnavailable && song && resolveSongReference(item, song, options);
-    if (!reference || (options.arrangementNames && item.arrangementId && !reference.hasArrangementName)) {
+    const reference = song && resolveSongReference(item, song, options);
+    if (!reference) {
       missingSongs.add(song?.title ?? item.title);
       return undefined;
     }

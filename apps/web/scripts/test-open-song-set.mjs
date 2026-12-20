@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { openSongSet } from "../src/open-song-set.ts";
+import { openSongBundle, openSongSet } from "../src/open-song-set.ts";
 
 const agenda = [
   { title: "Welcome <everyone>\u0000", notes: "Private operator note", position: "Audio", contactId: "contact-secret" },
@@ -12,6 +12,12 @@ const songs = [
   { id: "unsafe", title: "../outside" },
 ];
 
+const defaultFile = new File(["<song/>"], "Hymn.xml");
+for (const selection of [{arrangementUnavailable:true},{arrangementId:"deleted"},{songRestricted:true}]) {
+  const event = {title:"Service",eventDate:"2027-01-03",timePlan:[{title:"Cue",songId:"hymn",...selection}]};
+  const catalog = [{id:"hymn",active:true,title:"Hymn",defaultArrangementId:"default",arrangements:[{id:"default",active:true,name:"Band"}]}];
+  await assert.rejects(openSongBundle(event,catalog,[defaultFile],{arrangementNames:true}),/No OpenSong files matched/);
+}
 const xml = openSongSet(agenda, songs);
 assert.doesNotMatch(openSongSet([{title:"Cue",songId:"valid",arrangementUnavailable:true}],songs), /type="song"/);
 const expectedGroups = [

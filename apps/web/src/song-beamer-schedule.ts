@@ -1,7 +1,7 @@
 import type { ServiceEvent, ServicePlanItem, WorshipSong } from "@smart-church/contracts";
 import { storedZip } from "./stored-zip";
 
-type ScheduleItem = Pick<ServicePlanItem, "title" | "section" | "songId" | "arrangementId" | "arrangementUnavailable" | "isSectionHeading">;
+type ScheduleItem = Pick<ServicePlanItem, "title" | "section" | "songId" | "arrangementId" | "arrangementUnavailable" | "songRestricted" | "isSectionHeading">;
 type LibrarySong = Pick<WorshipSong, "id" | "title" | "arrangements">;
 type ScheduleEntry = { caption: string; color: string; filename?: string };
 type PlanEvent = Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
@@ -28,6 +28,7 @@ function scheduleEntries(plan: readonly ScheduleItem[], songs: readonly LibraryS
   const entries: ScheduleEntry[] = [];
   let lastSection = "";
   for (const item of plan) {
+    if (item.songRestricted) continue;
     if (item.isSectionHeading) {
       entries.push({ caption: item.title, color: "clGray" });
       lastSection = "";
@@ -40,8 +41,8 @@ function scheduleEntries(plan: readonly ScheduleItem[], songs: readonly LibraryS
     }
     const song = item.songId && !item.arrangementUnavailable ? library.get(item.songId) : undefined;
     const arrangement = includeArrangementNames && item.arrangementId
-      ? song?.arrangements.find(candidate => candidate.id === item.arrangementId)?.name.trim() : undefined;
-    const songTitle = song?.title.trim();
+      ? song?.arrangements.find(candidate => candidate.active && candidate.id === item.arrangementId)?.name.trim() : undefined;
+    const songTitle = includeArrangementNames && item.arrangementId && !arrangement ? undefined : song?.title.trim();
     const filename = libraryFilename(songTitle && arrangement ? songTitle + " - " + arrangement : songTitle);
     entries.push({ caption: item.title, color: filename ? "clBlue" : "clBlack", filename });
   }
