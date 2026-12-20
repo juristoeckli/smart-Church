@@ -63,7 +63,11 @@ async function check() {
       servicePlanArrangementPatch({ title: "New" }, timedSong, "band").durationMinutes !== 3)
     throw Error("Arrangement edits must preserve shared time slots");
   const root = createRoot(document.getElementById("root"));
-  root.render(<EventSongSequence plan={[{ ...cue, title: "Opening", durationMinutes: 5 }, cue]}
+  root.render(<EventSongSequence plan={[{ ...cue, title: "Opening", position: "Audio", durationMinutes: 5 },
+    { ...cue, responsiblePositions: ["Band", "band", "Video"] }, { ...cue, position: "Private", songRestricted: true }]}
+    positions={[{ name: "  BAND ", canRespond: true, responseStatus: "pending" },
+      { name: "Audio", canRespond: true, sourceResponseStatus: "declined" },
+      { name: "Audio", canRespond: false, responseStatus: "accepted" }]}
     songs={[timedSong]} title="Sunday" context="Church" departmentId="demo"
     responsibility={() => ""} timeAt={() => "10:00"} openSong={() => {}} />);
   await waitFor(() => document.querySelector("summary"));
@@ -79,7 +83,20 @@ async function check() {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, value);
     search.dispatchEvent(new Event("input", { bubbles: true }));
   }
+  const role = document.querySelector("#event-detail-songs select");
+  function chooseRole(value) {
+    role.value = value;
+    role.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  if (role.options.length !== 5 || role.textContent.includes("Private")) throw Error("Invalid song roles");
+  chooseRole("mine");
+  await waitFor(() => document.querySelectorAll("ol li").length === 1);
+  if (document.querySelector("ol li").value !== 2) throw Error("Declined song duty matched");
+  chooseRole("role:audio");
+  await waitFor(() => document.querySelector("ol li")?.value === 1);
   filterSongs("REPRISE band");
+  await waitFor(() => document.body.innerText.includes("No matching songs"));
+  chooseRole("role:video");
   await waitFor(() => document.querySelectorAll("ol li").length === 1);
   button("Export songs").click();
   const filtered = await blob.text();
@@ -98,6 +115,7 @@ async function check() {
   await waitFor(() => document.body.innerText.includes("No matching songs"));
   if (button("Export songs")) throw Error("Empty song export");
   filterSongs("");
+  chooseRole("");
   await waitFor(() => document.querySelectorAll("ol li").length === 2);
   let change;
   const review = (minutes, disabled = false) => <SongTimingReview

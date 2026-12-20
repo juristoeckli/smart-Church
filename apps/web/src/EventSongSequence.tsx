@@ -2,7 +2,8 @@ import { WorshipFiles } from "./WorshipFiles";
 import { ChurchToolsArrangementFiles } from "./modules/churchtools-sync/ChurchToolsArrangementFiles";
 import { formatArrangementDuration } from "./WorshipArrangementDuration";
 import { useState } from "react";
-import type { ServicePlanItem, WorshipSong } from "@smart-church/contracts";
+import { effectiveServicePlanRoles } from "./service-plan-responsibility-ui";
+import type { ServicePlanItem, ServicePosition, WorshipSong } from "@smart-church/contracts";
 import { downloadAgendaView, printAgendaView } from "./print-agenda-view";
 import { getActiveLanguage, translate } from "./i18n";
 import { runSheetSections, songSegmentOverruns } from "./live-run-sheet-schedule";
@@ -20,6 +21,14 @@ const pdfLabels = {
   it: ["Scarica scaletta (PDF)", "Impossibile creare il PDF. Riprova."],
 };
 
+const roleLabels = {
+  en: ["Song responsibility", "All roles", "My roles"],
+  de: ["Liedverantwortung", "Alle Dienste", "Meine Dienste"],
+  fr: ["Responsabilité musicale", "Tous les rôles", "Mes rôles"],
+  it: ["Responsabilità musicale", "Tutti i ruoli", "I miei ruoli"],
+};
+const roleKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
+
 const searchLabels = {
   en: ["Find a song, section, arrangement or person", "No matching songs"],
   de: ["Lied, Abschnitt, Arrangement oder Person suchen", "Keine passenden Lieder"],
@@ -34,7 +43,7 @@ const songListLabels = {
   it: ["Stampa scaletta", "Esporta canti (CSV)", "Sezione", "Elemento", "Consenti i popup per stampare la scaletta."],
 };
 
-export function EventSongSequence({ plan, songs, timeAt, openSong, title, context, responsibility, departmentId, localFiles, importedFiles }: {
+export function EventSongSequence({ plan, positions = [], songs, timeAt, openSong, title, context, responsibility, departmentId, localFiles, importedFiles }: {
   departmentId: string;
   localFiles: boolean;
   importedFiles: boolean;
@@ -42,10 +51,13 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
   title: string;
   context: string;
   plan: ServicePlanItem[];
+  positions?: readonly ServicePosition[];
   songs: WorshipSong[];
   timeAt: (item: ServicePlanItem, index: number) => string;
   openSong: (id: string, arrangementId?: string) => void;
 }) {
+  const [roleFilter, setRoleFilter] = useState("");
+  const [roleLabel, allRoles, myRoles] = roleLabels[getActiveLanguage()];
   const [search, setSearch] = useState("");
   const [placeholder, noResults] = searchLabels[getActiveLanguage()];
   const [expanded, setExpanded] = useState(false);
@@ -67,10 +79,21 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
   if (!selections.length) return null;
   const excess = songSegmentOverruns(plan, new Map(selections.map(({ index, arrangement }) =>
     [index, arrangement?.durationSeconds ?? 0] as const)));
+  const roles = new Map<string, string>();
+  for (const { item } of selections) {
+    for (const role of effectiveServicePlanRoles(item)) {
+      if (!roles.has(roleKey(role))) roles.set(roleKey(role), role);
+    }
+  }
+  const mine = new Set(positions.filter(position => position.canRespond &&
+    (position.responseStatus ?? position.sourceResponseStatus) !== "declined").map(position => roleKey(position.name)));
+  const hasMine = Array.from(roles.keys()).some(key => mine.has(key));
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const entries = selections.map((entry, order) => ({
     ...entry, order, overrun: formatArrangementDuration(excess.get(entry.index)),
   })).filter(({ item, song, arrangement, people }) => {
+    if (roleFilter && !effectiveServicePlanRoles(item).some(role =>
+      roleFilter === "mine" ? mine.has(roleKey(role)) : roleFilter === "role:" + roleKey(role))) return false;
     if (!terms.length) return true;
     const details = servicePlanSongDetails(song, arrangement, item.arrangementUnavailable ? null : item.arrangementId, getActiveLanguage());
     const text = [sections.get(item), item.title, details, people].join(" ").toLowerCase();
@@ -148,7 +171,16 @@ export function EventSongSequence({ plan, songs, timeAt, openSong, title, contex
     return table;
   }
   return <details id="event-detail-songs" className="event-details-section" onToggle={e => setExpanded(e.currentTarget.open)}>
-    <summary>{translate("events.agendaSongs")} ({terms.length ? entries.length + " / " : ""}{selections.length})</summary>
+    <summary>{translate("events.agendaSongs")} ({terms.length || roleFilter ? entries.length + " / " : ""}{selections.length})</summary>
+    {expanded && (roles.size > 0 || roleFilter) && <label>{roleLabel}
+      <select value={roleFilter} onChange={event => setRoleFilter(event.currentTarget.value)}>
+        <option value="">{allRoles}</option>
+        {(hasMine || roleFilter === "mine") && <option value="mine">{myRoles}</option>}
+        {roleFilter.startsWith("role:") && !roles.has(roleFilter.slice(5)) &&
+          <option disabled value={roleFilter}>{noResults}</option>}
+        {Array.from(roles, ([key, name]) => <option key={key} value={"role:" + key} data-no-translate>{name}</option>)}
+      </select>
+    </label>}
     {expanded && <input type="search" aria-label={placeholder} placeholder={placeholder}
       value={search} onChange={event => setSearch(event.currentTarget.value)} />}
     {expanded && !entries.length && <p role="status">{noResults}</p>}
