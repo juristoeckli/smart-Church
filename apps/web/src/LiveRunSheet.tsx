@@ -181,7 +181,17 @@ export function LiveRunSheet({ event, noteView, openPerson, openSong, songs = []
     <AgendaTeamPicker view={noteView} choices={teamNotes.choices} />
     {teamNotes.choices.length > 0 && <AgendaTeamPreference view={noteView} missing={teamNotes.missing} />}
     {teamNotes.loaded && teamNotes.missing && !teamNotes.choices.length && <p role="status">{unavailableTeam()}</p>}
-    {teamNotes.unavailable && <p role="status">Could not load run-sheet notes.</p>}
+    {teamNotes.refresh && <div className="button-row">
+      {teamNotes.unavailable && <span role="status">{{
+        en: "Could not load run-sheet notes.", de: "Ablaufnotizen konnten nicht geladen werden.",
+        fr: "Impossible de charger les notes du déroulement.", it: "Impossibile caricare le note della scaletta.",
+      }[getActiveLanguage()]}</span>}
+      <button type="button" className="button button-quiet" disabled={teamNotes.refreshing}
+        aria-busy={teamNotes.refreshing} onClick={teamNotes.refresh}>{{
+          en: "Refresh team notes", de: "Teamnotizen aktualisieren",
+          fr: "Actualiser les notes des équipes", it: "Aggiorna le note dei team",
+        }[getActiveLanguage()]}</button>
+    </div>}
     <LiveRunSheetSession renderNextCue={upcomingCue} eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
     renderItemDetails={(index, title, agendaItemId) => {
       const item = event.timePlan?.[index];
