@@ -44,7 +44,7 @@ const emptyRosterWarnings = {
   fr: "Événements ignorés après deux réponses vides malgré des affectations dans la liste. Vérifiez les droits et relancez la synchronisation.",
   it: "Eventi saltati dopo due risposte vuote nonostante gli incarichi in elenco. Controlla le autorizzazioni e sincronizza di nuovo.",
 };
-type StaffingSyncSummary = { appendedEvents?: (ReviewService & { roles: string[] })[]; emptyRosterEvents?: ReviewService[]; emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
+type StaffingSyncSummary = { missingServiceEvents?: ReviewService[]; missingServiceCount?: number; appendedEvents?: (ReviewService & { roles: string[] })[]; emptyRosterEvents?: ReviewService[]; emptyRosterConflicts?: number; positions: number; eventsWithPositions: number; eventsChecked: number; skippedAmbiguousRoster?: number; unmatchedPositions?: number; mixedEventsForReview?: number;
   breakdown?: { conflicts?: number; named: number; idOnly: number; hidden: number; vacant: number; accepted: number; pending: number };
   reviewEvents?: ReviewEvent[]; reviewTotal?: number };
 type ChurchToolsMigrationPreview = { omittedEnds?: OmittedEventEnd[]; previewAt?: string; personStatuses?: PersonStatuses; personLocations?: {addresses:number; pins:number; invalid:number}; complete: boolean; total: number; create: number; update: number; review: number; invalid: number; unmappedFields: number; startDate: string; endDate: string; bookingHistory?: { series: number; occurrences: number; anonymized: number } | null; songCatalog?: { songs: number; arrangements: number; conflicts: number } | null; eventAgendas?: { available: number; missing: number; forbidden: number; skipped: number; songSelections: number } | null; agendaGroupNotes?: { eligible: number; skipped: number } | null; groupMemberships?: { members: number; concealed: number; unknownRoles: number; withRestrictedDetails: number; eligibleCustomFields: number; excludedCustomFields: number } | null; sample: Array<{ area: string; name: string; email?: string | null; date?: string; action: string; relationshipsCount?: number; personStatusName?: string; personStatusTarget?: StatusTarget; locationAddressAvailable?: boolean; locationPinAvailable?: boolean; locationInvalid?: boolean; unmappedFields?: string[] }> };
@@ -273,6 +273,17 @@ export function SyncModule({ departmentId, csrfToken, settingsPanel = false, onO
           departmentId={departmentId} initial={{}} onOpenEvent={onOpenEvent} reload={load} />
         <StaffingReviewEvents repair={{ csrfToken, t }} key={departmentId + ":" + status?.lastSyncAt + ":" + Boolean(staffingResult)} departmentId={departmentId}
           initial={staffingSummary} onOpenEvent={onOpenEvent} lastSyncAt={status?.lastSyncAt} reload={load} />
+        {Boolean(staffingSummary.missingServiceCount) && <p role="status">{{
+          en: "Events skipped because a role name was unavailable. Check ChurchTools service permissions and sync again.",
+          de: "Anlässe wegen fehlender Dienstnamen übersprungen. Dienstberechtigungen in ChurchTools prüfen und erneut synchronisieren.",
+          fr: "Événements ignorés faute de nom de rôle. Vérifiez les autorisations des services dans ChurchTools et relancez la synchronisation.",
+          it: "Eventi ignorati per nomi di ruolo mancanti. Verifica i permessi dei servizi in ChurchTools e sincronizza di nuovo.",
+        }[getActiveLanguage()]} ({staffingSummary.missingServiceCount})</p>}
+        {Boolean(staffingSummary.missingServiceEvents?.length) && <ul>
+          {staffingSummary.missingServiceEvents?.map(event => <li key={event.id}>
+            <ReviewServiceLink event={event} onOpenEvent={onOpenEvent} />
+          </li>)}
+        </ul>}
         {Boolean(staffingSummary.emptyRosterConflicts) && <p role="status">{emptyRosterWarnings[getActiveLanguage()]} ({staffingSummary.emptyRosterConflicts})</p>}
         {Boolean(staffingSummary.emptyRosterEvents?.length) && <ul>
           {staffingSummary.emptyRosterEvents?.map(event => <li key={event.id}>

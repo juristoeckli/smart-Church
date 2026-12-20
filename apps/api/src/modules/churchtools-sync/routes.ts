@@ -1686,8 +1686,21 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
         });
         const departmentProfile = await pool!.query<{ time_zone: string }>("SELECT time_zone FROM departments WHERE id=$1", [departmentId]);
         const emptyRosterConflicts = new Set<string>();
-        const staffedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts);
-        const serviceCatalog = await churchToolsEventRoles(config, token, staffedEvents);
+        const detailedEvents = await readChurchToolsEventAssignments(config, token, events, emptyRosterConflicts);
+        const serviceCatalog = await churchToolsEventRoles(config, token, detailedEvents);
+        const missingServiceIds = new Set<string>();
+        const staffedEvents = detailedEvents.filter(row => {
+          // Never replace a saved roster with a partial list. Keep the strict path for
+          // cancellations and privacy changes that cannot safely be deferred.
+          const active = churchToolsAssignments(row).filter(item => item.isValid !== false);
+          if (row.isCanceled === true || active.some(item => isConcealedChurchToolsPerson(item.person))) return true;
+          const unknown = active.some(item => {
+            const service = String(item.serviceId ?? item.service?.id ?? "");
+            return service && !inlineServiceName(item) && !serviceCatalog.roles.has(service) && !firstText(item.title);
+          });
+          if (unknown) missingServiceIds.add(idOf(row));
+          return !unknown;
+        });
         const services = mapEvents(staffedEvents, departmentProfile.rows[0]?.time_zone ?? "Europe/Zurich", serviceCatalog.roles, !serviceCatalog.limited, undefined, serviceCatalog.groups);
         const protectedAgenda = await churchToolsAgendaGrantLookup(pool, config, token, staffedEvents, false);
         const assignmentsByEvent = new Map(staffedEvents.map(event => [idOf(event), churchToolsAssignments(event)]));
@@ -1987,7 +2000,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           const emptyRosterEvents = emptyRosterConflicts.size ? (await db.query(`${visibleStaffingConflictSql}
             AND COALESCE(p.source_event_id,e.source_id)=ANY($3::text[]) ORDER BY date,time,e.id`,
             [departmentId, config.instance_url, [...emptyRosterConflicts]])).rows : [];
+          const missingServiceEvents = missingServiceIds.size ? (await db.query(`${visibleStaffingConflictSql}
+            AND COALESCE(p.source_event_id,e.source_id)=ANY($3::text[]) ORDER BY date,time,e.id`,
+            [departmentId, config.instance_url, [...missingServiceIds]])).rows : [];
           staffing = {
+            missingServiceEvents, missingServiceCount: missingServiceIds.size,
             emptyRosterEvents,
             emptyRosterConflicts: emptyRosterConflicts.size, skippedAmbiguousRoster, unmatchedPositions, mixedEventsForReview, reviewEvents,
             positions: activeServices.reduce((count, event) => count + event.positions.length, 0),
@@ -1999,7 +2016,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           await db.query(`UPDATE churchtools_sync_settings SET last_sync_at=clock_timestamp(),last_sync_error=NULL,
             people_count=$2,group_count=$3,service_count=$4,last_staffing_summary=$5::jsonb,updated_at=clock_timestamp()
             WHERE department_id=$1`, [departmentId, people.length, groups.length, services.length,
-            JSON.stringify({ ...staffing, appendedRefs, emptyRosterEvents: emptyRosterEvents.map(event => event.id), reviewEvents: reviewEvents.map(({ id, unmatched, roles }) => ({ id, unmatched, roles })) })]);
+            JSON.stringify({ ...staffing, appendedRefs, missingServiceEvents: missingServiceEvents.map(event => event.id), emptyRosterEvents: emptyRosterEvents.map(event => event.id), reviewEvents: reviewEvents.map(({ id, unmatched, roles }) => ({ id, unmatched, roles })) })]);
           await db.query("COMMIT");
         } catch (error) { await db.query("ROLLBACK"); throw error; }
         finally { db.release(); }
@@ -4082,6 +4099,11 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             GROUP BY e.id,e.title,e.event_date,e.is_all_day,e.start_time
             ORDER BY e.event_date,e.start_time,e.id`, [dept,JSON.stringify(added),row.instance_url])).rows;
         }
+      }
+      if (staffing?.missingServiceEvents?.length) {
+        staffing.missingServiceEvents = (await pool!.query(`${visibleStaffingConflictSql}
+            AND e.id=ANY($3::uuid[]) ORDER BY date,time,e.id`,
+          [dept,row.instance_url,staffing.missingServiceEvents])).rows;
       }
       if (staffing?.emptyRosterEvents?.length) {
         staffing.emptyRosterEvents = (await pool!.query(`${visibleStaffingConflictSql}

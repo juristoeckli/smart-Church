@@ -396,6 +396,19 @@ try {
   assert.equal((await runRoster()).contactId,recoveredContact);
   const normalSource=globalThis.fetch;
   const beforeEmpty=await roster(event);
+  events[0].eventServices.push({ id: 46, serviceId: 999, personName: "Unknown assignment", isValid: true });
+  events[1].eventServices[0].name = "Updated during missing service";
+  await runRoster();
+  assert.deepEqual(await roster(event), beforeEmpty);
+  assert.equal((await roster(second))[1].sourceAssigneeName, "Updated during missing service");
+  const missingSummary = await settings();
+  assert.equal(missingSummary.missingServiceCount, 1);
+  assert.deepEqual(missingSummary.missingServiceEvents.map(row => row.id), [event]);
+  assert.doesNotMatch(JSON.stringify(missingSummary), /Unknown assignment/);
+  events[0].eventServices.pop();
+  await runRoster();
+  assert.equal((await settings()).missingServiceCount, 0);
+  console.log("PASS missing service isolation, saved roster preservation, review link and recovery");
   let reads=0;
   globalThis.fetch=async url=>{
     if(new URL(url).pathname==="/api/events/101"){
