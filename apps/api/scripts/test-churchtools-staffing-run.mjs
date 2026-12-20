@@ -479,7 +479,7 @@ try {
   assert.equal((await roster(event)).length,0);
   await query("ALTER TABLE service_events ADD kind text, ADD end_time time, ADD location text, ADD description text, ADD room text, ADD time_plan jsonb, ADD created_at timestamptz");
   const fresh = { id: 103, name: "New service", startDate: new Date().toISOString(), eventServices: [
-    { id: 51, serviceId: 1, name: "New pastor", isValid: true },
+    { id: 51, serviceId: 1, personId: 92401, name: "New pastor", isValid: true },
     { id: 51, serviceId: 999, name: "Unverified role", isValid: true },
   ] };
   globalThis.fetch = async url => {
@@ -493,10 +493,21 @@ try {
   assert.deepEqual((await roster(newId)).map(p => p.name), ["Pastor"]);
   assert.deepEqual((await settings()).missingServiceEvents.map(row => row.id), [newId]);
   assert.equal((await roster(newId))[0].churchToolsStaffingRef, undefined);
+  assert.equal((await roster(newId))[0].contactId, recoveredContact);
+  await query("INSERT INTO event_position_responses(event_id, position_index, contact_id, status) VALUES ($1,0,$2,'accepted')", [newId, recoveredContact]);
   fresh.eventServices[1].id = 52;
   fresh.eventServices[0].name = "Changed pastor";
+  fresh.name = "Rescheduled service";
+  fresh.startDate = "2026-11-29T09:00:00Z";
+  fresh.endDate = "2026-11-29T10:15:00Z";
+  fresh.location = "East hall";
   await runRoster();
   assert.equal((await roster(newId))[0].sourceAssigneeName, "New pastor");
+  assert.deepEqual((await query("SELECT contact_id, status FROM event_position_responses WHERE event_id=$1", [newId])).rows,
+    [{ contact_id: recoveredContact, status: "accepted" }]);
+  const schedule = (await query("SELECT title,event_date::text AS date,start_time::text AS start,end_time::text AS finish,location FROM service_events WHERE id=$1", [newId])).rows[0];
+  assert.deepEqual(schedule, { title: "Rescheduled service", date: "2026-11-29", start: "10:00:00", finish: "11:15:00", location: "East hall" });
+  assert.equal((await settings()).missingServiceEvents[0].title, "Rescheduled service");
   fresh.eventServices[1].serviceName = "Band";
   await runRoster();
   assert.deepEqual((await roster(newId)).map(p => p.name), ["Pastor", "Band"]);

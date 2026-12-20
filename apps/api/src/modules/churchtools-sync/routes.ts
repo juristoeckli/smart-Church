@@ -1964,7 +1964,6 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
                ) AS already_linked
                FROM service_events e WHERE e.department_id=$1 AND e.source_system='churchtools' AND e.source_id=$2 FOR UPDATE OF e`,
               [departmentId, event.sourceId]);
-            if (found.rowCount && missingServiceIds.has(event.sourceId)) continue;
             // The verified source pair was handled above. Never let a legacy ID
             // overwrite a migrated event tied to another source or connection.
             if (found.rows.some(row => row.already_linked)) {
@@ -1973,9 +1972,16 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             }
             const data = [departmentId, event.title.slice(0, 160), event.date, event.isAllDay ?? false, event.start, event.end, event.location.slice(0, 160), event.description, event.room.slice(0, 160), JSON.stringify(positions), event.hasEmbeddedAgenda ? JSON.stringify(event.timePlan) : null, event.sourceId];
             if (found.rowCount) {
-              await db.query("UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,start_time=$6,end_time=$7,location=$8,description=$9,room=$10,positions=$11::jsonb,time_plan=COALESCE($12::jsonb,time_plan),updated_at=now() WHERE id=$1 AND department_id=$2", [found.rows[0].id, departmentId, ...data.slice(1, 11)]);
+              // A partial roster must not freeze schedule changes or invalidate saved duty replies.
+              const preserveRoster = missingServiceIds.has(event.sourceId);
+              await db.query(`UPDATE service_events SET title=$3,kind='service',event_date=$4,is_all_day=$5,
+                start_time=$6,end_time=$7,location=$8,description=$9,room=$10,
+                positions=CASE WHEN $13::boolean THEN positions ELSE $11::jsonb END,
+                time_plan=COALESCE($12::jsonb,time_plan),updated_at=now() WHERE id=$1 AND department_id=$2`,
+                [found.rows[0].id, departmentId, ...data.slice(1, 11), preserveRoster]);
               await applyChurchToolsEventCancellation(db, departmentId, found.rows[0].id, event.cancelled);
               await saveChurchToolsEventResponsibles(db, departmentId, found.rows[0].id, config.instance_url, event.sourceResponsiblePersonIds, personMap);
+              if (preserveRoster) continue;
               const previous = found.rows[0].positions ?? [];
               await clearStaleChurchToolsStaffingResponses(db, found.rows[0].id, previous, positions);
               await queueChurchToolsMappedStaffingWatchChanges(db, { departmentId, eventId: found.rows[0].id, previous, next: positions });
