@@ -14,6 +14,7 @@ for (const [entry, expected] of [
   ["insert-template-items.jsx", "template insertion"],
   ["agenda-exports.jsx", "agenda exports"],
   ["staffing-comparison.jsx", "staffing comparison"],
+  ["service-recurrence.jsx", "service recurrence"],
   ["schedule-startup.jsx", "schedule startup"],
   ["staff-mail-dates.jsx", "staff mail dates"],
   ["event-facts.jsx", "event facts"],

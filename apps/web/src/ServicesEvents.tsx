@@ -1,3 +1,4 @@
+import { ServiceRecurrence, type RepeatInterval } from "./ServiceRecurrence";
 import { useTeamPreference } from "./AgendaTeamPreference";
 import { VolunteerWorkload } from "./VolunteerWorkload";
 import { StaffingFilterPresets, type StaffingPreset } from "./StaffingFilterPresets";
@@ -282,7 +283,7 @@ function eventPayload(form: HTMLFormElement, draft: EventDescriptionDraft): Crea
     registrationEnabled: values.get("registrationEnabled") === "on",
     ...(values.get("registrationCapacity") ? { registrationCapacity: Number(values.get("registrationCapacity")) } : {}),
     delegateStaffing: values.get("delegateStaffing") === "on",
-    ...(recurrenceInterval ? { recurrence: { interval: recurrenceInterval as "weekly" | "biweekly" | "monthly", endDate: String(values.get("recurrenceEndDate")) } } : {}),
+    ...(recurrenceInterval ? { recurrence: { interval: recurrenceInterval as Exclude<RepeatInterval, "">, endDate: String(values.get("recurrenceEndDate")) } } : {}),
   };
 }
 
@@ -1067,7 +1068,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     const legacy = event.responsibleContactId;
     return legacy ? [legacy] : [];
   }
-  const [recurrenceInterval, setRecurrenceInterval] = useState<"" | "weekly" | "biweekly" | "monthly">("");
+  const [recurrenceInterval, setRecurrenceInterval] = useState<RepeatInterval>("");
   const [seriesEditScope, setSeriesEditScope] = useState<"single" | "following" | "all">("single");
   const archivedRemovals = useMemo(() => archivedRemovalScope(events, editingEvent, seriesEditScope), [events, editingEvent, seriesEditScope]);
   const changingPeople = localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
@@ -2699,7 +2700,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
           onFormattedChange={(formatted, value) => setDescriptionDraft({ formatted, value })}
           renderReferencePicker={onInsert => <EventDescriptionReferencePicker departmentId={departmentId} onInsert={onInsert} />} />
         <section className="service-planning-section event-registration-settings"><div className="service-planning-heading"><div><h3>{translate("events.publicRegistrationTitle")}</h3><p>{translate("events.publicRegistrationHelp")}</p></div></div><label className="event-registration-toggle"><input type="checkbox" name="registrationEnabled" defaultChecked={editingEvent?.registrationEnabled ?? false} /><span>{translate("events.organizerRegistrationPublicLink")}</span></label><label>{translate("events.capacity")} <span className="optional-label">{translate("events.capacityOptional")}</span><input type="number" name="registrationCapacity" min="1" max="100000" step="1" defaultValue={editingEvent?.registrationCapacity ?? ""} placeholder={translate("events.noLimit")} /></label>{editingEvent?.registrationToken && <p className="event-registration-existing-link">{translate("events.currentRegistrationLink")}: <code>{window.location.origin}/register/{editingEvent.registrationToken}</code></p>}</section>
-        {!editingEvent && <section className="event-recurrence-controls"><label>{translate("events.repeat")}<select name="recurrence" value={recurrenceInterval} onChange={(event) => setRecurrenceInterval(event.target.value as typeof recurrenceInterval)}><option value="">{translate("events.doesNotRepeat")}</option><option value="weekly">{translate("events.everyWeek")}</option><option value="biweekly">{translate("events.everyTwoWeeks")}</option><option value="monthly">{translate("events.everyMonth")}</option></select></label>{recurrenceInterval && <label>{translate("events.repeatUntil")}<input type="date" name="recurrenceEndDate" required min={departmentDateString(departmentTimeZone)} defaultValue={new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10)} /></label>}<p>{translate("events.recurrenceHelp")}</p></section>}
+        {!editingEvent && <ServiceRecurrence start={draftEventDate} interval={recurrenceInterval} onInterval={setRecurrenceInterval} />}
         {editingEvent?.seriesId && <label className="event-series-update">
           <span>{translateModuleText("Apply changes to", eventTranslations, getActiveLanguage())}</span>
           <select value={seriesEditScope} onChange={(event) => setSeriesEditScope(event.target.value as typeof seriesEditScope)}>

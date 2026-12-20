@@ -1,6 +1,6 @@
 import { archivedResponsiblesSql, confirmedResponsibleChanges } from "./service-responsible-counts.js";
 import { serviceEventPastors } from "./service-event-pastors.js";
-import { validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
+import { serviceIntervals, serviceRecurrenceDates, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { Readable } from "node:stream";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { creationConsentProperties, csvCreationConsentProperties, creationConsentRequirements, normalizeCsvCreationConsent, prepareCreationConsent, writeCreationConsent, PrivacyConsentError, type CreationConsentInput } from "./person-creation-consent.js";
@@ -1022,7 +1022,7 @@ const serviceEventProperties = {
   } } },
   registrationEnabled: { type: "boolean" },
   registrationCapacity: { type: ["integer", "null"], minimum: 1, maximum: 100000 },
-  recurrence: { type: "object", additionalProperties: false, required: ["interval", "endDate"], properties: { interval: { type: "string", enum: ["weekly", "biweekly", "monthly"] }, endDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } } },
+  recurrence: { type: "object", additionalProperties: false, required: ["interval", "endDate"], properties: { interval: { type: "string", enum: [...serviceIntervals] }, endDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } } },
 };
 
 const songArrangementSchema = { type: "object", additionalProperties: false, required: ["name"], properties: { id: { type: "string", format: "uuid" }, name: { type: "string", minLength: 1, maxLength: 160 }, key: { type: "string", maxLength: 16 }, bpm: worshipTempoSchema, timeSignature: worshipMeterSchema, durationSeconds: worshipDurationSchema, source: { type: "string", maxLength: 160 }, managedSourceId: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] }, chartUrl: { type: "string", maxLength: 2048 }, audioUrl: { type: "string", maxLength: 2048 }, isDefault: { type: "boolean" }, active: { type: "boolean" } } };
@@ -1162,31 +1162,12 @@ function validateServiceEvent(event: CreateServiceEvent) {
     const start = new Date(`${event.eventDate}T00:00:00Z`);
     if (!Number.isFinite(end.getTime()) || end.toISOString().slice(0, 10) !== event.recurrence.endDate || end <= start) return "Choose a valid recurrence end date after the first gathering.";
     if (end.getTime() - start.getTime() > 366 * 86400000) return "Recurring gatherings can be scheduled for up to one year at a time.";
+    if (!serviceRecurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval).length) return "The first gathering must match the monthly weekday rule.";
   }
   return null;
 }
 
-function recurrenceDates(startDate: string, endDate: string, interval: "weekly" | "biweekly" | "monthly") {
-  const start = new Date(`${startDate}T00:00:00Z`);
-  const end = new Date(`${endDate}T00:00:00Z`);
-  const dates = [startDate];
-  while (dates.length < 54) {
-    const previous = new Date(`${dates[dates.length - 1]}T00:00:00Z`);
-    if (interval === "weekly" || interval === "biweekly") previous.setUTCDate(previous.getUTCDate() + (interval === "weekly" ? 7 : 14));
-    else {
-      const originalDay = start.getUTCDate();
-      const year = previous.getUTCFullYear();
-      const month = previous.getUTCMonth() + 1;
-      const targetLastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-      previous.setUTCDate(1);
-      previous.setUTCMonth(month);
-      previous.setUTCDate(Math.min(originalDay, targetLastDay));
-    }
-    if (previous > end) break;
-    dates.push(previous.toISOString().slice(0, 10));
-  }
-  return dates;
-}
+
 
 async function validateServicePlanItems(departmentId: string, items: NonNullable<CreateServiceEvent["timePlan"]>, client?: PoolClient) {
   if (items.some(item => !validServicePlanHeading(item))) return invalidServicePlanHeading;
@@ -4439,7 +4420,7 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
   if (assignmentError) return reply.code(400).send({ error: assignmentError });
 
   const responsibles = localServiceResponsibles(event);
-  const dates = event.recurrence ? recurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval) : [event.eventDate];
+  const dates = event.recurrence ? serviceRecurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval) : [event.eventDate];
   const seriesId = event.recurrence ? randomUUID() : null;
   const timePlan = seriesId ? reusableServicePlan(event.timePlan ?? []) : event.timePlan ?? [];
   const client = await pool.connect();

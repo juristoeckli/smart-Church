@@ -426,8 +426,9 @@ export interface VisitorFollowUp {
   checkedInAt: string;
 }
 
+export { serviceIntervals, serviceRecurrenceDates } from "./service-recurrence.js";
 export interface EventRecurrence {
-  interval: "weekly" | "biweekly" | "monthly";
+  interval: typeof import("./service-recurrence.js").serviceIntervals[number];
   endDate: string;
 }
 
