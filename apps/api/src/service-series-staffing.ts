@@ -1,3 +1,13 @@
+export type SeriesPreview = { seriesId: string; dates: { id: string; eventDate: string; startTime: string }[] };
+
+export function matchesSeriesPreview(preview: SeriesPreview, seriesId: string,
+  affected: readonly { id: string; event_date: string; start_time: string }[]) {
+  return preview.seriesId === seriesId && preview.dates.length === affected.length && affected.every((row, index) => {
+    const date = preview.dates[index];
+    return date.id === row.id && date.eventDate === row.event_date && date.startTime === row.start_time.slice(0, 5);
+  });
+}
+
 // The caller locks and orders the rows before applying the chosen series scope.
 export function seriesStaffingTargets<T extends { id: string; event_date: string }>(
   affected: readonly T[], selected: T, mode: "selected" | "replace", shiftMs: number,

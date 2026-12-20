@@ -1078,13 +1078,15 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
   }
   const [recurrenceInterval, setRecurrenceInterval] = useState<RepeatInterval>("");
   const [seriesEditScope, setSeriesEditScope] = useState<"single" | "following" | "all">("single");
+  // Background schedule refreshes must not silently change the scope being reviewed.
+  const [seriesAtOpen, setSeriesAtOpen] = useState<ServiceEvent[]>([]);
   const seriesPreview = useMemo(() => {
     if (!editingEvent?.seriesId || seriesEditScope === "single") return [];
     const shift = Date.parse(draftEventDate) - Date.parse(editingEvent.eventDate);
-    return serviceEditTargets(events, editingEvent, seriesEditScope).map(item => ({
+    return serviceEditTargets(seriesAtOpen, editingEvent, seriesEditScope).map(item => ({
       item, moved: shift && Number.isFinite(shift) ? new Date(Date.parse(item.eventDate) + shift).toISOString().slice(0, 10) : undefined,
     }));
-  }, [events, editingEvent, seriesEditScope, draftEventDate]);
+  }, [seriesAtOpen, editingEvent, seriesEditScope, draftEventDate]);
   const archivedRemovals = useMemo(() => archivedRemovalScope(events, editingEvent, seriesEditScope), [events, editingEvent, seriesEditScope]);
   const changingPeople = localResponsibleContactIds.length !== initialLocalResponsibleContactIds.length
     || localResponsibleContactIds.some(id => !initialLocalResponsibleContactIds.includes(id));
@@ -1469,6 +1471,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
     setDraftClock({ startTime: "10:00", endTime: "" });
     setDescriptionDraft({ value: "", formatted: false });
     setEditingEvent(null);
+    setSeriesAtOpen([]);
     setSelectedPlanTemplateId("");
     setIsAllDay(false);
     setRecurrenceInterval(""); setSeriesEditScope("single");
@@ -1478,6 +1481,8 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
 
   function openEditModal(event: ServiceEvent) {
     setFactSelection({ factDefinitionIds: event.factDefinitionIds, builtInFactKeys: event.builtInFactKeys });
+    setSeriesAtOpen(event.seriesId
+      ? [event, ...events.filter(item => item.id !== event.id && item.seriesId === event.seriesId)] : []);
     setEditingEvent(event);
     setDraftEventDate(event.eventDate);
     setDraftLocation(event.location ?? departmentLocation);
@@ -1630,7 +1635,10 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       const response = await fetch(editingEvent ? `/api/events/${editingEvent.id}${seriesPath}` : "/api/events", {
         method: editingEvent ? "PUT" : "POST",
         headers: { "content-type": "application/json", "x-department-id": departmentId },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(seriesPath ? { ...payload, expectedSeries: {
+          seriesId: editingEvent?.seriesId,
+          dates: seriesPreview.map(({ item: { id, eventDate, startTime } }) => ({ id, eventDate, startTime })),
+        } } : payload),
       });
       const result = await response.json() as ServiceEvent | { seriesId: string; events: ServiceEvent[] } | ServiceEvent[] | { error?: string };
       if (!response.ok) throw new Error(!Array.isArray(result) && "error" in result ? result.error ?? "Could not save this event." : "Could not save this event.");
@@ -1653,6 +1661,7 @@ function LocationServicesEvents({ departmentId, accountId, departmentLocation, d
       }
       setIsModalOpen(false);
       setEditingEvent(null);
+      setSeriesAtOpen([]);
       form.reset();
     } catch (error) {
       onNotice(error instanceof Error ? error.message : "Could not save this event.");

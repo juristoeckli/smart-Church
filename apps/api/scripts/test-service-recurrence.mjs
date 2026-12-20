@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { seriesStaffingTargets } from "../src/service-series-staffing.ts";
+import { matchesSeriesPreview, seriesStaffingTargets } from "../src/service-series-staffing.ts";
 import { lastDutyDates, seriesDutyRosters, serviceRecurrenceDates as dates } from "@smart-church/contracts";
 assert.deepEqual(dates("2027-01-10", "2027-04-11", "monthly_weekday"), ["2027-01-10","2027-02-14","2027-03-14","2027-04-11"]);
 assert.deepEqual(dates("2027-01-31", "2027-05-31", "monthly_weekday"), ["2027-01-31","2027-05-30"]);
@@ -42,6 +42,15 @@ assert.equal(original[0].contactId, "abc");
 assert.equal(roster([vacancy,vacancy]), null);
 for (const change of [{date:"2027-01-12"}, {positionIndex:2}, {contactId:"wrong"}]) assert.equal(roster([{...vacancy,...change}]),null);
 const series = ["2027-01-03", "2027-01-10", "2027-01-17"].map((event_date, id) => ({id: String(id), event_date}));
+const locked = series.map(row => ({ ...row, start_time: "10:00:00" }));
+const preview = { seriesId: "original", dates: series.map(row => ({ id: row.id, eventDate: row.event_date, startTime: "10:00" })) };
+assert.ok(matchesSeriesPreview(preview, "original", locked));
+assert.ok(!matchesSeriesPreview(preview, "split", locked));
+for (const changed of [locked.slice(1), [...locked, locked[0]], [...locked].reverse(),
+  ...[{ id: "different" }, { event_date: "2027-01-05" }, { start_time: "10:15:00" }].map(change =>
+    [{ ...locked[0], ...change }, ...locked.slice(1)])]) {
+  assert.ok(!matchesSeriesPreview(preview, "original", changed));
+}
 const keep = seriesStaffingTargets(series, series[1], "selected", 86400000);
 assert.deepEqual(keep.targets, [series[1]]);
 assert.equal(keep.requiredThrough, "2027-01-11");

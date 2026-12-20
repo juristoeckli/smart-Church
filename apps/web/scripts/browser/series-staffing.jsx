@@ -7,6 +7,10 @@ const event = { id: "anchor", seriesId: "series", title: "Sunday", eventDate: "2
 const writes = [];
 window.fetch = async (url, options) => {
   if (options?.method === "PUT") {
+    const { expectedSeries, eventDate } = JSON.parse(options.body);
+    if (eventDate !== "2099-03-10" || expectedSeries?.seriesId !== "series" ||
+      expectedSeries.dates.map(row => [row.id, row.eventDate, row.startTime].join("/")).join() !==
+        "anchor/2099-03-09/10:00,other/2099-03-16/10:00") throw Error("Incorrect date snapshot");
     writes.push(String(url));
     return Response.json({ error: "Test submission captured" }, { status: 409 });
   }

@@ -1,4 +1,4 @@
-import { seriesStaffingTargets } from "./service-series-staffing.js";
+import { matchesSeriesPreview, seriesStaffingTargets, type SeriesPreview } from "./service-series-staffing.js";
 import { archivedResponsiblesSql, confirmedResponsibleChanges } from "./service-responsible-counts.js";
 import { serviceEventPastors } from "./service-event-pastors.js";
 import { serviceIntervals, serviceRecurrenceDates, seriesDutyRosters, lastDutyDates, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
@@ -4597,11 +4597,21 @@ app.put<{ Params: { id: string }; Body: CreateServiceEvent }>("/api/events/:id",
   finally { client.release(); }
 });
 
-app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; staffing?: "selected" | "replace"; agenda?: "selected" | "replace" }; Body: CreateServiceEvent }>("/api/events/:id/series", {
+app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; staffing?: "selected" | "replace"; agenda?: "selected" | "replace" }; Body: CreateServiceEvent & { expectedSeries?: SeriesPreview } }>("/api/events/:id/series", {
   schema: {
     params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } },
     querystring: { type: "object", properties: { scope: { type: "string", enum: ["all", "following"] }, staffing: { type: "string", enum: ["selected", "replace"] }, agenda: { type: "string", enum: ["selected", "replace"] } } },
-    body: { ...serviceEventBodySchema, properties: Object.fromEntries(Object.entries(serviceEventProperties).filter(([key]) => key !== "recurrence")) },
+    body: { ...serviceEventBodySchema, properties: {
+      ...Object.fromEntries(Object.entries(serviceEventProperties).filter(([key]) => key !== "recurrence")),
+      expectedSeries: { type: "object", required: ["seriesId", "dates"], additionalProperties: false, properties: {
+        seriesId: { type: "string", format: "uuid" },
+        dates: { type: "array", minItems: 1, items: { type: "object", additionalProperties: false,
+          required: ["id", "eventDate", "startTime"], properties: {
+            id: { type: "string", format: "uuid" }, eventDate: { type: "string", format: "date" },
+            startTime: { type: "string", pattern: "^[0-9]{2}:[0-9]{2}$" },
+          } } },
+      } },
+    } },
   },
 }, async (request, reply): Promise<ServiceEvent[] | { error: string }> => {
   if (!databaseReady || !pool) return reply.code(503).send({ error: "Configure DATABASE_URL to enable saved services and events." });
@@ -4639,6 +4649,11 @@ app.put<{ Params: { id: string }; Querystring: { scope?: "all" | "following"; st
     }
     const following = request.query.scope === "following";
     const affected = following ? series.slice(selectedIndex) : series;
+    const preview = request.body.expectedSeries;
+    if (preview && !matchesSeriesPreview(preview, source.recurrence_id, affected)) {
+      await client.query("ROLLBACK");
+      return reply.code(409).send({ error: "The series dates or times changed. Refresh the schedule and review the affected dates before saving." });
+    }
     if (affected.some((row) => row.cancelled_at || row.source_system)) {
       await client.query("ROLLBACK");
       return reply.code(409).send({ error: "The selected gatherings include cancelled or imported events. Restore cancelled gatherings or choose a different scope." });
