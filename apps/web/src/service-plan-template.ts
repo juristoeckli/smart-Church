@@ -1,5 +1,27 @@
 import type { CreateServiceEvent, ServiceEvent, ServicePlanTemplate, ServicePosition } from "@smart-church/contracts";
 
+type DraftSettings = Pick<ServiceEvent, "factDefinitionIds" | "builtInFactKeys"> & {
+  localResponsibleContactIds: string[];
+  delegateStaffing: boolean;
+};
+
+export function templateDraftSettings(current: DraftSettings, defaults: ServicePlanTemplate["eventDefaults"],
+  contacts: readonly { id: string; archivedAt?: string | null }[]): DraftSettings {
+  if (!defaults) return current;
+  const next = { ...current };
+  if (defaults.factDefinitionIds !== undefined) next.factDefinitionIds = defaults.factDefinitionIds;
+  if (defaults.builtInFactKeys !== undefined) next.builtInFactKeys = defaults.builtInFactKeys;
+  if (defaults.localResponsibleContactIds !== undefined) {
+    const active = new Set(contacts.filter(contact => !contact.archivedAt).map(contact => contact.id));
+    next.localResponsibleContactIds = [...new Set(defaults.localResponsibleContactIds)].filter(id => active.has(id));
+    // A different set of administrators must not inherit permission from a previous draft.
+    next.delegateStaffing = next.localResponsibleContactIds.length > 0 && defaults.delegateStaffing === true;
+  } else if (defaults.delegateStaffing !== undefined) {
+    next.delegateStaffing = defaults.delegateStaffing;
+  }
+  return next;
+}
+
 /** Keep existing slots in place so saved responses and guest assignments stay attached. */
 export function templateRoster(current: ServicePosition[], slots: ServicePlanTemplate["positions"], editing: boolean) {
   if (!slots.length) return current;

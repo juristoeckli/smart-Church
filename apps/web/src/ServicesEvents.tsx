@@ -91,7 +91,7 @@ import { MarkedEventCancellation } from "./MarkedEventCancellation";
 import { MarkedStaffingRefresh } from "./modules/churchtools-sync/MarkedStaffingRefresh";
 import { EventStaffingRefresh, type StaffingRefreshReport } from "./modules/churchtools-sync/EventStaffingRefresh";
 
-import { templateFromEventDraft, templateFromServiceAgenda, templateRoster } from "./service-plan-template";
+import { templateFromEventDraft, templateFromServiceAgenda, templateRoster, templateDraftSettings } from "./service-plan-template";
 import { SaveEventDraftTemplate } from "./SaveEventDraftTemplate";
 import { serviceTemplateLabel } from "./service-plan-template-metadata";
 
@@ -1481,11 +1481,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
         setDescriptionDraft({ value: template.eventDefaults.descriptionMarkdown ?? template.eventDefaults.description ?? "",
           formatted: template.eventDefaults.descriptionMarkdown != null });
       }
-      setFactSelection({ factDefinitionIds: template.eventDefaults?.factDefinitionIds, builtInFactKeys: template.eventDefaults?.builtInFactKeys });
-      const templatePeople = new Set(template.eventDefaults?.localResponsibleContactIds ?? []);
-      const activePeople = new Set(contacts.filter(contact => !contact.archivedAt).map(contact => contact.id));
-      setLocalResponsibleContactIds([...templatePeople].filter(id => activePeople.has(id)));
-      setDelegateStaffingByDefault(template.eventDefaults?.delegateStaffing === true);
+      const settings = templateDraftSettings({ ...factSelection, localResponsibleContactIds,
+        delegateStaffing: delegateStaffingByDefault }, template.eventDefaults, contacts);
+      setFactSelection({ factDefinitionIds: settings.factDefinitionIds, builtInFactKeys: settings.builtInFactKeys });
+      setLocalResponsibleContactIds(settings.localResponsibleContactIds);
+      setDelegateStaffingByDefault(settings.delegateStaffing);
     }
     if (template.items.length) setTimePlanRaw(template.items.map(({ agendaItemId: _itemId, sourceOffsetMinutes: _sourceOffsetMinutes,
       songRestricted: _songRestricted, ...item }) => (

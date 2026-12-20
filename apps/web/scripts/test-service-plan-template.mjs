@@ -1,5 +1,18 @@
 import assert from "node:assert/strict";
-import { templateFromEventDraft, templateFromServiceAgenda, templateRoster } from "../src/service-plan-template.ts";
+import { templateFromEventDraft, templateFromServiceAgenda, templateRoster, templateDraftSettings } from "../src/service-plan-template.ts";
+
+const settings = { localResponsibleContactIds: ["one"], delegateStaffing: true,
+  factDefinitionIds: ["count"], builtInFactKeys: ["collection"] };
+const contacts = [{ id: "one" }, { id: "two" }, { id: "past", archivedAt: "2026-01-01" }];
+assert.deepEqual(templateDraftSettings(settings, null, contacts), settings);
+assert.deepEqual(templateDraftSettings(settings, { title: "Sunday" }, contacts), settings);
+assert.deepEqual(templateDraftSettings(settings, { factDefinitionIds: null, builtInFactKeys: [] }, contacts),
+  { ...settings, factDefinitionIds: null, builtInFactKeys: [] });
+assert.deepEqual(templateDraftSettings(settings, { localResponsibleContactIds: ["two", "past", "two"] }, contacts),
+  { ...settings, localResponsibleContactIds: ["two"], delegateStaffing: false });
+assert.deepEqual(templateDraftSettings(settings, { localResponsibleContactIds: [], delegateStaffing: true }, contacts),
+  { ...settings, localResponsibleContactIds: [], delegateStaffing: false });
+assert.deepEqual(templateDraftSettings(settings, { delegateStaffing: false }, contacts), { ...settings, delegateStaffing: false });
 
 const roster = [
   { name: "Band", contactId: "one", staffingRoleId: "music", swapAllowed: false },
