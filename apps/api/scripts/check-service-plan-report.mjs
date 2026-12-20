@@ -76,8 +76,11 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   assert.equal(lists.size,1);
   const lines = result => result.get(people[0]+":").get(eventId);
   assert.deepEqual(lines(lists),["Hymn · Acoustic · G · 105 BPM · 6/8","Hymn · D · 90 BPM · 6/8"]);
+  const unavailable = {title:"Imported cue",songId:song,arrangementUnavailable:true};
   await db.query("SAVEPOINT song_email_defaults");
   await db.query("UPDATE worship_songs SET default_arrangement_id=$1 WHERE id=$2",[arrangement,song]);
+  await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([unavailable]),eventId]);
+  assert.deepEqual(lines(await loadStaffSongLists(db,dept,[eventId])),["Hymn"]);
   await db.query("UPDATE worship_song_arrangements SET time_signature='3/4' WHERE id=$1",[arrangement]);
   await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([
     {songId:song},{songId:song,arrangementId:foreign},{songId:song,songRestricted:true},{songId:song,isSectionHeading:true}
@@ -122,6 +125,11 @@ export async function checkServicePlanReport(db, reports, dept, eventId, workshe
   await db.query("DELETE FROM event_position_responses WHERE event_id=$1 AND position_index=3 AND contact_id=$2",[eventId,people[0]]);
   await db.query("BEGIN");
   await db.query("UPDATE worship_songs SET default_arrangement_id=$1 WHERE id=$2",[arrangement,song]);
+  await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([unavailable]),eventId]);
+  const [cue]=(await run()).json().rows;
+  assert.deepEqual([cue.songTitle,cue.arrangement,cue.musicalKey,cue.bpm,cue.meter],["Hymn",null,null,null,null]);
+  assert.doesNotMatch(await excel(),/Acoustic|6\/8/);
+  console.log("PASS unavailable imported arrangement keeps only the song title in staff mail and reports");
   const restrictedItem={songId:song,title:"Private hymn",position:"Secret part",responsibleContactIds:[people[0]],notes:"Secret notes",songRestricted:true};
   await db.query("UPDATE service_events SET time_plan=$1 WHERE id=$2",[JSON.stringify([{title:"Default",songId:song},restrictedItem]),eventId]);
   const planned=(await run()).json().rows;
