@@ -1,3 +1,4 @@
+import type { UserLanguage } from "@smart-church/contracts";
 import type { Pool } from "pg";
 
 export type AnnouncementAudience = "location" | "groups" | "people";
@@ -24,8 +25,8 @@ const emailEligible = `account.email IS NOT NULL AND preference.email_notificati
   AND ($2 <> 'people' OR (account.is_enabled AND NOT account.is_service_user AND NULLIF(trim(account.email),'') IS NOT NULL))`;
 
 export async function getAnnouncementRecipientIds(pool: Pick<Pool, "query">, departmentId: string, audience: AnnouncementAudience, groupIds: string[], personIds: string[] = []) {
-  return (await pool.query<{ user_id: string; contact_id: string | null }>(
-    `SELECT recipient.* FROM (${recipients}) recipient ${emailDeliveryJoins}
+  return (await pool.query<{ user_id: string; contact_id: string | null; recipient_language: UserLanguage }>(
+    `SELECT recipient.*, account.language AS recipient_language FROM (${recipients}) recipient ${emailDeliveryJoins}
       WHERE $2 <> 'people' OR (${emailEligible})`,
     [departmentId, audience, groupIds, personIds],
   )).rows;

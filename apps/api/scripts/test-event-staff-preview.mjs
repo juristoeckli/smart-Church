@@ -32,6 +32,51 @@ import { staffMailActions, staffEventLinkPreview, staffSongSections, staffSongLi
     assert.ok(email.html.includes(prefix + ": 01.03.2027 09:00 · Music &amp; prayer "));
   }
   assert.ok(!email.text.includes("a".repeat(106)));
+  for (const [language, agenda, files] of [
+    ["de", "Ablaufplan öffnen", "Anhänge zum Anlass öffnen"],
+    ["fr", "Voir le déroulé", "Voir les pièces jointes de l’événement"],
+    ["it", "Apri la scaletta", "Apri gli allegati dell’evento"],
+  ]) {
+    const localized = staffMailActions(events, [id], "lee", true, "https://example.org", dept, new Set([id]), language);
+    assert.deepEqual(localized.map(action => action.url), actions.map(action => action.url));
+    const rendered = renderNotificationEmail("Schedule", "Welcome", "https://example.org", language, undefined, localized);
+    assert.ok(rendered.html.includes('lang="' + language + '"'));
+    assert.ok(rendered.text.includes("Welcome"));
+    for (const label of [agenda, files]) {
+      assert.ok(rendered.text.includes(label + ": 01.03.2027"));
+      assert.ok(rendered.html.includes(label + ": 01.03.2027"));
+    }
+  }
+}
+
+if (process.env.STAFFING_TEST_DATABASE_URL) {
+  const { default: pg } = await import("pg");
+  const { getAnnouncementRecipientIds } = await import("../src/modules/notifications/announcement-audience.ts");
+  const db = new pg.Client({ connectionString: process.env.STAFFING_TEST_DATABASE_URL });
+  await db.connect();
+  try {
+    await db.query(`
+      CREATE TEMP TABLE department_memberships(department_id uuid,user_id uuid,contact_id uuid);
+      CREATE TEMP TABLE contacts(id uuid,department_id uuid,archived_at timestamptz);
+      CREATE TEMP TABLE church_groups(id uuid,department_id uuid);
+      CREATE TEMP TABLE group_members(group_id uuid,contact_id uuid,status text);
+      CREATE TEMP TABLE app_users(id uuid,language text,email text,is_enabled boolean,is_service_user boolean);
+      CREATE TEMP TABLE module_notification_preferences(department_id uuid,user_id uuid,email_notifications_enabled boolean);
+      CREATE TEMP TABLE module_notification_email_suppressions(email text);
+      INSERT INTO app_users SELECT gen_random_uuid(),lang,lang || '@example.org',true,false FROM unnest(ARRAY['de','it','fr']) lang;
+      INSERT INTO department_memberships SELECT 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',id,gen_random_uuid() FROM app_users;
+      INSERT INTO contacts SELECT contact_id,department_id,NULL FROM department_memberships;
+      INSERT INTO module_notification_preferences SELECT department_id,user_id,language <> 'fr'
+        FROM department_memberships JOIN app_users ON user_id=app_users.id;
+    `);
+    const { rows } = await db.query("SELECT contact_id,department_id,language FROM department_memberships JOIN app_users ON user_id=app_users.id ORDER BY language");
+    const recipients = await getAnnouncementRecipientIds(db, rows[0].department_id, "people", [], rows.map(row => row.contact_id));
+    assert.deepEqual(recipients.map(row => row.recipient_language).sort(), ["de", "it"]);
+    for (const row of recipients) assert.equal(row.recipient_language, rows.find(person => person.contact_id === row.contact_id).language);
+    console.log("PASS recipient languages and email opt-out");
+  } finally {
+    await db.end();
+  }
 }
 
 const samples = [

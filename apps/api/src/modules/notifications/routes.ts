@@ -644,7 +644,7 @@ export function registerModuleRoutes(app: FastifyInstance, context: ModuleServer
             const attachmentEvents = scope.includeAttachmentLinks
               ? await loadStaffAttachmentEvents(client, delivery.department_id, scope.eventIds, [delivery.recipient_user_id]) : null;
             actions = staffMailActions(events, scope.eventIds, contactId, scope.includeAgendaLinks,
-              process.env.SMART_CHURCH_WEB_ORIGIN, delivery.department_id, attachmentEvents?.get(delivery.recipient_user_id));
+              process.env.SMART_CHURCH_WEB_ORIGIN, delivery.department_id, attachmentEvents?.get(delivery.recipient_user_id), delivery.recipient_language);
             if (scope.format === "rich") {
               staffRecipient = (await loadStaffEmailRecipients(client, delivery.department_id, [contactId])).get(contactId);
               if (!staffRecipient) {
@@ -1419,7 +1419,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
           ...recipient, scope: { ...eventStaff, eventIds },
           ...(staffNames ? { staffName: staffNames.get(contactId) } : {}),
           actions: staffMailActions(events, eventIds, contactId, eventStaff.includeAgendaLinks,
-            process.env.SMART_CHURCH_WEB_ORIGIN, departmentId, attachmentEvents?.get(recipient.user_id)),
+            process.env.SMART_CHURCH_WEB_ORIGIN, departmentId, attachmentEvents?.get(recipient.user_id), recipient.recipient_language),
           ...(songLists ? { songSections: staffSongSections(events, eventIds, contactId, recipient.user_id, songLists) } : {}),
         }] : [];
       }).sort((left, right) => left.user_id.localeCompare(right.user_id));
@@ -1483,7 +1483,7 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
         countsByRecipient.attachmentLinkCount = Math.max(countsByRecipient.attachmentLinkCount, attachmentLinks);
         countsByRecipient.agendaLinkCount = Math.max(countsByRecipient.agendaLinkCount, actions.length - attachmentLinks);
       }
-      const language = request.authenticatedUser?.language ?? "en";
+      const language = sampleRecipient?.recipient_language ?? request.authenticatedUser?.language ?? "en";
       const { subject, text, html } = renderNotificationEmail(title, body, process.env.SMART_CHURCH_WEB_ORIGIN,
         language, templates.rows[0], sampleRecipient?.actions, staffSongListText(sampleRecipient?.songSections ?? [], language), sampleRecipient?.staffName);
       return reply.header("Cache-Control", "private, no-store").send({

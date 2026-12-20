@@ -228,19 +228,26 @@ export function staffMailActions(
   configuredOrigin: string | null | undefined,
   departmentId: string,
   attachmentEvents?: ReadonlySet<string>,
+  language: UserLanguage = "en",
 ): Array<{ label: string; url: string }> {
   if ((!includeAgendaLinks && !attachmentEvents?.size) || !uuid.test(departmentId)) return [];
   const origin = eventStaffMailOrigin(configuredOrigin);
   if (!origin) return [];
   const contactKey = contactId.toLowerCase();
   const locationKey = departmentId.toLowerCase();
+  const [agenda, attachments] = {
+    en: ["View run sheet", "View event attachments"],
+    de: ["Ablaufplan öffnen", "Anhänge zum Anlass öffnen"],
+    fr: ["Voir le déroulé", "Voir les pièces jointes de l’événement"],
+    it: ["Apri la scaletta", "Apri gli allegati dell’evento"],
+  }[language];
   return [...new Set(eventIds.map(id => id.toLowerCase()))].flatMap(id => {
     const event = events.get(id);
     if (!uuid.test(id) || !event?.staffIds.has(contactKey)) return [];
     const eventUrl = origin + "/#services-events/" + locationKey + "/" + id;
     return [
-      ...(includeAgendaLinks && event.hasAgenda ? [{ label: "View run sheet: " + staffEventLabel(event), url: eventUrl }] : []),
-      ...(attachmentEvents?.has(id) ? [{ label: "View event attachments: " + staffEventLabel(event), url: eventUrl + "/attachments" }] : []),
+      ...(includeAgendaLinks && event.hasAgenda ? [{ label: agenda + ": " + staffEventLabel(event), url: eventUrl }] : []),
+      ...(attachmentEvents?.has(id) ? [{ label: attachments + ": " + staffEventLabel(event), url: eventUrl + "/attachments" }] : []),
     ];
   });
 }
