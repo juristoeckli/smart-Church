@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { planArrangement, rehearsalLinks, servicePlanSongDetails } from "../src/service-plan-song-details.ts";
 import { servicePlanPeople, servicePlanRoleAssignees, servicePlanResponsibilityText } from "../src/service-plan-responsibility-ui.ts";
 
+import { collectAgendaSongs, songMatchesArrangementFilters } from "../src/worship-song-filters.ts";
+
 const hymn = {title:"Hymn", defaultKey:"C", bpm:90, timeSignature:"6/8"};
 assert.equal(servicePlanSongDetails(hymn), "Hymn · Key: C · 90 BPM · 6/8");
 assert.equal(servicePlanSongDetails(hymn, {name:"Acoustic",key:"D",bpm:110}), "Hymn · Acoustic · Key: D · 110 BPM · 6/8");
@@ -10,6 +12,13 @@ assert.equal(servicePlanSongDetails(hymn, {name:"Band",timeSignature:"4/4"}), "H
 const choir = {id:"choir",name:"Choir",active:true,key:"F",chartUrl:"https://example.invalid/chart",audioUrl:"https://guest@example.invalid/audio"};
 const band = {id:"band",name:"Band",active:true,key:"E",audioUrl:"http://example.invalid/audio"};
 const song = {...hymn, active:true, arrangements:[choir,band], defaultArrangementId:"choir"};
+const removed = collectAgendaSongs([
+  {songId:"s",arrangementId:"removed"}, {songId:"s",songRestricted:true}, {songId:"s",isSectionHeading:true},
+]).get("s");
+assert.equal(songMatchesArrangementFilters(song,"c","",removed),false);
+assert.equal(songMatchesArrangementFilters(song,"","",removed),true);
+assert.equal(songMatchesArrangementFilters(song,"f","",new Set(["removed","choir"])),true);
+assert.equal(songMatchesArrangementFilters({...song,arrangements:[]},"c","",new Set([undefined])),true);
 assert.equal(planArrangement(song),choir);
 assert.equal(planArrangement(song,"band"),band);
 assert.equal(planArrangement(song,"removed"),undefined);

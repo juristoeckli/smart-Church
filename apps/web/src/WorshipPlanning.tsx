@@ -19,7 +19,7 @@ import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 import { csvCell } from "./service-exports";
 import { buildWorshipSongUsage, matchingArrangementUsage, songUsageRows, usageArrangementNames } from "./worship-song-usage";
-import { activeDefaultArrangementId, availableSongArrangements, collectAgendaSongs, songFilterKey, songMatchesArrangementFilters, worshipArrangementSourceName } from "./worship-song-filters";
+import { activeDefaultArrangementId, availableSongArrangements, collectAgendaSongs, requiresPlannedArrangement, songFilterKey, songMatchesArrangementFilters, worshipArrangementSourceName } from "./worship-song-filters";
 import { openServicePlanPrint } from "./service-plan-print";
 import { useAgendaTemplateCalendars } from "./service-plan-template-metadata";
 import { RunSheetRowActions, useRunSheetOrdering } from "./RunSheetRowActions";
@@ -104,8 +104,9 @@ const usageExport = {
   it: ["Esporta utilizzo brani", "Brano", "Autori", "CCLI", "Totale eventi", "Data", "Ora", "Evento", "Arrangiamenti"],
 };
 
-function SongArrangementDetails({ song, initialArrangementId, arrangements, files, churchToolsFiles, comments, showAll }: {
+function SongArrangementDetails({ song, initialArrangementId, planned, arrangements, files, churchToolsFiles, comments, showAll }: {
   initialArrangementId?: string;
+  planned?: ReadonlySet<string | undefined>;
   song: WorshipSong; arrangements: readonly WorshipSongArrangement[];
   showAll: boolean;
   comments?: WorshipCommentAccess;
@@ -117,7 +118,8 @@ function SongArrangementDetails({ song, initialArrangementId, arrangements, file
   const missingLink = Boolean(initialArrangementId && !song.arrangements.some(option => option.id === initialArrangementId));
   const selected = arrangements.find(arrangement => arrangement.id === selectedId)
     ?? (missingLink ? undefined : arrangements.find(arrangement => arrangement.id === defaultId) ?? arrangements[0]);
-  const needsChoice = missingLink && !selected;
+  const unavailablePlan = !arrangements.length && requiresPlannedArrangement(planned);
+  const needsChoice = unavailablePlan || (missingLink && !selected);
   const previewLabel = {
     en: "Choose an arrangement to preview", de: "Arrangement für die Vorschau wählen",
     fr: "Choisir un arrangement à prévisualiser", it: "Scegli un arrangiamento da visualizzare",
@@ -127,6 +129,7 @@ function SongArrangementDetails({ song, initialArrangementId, arrangements, file
   const arrangementLabel = `${translate("events.arrangement")} · ${song.title}`;
 
   return <>
+    {unavailablePlan && !missingLink && <small role="status">{translate("events.agendaSongUnavailable")}</small>}
     {listArrangements ? <ul className="worship-arrangements-list" aria-label={arrangementLabel}>
       {arrangements.map(arrangement => <li key={arrangement.id}>
         <button className="button button-quiet" type="button" aria-pressed={arrangement.id === selected?.id}
@@ -344,6 +347,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
     const sources = new Map<string, string>();
     for (const song of activeSongs) {
       const options = availableSongArrangements(song, planned?.get(song.id));
+      if (!options.length && requiresPlannedArrangement(planned?.get(song.id))) continue;
       const effectiveKeys = options.length ? options.map(option => option.key || song.defaultKey) : [song.defaultKey];
       for (const key of effectiveKeys) if (key?.trim()) keys.set(songFilterKey(key), key);
       for (const option of options) {
@@ -834,7 +838,7 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
           {!!song.tags?.length && <small>{translate("events.songTags")} · {song.tags.join(", ")}</small>}
           {songFiles && <WorshipFiles id={song.id} target="songs" {...songFiles} />}
           {songComments && <WorshipSongComments key={`${departmentId}:${song.id}`} songId={song.id} {...songComments} />}
-          <SongArrangementDetails song={song} initialArrangementId={initialAgendaSong?.id === song.id ? initialAgendaSong.arrangementId : undefined} showAll={showAllArrangements} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter)}
+          <SongArrangementDetails song={song} planned={planned?.get(song.id)} initialArrangementId={initialAgendaSong?.id === song.id ? initialAgendaSong.arrangementId : undefined} showAll={showAllArrangements} arrangements={availableSongArrangements(song, planned?.get(song.id), keyFilter, sourceFilter)}
             files={songFiles} comments={songComments}
             churchToolsFiles={song.active && canViewChurchToolsArrangementFiles ? { departmentId, csrfToken } : undefined} />
           </div><div className="worship-song-actions">

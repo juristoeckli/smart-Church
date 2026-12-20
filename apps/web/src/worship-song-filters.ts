@@ -2,8 +2,8 @@ import type { ServicePlanItem, WorshipSong, WorshipSongArrangement } from "@smar
 
 export function collectAgendaSongs(items: readonly ServicePlanItem[]) {
   const songs = new Map<string, Set<string | undefined>>();
-  for (const { songId, arrangementId, songRestricted } of items) {
-    if (!songId || songRestricted) continue;
+  for (const { songId, arrangementId, songRestricted, isSectionHeading } of items) {
+    if (!songId || songRestricted || isSectionHeading) continue;
     const arrangements = songs.get(songId) ?? new Set<string | undefined>();
     arrangements.add(arrangementId);
     songs.set(songId, arrangements);
@@ -27,9 +27,13 @@ export function availableSongArrangements(song: WorshipSong, planned?: ReadonlyS
     && (!source || songFilterKey(worshipArrangementSourceName(arrangement)) === source));
 }
 
+export function requiresPlannedArrangement(planned?: ReadonlySet<string | undefined>) {
+  return Boolean(planned?.size && !planned.has(undefined));
+}
+
 export function songMatchesArrangementFilters(song: WorshipSong, key: string, source: string, planned?: ReadonlySet<string | undefined>) {
   if (!key && !source) return true;
   const choices = availableSongArrangements(song, planned);
-  if (!choices.length) return !source && songFilterKey(song.defaultKey ?? "") === key;
+  if (!choices.length) return !requiresPlannedArrangement(planned) && !source && songFilterKey(song.defaultKey ?? "") === key;
   return availableSongArrangements(song, planned, key, source).length > 0;
 }
