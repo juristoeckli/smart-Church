@@ -1,10 +1,12 @@
 // From apps/web run node scripts/browser/check-agenda-exports.mjs with CHROME_PATH set if needed.
 import { build } from "vite";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import { promisify } from "node:util";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+const runBrowser = promisify(execFile);
 
 const browser = process.env.CHROME_PATH || (process.platform === "win32"
   ? "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe" : "google-chrome");
@@ -12,6 +14,7 @@ for (const [entry, expected] of [
   ["insert-template-items.jsx", "template insertion"],
   ["agenda-exports.jsx", "agenda exports"],
   ["staffing-comparison.jsx", "staffing comparison"],
+  ["schedule-startup.jsx", "schedule startup"],
   ["staff-mail-dates.jsx", "staff mail dates"],
   ["event-facts.jsx", "event facts"],
   ["roster-overlap.jsx", "roster overlaps"],
@@ -23,20 +26,30 @@ for (const [entry, expected] of [
 async function checkFixture(entry, expected) {
   const result = await build({
     configFile: false, logLevel: "error", define: { "process.env.NODE_ENV": '"production"' },
-    build: { write: false, lib: { entry: join(import.meta.dirname, entry), name: "AgendaFixture", formats: ["iife"] } },
+    build: { write: false, lib: { entry: join(import.meta.dirname, entry), name: "AgendaFixture", formats: ["es"] } },
   });
-  const code = (Array.isArray(result) ? result[0] : result).output.find(chunk => chunk.isEntry).code;
+  const output = (Array.isArray(result) ? result[0] : result).output;
+  const main = output.find(chunk => chunk.isEntry);
+  const modules = new Map(output.filter(chunk => chunk.type === "chunk").map(chunk => ["/" + chunk.fileName, chunk.code]));
+  const server = createServer((request, response) => {
+    if (request.url === "/") {
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(`<body><div id="root"></div><script>window.onerror=message=>document.body.append(message)</script><script type="module" src="/${main.fileName}"></script></body>`);
+    } else if (modules.has(request.url)) {
+      response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+      response.end(modules.get(request.url));
+    } else response.writeHead(404).end();
+  });
   const dir = mkdtempSync(join(tmpdir(), "smart-church-agenda-"));
   try {
-    const page = join(dir, "index.html");
-    writeFileSync(join(dir, "bundle.js"), code);
-    writeFileSync(page, '<meta charset="utf-8"><body><div id="root"></div><script>window.onerror=message=>document.body.append(message)</script><script src="bundle.js"></script></body>');
-    const dom = execFileSync(browser, ["--headless", "--no-first-run", "--user-data-dir=" + join(dir, "profile"),
-      entry === "agenda-exports.jsx" ? "--virtual-time-budget=18000" : "--virtual-time-budget=6000", "--dump-dom", pathToFileURL(page).href],
+    await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+    const { stdout: dom } = await runBrowser(browser, ["--headless", "--no-first-run", "--user-data-dir=" + join(dir, "profile"),
+      entry === "agenda-exports.jsx" ? "--virtual-time-budget=18000" : "--virtual-time-budget=6000", "--dump-dom", "http://127.0.0.1:" + server.address().port + "/"],
       { encoding: "utf8", windowsHide: true, timeout: 30000 });
     if (!dom.includes("<body>PASS " + expected + "</body>")) throw new Error(dom.slice(-500));
     console.log("PASS " + expected);
   } finally {
+    server.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
