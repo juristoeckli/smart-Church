@@ -4316,8 +4316,9 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
               ...churchToolsStaffingIdentity(config.instance_url, { sourceServiceId, sourceConcealed }, ref) } };
         });
         const previous = current.positions ?? [];
+        const issues = new Map<ChurchToolsStaffingCandidate, string>();
         const result = reconcileChurchToolsStaffing(previous, incoming, current.source_system === "churchtools",
-          current.verified_provenance ? { instanceUrl: config.instance_url, sourceEventId: event.source_id } : undefined);
+          current.verified_provenance ? { instanceUrl: config.instance_url, sourceEventId: event.source_id } : undefined, compare ? issues : undefined);
         const { imported, filled, reviewRequired, concealedIndexes } = result;
         if (catalogUnavailable && !incoming.some(candidate => candidate.position) && !concealedIndexes.length) {
           await db.query("ROLLBACK");
@@ -4335,9 +4336,13 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             error: "The roster changed. Compare ChurchTools staffing again before refreshing." });
         }
         if (compare) {
-          const roles = compareStaffingRoles(incoming, previous, result.positions);
+          const roles = compareStaffingRoles(incoming, previous, result.positions, issues);
+          const uncategorized: Record<string, number> = {};
+          for (const [candidate, reason] of issues) if (!candidate.position) {
+            uncategorized[reason] = (uncategorized[reason] ?? 0) + 1;
+          }
           await db.query("ROLLBACK");
-          return { revision, roles, sourcePositions: candidates.length, savedPositions: previous.length,
+          return { revision, roles, uncategorized, sourcePositions: candidates.length, savedPositions: previous.length,
             proposedPositions: result.positions.length, catalog, imported, filled, reviewRequired,
             redacted: result.redacted, contactsLinked: result.contactsLinked, responsesUpdated: result.responsesUpdated };
         }

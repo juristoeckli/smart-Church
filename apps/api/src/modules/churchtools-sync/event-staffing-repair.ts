@@ -25,10 +25,11 @@ export type ChurchToolsStaffingCandidate = {
 };
 
 export function compareStaffingRoles(incoming: readonly ChurchToolsStaffingCandidate[],
-  saved: readonly StoredChurchToolsStaffingPosition[], proposed: readonly StoredChurchToolsStaffingPosition[]) {
+  saved: readonly StoredChurchToolsStaffingPosition[], proposed: readonly StoredChurchToolsStaffingPosition[], issues: ReadonlyMap<ChurchToolsStaffingCandidate, string>) {
   const empty = () => ({ assigned: 0, vacant: 0, unverified: 0 });
   const create = (role: string, category: string) => ({
     role, category, source: 0, saved: 0, proposed: 0,
+    reviewReasons: {} as Record<string, number>,
     coverage: { source: empty(), saved: empty(), proposed: empty() },
   });
   const rows = new Map<string, ReturnType<typeof create>>();
@@ -44,9 +45,14 @@ export function compareStaffingRoles(incoming: readonly ChurchToolsStaffingCandi
       .some(value => typeof value === "string" && value.trim())) coverage.assigned++;
     else coverage.vacant++;
     rows.set(key, row);
+    return row;
   }
-  for (const item of incoming) if (item.position) count(item.position, "source",
-    Boolean(item.concealed || item.unresolvedAssignee || item.identityConflict));
+  for (const item of incoming) {
+    if (!item.position) continue;
+    const row = count(item.position, "source", Boolean(item.concealed || item.unresolvedAssignee || item.identityConflict));
+    const reason = issues.get(item);
+    if (reason) row.reviewReasons[reason] = (row.reviewReasons[reason] ?? 0) + 1;
+  }
   for (const slot of saved) count(slot, "saved");
   for (const slot of proposed) count(slot, "proposed");
   return [...rows.values()];
@@ -91,6 +97,7 @@ export function reconcileChurchToolsStaffing(
   candidates: readonly ChurchToolsStaffingCandidate[],
   sourceOwnsRoster: boolean,
   legacyScope?: { instanceUrl: string; sourceEventId: string },
+  issues?: Map<ChurchToolsStaffingCandidate, string>,
 ) {
   const positions = [...current];
   const refs = uniqueChurchToolsStaffingRefs(candidates);
@@ -124,6 +131,10 @@ export function reconcileChurchToolsStaffing(
     responsesUpdated++;
   }
   const reviewReasons = { capacity: 0, conflicts: 0, ambiguous: 0, roleChanged: 0, assigneeChanged: 0, missingRole: 0, unresolved: 0, overlap: 0 };
+  function flag(candidate: ChurchToolsStaffingCandidate, reason: keyof typeof reviewReasons) {
+    reviewReasons[reason]++;
+    issues?.set(candidate, reason);
+  }
   let identityChanged = false;
   for (const candidate of candidates) {
     const { ref, concealed, position } = candidate;
@@ -135,7 +146,7 @@ export function reconcileChurchToolsStaffing(
         positions[index] = role;
         identityChanged = true;
       }
-      reviewReasons.ambiguous++;
+      flag(candidate, "ambiguous");
       continue;
     }
     if (!indexes.length) {
@@ -163,7 +174,7 @@ export function reconcileChurchToolsStaffing(
     } else {
       if (currentPosition.churchToolsStaffingServiceRef && position?.churchToolsStaffingServiceRef
         && currentPosition.churchToolsStaffingServiceRef !== position.churchToolsStaffingServiceRef) {
-        reviewReasons.roleChanged++;
+        flag(candidate, "roleChanged");
         continue;
       }
       const sameSlot = position && sameRole(currentPosition, position)
@@ -211,10 +222,10 @@ export function reconcileChurchToolsStaffing(
         positions[index] = { ...positions[index], contactId: position.contactId };
         contactsLinked++;
       }
-      if (!position) reviewReasons.missingRole++;
-      else if (candidate.unresolvedAssignee) reviewReasons[candidate.identityConflict ? "conflicts" : "unresolved"]++;
-      else if (!matchingRole) reviewReasons.roleChanged++;
-      else if (!confirmed) reviewReasons.assigneeChanged++;
+      if (!position) flag(candidate, "missingRole");
+      else if (candidate.unresolvedAssignee) flag(candidate, candidate.identityConflict ? "conflicts" : "unresolved");
+      else if (!matchingRole) flag(candidate, "roleChanged");
+      else if (!confirmed) flag(candidate, "assigneeChanged");
       if (confirmed && position && !vacant) syncResponse(index,position);
       const nextServiceRef = confirmed ? position.churchToolsStaffingServiceRef : undefined;
       if (currentPosition.churchToolsStaffingServiceRef !== nextServiceRef
@@ -268,15 +279,15 @@ export function reconcileChurchToolsStaffing(
     const { ref, concealed, position } = candidate;
     if (!position || legacy.some(({ row, index }) => !matched.has(index)
       && (concealed ? label(row.name) === label(position.name) : sameRole(row, position)))) {
-      if (!position) reviewReasons.missingRole++;
-      else reviewReasons.overlap++;
+      if (!position) flag(candidate, "missingRole");
+      else flag(candidate, "overlap");
       continue;
     }
     if (!sourceOwnsRoster && positions.length >= 40) {
-      reviewReasons.capacity++;
+      flag(candidate, "capacity");
       continue;
     }
-    if (candidate.unresolvedAssignee) reviewReasons[candidate.identityConflict ? "conflicts" : "unresolved"]++;
+    if (candidate.unresolvedAssignee) flag(candidate, candidate.identityConflict ? "conflicts" : "unresolved");
     positions.push({ ...position, churchToolsManaged: true, ...(ref ? { churchToolsStaffingRef: ref } : {}) });
     imported++;
   }

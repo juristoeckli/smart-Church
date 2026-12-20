@@ -402,6 +402,11 @@ try {
   assert.equal((await refreshEvent()).json().status,"current");
   events[0].eventServices[0] = {id:41,serviceId:1,personId:92401,isAccepted:true,isValid:true,
     person:{domainType:"person",domainIdentifier:"92402",title:"Conflicting name"}};
+  const conflictPreview = await compare({admin:"yes"});
+  assert.equal(conflictPreview.json().roles.find(row=>row.role==="Pastor").reviewReasons.conflicts,1);
+  assert.doesNotMatch(conflictPreview.body,/Conflicting name|92401|92402|contactId/i);
+  assert.deepEqual((await roster(event))[pastorIndex],vacancy);
+  console.log("PASS role-level comparison reasons without leaking conflicting identities");
   const conflict = await refreshEvent();
   assert.equal(conflict.json().reviewReasons.conflicts,1,conflict.body);
   assert.equal(conflict.json().reviewReasons.unresolved,0);

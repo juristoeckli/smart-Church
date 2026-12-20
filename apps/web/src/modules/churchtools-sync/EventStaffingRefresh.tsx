@@ -88,7 +88,9 @@ function coverageCell(total: number, coverage?: Coverage) {
 
 type Comparison = {
   revision?: string;
+  uncategorized?: Record<string, number>;
   roles: { role: string; category: string; source: number; saved: number; proposed: number;
+    reviewReasons?: Record<string, number>;
     coverage?: Record<"source" | "saved" | "proposed", Coverage> }[];
   sourcePositions: number; savedPositions: number; proposedPositions: number; catalog: string;
   filled: number; imported: number; reviewRequired: number; contactsLinked: number; responsesUpdated: number; redacted: number;
@@ -107,6 +109,7 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
   t: (key: string) => string;
 }) {
   const [busy, setBusy] = useState(false);
+  const [issuesOnly, setIssuesOnly] = useState(false);
   const [comparison, setComparison] = useState<Comparison>();
   const [reviewRequired, setReviewRequired] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -158,23 +161,30 @@ function ScopedStaffingRefresh({ eventId, departmentId, csrfToken, onRefreshed, 
   return <div className="stack">
     <button type="button" className="button button-secondary" disabled={busy || disabled || comparing}
       aria-label={eventLabel ? t("Compare ChurchTools staffing") + " · " + eventLabel : undefined}
-      onClick={() => { setComparison(undefined); setError(""); setMessages([]); setReviewRequired(true); setComparing(true); }}>
+      onClick={() => { setComparison(undefined); setError(""); setMessages([]); setIssuesOnly(false); setReviewRequired(true); setComparing(true); }}>
       {t(comparing ? "Comparing staffing…" : "Compare ChurchTools staffing")}
     </button>
     {comparison && !comparison.revision && <p role="alert">{t("Refresh unavailable. Compare again after updating the server.")}</p>}
     {comparison && <section>
       <p role="status">{t("Staffing preview. No changes saved.")}</p>
       {comparison.catalog === "limited" && <p>{t("Some ChurchTools role definitions are unavailable.")}</p>}
+      {comparison.roles.some(row => staffingReviewReasons(row.reviewReasons).length > 0) &&
+        <label><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.currentTarget.checked)} />
+          {{ en: "Only roles needing review", de: "Nur zu prüfende Dienste", fr: "Rôles à vérifier uniquement", it: "Solo ruoli da verificare" }[getActiveLanguage()]}
+        </label>}
+      {staffingReviewReasons(comparison.uncategorized).map(reason => <p key={reason}>{reason}</p>)}
       <div className="table-scroll"><table className="people-table">
         <thead><tr><th>{t("Role")}</th><th>ChurchTools</th><th>{t("Saved")}</th><th>{t("After refresh")}</th></tr></thead>
-        <tbody>{comparison.roles.map((row, i) => <tr key={i}>
-          <th scope="row" data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</th>
+        <tbody>{comparison.roles.filter(row => !issuesOnly || staffingReviewReasons(row.reviewReasons).length).map((row, i) => <tr key={i}>
+          <th scope="row"><span data-no-translate>{[row.category, row.role].filter(Boolean).join(" · ")}</span>
+            {staffingReviewReasons(row.reviewReasons).map(reason => <small style={{display:"block"}} key={reason}>{reason}</small>)}
+          </th>
           {coverageCell(row.source, row.coverage?.source)}
           {coverageCell(row.saved, row.coverage?.saved)}
           {coverageCell(row.proposed, row.coverage?.proposed)}
         </tr>)}</tbody>
-        <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
-          <td>{comparison.savedPositions}</td><td>{comparison.proposedPositions}</td></tr></tfoot>
+        {!issuesOnly && <tfoot><tr><th scope="row">{t("Total")}</th><td>{comparison.sourcePositions}</td>
+          <td>{comparison.savedPositions}</td><td>{comparison.proposedPositions}</td></tr></tfoot>}
       </table></div>
       <p>{[[t("New positions"), comparison.imported], [t("Filled positions"), comparison.filled],
         [t("Linked contacts"), comparison.contactsLinked], [t("Response changes"), comparison.responsesUpdated],
