@@ -109,7 +109,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   const total = people.reduce((sum, person) => sum + person.rows.length, 0);
 
   const eventCount = summary ? workloadEventCount(events, fromDate, toDate) : 0;
-  const ranked = summary ? [...people].sort((a, b) => b.dutyEvents - a.dutyEvents) : [];
+  const [sort, setSort] = useState({ column: 2, descending: true });
   const [shareLabel, shareHelp] = {
     en: ["Event share", "Share of selected events with a matching duty. Includes unstaffed events and excludes cancelled events."],
     de: ["Anteil der Anlässe", "Anteil der ausgewählten Anlässe mit passendem Dienst. Unbesetzte Anlässe zählen mit, abgesagte nicht."],
@@ -131,6 +131,17 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   const hours = (minutes: number) => Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0");
   const columns = summary ? [t.columns[0], dateLabel, eventLabel, peakLabel, weeksLabel, hoursLabel, unknownLabel, shareLabel + " (n=" + eventCount + ")", t.Confirmed, t.Requested, t.Assigned, t.Declined, linkTitle] : [...t.columns, linkTitle];
   type Person = typeof people[number];
+  function summaryValues(person: Person) {
+    return [person.name, person.dutyDates, person.dutyEvents, person.peak, person.stretch.count,
+      person.time.minutes, person.time.unknown.size, person.dutyEvents, person.confirmed,
+      person.requested, person.assigned, person.declined, links[person.link]];
+  }
+  const ranked = summary ? people.map(person => ({ person, values: summaryValues(person) })).sort((a, b) => {
+    const left = a.values[sort.column], right = b.values[sort.column];
+    const difference = typeof left === "number" && typeof right === "number"
+      ? left - right : String(left).localeCompare(String(right), getActiveLanguage(), { numeric: true });
+    return sort.descending ? -difference : difference;
+  }).map(row => row.person) : [];
   const metricLabels = { ...t, peak: peakLabel, share: shareLabel, weeks: weeksLabel, hours: hoursLabel, untimed: unknownLabel };
   type Metric = "peak" | "share" | "weeks" | "hours" | "untimed" | typeof statuses[number];
   const [expanded, setExpanded] = useState<{ id: string; metric: Metric }>();
@@ -159,8 +170,12 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       onClick={() => setExpanded(open ? undefined : { id: person.id, metric })}>{value}</button> : value}</td>;
   }
   function reportRows(print: boolean) {
-    if (summary) return ranked.map(person => [person.name, person.dutyDates, person.dutyEvents, person.peak, person.stretch.count, hours(person.time.minutes), person.time.unknown.size, workloadShare(person.dutyEvents, eventCount), person.confirmed,
-      person.requested, person.assigned, person.declined, links[person.link]].map(String));
+    if (summary) return ranked.map(person => {
+      const values = summaryValues(person);
+      values[5] = hours(person.time.minutes);
+      values[7] = workloadShare(person.dutyEvents, eventCount);
+      return values.map(String);
+    });
     return people.flatMap(person => person.rows.map(({event, role, category, status}) =>
       [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status], links[person.link]]));
   }
@@ -222,7 +237,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
@@ -257,7 +272,12 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     <p role="status">{t.count} · {total}</p>
     {!total ? <p className="empty-state">{t.empty}</p> : summary ? <div className="table-scroll">
       <table className="people-table">
-        <thead><tr>{columns.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{columns.map((label, index) => <th scope="col" key={label}
+          aria-sort={sort.column === index ? (sort.descending ? "descending" : "ascending") : undefined}>
+          <button type="button" className="staffing-person-link" onClick={() => setSort({
+            column: index, descending: sort.column === index ? !sort.descending : index !== 0 && index !== columns.length - 1,
+          })}>{label}{sort.column === index && <span aria-hidden="true">{sort.descending ? " ↓" : " ↑"}</span>}</button>
+        </th>)}</tr></thead>
         <tbody>{ranked.map(person => <Fragment key={person.id}><tr>
           <th scope="row" data-no-translate>{person.contactId && openPerson
             ? <button type="button" className="staffing-person-link" onClick={() => openPerson(person.contactId!)}>{person.name}</button>

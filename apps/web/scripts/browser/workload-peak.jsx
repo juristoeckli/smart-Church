@@ -43,5 +43,25 @@ if (print.querySelectorAll("thead th")[3].textContent !== "Busiest day" ||
 click("Reset filters");
 await tick();
 if (minimum.value || !document.querySelector('button[aria-label="Pat Example · Busiest day · 1"]')) throw Error("Threshold not reset");
+const header = index => document.querySelectorAll("thead th")[index];
+const checkOrder = async (column, direction, first) => {
+  header(column).querySelector("button").click();
+  await tick();
+  if (header(column).getAttribute("aria-sort") !== direction || document.querySelector("tbody th").textContent !== first)
+    throw Error("Incorrect sort " + column + " " + direction);
+};
+await checkOrder(3, "descending", "Lee Example");
+await checkOrder(3, "ascending", "Pat Example");
+click("Export workload");
+const ordered = await blob.text();
+if (ordered.indexOf("Pat Example") > ordered.indexOf("Lee Example")) throw Error("CSV order");
+click("Print workload");
+if (report.indexOf("Pat Example") > report.indexOf("Lee Example")) throw Error("Print order");
+await checkOrder(5, "descending", "Lee Example");
+await checkOrder(0, "ascending", "Lee Example");
+await checkOrder(0, "descending", "Pat Example");
+click("Reset filters");
+await tick();
+if (header(2).getAttribute("aria-sort") !== "descending") throw Error("Sort not reset");
 root.unmount();
 document.body.textContent = "PASS workload peak";
