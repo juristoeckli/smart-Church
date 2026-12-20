@@ -13,7 +13,13 @@ const periods = [
 ];
 
 const calendarId = "11111111-1111-4111-8111-111111111111";
-window.fetch = async url => {
+const exportsRequested = [], downloads = [];
+HTMLAnchorElement.prototype.click = function () { downloads.push(this.download); };
+window.fetch = async (url, options) => {
+  if (url.includes("facts-export?")) {
+    exportsRequested.push([url, options.headers["x-department-id"]]);
+    return new Response("Event ID,Date", { headers: { "Content-Type": "text/csv" } });
+  }
   if (url.endsWith("/church-calendar/calendars")) return Response.json([{ id: calendarId, name: "Sunday" }]);
   if (url.includes("calendarIds=" + calendarId)) return Response.json({ periods: periods.map(row => ({ ...row, visitors: "7" })) });
   if (url.includes("recorded-event-facts-summary")) return Response.json({
@@ -62,9 +68,26 @@ async function check() {
       document.querySelector("form[aria-label='Export event facts'] .event-facts-calendars input")?.checked) {
     throw Error("Incorrect calendar scope");
   }
+  async function exportMonth(year, filter, imported = false) {
+    const endpoint = imported ? "/api/modules/sync/churchtools/recorded-event-facts-export" : "/api/events/recorded-facts-export";
+    const label = imported ? "ChurchTools CSV " : "CSV ";
+    const month = year + "-11";
+    const button = await waitFor('button[aria-label="' + label + month + '"]');
+    const index = downloads.length;
+    button.click();
+    for (let i = 0; i < 50 && downloads.length === index; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    const [url, department] = exportsRequested[index] ?? [];
+    if (url !== endpoint + "?from=" + month + "-01&to=" + month + "-30" + filter ||
+        department !== "a" || downloads[index] !== (imported ? "churchtools-" : "") + "event-facts-" + month + "-01-to-" + month + "-30.csv") {
+      throw Error("Unexpected monthly export " + JSON.stringify({ url, department, downloads }));
+    }
+  }
+  await exportMonth(2025, "&calendarIds=" + calendarId);
   picker.querySelector("button").click();
   await waitFor("#event-detail-facts .imported-facts-comparison");
   if ((await waitFor("tfoot td")).textContent !== "−12") throw Error("Calendar reset failed");
+  await exportMonth(2026, "");
+  await exportMonth(2025, "", true);
   document.body.textContent = "PASS event facts";
 }
 check().catch(error => { document.body.textContent = String(error); });

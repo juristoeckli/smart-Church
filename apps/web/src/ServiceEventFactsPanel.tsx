@@ -121,6 +121,46 @@ function FactCalendars({ calendars, calendarIds, setCalendarIds, busy = false }:
     </details>;
 }
 
+async function downloadEventFacts(departmentId: string, from: string, to: string, calendarIds: string[],
+  exportChurchTools = false, includeCancelled = false, includeEmpty = false) {
+  const parameters = new URLSearchParams({ from, to });
+  if (exportChurchTools && includeCancelled) parameters.set("includeCancelled", "true");
+  if (!exportChurchTools && calendarIds.length) parameters.set("calendarIds", calendarIds.join(","));
+  if (!exportChurchTools && includeEmpty) parameters.set("includeEmpty", "true");
+  const path = exportChurchTools ? "/api/modules/sync/churchtools/recorded-event-facts-export" : "/api/events/recorded-facts-export";
+  const response = await fetch(path + "?" + parameters, { headers: { "x-department-id": departmentId } });
+  if (!response.ok) await readJson(response);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${exportChurchTools ? "churchtools-" : ""}event-facts-${from}-to-${to}.csv`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function MonthDownload({ departmentId, period, calendarIds = [], imported = false }: {
+  departmentId: string; period: string; calendarIds?: string[]; imported?: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function download() {
+    setBusy(true);
+    setError("");
+    try {
+      const [year, month] = period.split("-").map(Number);
+      const end = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+      await downloadEventFacts(departmentId, period + "-01", end, calendarIds, imported);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not export event facts.");
+    } finally { setBusy(false); }
+  }
+  return <>
+    <button type="button" className="button button-secondary" disabled={busy} onClick={download}
+      aria-label={(imported ? "ChurchTools CSV " : "CSV ") + period}>{busy ? "..." : "CSV"}</button>
+    {error && <span role="alert">{error}</span>}
+  </>;
+}
+
 function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable, calendars }: { calendars: { id: string; name: string }[]; departmentId: string; eventDate: string; churchToolsAvailable: boolean }) {
   const [from, setFrom] = useState(eventDate.slice(0, 7) + "-01");
   const [to, setTo] = useState(eventDate.slice(0, 10));
@@ -137,19 +177,7 @@ function ExportEventFacts({ departmentId, eventDate, churchToolsAvailable, calen
     setError("");
     setBusy(true);
     try {
-      const parameters = new URLSearchParams({ from, to });
-      if (exportChurchTools && includeCancelled) parameters.set("includeCancelled", "true");
-      if (!exportChurchTools && calendarIds.length) parameters.set("calendarIds", calendarIds.join(","));
-      if (!exportChurchTools && includeEmpty) parameters.set("includeEmpty", "true");
-      const path = exportChurchTools ? "/api/modules/sync/churchtools/recorded-event-facts-export" : "/api/events/recorded-facts-export";
-      const response = await fetch(path + "?" + parameters, { headers: { "x-department-id": departmentId } });
-      if (!response.ok) await readJson(response);
-      const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${exportChurchTools ? "churchtools-" : ""}event-facts-${from}-to-${to}.csv`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await downloadEventFacts(departmentId, from, to, calendarIds, exportChurchTools, includeCancelled, includeEmpty);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not export event facts.");
     } finally { setBusy(false); }
@@ -363,7 +391,7 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
       {summaryError && <p role="alert">{summaryError}</p>}
       {period && summary && <table className="event-facts-summary"><caption>Recorded facts compared with the same month last year</caption>
         <thead><tr><th scope="col">Month</th><th scope="col">Visitors</th><th scope="col">First-time visitors</th><th scope="col">Collection</th></tr></thead>
-        <tbody>{summary.map((row) => <tr key={row.period}><th scope="row">{row.period}</th><td>{row.visitors ?? "—"}</td><td>{row.firstTimeVisitors ?? "—"}</td>
+        <tbody>{summary.map((row) => <tr key={row.period}><th scope="row">{row.period} <MonthDownload departmentId={departmentId} period={row.period} calendarIds={calendarIds} /></th><td>{row.visitors ?? "—"}</td><td>{row.firstTimeVisitors ?? "—"}</td>
           <td>{row.collections.length > 0 ? row.collections.map(({ amount, currency }) => currency + " " + amount).join(" · ") : "—"}</td></tr>)}</tbody>
         <tfoot><tr><th scope="row">{changeLabel}</th>
           <td>{factChange(current?.visitors, prior?.visitors)}</td>
@@ -384,7 +412,8 @@ export function ServiceEventFactsPanel({ departmentId, csrfToken, eventId, event
         </tr>)}</tbody>
       </table>}
       {period && calendarIds.length > 0 && importedFacts !== null && <p>Clear the calendar filter to compare imported ChurchTools facts.</p>}
-      {period && !calendarIds.length && importedFacts !== null && <ImportedEventFactsComparison key={`${departmentId}:${period}`} departmentId={departmentId} period={period} />}
+      {period && !calendarIds.length && importedFacts !== null && <ImportedEventFactsComparison key={`${departmentId}:${period}`} departmentId={departmentId} period={period}
+        monthAction={month => <MonthDownload departmentId={departmentId} period={month} imported />} />}
     </>}
     {open && <ExportEventFacts calendars={calendars} departmentId={departmentId} eventDate={eventDate} churchToolsAvailable={importedFacts !== null} />}
   </details>;
