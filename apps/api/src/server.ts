@@ -1,6 +1,6 @@
 import { archivedResponsiblesSql, confirmedResponsibleChanges } from "./service-responsible-counts.js";
 import { serviceEventPastors } from "./service-event-pastors.js";
-import { serviceIntervals, serviceRecurrenceDates, seriesDutyRosters, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
+import { serviceIntervals, serviceRecurrenceDates, seriesDutyRosters, lastDutyDates, validServicePlanDuration, validServicePlanHeading, validServicePlanTiming } from "@smart-church/contracts";
 import { Readable } from "node:stream";
 import { cleanContactInput, contactInputProperties } from "./contact-input.js";
 import { creationConsentProperties, csvCreationConsentProperties, creationConsentRequirements, normalizeCsvCreationConsent, prepareCreationConsent, writeCreationConsent, PrivacyConsentError, type CreationConsentInput } from "./person-creation-consent.js";
@@ -1212,7 +1212,7 @@ function preserveGuestAssignments(previous: readonly StoredServicePosition[], su
   });
 }
 
-async function validatePositionRequirements(departmentId: string, positions: NonNullable<CreateServiceEvent["positions"]>, client?: PoolClient, eventDate?: string, lock = Boolean(client)) {
+async function validatePositionRequirements(departmentId: string, positions: NonNullable<CreateServiceEvent["positions"]>, client?: PoolClient, eventDate?: string | (string | undefined)[], lock = Boolean(client)) {
   for (const position of positions) {
     if (position.guestAssigneeName == null) continue;
     if (!normalizeGuestAssigneeName(position.guestAssigneeName) || position.contactId) return "Enter a guest name or choose a volunteer for each role.";
@@ -1229,8 +1229,10 @@ async function validatePositionRequirements(departmentId: string, positions: Non
       + (lock ? " ORDER BY id FOR SHARE" : ""), [departmentId, qualificationIds],
   );
   if (activeQualifications.rowCount !== qualificationIds.length) return "One or more selected volunteer qualifications are unavailable at this location.";
-  for (const position of positions) {
+  for (const [index, position] of positions.entries()) {
     if (!position.contactId || !position.qualificationIds?.length) continue;
+    const requiredOn = Array.isArray(eventDate) ? eventDate[index] : eventDate;
+    if (Array.isArray(eventDate) && !requiredOn) continue;
     const qualified = await query.query<{ total: string }>(
       `SELECT count(DISTINCT assignment.qualification_id)::text AS total
          FROM contact_service_qualifications assignment
@@ -1239,7 +1241,7 @@ async function validatePositionRequirements(departmentId: string, positions: Non
         WHERE assignment.department_id=$1 AND assignment.contact_id=$2 AND assignment.qualification_id=ANY($3::uuid[])
           AND (NOT qualification.requires_verification OR assignment.verified_at IS NOT NULL)
           AND ($4::date IS NULL OR assignment.expires_on IS NULL OR assignment.expires_on >= $4::date)`,
-      [departmentId, position.contactId, position.qualificationIds, eventDate ?? null],
+      [departmentId, position.contactId, position.qualificationIds, requiredOn ?? null],
     );
     if (Number(qualified.rows[0]?.total ?? 0) !== position.qualificationIds.length) return `The assigned volunteer does not have every required qualification for ${position.name} on the event date.`;
   }
@@ -1255,7 +1257,7 @@ async function visibleServiceResourceIds(departmentId: string, assets: string[],
   return new Set(result.rows.map((resource) => resource.id));
 }
 
-async function validateServiceAssignments(departmentId: string, event: CreateServiceEvent, request: FastifyRequest, client?: PoolClient, qualificationDate = event.eventDate) {
+async function validateServiceAssignments(departmentId: string, event: CreateServiceEvent, request: FastifyRequest, client?: PoolClient, qualificationDate: string | (string | undefined)[] = event.eventDate) {
   if (event.localResponsibleContactIds !== undefined) {
     if (event.responsibleContactId !== undefined) return "Use one field to set the people responsible for this event.";
     const ids = event.localResponsibleContactIds;
@@ -4428,19 +4430,19 @@ app.post<{ Body: CreateServiceEvent }>("/api/events", {
   if (validationError) return reply.code(400).send({ error: validationError });
   const factSelection = normalizeEventFactSelection(event);
   if (!factSelection) return reply.code(400).send({ error: "Choose valid event fact fields." });
-  const assignmentError = await validateServiceAssignments(selectedDepartmentId, event, request);
-  if (assignmentError) return reply.code(400).send({ error: assignmentError });
-
   const responsibles = localServiceResponsibles(event);
   const dates = event.recurrence ? serviceRecurrenceDates(event.eventDate, event.recurrence.endDate, event.recurrence.interval, event.recurrence.excludedDates, event.recurrence.movedDates) : [event.eventDate];
   const rosters = seriesDutyRosters(dates, event.positions ?? [], event.recurrence?.openDuties);
   if (!rosters) return reply.code(400).send({ error: "Check the dates and assigned volunteers for the duties left open." });
+  const qualificationDates = event.recurrence ? lastDutyDates(rosters) : event.eventDate;
+  const assignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, undefined, qualificationDates);
+  if (assignmentError) return reply.code(400).send({ error: assignmentError });
   const seriesId = event.recurrence ? randomUUID() : null;
   const timePlan = seriesId ? reusableServicePlan(event.timePlan ?? []) : event.timePlan ?? [];
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, dates.at(-1));
+    const currentAssignmentError = await validateServiceAssignments(selectedDepartmentId, event, request, client, qualificationDates);
     if (currentAssignmentError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: currentAssignmentError }); }
     const groupError = await validateStaffingGroupAssignments(client, selectedDepartmentId, event.positions ?? [], true);
     if (groupError) { await client.query("ROLLBACK"); return reply.code(409).send({ error: groupError }); }

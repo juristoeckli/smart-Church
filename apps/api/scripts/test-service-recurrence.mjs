@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { seriesDutyRosters, serviceRecurrenceDates as dates } from "@smart-church/contracts";
+import { lastDutyDates, seriesDutyRosters, serviceRecurrenceDates as dates } from "@smart-church/contracts";
 assert.deepEqual(dates("2027-01-10", "2027-04-11", "monthly_weekday"), ["2027-01-10","2027-02-14","2027-03-14","2027-04-11"]);
 assert.deepEqual(dates("2027-01-31", "2027-05-31", "monthly_weekday"), ["2027-01-31","2027-05-30"]);
 assert.deepEqual(dates("2027-01-31", "2027-04-30", "monthly_last"), ["2027-01-31","2027-02-28","2027-03-28","2027-04-25"]);
@@ -32,6 +32,11 @@ const roster = exceptions => seriesDutyRosters(["2027-01-03","2027-01-10"], orig
 const plans = roster([vacancy]);
 assert.deepEqual(plans.get("2027-01-10"), [{ name: "Audio", qualificationIds: ["trained"] }, original[1]]);
 assert.deepEqual(plans.get("2027-01-03"), original);
+assert.deepEqual(lastDutyDates(plans), ["2027-01-03","2027-01-10"]);
+assert.deepEqual(lastDutyDates(new Map([...plans].reverse())), ["2027-01-03","2027-01-10"]);
+const neverAssigned = roster([vacancy, {...vacancy, date:"2027-01-03"}]);
+assert.equal(lastDutyDates(neverAssigned)[0], undefined);
+assert.equal(lastDutyDates(neverAssigned)[1], "2027-01-10");
 assert.equal(original[0].contactId, "abc");
 assert.equal(roster([vacancy,vacancy]), null);
 for (const change of [{date:"2027-01-12"}, {positionIndex:2}, {contactId:"wrong"}]) assert.equal(roster([{...vacancy,...change}]),null);

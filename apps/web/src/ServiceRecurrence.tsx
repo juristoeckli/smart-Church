@@ -7,7 +7,9 @@ import { formatUserDate } from "./date-format";
 
 export type RepeatInterval = "" | EventRecurrence["interval"];
 
-type ScheduleReview = { departmentId: string; csrfToken: string; staffNames: ReadonlyMap<string, string>; events: readonly ServiceEvent[]; draft: Omit<ScheduleDraft, "eventDate"> };
+type ScheduleReview = {
+  qualifications: readonly { id: string; name: string; expirations?: Record<string, string> }[];
+  departmentId: string; csrfToken: string; staffNames: ReadonlyMap<string, string>; events: readonly ServiceEvent[]; draft: Omit<ScheduleDraft, "eventDate"> };
 
 export function ServiceRecurrence({ start, interval, onInterval, review }: {
   review?: ScheduleReview;
@@ -146,7 +148,7 @@ function SeriesDates({ start, interval, preview, end, min, max, onEnd, requested
   </>;
 }
 
-function SeriesConflicts({ review: { departmentId, csrfToken, staffNames, draft, events }, dates }: { review: ScheduleReview; dates: string[] }) {
+function SeriesConflicts({ review: { departmentId, csrfToken, staffNames, draft, events, qualifications }, dates }: { review: ScheduleReview; dates: string[] }) {
   const [chosen, setChosen] = useState("");
   const [vacancies, setVacancies] = useState<Record<string, string>>({});
   if (!dates.length || (!draft.isAllDay && !draft.startTime) ||
@@ -186,6 +188,22 @@ function SeriesConflicts({ review: { departmentId, csrfToken, staffNames, draft,
     fr: ["Laisser des postes libres à certaines dates", "Rétablir l’affectation", "Date du service"],
     it: ["Lascia incarichi aperti in date specifiche", "Ripristina incarico", "Data del servizio"],
   }[getActiveLanguage()];
+  const expired = slots.flatMap(slot => {
+    const index = slot.roleNumber - 1;
+    const required = draft.positions?.[index]?.qualificationIds ?? [];
+    return qualifications.flatMap(qualification => {
+      const expires = qualification.expirations?.[slot.contactId];
+      if (!expires || !required.includes(qualification.id)) return [];
+      const affected = dates.filter(date => date > expires && rosters?.get(date)?.[index]?.contactId === slot.contactId);
+      return affected.length ? [{ slot, qualification, expires, affected }] : [];
+    });
+  });
+  const [warning, leaveAffected] = {
+    en: ["Qualification expires before assigned services", "Leave these duties open"],
+    de: ["Qualifikation läuft vor eingeteilten Diensten ab", "Diese Dienste offenlassen"],
+    fr: ["Qualification expirée avant les services attribués", "Laisser ces postes libres"],
+    it: ["Qualifica in scadenza prima dei servizi assegnati", "Lascia aperti questi incarichi"],
+  }[getActiveLanguage()];
   const conflicts = dates.flatMap(eventDate => restoreConflicts({ ...draft, eventDate, positions: rosters?.get(eventDate) },
     [-86400000, 0, 86400000].flatMap(offset => nearby.get(new Date(Date.parse(eventDate) + offset).toISOString().slice(0, 10)) ?? []))
     .map(match => ({ ...match, eventDate })));
@@ -203,6 +221,17 @@ function SeriesConflicts({ review: { departmentId, csrfToken, staffNames, draft,
   </details>
   {contactIds.length > 0 && <AbsenceReview key={departmentId + body} body={body} departmentId={departmentId}
     csrfToken={csrfToken} staffNames={staffNames} slots={slots} onChoose={setChosen} />}
+  {expired.length > 0 && <div className="series-expiring" role="alert">
+    <strong>{warning}</strong>
+    <ul>{expired.map(({ slot, qualification, expires, affected }) =>
+      <li key={slot.roleNumber + ":" + qualification.id}>
+        <span data-no-translate>{staffNames.get(slot.contactId)} · {slot.role} · {qualification.name} · {formatUserDate(expires)}</span>
+        <p>{affected.map(date => formatUserDate(date)).join(", ")}</p>
+        <button type="button" className="button button-secondary" onClick={() => setVacancies(current => ({
+          ...current, ...Object.fromEntries(affected.map(date => [keyFor(date, slot), slot.role])),
+        }))}>{leaveAffected} ({affected.length})</button>
+      </li>)}</ul>
+  </div>}
   {slots.length > 0 && <details className="series-open-duties">
     <summary>{leave} ({open.length})</summary>
     <label>{dateLabel}<select value={selected} onChange={event => setChosen(event.target.value)}>

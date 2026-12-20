@@ -3,9 +3,9 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { ServiceRecurrence } from "../../src/ServiceRecurrence";
 
-const draft = { location: "Hall", room: "Main", startTime: "10:00", endTime: "11:00", assetIds: ["mic"], positions: [{ contactId: "a", name: "Band" }, { contactId: "a", name: "Audio" }] };
+const draft = { location: "Hall", room: "Main", startTime: "10:00", endTime: "11:00", assetIds: ["mic"], positions: [{ contactId: "a", name: "Band", qualificationIds: ["q"] }, { contactId: "a", name: "Audio" }] };
 const existing = { ...draft, id: "event", title: "Morning", eventDate: "2030-02-24" };
-const review = { departmentId: "site", csrfToken: "demo", staffNames: new Map([["a", "Lee"]]), draft, events: [
+const review = { qualifications: [{id:"q", name:"Certificate", expirations:{a:"2030-02-24"}}], departmentId: "site", csrfToken: "demo", staffNames: new Map([["a", "Lee"]]), draft, events: [
   existing,
   { ...existing, id: "adjacent", title: "Adjacent", startTime: "11:00", endTime: "12:00" },
   { ...existing, id: "cancelled", title: "Cancelled", cancelledAt: "2030-01-01" },
@@ -93,6 +93,12 @@ choose("monthly_weekday");
 render("2030-01-27");
 mode("date");
 if (end() !== "2030-03-24" || !form.checkValidity()) throw Error("Round trip to date");
+const warning = () => form.querySelector(".series-expiring");
+if (!warning()?.textContent.includes("Certificate") || !warning().textContent.includes("open (1)")) throw Error("Expiry date must be inclusive");
+flushSync(() => warning().querySelector("button").click());
+if (warning() || new FormData(form).getAll("recurrenceOpenDuty").join() !== "2030-03-24:0:a") throw Error("Wrong expiry vacancies");
+flushSync(() => form.querySelector(".series-open-duties button").click());
+if (!warning()) throw Error("Restored duty not checked");
 const absence = () => form.querySelector(".series-absence-review");
 let request;
 window.fetch = async (url, options) => {

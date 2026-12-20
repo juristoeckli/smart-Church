@@ -53,3 +53,15 @@ export function seriesDutyRosters<T extends { contactId?: string }>(dates: reado
   }
   return rosters;
 }
+
+// A grant is valid through its expiry date. Only the latest actual assignment
+// for each slot needs checking, even when the same person has multiple roles.
+export function lastDutyDates(rosters: ReadonlyMap<string, readonly { contactId?: string }[]>) {
+  const latest: (string | undefined)[] = [];
+  for (const [date, roster] of rosters) {
+    roster.forEach((position, index) => {
+      if (position.contactId && date > (latest[index] ?? "")) latest[index] = date;
+    });
+  }
+  return latest;
+}
