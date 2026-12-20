@@ -145,7 +145,7 @@ try {
   await db.query(`INSERT INTO event_volunteer_absences(department_id,contact_id,starts_on,ends_on,starts_at,ends_at)
     VALUES ($1,$2,'2027-01-03','2027-01-04','2027-01-03T22:30:00Z','2027-01-04T01:00:00Z')`, [dept, people[25]]);
   assert.deepEqual((await read({from:"2027-01-03",to:"2027-01-04"})).daily, {"2027-01-03":1,"2027-01-04":1});
-  await db.query(`ALTER TABLE service_events ADD title text DEFAULT 'Staff15 event', ADD is_all_day boolean DEFAULT true,
+  await db.query(`ALTER TABLE service_events ADD updated_at timestamptz DEFAULT now(), ADD title text DEFAULT 'Staff15 event', ADD is_all_day boolean DEFAULT true,
     ADD start_time time, ADD end_time time, ADD location text DEFAULT 'Central', ADD room text DEFAULT 'Chapel';
     UPDATE service_events SET event_date='2027-01-01' WHERE event_date='2027-01-18'`);
   await db.query("ALTER TABLE departments ADD enabled_modules text[]");
@@ -168,6 +168,10 @@ try {
     assert.equal(response.statusCode,200,response.body);
     const own = [0,3].map(positionIndex=>({positionIndex,name:"Audio",contactId:people[0],absent:true,overlap:false}));
     assert.equal(response.json().incomplete,false);
+    const revision = response.json().rosterRevision;
+    assert.ok(revision);
+    await db.query("UPDATE service_events SET updated_at=updated_at+interval '1 microsecond' WHERE id=$1",[service]);
+    assert.notEqual((await warning({manager:"yes"})).json().rosterRevision,revision);
     assert.deepEqual(response.json().conflicts,own);
     const enabled = isServerModuleEnabled("event-absences");
     try {

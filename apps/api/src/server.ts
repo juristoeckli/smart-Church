@@ -911,6 +911,7 @@ app.addHook("onClose", async () => { realtime.close(); });
 
 
 type ServiceEventRow = {
+  roster_revision?: string;
   responsible_contact_id?: string | null;
   archived_responsibles?: ServiceEvent["archivedResponsibles"];
   responsible_contact_ids?: string[];
@@ -4112,7 +4113,7 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
   if (!selectedDepartmentId) return reply;
   const canManageRegistrations = request.activeDepartmentRole === "site_admin" || (request.activeDepartmentPermissions ?? []).includes("events_manage");
   const result = await pool.query<ServiceEventRow>(
-    `SELECT id, title, kind, event_date::text, is_all_day, to_char(start_time, 'HH24:MI') AS start_time,
+    `SELECT id, title, kind, event_date::text, is_all_day, extract(epoch FROM updated_at)::text AS roster_revision, to_char(start_time, 'HH24:MI') AS start_time,
             CASE WHEN end_time IS NULL THEN NULL ELSE to_char(end_time, 'HH24:MI') END AS end_time,
             location, description, description_markdown, room, asset_ids, positions, time_plan, shared_agenda_source_id, ${serviceEventAgendaTitleSql},
             ($2::boolean AND ${activeChurchToolsAttachmentLinkSql}) AS churchtools_attachment_source,
@@ -4241,7 +4242,7 @@ app.get<{ Querystring: { eventId?: string; openDuties?: boolean } }>("/api/event
     const canViewAttachments = !row.source_system && !row.cancelled_at && linkedContact.rows[0]?.active_contact
       && positions.some((position, index) => position.canRespond && position.responseStatus !== "declined"
         && identifiableAssignment(row.positions?.[index]));
-    return { ...visibleEvent, ...(canViewAttachments ? { canViewAttachments: true } : {}),
+    return { ...visibleEvent, ...(canManageRegistrations ? { rosterRevision: row.roster_revision } : {}), ...(canViewAttachments ? { canViewAttachments: true } : {}),
       ...(row.churchtools_attachment_source ? { churchToolsAttachmentSource: true } : {}),
       ...(churchToolsSavedFiles.has(event.id) ? { churchToolsSavedAttachmentSource: true } : {}),
       ...(canFillEventRoles ? { canFillEventRoles: true } : {}),

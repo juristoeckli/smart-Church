@@ -80,7 +80,7 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     await preview([overlapping],later.revision);
     console.log("PASS bulk preview overlap, subset, room and stale revision protection");
     await db.query(`
-      ALTER TABLE service_events ADD updated_at timestamptz;
+      ALTER TABLE service_events ADD IF NOT EXISTS updated_at timestamptz;
       ALTER TABLE event_position_responses ADD responded_at timestamptz, ADD last_confirmed_reminder_email_sent_at timestamptz,
         ADD last_unanswered_reminder_email_sent_at timestamptz;
       ALTER TABLE event_staffing_request_history ADD id uuid, ADD contact_name text, ADD position_index int,

@@ -1,7 +1,7 @@
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage } from "./i18n";
 import type { ServiceEvent } from "@smart-church/contracts";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 type Range = { startsOn: string; endsOn: string };
 type Row = Range & { id: string; startsAt?: string; endsAt?: string; startsAtUtc?: string; endsAtUtc?: string };
@@ -177,6 +177,7 @@ export function VolunteerAvailability({ departmentId, csrfToken, t, onChanged }:
 }
 
 type ReviewProps = {
+  onReload: (signal: AbortSignal) => Promise<void>;
   departmentId: string;
   schedule: readonly ServiceEvent[];
   onOpenSlot: (event: ServiceEvent, index: number) => void;
@@ -219,9 +220,11 @@ export function MarkedAvailabilityReview({ marked, ...props }: ReviewProps & { m
   </details>;
 }
 
-export function EventVolunteerAvailabilityWarning({ departmentId, event, schedule, onOpenSlot, t, review }: ReviewProps & {
+export function EventVolunteerAvailabilityWarning({ departmentId, event, schedule, onOpenSlot, onReload, t, review }: ReviewProps & {
   event: ServiceEvent; review?: boolean;
 }) {
+  const [stale, setStale] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
   const eventId = event.id;
   const [retry, setRetry] = useState(0);
@@ -230,6 +233,7 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
     duties?: { eventId: string; positionIndex: number; name: string }[] }>>([]);
   useEffect(() => {
     const controller = new AbortController();
+    setStale(false);
     setConflicts([]);
     setLoading(true);
     setIncomplete(false);
@@ -239,6 +243,7 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
         if (!response.ok) return setIncomplete(true);
         const data = await response.json();
         if (controller.signal.aborted) return;
+        if (event.rosterRevision && data?.rosterRevision && event.rosterRevision !== data.rosterRevision) return setStale(true);
         if (!Array.isArray(data?.conflicts)) return setIncomplete(true);
         const valid = data.conflicts.filter((item: { positionIndex?: number; name?: string } | null) =>
           item && typeof item.name === "string" && typeof item.positionIndex === "number"
@@ -261,6 +266,22 @@ export function EventVolunteerAvailabilityWarning({ departmentId, event, schedul
     fr: ["Absence", "Autre service en même temps"],
     it: ["Assenza", "Turno sovrapposto"],
   }[getActiveLanguage()];
+  const refreshController = useRef<AbortController | null>(null);
+  useEffect(() => () => refreshController.current?.abort(), []);
+  if (stale) {
+    const [message, refresh] = {
+      en: ["This event changed. Reload the roster to check availability.", "Reload roster"],
+      de: ["Der Anlass wurde geändert. Für die Prüfung den Dienstplan neu laden.", "Dienstplan neu laden"],
+      fr: ["Cet événement a changé. Rechargez le planning pour vérifier les disponibilités.", "Recharger le planning"],
+      it: ["Evento modificato. Ricarica i turni per verificare le disponibilità.", "Ricarica turni"],
+    }[getActiveLanguage()];
+    return <p role="status">{message} <button type="button" disabled={refreshing} className="button button-quiet"
+      onClick={() => {
+        setRefreshing(true);
+        refreshController.current = new AbortController();
+        void onReload(refreshController.current.signal).finally(() => setRefreshing(false));
+      }}>{refresh}</button></p>;
+  }
   if (review && (loading || (!incomplete && !conflicts.length))) {
     const [checking, clear] = {
       en: ["Checking availability…", "No conflicts found"],
