@@ -73,7 +73,15 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   }[getActiveLanguage()];
   const links = { linked, imported, unlinked };
   const includeLinked = !filters.link || filters.link === "linked";
-  const previous = includeLinked && showPrevious ? previousVolunteers(history, events, contacts, matchesCategory, today, filters) : [];
+  const [minimumDays, setMinimumDays] = useState("");
+  const [sinceLabel, daysLabel, exportPrevious] = {
+    en: ["Minimum days since last confirmed duty", "Days since last confirmed duty", "Export previous volunteers"],
+    de: ["Mindestens so viele Tage seit dem letzten bestätigten Dienst", "Tage seit dem letzten bestätigten Dienst", "Frühere Mitarbeitende exportieren"],
+    fr: ["Minimum de jours depuis le dernier service confirmé", "Jours depuis le dernier service confirmé", "Exporter les anciens bénévoles"],
+    it: ["Giorni minimi dall’ultimo turno confermato", "Giorni dall’ultimo turno confermato", "Esporta volontari precedenti"],
+  }[getActiveLanguage()];
+  const previous = includeLinked && showPrevious ? previousVolunteers(history, events, contacts, matchesCategory, today, filters)
+    .filter(person => person.daysSince >= Number(minimumDays)) : [];
   const [summary, setSummary] = useState(false);
   const [minimumDaily, setMinimumDaily] = useState("");
   const [peakLabel, minimumDailyLabel, peakHelp] = {
@@ -188,12 +196,22 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       [person.name, print ? formatUserDate(event.eventDate) : event.eventDate, event.title, category, role, t[status], links[person.link]]));
   }
 
+  function exportPreviousVolunteers() {
+    downloadCsv("previous-volunteers.csv", [
+      [...t.columns.slice(0, 5), daysLabel],
+      ...previous.map(({ name, last, daysSince }) =>
+        [name, last.event.eventDate, last.event.title, last.category, last.role, String(daysSince)]),
+    ]);
+  }
   function exportWorkload() {
-    const csv = "\uFEFF" + [columns, ...reportRows(false)].map(row => row.map(csvCell).join(",")).join("\r\n");
+    downloadCsv("volunteer-workload.csv", [columns, ...reportRows(false)]);
+  }
+  function downloadCsv(filename: string, rows: readonly (readonly string[])[]) {
+    const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "volunteer-workload.csv";
+    link.download = filename;
     document.body.append(link);
     link.click();
     link.remove();
@@ -256,7 +274,7 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setMinimumDays(""); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
@@ -280,9 +298,14 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     <details hidden={!includeLinked} onToggle={event => setShowPrevious(event.currentTarget.open)}>
       <summary>{previousTitle}{showPrevious && " (" + previous.length + ")"}</summary>
       <p>{previousHelp}</p>
-      <ul>{previous.map(({ id, name, last }) => <li key={id}>
+      <label>{sinceLabel}<input type="number" min={0} step={1} value={minimumDays}
+        onChange={event => setMinimumDays(event.currentTarget.value)} /></label>
+      <button type="button" className="button button-secondary" disabled={!previous.length}
+        onClick={exportPreviousVolunteers}><Download size={15} />{exportPrevious}</button>
+      <ul>{previous.map(({ id, name, last, daysSince }) => <li key={id}>
         <strong data-no-translate>{name}</strong>
-        <span>{formatUserDate(last.event.eventDate)} · <span data-no-translate>{last.role}</span></span>
+        <span>{daysLabel} · {daysSince}</span>
+        <span>{formatUserDate(last.event.eventDate)} {last.event.isAllDay ? "" : last.event.startTime} · <span data-no-translate>{last.role}</span></span>
         {openPerson && <button type="button" className="button button-secondary" onClick={() => openPerson(id)}>{t.profile}</button>}
         <button type="button" className="button button-secondary" data-no-translate onClick={() => onOpenEvent(last.event, { contactId: id, role: last.role, roleNumber: last.index + 1 })}>{last.event.title}</button>
       </li>)}</ul>

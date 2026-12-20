@@ -79,5 +79,25 @@ if (!(await blob.text()).includes("Share of events with matching roles (n=7)")) 
 click("Reset filters");
 await tick();
 if (!header(7).textContent.includes("n=8")) throw Error("Basis not reset");
+const history = [1, 31].map((day, i) => ({ ...events[0], id: "past" + i, title: "Prior " + i,
+  eventDate: "2026-12-" + String(day).padStart(2, "0"),
+  positions: [{ name: "Audio", contactId: contacts[i].id, responseStatus: "accepted" }] }));
+root.render(<VolunteerWorkload key="previous" events={[events.at(-1)]} history={history} today="2027-01-01"
+  contacts={contacts} matchesCategory={() => true} onOpenEvent={event => { opened = event.id; }} onNotice={() => {}} />);
+await tick();
+[...document.querySelectorAll("summary")].find(el => el.textContent.includes("Previous volunteers")).click();
+await tick();
+const days = label("Minimum days").querySelector("input");
+Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(days, "31");
+days.dispatchEvent(new Event("input", { bubbles: true }));
+await tick();
+click("Export previous volunteers");
+const previous = await blob.text();
+if (!previous.includes("Lee Example") || previous.includes("Pat Example") || !previous.includes("2026-12-01")) throw Error("Previous volunteer export");
+click("Prior 0");
+if (opened !== "past0") throw Error("Wrong previous duty");
+click("Reset filters");
+await tick();
+if (days.value || !document.body.innerText.includes("Prior 1")) throw Error("Previous filter reset");
 root.unmount();
 document.body.textContent = "PASS workload peak";

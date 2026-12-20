@@ -24,8 +24,11 @@ export function previousVolunteers(
   return buildWorkload(history.filter(event => event.eventDate < today), active, matchesCategory,
     { fromDate: "", toDate: "", query: filters.query, status: "Confirmed" }).flatMap(person => {
       if (!person.contactId || represented.has(person.contactId)) return [];
-      const last = person.rows.reduce((latest, row) => row.event.eventDate > latest.event.eventDate ? row : latest);
-      return [{ id: person.contactId, name: person.name, last }];
+      const last = person.rows.reduce((latest, row) =>
+        (row.event.eventDate.localeCompare(latest.event.eventDate) ||
+          (row.event.startTime ?? "").localeCompare(latest.event.startTime ?? "")) > 0 ? row : latest);
+      const daysSince = (Date.parse(today) - Date.parse(last.event.eventDate)) / 86400000;
+      return [{ id: person.contactId, name: person.name, last, daysSince }];
     }).sort((a, b) => a.last.event.eventDate.localeCompare(b.last.event.eventDate) || a.name.localeCompare(b.name));
 }
 
