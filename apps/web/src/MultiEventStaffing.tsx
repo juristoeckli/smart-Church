@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Contact, ServiceEvent } from "@smart-church/contracts";
 import { conflictingVolunteerSlots, reviewedStaffingSlot } from "./staffing-directory";
+import { printAgendaView } from "./print-agenda-view";
 import { csvCell } from "./service-exports";
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
@@ -195,7 +196,13 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
     fr: ["Exporter l’aperçu visible", "Date, heure et lieu", "Motifs"],
     it: ["Esporta anteprima visibile", "Data, ora e luogo", "Motivi"],
   }[getActiveLanguage()];
-  function exportPreview() {
+  const [printLabel, blockedLabel] = {
+    en: ["Print staffing preview", "Allow pop-ups to print the preview."],
+    de: ["Dienstvorschau drucken", "Zum Drucken bitte Pop-ups erlauben."],
+    fr: ["Imprimer l’aperçu des services", "Autorisez les fenêtres contextuelles pour imprimer."],
+    it: ["Stampa anteprima dei turni", "Consenti le finestre a comparsa per stampare."],
+  }[getActiveLanguage()];
+  function exportPreview(print = false) {
     if (!canReview || busy || review?.key !== key || !displayedRows.length) return;
     const rows = [
       [translate("events.gathering"), detailsLabel, translate("events.multiStaffRole"), translate("events.multiStaffPosition"),
@@ -210,6 +217,21 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
           translate(statusKey[row.status]), reasons, row.pendingSwaps ?? 0];
       }),
     ];
+    if (print) {
+      const table = document.createElement("table");
+      const body = table.createTBody();
+      rows.forEach((values, index) => {
+        const row = (index ? body : table.createTHead()).insertRow();
+        for (const value of values) {
+          const cell = document.createElement(index ? "td" : "th");
+          cell.textContent = String(value ?? "");
+          row.append(cell);
+        }
+      });
+      const context = displayedRows.length + " / " + previewRows.length;
+      if (!printAgendaView(table, printLabel, context)) window.alert(blockedLabel);
+      return;
+    }
     const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -385,7 +407,9 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
           {({ en: "Show only exceptions and pending swaps", de: "Nur Ausnahmen und offene Tauschanfragen", fr: "Exceptions et échanges en attente uniquement", it: "Solo eccezioni e scambi in sospeso" })[getActiveLanguage()]} ({needsReview.length}/{previewRows.length})
         </label>}
         {review.key === key && displayedRows.length > 0 && <button className="button button-secondary" type="button"
-          disabled={Boolean(busy) || !canReview} onClick={exportPreview}>{exportLabel} · CSV ({displayedRows.length})</button>}
+          disabled={Boolean(busy) || !canReview} onClick={() => exportPreview()}>{exportLabel} · CSV ({displayedRows.length})</button>}
+        {review.key === key && displayedRows.length > 0 && <button className="button button-secondary" type="button"
+          disabled={Boolean(busy) || !canReview} onClick={() => exportPreview(true)}>{printLabel} ({displayedRows.length})</button>}
         {filteredReview && <p role="status">Show all dates to apply assignments.</p>}
         <div className="table-scroll"><table className="people-table">
           <thead><tr><th scope="col">{translate("events.gathering")}</th><th scope="col">{translate("events.multiStaffPosition")}</th><th scope="col">{translate("events.multiStaffResult")}</th></tr></thead>
