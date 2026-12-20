@@ -2,13 +2,23 @@ import { isServerModuleEnabled, setServerModuleEnabled } from "../src/modules/mo
 import Fastify from "fastify";
 import { archivedResponsiblesSql, confirmedResponsibleChanges } from "../src/service-responsible-counts.ts";
 import { registerEventSongUsageReviewRoutes } from "../src/event-song-usage-review.ts";
-import { loadEventStaffMail, loadStaffSongLists } from "../src/modules/notifications/event-staff-mail.ts";
+import { loadEventStaffMail, loadStaffSongLists, staffMailActions, staffEventLinkPreview } from "../src/modules/notifications/event-staff-mail.ts";
 import { prepareWorshipAgendaWrite, sanitizeWorshipAgendaSongs } from "../src/worship-agenda-song-access.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
 export async function checkServicePlanReport(db, reports, dept, eventId, worksheet, people, reportMember) {
   const song = randomUUID(), arrangement = randomUUID(), foreign = randomUUID();
+  const roster = new Map([eventId, foreign].map(id => [id, {
+    title: "Same service", hasAgenda: id === eventId, staffIds: new Set([song]),
+  }]));
+  const links = staffMailActions(roster, [eventId, foreign], song, true, "https://example.org", dept, new Set([foreign]));
+  assert.deepEqual(staffEventLinkPreview([eventId, foreign], links), [
+    { eventId, agenda: true, attachments: false },
+    { eventId: foreign, agenda: false, attachments: true },
+  ]);
+  assert.deepEqual(staffEventLinkPreview([eventId], []), [{ eventId, agenda: false, attachments: false }]);
+  console.log("PASS staff mail preview reports only generated links per event");
   const archived = await db.query(`WITH service_events AS (
     SELECT $1::uuid AS department_id,$2::uuid AS responsible_contact_id,ARRAY[$2,$3,$4]::uuid[] AS additional_responsible_contact_ids,
       ARRAY[$2,$5]::uuid[] AS churchtools_responsible_contact_ids

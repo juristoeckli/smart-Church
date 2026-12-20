@@ -24,7 +24,7 @@ import { cleanLocalDateTime } from "../../calendar-occurrences.js";
 import type { PoolClient } from "pg";
 import { calendarAppointmentActionLabel, renderNotificationEmail, type NotificationEmailTemplate } from "./email-templates.js";
 import { getAnnouncementAudienceCounts, getAnnouncementRecipientIds, type AnnouncementAudience } from "./announcement-audience.js";
-import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, loadStaffEmailRecipients, loadStaffSongLists, staffMailActions, staffSongListText, staffSongSections, type EventStaffMailScope } from "./event-staff-mail.js";
+import { eventStaffMailOrigin, loadEventStaffMail, loadStaffAttachmentEvents, loadStaffEmailRecipients, loadStaffSongLists, staffMailActions, staffEventLinkPreview, staffSongListText, staffSongSections, type EventStaffMailScope } from "./event-staff-mail.js";
 import type { StaffEmailRecipient } from "./staff-email-format.js";
 import { createStaffPreviewToken, matchesStaffPreviewToken, normalizeStaffEmailScope, staffPreviewReceipt, selectStaffSample, staffRecipientEvents, type RecipientEvents } from "./event-staff-preview.js";
 import { currentServiceDutyNoticeSql, dutyNoticeTextSql, latestServiceDutyNotice, loadCurrentServiceDutyNotice,
@@ -1470,14 +1470,15 @@ CREATE TABLE IF NOT EXISTS module_notification_duty_request_reminders (
       const requestedSample = request.body.eventStaff?.sampleContactId;
       const sampleRecipient = selectStaffSample(staff?.recipients ?? [], requestedSample);
       if (requestedSample && !sampleRecipient) return reply.code(409).send({ error: "This recipient is unavailable. Preview the staff list again." });
-      const staffDeliveries: { contactId: string; eventIds: string[]; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[] = [];
+      const staffDeliveries: { contactId: string; eventIds: string[]; eventLinks: ReturnType<typeof staffEventLinkPreview>; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[] = [];
       const countsByRecipient = { agendaLinkCount: 0, attachmentLinkCount: 0, songListCount: 0 };
       for (const recipient of staff?.recipients ?? []) {
         const { actions, songSections } = recipient;
         const songCount = songSections?.reduce((sum, section) => sum + section.songs.length, 0) ?? 0;
         countsByRecipient.songListCount = Math.max(countsByRecipient.songListCount, songCount);
         const attachmentLinks = actions.filter(({ url }) => url.endsWith("/attachments")).length;
-        if (recipient.contact_id) staffDeliveries.push({ contactId: recipient.contact_id, eventIds: recipient.scope.eventIds, agendaLinkCount: actions.length - attachmentLinks,
+        if (recipient.contact_id) staffDeliveries.push({ contactId: recipient.contact_id, eventIds: recipient.scope.eventIds,
+          eventLinks: staffEventLinkPreview(recipient.scope.eventIds, actions), agendaLinkCount: actions.length - attachmentLinks,
           attachmentLinkCount: attachmentLinks, songListCount: songCount });
         countsByRecipient.attachmentLinkCount = Math.max(countsByRecipient.attachmentLinkCount, attachmentLinks);
         countsByRecipient.agendaLinkCount = Math.max(countsByRecipient.agendaLinkCount, actions.length - attachmentLinks);

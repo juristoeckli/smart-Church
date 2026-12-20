@@ -19,7 +19,8 @@ const filterLabels = {
 
 type Preview = {
   sampleContactId?: string;
-  staffDeliveries?: { contactId: string; eventIds?: string[]; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[];
+  staffDeliveries?: { contactId: string; eventIds?: string[];
+    eventLinks?: { eventId: string; agenda: boolean; attachments: boolean }[]; agendaLinkCount: number; attachmentLinkCount: number; songListCount: number }[];
   emailEligibleCount: number;
   emailConfigured: boolean;
   sampleEmail: { subject: string; text: string; html?: string };
@@ -189,6 +190,19 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
   });
   const confirmedPreview = preview?.requestKey === requestKey ? preview : undefined;
   const deliveries = confirmedPreview?.staffDeliveries;
+  const [agendaYes, agendaNo, filesYes, filesNo] = {
+    en: ["Run sheet included", "No run sheet link", "Attachment link included", "No attachment link"],
+    de: ["Ablaufplan verlinkt", "Kein Link zum Ablaufplan", "Anhänge verlinkt", "Kein Link zu Anhängen"],
+    fr: ["Lien vers le programme inclus", "Sans lien vers le programme", "Lien vers les pièces jointes inclus", "Sans lien vers les pièces jointes"],
+    it: ["Link alla scaletta incluso", "Nessun link alla scaletta", "Link agli allegati incluso", "Nessun link agli allegati"],
+  }[getActiveLanguage()];
+  function linkSummary(row: NonNullable<Preview["staffDeliveries"]>[number] | undefined, eventId: string) {
+    const links = row?.eventLinks?.find(entry => entry.eventId === eventId);
+    if (!links) return null;
+    const text = [includeAgendaLinks && (links.agenda ? agendaYes : agendaNo),
+      includeAttachmentLinks && (links.attachments ? filesYes : filesNo)].filter(Boolean).join(" · ");
+    return text ? <small> · {text}</small> : null;
+  }
   const missing = deliveries ? personIds.filter(id => !deliveries.some(row => row.contactId === id)) : [];
   const [byEvent, chosenLabel, eligibleLabel, noSelection, noDelivery, pendingCheck] = {
     en: ["Recipients by event", "Selected", "Can receive email", "No recipients selected", "No eligible recipients", "Preview to check eligibility"],
@@ -461,6 +475,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
                 ? eligibleLabel + " (" + eligible.length + ")" : noDelivery : pendingCheck}</p>
               <ul>{ids.map(id => <li key={id}>
                 <span data-no-translate>{recipientName(id)} · {duties.get(id)?.get(item.id)?.join(", ")}</span>
+                {eligible?.includes(id) && linkSummary(deliveries?.find(row => row.contactId === id), item.id)}
                 {eligible && !eligible.includes(id) && <strong> · {{ en: "Cannot receive this email", de: "E-Mail nicht zustellbar", fr: "Envoi impossible", it: "Invio non disponibile" }[getActiveLanguage()]}</strong>}
               </li>)}</ul>
             </>}
@@ -532,7 +547,7 @@ export function ServiceStaffEmail({ event, events, contacts, departmentId, csrfT
             <strong data-no-translate>{recipientName(row.contactId)}</strong>
             {row.eventIds?.map(id => {
               const selectedEvent = selectedEvents.find(candidate => candidate.id === id);
-              return selectedEvent && <div key={id} data-no-translate>{eventLabel(selectedEvent)}</div>;
+              return selectedEvent && <div key={id}><span data-no-translate>{eventLabel(selectedEvent)}</span>{linkSummary(row, id)}</div>;
             })}
             {includeAgendaLinks && <span> · Run sheets ({row.agendaLinkCount})</span>}
             {includeAttachmentLinks && <span> · Attachment links ({row.attachmentLinkCount})</span>}

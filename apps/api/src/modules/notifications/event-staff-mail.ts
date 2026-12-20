@@ -201,6 +201,18 @@ export function eventStaffMailOrigin(configuredOrigin?: string | null) {
   }
 }
 
+/** Use the generated actions, so a missing origin or access restriction never promises a link. */
+export function staffEventLinkPreview(eventIds: readonly string[], actions: readonly { url: string }[]) {
+  return eventIds.map(eventId => {
+    const suffix = "/" + eventId.toLowerCase();
+    return {
+      eventId,
+      agenda: actions.some(action => action.url.endsWith(suffix)),
+      attachments: actions.some(action => action.url.endsWith(suffix + "/attachments")),
+    };
+  });
+}
+
 export function staffMailActions(
   events: ReadonlyMap<string, EventStaffMail>,
   eventIds: readonly string[],
