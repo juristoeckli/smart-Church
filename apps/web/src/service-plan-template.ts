@@ -1,5 +1,28 @@
 import type { CreateServiceEvent, ServiceEvent, ServicePlanTemplate, ServicePosition } from "@smart-church/contracts";
 
+/** Keep existing slots in place so saved responses and guest assignments stay attached. */
+export function templateRoster(current: ServicePosition[], slots: ServicePlanTemplate["positions"], editing: boolean) {
+  if (!slots.length) return current;
+  const preserve = editing || current.some(row => row.contactId || row.guestAssigneeName?.trim());
+  const result = preserve ? [...current] : [];
+  const used = new Set<number>();
+  const key = (value: string) => value.trim().normalize("NFC").toLowerCase();
+  for (const slot of slots) {
+    const index = preserve ? current.findIndex((row, i) => !used.has(i) && (slot.staffingRoleId
+      ? row.staffingRoleId === slot.staffingRoleId && key(row.name) === key(slot.name)
+      : key(row.name) === key(slot.name))) : -1;
+    if (index >= 0) {
+      used.add(index);
+      continue;
+    }
+    result.push({ name: slot.name, staffingRoleId: slot.staffingRoleId,
+      ...(slot.category?.trim() ? { category: slot.category.trim() } : {}),
+      ...(slot.swapAllowed === false ? { swapAllowed: false } : {}),
+      ...(slot.qualificationIds?.length ? { qualificationIds: [...slot.qualificationIds] } : {}) });
+  }
+  return result;
+}
+
 type TemplateSource = Pick<ServiceEvent, "agendaTitle" | "title" | "timePlan"> & {
   positions?: ReadonlyArray<Pick<ServicePosition, "name" | "category" | "qualificationIds" | "swapAllowed" | "staffingRoleId">>;
 };

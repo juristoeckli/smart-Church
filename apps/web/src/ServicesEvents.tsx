@@ -91,7 +91,7 @@ import { MarkedEventCancellation } from "./MarkedEventCancellation";
 import { MarkedStaffingRefresh } from "./modules/churchtools-sync/MarkedStaffingRefresh";
 import { EventStaffingRefresh, type StaffingRefreshReport } from "./modules/churchtools-sync/EventStaffingRefresh";
 
-import { templateFromEventDraft, templateFromServiceAgenda } from "./service-plan-template";
+import { templateFromEventDraft, templateFromServiceAgenda, templateRoster } from "./service-plan-template";
 import { SaveEventDraftTemplate } from "./SaveEventDraftTemplate";
 import { serviceTemplateLabel } from "./service-plan-template-metadata";
 
@@ -1462,9 +1462,19 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
     || Boolean(editingEvent && calendarIndex?.eventsByCalendar.get(template.calendarId)?.has(editingEvent.id)));
 
   function applyServicePlanTemplate(templateId: string, form?: HTMLFormElement | null) {
-    setSelectedPlanTemplateId(templateId);
     const template = availablePlanTemplates.find((item) => item.id === templateId);
-    if (!template) return;
+    if (!template) { setSelectedPlanTemplateId(""); return; }
+    const nextPositions = templateRoster(positions, template.positions, Boolean(editingEvent || timePlan.length));
+    if (nextPositions.length > 40) {
+      onNotice({
+        en: "This template would exceed 40 positions. Remove unused positions before applying it.",
+        de: "Diese Vorlage würde 40 Dienste überschreiten. Entferne zuerst ungenutzte Dienste.",
+        fr: "Ce modèle dépasserait 40 postes. Retirez d’abord les postes inutilisés.",
+        it: "Questo modello supererebbe 40 ruoli. Rimuovi prima i ruoli inutilizzati.",
+      }[getActiveLanguage()]);
+      return;
+    }
+    setSelectedPlanTemplateId(templateId);
     if (!editingEvent) {
       if (form && template.eventDefaults) applyServiceEventDefaults(form, template.eventDefaults, isAllDay);
       if (template.eventDefaults?.descriptionMarkdown || template.eventDefaults?.description) {
@@ -1477,19 +1487,11 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
       setLocalResponsibleContactIds([...templatePeople].filter(id => activePeople.has(id)));
       setDelegateStaffingByDefault(template.eventDefaults?.delegateStaffing === true);
     }
-    setTimePlanRaw(template.items.map(({ agendaItemId: _itemId, sourceOffsetMinutes: _sourceOffsetMinutes,
+    if (template.items.length) setTimePlanRaw(template.items.map(({ agendaItemId: _itemId, sourceOffsetMinutes: _sourceOffsetMinutes,
       songRestricted: _songRestricted, ...item }) => (
         item.durationMinutes === 0 && !item.songId ? { ...item, durationMinutes: undefined } : item
       )));
-    const matched = new Set<number>();
-    setPositions(template.positions.map((position) => {
-      const previousIndex = positions.findIndex((item, index) => !matched.has(index) && (position.staffingRoleId
-        ? item.staffingRoleId === position.staffingRoleId
-        : !item.staffingRoleId && item.name.trim().toLocaleLowerCase() === position.name.trim().toLocaleLowerCase()));
-      if (previousIndex >= 0) matched.add(previousIndex);
-      const previous = positions[previousIndex];
-      return { name: position.name, staffingRoleId: position.staffingRoleId, ...(position.category?.trim() ? { category: position.category.trim() } : {}), ...(previous?.contactId ? { contactId: previous.contactId } : {}), ...(previous?.guestAssigneeName ? { guestAssigneeName: previous.guestAssigneeName } : {}), ...(position.swapAllowed === false || previous?.swapAllowed === false ? { swapAllowed: false } : {}), ...(position.qualificationIds?.length ? { qualificationIds: [...position.qualificationIds] } : {}) };
-    }));
+    setPositions(nextPositions);
   }
 
   function eventVolunteerOptions(position: ServicePosition) {
@@ -2642,7 +2644,12 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
           !editingEvent.cancelledAt && canEmailAssignedStaff([editingEvent], contacts) &&
           <ServiceStaffEmail key={"mail:" + departmentId + ":" + editingEvent.id} event={editingEvent}
             events={[editingEvent]} contacts={contacts} departmentId={departmentId} csrfToken={csrfToken} fromEditor />}
-        <form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{availablePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value, event.currentTarget.form)}><option value="">{translate("events.chooseTemplate")}</option>{availablePlanTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : translate("events.selectPlanTemplate")}</small></label>}
+        <form key={editingEvent?.id ?? "new-event"} onSubmit={saveEvent}>{availablePlanTemplates.length > 0 && <label className="event-plan-template-select">{translate("events.planTemplate")}<select disabled={Boolean(editingEvent?.agendaStatus?.locked)} value={selectedPlanTemplateId} onChange={(event) => applyServicePlanTemplate(event.target.value, event.currentTarget.form)}><option value="">{translate("events.chooseTemplate")}</option>{availablePlanTemplates.map(template => <option key={template.id} value={template.id}>{serviceTemplateLabel(template)}</option>)}</select><small>{editingEvent?.agendaStatus?.locked ? "Reopen and unlock the service plan before applying a template." : editingEvent || timePlan.length || positions.some(row => row.contactId || row.guestAssigneeName?.trim()) ? {
+          en: "Keeps existing positions and adds missing slots. Only templates with plan items replace the run sheet.",
+          de: "Bestehende Dienste bleiben erhalten, fehlende werden ergänzt. Nur Vorlagen mit Ablaufpunkten ersetzen den Ablauf.",
+          fr: "Les postes existants sont conservés et les postes manquants ajoutés. Seul un programme non vide remplace le déroulement.",
+          it: "Mantiene i ruoli esistenti e aggiunge quelli mancanti. Solo un programma non vuoto sostituisce la scaletta.",
+        }[getActiveLanguage()] : translate("events.selectPlanTemplate")}</small></label>}
         <label>{translate("events.titleField")}<input name="title" autoFocus required maxLength={160} defaultValue={editingEvent?.title ?? ""} placeholder={translate("events.titlePlaceholder")} /></label>
         <div className="form-row"><label>{translate("events.typeField")}<select name="kind" defaultValue={editingEvent?.kind ?? "service"}>{eventKinds.map((kind) => <option value={kind.value} key={kind.value}>{translate(kind.label)}</option>)}</select></label><label>{translate("events.locationBuilding")}<input name="location" required maxLength={160} defaultValue={editingEvent?.location ?? departmentLocation} placeholder={translate("events.locationPlaceholder")} /></label><label>{translate("events.roomField")}<input maxLength={160} value={room} onChange={(event) => setRoom(event.target.value)} placeholder={translate("events.roomPlaceholder")} /></label></div>
         <ServiceResponsiblePeopleFields contacts={contacts} ids={localResponsibleContactIds} onChange={setLocalResponsibleContactIds}

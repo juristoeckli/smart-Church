@@ -1,5 +1,23 @@
 import assert from "node:assert/strict";
-import { templateFromEventDraft, templateFromServiceAgenda } from "../src/service-plan-template.ts";
+import { templateFromEventDraft, templateFromServiceAgenda, templateRoster } from "../src/service-plan-template.ts";
+
+const roster = [
+  { name: "Band", contactId: "one", staffingRoleId: "music", swapAllowed: false },
+  { name: "Audio", guestAssigneeName: "Guest", category: "Production" },
+  { name: "Pastor", contactId: "two" },
+];
+const slots = [{ name: "Audio" }, { name: "Band", staffingRoleId: "music" },
+  { name: "Band", staffingRoleId: "music" }, { name: "Video", qualificationIds: ["camera"] }];
+const merged = templateRoster(roster, slots, true);
+assert.deepEqual(merged.slice(0, 3), roster);
+assert.deepEqual(merged.slice(3).map(row => row.name), ["Band", "Video"]);
+assert.deepEqual(templateRoster(merged, slots, true), merged);
+assert.deepEqual(templateRoster(roster, slots, false), merged);
+assert.equal(templateRoster(roster, [], true), roster);
+assert.deepEqual(templateRoster([{ name: "Default" }], slots, false).map(row => row.name), slots.map(row => row.name));
+assert.equal(templateRoster(roster, [{ name: "Band", staffingRoleId: "different" }], true).length, 4);
+merged[4].qualificationIds.push("extra");
+assert.deepEqual(slots[3].qualificationIds, ["camera"]);
 
 const source = {
   id: "event",
