@@ -4329,6 +4329,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           return reply.code(502).send({ code: "role_catalog_unavailable",
             error: "ChurchTools service definitions are unavailable. Check the integration’s service permissions." });
         }
+        const positionsChanged = Boolean(imported || filled || result.redacted || result.adopted || result.contactsLinked || result.responsesUpdated || result.identityChanged);
         const expected = request.headers["x-staffing-revision"];
         const revision = compare || expected !== undefined ? createHash("sha256").update(JSON.stringify([
           dept, eventId, config.instance_url, config.encrypted_login_token, current.source_id, current.source_system,
@@ -4346,7 +4347,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
             uncategorized[reason] = (uncategorized[reason] ?? 0) + 1;
           }
           await db.query("ROLLBACK");
-          return { revision, roles, uncategorized, sourcePositions: candidates.length, savedPositions: previous.length,
+          return { revision, roles, uncategorized, positionsChanged, reopened: result.reopened, sourcePositions: candidates.length, savedPositions: previous.length,
             proposedPositions: result.positions.length, catalog, imported, filled, reviewRequired,
             redacted: result.redacted, contactsLinked: result.contactsLinked, responsesUpdated: result.responsesUpdated };
         }
@@ -4362,7 +4363,7 @@ export function registerModuleRoutes(app: FastifyInstance, deps: ModuleServerCon
           if (stale.rowCount) redacted = new Set([...stale.rows.map(row => row.position_index),
             ...concealedIndexes.filter(index => result.positions[index] !== previous[index])]).size;
         }
-        if (imported || filled || result.redacted || result.adopted || result.contactsLinked || result.responsesUpdated || result.identityChanged) {
+        if (positionsChanged) {
           await db.query("UPDATE service_events SET positions=$3::jsonb,updated_at=now() WHERE id=$1 AND department_id=$2",
             [eventId, dept, JSON.stringify(result.positions)]);
           await queueChurchToolsMappedStaffingWatchChanges(db, {

@@ -326,6 +326,7 @@ try {
   assert.equal(comparison.statusCode,200,comparison.body);
   assert.match(comparison.headers["cache-control"],/no-store/);
   assert.equal(comparison.json().filled,1);
+  assert.equal(comparison.json().positionsChanged,true);
   assert.equal(comparison.json().roles.find(row=>row.role==="Pastor").source,1);
   assert.doesNotMatch(comparison.body,/Recovered|92401|contactId|staffingRef|sourceAssigneeName/i);
   assert.deepEqual(await roster(event),unresolvedRoster);
@@ -396,7 +397,10 @@ try {
   unresolvedRoster[pastorIndex].sourceResponseStatus = "accepted";
   await query("UPDATE service_events SET positions=$2 WHERE id=$1",[event,JSON.stringify(unresolvedRoster)]);
   events[0].eventServices[0] = {id:41,serviceId:1,isValid:true};
-  const opening = (await compare({admin:"yes"})).json().roles.find(row=>row.role==="Pastor").coverage;
+  const openingPreview = (await compare({admin:"yes"})).json();
+  assert.equal(openingPreview.reopened,1);
+  assert.equal(openingPreview.positionsChanged,true);
+  const opening = openingPreview.roles.find(row=>row.role==="Pastor").coverage;
   assert.equal(opening.source.vacant,1);
   assert.equal(opening.saved.unverified,1);
   assert.equal(opening.proposed.vacant,1);
@@ -405,6 +409,7 @@ try {
   assert.equal(reopened.json().reopened,1,reopened.body);
   assert.equal(reopened.json().status,"updated");
   const vacancy = (await roster(event))[pastorIndex];
+  assert.equal((await compare({admin:"yes"})).json().positionsChanged,false);
   assert.equal(vacancy.sourceResponseStatus,undefined);
   assert.equal(vacancy.churchToolsUnresolvedAssignee,undefined);
   assert.equal((await refreshEvent()).json().status,"current");

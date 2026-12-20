@@ -87,6 +87,8 @@ function coverageCell(total: number, coverage?: Coverage) {
 }
 
 export type Comparison = {
+  positionsChanged?: boolean;
+  reopened?: number;
   revision?: string;
   uncategorized?: Record<string, number>;
   roles: { role: string; category: string; source: number; saved: number; proposed: number;
@@ -202,6 +204,7 @@ export function StaffingComparison({ comparison, t }: { comparison: Comparison; 
     </table></div>
     <p>{[[t("New positions"), comparison.imported], [t("Filled positions"), comparison.filled],
       [t("Linked contacts"), comparison.contactsLinked], [t("Response changes"), comparison.responsesUpdated],
+      [{ en: "Reopened positions", de: "Wieder offene Dienste", fr: "Postes rouverts", it: "Posti riaperti" }[getActiveLanguage()], comparison.reopened ?? 0],
       [t("Concealed assignments"), comparison.redacted], [t("Needs review"), comparison.reviewRequired]]
       .map(([label, count]) => label + " " + count).join(" · ")}</p>
   </section>;

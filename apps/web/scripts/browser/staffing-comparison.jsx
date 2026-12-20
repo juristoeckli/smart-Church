@@ -14,7 +14,7 @@ window.fetch = async (url, options = {}) => {
     return Response.json({ code: checked ? "staffing_changed" : "wrong_endpoint" }, { status: 409 });
   }
   return Response.json({
-    revision: "a".repeat(64),
+    revision: "a".repeat(64), positionsChanged: !url.includes("/c/staffing/"), reopened: url.includes("/a/staffing/") ? 1 : 0,
     roles: [
       { role: "Predigt", category: "Programm", source: 2, saved: 1, proposed: 2, reviewReasons: { assigneeChanged: 1 } },
       { role: "Audio", source: 1, saved: 1, proposed: 1 },
@@ -77,6 +77,21 @@ async function check() {
   await tick();
   if (calls.length !== 5 || calls.slice(3).some(([, method]) => method !== "GET") || reloads !== 1)
     throw Error("Retry must compare again without writing");
+  root.render(<MarkedStaffingRefresh events={[...events, { ...events[0], id: "c", title: "Unchanged event" }]}
+    departmentId="site" csrfToken="demo" t={s => s} />);
+  await tick();
+  button("Compare ChurchTools staffing (3)").click();
+  await tick();
+  const filter = document.querySelector("select");
+  filter.value = "changed";
+  filter.dispatchEvent(new Event("change", { bubbles: true }));
+  await tick();
+  if (document.body.innerText.includes("Unchanged event") || !document.body.innerText.includes("Reopened positions 1"))
+    throw Error("Changed filter must isolate the reopened position");
+  button("Apply compared rosters (1)").click();
+  await tick();
+  if (calls.length !== 9 || !calls[8][0].endsWith("/a/staffing/reviewed") || !button("Apply compared rosters (1)"))
+    throw Error("Filtered apply must preserve the unchanged event preview");
   document.body.textContent = "PASS staffing comparison";
 }
 check().catch(error => { document.body.textContent = String(error); });

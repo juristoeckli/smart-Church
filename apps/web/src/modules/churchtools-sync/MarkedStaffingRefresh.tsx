@@ -29,7 +29,7 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
 }) {
   const [reviewed, setReviewed] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>();
-  const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked">("all");
+  const [filter, setFilter] = useState<"all" | "review" | "failed" | "pending" | "checked" | "changed" | "unchanged">("all");
   const [reports, setReports] = useState<Record<string, { comparison?: Comparison; messages: string[]; failed: boolean; needsReview: boolean }>>({});
   const running = useRef<AbortController | null>(null);
   const stop = useRef(false);
@@ -53,6 +53,8 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
   const [results, all, review, pending, checked, recheck] = resultLabels[getActiveLanguage()];
   const groups = {
     all: targets,
+    changed: targets.filter(event => reports[event.id]?.comparison?.positionsChanged === true),
+    unchanged: targets.filter(event => reports[event.id]?.comparison?.positionsChanged === false),
     review: targets.filter(event => reports[event.id]?.needsReview),
     failed: targets.filter(event => reports[event.id]?.failed),
     pending: targets.filter(event => !reports[event.id]),
@@ -62,7 +64,13 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     }),
   };
   const { review: reviewEvents, failed: failedEvents, pending: remaining } = groups;
-  const names = { all, review, failed: failedLabel, pending, checked };
+  const [changed, unchanged] = {
+    en: ["Position changes", "No position changes"],
+    de: ["Dienständerungen", "Keine Dienständerungen"],
+    fr: ["Postes modifiés", "Postes inchangés"],
+    it: ["Turni modificati", "Turni invariati"],
+  }[getActiveLanguage()];
+  const names = { all, review, failed: failedLabel, pending, checked, changed, unchanged };
   const active = groups[filter].length ? filter : "all";
   const ready = groups[active].filter(event => reports[event.id]?.comparison?.revision);
   const applyLabel = { en: "Apply compared rosters", de: "Verglichene Dienstpläne übernehmen",
@@ -116,12 +124,15 @@ export function MarkedStaffingRefresh<T extends RosterTarget>({ events, departme
     {events.length > targets.length && <small>{skipped} · {events.length - targets.length}</small>}
     {!progress && remaining.length < targets.length && <label>{results}
       <select value={active} onChange={e => setFilter(e.currentTarget.value as keyof typeof groups)}>
-        {(Object.keys(groups) as Array<keyof typeof groups>).map(key =>
+        {(Object.keys(groups) as Array<keyof typeof groups>).filter(key =>
+          (key !== "changed" && key !== "unchanged") || groups[key].length > 0).map(key =>
           <option key={key} value={key} disabled={!groups[key].length}>{names[key]} ({groups[key].length})</option>)}
       </select>
     </label>}
     <ol aria-live="polite">{groups[active].map(event => <li key={event.id}>
       {formatUserDate(event.eventDate)} · {event.startTime} · <span data-no-translate>{event.title}</span>
+      {reports[event.id]?.comparison?.positionsChanged !== undefined &&
+        <strong> · {reports[event.id].comparison?.positionsChanged ? changed : unchanged}</strong>}
       {reports[event.id]?.comparison && <StaffingComparison comparison={reports[event.id].comparison!} t={t} />}
       {onOpenPositions && reports[event.id] && !reports[event.id].comparison && <button type="button" className="button button-quiet"
         disabled={Boolean(progress)} onClick={e => onOpenPositions(event, e.currentTarget, report => {
