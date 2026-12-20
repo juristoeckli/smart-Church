@@ -99,7 +99,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
   const [manualSlots, setSlots] = useState<Record<string, number>>({});
   const slots = fixedSlots ?? manualSlots;
   const [issuesOnly, setIssuesOnly] = useState(false);
-  const [review, setReview] = useState<{ key: string; result: Preview }>();
+  const [review, setReview] = useState<{ key: string; result: Preview; changed?: Set<string> }>();
   const [busy, setBusy] = useState<"preview" | "apply">();
   const [error, setError] = useState("");
   const pending = useRef<AbortController | null>(null);
@@ -216,10 +216,26 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
         headers: { "x-department-id": departmentId, "x-csrf-token": csrfToken, "content-type": "application/json" },
         body: JSON.stringify(kind === "preview" ? input : { ...input, expectedRevision: review?.result.revision }),
       });
-      const result = await response.json() as (Preview | Applied) & { error?: string };
+      const result = await response.json() as (Preview | Applied) & { error?: string; preview?: Preview };
       if (controller.signal.aborted) return;
       if (!response.ok) {
-        if (kind === "apply" && response.status === 409) setReview(undefined);
+        if (kind === "apply" && response.status === 409) {
+          const latest = result.preview;
+          if (latest && Array.isArray(latest.rows) && review) {
+            const previous = new Map(review.result.rows.map(row => [row.eventId, JSON.stringify(row)]));
+            const changed = new Set(latest.rows.filter(row => previous.get(row.eventId) !== JSON.stringify(row)).map(row => row.eventId));
+            setIssuesOnly(false);
+            setReview({ key: "", result: latest, changed });
+            setError({
+              en: "Nothing was applied. Check the updated results and preview again before applying.",
+              de: "Nichts übernommen. Aktualisierte Ergebnisse prüfen und die Vorschau erneut öffnen.",
+              fr: "Aucune modification appliquée. Vérifiez les résultats et relancez l’aperçu.",
+              it: "Nessuna modifica applicata. Verifica i risultati e ripeti l’anteprima.",
+            }[getActiveLanguage()]);
+            return;
+          }
+          setReview(undefined);
+        }
         throw new Error(result.error ?? translate("events.multiStaffFailed"));
       }
       if (kind === "preview" && "revision" in result) { setIssuesOnly(false); setReview({ key, result }); }
@@ -342,7 +358,7 @@ export function MultiEventStaffing({ schedule, onOpenSlot, coverageRoleId, fixed
         <div className="table-scroll"><table className="people-table">
           <thead><tr><th scope="col">{translate("events.gathering")}</th><th scope="col">{translate("events.multiStaffPosition")}</th><th scope="col">{translate("events.multiStaffResult")}</th></tr></thead>
           <tbody>{(filteredReview ? needsReview : previewRows).map(row => <tr key={row.eventId}>
-            <th scope="row">{row.title ?? translate("events.multiStaffUnavailable")}{row.eventDate && <small data-no-translate>{eventDetails(row)}</small>}</th>
+            <th scope="row">{review.changed?.has(row.eventId) && <strong>{({ en: "Changed", de: "Geändert", fr: "Modifié", it: "Modificato" })[getActiveLanguage()]} · </strong>}{row.title ?? translate("events.multiStaffUnavailable")}{row.eventDate && <small data-no-translate>{eventDetails(row)}</small>}</th>
             <td>{row.positions && (row.positions.length > 1 || row.status === "choose-slot")
               ? <select aria-label={translate("events.multiStaffPosition") + " · " + (row.title ?? "")}
                   value={slots[row.eventId] ?? (review.key === key ? row.positionIndex : undefined) ?? ""}

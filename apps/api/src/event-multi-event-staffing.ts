@@ -263,7 +263,7 @@ export function registerMultiEventStaffing(app: FastifyInstance, deps: Dependenc
       }
       if ((request.body as ApplyInput).expectedRevision !== reviewed.preview.revision || !reviewed.ready.length) {
         await client.query("ROLLBACK");
-        return reply.code(409).send({ error: "The staffing selection changed or has no eligible slots. Review the preview again." });
+        return reply.header("Cache-Control", "private, no-store").code(409).send({ preview: reviewed.preview, error: "The staffing selection changed or has no eligible slots. Review the preview again." });
       }
       for (const { event, positionIndex } of reviewed.ready) {
         const previous = event.positions[positionIndex].contactId;
@@ -278,7 +278,7 @@ export function registerMultiEventStaffing(app: FastifyInstance, deps: Dependenc
     } catch (error) {
       await client.query("ROLLBACK");
       if (["40P01", "40001"].includes((error as { code?: string }).code ?? "")) {
-        return reply.code(409).send({ error: "The staffing selection changed concurrently. Review the preview again." });
+        return reply.header("Cache-Control", "private, no-store").code(409).send({ error: "The staffing selection changed concurrently. Review the preview again." });
       }
       throw error;
     } finally {

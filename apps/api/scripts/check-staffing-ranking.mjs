@@ -91,7 +91,10 @@ export async function checkStaffingRanking(db, dept, target, overlapping) {
     assert.notEqual(later.revision,both.revision);
     await preview([overlapping],both.revision);
     await db.query("UPDATE service_events SET room='Hall' WHERE id=$1",[overlapping]);
-    await preview([overlapping],later.revision);
+    const stale = await preview([overlapping],later.revision);
+    assert.notEqual(stale.preview.revision,later.revision);
+    assert.equal(stale.preview.rows[0].room,"Hall");
+    assert.deepEqual(stale.preview,await preview([overlapping]));
     console.log("PASS bulk preview overlap, subset, room and stale revision protection");
     await db.query(`
       ALTER TABLE service_events ADD IF NOT EXISTS updated_at timestamptz;
