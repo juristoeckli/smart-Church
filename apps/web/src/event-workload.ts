@@ -86,8 +86,18 @@ export function scheduledDutyTime(events: readonly ServiceEvent[]) {
   return { minutes, known, unknown };
 }
 
+export function workloadEvents(events: readonly ServiceEvent[], from: string, to: string,
+  matchesRole?: (position: ServicePosition) => boolean) {
+  const included = new Map<string, ServiceEvent>();
+  for (const event of events) {
+    if (!inWorkloadRange(event, from, to) || (matchesRole && !event.positions?.some(matchesRole))) continue;
+    included.set(event.id, event);
+  }
+  return [...included.values()];
+}
+
 export function workloadEventCount(events: readonly ServiceEvent[], from: string, to: string) {
-  return new Set(events.filter(event => inWorkloadRange(event, from, to)).map(event => event.id)).size;
+  return workloadEvents(events, from, to).length;
 }
 
 export function workloadShare(count: number, total: number) {

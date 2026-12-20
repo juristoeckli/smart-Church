@@ -8,10 +8,12 @@ const events = [1,1,2,2,3,3].map((day, i) => ({
   positions: [{ name: "Audio", contactId: "Lee", responseStatus: i === 5 ? "declined" : "accepted" },
     ...(i === 0 ? [{ name: "Band", contactId: "Lee" }, { name: "Video", contactId: "Pat" }] : [])],
 }));
+events.push({ ...events[0], id: "other", title: "Other", positions: [{ name: "Kids" }] },
+  { ...events[0], id: "open", title: "Open", positions: [{ name: "Audio" }] });
 let opened;
 const root = createRoot(document.getElementById("root"));
 root.render(<VolunteerWorkload events={events} history={events} today="2027-01-01" contacts={contacts}
-  matchesCategory={() => true} onOpenEvent={(event, target) => { opened = [event.id, target.role]; }} onNotice={() => {}} />);
+  matchesCategory={position => position.name !== "Kids"} onOpenEvent={(event, target) => { opened = [event.id, target?.role]; }} onNotice={() => {}} />);
 const tick = () => new Promise(resolve => setTimeout(resolve, 100));
 await tick();
 const label = text => [...document.querySelectorAll("label")].find(el => el.textContent.includes(text));
@@ -63,5 +65,19 @@ await checkOrder(0, "descending", "Pat Example");
 click("Reset filters");
 await tick();
 if (header(2).getAttribute("aria-sort") !== "descending") throw Error("Sort not reset");
+if (!header(7).textContent.includes("n=8")) throw Error("Original event count");
+label("Share of events with matching roles").querySelector("input").click();
+await tick();
+const included = document.querySelector(".workload-counted-events");
+included.open = true;
+if (!header(7).textContent.includes("n=7") || document.querySelector("tbody tr").cells[7].textContent !== "71%" ||
+    included.textContent.includes("Other") || !included.textContent.includes("Open")) throw Error("Role event share");
+[...included.querySelectorAll("button")].find(button => button.textContent.includes("Open")).click();
+if (opened[0] !== "open") throw Error("Wrong counted event");
+click("Export workload");
+if (!(await blob.text()).includes("Share of events with matching roles (n=7)")) throw Error("Missing share basis");
+click("Reset filters");
+await tick();
+if (!header(7).textContent.includes("n=8")) throw Error("Basis not reset");
 root.unmount();
 document.body.textContent = "PASS workload peak";

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { scheduledDutyTime, consecutiveDutyWeeks, buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "../src/event-workload.ts";
+import { scheduledDutyTime, consecutiveDutyWeeks, buildWorkload, previousVolunteers, workloadEvents, workloadEventCount, workloadShare } from "../src/event-workload.ts";
 
 const shift = (id, startTime, endTime, eventDate = "2026-03-29") => ({ id, eventDate, startTime, endTime });
 const time = scheduledDutyTime([
@@ -100,6 +100,8 @@ assert.equal(run({ fromDate: event.eventDate, toDate: event.eventDate }).length,
 assert.equal(run({ fromDate: "2026-11-30", toDate: event.eventDate }).length, 0);
 const sample = [prior, open, open, { ...open, id: "cancelled", cancelledAt: "2026-02-01" }, { ...open, id: "empty", positions: [] }];
 assert.equal(workloadEventCount(sample, "", ""), 3);
+assert.deepEqual(workloadEvents(sample, open.eventDate, open.eventDate, role => role.name === "Audio").map(e => e.id), ["next"]);
+assert.deepEqual(workloadEvents(sample, "", "", role => role.name === "No such role"), []);
 assert.equal(workloadEventCount(sample, open.eventDate, open.eventDate), 2);
 assert.equal(workloadShare(2, 3), "67%");
 assert.equal(workloadShare(0, 3), "0%");

@@ -4,7 +4,7 @@ import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contr
 import { formatUserDate } from "./date-format";
 import { getActiveLanguage, translate } from "./i18n";
 import { overlappingDuties, visibleDutySlots } from "./staffing-directory";
-import { type WorkloadLink, buildWorkload, previousVolunteers, workloadEventCount, workloadShare } from "./event-workload";
+import { type WorkloadLink, buildWorkload, previousVolunteers, workloadEvents, workloadShare } from "./event-workload";
 import { csvCell, printHtml } from "./service-exports";
 
 const labels = {
@@ -108,9 +108,17 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
   const conflicts = includeLinked && showConflicts ? overlappingDuties(history, selected) : [];
   const total = people.reduce((sum, person) => sum + person.rows.length, 0);
 
-  const eventCount = summary ? workloadEventCount(events, fromDate, toDate) : 0;
+  const [roleBasis, setRoleBasis] = useState(false);
+  const [roleShare, roleHelp, includedLabel] = {
+    en: ["Share of events with matching roles", "Count only events with a visible role matching the role and category filters, including open positions.", "Events counted"],
+    de: ["Anteil der Anlässe mit passenden Diensten", "Nur Anlässe mit einem sichtbaren Dienst der gewählten Rolle und Kategorie zählen. Offene Stellen zählen mit.", "Gezählte Anlässe"],
+    fr: ["Part des événements avec rôles correspondants", "Seuls les événements avec un rôle visible correspondant aux filtres de rôle et de catégorie sont comptés, postes vacants inclus.", "Événements comptés"],
+    it: ["Quota di eventi con ruoli corrispondenti", "Conta solo gli eventi con ruoli visibili che corrispondono ai filtri di ruolo e categoria, inclusi i posti vacanti.", "Eventi conteggiati"],
+  }[getActiveLanguage()];
+  const countedEvents = summary ? workloadEvents(events, fromDate, toDate, roleBasis ? matchesCategory : undefined) : [];
+  const eventCount = countedEvents.length;
   const [sort, setSort] = useState({ column: 2, descending: true });
-  const [shareLabel, shareHelp] = {
+  const [shareLabel, shareHelp] = roleBasis ? [roleShare, roleHelp] : {
     en: ["Event share", "Share of selected events with a matching duty. Includes unstaffed events and excludes cancelled events."],
     de: ["Anteil der Anlässe", "Anteil der ausgewählten Anlässe mit passendem Dienst. Unbesetzte Anlässe zählen mit, abgesagte nicht."],
     fr: ["Part des événements", "Part des événements sélectionnés avec un service correspondant. Les événements sans équipe sont inclus, les annulations exclues."],
@@ -232,12 +240,23 @@ export function VolunteerWorkload({ history, today, scheduleRange, events, conta
     {summary && <>
       <label>{minimumLabel}<input type="number" min={0} step={1} value={minimumWeeks}
         onChange={e => { setMinimumWeeks(e.target.value); setExpanded(undefined); }} /></label>
+      <label><input type="checkbox" checked={roleBasis} onChange={event => {
+        setRoleBasis(event.target.checked); setExpanded(undefined);
+      }} /> {roleShare}</label>
+      <details className="workload-counted-events">
+        <summary>{includedLabel} ({eventCount})</summary>
+        <ul>{countedEvents.map(event => <li key={event.id}>
+          <button type="button" className="staffing-person-link" onClick={() => onOpenEvent(event)}>
+            {formatUserDate(event.eventDate)} {event.isAllDay ? "" : event.startTime} · <span data-no-translate>{event.title}</span>
+          </button>
+        </li>)}</ul>
+      </details>
       <label>{minimumDailyLabel}<input type="number" min={0} step={1} value={minimumDaily}
         onChange={e => { setMinimumDaily(e.target.value); setExpanded(undefined); }} /></label>
       <p>{explanation} {shareHelp} {peakHelp} {weeksHelp} {hoursHelp}</p>
     </>}
     <div className="form-actions">
-      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
+      <button className="button button-secondary" type="button" onClick={() => { setFilters(emptyFilters); setMinimumWeeks(""); setMinimumDaily(""); setRoleBasis(false); setSort({ column: 2, descending: true }); setExpanded(undefined); }}>{t.reset}</button>
       <button className="button button-secondary" type="button" onClick={exportWorkload} disabled={!total}><Download size={15} />{t.export}</button>
       <button className="button button-secondary" type="button" onClick={printWorkload} disabled={!total}><Printer size={15} />{t.print}</button>
     </div>
