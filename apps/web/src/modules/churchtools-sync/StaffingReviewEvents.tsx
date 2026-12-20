@@ -21,7 +21,7 @@ const reviewLabels = {
   it: { total: "Incarichi senza nome", top: "Ruoli più frequenti (fino a 20)", exact: "Ruolo esatto" },
 };
 type Page = { reviewSlots?: number; reviewRoles?: { name: string; count: number }[]; reviewEvents?: ReviewEvent[]; reviewTotal?: number };
-const labels = {
+export const staffingListLabels = {
   en: { title: "Title", date: "Date", search: "Search", clear: "Clear", empty: "No matching events.", previous: "Previous", next: "Next", error: "Could not load events. Try again.", events: "Events" },
   de: { title: "Titel", date: "Datum", search: "Suchen", clear: "Zurücksetzen", empty: "Keine passenden Veranstaltungen.", previous: "Zurück", next: "Weiter", error: "Veranstaltungen konnten nicht geladen werden. Bitte erneut versuchen.", events: "Veranstaltungen" },
   fr: { title: "Titre", date: "Date", search: "Rechercher", clear: "Effacer", empty: "Aucun événement correspondant.", previous: "Précédent", next: "Suivant", error: "Impossible de charger les événements. Réessayez.", events: "Événements" },
@@ -36,7 +36,7 @@ export function StaffingReviewEvents({ unresolved = false, repair, departmentId,
   unresolved?: boolean; departmentId: string; initial: Page; onOpenEvent?: (id: string) => void;
   lastSyncAt?: string | null; reload: () => Promise<void>;
 }) {
-  const t = labels[getActiveLanguage()];
+  const t = staffingListLabels[getActiveLanguage()];
   const [current, setCurrent] = useState<{ page: number; data: Page }>();
   const [title, setTitle] = useState("");
   const review = reviewLabels[getActiveLanguage()];

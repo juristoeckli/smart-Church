@@ -1,7 +1,7 @@
 import { OmittedEventEnds, type OmittedEventEnd } from "./OmittedEventEnds";
 import { MarkedStaffingRefresh } from "./MarkedStaffingRefresh";
 import { EventStaffingRefresh } from "./EventStaffingRefresh";
-import { StaffingReviewEvents, ReviewServiceLink, type ReviewService, type ReviewEvent } from "./StaffingReviewEvents";
+import { staffingListLabels, StaffingReviewEvents, ReviewServiceLink, type ReviewService, type ReviewEvent } from "./StaffingReviewEvents";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, Database, RefreshCw, Trash2 } from "lucide-react";
 import { formatUserDate } from "../../date-format";
@@ -61,8 +61,21 @@ function SkippedRosterList({ events, departmentId, csrfToken, disabled, onOpenEv
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const [marked, setMarked] = useState<string[]>([]);
+  const [title, setTitle] = useState("");
+  const [date, setDate] = useState("");
+  const [page, setPage] = useState(0);
   if (!events?.length) return null;
-  const batch = events.filter(event => marked.includes(event.id)).map(event => ({
+  const labels = staffingListLabels[getActiveLanguage()];
+  const term = title.trim().normalize("NFC").toLowerCase();
+  const matches = events.filter(event => (!date || event.date === date)
+    && (!term || event.title.normalize("NFC").toLowerCase().includes(term)));
+  const pages = Math.max(1, Math.ceil(matches.length / 20));
+  const current = Math.min(page, pages - 1);
+  const visible = matches.slice(current * 20, current * 20 + 20);
+  const selected = new Set(marked);
+  const pageIds = new Set(visible.map(event => event.id));
+  const markedHere = visible.filter(event => selected.has(event.id)).length;
+  const batch = events.filter(event => selected.has(event.id)).map(event => ({
     id: event.id, title: event.title, eventDate: event.date, startTime: event.time, importedFrom: "churchtools" as const,
   }));
   const selectAll = {
@@ -76,20 +89,47 @@ function SkippedRosterList({ events, departmentId, csrfToken, disabled, onOpenEv
       fr: "Dernière synchronisation complète. Seul le planning sélectionné sera actualisé ici.",
       it: "Ultima sincronizzazione completa. Qui si aggiorna solo il turno selezionato.",
     }[getActiveLanguage()]}</small>
-    {csrfToken && events.length > 1 && <label className="event-all-day-toggle">
-      <input type="checkbox" disabled={disabled || refreshing} checked={batch.length === events.length}
-        onChange={e => setMarked(e.currentTarget.checked ? events.map(event => event.id) : [])} />
-      {selectAll} ({batch.length}/{events.length})
+    {events.length > 1 && <fieldset className="form-row" disabled={refreshing}>
+      <label>{labels.title}<input type="search" value={title} onChange={e => { setTitle(e.currentTarget.value); setPage(0); }} /></label>
+      <label>{labels.date}<input type="date" value={date} onChange={e => { setDate(e.currentTarget.value); setPage(0); }} /></label>
+      <button type="button" className="button button-secondary" onClick={() => {
+        setTitle(""); setDate(""); setPage(0);
+      }}>{labels.clear}</button>
+    </fieldset>}
+    {!matches.length && <p role="status">{labels.empty}</p>}
+    {pages > 1 && <div className="form-actions">
+      <button type="button" className="button button-secondary" disabled={refreshing || !current}
+        onClick={() => setPage(current - 1)}>{labels.previous}</button>
+      <span role="status">{labels.events} {current * 20 + 1}–{current * 20 + visible.length} / {matches.length}</span>
+      <button type="button" className="button button-secondary" disabled={refreshing || current + 1 >= pages}
+        onClick={() => setPage(current + 1)}>{labels.next}</button>
+    </div>}
+    {csrfToken && events.length > 1 && visible.length > 0 && <label className="event-all-day-toggle">
+      <input type="checkbox" disabled={disabled || refreshing} checked={markedHere === visible.length}
+        ref={node => { if (node) node.indeterminate = markedHere > 0 && markedHere < visible.length; }}
+        onChange={e => setMarked(e.currentTarget.checked ? [...new Set([...marked, ...pageIds])] : marked.filter(id => !pageIds.has(id)))} />
+      {selectAll} ({markedHere}/{visible.length})
     </label>}
-    <ul>{events.map(event => <li key={event.id}>
-      {csrfToken && events.length > 1 && <input type="checkbox" checked={marked.includes(event.id)}
+    <ul>{visible.map(event => <li key={event.id}>
+      {csrfToken && events.length > 1 && <input type="checkbox" checked={selected.has(event.id)}
         disabled={disabled || refreshing} aria-label={[event.title, event.date, event.time].join(" ")}
         onChange={() => setMarked(ids => ids.includes(event.id) ? ids.filter(id => id !== event.id) : [...ids, event.id])} />}
       <ReviewServiceLink event={event} onOpenEvent={onOpenEvent} />
-      {csrfToken && !marked.includes(event.id) && <EventStaffingRefresh eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
+      {csrfToken && !selected.has(event.id) && <EventStaffingRefresh eventId={event.id} departmentId={departmentId} csrfToken={csrfToken}
         eventLabel={[event.title, event.date, event.time].join(" ")} t={t}
         disabled={disabled || refreshing} onBusy={setRefreshing} />}
     </li>)}</ul>
+    {csrfToken && batch.length > markedHere && <div className="form-actions">
+      <span role="status">{{
+        en: "Selected outside this list", de: "Ausserhalb dieser Liste ausgewählt",
+        fr: "Sélectionnés hors de cette liste", it: "Selezionati fuori da questo elenco",
+      }[getActiveLanguage()]} ({batch.length - markedHere})</span>
+      <button className="button button-secondary" type="button" disabled={disabled || refreshing}
+        onClick={() => setMarked(marked.filter(id => pageIds.has(id)))}>{{
+          en: "Keep only visible selections", de: "Nur sichtbare Auswahl behalten",
+          fr: "Garder uniquement la sélection visible", it: "Mantieni solo le selezioni visibili",
+        }[getActiveLanguage()]}</button>
+    </div>}
     {csrfToken && batch.length > 0 && <MarkedStaffingRefresh events={batch} departmentId={departmentId}
       csrfToken={csrfToken} t={t} disabled={disabled || refreshing} onBusy={setRefreshing} />}
   </>;
