@@ -121,8 +121,10 @@ async function check() {
       insertAgendaItems(draft, [cue], 3) ||
       insertAgendaItems([{ title: "Manual" }], [{ ...cue, startTime: "10:10" }], 0)[0].startTime !== "10:10")
     throw Error("Draft limits, insert bounds or manual timing failed");
-  root.render(<CopyEventAgenda draft={draft} events={[source, { ...source, id: "two", title: "Next" }]}
-    date={source.eventDate} today={source.eventDate} formatTime={e => e.startTime} onCopy={items => { copied = items; }} />);
+  let copiedTemplate;
+  const renderDraft = (items, templateId) => root.render(<CopyEventAgenda draft={items} templateId={templateId} events={[source, { ...source, id: "two", title: "Next" }]}
+    date={source.eventDate} today={source.eventDate} formatTime={e => e.startTime} onCopy={(items, id) => { copied = items; copiedTemplate = id; }} />);
+  renderDraft(draft, "template");
   await waitFor(() => document.querySelector("select"));
   const selectSource = id => {
     const select = document.querySelector("select");
@@ -149,11 +151,29 @@ async function check() {
       copied.some(item => item.sourceOffsetMinutes !== undefined) || copied[0].agendaItemId !== "first" ||
       copied[0].notes !== "Keep" || !copied[2].arrangementUnavailable || draft[0].sourceOffsetMinutes !== -5)
     throw Error("Inserted items must keep the draft and follow the chosen service phase");
+  const inserted = copied;
+  renderDraft(copied, copiedTemplate);
+  await waitFor(() => button("Undo agenda copy"));
+  button("Undo agenda copy").click();
+  if (copied !== draft || copiedTemplate !== "template") throw Error("Undo lost original draft or template");
+  renderDraft(copied, copiedTemplate);
+  await waitFor(() => button("Redo agenda copy"));
+  button("Redo agenda copy").click();
+  if (copied !== inserted || copiedTemplate !== "") throw Error("Redo did not restore the insertion");
+  renderDraft(copied, copiedTemplate);
+  await waitFor(() => button("Undo agenda copy"));
+  renderDraft([...copied, { title: "Later edit" }], "");
+  await waitFor(() => !button("Undo agenda copy") && !button("Redo agenda copy"));
   button("Replace draft agenda").click();
   if (copied.length !== 2 || !copied[0].isSectionHeading || !copied[1].arrangementUnavailable ||
       JSON.stringify(copied).includes("private")) throw Error("Selected plan did not preserve order and privacy");
+  renderDraft(copied, copiedTemplate);
+  await waitFor(() => button("Undo agenda copy"));
   selectSource("two");
   await waitFor(() => document.querySelector("summary").textContent.includes("3/3"));
+  button("Undo agenda copy").click();
+  if (copied.at(-1).title !== "Later edit" || copied[0].notes !== "Keep")
+    throw Error("Replacement undo must restore the latest draft even after choosing a new source");
   root.render(<Fixture />);
   await waitFor(() => button("Export my view"));
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));

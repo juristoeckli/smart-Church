@@ -2699,9 +2699,9 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
             <Plus size={14} />{translate("events.addHeading")}
           </button></div>
           {canManage && eventsDepartmentId === departmentId && !editingEvent?.cancelledAt && !editingEvent?.importedFrom &&
-            <CopyEventAgenda draft={timePlan} key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
+            <CopyEventAgenda draft={timePlan} templateId={selectedPlanTemplateId} key={`${departmentId}:${editingEvent?.id ?? "new"}:${draftEventDate}`} events={events}
               targetId={editingEvent?.id} date={draftEventDate} today={today} formatTime={eventTimeLabel}
-              onCopy={(plan) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(""); }} />}
+              onCopy={(plan, templateId) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(templateId); }} />}
           {canManage && eventsDepartmentId === departmentId && worshipSongsDepartment === departmentId &&
             !editingEvent?.cancelledAt && !editingEvent?.importedFrom && !editingEvent?.agendaStatus?.locked &&
             <><SongTimingReview plan={timePlan} songs={worshipSongs}
