@@ -4,6 +4,7 @@ import { type Contact, type ServiceEvent, type ServicePlanItem, type ServicePlan
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { WorshipProjectionFiles } from "./WorshipProjectionFiles";
 import { defaultArrangementLabels, planArrangement, rehearsalLinks, unavailableArrangementLabels } from "./service-plan-song-details";
+import { ArrangementRepair } from "./ArrangementRepair";
 import { WorshipFiles } from "./WorshipFiles";
 import { ServiceEventDefaultsFields } from "./ServiceEventDefaultsFields";
 import { WorshipSongComments, type WorshipCommentAccess } from "./WorshipSongComments";
@@ -1156,6 +1157,8 @@ export function WorshipPlanning({ departmentId, csrfToken, canManage, onOpenCcli
               onClick={() => setPlanDraft(current => current ? { ...current,
                 items: normalizeServicePlanTiming(current.items, [...current.items, { title: "", isSectionHeading: true }]),
               } : current)}><Plus size={14} />{translate("events.addHeading")}</button></div>
+          <ArrangementRepair plan={planDraft.items} songs={songs} disabled={busy}
+            onApply={items => setPlanDraft(current => current && { ...current, items })} />
           <SongTimingReview plan={planDraft.items} songs={songs} disabled={busy}
             onExtend={(index, durationMinutes) => updatePlanItem(index, { durationMinutes })} />
           {planDraft.items.map((item, index) => {

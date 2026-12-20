@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { ArrangementRepair } from "../../src/ArrangementRepair";
 import { PlanArrangementPicker } from "../../src/WorshipPlanning";
 
 const song = { id: "song", title: "Fixture", active: true, defaultArrangementId: "band", arrangements: [
@@ -39,6 +40,39 @@ async function check() {
   if (saved.durationMinutes !== 0) throw Error("Shared song slot changed");
   await render({ songRestricted: true });
   if (document.querySelector(".template-arrangement")) throw Error("Restricted arrangement exposed");
+  const plan = [
+    { songId: "song", title: "First", arrangementUnavailable: true, durationMinutes: 0, notes: "Preserve", agendaItemId: "one" },
+    { songId: "song", title: "Second", arrangementId: "old", durationMinutes: 7 },
+    { songId: "song", title: "Third", arrangementId: "gone" },
+    { songId: "song", title: "Restricted", songRestricted: true, arrangementUnavailable: true },
+    { songId: "song", title: "Default" }, { songId: "missing", title: "Unknown" },
+  ];
+  let applied;
+  const review = async items => {
+    root.render(<ArrangementRepair plan={items} songs={[song]} onApply={next => { applied = next; }} />);
+    await new Promise(resolve => setTimeout(resolve, 60));
+  };
+  await review(plan);
+  document.querySelector("summary").click();
+  const panel = document.querySelector(".arrangement-repair");
+  if (panel.querySelectorAll("select").length !== 3 || panel.textContent.includes("Restricted") ||
+      panel.textContent.includes("Default") || !panel.textContent.includes("Unknown")) throw Error("Invalid repair scope");
+  async function choose(index) {
+    const field = panel.querySelectorAll("select")[index];
+    field.value = "band";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  await choose(0);
+  await review([...plan]);
+  if (!panel.querySelector("button").disabled) throw Error("Stale selection carried over");
+  await choose(0);
+  await choose(1);
+  panel.querySelector("button").click();
+  if (applied[0].arrangementId !== "band" || applied[0].arrangementUnavailable || applied[0].durationMinutes !== 0 ||
+      applied[0].notes !== "Preserve" || applied[0].agendaItemId !== "one" || applied[1].arrangementId !== "band" ||
+      applied[1].durationMinutes !== 7 || applied.slice(2).some((item, index) => item !== plan[index + 2]))
+    throw Error("Incorrect repair");
   document.body.textContent = "PASS template arrangement";
 }
 check().catch(error => { document.body.textContent = String(error); });

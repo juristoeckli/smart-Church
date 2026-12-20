@@ -33,6 +33,7 @@ import { DutyAcceptanceForm, DutyDeclineForm } from "./DutyDeclineForm";
 import { ModuleTranslationHost, translateModuleText, type DirectorySearchNavigation } from "./module-registry";
 import { translationsForModule } from "./modules/translations";
 import { mergeModuleTranslationOverrides } from "./modules/ui-translation-overrides";
+import { ArrangementRepair } from "./ArrangementRepair";
 import { PlanArrangementPicker, WorshipPlanning } from "./WorshipPlanning";
 import { ServicePlanResponsibilityEditor } from "./ServicePlanResponsibilityEditor";
 import { ServicePlanPeople } from "./ServicePlanPeople";
@@ -2704,7 +2705,8 @@ export function ServicesEvents({ departmentId, accountId, departmentLocation, de
               onCopy={(plan, templateId) => { setTimePlanRaw(plan); setSelectedPlanTemplateId(templateId); }} />}
           {canManage && eventsDepartmentId === departmentId && worshipSongsDepartment === departmentId &&
             !editingEvent?.cancelledAt && !editingEvent?.importedFrom && !editingEvent?.agendaStatus?.locked &&
-            <><SongTimingReview plan={timePlan} songs={worshipSongs}
+            <><ArrangementRepair plan={timePlan} songs={worshipSongs} onApply={setTimePlan} />
+            <SongTimingReview plan={timePlan} songs={worshipSongs}
               onExtend={(index, durationMinutes) => setTimePlan(current => current.map((item, i) =>
                 i === index ? { ...item, durationMinutes } : item))} />
             <FillSongDurations plan={timePlan} songs={worshipSongs}
