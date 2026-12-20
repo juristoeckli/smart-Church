@@ -47,8 +47,9 @@ function servicePlanPrintRows({ plan, eventStartTime, songs, assigneesForRole, r
       return [{ section: `${title} · ${label} ${duration}` }];
     }
     const song = item.songRestricted || !item.songId ? undefined : songById.get(item.songId);
-    const arrangement = planArrangement(song, item.arrangementId);
-    const songDetails = song ? [servicePlanSongDetails(song, arrangement, item.arrangementId), song.authors].filter(Boolean).join(" · ") : "";
+    const selectedId = item.arrangementUnavailable ? null : item.arrangementId;
+    const arrangement = planArrangement(song, selectedId);
+    const songDetails = song ? [servicePlanSongDetails(song, arrangement, selectedId), song.authors].filter(Boolean).join(" · ") : "";
     const roles = effectiveServicePlanRoles(item);
     const assignedNames = [...new Set([...roles.flatMap((role) => assigneesForRole?.(role) ?? []), ...(responsiblesForItem?.(item) ?? [])])];
     const responsibilityText = servicePlanResponsibilityText(item, assigneesForRole);

@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { EventAgendaGroupNotes } from "../../src/EventAgendaGroupNotes";
+import { servicePlanPrintHtml } from "../../src/service-plan-print";
 import { agendaPdfRows } from "../../src/print-agenda-view";
 
 const rows = ["Intro", "Solo", "Finale"].map((title, index) => ({
@@ -36,6 +37,21 @@ async function waitFor(condition) {
   throw new Error("Timed out waiting for the selected agenda");
 }
 async function check() {
+  const song = { id: "hymn", title: "Hymn", defaultKey: "F", bpm: 119, timeSignature: "7/8",
+    defaultArrangementId: "band", arrangements: [{ id: "band", active: true, name: "Band version" }] };
+  const printSong = fields => servicePlanPrintHtml({ title: "Sunday", songs: [song],
+    plan: [{ title: "Opening", songId: song.id, ...fields }] });
+  const defaults = printSong({});
+  if (!["Band version", "Key: F", "119 BPM", "7/8"].every(value => defaults.includes(value)))
+    throw Error("Missing default arrangement details");
+  for (const fields of [{ arrangementUnavailable: true }, { arrangementId: "missing" },
+    { arrangementUnavailable: true, arrangementId: "band" }]) {
+    const html = printSong(fields);
+    if (!html.includes("Selected arrangement unavailable") || /Band version|Key: F|119 BPM|7\/8/.test(html))
+      throw Error("Unavailable selection inherited song defaults in the printed plan");
+  }
+  if (/Hymn|Band version|119 BPM/.test(printSong({ songRestricted: true })))
+    throw Error("Restricted song appeared in printed plan");
   createRoot(document.getElementById("root")).render(<Fixture />);
   await waitFor(() => button("Export my view"));
   const filter = [...document.querySelectorAll("label")].find(el => el.textContent.includes("Only items with notes"));
