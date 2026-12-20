@@ -1,10 +1,11 @@
+import { useState } from "react";
 import { StaffingCoverage } from "./StaffingCoverage";
-import { eventPreachers, responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
+import { overlappingDuties, visibleDutySlots, eventPreachers, responsiblePeople, staffingAssignment, staffingDirectory } from "./staffing-directory";
 import { ResponsiblePeople } from "./StaffingPerson";
 import { Download, Printer } from "lucide-react";
 import type { Contact, ServiceEvent, ServicePosition } from "@smart-church/contracts";
 import { csvCell, printHtml } from "./service-exports";
-import { translate } from "./i18n";
+import { getActiveLanguage, translate } from "./i18n";
 import { formatUserDate } from "./date-format";
 import { orderStaffingPositions } from "./staffing-role-display";
 import { LiveRunSheetShortcut } from "./LiveRunSheet";
@@ -97,9 +98,39 @@ export function CompareStaffingEvent({ event, checked, onToggle }: {
   </label>;
 }
 
-export function StaffingRosterMatrix({ renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
+function rosterOverlaps(matrix: StaffingMatrix, schedule: ServiceEvent[]) {
+  const selected = new Map<string, Set<string>>();
+  const links = new Map<string, { event: ServiceEvent; index: number; role: string }[]>();
+  for (const row of matrix.rows) {
+    const visible = new Set(visibleDutySlots(row.event).map(slot => slot.roleNumber - 1));
+    for (const roles of row.roles.values()) for (const role of roles) {
+      if (!role.contactId || !visible.has(role.index)) continue;
+      const ids = selected.get(role.contactId) ?? new Set<string>();
+      ids.add(row.event.id);
+      selected.set(role.contactId, ids);
+    }
+  }
+  for (const { first, second, contactId } of overlappingDuties(schedule, selected)) {
+    for (const [source, other] of [[first, second], [second, first]]) {
+      if (!selected.get(contactId)?.has(source.id)) continue;
+      for (const slot of visibleDutySlots(source)) {
+        if (slot.contactId !== contactId) continue;
+        const key = source.id + ":" + (slot.roleNumber - 1);
+        const items = links.get(key) ?? [];
+        for (const target of visibleDutySlots(other)) {
+          if (target.contactId === contactId) items.push({ event: other, index: target.roleNumber - 1, role: target.role });
+        }
+        links.set(key, items);
+      }
+    }
+  }
+  return links;
+}
+
+export function StaffingRosterMatrix({ schedule, renderPlanner, onOpenSlot, openPerson, matrix, location, today, onOpenEvent, onOpenLiveRunSheet, onNotice, markedEvents, onToggleMarked }: {
   openPerson?: (id: string) => void;
   matrix: StaffingMatrix;
+  schedule: ServiceEvent[];
   location: string;
   today: string;
   renderPlanner?: import("./StaffingCoverage").CoveragePlanner;
@@ -110,6 +141,14 @@ export function StaffingRosterMatrix({ renderPlanner, onOpenSlot, openPerson, ma
   markedEvents: ReadonlySet<string>;
   onToggleMarked: (id: string) => void;
 }) {
+  const [showOverlaps, setShowOverlaps] = useState(false);
+  const overlaps = showOverlaps ? rosterOverlaps(matrix, schedule) : undefined;
+  const [checkLabel, overlapLabel, none] = ({
+    en: ["Check linked volunteers across all events", "Overlapping duty", "No overlapping duties found."],
+    de: ["Verknüpfte Mitarbeitende in allen Veranstaltungen prüfen", "Zeitgleicher Dienst", "Keine Überschneidungen gefunden."],
+    fr: ["Vérifier les bénévoles liés dans tous les événements", "Service simultané", "Aucun chevauchement trouvé."],
+    it: ["Controlla i volontari collegati in tutti gli eventi", "Servizio simultaneo", "Nessuna sovrapposizione trovata."],
+  })[getActiveLanguage()];
   function download() {
     const url = URL.createObjectURL(new Blob([staffingMatrixCsv(matrix)], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
@@ -137,6 +176,9 @@ export function StaffingRosterMatrix({ renderPlanner, onOpenSlot, openPerson, ma
   if (!matrix.rows.length) return <p className="empty-state">No staffed roles match these filters.</p>;
   return <section className="staffing-roster-matrix">
     <div className="staffing-roster-tools">
+      <label className="event-registration-toggle"><input type="checkbox" checked={showOverlaps}
+        onChange={event => setShowOverlaps(event.currentTarget.checked)} />{checkLabel}</label>
+      {overlaps?.size === 0 && <span role="status">{none}</span>}
       <button className="button button-secondary" type="button" onClick={download}><Download size={15} />Export matrix</button>
       <button className="button button-secondary" type="button" onClick={print}><Printer size={15} />Print matrix</button>
     </div>
@@ -162,7 +204,13 @@ export function StaffingRosterMatrix({ renderPlanner, onOpenSlot, openPerson, ma
             aria-label={[row.event.title, row.date, role.name, "#" + (role.index + 1)].join(" · ")}
             onClick={() => onOpenSlot(row.event, role.index)}>{role.name}</button></strong><small>{role.contactId && openPerson
             ? <><button className="staffing-person-link" type="button" data-no-translate onClick={() => openPerson(role.contactId!)}>{role.assignee}</button> · {role.status}</>
-            : roleSummary(role)}</small><DutyReminderTime confirmedAt={role.confirmedReminderAt} unansweredAt={role.unansweredReminderAt} />{role.description && <small className="staffing-role-description">{role.description}</small>}</li>)}
+            : roleSummary(role)}</small>
+            {overlaps?.get(row.event.id + ":" + role.index)?.map(({ event, index, role: otherRole }) =>
+              <small key={event.id + ":" + index} className="user-access-feedback">{overlapLabel} · <button
+                className="staffing-person-link" type="button" onClick={() => onOpenSlot(event, index)}>
+                {[event.title, formatUserDate(event.eventDate), !event.isAllDay && event.startTime?.slice(0, 5), otherRole].filter(Boolean).join(" · ")}
+              </button></small>)}
+            <DutyReminderTime confirmedAt={role.confirmedReminderAt} unansweredAt={role.unansweredReminderAt} />{role.description && <small className="staffing-role-description">{role.description}</small>}</li>)}
         </ul> : "—"}</td>)}
       </tr>)}</tbody>
     </table></div>
