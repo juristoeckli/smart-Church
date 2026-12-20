@@ -1,8 +1,9 @@
 import { readProPresenter7Presentation, type ServiceEvent, type WorshipSong } from "@smart-church/contracts";
+import { presentationMatches, presentationKey as lookupKey } from "./pro-presenter-matches";
 import { storedZip } from "./stored-zip";
 
 type Bytes = Uint8Array<ArrayBuffer>;
-type LibrarySong = Pick<WorshipSong, "id" | "title" | "arrangements">;
+type LibrarySong = Pick<WorshipSong, "id" | "title" | "arrangements" | "defaultArrangementId">;
 type PlanEvent = Pick<ServiceEvent, "title" | "eventDate" | "timePlan">;
 
 const encoder = new TextEncoder();
@@ -39,7 +40,7 @@ function validName(name: string) {
     && !/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name);
 }
 
-const lookupKey = (name: string) => name.normalize("NFC").toLowerCase();
+
 
 export async function proPresenter7Playlist(event: PlanEvent, songs: readonly LibrarySong[], suppliedFiles: readonly File[]) {
   if (suppliedFiles.length > 100 || suppliedFiles.reduce((sum, file) => sum + file.size, 0) > maxBundleBytes) {
@@ -52,7 +53,7 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
     if (files.has(key)) throw new Error(`Choose only one file named “${file.name}”.`);
     files.set(key, file);
   }
-  const library = new Map(songs.map(song => [song.id, song]));
+  const matches = presentationMatches(event.timePlan ?? [], songs, files, ".pro");
   const embedded = new Map<string, { bytes: Bytes; metadata: ReturnType<typeof readProPresenter7Presentation> }>();
   const missing = new Set<string>();
   const items: Bytes[] = [];
@@ -66,8 +67,9 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
     concat(uuidField(1, freshUuid()), textField(2, name), field(kind, value)));
   let lastSection = "";
   for (const entry of event.timePlan ?? []) {
+    if (entry.songRestricted) continue;
     if (entry.isSectionHeading) {
-      if (!entry.songRestricted) items.push(item(entry.title, 3, field(1, headerColor)));
+      items.push(item(entry.title, 3, field(1, headerColor)));
       lastSection = "";
       continue;
     }
@@ -76,10 +78,7 @@ export async function proPresenter7Playlist(event: PlanEvent, songs: readonly Li
       items.push(item(section, 3, field(1, headerColor)));
       lastSection = section;
     }
-    const song = entry.songId ? library.get(entry.songId) : undefined;
-    const arrangement = song?.arrangements.find(candidate => candidate.id === entry.arrangementId)?.name.trim();
-    const title = song?.title.trim();
-    const file = title && ((arrangement && files.get(lookupKey(title + " - " + arrangement + ".pro"))) || files.get(lookupKey(title + ".pro")));
+    const { title, arrangement, file } = matches.get(entry) ?? {};
     if (!file) {
       if (entry.songId) missing.add(title || entry.title);
       items.push(item(entry.title, 8, new Uint8Array()));

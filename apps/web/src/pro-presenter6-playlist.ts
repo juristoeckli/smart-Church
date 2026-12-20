@@ -1,4 +1,5 @@
 import type { ServiceEvent, WorshipSong } from "@smart-church/contracts";
+import { presentationMatches, presentationKey as lookupKey } from "./pro-presenter-matches";
 import { storedZip } from "./stored-zip";
 
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -11,7 +12,7 @@ type PlaylistCue = { kind: "header"; title: string }
 const manifestName = "data.pro6pl";
 const maxBundleBytes = 100 * 1024 * 1024;
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const lookupKey = (name: string) => name.normalize("NFC").toLowerCase();
+
 const freshUuid = () => crypto.randomUUID().toUpperCase();
 
 function portablePresentationName(name: string) {
@@ -93,7 +94,7 @@ export async function proPresenter6Playlist(event: PlanEvent, songs: readonly Li
     if (files.has(key)) throw new Error(`Choose only one file named “${file.name}”.`);
     files.set(key, file);
   }
-  const library = new Map(songs.map(song => [song.id, song]));
+  const matches = presentationMatches(event.timePlan ?? [], songs, files, ".pro6");
   const embedded = new Map<string, Presentation>();
   const cues: PlaylistCue[] = [];
   const missingSongs = new Set<string>();
@@ -107,8 +108,9 @@ export async function proPresenter6Playlist(event: PlanEvent, songs: readonly Li
     cues.push(cue);
   }
   for (const entry of event.timePlan ?? []) {
+    if (entry.songRestricted) continue;
     if (entry.isSectionHeading) {
-      const title = entry.songRestricted ? "" : xmlText(entry.title).trim();
+      const title = xmlText(entry.title).trim();
       pendingSection = "";
       lastSection = "";
       if (title) addCue({ kind: "header", title });
@@ -119,22 +121,13 @@ export async function proPresenter6Playlist(event: PlanEvent, songs: readonly Li
       pendingSection = section;
       lastSection = section;
     }
-    if (entry.songRestricted) continue;
+
     if (!entry.songId) {
       const title = xmlText(entry.title).trim();
       if (title) addCue({ kind: "header", title });
       continue;
     }
-    const song = library.get(entry.songId);
-    const name = song?.title.trim();
-    const active = song?.arrangements.filter(arrangement => arrangement.active) ?? [];
-    const arrangement = entry.arrangementId
-      ? song?.arrangements.find(candidate => candidate.id === entry.arrangementId)
-      : active.find(candidate => candidate.id === song?.defaultArrangementId) ?? (active.length === 1 ? active[0] : undefined);
-    const arrangementName = arrangement?.name.trim();
-    const qualified = name && arrangementName ? files.get(lookupKey(name + " - " + arrangementName + ".pro6")) : undefined;
-    const allowBase = !entry.arrangementId || arrangement?.active;
-    const file = qualified ?? (name && allowBase ? files.get(lookupKey(name + ".pro6")) : undefined);
+    const { title: name, file } = matches.get(entry) ?? {};
     if (!file) {
       missingSongs.add(name || entry.title);
       continue;
